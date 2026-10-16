@@ -47,7 +47,7 @@ struct WalletStoredTransaction: Codable, Equatable, Sendable {
                 )
             case .channel:
                 self = .channel(
-                    id: EnginePeer.Id(try container.decode(Int64.self, forKey: .channelId))
+                    id: EnginePeer.Id(try container.decodeIfPresent(Int64.self, forKey: .channelId) ?? container.decode(Int64.self, forKey: .userId))
                 )
             case .address:
                 self = .address(try container.decode(String.self, forKey: .address))
@@ -69,7 +69,7 @@ struct WalletStoredTransaction: Codable, Equatable, Sendable {
                 try container.encode(id.toInt64(), forKey: .userId)
             case let .channel(id):
                 try container.encode(Kind.channel.rawValue, forKey: .kind)
-                try container.encode(id.toInt64(), forKey: .channelId)
+                try container.encode(id.toInt64(), forKey: .userId)
             case let .address(address):
                 try container.encode(Kind.address.rawValue, forKey: .kind)
                 try container.encode(address, forKey: .address)

@@ -783,13 +783,8 @@ public final class WalletTransactionItemComponent: Component {
                     subtitleText = providerName
                 }
             }
-            if !isServiceTransaction {
-                switch transaction.peer {
-                case let .user(peer, _, _), let .channel(peer, _, _):
-                    avatarPeer = .transactionPeer(.peer(peer))
-                case .address, .onramp, .unsupported:
-                    break
-                }
+            if !isServiceTransaction, let peer = transaction.peer.peer {
+                avatarPeer = .transactionPeer(.peer(peer))
             }
             
             if amountValue > 0 {

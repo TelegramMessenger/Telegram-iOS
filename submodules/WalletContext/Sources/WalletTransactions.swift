@@ -240,10 +240,20 @@ func mergeTransactions(
 
 @available(macOS 10.15, *)
 func walletPendingTransferTransaction(
-    _ pending: WalletContext.PendingTransfer
+    _ pending: WalletContext.PendingTransfer,
+    collectible: WalletContext.Collectible? = nil
 ) -> WalletContext.Transaction? {
-    guard pending.collectibleAddress == nil, pending.amount > 0 else {
-        return nil
+    let collectibleTransfer: WalletContext.Transaction.CollectibleTransfer?
+    if pending.collectibleAddress != nil {
+        guard let collectible else {
+            return nil
+        }
+        collectibleTransfer = WalletContext.Transaction.CollectibleTransfer(collectible: collectible)
+    } else {
+        guard pending.amount > 0 else {
+            return nil
+        }
+        collectibleTransfer = nil
     }
     let status: WalletContext.Transaction.Status
     switch pending.status {
@@ -265,6 +275,7 @@ func walletPendingTransferTransaction(
         peer: .address(pending.recipient, domain: nil),
         comment: pending.comment,
         commentEncrypted: pending.commentEncrypted,
+        collectible: collectibleTransfer,
         status: status
     )
 }

@@ -3697,6 +3697,19 @@ public enum GetUniqueStarGiftError {
     case alreadyBurned
 }
 
+private func cachedUniqueStarGiftEntryId(slug: String) -> ItemCacheEntryId {
+    return ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.cachedUniqueStarGifts, key: ValueBoxKey(slug))
+}
+
+func _internal_cachedUniqueStarGift(account: Account, slug: String) -> Signal<StarGift.UniqueGift?, NoError> {
+    return account.postbox.transaction { transaction -> StarGift.UniqueGift? in
+        guard case let .unique(gift) = transaction.retrieveItemCacheEntry(id: cachedUniqueStarGiftEntryId(slug: slug))?.get(StarGift.self) else {
+            return nil
+        }
+        return gift
+    }
+}
+
 func _internal_getUniqueStarGift(account: Account, slug: String) -> Signal<StarGift.UniqueGift, GetUniqueStarGiftError> {
     return account.network.request(Api.functions.payments.getUniqueStarGift(slug: slug))
     |> mapError { error -> GetUniqueStarGiftError in
@@ -3716,6 +3729,9 @@ func _internal_getUniqueStarGift(account: Account, slug: String) -> Signal<StarG
                 updatePeers(transaction: transaction, accountPeerId: account.peerId, peers: parsedPeers)
                 guard case let .unique(uniqueGift) = StarGift(apiStarGift: gift) else {
                     return .fail(.invalidSlug)
+                }
+                if let entry = CodableEntry(StarGift.unique(uniqueGift)) {
+                    transaction.putItemCacheEntry(id: cachedUniqueStarGiftEntryId(slug: slug), entry: entry)
                 }
                 return .single(uniqueGift)
             }
@@ -3870,92 +3886,112 @@ func _internal_checkStarGiftWithdrawalAvailability(account: Account, reference: 
     }
 }
 
-private let starGiftWithdrawalTmpPasswordPeriod: Int32 = 10 * 60
+private let starGiftWithdrawalTemporaryPasswordPeriod: Int32 = 10 * 60
 
-private enum StarGiftWithdrawalTmpPasswordError {
-    case requestPassword
-    case twoStepAuthMissing
-    case rpc(MTRpcError)
-}
-
-private func starGiftWithdrawalTmpPasswordEntryId() -> ItemCacheEntryId {
+private func starGiftWithdrawalTemporaryPasswordEntryId() -> ItemCacheEntryId {
     let key = ValueBoxKey(length: 1)
     key.setUInt8(0, value: 1)
     return ItemCacheEntryId(collectionId: Namespaces.CachedItemCollection.cachedTwoStepToken, key: key)
 }
 
-private func starGiftWithdrawalCachedTmpPassword(postbox: Postbox) -> Signal<TemporaryTwoStepPasswordToken?, NoError> {
-    return postbox.transaction { transaction -> TemporaryTwoStepPasswordToken? in
-        guard let token = transaction.retrieveItemCacheEntry(id: starGiftWithdrawalTmpPasswordEntryId())?.get(TemporaryTwoStepPasswordToken.self) else {
+private func _internal_cachedStarGiftWithdrawalTemporaryPassword(account: Account) -> Signal<Data?, NoError> {
+    return account.postbox.transaction { transaction -> Data? in
+        guard let token = transaction.retrieveItemCacheEntry(id: starGiftWithdrawalTemporaryPasswordEntryId())?.get(TemporaryTwoStepPasswordToken.self) else {
             return nil
         }
-        let timestamp = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
-        if token.validUntilDate <= timestamp + 10 {
+        let timestamp = Int32(account.network.getApproximateRemoteTimestamp())
+        guard token.validUntilDate > timestamp + 5 else {
             return nil
         }
-        return token
+        return token.token
     }
 }
 
-private func starGiftWithdrawalStoreTmpPassword(postbox: Postbox, token: TemporaryTwoStepPasswordToken?) -> Signal<Void, NoError> {
-    return postbox.transaction { transaction -> Void in
+private func _internal_storeStarGiftWithdrawalTemporaryPassword(account: Account, token: TemporaryTwoStepPasswordToken?) -> Signal<Void, NoError> {
+    return account.postbox.transaction { transaction -> Void in
         if let token, let entry = CodableEntry(token) {
-            transaction.putItemCacheEntry(id: starGiftWithdrawalTmpPasswordEntryId(), entry: entry)
+            transaction.putItemCacheEntry(id: starGiftWithdrawalTemporaryPasswordEntryId(), entry: entry)
         } else {
-            transaction.removeItemCacheEntry(id: starGiftWithdrawalTmpPasswordEntryId())
+            transaction.removeItemCacheEntry(id: starGiftWithdrawalTemporaryPasswordEntryId())
         }
     }
 }
 
-private func starGiftWithdrawalTmpPassword(account: Account, password: String?) -> Signal<Buffer, StarGiftWithdrawalTmpPasswordError> {
-    guard let password, !password.isEmpty else {
-        return starGiftWithdrawalCachedTmpPassword(postbox: account.postbox)
-        |> castError(StarGiftWithdrawalTmpPasswordError.self)
-        |> mapToSignal { token -> Signal<Buffer, StarGiftWithdrawalTmpPasswordError> in
+private enum StarGiftWithdrawalCredentials {
+    case password(Api.InputCheckPasswordSRP)
+    case temporaryPassword(Data)
+}
+
+private func _internal_starGiftWithdrawalPasswordCredentials(account: Account, password: String) -> Signal<StarGiftWithdrawalCredentials, RequestStarGiftWithdrawalError> {
+    return _internal_twoStepAuthData(account.network)
+    |> mapError { error -> RequestStarGiftWithdrawalError in
+        if error.errorDescription.hasPrefix("FLOOD_WAIT") {
+            return .limitExceeded
+        } else {
+            return .generic
+        }
+    }
+    |> mapToSignal { authData -> Signal<StarGiftWithdrawalCredentials, RequestStarGiftWithdrawalError> in
+        if let currentPasswordDerivation = authData.currentPasswordDerivation, let srpSessionData = authData.srpSessionData {
+            guard let kdfResult = passwordKDF(encryptionProvider: account.network.encryptionProvider, keychain: account.network.context.keychain, password: password, derivation: currentPasswordDerivation, srpSessionData: srpSessionData) else {
+                return .fail(.generic)
+            }
+            return .single(.password(.inputCheckPasswordSRP(.init(srpId: kdfResult.id, A: Buffer(data: kdfResult.A), M1: Buffer(data: kdfResult.M1)))))
+        } else {
+            return .fail(.twoStepAuthMissing)
+        }
+    }
+}
+
+private func _internal_starGiftWithdrawalCredentials(account: Account, password: String?) -> Signal<StarGiftWithdrawalCredentials, RequestStarGiftWithdrawalError> {
+    guard let password else {
+        return _internal_cachedStarGiftWithdrawalTemporaryPassword(account: account)
+        |> castError(RequestStarGiftWithdrawalError.self)
+        |> mapToSignal { token -> Signal<StarGiftWithdrawalCredentials, RequestStarGiftWithdrawalError> in
             if let token {
-                return .single(Buffer(data: token.token))
+                return .single(.temporaryPassword(token))
             } else {
                 return .fail(.requestPassword)
             }
         }
     }
-
-    return _internal_twoStepAuthData(account.network)
-    |> mapError { error -> StarGiftWithdrawalTmpPasswordError in
-        return .rpc(error)
+    guard !password.isEmpty else {
+        return .fail(.invalidPassword)
     }
-    |> mapToSignal { authData -> Signal<Buffer, StarGiftWithdrawalTmpPasswordError> in
-        guard let currentPasswordDerivation = authData.currentPasswordDerivation, let srpSessionData = authData.srpSessionData else {
-            return .fail(.twoStepAuthMissing)
+    return _internal_requestTemporaryTwoStepPasswordToken(account: account, password: password, period: starGiftWithdrawalTemporaryPasswordPeriod, requiresBiometrics: false)
+    |> map(Optional.init)
+    |> `catch` { error -> Signal<TemporaryTwoStepPasswordToken?, RequestStarGiftWithdrawalError> in
+        switch error {
+        case .invalidPassword:
+            return .fail(.invalidPassword)
+        case .limitExceeded:
+            return .fail(.limitExceeded)
+        case .generic:
+            return .single(nil)
         }
-        guard let kdfResult = passwordKDF(encryptionProvider: account.network.encryptionProvider, keychain: account.network.context.keychain, password: password, derivation: currentPasswordDerivation, srpSessionData: srpSessionData) else {
-            return .fail(.rpc(MTRpcError(errorCode: 400, errorDescription: "KDF_ERROR")))
-        }
-        let checkPassword: Api.InputCheckPasswordSRP = .inputCheckPasswordSRP(.init(srpId: kdfResult.id, A: Buffer(data: kdfResult.A), M1: Buffer(data: kdfResult.M1)))
-        return account.network.request(Api.functions.account.getTmpPassword(password: checkPassword, period: starGiftWithdrawalTmpPasswordPeriod), automaticFloodWait: false)
-        |> mapError { error -> StarGiftWithdrawalTmpPasswordError in
-            return .rpc(error)
-        }
-        |> mapToSignal { result -> Signal<Buffer, StarGiftWithdrawalTmpPasswordError> in
-            switch result {
-            case let .tmpPassword(tmpPasswordData):
-                let token = TemporaryTwoStepPasswordToken(token: tmpPasswordData.tmpPassword.makeData(), validUntilDate: tmpPasswordData.validUntil, requiresBiometrics: false)
-                return starGiftWithdrawalStoreTmpPassword(postbox: account.postbox, token: token)
-                |> castError(StarGiftWithdrawalTmpPasswordError.self)
-                |> map { _ -> Buffer in
-                    return Buffer(data: token.token)
-                }
+    }
+    |> mapToSignal { token -> Signal<StarGiftWithdrawalCredentials, RequestStarGiftWithdrawalError> in
+        if let token {
+            return _internal_storeStarGiftWithdrawalTemporaryPassword(account: account, token: token)
+            |> castError(RequestStarGiftWithdrawalError.self)
+            |> map { _ -> StarGiftWithdrawalCredentials in
+                return .temporaryPassword(token.token)
             }
+        } else {
+            return _internal_starGiftWithdrawalPasswordCredentials(account: account, password: password)
         }
     }
 }
 
-private func starGiftWithdrawalError(_ error: MTRpcError) -> RequestStarGiftWithdrawalError {
+private func starGiftWithdrawalError(_ error: MTRpcError, credentials: StarGiftWithdrawalCredentials) -> RequestStarGiftWithdrawalError {
     if error.errorCode == 406 {
         return .serverProvided(text: error.errorDescription)
     } else if error.errorDescription.hasPrefix("FLOOD_WAIT") {
         return .limitExceeded
-    } else if error.errorDescription == "PASSWORD_HASH_INVALID" {
+    } else if error.errorDescription == "PASSWORD_HASH_INVALID" || error.errorDescription.hasPrefix("TMP_PASSWORD") {
+        if case .temporaryPassword = credentials {
+            return .requestPassword
+        }
         return .invalidPassword
     } else if error.errorDescription == "PASSWORD_MISSING" {
         return .twoStepAuthMissing
@@ -3973,12 +4009,7 @@ private func starGiftWithdrawalError(_ error: MTRpcError) -> RequestStarGiftWith
     return .generic
 }
 
-private func starGiftWithdrawalRejectsTmpPassword(_ error: MTRpcError) -> Bool {
-    return error.errorDescription.hasPrefix("TMP_PASSWORD") || error.errorDescription == "PASSWORD_HASH_INVALID"
-}
-
-private func starGiftWithdrawalRequest<T>(account: Account, reference: StarGiftReference, password: String?, request: @escaping (Api.InputSavedStarGift, Buffer) -> Signal<T, MTRpcError>) -> Signal<T, RequestStarGiftWithdrawalError> {
-    let usesCachedTmpPassword = password?.isEmpty ?? true
+private func _internal_performStarGiftWithdrawalRequest<T>(account: Account, reference: StarGiftReference, password: String?, request: @escaping (Api.InputSavedStarGift, Api.InputCheckPasswordSRP, Buffer?) -> Signal<T, MTRpcError>) -> Signal<T, RequestStarGiftWithdrawalError> {
     return account.postbox.transaction { transaction -> Api.InputSavedStarGift? in
         return reference.apiStarGiftReference(transaction: transaction)
     }
@@ -3987,37 +4018,38 @@ private func starGiftWithdrawalRequest<T>(account: Account, reference: StarGiftR
         guard let starGift else {
             return .fail(.generic)
         }
-        return starGiftWithdrawalTmpPassword(account: account, password: password)
-        |> mapError { error -> RequestStarGiftWithdrawalError in
-            switch error {
-            case .requestPassword:
-                return .requestPassword
-            case .twoStepAuthMissing:
-                return .twoStepAuthMissing
-            case let .rpc(error):
-                return starGiftWithdrawalError(error)
+        return _internal_starGiftWithdrawalCredentials(account: account, password: password)
+        |> mapToSignal { credentials -> Signal<T, RequestStarGiftWithdrawalError> in
+            let signal: Signal<T, MTRpcError>
+            switch credentials {
+            case let .password(checkPassword):
+                signal = request(starGift, checkPassword, nil)
+            case let .temporaryPassword(token):
+                signal = request(starGift, .inputCheckPasswordEmpty, Buffer(data: token))
             }
-        }
-        |> mapToSignal { tmpPassword -> Signal<T, RequestStarGiftWithdrawalError> in
-            return request(starGift, tmpPassword)
+            return signal
             |> `catch` { error -> Signal<T, RequestStarGiftWithdrawalError> in
-                guard starGiftWithdrawalRejectsTmpPassword(error) else {
-                    return .fail(starGiftWithdrawalError(error))
+                let mappedError = starGiftWithdrawalError(error, credentials: credentials)
+                if case .requestPassword = mappedError {
+                    return _internal_storeStarGiftWithdrawalTemporaryPassword(account: account, token: nil)
+                    |> castError(RequestStarGiftWithdrawalError.self)
+                    |> mapToSignal { _ -> Signal<T, RequestStarGiftWithdrawalError> in
+                        return .fail(mappedError)
+                    }
                 }
-                let mappedError: RequestStarGiftWithdrawalError = usesCachedTmpPassword ? .requestPassword : starGiftWithdrawalError(error)
-                return starGiftWithdrawalStoreTmpPassword(postbox: account.postbox, token: nil)
-                |> castError(RequestStarGiftWithdrawalError.self)
-                |> mapToSignal { _ -> Signal<T, RequestStarGiftWithdrawalError> in
-                    return .fail(mappedError)
-                }
+                return .fail(mappedError)
             }
         }
     }
 }
 
 func _internal_requestStarGiftWithdrawalUrl(account: Account, reference: StarGiftReference, password: String?) -> Signal<String, RequestStarGiftWithdrawalError> {
-    return starGiftWithdrawalRequest(account: account, reference: reference, password: password, request: { starGift, tmpPassword in
-        return account.network.request(Api.functions.payments.getStarGiftWithdrawalUrl(flags: 1 << 0, stargift: starGift, password: .inputCheckPasswordEmpty, tmpPassword: tmpPassword), automaticFloodWait: false)
+    return _internal_performStarGiftWithdrawalRequest(account: account, reference: reference, password: password, request: { starGift, checkPassword, temporaryPassword in
+        var flags: Int32 = 0
+        if temporaryPassword != nil {
+            flags |= (1 << 0)
+        }
+        return account.network.request(Api.functions.payments.getStarGiftWithdrawalUrl(flags: flags, stargift: starGift, password: checkPassword, tmpPassword: temporaryPassword), automaticFloodWait: false)
         |> map { result -> String in
             switch result {
             case let .starGiftWithdrawalUrl(starGiftWithdrawalUrlData):
@@ -4039,12 +4071,15 @@ public enum WithdrawStarGiftError: Equatable {
 }
 
 func _internal_withdrawStarGift(account: Account, reference: StarGiftReference, keepOnProfile: Bool, password: String?) -> Signal<Never, WithdrawStarGiftError> {
-    return starGiftWithdrawalRequest(account: account, reference: reference, password: password, request: { starGift, tmpPassword in
-        var flags: Int32 = 1 << 1
+    return _internal_performStarGiftWithdrawalRequest(account: account, reference: reference, password: password, request: { starGift, checkPassword, temporaryPassword in
+        var flags: Int32 = 0
         if keepOnProfile {
             flags |= (1 << 0)
         }
-        return account.network.request(Api.functions.payments.withdrawStarGift(flags: flags, stargift: starGift, password: .inputCheckPasswordEmpty, tmpPassword: tmpPassword), automaticFloodWait: false)
+        if temporaryPassword != nil {
+            flags |= (1 << 1)
+        }
+        return account.network.request(Api.functions.payments.withdrawStarGift(flags: flags, stargift: starGift, password: checkPassword, tmpPassword: temporaryPassword), automaticFloodWait: false)
     })
     |> mapError { error -> WithdrawStarGiftError in
         switch error {

@@ -3050,7 +3050,7 @@ private final class WalletTransactionContentComponent: Component {
             }
             let counterpartyContentId: CounterpartyContentId
             let counterpartyContent: AnyComponent<Empty>
-            if let peer = transaction.peer.counterpartyPeer {
+            if let peer = transaction.peer.peer {
                 counterpartyContentId = .peer(peer.id)
                 let peerItems: [AnyComponentWithIdentity<Empty>] = [
                     AnyComponentWithIdentity(

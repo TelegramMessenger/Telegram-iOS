@@ -430,6 +430,15 @@ public extension WalletContext {
             case onramp(address: String, domain: String?, providerName: String)
             case unsupported
 
+            public var peer: EnginePeer? {
+                switch self {
+                case let .user(peer, _, _), let .channel(peer, _, _):
+                    return peer
+                case .address, .onramp, .unsupported:
+                    return nil
+                }
+            }
+
             public var address: String? {
                 let value: String
                 switch self {
