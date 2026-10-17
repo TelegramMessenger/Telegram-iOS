@@ -16,6 +16,8 @@ private let apiPrefixLength = apiPrefix.count
 
 private let redactChildrenOfType: [String: Set<String>] = [
     "Message.message": Set(["message"]),
+    "MessageMedia.messageMediaWidget": Set(["payload"]),
+    "InputMedia.inputMediaWidget": Set(["html"]),
     "Updates.updateShortMessage": Set(["message"]),
     "Updates.updateShortChatMessage": Set(["message"]),
     "BotInlineMessage.botInlineMessageText": Set(["message"]),
@@ -260,7 +262,7 @@ public class BoxedMessage: NSObject {
 
 public class Serialization: NSObject, MTSerialization {
     public func currentLayer() -> UInt {
-        return 232
+        return 233
     }
     
     public func parseMessage(_ data: Data!) -> Any! {
