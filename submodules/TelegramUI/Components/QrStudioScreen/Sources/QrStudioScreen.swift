@@ -106,7 +106,8 @@ private final class QrStudioScreenComponent: Component {
         private var rawSettings: QrStudioLookSettings?
         private var customEmojiFiles: [Int64: TelegramMediaFile] = [:]
         private var isLookModified = false
-        private var codeMenuOpenedAt: Double = 0.0
+        private let codeMenuCooldown = QrStudioMenuCooldown()
+        private let shareMenuCooldown = QrStudioMenuCooldown()
         private var syncedServerLook: QrStudioServerLook?
         private var pendingServerLook: QrStudioServerLook?
         private var shareThemeDisposable: Disposable?
@@ -172,14 +173,20 @@ private final class QrStudioScreenComponent: Component {
             self.stage.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.handleStageTap(_:))))
 
             self.codePill.tapPaid = { [weak self] in
-                guard let self else {
-                    return
+                self?.codeMenuCooldown.perform { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.codePill.animatePourBump()
+                    self.performCodeAction(.expire)
                 }
-                self.codePill.animatePourBump()
-                self.performCodeAction(.expire)
             }
             self.codePill.openMenu = { [weak self] sourceView in
-                self?.openCodeMenu(sourceView: sourceView)
+                self?.codeMenuCooldown.perform { [weak self, weak sourceView] in
+                    if let self, let sourceView {
+                        self.openCodeMenu(sourceView: sourceView)
+                    }
+                }
             }
             self.codePill.needsNextCode = { [weak self] in
                 guard let self, let component = self.component else {
@@ -364,7 +371,7 @@ private final class QrStudioScreenComponent: Component {
             }
             if !self.didApplyCodeSettings, let codeRemoveFee = settings.codeRemoveFee, codeRemoveFee {
                 self.codeState.removeFee = true
-                self.codeState.expires = settings.codeExpires ?? false
+                self.codeState.expires = (self.component?.temporary ?? false) || (settings.codeExpires ?? false)
                 self.codeState.issuedAt = QrStudioClock.now
                 self.codeState.pourFrom = 0.0
             }
@@ -681,7 +688,7 @@ private final class QrStudioScreenComponent: Component {
         }
 
         private func loadPaidPrice(component: QrStudioScreenComponent) {
-            guard self.privacyDisposable == nil, component.peer.id == component.context.account.peerId, !component.temporary else {
+            guard self.privacyDisposable == nil, component.peer.id == component.context.account.peerId else {
                 return
             }
             let _ = component.context.engine.privacy.updateGlobalPrivacySettings().startStandalone()
@@ -806,7 +813,7 @@ private final class QrStudioScreenComponent: Component {
             if self.toastView.superview == nil {
                 self.presentationContainer.insertSubview(self.toastView, belowSubview: self.sheetView)
             }
-            self.toastView.show(QrStudioToast(icon: icon, text: text, animation: animation), ink: self.look.ink, isLight: self.look.backdrop.isLight)
+            self.toastView.show(QrStudioToast(icon: icon, text: text, animation: animation), isLight: self.look.backdrop.isLight, glassTint: QrStudioGlass.tint(self.look.backdrop))
             self.layoutToast()
         }
 
@@ -936,7 +943,7 @@ private final class QrStudioScreenComponent: Component {
             let presentationData = self.menuPresentationData(context: component.context)
             let strings = presentationData.strings
             var items: [ContextMenuItem] = []
-            let sections = QrStudioBurn.menu(for: self.codeState)
+            let sections = QrStudioBurn.menu(for: self.codeState, allowsPermanent: !component.temporary)
             for (index, section) in sections.enumerated() {
                 if index != 0 {
                     items.append(.separator)
@@ -968,7 +975,7 @@ private final class QrStudioScreenComponent: Component {
                             return
                         }
                         self.pendingCodeAction = self.applyCodeActionState(action)
-                        let delay = max(0.0, 1.0 - (CACurrentMediaTime() - self.codeMenuOpenedAt))
+                        let delay = self.codeMenuCooldown.dismissDelay
                         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                             if let c {
                                 c.dismiss(result: .default, completion: {
@@ -981,14 +988,15 @@ private final class QrStudioScreenComponent: Component {
                     })))
                 }
             }
-            let contextController = makeContextController(presentationData: presentationData, source: .reference(QrStudioReferenceContentSource(controller: controller, sourceView: sourceView, centersActions: true)), items: .single(ContextController.Items(content: .list(items))), gesture: nil)
+            let contextController = makeContextController(presentationData: presentationData, source: .reference(QrStudioReferenceContentSource(controller: controller, sourceView: sourceView, centersActions: true)), items: .single(ContextController.Items(content: .list(items), usesClearGlass: QrStudioGlass.isClear(QrStudioGlass.tint(self.look.backdrop)), glassBlurRadius: QrStudioGlass.blurRadius(QrStudioGlass.tint(self.look.backdrop)))), gesture: nil)
             self.codePill.setTaken(true)
-            self.codeMenuOpenedAt = CACurrentMediaTime()
+            self.codeMenuCooldown.markOpened()
             self.pendingCodeAction = nil
             contextController.dismissed = { [weak self] in
                 guard let self else {
                     return
                 }
+                self.codeMenuCooldown.markClosed()
                 if self.pendingCodeAction != nil {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: { [weak self] in
                         self?.finishPendingCodeAction()
@@ -1598,15 +1606,17 @@ private final class QrStudioScreenComponent: Component {
         }
 
         private func link(component: QrStudioScreenComponent) -> String {
-            if self.codeState.removeFee && self.paidPrice != nil, let token = self.codeState.expires ? (self.temporaryNoPaidToken ?? self.noPaidToken) : self.noPaidToken {
-                if let url = token.url, !url.isEmpty {
-                    return url
+            if self.codeState.removeFee && self.paidPrice != nil {
+                let token: ExportedNoPaidMessagesToken?
+                if component.temporary {
+                    token = self.temporaryNoPaidToken
+                } else if self.codeState.expires {
+                    token = self.temporaryNoPaidToken ?? self.noPaidToken
+                } else {
+                    token = self.noPaidToken
                 }
-                if let addressName = component.peer.addressName, !addressName.isEmpty {
-                    return "https://t.me/\(addressName)?free=\(token.token)"
-                }
-                if case let .user(user) = component.peer, let phone = user.phone, !phone.isEmpty {
-                    return "https://t.me/+\(phone)?free=\(token.token)"
+                if let token, !token.url.isEmpty {
+                    return token.url
                 }
             }
             if component.temporary {
@@ -1653,6 +1663,8 @@ private final class QrStudioScreenComponent: Component {
         }
 
         private func dismiss() {
+            self.codeMenuCooldown.cancel()
+            self.shareMenuCooldown.cancel()
             self.sheetView.close()
             self.environment?.controller()?.dismiss()
         }
@@ -1667,9 +1679,12 @@ private final class QrStudioScreenComponent: Component {
             func add(_ title: String, _ icon: String, _ action: @escaping () -> Void) {
                 items.append(.action(ContextMenuActionItem(text: title, icon: { theme in
                     return generateTintedImage(image: UIImage(bundleImageName: icon), color: theme.contextMenu.primaryColor)
-                }, action: { _, f in
-                    f(.default)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: action)
+                }, action: { [weak self] _, f in
+                    let delay = self?.shareMenuCooldown.dismissDelay ?? 0.0
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        f(.default)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: action)
+                    }
                 })))
             }
             add(strings.QrStudio_Share_Share, "Chat/Context Menu/Share", { [weak self] in
@@ -1681,7 +1696,11 @@ private final class QrStudioScreenComponent: Component {
             add(strings.QrStudio_Share_SaveImage, "Chat/Context Menu/Download", { [weak self] in
                 self?.saveImage()
             })
-            let contextController = makeContextController(presentationData: presentationData, source: .reference(QrStudioReferenceContentSource(controller: controller, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), gesture: nil)
+            let contextController = makeContextController(presentationData: presentationData, source: .reference(QrStudioReferenceContentSource(controller: controller, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items), usesClearGlass: QrStudioGlass.isClear(QrStudioGlass.tint(self.look.backdrop)), glassBlurRadius: QrStudioGlass.blurRadius(QrStudioGlass.tint(self.look.backdrop)))), gesture: nil)
+            self.shareMenuCooldown.markOpened()
+            contextController.dismissed = { [weak self] in
+                self?.shareMenuCooldown.markClosed()
+            }
             controller.presentInGlobalOverlay(contextController)
         }
 
@@ -1994,7 +2013,11 @@ private final class QrStudioScreenComponent: Component {
             if self.shareButtonView.superview == nil {
                 self.presentationContainer.addSubview(self.shareButtonView)
                 self.shareButtonView.action = { [weak self] sourceView in
-                    self?.openShareMenu(sourceView: sourceView)
+                    self?.shareMenuCooldown.perform { [weak self, weak sourceView] in
+                        if let self, let sourceView {
+                            self.openShareMenu(sourceView: sourceView)
+                        }
+                    }
                 }
             }
             transition.setFrame(view: self.shareButtonView, frame: CGRect(x: sideInset + environment.safeInsets.left, y: bottomRowY, width: buttonSide, height: buttonSide))
@@ -2108,6 +2131,56 @@ private func qrStudioProfilePalettes(_ colors: PeerNameColors) -> [QrStudioPalet
             return nil
         }
         return QrStudioPalette.profile(id: id, center: value.main.rgb, edge: (value.secondary ?? value.main).rgb)
+    }
+}
+
+private final class QrStudioMenuCooldown {
+    static var interval: Double {
+        if #available(iOS 27.0, *) {
+            return 1.0
+        } else if #available(iOS 26.0, *) {
+            return 1.2
+        } else {
+            return 0.0
+        }
+    }
+
+    private var openedAt: Double = 0.0
+    private var closedAt: Double = 0.0
+    private var pending: DispatchWorkItem?
+
+    var dismissDelay: Double {
+        return max(0.0, QrStudioMenuCooldown.interval - (CACurrentMediaTime() - self.openedAt))
+    }
+
+    func markOpened() {
+        self.openedAt = CACurrentMediaTime()
+    }
+
+    func markClosed() {
+        self.closedAt = CACurrentMediaTime()
+    }
+
+    func perform(_ action: @escaping () -> Void) {
+        let remaining = QrStudioMenuCooldown.interval - (CACurrentMediaTime() - self.closedAt)
+        guard remaining > 0.0 else {
+            action()
+            return
+        }
+        guard self.pending == nil else {
+            return
+        }
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.pending = nil
+            action()
+        }
+        self.pending = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining, execute: workItem)
+    }
+
+    func cancel() {
+        self.pending?.cancel()
+        self.pending = nil
     }
 }
 

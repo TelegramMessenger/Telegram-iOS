@@ -506,6 +506,14 @@ public class GlassBackgroundView: UIView {
     private var nativeView: UIVisualEffectView?
     private var nativeViewClippingContext: ClippingShapeContext?
     private let nativeParamsView: EffectSettingsContainerView?
+
+    public var nativeBlurRadius: CGFloat? {
+        didSet {
+            if self.nativeBlurRadius != oldValue {
+                self.applyNativeBlurRadius()
+            }
+        }
+    }
     
     private let foregroundView: UIImageView?
     private let shadowView: UIImageView?
@@ -877,6 +885,28 @@ public class GlassBackgroundView: UIView {
     override public func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
     }
+
+    private func applyNativeBlurRadius() {
+        guard let nativeParamsView = self.nativeParamsView else {
+            return
+        }
+        let radius = Double(self.nativeBlurRadius ?? 0.0)
+        if radius == 0.0 && nativeParamsView.glassBlurRadius == 0.0 {
+            return
+        }
+        nativeParamsView.glassBlurRadius = radius
+        EffectSettingsContainerView.applyGlassBlurRadius(radius, toLayerTree: nativeParamsView.layer, depth: 0)
+    }
+
+    public static var morphBlurRadius: CGFloat? {
+        get {
+            let value = EffectSettingsContainerView.morphGlassBlurRadius
+            return value > 0.0 ? CGFloat(value) : nil
+        }
+        set {
+            EffectSettingsContainerView.morphGlassBlurRadius = Double(newValue ?? 0.0)
+        }
+    }
 }
 
 public final class GlassBackgroundContainerView: UIView {
@@ -1000,6 +1030,26 @@ public final class GlassBackgroundContainerView: UIView {
         return result
     }
     
+    public var nativeBlurRadius: CGFloat? {
+        didSet {
+            if self.nativeBlurRadius != oldValue {
+                self.applyNativeBlurRadius()
+            }
+        }
+    }
+
+    private func applyNativeBlurRadius() {
+        guard let nativeParamsView = self.nativeParamsView else {
+            return
+        }
+        let radius = Double(self.nativeBlurRadius ?? 0.0)
+        if radius == 0.0 && nativeParamsView.glassBlurRadius == 0.0 {
+            return
+        }
+        nativeParamsView.glassBlurRadius = radius
+        EffectSettingsContainerView.applyGlassBlurRadius(radius, toLayerTree: nativeParamsView.layer, depth: 0)
+    }
+
     public func update(size: CGSize, isDark: Bool, transition: ComponentTransition) {
         if let nativeParamsView = self.nativeParamsView, let nativeView = self.nativeView {
             nativeParamsView.lumaMin = isDark ? 0.0 : 0.8
@@ -1648,6 +1698,15 @@ public final class GlassContextExtractableContainer: UIView, ContextExtractableC
     }
     
     private let glassView: GlassBackgroundView
+
+    public var nativeBlurRadius: CGFloat? {
+        get {
+            return self.glassView.nativeBlurRadius
+        }
+        set {
+            self.glassView.nativeBlurRadius = newValue
+        }
+    }
     /// The tint the glass was last given.
     public var glassTintColor: GlassBackgroundView.TintColor? {
         return self.normalParams?.tintColor
@@ -1760,6 +1819,25 @@ public final class GlassContextExtractableContainer: UIView, ContextExtractableC
             mappedTransition = ComponentTransition(animation: .curve(duration: duration, curve: .bounce(stiffness: stiffness, damping: damping)))
         }
         
+        let glassSize: CGSize
+        switch self.state {
+        case .normal:
+            glassSize = normalParams.size
+        case let .extracted(size, _, extractionState):
+            switch extractionState {
+            case .animatedOut:
+                glassSize = normalParams.size
+            case .animatedIn:
+                glassSize = size
+            }
+        }
+        let glassFrame = CGRect(origin: CGPoint(), size: glassSize)
+        if self.isGlassLent {
+            self.glassFrameBeforeLending = glassFrame
+        } else {
+            mappedTransition.setFrame(view: self.glassView, frame: glassFrame)
+        }
+        
         switch self.state {
         case .normal:
             mappedTransition.setAlpha(view: self.normalContentView, alpha: 1.0)
@@ -1870,6 +1948,13 @@ private func glassCornerRadiusKeyframes(_ view: UIView?, sizes: [CGSize], timing
     addNavigationKeyframes(to: view.layer, key: "navigationGlass.cornerRadius", keyPath: "cornerRadius", values: sizes.map { NSNumber(value: Float(radius($0))) }, timing: timing)
 }
 
+private func glassCornerRadiusKeyframes(_ view: UIView?, radii: [CGFloat], timing: NavigationKeyframeTiming) {
+    guard let view else {
+        return
+    }
+    addNavigationKeyframes(to: view.layer, key: "navigationGlass.cornerRadius", keyPath: "cornerRadius", values: radii.map { NSNumber(value: Float(max(0.0, $0))) }, timing: timing)
+}
+
 extension GlassBackgroundView {
     /// Changes the glass's size along `width`/`height` (animation time from `timing`'s origin; corner radius half the
     /// shorter side) on the render server. The model takes the final size, and every view the glass lays out by its size
@@ -1881,24 +1966,31 @@ extension GlassBackgroundView {
 
     /// The same, from a size per sample of `timing`.
     public func animateShape(sizes: [CGSize], timing: NavigationKeyframeTiming, isDark: Bool, tintColor: TintColor) {
-        guard let last = sizes.last else {
+        self.animateShape(sizes: sizes, cornerRadii: sizes.map { min($0.width, $0.height) * 0.5 }, timing: timing, isDark: isDark, tintColor: tintColor)
+    }
+
+    /// The same with a corner radius per sample (an expansion's card: a capsule while short, the screen's corners once
+    /// tall). The legacy glass's rim image is made once for the last radius.
+    public func animateShape(sizes: [CGSize], cornerRadii: [CGFloat], timing: NavigationKeyframeTiming, isDark: Bool, tintColor: TintColor) {
+        guard let last = sizes.last, let lastRadius = cornerRadii.last, sizes.count == cornerRadii.count else {
             return
         }
-        self.update(size: last, cornerRadius: min(last.width, last.height) * 0.5, isDark: isDark, tintColor: tintColor, transition: .immediate)
+        self.update(size: last, cornerRadius: lastRadius, isDark: isDark, tintColor: tintColor, transition: .immediate)
         let shadowInset: CGFloat = 32.0
         let filling: (CGSize) -> CGRect = { CGRect(origin: CGPoint(), size: $0) }
         glassShapeKeyframes(self.nativeParamsView, sizes: sizes, timing: timing, frame: filling)
         glassShapeKeyframes(self.nativeView, sizes: sizes, timing: timing, frame: filling)
-        glassCornerRadiusKeyframes(self.nativeView, sizes: sizes, timing: timing, radius: { min($0.width, $0.height) * 0.5 })
+        glassCornerRadiusKeyframes(self.nativeView, radii: cornerRadii, timing: timing)
         glassShapeKeyframes(self.maskContainerView, sizes: sizes, timing: timing, frame: { CGRect(origin: CGPoint(), size: CGSize(width: $0.width + shadowInset * 2.0, height: $0.height + shadowInset * 2.0)) })
         glassShapeKeyframes(self.maskContentView, sizes: sizes, timing: timing, frame: { CGRect(origin: CGPoint(x: shadowInset, y: shadowInset), size: $0) })
         glassShapeKeyframes(self.contentContainer, sizes: sizes, timing: timing, frame: filling)
         if tintColor.innerColor != nil, let innerBackgroundView = self.innerBackgroundView {
             let inset = tintColor.innerInset
             glassShapeKeyframes(innerBackgroundView, sizes: sizes, timing: timing, frame: { CGRect(origin: CGPoint(), size: $0).insetBy(dx: inset, dy: inset) })
-            glassCornerRadiusKeyframes(innerBackgroundView, sizes: sizes, timing: timing, radius: { min($0.width, $0.height) * 0.5 - inset })
+            glassCornerRadiusKeyframes(innerBackgroundView, radii: cornerRadii.map { $0 - inset }, timing: timing)
         }
         glassShapeKeyframes(self.legacyView, sizes: sizes, timing: timing, frame: filling)
+        glassCornerRadiusKeyframes(self.legacyView, radii: cornerRadii, timing: timing)
         glassShapeKeyframes(self.legacyHighlightContainerView, sizes: sizes, timing: timing, frame: filling)
         glassShapeKeyframes(self.foregroundView, sizes: sizes, timing: timing, frame: { CGRect(origin: CGPoint(), size: $0).insetBy(dx: -shadowInset, dy: -shadowInset) })
         glassShapeKeyframes(self.shadowView, sizes: sizes, timing: timing, frame: { CGRect(origin: CGPoint(), size: $0).insetBy(dx: -shadowInset, dy: -shadowInset) })
