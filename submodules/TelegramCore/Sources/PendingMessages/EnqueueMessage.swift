@@ -63,9 +63,15 @@ public struct EngineMessageReplyQuote: Codable, Equatable {
     public var richText: [RichText]?
     
     public init(text: String, offset: Int?, entities: [MessageTextEntity], media: Media?, richText: [RichText]? = nil) {
-        self.text = text
+        if text.isEmpty, let richText {
+            let flat = richReplyQuoteTextAndEntities(richText)
+            self.text = flat.text
+            self.entities = entities.isEmpty ? flat.entities : entities
+        } else {
+            self.text = text
+            self.entities = entities
+        }
         self.offset = offset
-        self.entities = entities
         self.media = media
         self.richText = richText
     }
@@ -84,9 +90,17 @@ public struct EngineMessageReplyQuote: Codable, Equatable {
         }
         
         if let richTextData = try container.decodeIfPresent(Data.self, forKey: .richText) {
-            self.richText = PostboxDecoder(buffer: MemoryBuffer(data: richTextData)).decodeObjectArrayWithDecoderForKey("f") as [RichText]
+            let richTextDecoder = PostboxDecoder(buffer: MemoryBuffer(data: richTextData))
+            self.richText = richTextDecoder.decodeObjectArrayWithDecoderForKey(richTextDecoder.containsKey("f") ? "f" : "r") as [RichText]
         } else {
             self.richText = nil
+        }
+        if self.text.isEmpty, let richText = self.richText {
+            let flat = richReplyQuoteTextAndEntities(richText)
+            self.text = flat.text
+            if self.entities.isEmpty {
+                self.entities = flat.entities
+            }
         }
     }
     
