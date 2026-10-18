@@ -39,7 +39,7 @@ func _internal_exportNoPaidMessagesToken(account: Account, revoke: Bool, tempora
         case let .exportedNoPaidMessagesToken(data):
             return ExportedNoPaidMessagesToken(token: data.token, url: data.url, expires: data.expires)
         case let .exportedNoPaidMessagesTokenLegacy(data):
-            return ExportedNoPaidMessagesToken(token: data.token, url: data.url, expires: data.expires)
+            return ExportedNoPaidMessagesToken(token: data.token, url: data.url ?? "", expires: data.expires)
         }
     }
 }
