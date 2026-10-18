@@ -38,7 +38,8 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     private weak var topView: UIView?
     private var size = CGSize()
 
-    private let glassContainer = GlassBackgroundContainerView(spacing: 30.0)
+    /// Built again in `begin` when the drops must merge closer (`ExpansionGeometry.dropMergeSpacing`).
+    private var glassContainer = GlassBackgroundContainerView(spacing: 30.0)
     private let originDrop = GlassBackgroundView()
     /// When the drops' container went on screen (`glassContainerWarmUp`).
     private var glassContainerShownAt: Double = 0.0
@@ -107,6 +108,18 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         let rest: CATransform3D
     }
     private var followers: [Follower] = []
+    /// A view of the page below the header (`NavigationExpansionDestinationLoan.pageViews`, `pageEdgeViews`), measured
+    /// before anything is lent: how many screen points one of its superlayer's points is, vertically, and its own
+    /// transform.
+    private struct PageRider {
+        let layer: CALayer
+        let unit: CGFloat
+        let rest: CATransform3D
+        /// An edge's (`pageEdgeViews`): how many screen points one of its own points is, vertically, and its own sublayer
+        /// transform, which takes its content back to where it stands.
+        let content: (unit: CGFloat, rest: CATransform3D)?
+    }
+    private var pageRiders: [PageRider] = []
     private var tintLink: SharedDisplayLinkDriver.Link?
     private var tintTimeline: (timeline: NavigationExpansionTimeline, fills: [CGFloat])?
     private var appliedTintFill: CGFloat = -1.0
@@ -142,7 +155,15 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     public func begin(topView: UIView, bottomView: UIView, size: CGSize, time: CGFloat, isOpening: Bool) {
         self.topView = topView
         self.size = size
-        guard let screen = topView.superview, let sourceLoan = self.source.lendExpansionSource(in: screen) else {
+        guard let container = topView.superview else {
+            return
+        }
+        // Measured where the renderer draws (its screen-sized view in the screens' container), not in the container: a
+        // conversion into the container includes the container's own sublayer transform, which shifts the screens
+        // beneath a modal and is still in place when a pop that also removes the modal begins. Measured so, the
+        // geometry keeps no shift, and the renderer's views follow the container's transform as it animates away.
+        let screen: UIView = self.view.superview === container ? self.view : container
+        guard let sourceLoan = self.source.lendExpansionSource(in: screen) else {
             return
         }
         guard let destinationLoan = self.destination.lendExpansionDestination(in: screen) else {
@@ -162,6 +183,16 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
                 self.touchedLayers.append(view.layer)
             }
         }
+        for (view, isEdge) in destinationLoan.pageViews.map({ ($0, false) }) + destinationLoan.pageEdgeViews.map({ ($0, true) }) {
+            guard let superlayer = view.layer.superlayer else {
+                continue
+            }
+            let point = CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0)
+            let unit = superlayer.convert(point, to: screen.layer).height
+            let content = isEdge ? (unit: view.layer.convert(point, to: screen.layer).height, rest: view.layer.sublayerTransform) : nil
+            self.pageRiders.append(PageRider(layer: view.layer, unit: unit, rest: view.layer.transform, content: content))
+            self.touchedLayers.append(view.layer)
+        }
 
         var labels: [ExpansionLabelGeometry] = []
         for (index, sourceLabel) in sourceLoan.labels.enumerated() where index < destinationLoan.labels.count {
@@ -172,6 +203,9 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         self.choreography = ExpansionChoreography(geometry: geometry, path: self.destination.expansionPath, duration: self.openSpring.response)
 
         // Under the upper screen: the drops, merging.
+        if self.glassContainer.spacing != geometry.dropMergeSpacing {
+            self.glassContainer = GlassBackgroundContainerView(spacing: geometry.dropMergeSpacing)
+        }
         self.glassContainer.frame = CGRect(origin: CGPoint(), size: size)
         self.glassContainer.update(size: size, isDark: sourceLoan.isDark, transition: .immediate)
         self.shadowView.frame = CGRect(origin: CGPoint(), size: size)
@@ -306,14 +340,17 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         return self.choreography?.frame(ExpansionClock(time: time, isOpening: isOpening), press: self.press(at: sampleTime))
     }
 
+    /// The photo's shape in its view's own points, which the wrapper scales on each axis apart (the expanded photo, taller
+    /// than wide, into the flying circle): a corner round on screen is an ellipse there.
     private func photoPath(_ frame: ExpansionFrame, rest: CGRect) -> CGPath? {
         guard let photo = frame.photo, rest.width > 0.0, rest.height > 0.0 else {
             return nil
         }
-        let scaleX = photo.width / rest.width
-        let scaleY = photo.height / rest.height
-        let k = max(0.0001, scaleX)
-        return navigationExpansionRoundedPath(rect: CGRect(origin: CGPoint(), size: rest.size), top: frame.photoTopCornerRadius / k, bottom: frame.photoCornerRadius / max(0.0001, scaleY))
+        let scaleX = max(0.0001, photo.width / rest.width)
+        let scaleY = max(0.0001, photo.height / rest.height)
+        let top = CGSize(width: frame.photoTopCornerRadius / scaleX, height: frame.photoTopCornerRadius / scaleY)
+        let bottom = CGSize(width: frame.photoCornerRadius / scaleX, height: frame.photoCornerRadius / scaleY)
+        return navigationExpansionRoundedPath(rect: CGRect(origin: CGPoint(), size: rest.size), top: top, bottom: bottom)
     }
 
     private func photoTransform(_ frame: ExpansionFrame, rest: CGRect) -> (center: CGPoint, transform: CATransform3D)? {
@@ -334,6 +371,18 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         let dx = (target.x - follower.anchor.x) / max(follower.unit.width, 0.0001)
         let dy = (target.y - follower.anchor.y) / max(follower.unit.height, 0.0001)
         return CATransform3DConcat(CATransform3DConcat(follower.rest, CATransform3DMakeScale(scale, scale, 1.0)), CATransform3DMakeTranslation(dx, dy, 0.0))
+    }
+
+    /// A page view's transform with the page `page` points below its resting place: after its own, in its superlayer's
+    /// points.
+    private func pageTransform(_ rider: PageRider, page: CGFloat) -> CATransform3D {
+        return CATransform3DConcat(rider.rest, CATransform3DMakeTranslation(0.0, page / max(rider.unit, 0.0001), 0.0))
+    }
+
+    /// An edge's sublayer transform with the page `page` points below its resting place: its content as far back, in its
+    /// own points, so only the edge moves.
+    private func pageContentTransform(_ rider: PageRider, page: CGFloat) -> CATransform3D? {
+        return rider.content.map { CATransform3DConcat($0.rest, CATransform3DMakeTranslation(0.0, -page / max($0.unit, 0.0001), 0.0)) }
     }
 
     private func color(_ host: LabelHost, ink: CGFloat) -> UIColor {
@@ -403,6 +452,12 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             for view in [view] + companions {
                 view.alpha = a.alpha
                 view.layer.transform = CATransform3DScale(CATransform3DMakeTranslation(0.0, a.offset, 0.0), a.scale, a.scale, 1.0)
+            }
+        }
+        for rider in self.pageRiders {
+            rider.layer.transform = self.pageTransform(rider, page: f.page)
+            if let content = self.pageContentTransform(rider, page: f.page) {
+                rider.layer.sublayerTransform = content
             }
         }
         for view in destinationLoan.backgroundViews {
@@ -554,6 +609,12 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
                 add(view.layer, "transform", appear.map { NSValue(caTransform3D: CATransform3DScale(CATransform3DMakeTranslation(0.0, $0.offset, 0.0), $0.scale, $0.scale, 1.0)) })
             }
         }
+        for rider in self.pageRiders {
+            add(rider.layer, "transform", frames.map { NSValue(caTransform3D: self.pageTransform(rider, page: $0.page)) })
+            if rider.content != nil {
+                add(rider.layer, "sublayerTransform", frames.compactMap { self.pageContentTransform(rider, page: $0.page).map { NSValue(caTransform3D: $0) } })
+            }
+        }
         for view in destinationLoan.backgroundViews {
             add(view.layer, "opacity", frames.map { number($0.background) })
         }
@@ -646,6 +707,13 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             follower.layer.transform = follower.rest
         }
         self.followers = []
+        for rider in self.pageRiders {
+            rider.layer.transform = rider.rest
+            if let content = rider.content {
+                rider.layer.sublayerTransform = content.rest
+            }
+        }
+        self.pageRiders = []
         self.topView?.layer.mask = nil
         self.topView?.transform = .identity
         if let destinationLoan = self.destinationLoan {
@@ -752,8 +820,16 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         return photo < content && self.overlayHost.superview === self.cardContentView
     }
+    /// The photo's mask's path, in the coordinates of the layer it masks.
+    var photoMaskForTesting: (wrapper: CALayer, path: CGPath?) {
+        return (self.photoWrapper.layer, self.photoMask.path)
+    }
     var overlayMaskFrameForTesting: CGRect {
         return self.overlayMask.frame
+    }
+    /// The merge spacing of the drops' container on screen (nan without one).
+    var glassContainerSpacingForTesting: CGFloat {
+        return (self.underView.subviews.first(where: { $0 is GlassBackgroundContainerView }) as? GlassBackgroundContainerView)?.spacing ?? .nan
     }
     var dropsInContainerForTesting: Bool {
         return self.originDrop.superview === self.glassContainer.contentView
@@ -763,22 +839,27 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     }
 }
 
-/// A rectangle with its own top and bottom corner radii, drawn with the same elements whatever the radii (four arcs,
-/// zero-radius ones included), so Core Animation can interpolate between two of them.
-func navigationExpansionRoundedPath(rect: CGRect, top: CGFloat, bottom: CGFloat) -> CGPath {
-    let maxRadius = min(rect.width, rect.height) * 0.5
-    let t = min(max(top, 0.0), maxRadius)
-    let b = min(max(bottom, 0.0), maxRadius)
+/// A rectangle with its own top and bottom corner radii, across and down (elliptical corners), drawn with the same
+/// elements whatever the radii (one cubic per corner, zero-radius ones included), so Core Animation can interpolate
+/// between two of them.
+func navigationExpansionRoundedPath(rect: CGRect, top: CGSize, bottom: CGSize) -> CGPath {
+    func clamped(_ radius: CGSize) -> CGSize {
+        return CGSize(width: min(max(radius.width, 0.0), rect.width * 0.5), height: min(max(radius.height, 0.0), rect.height * 0.5))
+    }
+    let t = clamped(top)
+    let b = clamped(bottom)
+    // A quarter ellipse's control points lie this far along its tangents (a cubic's quarter circle).
+    let k: CGFloat = 0.5522847498
     let path = CGMutablePath()
-    path.move(to: CGPoint(x: rect.minX + t, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX - t, y: rect.minY))
-    path.addArc(center: CGPoint(x: rect.maxX - t, y: rect.minY + t), radius: t, startAngle: -.pi / 2.0, endAngle: 0.0, clockwise: false)
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - b))
-    path.addArc(center: CGPoint(x: rect.maxX - b, y: rect.maxY - b), radius: b, startAngle: 0.0, endAngle: .pi / 2.0, clockwise: false)
-    path.addLine(to: CGPoint(x: rect.minX + b, y: rect.maxY))
-    path.addArc(center: CGPoint(x: rect.minX + b, y: rect.maxY - b), radius: b, startAngle: .pi / 2.0, endAngle: .pi, clockwise: false)
-    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + t))
-    path.addArc(center: CGPoint(x: rect.minX + t, y: rect.minY + t), radius: t, startAngle: .pi, endAngle: .pi * 1.5, clockwise: false)
+    path.move(to: CGPoint(x: rect.minX + t.width, y: rect.minY))
+    path.addLine(to: CGPoint(x: rect.maxX - t.width, y: rect.minY))
+    path.addCurve(to: CGPoint(x: rect.maxX, y: rect.minY + t.height), control1: CGPoint(x: rect.maxX - t.width * (1.0 - k), y: rect.minY), control2: CGPoint(x: rect.maxX, y: rect.minY + t.height * (1.0 - k)))
+    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - b.height))
+    path.addCurve(to: CGPoint(x: rect.maxX - b.width, y: rect.maxY), control1: CGPoint(x: rect.maxX, y: rect.maxY - b.height * (1.0 - k)), control2: CGPoint(x: rect.maxX - b.width * (1.0 - k), y: rect.maxY))
+    path.addLine(to: CGPoint(x: rect.minX + b.width, y: rect.maxY))
+    path.addCurve(to: CGPoint(x: rect.minX, y: rect.maxY - b.height), control1: CGPoint(x: rect.minX + b.width * (1.0 - k), y: rect.maxY), control2: CGPoint(x: rect.minX, y: rect.maxY - b.height * (1.0 - k)))
+    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + t.height))
+    path.addCurve(to: CGPoint(x: rect.minX + t.width, y: rect.minY), control1: CGPoint(x: rect.minX, y: rect.minY + t.height * (1.0 - k)), control2: CGPoint(x: rect.minX + t.width * (1.0 - k), y: rect.minY))
     path.closeSubpath()
     return path
 }
