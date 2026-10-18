@@ -2721,53 +2721,79 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
 }
 
 func resolveStories<T>(postbox: Postbox, source: FetchMessageHistoryHoleSource, accountPeerId: PeerId, storyIds: Set<StoryId>, additionalPeers: AccumulatedPeers, result: T) -> Signal<T, NoError> {
-    var storyBuckets: [PeerId: [Int32]] = [:]
-    for id in storyIds {
-        if storyBuckets[id.peerId] == nil {
-            storyBuckets[id.peerId] = []
+    return Signal { subscriber in
+        let cancelled = Atomic<Bool>(value: false)
+        let disposable = (postbox.transaction { transaction -> [PeerId: [Int32]] in
+            guard !cancelled.with({ $0 }) else { return [:] }
+            var buckets: [PeerId: [Int32]] = [:]
+            for id in storyIds where id.id > 0 {
+                if case let .item(item) = transaction.getStory(id: id)?.get(Stories.StoredItem.self), item.id == id.id { continue }
+                if let existing = _internal_existingStoryItem(transaction: transaction, peerId: id.peerId, id: id.id), let entry = CodableEntry(Stories.StoredItem.item(existing)) {
+                    transaction.setStory(id: id, value: entry)
+                } else {
+                    buckets[id.peerId, default: []].append(id.id)
+                }
+            }
+            return buckets
         }
-        storyBuckets[id.peerId]?.append(id.id)
-    }
-    
-    var signals: [Signal<Never, NoError>] = []
-    for (peerId, allIds) in storyBuckets {
-        var idOffset = 0
-        while idOffset < allIds.count {
-            let bucketLength = min(100, allIds.count - idOffset)
-            let ids = Array(allIds[idOffset ..< (idOffset + bucketLength)])
-            signals.append(_internal_getStoriesById(accountPeerId: accountPeerId, postbox: postbox, source: source, peerId: peerId, peerReference: additionalPeers.get(peerId).flatMap(PeerReference.init), ids: ids, allowFloodWait: false)
-            |> mapToSignal { result -> Signal<Never, NoError> in
-                if let result = result {
-                    return postbox.transaction { transaction -> Void in
-                        for id in ids {
-                            let current = transaction.getStory(id: StoryId(peerId: peerId, id: id))
-                            var updated: CodableEntry?
-                            if let updatedItem = result.first(where: { $0.id == id }) {
-                                if let entry = CodableEntry(updatedItem) {
-                                    updated = entry
-                                }
-                            } else {
-                                updated = CodableEntry(data: Data())
+        |> mapToSignal { buckets -> Signal<T, NoError> in
+            guard !cancelled.with({ $0 }) else { return .complete() }
+            var signals: [Signal<Never, NoError>] = []
+            for (peerId, unsortedIds) in buckets {
+                let allIds = unsortedIds.sorted()
+                var offset = 0
+                while offset < allIds.count {
+                    let length = min(100, allIds.count - offset)
+                    let ids = Array(allIds[offset ..< offset + length])
+                    signals.append(_internal_getStoriesById(accountPeerId: accountPeerId, postbox: postbox, source: source, peerId: peerId, peerReference: additionalPeers.get(peerId).flatMap(PeerReference.init), ids: ids, allowFloodWait: false)
+                    |> mapToSignal { fetched -> Signal<Never, NoError> in
+                        guard let fetched else { return .complete() }
+                        let lease = fetched.lease
+                        return postbox.transaction { transaction in
+                            guard !cancelled.with({ $0 }) else { return }
+                            let parsed: StoriesByIdResult
+                            switch fetched.stories {
+                            case let .stories(data):
+                                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: AccumulatedPeers(transaction: transaction, chats: data.chats, users: data.users))
+                                parsed = _internal_parseStoriesById(transaction: transaction, peerId: peerId, ids: ids, stories: data.stories)
                             }
-                            if current != updated {
-                                transaction.setStory(id: StoryId(peerId: peerId, id: id), value: updated ?? CodableEntry(data: Data()))
+                            var snapshots: [Int32: StoryRefreshSnapshot] = [:]
+                            for id in ids where parsed.missingIds.contains(id) || parsed.items.contains(where: { $0.id == id }) {
+                                snapshots[id] = StoryRefreshSnapshot(transaction: transaction, peerId: peerId, id: id)
+                            }
+                            let accepted = lease.context.take(snapshots, for: lease.request)
+                            if !accepted.isEmpty { _internal_invalidatePeerStoryPoll(postbox: postbox, peerId: peerId) }
+                            for id in ids where accepted[id] != nil {
+                                let storyId = StoryId(peerId: peerId, id: id)
+                                let updated: CodableEntry
+                                if let item = parsed.items.first(where: { $0.id == id }), let entry = CodableEntry(item) {
+                                    updated = entry
+                                } else if parsed.missingIds.contains(id) {
+                                    updated = CodableEntry(data: Data())
+                                } else {
+                                    continue
+                                }
+                                if transaction.getStory(id: storyId) != updated { transaction.setStory(id: storyId, value: updated) }
+                                if let previous = snapshots[id] {
+                                    lease.context.advance(peerId: peerId, id: id, from: previous, to: StoryRefreshSnapshot(transaction: transaction, peerId: peerId, id: id))
+                                }
                             }
                         }
-                    }
-                    |> ignoreValues
-                } else {
-                    return .complete()
+                        |> ignoreValues
+                    })
+                    offset += length
                 }
-            })
-            idOffset += bucketLength
+            }
+            return combineLatest(signals)
+            |> ignoreValues
+            |> map { _ -> T in }
+            |> then(.single(result))
+        }).start(next: { subscriber.putNext($0) }, completed: { subscriber.putCompletion() })
+        return ActionDisposable {
+            _ = cancelled.swap(true)
+            disposable.dispose()
         }
     }
-    
-    return combineLatest(signals)
-    |> ignoreValues
-    |> map { _ -> T in
-    }
-    |> then(.single(result))
 }
 
 func resolveAssociatedStories(postbox: Postbox, network: Network, accountPeerId: PeerId, state: AccountMutableState) -> Signal<AccountMutableState, NoError> {
@@ -4108,7 +4134,10 @@ func replayFinalState(
     finalState: AccountFinalState,
     removePossiblyDeliveredMessagesUniqueIds: [Int64: PeerId],
     ignoreDate: Bool,
-    skipVerification: Bool
+    skipVerification: Bool,
+    storyReactionContext: StoryReactionContext? = nil,
+    storyRefreshContext: StoryRefreshContext? = nil,
+    storyViewRefreshContext: StoryViewRefreshContext? = nil
 ) -> AccountReplayedFinalState? {
     if !skipVerification {
         let verified = verifyTransaction(transaction, finalState: finalState.state)
@@ -5552,61 +5581,10 @@ func replayFinalState(
                     transaction.replaceMessageTagSummary(peerId: topicId.peerId, threadId: topicId.threadId, tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: data.unreadPollVoteCount, maxId: data.topMessageId)
                 }
             case let .UpdateStory(peerId, story):
-                var updatedPeerEntries: [StoryItemsTableEntry] = transaction.getStoryItems(peerId: peerId)
-                let previousEntryStory = updatedPeerEntries.first(where: { item in
-                    return item.id == story.id
-                }).flatMap { item -> Stories.Item? in
-                    if let value = item.value.get(Stories.StoredItem.self), case let .item(item) = value {
-                        return item
-                    } else {
-                        return nil
-                    }
-                }
-            
-                if let storedItem = Stories.StoredItem(apiStoryItem: story, existingItem: previousEntryStory, peerId: peerId, transaction: transaction) {
-                    if let currentIndex = updatedPeerEntries.firstIndex(where: { $0.id == storedItem.id }) {
-                        if case .item = storedItem {
-                            if let codedEntry = CodableEntry(storedItem) {
-                                updatedPeerEntries[currentIndex] = StoryItemsTableEntry(value: codedEntry, id: storedItem.id, expirationTimestamp: storedItem.expirationTimestamp, isCloseFriends: storedItem.isCloseFriends, isLiveStream: storedItem.isLiveStream)
-                            }
-                        }
-                    } else {
-                        if let codedEntry = CodableEntry(storedItem) {
-                            updatedPeerEntries.append(StoryItemsTableEntry(value: codedEntry, id: storedItem.id, expirationTimestamp: storedItem.expirationTimestamp, isCloseFriends: storedItem.isCloseFriends, isLiveStream: storedItem.isLiveStream))
-                        }
-                    }
-                    if case .item = storedItem {
-                        if let codedEntry = CodableEntry(storedItem) {
-                            transaction.setStory(id: StoryId(peerId: peerId, id: storedItem.id), value: codedEntry)
-                        }
-                    }
-                } else {
-                    if case let .storyItemDeleted(storyItemDeletedData) = story {
-                        if let index = updatedPeerEntries.firstIndex(where: { $0.id == storyItemDeletedData.id }) {
-                            updatedPeerEntries.remove(at: index)
-                        }
-                    }
-                }
-                
-                var appliedMaxReadId: Int32?
-                if let currentState = transaction.getPeerStoryState(peerId: peerId)?.entry.get(Stories.PeerState.self) {
-                    if let appliedMaxReadIdValue = appliedMaxReadId {
-                        appliedMaxReadId = max(appliedMaxReadIdValue, currentState.maxReadId)
-                    } else {
-                        appliedMaxReadId = currentState.maxReadId
-                    }
-                }
-                
-                transaction.setStoryItems(peerId: peerId, items: updatedPeerEntries)
-                transaction.setPeerStoryState(peerId: peerId, state: Stories.PeerState(
-                    maxReadId: appliedMaxReadId ?? 0
-                ).postboxRepresentation)
-                
-                if let parsedItem = Stories.StoredItem(apiStoryItem: story, peerId: peerId, transaction: transaction) {
-                    storyUpdates.append(InternalStoryUpdate.added(peerId: peerId, item: parsedItem))
-                } else {
-                    storyUpdates.append(InternalStoryUpdate.deleted(peerId: peerId, id: story.id))
-                }
+                _internal_invalidateStoryResolution(postbox: postbox, peerId: peerId, ids: [story.id])
+                storyRefreshContext?.invalidate(peerId: peerId, ids: [story.id])
+                if _internal_storyUpdatesViews(story) { storyViewRefreshContext?.invalidate(peerId: peerId, ids: [story.id]) }
+                storyUpdates.append(contentsOf: _internal_applyStoryUpdate(transaction: transaction, peerId: peerId, story: story, storyReactionContext: storyReactionContext))
             case let .UpdateReadStories(peerId, maxId):
                 var appliedMaxReadId = maxId
                 if let currentState = transaction.getPeerStoryState(peerId: peerId)?.entry.get(Stories.PeerState.self) {
@@ -5623,81 +5601,16 @@ func replayFinalState(
                 configuration.stealthModeState = Stories.StealthModeState(apiMode: data)
                 _internal_setStoryConfigurationState(transaction: transaction, state: configuration)
             case let .UpdateStorySentReaction(peerId, id, reaction):
-                var updatedPeerEntries: [StoryItemsTableEntry] = transaction.getStoryItems(peerId: peerId)
-                
-                if let index = updatedPeerEntries.firstIndex(where: { item in
-                    return item.id == id
-                }) {
-                    if let value = updatedPeerEntries[index].value.get(Stories.StoredItem.self), case let .item(item) = value {
-                        let updatedReaction = MessageReaction.Reaction(apiReaction: reaction)
-                        
-                        let updatedItem: Stories.StoredItem = .item(Stories.Item(
-                            id: item.id,
-                            timestamp: item.timestamp,
-                            expirationTimestamp: item.expirationTimestamp,
-                            media: item.media,
-                            alternativeMediaList: item.alternativeMediaList,
-                            mediaAreas: item.mediaAreas,
-                            text: item.text,
-                            entities: item.entities,
-                            views: _internal_updateStoryViewsForMyReaction(isChannel: peerId.namespace == Namespaces.Peer.CloudChannel, views: item.views, previousReaction: item.myReaction, reaction: updatedReaction),
-                            privacy: item.privacy,
-                            isPinned: item.isPinned,
-                            isExpired: item.isExpired,
-                            isPublic: item.isPublic,
-                            isCloseFriends: item.isCloseFriends,
-                            isContacts: item.isContacts,
-                            isSelectedContacts: item.isSelectedContacts,
-                            isForwardingDisabled: item.isForwardingDisabled,
-                            isEdited: item.isEdited,
-                            isMy: item.isMy,
-                            myReaction: updatedReaction,
-                            forwardInfo: item.forwardInfo,
-                            music: item.music,
-                            authorId: item.authorId,
-                            folderIds: item.folderIds
-                        ))
-                        if let entry = CodableEntry(updatedItem) {
-                            updatedPeerEntries[index] = StoryItemsTableEntry(value: entry, id: item.id, expirationTimestamp: item.expirationTimestamp, isCloseFriends: item.isCloseFriends, isLiveStream: item.isLiveStream)
-                        }
-                    }
+                _internal_invalidateStoryResolution(postbox: postbox, peerId: peerId, ids: [id])
+                storyRefreshContext?.invalidate(peerId: peerId, ids: [id])
+                storyViewRefreshContext?.invalidate(peerId: peerId, ids: [id])
+                var updatedReaction = MessageReaction.Reaction(apiReaction: reaction)
+                if let storyReactionContext, let pendingReaction = storyReactionContext.pendingReaction(for: StoryId(peerId: peerId, id: id)) {
+                    if updatedReaction != pendingReaction { storyReactionContext.requireRefresh(for: StoryId(peerId: peerId, id: id)) }
+                    updatedReaction = pendingReaction
                 }
-                transaction.setStoryItems(peerId: peerId, items: updatedPeerEntries)
-                
-                if let value = transaction.getStory(id: StoryId(peerId: peerId, id: id))?.get(Stories.StoredItem.self), case let .item(item) = value {
-                    let updatedReaction = MessageReaction.Reaction(apiReaction: reaction)
-                    
-                    let updatedItem: Stories.StoredItem = .item(Stories.Item(
-                        id: item.id,
-                        timestamp: item.timestamp,
-                        expirationTimestamp: item.expirationTimestamp,
-                        media: item.media,
-                        alternativeMediaList: item.alternativeMediaList,
-                        mediaAreas: item.mediaAreas,
-                        text: item.text,
-                        entities: item.entities,
-                        views: _internal_updateStoryViewsForMyReaction(isChannel: peerId.namespace == Namespaces.Peer.CloudChannel, views: item.views, previousReaction: item.myReaction, reaction: updatedReaction),
-                        privacy: item.privacy,
-                        isPinned: item.isPinned,
-                        isExpired: item.isExpired,
-                        isPublic: item.isPublic,
-                        isCloseFriends: item.isCloseFriends,
-                        isContacts: item.isContacts,
-                        isSelectedContacts: item.isSelectedContacts,
-                        isForwardingDisabled: item.isForwardingDisabled,
-                        isEdited: item.isEdited,
-                        isMy: item.isMy,
-                        myReaction: MessageReaction.Reaction(apiReaction: reaction),
-                        forwardInfo: item.forwardInfo,
-                        music: item.music,
-                        authorId: item.authorId,
-                        folderIds: item.folderIds
-                    ))
-                    if let entry = CodableEntry(updatedItem) {
-                        transaction.setStory(id: StoryId(peerId: peerId, id: id), value: entry)
-                        storyUpdates.append(InternalStoryUpdate.added(peerId: peerId, item: updatedItem))
-                    }
-                }
+                _ = _internal_applyStoryReaction(transaction: transaction, peerId: peerId, id: id, reaction: updatedReaction)
+                storyUpdates.append(.updateMyReaction(peerId: peerId, id: id, reaction: updatedReaction))
             case let .UpdateNewAuthorization(isUnconfirmed, hash, date, device, location):
                 let id = NewSessionReview.Id(id: hash)
                 if isUnconfirmed {
