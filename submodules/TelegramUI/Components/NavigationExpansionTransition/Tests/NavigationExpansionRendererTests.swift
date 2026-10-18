@@ -16,6 +16,10 @@ private final class FakeSource: NavigationExpansionSourceProviding {
     /// The title's text layer (a `SplitTintTextView`'s tint layer), and how the title is coloured.
     let titleTintLayer = CALayer()
     var titleColoring: NavigationExpansionLabel.Coloring = .recolor(.black)
+    /// The title pill, where the geometry's is not wanted.
+    var origin: CGRect?
+    /// A view whose frame is the title pill, measured in the space it is lent in (as the chat's pill is).
+    var originView: UIView?
 
     init(screen: UIView) {
         self.titleView.layer.addSublayer(self.titleTintLayer)
@@ -35,7 +39,8 @@ private final class FakeSource: NavigationExpansionSourceProviding {
     func lendExpansionSource(in screenView: UIView) -> NavigationExpansionSourceLoan? {
         self.lends += 1
         let g = makeExpansionGeometry()
-        return NavigationExpansionSourceLoan(origin: g.origin, originTint: .init(kind: .panel), isDark: false, companion: g.companion, companionPhotoDiameter: 38.0, companionView: self.avatarView, labels: [
+        let measuredOrigin = self.originView.map { $0.convert($0.bounds, to: screenView) }
+        return NavigationExpansionSourceLoan(origin: measuredOrigin ?? self.origin ?? g.origin, originTint: .init(kind: .panel), isDark: false, companion: g.companion, companionPhotoDiameter: 38.0, companionView: self.avatarView, labels: [
             NavigationExpansionLabel(view: self.titleView, textCenter: CGPoint(x: 48.0, y: 10.0), textSize: CGSize(width: 96.0, height: 20.0), screenCenter: g.labels[0].sourceCenter, coloring: self.titleColoring),
             NavigationExpansionLabel(view: self.statusView, textCenter: CGPoint(x: 40.0, y: 7.0), textSize: CGSize(width: 80.0, height: 14.0), screenCenter: g.labels[1].sourceCenter, coloring: .recolor(.gray))
         ], press: .none)
@@ -63,6 +68,10 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
     var overlays: [UIView] = []
     /// Views around the status that keep their place beside it (the profile's level, username, balance).
     var statusFollowers: [UIView] = []
+    /// The page below the header, which rides the status (the profile's list and music strip).
+    var pageViews: [UIView] = []
+    /// Views clipping at the page's top edge (the profile's cover).
+    var pageEdgeViews: [UIView] = []
     var path: ExpansionPath = .origin
     var lends = 0
     var returns = 0
@@ -91,10 +100,11 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
     func lendExpansionDestination(in screenView: UIView) -> NavigationExpansionDestinationLoan? {
         self.lends += 1
         let g = makeExpansionGeometry()
-        return NavigationExpansionDestinationLoan(avatar: g.avatar, photo: g.photo, avatarView: self.avatarView, avatarRestFrame: g.avatar!, labels: [
+        // On the photo path its avatar view is the expanded photo, as the profile's is.
+        return NavigationExpansionDestinationLoan(avatar: g.avatar, photo: g.photo, avatarView: self.avatarView, avatarRestFrame: self.path == .photo ? g.photo! : g.avatar!, labels: [
             NavigationExpansionLabel(view: self.titleView, textCenter: CGPoint(x: 79.0, y: 17.0), textSize: CGSize(width: 158.0, height: 34.0), screenCenter: g.labels[0].destinationCenter, coloring: .multiply([self.titleView.layer], .white)),
             NavigationExpansionLabel(view: self.statusView, textCenter: CGPoint(x: 65.0, y: 10.0), textSize: CGSize(width: 130.0, height: 20.0), screenCenter: g.labels[1].destinationCenter, coloring: .multiply([self.statusView.layer], .white), followers: self.statusFollowers)
-        ], labelColors: [.white, .white], carriedEdge: g.carriedEdge, appearingViews: self.buttons, appearingCompanions: self.platters.map { [$0] }, overlayViews: self.overlays, backgroundViews: [self.background], listViews: [self.list], patternViews: [], glassTint: .purple, screenCornerRadius: g.screenCornerRadius, backButtonFrame: CGRect(x: 16.0, y: 64.0, width: 44.0, height: 44.0))
+        ], labelColors: [.white, .white], carriedEdge: g.carriedEdge, appearingViews: self.buttons, appearingCompanions: self.platters.map { [$0] }, overlayViews: self.overlays, backgroundViews: [self.background], listViews: [self.list], pageViews: self.pageViews, pageEdgeViews: self.pageEdgeViews, patternViews: [], glassTint: .purple, screenCornerRadius: g.screenCornerRadius, backButtonFrame: CGRect(x: 16.0, y: 64.0, width: 44.0, height: 44.0))
     }
 
     func returnExpansionDestination() {
@@ -111,9 +121,10 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
 }
 
 final class NavigationExpansionRendererTests: XCTestCase {
-    private func make(opening: Bool = true, configureSource: (FakeSource) -> Void = { _ in }, configure: (FakeDestination) -> Void = { _ in }) -> (NavigationExpansionRendererImpl, container: UIView, top: UIView, source: FakeSource, destination: FakeDestination) {
+    private func make(opening: Bool = true, configureContainer: (UIView) -> Void = { _ in }, configureSource: (FakeSource) -> Void = { _ in }, configure: (FakeDestination) -> Void = { _ in }) -> (NavigationExpansionRendererImpl, container: UIView, top: UIView, source: FakeSource, destination: FakeDestination) {
         let size = makeExpansionGeometry().screenSize
         let container = UIView(frame: CGRect(origin: CGPoint(), size: size))
+        configureContainer(container)
         let bottom = UIView(frame: container.bounds)
         let top = UIView(frame: container.bounds)
         container.addSubview(bottom)
@@ -143,6 +154,40 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertEqual(renderer.destinationLabelAlphasForTesting, [0.0, 0.0])
         XCTAssertEqual(destination.buttons.map { $0.alpha }, [0.0, 0.0, 0.0, 0.0])
         XCTAssertEqual(destination.list.alpha, 0.0)
+    }
+
+    // A modal's root container is shifted by its sublayer transform (scaled about its centre, moved down), and a pop
+    // that also removes the modal begins before the shift is animated away. The renderer draws inside that container,
+    // so the shift reaches its views anyway: the card starts on the chat's pill as laid out, not as shifted, and rides
+    // the shift as it goes.
+    func test_begin_underAModalsShift_measuresThePillAsLaidOut() {
+        let g = makeExpansionGeometry()
+        let pill = UIView(frame: g.origin)
+        let (_, _, top, _, _) = self.make(configureContainer: { container in
+            container.layer.sublayerTransform = CATransform3DScale(CATransform3DMakeTranslation(0.0, 27.0, 0.0), 0.92, 0.92, 1.0)
+        }, configureSource: { source in
+            source.home.addSubview(pill)
+            source.originView = pill
+        })
+        guard let mask = top.layer.mask else {
+            return XCTFail("no card mask")
+        }
+        // The conversion passes through the transform and its inverse: equal up to rounding.
+        XCTAssertEqual(mask.frame.minX, g.origin.minX, accuracy: 1e-6)
+        XCTAssertEqual(mask.frame.minY, g.origin.minY, accuracy: 1e-6)
+        XCTAssertEqual(mask.frame.width, g.origin.width, accuracy: 1e-6)
+        XCTAssertEqual(mask.frame.height, g.origin.height, accuracy: 1e-6)
+    }
+
+    // The drops' container merges them no sooner than the chat's pill and capsule stand apart at rest, so they do not
+    // join in a neck as the close lands (or as the open starts) where the pill reaches close to the capsule.
+    func test_dropsContainer_mergesNoCloserThanThePillAndCapsuleRest() {
+        let g = makeExpansionGeometry()
+        let roomy = self.make(opening: false)
+        XCTAssertEqual(roomy.0.glassContainerSpacingForTesting, 30.0, accuracy: 1e-9)
+        let pill = CGRect(x: g.companion!.minX - 10.0 - 250.0, y: g.origin.minY, width: 250.0, height: 44.0)
+        let tight = self.make(opening: false, configureSource: { $0.origin = pill })
+        XCTAssertLessThanOrEqual(tight.0.glassContainerSpacingForTesting, 10.0)
     }
 
     // The bake: the card's mask grows from the pill to the screen on keyframes.
@@ -258,6 +303,38 @@ final class NavigationExpansionRendererTests: XCTestCase {
     func test_photo_liesUnderTheLabels() {
         let (renderer, _, _, _, _) = self.make()
         XCTAssertTrue(renderer.photoIsBelowLabelsForTesting)
+    }
+
+    // On the photo path the photo's view is the expanded photo (402 × 500), scaled on each axis apart into the frame's
+    // photo, down to the flying circle. Its mask's corners are round on screen, so it lands as the chat's avatar's
+    // circle. Corners drawn round in the photo's own points came out 19 pt across and 15 pt down at the circle, its
+    // sides straight for 7 pt, which cut the chat's avatar at the sides until the transition ended.
+    func test_photoPath_maskCornersAreRoundOnScreen() {
+        let (renderer, container, _, _, _) = self.make(opening: false, configure: { $0.path = .photo })
+        let choreography = ExpansionChoreography(geometry: makeExpansionGeometry(), path: .photo, duration: renderer.openSpring.response)
+        for time: CGFloat in [0.0, 0.3, 0.6, 0.9] {
+            renderer.update(time: time, isOpening: false, pose: .none)
+            let frame = choreography.frame(ExpansionClock(time: time, isOpening: false), press: .none)
+            guard let photo = frame.photo, let path = renderer.photoMaskForTesting.path else {
+                return XCTFail("no photo at \(time)")
+            }
+            let wrapper = renderer.photoMaskForTesting.wrapper
+            // The left corners, top and bottom: around each one's centre, just inside its radius and just outside.
+            let corners: [(center: CGPoint, radius: CGFloat, down: CGFloat)] = [
+                (CGPoint(x: photo.minX + frame.photoTopCornerRadius, y: photo.minY + frame.photoTopCornerRadius), frame.photoTopCornerRadius, -1.0),
+                (CGPoint(x: photo.minX + frame.photoCornerRadius, y: photo.maxY - frame.photoCornerRadius), frame.photoCornerRadius, 1.0)
+            ]
+            for corner in corners where corner.radius > 2.0 {
+                for degrees in stride(from: 5.0, through: 85.0, by: 10.0) {
+                    let angle = CGFloat(degrees) * .pi / 180.0
+                    func point(_ distance: CGFloat) -> CGPoint {
+                        return wrapper.convert(CGPoint(x: corner.center.x - cos(angle) * distance, y: corner.center.y + corner.down * sin(angle) * distance), from: container.layer)
+                    }
+                    XCTAssertTrue(path.contains(point(corner.radius - 0.5)), "t=\(time) r=\(corner.radius) at \(degrees)°: inside")
+                    XCTAssertFalse(path.contains(point(corner.radius + 0.5)), "t=\(time) r=\(corner.radius) at \(degrees)°: outside")
+                }
+            }
+        }
     }
 
     // Content that lies on the photo (the profile's header on the photo path: buttons, badges) is lifted above the photo
@@ -623,6 +700,209 @@ final class NavigationExpansionRendererTests: XCTestCase {
             XCTAssertNil(followers!.plain.layer.animation(forKey: "navigationExpansion.transform"))
             XCTAssertNil(followers!.scaled.layer.animation(forKey: "navigationExpansion.transform"))
         }
+    }
+
+    /// The page: one view straight in the upper screen with a transform of its own (the list), one in a container that
+    /// scales it, and one holding the buttons (the profile's buttons' container, which also carries their platters'
+    /// blur).
+    private func makePage(_ destination: FakeDestination) -> (plain: UIView, scaled: UIView, holder: UIView) {
+        let top = destination.top!
+        let plain = UIView(frame: CGRect(x: 0.0, y: 360.0, width: 402.0, height: 514.0))
+        plain.transform = CGAffineTransform(scaleX: 0.9, y: 0.9)
+        top.addSubview(plain)
+        let container = UIView(frame: CGRect(x: 0.0, y: 300.0, width: 402.0, height: 60.0))
+        container.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+        top.addSubview(container)
+        let scaled = UIView(frame: CGRect(x: 20.0, y: 10.0, width: 300.0, height: 24.0))
+        container.addSubview(scaled)
+        let holder = UIView(frame: top.bounds)
+        top.addSubview(holder)
+        for button in destination.buttons {
+            holder.addSubview(button)
+        }
+        destination.pageViews = [plain, scaled, holder]
+        return (plain, scaled, holder)
+    }
+
+    // The page below the header rides the status as one piece: wherever the status's host stands, the page views and
+    // the buttons they hold stand as far from their resting places, overshoot included, each keeping its own transform.
+    // Without it the avatar and the name bounced over a page that held still.
+    func test_page_ridesTheStatus() {
+        var page: (plain: UIView, scaled: UIView, holder: UIView)?
+        var rest: [CGRect] = []
+        let (renderer, container, _, _, destination) = self.make(configure: { destination in
+            page = self.makePage(destination)
+            rest = ([page!.plain, page!.scaled] + destination.buttons).map { $0.convert($0.bounds, to: destination.top!.superview!) }
+        })
+        guard let page else {
+            return XCTFail()
+        }
+        let statusRest = makeExpansionGeometry().labels[1].destinationCenter.y
+        var overshoot: CGFloat = 0.0
+        for time: CGFloat in [0.6, 1.0, 1.04] {
+            renderer.update(time: time, isOpening: true, pose: .none)
+            guard let host = renderer.destinationLabelHostsForTesting.last else {
+                return XCTFail("no status host")
+            }
+            let delta = host.layer.position.y - statusRest
+            // The buttons only once they have appeared (their own rise and growth are over).
+            let views = [page.plain, page.scaled] + (time >= 1.0 ? destination.buttons : [])
+            for (view, restRect) in zip(views, rest) {
+                let now = view.convert(view.bounds, to: container)
+                XCTAssertEqual(now.midY - restRect.midY, delta, accuracy: 0.01, "t=\(time)")
+                XCTAssertEqual(now.midX, restRect.midX, accuracy: 0.01, "t=\(time)")
+                XCTAssertEqual(now.height, restRect.height, accuracy: 0.01, "t=\(time): its own transform is kept")
+            }
+            if time == 0.6 {
+                XCTAssertLessThan(delta, -20.0, "mid-flight the page is still above its place")
+            }
+            if time == 1.04 {
+                overshoot = delta
+            }
+        }
+        XCTAssertGreaterThan(overshoot, 2.0, "the page goes past its place with the status")
+    }
+
+    // A button never takes the page itself: the view holding it carries it, so a button that took it too would move
+    // twice (and a platter moved on its own is clipped by the profile's blur, which stays where it is).
+    func test_page_buttonsTakeOnlyTheirOwnRise() {
+        let (renderer, _, _, _, destination) = self.make(configure: { _ = self.makePage($0) })
+        renderer.update(time: 0.6, isOpening: true, pose: .none)
+        for (button, platter) in zip(destination.buttons, destination.platters) {
+            XCTAssertLessThanOrEqual(button.layer.transform.m42, 14.0 + 1e-6)
+            XCTAssertGreaterThanOrEqual(button.layer.transform.m42, 0.0)
+            XCTAssertTrue(CATransform3DEqualToTransform(platter.layer.transform, button.layer.transform))
+        }
+        renderer.animate(timeline: self.timeline(from: 0.0, to: 1.0, opening: true))
+        guard let animation = destination.buttons[0].layer.animation(forKey: "navigationExpansion.transform") as? CAKeyframeAnimation, let values = animation.values as? [NSValue] else {
+            return XCTFail("no button keyframes")
+        }
+        XCTAssertEqual(values[0].caTransform3DValue.m42, 14.0, accuracy: 1e-6, "it starts 14 pt below its place, nothing more")
+    }
+
+    // On keyframes too, ending where the page rests; and the followers keep theirs beside it.
+    func test_page_keyframed() {
+        var page: (plain: UIView, scaled: UIView, holder: UIView)?
+        var followers: (plain: UIView, scaled: UIView, container: UIView)?
+        let (renderer, _, _, _, _) = self.make(configure: { destination in
+            page = self.makePage(destination)
+            followers = self.makeFollowers(destination)
+        })
+        let timeline = self.timeline(from: 0.0, to: 1.0, opening: true)
+        renderer.animate(timeline: timeline)
+        for (view, restTransform) in [(page!.plain, CATransform3DMakeScale(0.9, 0.9, 1.0)), (page!.scaled, CATransform3DIdentity), (page!.holder, CATransform3DIdentity)] {
+            guard let animation = view.layer.animation(forKey: "navigationExpansion.transform") as? CAKeyframeAnimation, let values = animation.values as? [NSValue] else {
+                return XCTFail("no page keyframes")
+            }
+            XCTAssertEqual(values.count, timeline.timing.sampleTimes.count)
+            XCTAssertLessThan(values[0].caTransform3DValue.m42, -20.0, "it starts above its place, under the chat's status")
+            let last = values[values.count - 1].caTransform3DValue
+            XCTAssertEqual(last.m11, restTransform.m11, accuracy: 0.01)
+            XCTAssertEqual(last.m42, 0.0, accuracy: 1.0)
+        }
+        for follower in [followers!.plain, followers!.scaled] {
+            XCTAssertNotNil(follower.layer.animation(forKey: "navigationExpansion.transform"), "the followers still ride their label")
+        }
+    }
+
+    // On every ending the page views keep their own transforms again, with no keyframes left.
+    func test_page_restoredOnEveryEnding() {
+        for atTop in [true, false] {
+            var page: (plain: UIView, scaled: UIView, holder: UIView)?
+            let (renderer, _, _, _, _) = self.make(configure: { page = self.makePage($0) })
+            renderer.animate(timeline: self.timeline(from: 0.0, to: 1.0, opening: true))
+            renderer.update(time: 0.7, isOpening: true, pose: .none)
+            renderer.end(atTop: atTop)
+            XCTAssertEqual(page!.plain.transform, CGAffineTransform(scaleX: 0.9, y: 0.9))
+            XCTAssertEqual(page!.scaled.transform, .identity)
+            XCTAssertEqual(page!.holder.transform, .identity)
+            for view in [page!.plain, page!.scaled, page!.holder] {
+                XCTAssertNil(view.layer.animation(forKey: "navigationExpansion.transform"))
+            }
+        }
+    }
+
+    // And the cover's edge keeps its own transform and sublayer transform again, with no keyframes left.
+    func test_pageEdge_restoredOnEveryEnding() {
+        for atTop in [true, false] {
+            var cover: (edge: UIView, content: UIView)?
+            let (renderer, _, _, _, _) = self.make(configure: { destination in
+                cover = self.makePageEdge(destination)
+                cover!.edge.layer.sublayerTransform = CATransform3DMakeTranslation(0.0, 2.0, 0.0)
+            })
+            renderer.animate(timeline: self.timeline(from: 0.0, to: 1.0, opening: true))
+            renderer.update(time: 0.7, isOpening: true, pose: .none)
+            renderer.end(atTop: atTop)
+            XCTAssertTrue(CATransform3DIsIdentity(cover!.edge.layer.transform))
+            XCTAssertTrue(CATransform3DEqualToTransform(cover!.edge.layer.sublayerTransform, CATransform3DMakeTranslation(0.0, 2.0, 0.0)))
+            XCTAssertNil(cover!.edge.layer.animation(forKey: "navigationExpansion.transform"))
+            XCTAssertNil(cover!.edge.layer.animation(forKey: "navigationExpansion.sublayerTransform"))
+        }
+    }
+
+    /// The cover: a view clipping at its bottom edge, the page's top, tall above the screen as the profile's is, with its
+    /// content (the gradient) at its bottom; it has a transform of its own.
+    private func makePageEdge(_ destination: FakeDestination) -> (edge: UIView, content: UIView) {
+        let top = destination.top!
+        let edge = UIView(frame: CGRect(x: -3.0, y: 360.0 - 2000.0, width: 408.0, height: 2000.0))
+        edge.clipsToBounds = true
+        top.addSubview(edge)
+        let content = UIView(frame: CGRect(x: 0.0, y: 2000.0 - 363.0, width: 408.0, height: 363.0))
+        edge.addSubview(content)
+        destination.pageEdgeViews = [edge]
+        return (edge, content)
+    }
+
+    // The cover's bottom edge rides the page, its content still: wherever the status's host stands, the edge stands as
+    // far from its place as the page does, and the gradient where it rests. Riding in from above, the page's music strip
+    // (the cover's bottom band) otherwise left a strip of the cover below it, 40 pt at first.
+    func test_pageEdge_ridesThePageWithItsContentStill() {
+        var cover: (edge: UIView, content: UIView)?
+        var rest: (edge: CGRect, content: CGRect)?
+        let (renderer, container, _, _, _) = self.make(configure: { destination in
+            cover = self.makePageEdge(destination)
+            let screen = destination.top!.superview!
+            rest = (cover!.edge.convert(cover!.edge.bounds, to: screen), cover!.content.convert(cover!.content.bounds, to: screen))
+        })
+        guard let cover, let rest else {
+            return XCTFail()
+        }
+        let statusRest = makeExpansionGeometry().labels[1].destinationCenter.y
+        for time: CGFloat in [0.6, 1.0, 1.04] {
+            renderer.update(time: time, isOpening: true, pose: .none)
+            guard let host = renderer.destinationLabelHostsForTesting.last else {
+                return XCTFail("no status host")
+            }
+            let delta = host.layer.position.y - statusRest
+            let edge = cover.edge.convert(cover.edge.bounds, to: container)
+            XCTAssertEqual(edge.maxY - rest.edge.maxY, delta, accuracy: 0.01, "t=\(time)")
+            XCTAssertEqual(edge.height, rest.edge.height, accuracy: 0.01, "t=\(time)")
+            let content = cover.content.convert(cover.content.bounds, to: container)
+            XCTAssertEqual(content.minY, rest.content.minY, accuracy: 0.01, "t=\(time): the gradient holds still")
+            XCTAssertEqual(content.height, rest.content.height, accuracy: 0.01, "t=\(time)")
+            if time == 0.6 {
+                XCTAssertLessThan(delta, -20.0, "mid-flight the edge is still above its place")
+            }
+        }
+    }
+
+    // On keyframes too: the edge's transform and its content's sublayer transform cancel in every frame, from above its
+    // place to its rest.
+    func test_pageEdge_keyframed() {
+        var cover: (edge: UIView, content: UIView)?
+        let (renderer, _, _, _, _) = self.make(configure: { cover = self.makePageEdge($0) })
+        let timeline = self.timeline(from: 0.0, to: 1.0, opening: true)
+        renderer.animate(timeline: timeline)
+        guard let edge = cover?.edge, let transform = edge.layer.animation(forKey: "navigationExpansion.transform") as? CAKeyframeAnimation, let transforms = transform.values as? [NSValue], let sublayer = edge.layer.animation(forKey: "navigationExpansion.sublayerTransform") as? CAKeyframeAnimation, let sublayers = sublayer.values as? [NSValue] else {
+            return XCTFail("no edge keyframes")
+        }
+        XCTAssertEqual(transforms.count, timeline.timing.sampleTimes.count)
+        XCTAssertEqual(sublayers.count, transforms.count)
+        XCTAssertLessThan(transforms[0].caTransform3DValue.m42, -20.0, "it starts above its place")
+        for (edgeValue, contentValue) in zip(transforms, sublayers) {
+            XCTAssertEqual(edgeValue.caTransform3DValue.m42 + contentValue.caTransform3DValue.m42, 0.0, accuracy: 1e-6)
+        }
+        XCTAssertEqual(transforms[transforms.count - 1].caTransform3DValue.m42, 0.0, accuracy: 1.0)
     }
 
     func test_companion_goesHome() {
