@@ -199,6 +199,9 @@ public final class AccountStateManager {
         
         private let peerInputActivityManager: PeerInputActivityManager?
         let auxiliaryMethods: AccountAuxiliaryMethods
+        let storyReactionContext: StoryReactionContext
+        let storyRefreshContext: StoryRefreshContext
+        let storyViewRefreshContext: StoryViewRefreshContext
         var transformOutgoingMessageMedia: TransformOutgoingMessageMedia?
         
         private var updateService: UpdateMessageService?
@@ -405,7 +408,10 @@ public final class AccountStateManager {
             auxiliaryMethods: AccountAuxiliaryMethods,
             updateConfigRequested: (() -> Void)?,
             isPremiumUpdated: (() -> Void)?,
-            messagesRemovedContext: MessagesRemovedContext
+            messagesRemovedContext: MessagesRemovedContext,
+            storyReactionContext: StoryReactionContext,
+            storyRefreshContext: StoryRefreshContext,
+            storyViewRefreshContext: StoryViewRefreshContext
         ) {
             self.queue = queue
             self.accountPeerId = accountPeerId
@@ -420,6 +426,9 @@ public final class AccountStateManager {
             self.updateConfigRequested = updateConfigRequested
             self.isPremiumUpdated = isPremiumUpdated
             self.messagesRemovedContext = messagesRemovedContext
+            self.storyReactionContext = storyReactionContext
+            self.storyRefreshContext = storyRefreshContext
+            self.storyViewRefreshContext = storyViewRefreshContext
         }
         
         deinit {
@@ -742,6 +751,9 @@ public final class AccountStateManager {
                 let mediaBox = self.postbox.mediaBox
                 let network = self.network
                 let auxiliaryMethods = self.auxiliaryMethods
+                let storyReactionContext = self.storyReactionContext
+                let storyRefreshContext = self.storyRefreshContext
+                let storyViewRefreshContext = self.storyViewRefreshContext
                 let events = channelOperationsContext.events
                 let messagesRemovedContext = self.messagesRemovedContext
                 
@@ -767,7 +779,10 @@ public final class AccountStateManager {
                         ),
                         removePossiblyDeliveredMessagesUniqueIds: [:],
                         ignoreDate: false,
-                        skipVerification: true
+                        skipVerification: true,
+                        storyReactionContext: storyReactionContext,
+                        storyRefreshContext: storyRefreshContext,
+                        storyViewRefreshContext: storyViewRefreshContext
                     )
                     
                     if let result = result, !result.deletedMessageIds.isEmpty {
@@ -823,6 +838,9 @@ public final class AccountStateManager {
                 let mediaBox = postbox.mediaBox
                 let accountPeerId = self.accountPeerId
                 let auxiliaryMethods = self.auxiliaryMethods
+                let storyReactionContext = self.storyReactionContext
+                let storyRefreshContext = self.storyRefreshContext
+                let storyViewRefreshContext = self.storyViewRefreshContext
                 let messagesRemovedContext = self.messagesRemovedContext
                 
                 let signal = postbox.transaction { transaction -> (AuthorizedAccountState?, [(peer: Peer, pts: Int32?)], Bool) in
@@ -909,7 +927,7 @@ public final class AccountStateManager {
                                             let removePossiblyDeliveredMessagesUniqueIds = self?.removePossiblyDeliveredMessagesUniqueIds ?? Dictionary()
                                             return postbox.transaction { transaction -> (difference: Api.updates.Difference?, finalStatte: AccountReplayedFinalState?, skipBecauseOfError: Bool, resetState: Bool) in
                                                 let startTime = CFAbsoluteTimeGetCurrent()
-                                                let replayedState = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)
+                                                let replayedState = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false, storyReactionContext: storyReactionContext, storyRefreshContext: storyRefreshContext, storyViewRefreshContext: storyViewRefreshContext)
                                                 let deltaTime = CFAbsoluteTimeGetCurrent() - startTime
                                                 if deltaTime > 1.0 {
                                                     Logger.shared.log("State", "replayFinalState took \(deltaTime)s")
@@ -1031,6 +1049,9 @@ public final class AccountStateManager {
                 let postbox = self.postbox
                 let network = self.network
                 let auxiliaryMethods = self.auxiliaryMethods
+                let storyReactionContext = self.storyReactionContext
+                let storyRefreshContext = self.storyRefreshContext
+                let storyViewRefreshContext = self.storyViewRefreshContext
                 let accountPeerId = self.accountPeerId
                 let mediaBox = postbox.mediaBox
                 let queue = self.queue
@@ -1054,7 +1075,7 @@ public final class AccountStateManager {
                                 return nil
                             } else {
                                 let startTime = CFAbsoluteTimeGetCurrent()
-                                let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)
+                                let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false, storyReactionContext: storyReactionContext, storyRefreshContext: storyRefreshContext, storyViewRefreshContext: storyViewRefreshContext)
                                 
                                 if let result = result, !result.deletedMessageIds.isEmpty {
                                     messagesRemovedContext.addIsMessagesDeletedInteractively(ids: result.deletedMessageIds)
@@ -1355,11 +1376,14 @@ public final class AccountStateManager {
                 let mediaBox = self.postbox.mediaBox
                 let network = self.network
                 let auxiliaryMethods = self.auxiliaryMethods
+                let storyReactionContext = self.storyReactionContext
+                let storyRefreshContext = self.storyRefreshContext
+                let storyViewRefreshContext = self.storyViewRefreshContext
                 let removePossiblyDeliveredMessagesUniqueIds = self.removePossiblyDeliveredMessagesUniqueIds
                 let messagesRemovedContext = self.messagesRemovedContext
                 let signal = self.postbox.transaction { transaction -> AccountReplayedFinalState? in
                     let startTime = CFAbsoluteTimeGetCurrent()
-                    let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)
+                    let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false, storyReactionContext: storyReactionContext, storyRefreshContext: storyRefreshContext, storyViewRefreshContext: storyViewRefreshContext)
                     let deltaTime = CFAbsoluteTimeGetCurrent() - startTime
                     if deltaTime > 1.0 {
                         Logger.shared.log("State", "replayFinalState took \(deltaTime)s")
@@ -1407,12 +1431,15 @@ public final class AccountStateManager {
             let mediaBox = self.postbox.mediaBox
             let network = self.network
             let auxiliaryMethods = self.auxiliaryMethods
+            let storyReactionContext = self.storyReactionContext
+            let storyRefreshContext = self.storyRefreshContext
+            let storyViewRefreshContext = self.storyViewRefreshContext
             let removePossiblyDeliveredMessagesUniqueIds = self.removePossiblyDeliveredMessagesUniqueIds
             let messagesRemovedContext = self.messagesRemovedContext
             
             let signal = self.postbox.transaction { transaction -> AccountReplayedFinalState? in
                 let startTime = CFAbsoluteTimeGetCurrent()
-                let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)
+                let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false, storyReactionContext: storyReactionContext, storyRefreshContext: storyRefreshContext, storyViewRefreshContext: storyViewRefreshContext)
                 
                 if let result = result, !result.deletedMessageIds.isEmpty {
                     messagesRemovedContext.addIsMessagesDeletedInteractively(ids: result.deletedMessageIds)
@@ -1440,6 +1467,9 @@ public final class AccountStateManager {
             let mediaBox = postbox.mediaBox
             let accountPeerId = self.accountPeerId
             let auxiliaryMethods = self.auxiliaryMethods
+            let storyReactionContext = self.storyReactionContext
+            let storyRefreshContext = self.storyRefreshContext
+            let storyViewRefreshContext = self.storyViewRefreshContext
             let messagesRemovedContext = self.messagesRemovedContext
             
             let signal = postbox.stateView()
@@ -1504,7 +1534,10 @@ public final class AccountStateManager {
                                                 finalState: finalState,
                                                 removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds,
                                                 ignoreDate: true,
-                                                skipVerification: false
+                                                skipVerification: false,
+                                                storyReactionContext: storyReactionContext,
+                                                storyRefreshContext: storyRefreshContext,
+                                                storyViewRefreshContext: storyViewRefreshContext
                                             )
                                             
                                             if let replayedState = replayedState, !replayedState.deletedMessageIds.isEmpty {
@@ -2110,6 +2143,9 @@ public final class AccountStateManager {
     var isPremiumUpdated: (() -> Void)?
     
     let messagesRemovedContext = MessagesRemovedContext()
+    let storyReactionContext = StoryReactionContext()
+    let storyRefreshContext = StoryRefreshContext()
+    let storyViewRefreshContext = StoryViewRefreshContext()
     
     public weak var starsContext: StarsContext?
     public weak var tonContext: StarsContext?
@@ -2133,6 +2169,9 @@ public final class AccountStateManager {
         self.auxiliaryMethods = auxiliaryMethods
         
         let messagesRemovedContext = self.messagesRemovedContext
+        let storyReactionContext = self.storyReactionContext
+        let storyRefreshContext = self.storyRefreshContext
+        let storyViewRefreshContext = self.storyViewRefreshContext
         
         var updateConfigRequestedImpl: (() -> Void)?
         var isPremiumUpdatedImpl: (() -> Void)?
@@ -2155,7 +2194,10 @@ public final class AccountStateManager {
                 isPremiumUpdated: {
                     isPremiumUpdatedImpl?()
                 },
-                messagesRemovedContext: messagesRemovedContext
+                messagesRemovedContext: messagesRemovedContext,
+                storyReactionContext: storyReactionContext,
+                storyRefreshContext: storyRefreshContext,
+                storyViewRefreshContext: storyViewRefreshContext
             )
         })
         
