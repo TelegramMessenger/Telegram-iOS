@@ -66,6 +66,9 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
     private var backdropAlpha: CGFloat = 1.0
     private var edgeEffectExtension: CGFloat = 0.0
     private let glassContainer: GlassBackgroundContainerView
+    /// Advanced by each change of the bar's glass: only the latest change's readaptation runs (`readaptGlass`).
+    private var glassReadaptationGeneration = 0
+    private(set) var glassReadaptationCountForTesting = 0
     private let row = ComponentView<Empty>()
     private var sideColumnContainer: GlassBackgroundContainerView?
     private var appliedSideColumn: SideColumnRegion?
@@ -485,6 +488,9 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
         if rowView.superview == nil {
             // Its host is below the title view's: the row answers hits on its whole frame, the title view takes its own.
             self.rowHost.addSubview(rowView)
+            rowView.glassNeedsReadaptation = { [weak self] in
+                self?.readaptGlass()
+            }
             rowView.plattersDetached = self.transitionRole != nil || self.glassHold.isHeld
             rowView.frame = rowFrame
             rowView.alpha = self.rowTargetAlpha
@@ -615,9 +621,49 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
 
     public func updatePresentationData(_ presentationData: NavigationBarPresentationData, transition: ContainedViewLayoutTransition) {
         if presentationData.theme !== self.presentationData.theme || presentationData.strings !== self.presentationData.strings {
+            let glassChanged = presentationData.theme.glassTintColor != self.presentationData.theme.glassTintColor
             self.presentationData = presentationData
             self.requestLayout(transition: transition)
+            if glassChanged {
+                self.readaptGlass(after: transition)
+            }
         }
+    }
+
+    /// UIKit's glass keeps how it adapted to the backdrop when it joined the bar's container (`readaptToBackdrop`). A
+    /// change of the bar's glass comes with one of the backdrop behind it, on the same transition: the profile's bar turns
+    /// tinted as its white header gives way to the cover. Once that transition is over and no capsule is still animating
+    /// its change, the glass adapts again; otherwise a capsule that came while the bar was plain (the profile's Edit, back
+    /// from its media tabs) stayed light over the cover.
+    private func readaptGlass(after transition: ContainedViewLayoutTransition) {
+        self.glassReadaptationGeneration += 1
+        let generation = self.glassReadaptationGeneration
+        var delay: Double = 0.0
+        if case let .animated(duration, _) = transition {
+            delay = duration * UIView.animationDurationFactor()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: { [weak self] in
+            guard let self, self.glassReadaptationGeneration == generation else {
+                return
+            }
+            let readapt: () -> Void = { [weak self] in
+                guard let self, self.glassReadaptationGeneration == generation else {
+                    return
+                }
+                self.readaptGlass()
+            }
+            if let rowView = self.rowView {
+                rowView.afterInPlaceAnimations(readapt)
+            } else {
+                readapt()
+            }
+        })
+    }
+
+    private func readaptGlass() {
+        self.glassContainer.readaptToBackdrop()
+        self.sideColumnContainer?.readaptToBackdrop()
+        self.glassReadaptationCountForTesting += 1
     }
 
     public func navigationButtonContextContainer(sourceView: UIView) -> ContextExtractableContainer? {
@@ -782,6 +828,26 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
         return self.rowView?.rightButtonViews[AnyHashable(ObjectIdentifier(item))]
     }
 
+    /// The glass capsule a right button sits in (a right pill, or one of iPhone Duo's side column capsules, which are
+    /// wider than the button), and the press UIKit draws or has just drawn on it.
+    public func rightButtonCapsule(for item: UIBarButtonItem) -> (container: UIView, pressScale: CGFloat)? {
+        guard let rowView = self.rowView, let buttonView = self.rightButtonView(for: item) else {
+            return nil
+        }
+        return rowView.rightButtonCapsule(containing: buttonView)
+    }
+    
+    public func lendLeftCapsule(in view: UIView) -> NavigationBarLentCapsule? {
+        guard self.glassContainer.alpha > 0.0, self.transitionRole == nil else {
+            return nil
+        }
+        return self.rowView?.lendLeftCapsule(in: view)
+    }
+
+    public func returnLeftCapsule() {
+        self.rowView?.returnLeftCapsule()
+    }
+
     public func updateEdgeEffectExtension(value: CGFloat, transition: ContainedViewLayoutTransition) {
         if self.edgeEffectExtension == value {
             return
@@ -926,7 +992,7 @@ public final class NavigationBarNode: ASDisplayNode, NavigationBar, NavigationBa
         // iPhone Duo: the column hangs below the bar; only its shapes take touches (`sideColumnView` is sparse).
         if let sideColumnContainer = self.sideColumnContainer, sideColumnContainer.isUserInteractionEnabled, sideColumnContainer.alpha > 0.0, let rowView = self.rowView {
             let columnView = rowView.sideColumnView
-            if let result = columnView.hitTest(self.view.convert(point, to: columnView), with: event) {
+            if let result = rowView.sideColumnHitTest(self.view.convert(point, to: columnView), with: event) {
                 return result
             }
         }

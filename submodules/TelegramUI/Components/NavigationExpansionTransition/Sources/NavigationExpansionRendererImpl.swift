@@ -29,7 +29,7 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     /// first frames on screen: ~50 ms measured on the simulator; margin for slower devices).
     static let glassContainerWarmUp: Double = 0.1
     public let openSpring: NavigationTransitionSpring
-    public let closeSpring = NavigationTransitionSpring(duration: 0.5, bounce: 0.22)
+    public let closeSpring: NavigationTransitionSpring
     public private(set) var backButtonFrame: CGRect?
 
     private var sourceLoan: NavigationExpansionSourceLoan?
@@ -45,7 +45,10 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     private var glassContainerShownAt: Double = 0.0
     /// The origin drop's model shape, as last given to it: its view's own layer has no corner radius, the glass inside
     /// it does.
-    private var originDropCornerRadius: CGFloat = 0.0
+    private var originDropCornerRadii = CornerRadii(uniform: 0.0)
+    /// The screen's corners differ (iPhone Duo's cover screen): the card's shapes take four radii. Elsewhere they take
+    /// one, as they always have.
+    private var cornersDiffer = false
     private let companionDrop = GlassBackgroundView()
     private let shadowView = UIView()
     private let cardMask = CALayer()
@@ -60,6 +63,7 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     /// The photo's screen-sized host: it carries the swipe card's pose, as the card's content does.
     private let photoHost = UIView()
     private let photoMask = CAShapeLayer()
+    private var originContentHome: CGRect?
 
     private final class LabelHost {
         let source: NavigationExpansionLabel?
@@ -120,6 +124,14 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         let content: (unit: CGFloat, rest: CATransform3D)?
     }
     private var pageRiders: [PageRider] = []
+    private struct Flyer {
+        let layer: CALayer
+        let restCenter: CGPoint
+        let restSize: CGSize
+        let unit: CGSize
+        let rest: CATransform3D
+    }
+    private var flyers: [Flyer] = []
     private var tintLink: SharedDisplayLinkDriver.Link?
     private var tintTimeline: (timeline: NavigationExpansionTimeline, fills: [CGFloat])?
     private var appliedTintFill: CGFloat = -1.0
@@ -134,7 +146,8 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         self.underView = UIView()
         self.underView.isUserInteractionEnabled = false
         self.barExclusions = source.expansionBarExclusions
-        self.openSpring = destination.expansionPath == .photo ? NavigationTransitionSpring(duration: 0.6, bounce: 0.2) : NavigationTransitionSpring(duration: 0.55, bounce: 0.28)
+        self.openSpring = destination.expansionOpenSpring ?? (destination.expansionPath == .photo ? NavigationTransitionSpring(duration: 0.6, bounce: 0.2) : NavigationTransitionSpring(duration: 0.55, bounce: 0.28))
+        self.closeSpring = destination.expansionCloseSpring ?? NavigationTransitionSpring(duration: 0.5, bounce: 0.22)
         self.cardMask.backgroundColor = UIColor.black.cgColor
         self.overlayMask.backgroundColor = UIColor.black.cgColor
         if #available(iOS 13.0, *) {
@@ -183,6 +196,15 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
                 self.touchedLayers.append(view.layer)
             }
         }
+        for view in destinationLoan.flyingViews {
+            guard let superlayer = view.layer.superlayer else {
+                continue
+            }
+            let unit = superlayer.convert(CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0), to: screen.layer).size
+            let restFrame = view.convert(view.bounds, to: screen)
+            self.flyers.append(Flyer(layer: view.layer, restCenter: CGPoint(x: restFrame.midX, y: restFrame.midY), restSize: restFrame.size, unit: unit, rest: view.layer.transform))
+            self.touchedLayers.append(view.layer)
+        }
         for (view, isEdge) in destinationLoan.pageViews.map({ ($0, false) }) + destinationLoan.pageEdgeViews.map({ ($0, true) }) {
             guard let superlayer = view.layer.superlayer else {
                 continue
@@ -199,8 +221,15 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             let destinationLabel = destinationLoan.labels[index]
             labels.append(ExpansionLabelGeometry(sourceCenter: sourceLabel.screenCenter, sourceSize: sourceLabel.textSize, destinationCenter: destinationLabel.screenCenter, destinationSize: destinationLabel.textSize, photoCenter: destinationLabel.screenCenter, photoSize: destinationLabel.textSize))
         }
-        let geometry = ExpansionGeometry(screenSize: size, screenCornerRadius: destinationLoan.screenCornerRadius, origin: sourceLoan.origin, companion: sourceLoan.companion, companionPhotoDiameter: sourceLoan.companionPhotoDiameter, avatar: destinationLoan.avatar, photo: destinationLoan.photo, labels: labels, carriedEdge: destinationLoan.carriedEdge, appearing: destinationLoan.appearingViews.map { $0.convert($0.bounds, to: screen) })
+        var geometry = ExpansionGeometry(screenSize: size, screenCornerRadii: destinationLoan.screenCornerRadii, origin: sourceLoan.origin, companion: sourceLoan.companion, companionPhotoDiameter: sourceLoan.companionPhotoDiameter, avatar: destinationLoan.avatar, photo: destinationLoan.photo, labels: labels, carriedEdge: destinationLoan.carriedEdge, appearing: destinationLoan.appearingViews.map { $0.convert($0.bounds, to: screen) })
+        if let backgroundOpening = destinationLoan.backgroundOpening {
+            geometry.backgroundOpening = backgroundOpening
+        }
+        if let backgroundClosing = destinationLoan.backgroundClosing {
+            geometry.backgroundClosing = backgroundClosing
+        }
         self.choreography = ExpansionChoreography(geometry: geometry, path: self.destination.expansionPath, duration: self.openSpring.response)
+        self.cornersDiffer = !geometry.screenCornerRadii.isUniform
 
         // Under the upper screen: the drops, merging.
         if self.glassContainer.spacing != geometry.dropMergeSpacing {
@@ -209,7 +238,15 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         self.glassContainer.frame = CGRect(origin: CGPoint(), size: size)
         self.glassContainer.update(size: size, isDark: sourceLoan.isDark, transition: .immediate)
         self.shadowView.frame = CGRect(origin: CGPoint(), size: size)
-        self.shadowView.layer.shadowPath = UIBezierPath(roundedRect: CGRect(origin: CGPoint(), size: size), cornerRadius: destinationLoan.screenCornerRadius).cgPath
+        let screenRadii = destinationLoan.screenCornerRadii
+        if self.cornersDiffer {
+            func corner(_ radius: CGFloat) -> CGSize {
+                return CGSize(width: radius, height: radius)
+            }
+            self.shadowView.layer.shadowPath = navigationExpansionRoundedPath(rect: CGRect(origin: CGPoint(), size: size), topLeft: corner(screenRadii.topLeft), topRight: corner(screenRadii.topRight), bottomLeft: corner(screenRadii.bottomLeft), bottomRight: corner(screenRadii.bottomRight))
+        } else {
+            self.shadowView.layer.shadowPath = UIBezierPath(roundedRect: CGRect(origin: CGPoint(), size: size), cornerRadius: screenRadii.topLeft).cgPath
+        }
         self.underView.addSubview(self.shadowView)
         self.underView.addSubview(self.glassContainer)
         // A new merging container draws nothing for its first frames on screen: drops that show from the start (the
@@ -269,6 +306,11 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
                 companionView.alpha = choreography.frame(ExpansionClock(time: time, isOpening: isOpening), press: sourceLoan.press).companionContent
                 self.photoWrapper.addSubview(companionView)
             }
+        }
+        if let originContent = sourceLoan.originContent {
+            self.originContentHome = originContent.frame
+            originContent.isUserInteractionEnabled = false
+            self.view.addSubview(originContent)
         }
         for (index, label) in sourceLoan.labels.enumerated() {
             let destinationLabel = index < destinationLoan.labels.count ? destinationLoan.labels[index] : nil
@@ -348,9 +390,11 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         let scaleX = max(0.0001, photo.width / rest.width)
         let scaleY = max(0.0001, photo.height / rest.height)
-        let top = CGSize(width: frame.photoTopCornerRadius / scaleX, height: frame.photoTopCornerRadius / scaleY)
-        let bottom = CGSize(width: frame.photoCornerRadius / scaleX, height: frame.photoCornerRadius / scaleY)
-        return navigationExpansionRoundedPath(rect: CGRect(origin: CGPoint(), size: rest.size), top: top, bottom: bottom)
+        func corner(_ radius: CGFloat) -> CGSize {
+            return CGSize(width: radius / scaleX, height: radius / scaleY)
+        }
+        let radii = frame.photoCornerRadii
+        return navigationExpansionRoundedPath(rect: CGRect(origin: CGPoint(), size: rest.size), topLeft: corner(radii.topLeft), topRight: corner(radii.topRight), bottomLeft: corner(radii.bottomLeft), bottomRight: corner(radii.bottomRight))
     }
 
     private func photoTransform(_ frame: ExpansionFrame, rest: CGRect) -> (center: CGPoint, transform: CATransform3D)? {
@@ -385,6 +429,49 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         return rider.content.map { CATransform3DConcat($0.rest, CATransform3DMakeTranslation(0.0, -page / max($0.unit, 0.0001), 0.0)) }
     }
 
+    private func originContentPlacement(_ frame: ExpansionFrame) -> (center: CGPoint, transform: CATransform3D)? {
+        guard let home = self.originContentHome, let origin = self.sourceLoan?.origin, origin.width > 0.0, origin.height > 0.0 else {
+            return nil
+        }
+        let scale = min(frame.card.height / origin.height, 1.3)
+        let center = CGPoint(x: frame.card.midX + (home.midX - origin.midX) * scale, y: frame.card.midY + (home.midY - origin.midY) * scale)
+        return (center, CATransform3DMakeScale(scale, scale, 1.0))
+    }
+
+    private func flyerTransform(_ flyer: Flyer, _ frame: ExpansionFrame) -> CATransform3D {
+        guard let origin = self.sourceLoan?.origin, let lead = self.flyers.first, lead.restSize.width > 0.0, lead.restSize.height > 0.0 else {
+            return flyer.rest
+        }
+        let p = frame.flight
+        let startScale = min(origin.width / lead.restSize.width, origin.height / lead.restSize.height)
+        let scale = ExpansionCurve.mix(startScale, 1.0, p)
+        let leadCenter = ExpansionCurve.mix(CGPoint(x: origin.midX, y: origin.midY), lead.restCenter, p)
+        let center = CGPoint(x: leadCenter.x + (flyer.restCenter.x - lead.restCenter.x) * scale, y: leadCenter.y + (flyer.restCenter.y - lead.restCenter.y) * scale)
+        let dx = (center.x - flyer.restCenter.x) / max(flyer.unit.width, 0.0001)
+        let dy = (center.y - flyer.restCenter.y) / max(flyer.unit.height, 0.0001)
+        return CATransform3DConcat(CATransform3DConcat(flyer.rest, CATransform3DMakeScale(scale, scale, 1.0)), CATransform3DMakeTranslation(dx, dy, 0.0))
+    }
+
+    private func holdOpacity(_ layer: CALayer, _ value: CGFloat) {
+        let key = NavigationExpansionRendererImpl.keyPrefix + "opacity"
+        if !self.touchedLayers.contains(where: { $0 === layer }) {
+            self.touchedLayers.append(layer)
+        }
+        let fraction = Float(min(max(value, 0.0), 1.0))
+        if fraction >= 0.9999 {
+            layer.removeAnimation(forKey: key)
+            return
+        }
+        let opacity = layer.opacity * fraction
+        let animation = CABasicAnimation(keyPath: "opacity")
+        animation.fromValue = NSNumber(value: opacity)
+        animation.toValue = NSNumber(value: opacity + 0.0001)
+        animation.duration = 1000.0
+        animation.fillMode = .forwards
+        animation.isRemovedOnCompletion = false
+        layer.add(animation, forKey: key)
+    }
+
     private func color(_ host: LabelHost, ink: CGFloat) -> UIColor {
         return host.sourceColor.mixedWith(host.destinationColor, alpha: min(max(ink, 0.0), 1.0))
     }
@@ -399,6 +486,20 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         return GlassBackgroundView.TintColor.blended(from: sourceLoan.originTint, to: .init(kind: .custom(style: .default, color: glassTint.withAlphaComponent(0.55))), fraction: min(max(fill, 0.0), 1.0), isDark: sourceLoan.isDark)
     }
 
+    private func updateOriginDrop(size: CGSize, radii: CornerRadii, isDark: Bool, tintColor: GlassBackgroundView.TintColor) {
+        if self.cornersDiffer {
+            self.originDrop.update(size: size, cornerRadii: glassCornerRadii(radii), isDark: isDark, tintColor: tintColor, transition: .immediate)
+        } else {
+            self.originDrop.update(size: size, cornerRadius: radii.topLeft, isDark: isDark, tintColor: tintColor, transition: .immediate)
+        }
+    }
+
+    /// Whether the card's masks take four radii: where the screen's corners differ and the OS has per-corner radii. Else
+    /// one, the roundest.
+    private var masksTakeCornerRadii: Bool {
+        return self.cornersDiffer && CALayer.cornerRadiiSupported
+    }
+
     /// One frame, set directly.
     private func apply(_ f: ExpansionFrame, pose: NavigationExpansionCardPose) {
         guard let sourceLoan = self.sourceLoan, let destinationLoan = self.destinationLoan else {
@@ -409,8 +510,8 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         let fill = min(max(f.tint / 0.55, 0.0), 1.0)
         self.appliedTintFill = fill
         self.originDrop.frame = f.card
-        self.originDropCornerRadius = f.cardCornerRadius
-        self.originDrop.update(size: f.card.size, cornerRadius: f.cardCornerRadius, isDark: sourceLoan.isDark, tintColor: self.dropTint(fill: fill), transition: .immediate)
+        self.originDropCornerRadii = f.cardCornerRadii
+        self.updateOriginDrop(size: f.card.size, radii: f.cardCornerRadii, isDark: sourceLoan.isDark, tintColor: self.dropTint(fill: fill))
         if let circle = f.circle {
             self.companionDrop.frame = circle
             self.companionDrop.update(size: circle.size, cornerRadius: circle.width * 0.5, isDark: sourceLoan.isDark, tintColor: self.dropTint(fill: fill), transition: .immediate)
@@ -419,7 +520,11 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         // The card follows the clock (the screen at 1, while a finger holds the swipe); the pose carries it.
         for mask in [self.cardMask, self.overlayMask] {
             mask.frame = f.card
-            mask.cornerRadius = f.cardCornerRadius
+            if self.masksTakeCornerRadii {
+                mask.setCornerRadii(f.cardCornerRadii)
+            } else {
+                mask.cornerRadius = f.cardCornerRadii.maximum
+            }
         }
         if let (center, transform) = self.photoTransform(f, rest: destinationLoan.avatarRestFrame) {
             self.photoWrapper.layer.position = center
@@ -428,6 +533,11 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         if self.companionHome != nil {
             sourceLoan.companionView?.alpha = f.companionContent
+        }
+        if let originContent = sourceLoan.originContent, let placement = self.originContentPlacement(f) {
+            originContent.layer.position = placement.center
+            originContent.layer.transform = placement.transform
+            originContent.alpha = f.originContent
         }
         for (index, host) in self.labelHosts.enumerated() where index < f.labels.count {
             let label = f.labels[index]
@@ -450,9 +560,13 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             let a = f.appearing[index]
             let companions = index < destinationLoan.appearingCompanions.count ? destinationLoan.appearingCompanions[index] : []
             for view in [view] + companions {
-                view.alpha = a.alpha
+                self.holdOpacity(view.layer, a.alpha)
                 view.layer.transform = CATransform3DScale(CATransform3DMakeTranslation(0.0, a.offset, 0.0), a.scale, a.scale, 1.0)
             }
+        }
+        for flyer in self.flyers {
+            flyer.layer.transform = self.flyerTransform(flyer, f)
+            self.holdOpacity(flyer.layer, f.flightAlpha)
         }
         for rider in self.pageRiders {
             rider.layer.transform = self.pageTransform(rider, page: f.page)
@@ -461,13 +575,13 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             }
         }
         for view in destinationLoan.backgroundViews {
-            view.alpha = f.background
+            self.holdOpacity(view.layer, f.background)
         }
         for view in destinationLoan.listViews {
-            view.alpha = f.list
+            self.holdOpacity(view.layer, f.list)
         }
         for view in destinationLoan.patternViews {
-            view.alpha = f.pattern
+            self.holdOpacity(view.layer, f.pattern)
         }
         let transform = self.viewTransform(pose)
         self.topView?.transform = transform
@@ -547,12 +661,29 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         func number(_ v: CGFloat) -> NSNumber {
             return NSNumber(value: Float(v))
         }
+        func heldOpacity(_ layer: CALayer, _ values: [CGFloat]) {
+            if !self.touchedLayers.contains(where: { $0 === layer }) {
+                self.touchedLayers.append(layer)
+            }
+            guard let first = values.first, values.contains(where: { abs($0 - first) > 0.0001 }) else {
+                self.holdOpacity(layer, values.last ?? 1.0)
+                return
+            }
+            let animation = makeNavigationKeyframeAnimation(keyPath: "opacity", values: values.map { NSNumber(value: layer.opacity * Float($0)) }, timing: timing, layer: layer)
+            animation.isRemovedOnCompletion = false
+            layer.add(animation, forKey: NavigationExpansionRendererImpl.keyPrefix + "opacity")
+        }
 
         // The drops. Their glass is laid out from each drop's top-left, so the drops' own bounds move with their shape.
         add(self.originDrop.layer, "position", frames.map { point(CGPoint(x: $0.card.midX, y: $0.card.midY)) })
         add(self.originDrop.layer, "bounds", frames.map { bounds($0.card) })
-        self.originDropCornerRadius = last.cardCornerRadius
-        self.originDrop.animateShape(sizes: frames.map { $0.card.size }, cornerRadii: frames.map { $0.cardCornerRadius }, timing: timing, isDark: sourceLoan.isDark, tintColor: self.dropTint(fill: min(max(last.tint / 0.55, 0.0), 1.0)))
+        self.originDropCornerRadii = last.cardCornerRadii
+        let lastDropTint = self.dropTint(fill: min(max(last.tint / 0.55, 0.0), 1.0))
+        if self.cornersDiffer {
+            self.originDrop.animateShape(sizes: frames.map { $0.card.size }, cornerRadii: frames.map { glassCornerRadii($0.cardCornerRadii) }, timing: timing, isDark: sourceLoan.isDark, tintColor: lastDropTint)
+        } else {
+            self.originDrop.animateShape(sizes: frames.map { $0.card.size }, cornerRadii: frames.map { $0.cardCornerRadii.topLeft }, timing: timing, isDark: sourceLoan.isDark, tintColor: lastDropTint)
+        }
         if last.circle != nil {
             add(self.companionDrop.layer, "position", frames.map { point(CGPoint(x: $0.circle?.midX ?? 0.0, y: $0.circle?.midY ?? 0.0)) })
             add(self.companionDrop.layer, "bounds", frames.map { bounds($0.circle ?? CGRect()) })
@@ -562,11 +693,15 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
 
         // The card, on the clock: a released swipe's card shrinks into the pill while its pose lets go.
         let cardRects = frames.map { $0.card }
-        let cardRadii = frames.map { $0.cardCornerRadius }
+        let cardRadii = frames.map { $0.cardCornerRadii }
         for mask in destinationLoan.overlayViews.isEmpty ? [self.cardMask] : [self.cardMask, self.overlayMask] {
             add(mask, "position", cardRects.map { point(CGPoint(x: $0.midX, y: $0.midY)) })
             add(mask, "bounds", cardRects.map { bounds($0) })
-            add(mask, "cornerRadius", cardRadii.map { number($0) })
+            if self.masksTakeCornerRadii {
+                add(mask, mask.cornerRadiiKeyPath, cardRadii.map { $0.boxedValue })
+            } else {
+                add(mask, "cornerRadius", cardRadii.map { number($0.maximum) })
+            }
         }
 
         // The photo.
@@ -579,6 +714,14 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         if self.companionHome != nil, let companionView = sourceLoan.companionView {
             add(companionView.layer, "opacity", frames.map { number($0.companionContent) })
+        }
+        if let originContent = sourceLoan.originContent {
+            let placements = frames.compactMap { self.originContentPlacement($0) }
+            if placements.count == frames.count {
+                add(originContent.layer, "position", placements.map { point($0.center) })
+                add(originContent.layer, "transform", placements.map { NSValue(caTransform3D: $0.transform) })
+            }
+            add(originContent.layer, "opacity", frames.map { number($0.originContent) })
         }
 
         // The labels.
@@ -605,9 +748,13 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             let appear = frames.map { $0.appearing[index] }
             let companions = index < destinationLoan.appearingCompanions.count ? destinationLoan.appearingCompanions[index] : []
             for view in [view] + companions {
-                add(view.layer, "opacity", appear.map { number($0.alpha) })
+                heldOpacity(view.layer, appear.map { $0.alpha })
                 add(view.layer, "transform", appear.map { NSValue(caTransform3D: CATransform3DScale(CATransform3DMakeTranslation(0.0, $0.offset, 0.0), $0.scale, $0.scale, 1.0)) })
             }
+        }
+        for flyer in self.flyers {
+            add(flyer.layer, "transform", frames.map { NSValue(caTransform3D: self.flyerTransform(flyer, $0)) })
+            heldOpacity(flyer.layer, frames.map { $0.flightAlpha })
         }
         for rider in self.pageRiders {
             add(rider.layer, "transform", frames.map { NSValue(caTransform3D: self.pageTransform(rider, page: $0.page)) })
@@ -616,13 +763,13 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             }
         }
         for view in destinationLoan.backgroundViews {
-            add(view.layer, "opacity", frames.map { number($0.background) })
+            heldOpacity(view.layer, frames.map { $0.background })
         }
         for view in destinationLoan.listViews {
-            add(view.layer, "opacity", frames.map { number($0.list) })
+            heldOpacity(view.layer, frames.map { $0.list })
         }
         for view in destinationLoan.patternViews {
-            add(view.layer, "opacity", frames.map { number($0.pattern) })
+            heldOpacity(view.layer, frames.map { $0.pattern })
         }
 
         // The swipe's card.
@@ -645,6 +792,12 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             })
         }
         self.startTint(timeline: timeline, fills: frames.map { min(max($0.tint / 0.55, 0.0), 1.0) })
+        if !timeline.isOpening || timeline.times.last.map({ $0 < 0.5 }) == true, let index = timeline.times.firstIndex(where: { $0 <= 0.05 }), index < timing.sampleTimes.count {
+            let destination = self.destination
+            timeline.schedule(timing.sampleTimes[index], {
+                destination.expansionDidLand()
+            })
+        }
     }
 
     // MARK: The drops' tint, per frame
@@ -684,7 +837,7 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         self.appliedTintFill = fill
         let tint = self.dropTint(fill: fill)
-        self.originDrop.update(size: self.originDrop.bounds.size, cornerRadius: self.originDropCornerRadius, isDark: sourceLoan.isDark, tintColor: tint, transition: .immediate)
+        self.updateOriginDrop(size: self.originDrop.bounds.size, radii: self.originDropCornerRadii, isDark: sourceLoan.isDark, tintColor: tint)
         self.companionDrop.update(size: self.companionDrop.bounds.size, cornerRadius: self.companionDrop.bounds.width * 0.5, isDark: sourceLoan.isDark, tintColor: tint, transition: .immediate)
     }
 
@@ -714,15 +867,15 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             }
         }
         self.pageRiders = []
+        for flyer in self.flyers {
+            flyer.layer.transform = flyer.rest
+        }
+        self.flyers = []
         self.topView?.layer.mask = nil
         self.topView?.transform = .identity
         if let destinationLoan = self.destinationLoan {
             for view in destinationLoan.appearingViews + destinationLoan.appearingCompanions.flatMap({ $0 }) {
-                view.alpha = 1.0
                 view.layer.transform = CATransform3DIdentity
-            }
-            for view in destinationLoan.backgroundViews + destinationLoan.listViews + destinationLoan.patternViews {
-                view.alpha = 1.0
             }
             for host in self.labelHosts {
                 if case let .multiply(layers, color)? = host.destination?.coloring {
@@ -772,6 +925,8 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         self.companionHome = nil
         self.sourceLoan?.companionView?.alpha = 1.0
+        self.sourceLoan?.originContent?.removeFromSuperview()
+        self.originContentHome = nil
         if self.sourceLoan != nil {
             self.source.returnExpansionSource()
         }
@@ -839,27 +994,33 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     }
 }
 
-/// A rectangle with its own top and bottom corner radii, across and down (elliptical corners), drawn with the same
-/// elements whatever the radii (one cubic per corner, zero-radius ones included), so Core Animation can interpolate
-/// between two of them.
-func navigationExpansionRoundedPath(rect: CGRect, top: CGSize, bottom: CGSize) -> CGPath {
+private func glassCornerRadii(_ radii: CornerRadii) -> GlassBackgroundView.CornerRadii {
+    return GlassBackgroundView.CornerRadii(topLeft: radii.topLeft, topRight: radii.topRight, bottomLeft: radii.bottomLeft, bottomRight: radii.bottomRight)
+}
+
+/// A rectangle with its own radius at each corner, across and down (elliptical corners), drawn with the same elements
+/// whatever the radii (one cubic per corner, zero-radius ones included), so Core Animation can interpolate between two of
+/// them.
+func navigationExpansionRoundedPath(rect: CGRect, topLeft: CGSize, topRight: CGSize, bottomLeft: CGSize, bottomRight: CGSize) -> CGPath {
     func clamped(_ radius: CGSize) -> CGSize {
         return CGSize(width: min(max(radius.width, 0.0), rect.width * 0.5), height: min(max(radius.height, 0.0), rect.height * 0.5))
     }
-    let t = clamped(top)
-    let b = clamped(bottom)
+    let tl = clamped(topLeft)
+    let tr = clamped(topRight)
+    let bl = clamped(bottomLeft)
+    let br = clamped(bottomRight)
     // A quarter ellipse's control points lie this far along its tangents (a cubic's quarter circle).
     let k: CGFloat = 0.5522847498
     let path = CGMutablePath()
-    path.move(to: CGPoint(x: rect.minX + t.width, y: rect.minY))
-    path.addLine(to: CGPoint(x: rect.maxX - t.width, y: rect.minY))
-    path.addCurve(to: CGPoint(x: rect.maxX, y: rect.minY + t.height), control1: CGPoint(x: rect.maxX - t.width * (1.0 - k), y: rect.minY), control2: CGPoint(x: rect.maxX, y: rect.minY + t.height * (1.0 - k)))
-    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - b.height))
-    path.addCurve(to: CGPoint(x: rect.maxX - b.width, y: rect.maxY), control1: CGPoint(x: rect.maxX, y: rect.maxY - b.height * (1.0 - k)), control2: CGPoint(x: rect.maxX - b.width * (1.0 - k), y: rect.maxY))
-    path.addLine(to: CGPoint(x: rect.minX + b.width, y: rect.maxY))
-    path.addCurve(to: CGPoint(x: rect.minX, y: rect.maxY - b.height), control1: CGPoint(x: rect.minX + b.width * (1.0 - k), y: rect.maxY), control2: CGPoint(x: rect.minX, y: rect.maxY - b.height * (1.0 - k)))
-    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + t.height))
-    path.addCurve(to: CGPoint(x: rect.minX + t.width, y: rect.minY), control1: CGPoint(x: rect.minX, y: rect.minY + t.height * (1.0 - k)), control2: CGPoint(x: rect.minX + t.width * (1.0 - k), y: rect.minY))
+    path.move(to: CGPoint(x: rect.minX + tl.width, y: rect.minY))
+    path.addLine(to: CGPoint(x: rect.maxX - tr.width, y: rect.minY))
+    path.addCurve(to: CGPoint(x: rect.maxX, y: rect.minY + tr.height), control1: CGPoint(x: rect.maxX - tr.width * (1.0 - k), y: rect.minY), control2: CGPoint(x: rect.maxX, y: rect.minY + tr.height * (1.0 - k)))
+    path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - br.height))
+    path.addCurve(to: CGPoint(x: rect.maxX - br.width, y: rect.maxY), control1: CGPoint(x: rect.maxX, y: rect.maxY - br.height * (1.0 - k)), control2: CGPoint(x: rect.maxX - br.width * (1.0 - k), y: rect.maxY))
+    path.addLine(to: CGPoint(x: rect.minX + bl.width, y: rect.maxY))
+    path.addCurve(to: CGPoint(x: rect.minX, y: rect.maxY - bl.height), control1: CGPoint(x: rect.minX + bl.width * (1.0 - k), y: rect.maxY), control2: CGPoint(x: rect.minX, y: rect.maxY - bl.height * (1.0 - k)))
+    path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + tl.height))
+    path.addCurve(to: CGPoint(x: rect.minX + tl.width, y: rect.minY), control1: CGPoint(x: rect.minX, y: rect.minY + tl.height * (1.0 - k)), control2: CGPoint(x: rect.minX + tl.width * (1.0 - k), y: rect.minY))
     path.closeSubpath()
     return path
 }
