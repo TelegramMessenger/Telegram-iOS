@@ -474,7 +474,7 @@ public extension WalletContext {
                 switch self {
                 case let .user(peer, _, _), let .channel(peer, _, _):
                     return peer
-                case .address, .onramp, .unsupported:
+                case .telegramGift, .address, .onramp, .unsupported:
                     return nil
                 }
             }
