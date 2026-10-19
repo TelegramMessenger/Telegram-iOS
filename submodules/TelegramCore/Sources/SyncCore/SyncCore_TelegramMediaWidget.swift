@@ -1,7 +1,7 @@
 import Foundation
 import Postbox
 
-public final class TelegramMediaWidget: Media, Equatable {
+public final class TelegramMediaWidget: Media, EngineCustomMedia, Equatable {
     public let id: MediaId? = nil
     public let peerIds: [PeerId] = []
     public let width: Int32
