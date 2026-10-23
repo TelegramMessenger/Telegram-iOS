@@ -35,6 +35,10 @@ private let redactFunctionParameters: [String: Set<String>] = [
     "messages.getWebPagePreview": Set(["message"])
 ]
 
+private let alwaysRedactFunctionParameters: [String: Set<String>] = [
+    "agent.connect": Set(["key"])
+]
+
 func apiFunctionDescription(of desc: FunctionDescription) -> String {
     var result = desc.name
     if !desc.parameters.isEmpty {
@@ -54,7 +58,7 @@ func apiFunctionDescription(of desc: FunctionDescription) -> String {
                 redactParam = redactParams.contains(param.0)
             }
             
-            if redactParam, Logger.shared.redactSensitiveData {
+            if alwaysRedactFunctionParameters[desc.name]?.contains(param.0) == true || (redactParam && Logger.shared.redactSensitiveData) {
                 result.append("[[redacted]]")
             } else {
                 result.append(recursiveDescription(redact: Logger.shared.redactSensitiveData, of: param.1))

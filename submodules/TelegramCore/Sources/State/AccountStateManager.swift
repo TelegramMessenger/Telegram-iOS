@@ -341,6 +341,11 @@ public final class AccountStateManager {
         var walletStateUpdates: Signal<Api.WalletState, NoError> {
             return self.walletStateUpdatesPipe.signal()
         }
+
+        fileprivate let agentSettingsUpdatesPipe = ValuePipe<Api.agent.Settings>()
+        var agentSettingsUpdates: Signal<Api.agent.Settings, NoError> {
+            return self.agentSettingsUpdatesPipe.signal()
+        }
         
         fileprivate let botPreviewUpdatesPipe = ValuePipe<[InternalBotPreviewUpdate]>()
         public var botPreviewUpdates: Signal<[InternalBotPreviewUpdate], NoError> {
@@ -1170,6 +1175,9 @@ public final class AccountStateManager {
                             }
                             if let updatedWalletState = events.updatedWalletState {
                                 strongSelf.walletStateUpdatesPipe.putNext(updatedWalletState)
+                            }
+                            if let updatedAgentSettings = events.updatedAgentSettings {
+                                strongSelf.agentSettingsUpdatesPipe.putNext(updatedAgentSettings)
                             }
                             if !events.updatedStarsRevenueStatus.isEmpty {
                                 strongSelf.notifyUpdatedStarsRevenueStatus(events.updatedStarsRevenueStatus)
@@ -2302,6 +2310,12 @@ public final class AccountStateManager {
     func walletStateUpdates() -> Signal<Api.WalletState, NoError> {
         return self.impl.signalWith { impl, subscriber in
             return impl.walletStateUpdates.start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+        }
+    }
+
+    func agentSettingsUpdates() -> Signal<Api.agent.Settings, NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            return impl.agentSettingsUpdates.start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
         }
     }
     

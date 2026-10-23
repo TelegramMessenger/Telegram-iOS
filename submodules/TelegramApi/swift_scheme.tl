@@ -2397,6 +2397,13 @@ feed.interestCategory#6c4666e3 flags:# id:int title:string emoji:flags.0?string 
 feed.interestCategoriesNotModified#79cf2195 = feed.InterestCategories;
 feed.interestCategories#ecb62fa0 categories:Vector<feed.InterestCategory> selected:Vector<int> = feed.InterestCategories;
 
+agentProvider#47327c87 flags:# models_searchable:flags.0?true id:string title:string vendor:string key_url:string icon_emoji_id:flags.1?long = agent.Provider;
+agent.providersNotModified#43f756ad = agent.Providers;
+agent.providers#b87e29b6 providers:Vector<agent.Provider> = agent.Providers;
+agent.providerKey#784d7e10 provider:string key_last4:string date_connected:int = agent.ProviderKey;
+agent.settings#fcc362b5 flags:# keys:Vector<agent.ProviderKey> active_provider:flags.0?string = agent.Settings;
+updateAgentSettings#9434e98d settings:agent.settings = Update;
+
 ---functions---
 
 invokeAfterMsg#cb9f372d {X:Type} msg_id:long query:!X = X;
@@ -3294,3 +3301,8 @@ feed.getInterestCategories#ba7a1dba hash:long = feed.InterestCategories;
 feed.setInterestCategories#9f2958dc category_ids:Vector<int> = Bool;
 feed.likePost#1b4b627e peer:InputPeer msg_id:int = Bool;
 feed.dislikePost#4d70175c peer:InputPeer msg_id:int = Bool;
+agent.getProviders#ce0e7413 hash:long = agent.Providers;
+agent.getSettings#fb0f9757 = agent.Settings;
+agent.connect#ff2471ec provider:string key:string = agent.Settings;
+agent.disconnect#9abcf719 provider:string = agent.Settings;
+agent.setActiveProvider#bcb25188 provider:string = agent.Settings;
