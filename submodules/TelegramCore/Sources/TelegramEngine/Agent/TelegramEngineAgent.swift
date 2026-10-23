@@ -99,20 +99,25 @@ private func agentSettingsRequest(account: Account, _ request: (FunctionDescript
 public extension TelegramEngine {
     final class Agent {
         private let account: Account
+        private let cachedProviders = Atomic<(hash: Int64, providers: [EngineAgentProvider])?>(value: nil)
 
         init(account: Account) {
             self.account = account
         }
 
         public func providers() -> Signal<[EngineAgentProvider], EngineAgentError> {
-            return self.account.network.request(Api.functions.agent.getProviders(hash: 0))
+            let cache = self.cachedProviders
+            let hash = cache.with { $0?.hash } ?? 0
+            return self.account.network.request(Api.functions.agent.getProviders(hash: hash))
             |> mapError(agentError)
             |> map { result -> [EngineAgentProvider] in
                 switch result {
                 case let .providers(data):
-                    return data.providers.map(EngineAgentProvider.init(apiProvider:))
+                    let providers = data.providers.map(EngineAgentProvider.init(apiProvider:))
+                    let _ = cache.swap((data.hash, providers))
+                    return providers
                 case .providersNotModified:
-                    return []
+                    return cache.with { $0?.providers } ?? []
                 }
             }
         }

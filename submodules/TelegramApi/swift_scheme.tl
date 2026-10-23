@@ -2399,7 +2399,7 @@ feed.interestCategories#ecb62fa0 categories:Vector<feed.InterestCategory> select
 
 agentProvider#47327c87 flags:# models_searchable:flags.0?true id:string title:string vendor:string key_url:string icon_emoji_id:flags.1?long = agent.Provider;
 agent.providersNotModified#43f756ad = agent.Providers;
-agent.providers#b87e29b6 providers:Vector<agent.Provider> = agent.Providers;
+agent.providers#872297f2 hash:long providers:Vector<agent.Provider> = agent.Providers;
 agent.providerKey#784d7e10 provider:string key_last4:string date_connected:int = agent.ProviderKey;
 agent.settings#fcc362b5 flags:# keys:Vector<agent.ProviderKey> active_provider:flags.0?string = agent.Settings;
 updateAgentSettings#9434e98d settings:agent.settings = Update;
