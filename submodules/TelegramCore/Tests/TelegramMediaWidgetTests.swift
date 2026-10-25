@@ -5,8 +5,8 @@ import TelegramApi
 @testable import TelegramCore
 
 /// The widget message media (`messageMediaWidget width:int height:int payload:bytes`, layer 233; widget-sandbox v0.1.0
-/// tgw-format.md): the size anchors and the HTML gzipped by the server, which the client gunzips with no size check of
-/// its own.
+/// tgw-format.md): the size anchors and the HTML the server compresses with zlib (gzip before widget-sandbox v0.1.3), which
+/// the client inflates with no size check of its own.
 final class TelegramMediaWidgetTests: XCTestCase {
     /// The server's `messageMediaWidget` is stored as the widget media, anchors and gzip payload unchanged.
     func testTheApiWidgetBecomesATelegramMediaWidget() {
@@ -42,6 +42,13 @@ final class TelegramMediaWidgetTests: XCTestCase {
         }
         XCTAssertEqual(widget.payload.prefix(2), Data([0x1f, 0x8b]))
         XCTAssertEqual(widget.html(), "<p>Hi</p>")
+    }
+
+    /// The server packs the HTML with PHP `gzcompress($html, 9)`: a zlib stream (RFC 1950), not gzip.
+    func testTheHtmlOfAZlibPayload() {
+        let payload = Data([0x78, 0xda, 0xb3, 0x29, 0xb0, 0xf3, 0xc8, 0xb4, 0xd1, 0x2f, 0xb0, 0x03, 0x00, 0x0d, 0xaf, 0x02, 0xb5])
+        XCTAssertEqual(TelegramMediaWidget(width: 0, height: 0, payload: payload).html(), "<p>Hi</p>")
+        XCTAssertNil(TelegramMediaWidget(width: 0, height: 0, payload: payload.prefix(10)).html())
     }
 
     func testACorruptPayloadHasNoHtml() {

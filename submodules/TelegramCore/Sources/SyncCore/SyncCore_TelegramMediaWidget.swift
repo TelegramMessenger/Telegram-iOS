@@ -39,9 +39,6 @@ public final class TelegramMediaWidget: Media, EngineCustomMedia, Equatable {
     }
 
     public func html() -> String? {
-        guard self.payload.count >= 2, self.payload[self.payload.startIndex] == 0x1f, self.payload[self.payload.startIndex + 1] == 0x8b else {
-            return nil
-        }
         guard let data = MTGzip.decompress(self.payload) else {
             return nil
         }

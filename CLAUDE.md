@@ -1022,9 +1022,10 @@ in [`docs/instantpage-richtext.md`](docs/instantpage-richtext.md) under "Rich re
 ## Message widgets (`messageMediaWidget`)
 
 A widget message carries `messageMediaWidget width:int height:int payload:bytes` (layer 233): a bot's size anchors and
-the widget's HTML, gzipped by the server. TelegramCore stores it as `TelegramMediaWidget` (Postbox keys `w`, `h`, `p`;
-`html()` gunzips with no size check of its own), and `ChatMessageWidgetBubbleContentNode` draws it as a live widget in
-a bubble of its own, the message's text as its caption below. The authority is widget-sandbox v0.1.0, vendored at
+the widget's HTML, which the server compresses with zlib (gzip before widget-sandbox v0.1.3). TelegramCore stores it as
+`TelegramMediaWidget` (Postbox keys `w`, `h`, `p`; `html()` inflates zlib or gzip with no size check of its own), and
+`ChatMessageWidgetBubbleContentNode` draws it as a live widget in a bubble of its own, the message's text as its caption
+below. The authority is widget-sandbox v0.1.0, vendored at
 `third-party/widget-sandbox` (tag v0.1.0, `d895dcb5`: `corpus/`, and `conformance/` with its channel, reference pictures
 and self-checks); the client's spec is `docs/superpowers/specs/2026-10-19-message-widgets-v0.1.0-client-design.md`
 (milestones V1–V6). Every widget runs on the native runtime,
