@@ -15,6 +15,10 @@ public final class WidgetTreeRenderer {
     /// One more for every publish, freeze and width change: what the drawer draws since.
     public private(set) var generation: UInt64 = 0
     private var tree: WRTree?
+    /// Whether a tree was published (a widget made stopped draws its badge alone).
+    public var hasTree: Bool {
+        return self.tree != nil
+    }
     /// The width the session is laid out at (a frozen widget: the width it froze at stays its layout's).
     private var width: CGFloat
     private var frozenWidth: CGFloat?
@@ -83,6 +87,19 @@ public final class WidgetTreeRenderer {
         return self.badge
     }
 
+    /// The canvas colour of the tree drawn (CSS 2.1 §14.2: the root's background, or the body's it propagates), and where
+    /// the tree's painting of it ends: the document's height in whole CSS px, as the painter rounds boxes (from the
+    /// rounded-up height a band up to a pixel tall stayed the bubble's colour); nil when the widget sets no background.
+    /// A host view taller than the document (the 50 pt minimum, a bubble's fixed height) paints it from `top` down (R4).
+    public var canvas: (color: CGColor, top: CGFloat)? {
+        guard let tree = self.tree, tree.canvasColor & 0xff != 0 else {
+            return nil
+        }
+        let rgba = tree.canvasColor
+        let channel: (UInt32) -> CGFloat = { shift in CGFloat((rgba >> shift) & 0xff) / 255.0 }
+        return (CGColor(srgbRed: channel(24), green: channel(16), blue: channel(8), alpha: channel(0)), floor(tree.size.height))
+    }
+
     /// The widget's size, the old ops renderer's (its `documentSize`): the width laid out at, which content wider
     /// than it overflows and is clipped to, and the height clamped to minimumHeight and the renderer's own maximum.
     public var documentSize: CGSize {
@@ -108,12 +125,13 @@ public final class WidgetTreeRenderer {
         return rects
     }
 
-    /// Pixels of `rect` (document coordinates) at `scale`: the tree, and the badge where it covers the rect.
-    public func image(rect: CGRect, scale: CGFloat) -> CGImage? {
+    /// Pixels of `rect` (document coordinates) at `scale`: the tree, and the badge where it covers the rect. The tiles of
+    /// one draw pass one `effects`, so that each filter and backdrop result they show is made once.
+    public func image(rect: CGRect, scale: CGFloat, effects: WREffectStore? = nil) -> CGImage? {
         guard let tree = self.tree, scale.isFinite, scale > 0.0, rect.minX.isFinite, rect.minY.isFinite, rect.width.isFinite, rect.height.isFinite, rect.width > 0.0, rect.height > 0.0, rect.width * scale * rect.height * scale <= WidgetTreeRenderer.maximumImagePixels else {
             return nil
         }
-        guard let base = tree.copyImage(of: rect, scale: scale) else {
+        guard let base = tree.copyImage(of: rect, scale: scale, effects: effects) else {
             return nil
         }
         guard let label = self.badge, let badge = self.badgeRect(), badge.intersects(rect) else {

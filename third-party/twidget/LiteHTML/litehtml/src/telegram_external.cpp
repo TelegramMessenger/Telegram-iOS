@@ -160,8 +160,9 @@ namespace litehtml
     {
         if(!parent || !text || !m_finalized || !m_root || is_raw_text_parent(*parent))
             return false;
-        // Telegram (VENDOR.md edit 17): pseudo-element content makes a patch and a rebuild cut at different words.
-        if(pseudo_content_possible())
+        // Telegram (VENDOR.md edit 17): with pseudo-element content, a cap reached means freed pieces would go to later
+        // content in a fresh build; a form control's parts' content refuses always (part_content_possible).
+        if(pseudo_content_possible() && (m_text_limited || m_pseudo_limited || part_content_possible()))
             return false;
         for(element::ptr el = parent; el; el = el->parent())
         {
@@ -244,6 +245,11 @@ namespace litehtml
         return true;
     }
 
+    namespace
+    {
+        bool generated_content(const element& el); // Telegram (VENDOR.md edit 42): defined with the structure patches
+    }
+
     void document::commit_patch()
     {
         if(!m_patch_pending)
@@ -280,6 +286,35 @@ namespace litehtml
                 el->apply_stylesheet(m_styles);
             for(const auto& el : fresh)
                 el->apply_stylesheet(m_user_css);
+            // Telegram (VENDOR.md edit 42): the other element children of a parent a subject positional rule reaches,
+            // matched again now that their places are final.
+            std::vector<element::ptr> parents;
+            parents.swap(m_patch_position_parents);
+            for(const auto& parent : parents)
+            {
+                element::ptr top = parent;
+                while(top && top != m_root)
+                    top = top->parent();
+                if(top != m_root)
+                    continue;
+                for(const auto& child : parent->children())
+                {
+                    auto tag = std::dynamic_pointer_cast<html_tag>(child);
+                    if(!tag || child->is_text() || generated_content(*child) ||
+                       std::find(fresh.begin(), fresh.end(), child) != fresh.end())
+                        continue;
+                    for(const auto& inner : child->children())
+                    {
+                        if(inner->tag() == __tag_before_ || inner->tag() == __tag_after_)
+                            release_pieces(inner);
+                    }
+                    const string_map attrs = tag->attributes();
+                    apply_retag(child, attrs, false);
+                    tag->forget_flips();
+                    if(std::find(m_patch_restyle.begin(), m_patch_restyle.end(), child) == m_patch_restyle.end())
+                        m_patch_restyle.push_back(child);
+                }
+            }
         }
         // Telegram (VENDOR.md edit 17): the session's re-matched elements join the new pieces.
 #if 0
@@ -370,6 +405,7 @@ namespace litehtml
         m_patch_growth    = 0;
         m_patch_new_text.clear();
         m_patch_restyle.clear();
+        m_patch_position_parents.clear(); // Telegram (VENDOR.md edit 42)
     }
 
     // Keeps `root` alive until commit_patch and stops text_element_allowed from counting its pieces.
@@ -377,6 +413,12 @@ namespace litehtml
     {
         m_patch_released += count_pieces(root);
         m_patch_hold.push_back(root);
+    }
+
+    bool document::part_content_possible() const
+    {
+        pseudo_content_possible();
+        return (m_pseudo_content & 2) != 0;
     }
 
     bool document::pseudo_content_possible() const
@@ -428,12 +470,17 @@ namespace litehtml
                     continue;
                 if(sel->m_right.m_tag == star_id || has_tag(sel->m_right.m_tag))
                 {
-                    m_pseudo_content = 1;
-                    return true;
+                    m_pseudo_content |= 1;
+                    // A form control's parts: an lh-* subject (has_tag answered for the controls), or `*` with a control.
+                    if(sel->m_right.m_tag == star_id ? has_tag(_input_) || has_tag(_select_) || has_tag(_textarea_)
+                                                     : _s(sel->m_right.m_tag).compare(0, 3, "lh-") == 0)
+                        m_pseudo_content |= 2;
+                    if(m_pseudo_content == 3)
+                        return true;
                 }
             }
         }
-        return false;
+        return m_pseudo_content != 0;
     }
 
     // Telegram (VENDOR.md edit 19, W Ruling E28).
@@ -526,6 +573,7 @@ namespace litehtml
         }
         m_style_bytes   = 0;
         m_style_limited = false;
+        m_style_budget_epoch++; // Telegram (VENDOR.md edit 60)
         root->refresh_clear_styles();
         root->refresh_replay_styles(0);
         root->parse_attributes();
@@ -591,9 +639,24 @@ namespace litehtml
         // Telegram (VENDOR.md edit 19, W Ruling E28): a change can add up to two pseudo-elements to every element.
         if(pseudo_cap_in_play(2LL * m_build_elements))
             return false;
-        // Telegram (VENDOR.md edit 21): a change restyles at most every element, each with every rule.
+        // Telegram (VENDOR.md edit 21): a change restyles the element and its subtree (restyle_after_patch), each with
+        // every rule. What passes the budget anyway is abandoned by the caller (Ruling E51), so this only spares the work.
+        // The subtree is walked only when the whole document could pass it, and no further than it takes to know; each
+        // element visited is a step (predicate_steps), which the caller charges.
         if(style_budget_in_play(m_build_elements))
-            return false;
+        {
+            long long restyled = 0;
+            for(std::vector<const element*> pending{el.get()}; !pending.empty();)
+            {
+                const element* next = pending.back();
+                pending.pop_back();
+                m_predicate_steps++;
+                if(style_budget_in_play(++restyled))
+                    return false;
+                for(const auto& child : next->children())
+                    pending.push_back(child.get());
+            }
+        }
         auto unsafe_style = [](std::string_view value) {
             return value.find("counter") != std::string_view::npos || value.find("var(") != std::string_view::npos ||
                    value.find("--") != std::string_view::npos;
@@ -665,8 +728,15 @@ namespace litehtml
             return false;
         // Sibling and positional selectors and counters anywhere in the sheets, and the names in ancestor positions
         // (selector_scope fills m_left_*), are what an attribute can reach beyond the element.
+#if 0
         if(selector_scope() != 0)
             return false;
+#else
+        // Telegram (VENDOR.md edit 42): a positional pseudo-class reads an element's place, which no attribute changes,
+        // and :empty its children: only sibling combinators (and `of S`, bit 1) and counters (4) reach beyond it.
+        if((selector_scope() & 5) != 0)
+            return false;
+#endif
         for(auto p = el->parent(); p; p = p->parent())
         {
             if(p->tag() == _select_)
@@ -674,8 +744,10 @@ namespace litehtml
         }
         if(!attribute_change_allowed(el, attrs))
             return false;
-        // The caps a fresh build enforces where a match or a layout makes pieces and cells.
-        if(pseudo_content_possible())
+        // The caps a fresh build enforces where a match or a layout makes pieces and cells: with pseudo-element content, a
+        // cap reached means freed pieces would go to later content in a fresh build; a form control's parts' content
+        // refuses always (part_content_possible).
+        if(pseudo_content_possible() && (m_text_limited || m_pseudo_limited || part_content_possible()))
             return false;
         attribute_growth bound;
         auto             tag = std::static_pointer_cast<html_tag>(el);
@@ -743,7 +815,12 @@ namespace litehtml
             if(child->tag() == __tag_before_ || child->tag() == __tag_after_)
                 release_pieces(child);
         }
+#if 0
         const bool neutral = apply_retag(el, attrs, kind == 1);
+#else
+        // Telegram (VENDOR.md edit 63): the caller lays the document out again after every commit_patch.
+        const bool neutral = apply_retag(el, attrs, kind == 1, nullptr, true);
+#endif
         m_attribute_rematches++;
         m_patch_keep_tree = m_patch_keep_tree && neutral;
         tag->forget_flips();
@@ -948,8 +1025,16 @@ namespace litehtml
     bool document::can_insert_subtree(const element::ptr& parent, size_t index, const element::ptr& subtree,
                                       structure_growth* pending)
     {
+#if 0
         if(!subtree || !structure_parent_allowed(parent) || index > parent->children().size() || selector_scope() != 0)
             return false;
+#else
+        // Telegram (VENDOR.md edit 42): a rule positional in its subject alone does not refuse: commit_patch matches the
+        // parent's other children again where it reaches them.
+        if(!subtree || !structure_parent_allowed(parent) || index > parent->children().size() ||
+           (selector_scope() & ~16) != 0)
+            return false;
+#endif
         structure_growth growth = pending ? *pending : structure_growth();
         if(!structure_insertable(parent, {subtree}, growth))
             return false;
@@ -960,8 +1045,14 @@ namespace litehtml
 
     bool document::can_remove_subtree(const element::ptr& subtree, structure_growth* pending)
     {
+#if 0
         if(!m_finalized || !m_root || selector_scope() != 0)
             return false;
+#else
+        // Telegram (VENDOR.md edit 42): as can_insert_subtree.
+        if(!m_finalized || !m_root || (selector_scope() & ~16) != 0)
+            return false;
+#endif
         structure_growth growth = pending ? *pending : structure_growth();
         if(!structure_removable(subtree, growth))
             return false;
@@ -973,8 +1064,14 @@ namespace litehtml
     bool document::can_replace_children(const element::ptr& parent, const std::vector<element::ptr>& subtrees,
                                         structure_growth* pending)
     {
+#if 0
         if(!structure_parent_allowed(parent) || (selector_scope() & 4))
             return false;
+#else
+        // Telegram (VENDOR.md edit 31.5): nor with :empty (the parent's own match changes).
+        if(!structure_parent_allowed(parent) || (selector_scope() & 12))
+            return false;
+#endif
         structure_growth growth = pending ? *pending : structure_growth();
         for(const auto& child : parent->children())
         {
@@ -993,6 +1090,38 @@ namespace litehtml
         return (selector_scope() & 3) != 0;
     }
 
+    // Telegram (VENDOR.md edit 42).
+    bool document::structure_reaches_siblings(const element::ptr& parent)
+    {
+        return structure_reaches_siblings() || positions_reach(parent);
+    }
+
+    void document::note_position_parent(const element::ptr& parent)
+    {
+        if(parent && positions_reach(parent) &&
+           std::find(m_patch_position_parents.begin(), m_patch_position_parents.end(), parent) == m_patch_position_parents.end())
+            m_patch_position_parents.push_back(parent);
+    }
+
+    bool document::positions_reach(const element::ptr& parent)
+    {
+        if(!parent || (selector_scope() & 16) == 0)
+            return false;
+        for(const auto& rule : m_subject_positions)
+        {
+            if(rule.parent != star_id && rule.parent != parent->tag())
+                continue;
+            for(const auto& child : parent->children())
+            {
+                if(child->is_text() || generated_content(*child) || !std::dynamic_pointer_cast<html_tag>(child))
+                    continue;
+                if(rule.tag == star_id || child->tag() == rule.tag)
+                    return true;
+            }
+        }
+        return false;
+    }
+
     bool document::insert_subtree(const element::ptr& parent, size_t index, const element::ptr& subtree)
     {
         if(!can_insert_subtree(parent, index, subtree))
@@ -1002,6 +1131,7 @@ namespace litehtml
         note_style_change();
         m_layout_before_valid = false;
         m_patch_keep_tree     = false;
+        note_position_parent(parent); // Telegram (VENDOR.md edit 42)
         link_subtree(parent, index, subtree);
         return true;
     }
@@ -1015,6 +1145,7 @@ namespace litehtml
         note_style_change();
         m_layout_before_valid = false;
         m_patch_keep_tree     = false;
+        note_position_parent(subtree->parent()); // Telegram (VENDOR.md edit 42)
         unlink_subtree(subtree);
         return true;
     }

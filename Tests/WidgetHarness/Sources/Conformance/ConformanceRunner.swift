@@ -1,5 +1,9 @@
 import Foundation
 import UIKit
+import TelegramCore
+import TelegramPresentationData
+import ChatMessageItemCommon
+import ChatMessageWidgetBubbleContentNode
 import MessageWidget
 
 /// What one run of a conformance widget recorded: `run.schema.json`'s run before it is encoded.
@@ -60,7 +64,7 @@ public struct ConformanceRun {
     }
 }
 
-/// Runs widget-sandbox v0.1.0's conformance widgets through the app's widget path (CLIENTS.md, "The runner, step by
+/// Runs widget-sandbox v0.1.1's conformance widgets through the app's widget path (CLIENTS.md, "The runner, step by
 /// step"): a `MessageWidgetInstance` with the app's pool and wait policy, its view in the harness's window so it is
 /// visible and gets its frames, and a stand-in chat input that has the focus before the widget loads. `runAll` runs one
 /// widget at a time by default: widgets running together share the pool's two threads, so a timing check (two
@@ -100,6 +104,12 @@ public final class ConformanceRunner {
             self.view = view
             self.deadline = deadline
         }
+    }
+
+    /// CLIENTS.md step 1, "the theme as in production" (ruling R6): the app's own theme for a widget in an incoming
+    /// bubble of the default chat theme (`messageWidgetTheme`), at the default Text Size in the compact layout.
+    public static func theme(_ scheme: String) -> MessageWidgetInstance.Theme {
+        return messageWidgetTheme(theme: scheme == "dark" ? defaultDarkPresentationTheme : defaultPresentationTheme, wallpaper: .builtin(WallpaperSettings()), incoming: true, fontSize: .regular, textInsets: ChatMessageItemLayoutConstants.compact.text.bubbleInsets)
     }
 
     public init(host: UIView) {
@@ -166,7 +176,7 @@ public final class ConformanceRunner {
             run.errors.append("the widget's file could not be read: \(test.fileURL.lastPathComponent)")
             return Active(test: test, run: run, instance: nil, view: nil, deadline: Date())
         }
-        guard let instance = MessageWidgetInstance(source: source, theme: theme == "dark" ? .dark : .light, stoppedLabel: "Widget stopped", maxMessageLength: 4096) else {
+        guard let instance = MessageWidgetInstance(source: source, theme: ConformanceRunner.theme(theme), stoppedLabel: "Widget stopped", maxMessageLength: 4096) else {
             run.errors.append("the widget runtime could not be created")
             return Active(test: test, run: run, instance: nil, view: nil, deadline: Date())
         }
@@ -192,7 +202,7 @@ public final class ConformanceRunner {
     /// Whether the run is over: it published `done` (or `awaiting` with actions to perform), stopped, failed to load, or
     /// ran out of time.
     private func poll(_ active: Active, width: CGFloat) -> Bool {
-        guard let instance = active.instance, let view = active.view, active.run.loaded else {
+        guard let instance = active.instance, let view = active.view, active.run.loaded, !active.test.loadOnly else {
             return true
         }
         active.size = self.layout(instance, view: view, width: width)
@@ -213,19 +223,32 @@ public final class ConformanceRunner {
     }
 
     /// CLIENTS.md step 6, in order: a target name is the centre of `targets[name]` in the latest published value, a pair
-    /// is a point; both in CSS px from the widget's top-left. Taps, presses and drags go through the widget's own touch
-    /// path (`MessageWidgetInstance.pointer`, the phases its view's recognizer delivers), so a tap carries its permission.
-    /// What this runner cannot perform for real goes into `skippedActions`: hover (a touch platform), a key (no
-    /// keyboard, D4), a wheel, and a double tap or a right click (the bubble's, which a widget instance alone cannot
-    /// reach). A tap, press or drag whose target the widget has not published is the widget's failure, not input the
+    /// is a point; both in CSS px from the widget's top-left. Taps, double taps, presses and drags go through the
+    /// widget's own touch path (`MessageWidgetInstance.pointer`, the phases its view's recognizer delivers), so a tap
+    /// carries its permission; a double tap over the widget is the widget's (v0.1.2), two taps 100 ms apart. They are
+    /// injected below the bubble, so what only the bubble does (a hold on auto opening the menu, a drag from the leading
+    /// strip going back) fails here, as CLIENTS.md says such a runner reports; `testAuto23ThroughTheRealBubble` runs
+    /// them through it. What this runner cannot perform for real goes into `skippedActions`: hover (a touch platform), a
+    /// key (no keyboard, D4), a wheel, and a right click (the bubble's, which a widget instance alone cannot reach). A
+    /// tap, double tap, press or drag whose target the widget has not published is the widget's failure, not input the
     /// runner cannot deliver: it is an error, and its checks are judged as the widget left them.
     private func perform(_ active: Active, instance: MessageWidgetInstance) {
         for (index, action) in active.test.actions.enumerated() {
+            // About 350 ms between actions (CLIENTS.md step 6): two taps in a row are not a double tap.
+            if index > 0 {
+                self.pump(milliseconds: 350.0)
+            }
             _ = self.read(instance, into: &active.run)
-            if let kind = ["tap", "press", "drag"].first(where: { action[$0] != nil }), let target = action[kind], self.point(target, in: active.run) == nil || (kind == "drag" && self.dragEnd(action, from: .zero, in: active.run) == nil) {
+            if let kind = ["tap", "dblclick", "press", "drag"].first(where: { action[$0] != nil }), let target = action[kind], self.point(target, in: active.run) == nil || (kind == "drag" && self.dragEnd(action, from: .zero, in: active.run) == nil) {
                 let missing = self.point(target, in: active.run) == nil ? target : (action["to"] ?? "(no end)")
                 active.run.errors.append("runner: action \(index) (\(kind)): target \(missing) was not published")
             } else if let target = action["tap"], let point = self.point(target, in: active.run) {
+                instance.pointer(.down, at: point)
+                instance.pointer(.up, at: point)
+            } else if let target = action["dblclick"], let point = self.point(target, in: active.run) {
+                instance.pointer(.down, at: point)
+                instance.pointer(.up, at: point)
+                self.pump(milliseconds: 100.0)
                 instance.pointer(.down, at: point)
                 instance.pointer(.up, at: point)
             } else if let target = action["press"], let point = self.point(target, in: active.run) {
@@ -234,8 +257,9 @@ public final class ConformanceRunner {
                 instance.pointer(.up, at: point)
             } else if let target = action["drag"], let from = self.point(target, in: active.run), let to = self.dragEnd(action, from: from, in: active.run) {
                 instance.pointer(.down, at: from)
-                for step in 1 ... 10 {
-                    let t = CGFloat(step) / 10.0
+                let steps = max(1, (action["steps"] as? NSNumber)?.intValue ?? 10)
+                for step in 1 ... steps {
+                    let t = CGFloat(step) / CGFloat(steps)
                     instance.pointer(.move, at: CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
                     self.pump(milliseconds: 16.0)
                 }
@@ -243,7 +267,7 @@ public final class ConformanceRunner {
             } else if let milliseconds = (action["wait"] as? NSNumber)?.doubleValue {
                 self.pump(milliseconds: milliseconds)
             } else if let theme = action["theme"] as? String {
-                instance.setTheme(theme == "dark" ? .dark : .light)
+                instance.setTheme(ConformanceRunner.theme(theme))
             } else if let visible = action["visible"] as? Bool {
                 instance.setVisible(visible)
             } else {

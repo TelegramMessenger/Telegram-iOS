@@ -689,9 +689,73 @@ namespace litehtml
             const property_value& value = tag->m_style.get_property(name);
             if(value.is<css_token_vector>())
                 return &value.get<css_token_vector>();
+            // Telegram (VENDOR.md edit 33): a custom property set to initial has no value (the guaranteed-invalid one).
+            if(value.is<initial>())
+                return nullptr;
             tag = dynamic_cast<const html_tag*>(tag->parent().get());
         }
         return nullptr;
+    }
+
+    // Telegram (VENDOR.md edit 33).
+    const property_value* html_tag::master_value(string_id name, bool layer) const
+    {
+        // The rules of the master's @layer (`layered`) or the engine's own, in the order they applied.
+        const auto cascaded = [&](bool layered) {
+            const property_value* result = nullptr;
+            for(const auto& usel : m_used_styles)
+            {
+                if(usel->m_sheet != 0 || !usel->m_used || (usel->m_selector->m_layer != 0) != layered) // edit 41: revert skips a layer
+                    continue;
+                bool pseudo_element = false;
+                for(const auto& attr : usel->m_selector->m_right.m_attrs)
+                    pseudo_element = pseudo_element || attr.type == select_pseudo_element;
+                if(pseudo_element)
+                    continue;
+                const property_value& value = usel->m_selector->m_style->get_property(name);
+                if(value.is<invalid>())
+                    continue;
+                if(!result || !result->m_important || value.m_important)
+                    result = &value;
+            }
+            return result;
+        };
+        // Edit 50: revert-layer rolls back to the layer, and past it as revert does when the layer sets nothing.
+        if(layer)
+        {
+            if(const property_value* value = cascaded(true))
+                return value;
+        }
+        return cascaded(false);
+    }
+
+    void html_tag::resolve_reverts()
+    {
+        m_style.resolve_reverts([this](string_id name, bool layer) { return master_value(name, layer); },
+                                [this](size_t bytes) { return bytes == 0 || charge_splice(bytes); });
+    }
+
+    bool html_tag::charge_inherited(size_t bytes) const
+    {
+        const auto doc = get_document();
+        size_t charged = 0;
+        if(!doc->style_charge_bullet(bytes, charged))
+            return false;
+        if(m_inherited_epoch != doc->style_budget_epoch())
+        {
+            m_inherited_epoch   = doc->style_budget_epoch();
+            m_inherited_charged = 0;
+        }
+        m_inherited_charged += charged;
+        return true;
+    }
+
+    void html_tag::refund_inherited() const
+    {
+        const auto doc = get_document();
+        if(m_inherited_epoch == doc->style_budget_epoch())
+            doc->style_refund(m_inherited_charged);
+        m_inherited_charged = 0;
     }
 
     bool html_tag::charge_splice(size_t bytes) const
@@ -711,6 +775,10 @@ namespace litehtml
         {
             result = value.get<css_token_vector>();
             return true;
+        }
+        if(value.is<initial>()) // Telegram (VENDOR.md edit 33)
+        {
+            return false;
         }
         if(auto _parent = dynamic_cast<html_tag*>(parent().get()))
         {
@@ -794,6 +862,7 @@ namespace litehtml
         }
         add_animated_style();    // Telegram (VENDOR.md edit 27)
         add_root_declarations(); // Telegram (VENDOR.md edit 26)
+        resolve_reverts();       // Telegram (VENDOR.md edit 33)
         m_style.subst_vars(this);
         m_css.compute_background_color(this);
         m_css.set_shared_id(doc->next_share_id());
@@ -804,6 +873,7 @@ namespace litehtml
         document::ptr doc = get_document();
         doc->note_style_change();
         mark_layout_dirty();
+        refund_inherited(); // Telegram (VENDOR.md edit 60)
 
         bool        eligible = false;
         bool        shared   = false;
@@ -845,6 +915,7 @@ namespace litehtml
             {
                 m_css  = *hit;
                 shared = true;
+                m_css.charge_inherited_list_style_image(this); // Telegram (VENDOR.md edit 60)
             }
         }
 
@@ -862,6 +933,7 @@ namespace litehtml
             }
             add_animated_style();    // Telegram (VENDOR.md edit 27)
             add_root_declarations(); // Telegram (VENDOR.md edit 26)
+            resolve_reverts();       // Telegram (VENDOR.md edit 33)
             m_style.subst_vars(this);
             m_css.compute(this, doc);
             m_css.set_shared_id(doc->next_share_id());
@@ -1059,6 +1131,18 @@ namespace litehtml
         return res;
     }
 
+    // Telegram (VENDOR.md edit 31.4): Selectors 4's :lang() for one range: the language, ASCII case-insensitively, is the
+    // range or starts with it and a hyphen. An empty language is unknown and matches nothing.
+    static bool lang_range_matches(const std::string& lang, const std::string& range)
+    {
+        if(lang.empty() || range.empty() || lang.size() < range.size() ||
+           t_strncasecmp(lang.c_str(), range.c_str(), range.size()) != 0)
+        {
+            return false;
+        }
+        return lang.size() == range.size() || lang[range.size()] == '-';
+    }
+
     int html_tag::select_pseudoclass(const css_attribute_selector& sel)
     {
         element::ptr el_parent = parent();
@@ -1163,9 +1247,36 @@ namespace litehtml
             }
             break;
         case _lang_:
+#if 0
             if(!get_document()->match_lang(sel.value))
             {
                 return select_no_match;
+            }
+#else
+        {
+            // Telegram (VENDOR.md edit 31.4): the element's language is its own or its nearest ancestor's lang attribute,
+            // never the container's default (Blink matches nothing without one).
+            const char* lang = nullptr;
+            for(element::ptr el = shared_from_this(); el && !lang; el = el->parent())
+            {
+                lang = el->get_attr("lang");
+            }
+            if(!lang || !lang_range_matches(lang, sel.value))
+            {
+                return select_no_match;
+            }
+        }
+#endif
+            break;
+        // Telegram (VENDOR.md edit 31.5): :empty, no children but generated content (::before, ::after). A text piece of
+        // any data counts, whitespace included, as Blink has it. Matched again in place, the children set aside count.
+        case _empty_:
+            for(const auto& child : m_children_for_matching ? *m_children_for_matching : children())
+            {
+                if(child->tag() != __tag_before_ && child->tag() != __tag_after_)
+                {
+                    return select_no_match;
+                }
             }
             break;
         case _checked_:

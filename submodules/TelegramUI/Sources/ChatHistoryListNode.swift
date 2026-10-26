@@ -37,6 +37,7 @@ import UrlHandling
 import TextFormat
 import ChatNewThreadInfoItem
 import PhoneNumberFormat
+import ChatHistoryListViewBackend
 import Postbox
 
 struct ChatTopVisibleMessageRange: Equatable {
@@ -134,40 +135,6 @@ struct ChatHistoryViewTransition {
     var flashIndicators: Bool
     var pinnedAnchor: MessageIndex?
     var keepInPlaceAnchor: MessageIndex?
-}
-
-public struct ChatHistoryListViewInsertItem {
-    public let index: Int
-    public let previousIndex: Int?
-    public let stableId: UInt64
-    public let item: ListViewItem
-    public let directionHint: ListViewItemOperationDirectionHint?
-    public let forceAnimateInsertion: Bool
-    
-    public init(index: Int, previousIndex: Int?, stableId: UInt64, item: ListViewItem, directionHint: ListViewItemOperationDirectionHint?, forceAnimateInsertion: Bool = false) {
-        self.index = index
-        self.previousIndex = previousIndex
-        self.stableId = stableId
-        self.item = item
-        self.directionHint = directionHint
-        self.forceAnimateInsertion = forceAnimateInsertion
-    }
-}
-
-public struct ChatHistoryListViewUpdateItem {
-    public let index: Int
-    public let previousIndex: Int
-    public let stableId: UInt64
-    public let item: ListViewItem
-    public let directionHint: ListViewItemOperationDirectionHint?
-    
-    public init(index: Int, previousIndex: Int, stableId: UInt64, item: ListViewItem, directionHint: ListViewItemOperationDirectionHint?) {
-        self.index = index
-        self.previousIndex = previousIndex
-        self.stableId = stableId
-        self.item = item
-        self.directionHint = directionHint
-    }
 }
 
 struct ChatHistoryListViewTransition {
@@ -857,9 +824,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     // construction-only `rotated` flag need not appear on the ChatHistoryListViewBackend contract.
     private static func makeListView(rotated: Bool, useCoreListBackend: Bool) -> ChatHistoryListViewBackend {
         if useCoreListBackend {
-            let backend = CoreListChatHistoryBackend()
-            backend.rotated = rotated
-            return backend
+            return makeCoreListChatHistoryBackend(rotated: rotated)
         }
         let listView = ListViewImpl()
         listView.rotated = rotated
@@ -5163,11 +5128,15 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     func requestMessageUpdate(_ id: MessageId, andScrollToItem scroll: Bool = false, customTransition: ControlledTransition? = nil) {
         if let historyView = self.historyView {
             var messageItem: ChatMessageItem?
+            // The edge the message keeps on screen through this height change (a message widget's resize anchor); a
+            // scroll to the message places it instead.
+            var resizeAnchor: ListViewItemResizeAnchor?
             self.forEachItemNode({ itemNode in
                 if let itemNode = itemNode as? ChatMessageItemView, let item = itemNode.item {
                     for (message, _) in item.content {
                         if message.id == id {
                             messageItem = item
+                            resizeAnchor = scroll ? nil : itemNode.resizeAnchor
                             break
                         }
                     }
@@ -5199,7 +5168,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                                 }
                                 item = ListMessageItem(presentationData: presentationData, systemStyle: self.systemStyle, context: self.context, chatLocation: self.chatLocation, interaction: ListMessageItemInteraction(controllerInteraction: self.controllerInteraction), message: message, translateToLanguage: associatedData.translateToLanguage, selection: selection, displayHeader: displayHeader, hintIsLink: hintLinks, isGlobalSearchResult: isGlobalSearch)
                             }
-                            let updateItem = ChatHistoryListViewUpdateItem(index: index, previousIndex: index, stableId: historyView.filteredEntries[i].stableId, item: item, directionHint: nil)
+                            let updateItem = ChatHistoryListViewUpdateItem(index: index, previousIndex: index, stableId: historyView.filteredEntries[i].stableId, item: item, directionHint: nil, resizeAnchor: resizeAnchor)
                             
                             var scrollToItem: ListViewScrollToItem?
                             if scroll {
@@ -5220,7 +5189,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                                 assertionFailure()
                                 item = ListMessageItem(presentationData: presentationData, systemStyle: self.systemStyle, context: self.context, chatLocation: chatLocation, interaction: ListMessageItemInteraction(controllerInteraction: controllerInteraction), message: messages[0].0, selection: .none, displayHeader: false)
                             }
-                            let updateItem = ChatHistoryListViewUpdateItem(index: index, previousIndex: index, stableId: historyView.filteredEntries[i].stableId, item: item, directionHint: nil)
+                            let updateItem = ChatHistoryListViewUpdateItem(index: index, previousIndex: index, stableId: historyView.filteredEntries[i].stableId, item: item, directionHint: nil, resizeAnchor: resizeAnchor)
                             
                             var scrollToItem: ListViewScrollToItem?
                             if scroll {

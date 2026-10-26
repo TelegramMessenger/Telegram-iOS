@@ -48,11 +48,12 @@
 // in no build, so a change to its attributes renders nothing and is ignored; any other unmapped element (cut by a limit,
 // or a <style>'s child) rebuilds. An element's entry keeps the budget its attributes use and the place of its start tag
 // in the render input, which the patch replaces as it does a text's. A tag, a form control's count and the element count
-// cannot change with an attribute, so those limits are not asked again. A re-match can move the text-piece cap through
-// pseudo-element content (a fresh build makes all of it in document order with the old and new of each alive together,
-// so near the cap a patch and a rebuild cut at different words): while any ::before or ::after rule that declares
-// `content` could match an element of the document (document::pseudo_content_possible, read from the selectors as
-// litehtml parsed them), neither the attribute nor the text path patches, and the flush rebuilds. The table-cell cap
+// cannot change with an attribute, so those limits are not asked again. A re-match makes its element's pseudo-element
+// content again, which a build makes after the text in document order, so at the text-piece or pseudo-element cap a
+// patch and a rebuild cut at different words: where a ::before or ::after rule that declares `content` could match an
+// element of the document (document::pseudo_content_possible, read from the selectors as litehtml parsed them), a patch
+// that reached a cap is abandoned after its commit and the flush rebuilds, and the fork refuses once a build has reached
+// one, or always for content a form control's parts could take (document::part_content_possible). The table-cell cap
 // needs no refusal for agreement (restyle_after_patch recounts the cells from the root, as a build does); the fork's
 // predicate refuses a rise past it all the same, as defence in depth. Each
 // changed element is applied in one call with all its attributes (document::set_element_attributes), one re-match, and
@@ -60,7 +61,14 @@
 // (text and attributes together), and the plan is exact: a refusal after the first mutation is a bug and aborts.
 //
 // Task 9, structure (Ruling 8; twidget edit 18). A journal with a structural entry (Inserted, Removed, Children) goes to
-// flushStructure, any other to flushPatch: that is the selection rule across the three paths. The structure path takes
+// flushStructure, any other to flushPatch: that is the selection rule across the three paths, with one exception. A Text
+// swap, the `textContent = …` idiom (a mapped element whose only child is a Text inserted since the flush, and the one
+// mapped Text with pieces that went from under it; textSwaps), is a text replacement: when every structural entry
+// belongs to one, flushPatch plans the new Text against the old one's entry (its pieces, its place in the render
+// input, its budgets), replaces the pieces as a data change does, so litehtml keeps its render tree, and at the commit
+// gives the new Text that entry, with a new NodeKey (a new node's, as a build gives it); the old one's root is released
+// after the flush. Beside it the
+// journal's attribute and text changes on kept nodes patch as usual. The structure path takes
 // Text and Attribute entries only on nodes it builds or removes (they are read with their subtree) and on nodes no build
 // reads (outside the main document, or under an element Ruling 4 leaves out); a kept node's own change beside structure
 // (a mixed journal) rebuilds, and so does one on any other node with no entry (Ruling E25: an element a parent's
@@ -214,6 +222,7 @@
 #include "Sources/Render/Journal.h"
 #include "Sources/Render/LayerTree.h"
 #include "Sources/Render/RenderHost.h"
+#include "Sources/Render/SelectableText.h"
 #include "Sources/Render/HitTest.h"
 #include "Sources/Render/ComputedStyle.h"
 #include "Sources/Render/LayerMirror.h"
@@ -269,9 +278,16 @@ public:
     void setWidth(JSContext* ctx, double width);
     /// The scheme, with the root's theme declarations (RenderOptions::rootDeclarations): either changed marks a rebuild.
     void setTheme(JSContext* ctx, Theme theme, std::string rootDeclarations);
+    /// prefers-reduced-motion (RenderOptions::reducedMotion): a change rebuilds at the next flush. Never throws.
+    void setReducedMotion(JSContext* ctx, bool reduced);
+    /// The options a build uses now: the construction's, with the width and theme set since.
+    const RenderOptions& options() const { return m_container.options(); }
 
-    /// A canvas's bitmap changed (V5d plan, Task 4): when the canvas is rendered, the next flush republishes it, today
-    /// as a full rebuild (its box is the only rect that changes). An unrendered canvas changes nothing.
+    /// A canvas's bitmap changed (V5d plan, Task 4): when the canvas is rendered, the next flush republishes its box
+    /// alone, which the mirror captures again (Content) with the bitmap's current snapshot, beside the patch that flush
+    /// publishes or with none; nothing is laid out or rebuilt for it. An unrendered canvas changes nothing. Charges
+    /// work::kJournalEntry the first time a canvas is painted between two flushes; throws Aborted when that stops the
+    /// widget.
     void canvasPainted(const Element& canvas);
     /// An <img>'s source decoded, kept nowhere (WidgetContainer::decodeImageUncached).
     std::optional<DecodedImage> decodeImageUncached(std::string_view src) { return m_container.decodeImageUncached(src); }
@@ -306,6 +322,13 @@ public:
     std::optional<RenderBox> borderBox(const Node& node) const;
     /// One rect per inline box, or the border box for a block; empty when there is none.
     std::vector<RenderBox> clientRects(const Node& node) const;
+    /// Layout boxes of `node` (clientRects, overflowClip) where they are drawn: mapped through the transforms of its
+    /// element and every ancestor (transformRects), as getClientRects and IntersectionObserver report them. Unchanged
+    /// for a node with no element. borderBox, clientRects and the offset and client members stay the layout's.
+    std::vector<RenderBox> visualRects(const Node& node, std::vector<RenderBox> rects) const;
+    std::optional<RenderBox> visualBox(const Node& node, std::optional<RenderBox> box) const;
+    /// The union of the visual client rects (getBoundingClientRect).
+    std::optional<RenderBox> visualBorderBox(const Node& node) const;
     /// What CSSOM View's client and offset members read of an element's first box (V3 plan, Task 3): its border widths
     /// in CSS px, whether it is positioned (any `position` but static) or fixed, and whether it lays out inline (an
     /// inline box has no client area). nullopt for a node that is not rendered.
@@ -343,8 +366,9 @@ public:
     /// The boxes the published layout laid out (RenderBuild::boxes): what a hit test over the whole tree walks.
     uint64_t boxCount() const { return m_current.boxes; }
     /// getComputedStyle's value of `name` (V3 plan, Task 4; ComputedStyle.h) for a rendered node or its pseudo-element;
-    /// nullopt when the node is not rendered.
-    std::optional<std::string> computedStyleValue(const Node& node, std::string_view name, PseudoElement pseudo) const;
+    /// nullopt when the node is not rendered. `work` gains what the read walked, for the caller to charge.
+    std::optional<std::string> computedStyleValue(const Node& node, std::string_view name, PseudoElement pseudo,
+                                                  uint64_t* work = nullptr) const;
     /// The cascaded declaration of `property` on a rendered element, as written (V5f plan, Task 2): litehtml's raw
     /// declarations, which the fork keeps for the animation and transition properties and the properties they animate
     /// (style.cpp's raw_declaration_names). Empty when nothing declares it or the node is not rendered. Animated values
@@ -356,6 +380,10 @@ public:
     /// to its parent element; a pseudo-element to its host), honouring `pointer-events: none` and descending into an
     /// `<svg>`. The document element when nothing is hit; nullptr with no document.
     Node* nodeAt(double x, double y) const;
+    /// The selectable text of the published layout (sdk-v1 §5.10; SelectableText.h), on a budget of its own: nullopt
+    /// when it would pass `budget`. Text whose box lies wholly at or below `visibleHeight` is left out. Runs no script,
+    /// flushes nothing and charges nothing to the widget; it may give Text nodes their NodeKeys, as a mirror does.
+    std::optional<SelectableText> selectableText(uint64_t budget, double visibleHeight);
     /// dumpLayout(*document()), "" before the first build.
     std::string layoutDump() const;
     /// `<!doctype html>` and then the rendered tree in HTML's serialization, as Serializer.cpp writes it: the rendered
@@ -371,6 +399,8 @@ public:
     uint64_t buildCount() const { return m_buildCount; }
     /// Flushes that patched the published document in place and published its tree, without a build (tests).
     uint64_t patchCount() const { return m_patchCount; }
+    /// Texts those patches swapped in for a Text that went (textSwaps), for tests.
+    uint64_t swappedTexts() const { return m_swappedTexts; }
     /// Distinct nodes the journal recorded since the last flush; 0 while a full rebuild is pending (tests).
     size_t journalNodes() const { return m_journal.nodes(); }
     /// Why the last flush that could not patch rebuilt instead (an in-place path's refusal), for tests' reports.
@@ -397,6 +427,8 @@ public:
     ChargeParts buildChargeParts() const;
     /// The render byte budget the published build uses (Ruling 7), for tests.
     uint64_t renderBytes() const { return m_current.bytes; }
+    /// Profile 1's text units the published build counts (V4 plan, Task 7), for tests.
+    TextUnits renderedTextUnits() const { return m_current.textUnits; }
     /// The render-limit kinds the published build hit (a patch agrees with a rebuild on them), for tests.
     const std::vector<std::string>& renderLimits() const { return m_current.limits; }
     int64_t lastPatchSteps() const { return m_lastPatchSteps; }
@@ -429,20 +461,35 @@ private:
     bool rendered(const Node* node) const;
     /// Journal::record; a failure latches the stop and throws Aborted.
     void record(Node& node, JournalKind kind);
+    /// A change of the text inside `from` (a text edit, an insertion, a removal) can change the direction a dir=auto
+    /// ancestor resolves to (fidelity plan, Task 11; Builder's autoDirection): the nearest ancestor with a dir of its
+    /// own, from `from` up, is recorded for its attributes to be scanned again when that dir is auto. The walk stops
+    /// there, or at a bdi, script, style or textarea, which auto skips. A node visit per element, charged.
+    void noteAutoDirection(Node* from);
     /// What an in-place path did: patched and published; refused, having changed nothing; or abandoned after changing the
     /// published document (Ruling E20: a can't-happen, or a matching cut), which the caller replaces by a rebuild.
     enum class PatchResult { Refused, Patched, Abandoned };
-    /// The in-place fast path (Tasks 7 and 8). Throws Aborted when the widget stops while planning, with the published
-    /// state untouched.
-    PatchResult flushPatch(JSContext* ctx);
-    /// The journal applied: patched in place, else rebuilt (the body flush ran before V5f).
+    /// The in-place fast path (Tasks 7 and 8), and the Text swaps it takes for structure (textSwaps). Throws Aborted when
+    /// the widget stops while planning, with the published state untouched.
+    PatchResult flushPatch(JSContext* ctx, const std::unordered_map<Node*, Node*>& swaps);
+    /// Whether every structural entry of the journal belongs to a Text swap, the `textContent = …` idiom: a mapped
+    /// element whose only child is a Text inserted since the last flush, and the one mapped Text with pieces under it that
+    /// went. Fills `swaps` (the new Text → the old one) when it answers true. Charges work::kNodeVisit per entry.
+    bool textSwaps(JSContext* ctx, std::unordered_map<Node*, Node*>& swaps);
+    /// The journal applied: patched in place, else rebuilt (the body flush ran before V5f); with no journal, the painted
+    /// canvases alone (publishRepaints).
     void publishJournal(JSContext* ctx);
+    /// The painted canvases' boxes captured again and published, nothing else changed.
+    void publishRepaints(JSContext* ctx);
+    /// Reports each painted canvas the published build maps to the mirror as restyled in place, so the next publish
+    /// captures its box again. Never throws.
+    void reportRepaints() noexcept;
     /// What applying the journal resolves styles for again (V5f plan, Task 2): everything when a rebuild is pending; else
     /// the elements whose DOM attributes changed and every element of each inserted subtree. Read before the journal
     /// is applied; charged a node visit per entry and per subtree node.
     animation::StyleChange pendingStyleChange(JSContext* ctx);
-    /// The structure fast path (Task 9; twidget edit 18), for a journal with a structural entry. Throws Aborted as
-    /// flushPatch does.
+    /// The structure fast path (Task 9; twidget edit 18), for a journal with a structural entry other than Text swaps.
+    /// Throws Aborted as flushPatch does.
     PatchResult flushStructure(JSContext* ctx);
     /// Ruling E22: what rebuildEstimate reads of a document: the walk (RenderBuild::walkCharge), the maps' entries and
     /// the render input's length, the boxes and text bytes, the filter loop's elements (RenderBuild::matched).
@@ -493,11 +540,19 @@ private:
     uint64_t m_mediaReports = 0;
     /// The published build: its document, its maps and its render input.
     RenderBuild m_current;
+    /// The rendered canvases painted since the last flush (canvasPainted), each once, held as a journal entry holds its
+    /// node; and the set of them, for the once.
+    std::vector<Ref<Element>> m_paintedCanvases;
+    std::unordered_set<const Element*> m_paintedCanvasSet;
     /// Elements whose DOM attributes changed since the last flush (attributeChanged; not the animated layer's changes):
     /// what an attribute patch resolved styles for again. Compared, never dereferenced.
     std::unordered_set<const Element*> m_domAttributeChanges;
     /// What changed since the published build. Dirty (a rebuild pending) until the first build.
     Journal m_journal;
+    /// The nodes inserted into the main document since the published build where the journal does not hear them (under
+    /// an element no build renders): a build counts them against kMaxRenderNodes (V4 plan, Task 7), so the published
+    /// count plus these stays an upper bound, and past the cap the next flush rebuilds (final review C2).
+    size_t m_unheardNodes = 0;
     std::shared_ptr<const LayerTree> m_tree;
     std::optional<std::vector<litehtml::position>> m_changedRects;
     /// The union takeChangedRects hands over: every publish adds its m_changedRects (accumulateChangedRects).
@@ -515,6 +570,7 @@ private:
     uint64_t m_unplaceableResets = 0;
     uint64_t m_buildCount = 0;
     uint64_t m_patchCount = 0;
+    uint64_t m_swappedTexts = 0;
     /// Set while a build runs: a flush or rebuild entered then returns at once.
     bool m_flushing = false;
     /// The style-change step is running (V5f): script it runs (a promise's `then` getter) cannot flush again, so the step

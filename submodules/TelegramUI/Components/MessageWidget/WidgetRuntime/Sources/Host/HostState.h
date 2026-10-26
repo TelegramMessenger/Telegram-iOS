@@ -34,6 +34,9 @@ namespace animation {
 class AnimationState;
 }
 
+/// The edge of the widget's bubble that stays put when its height changes (SDK v1 §5.6, widget-sandbox v0.1.3).
+enum class ResizeAnchor : uint8_t { Top, Bottom };
+
 class HostState : public RuntimeExtension {
 public:
     /// Made by installHost, after createGlobal<Window>: the window is the global's payload, and the time origins are
@@ -64,15 +67,29 @@ public:
     /// The host's pointer (M1d plan, Task 2): one phase of a tap at (x, y) in CSS px, hit-tested on the published layout
     /// and dispatched as a task (Sources/Events/Taps.h). The host's, as setVisible is: it never throws, and a stopped
     /// widget queues nothing.
-    void pointer(JSContext* ctx, PointerPhase phase, double x, double y, int32_t pointerId, bool primary) {
-        m_taps.pointer(ctx, phase, x, y, pointerId, primary);
+    void pointer(JSContext* ctx, PointerPhase phase, double x, double y, int32_t pointerId, bool primary,
+                 twidget::PointerKind kind = twidget::PointerKind::Touch, int16_t button = 0) {
+        m_taps.pointer(ctx, phase, x, y, pointerId, primary, kind, button);
     }
+    /// The gesture claim of the last press (TapState::claim), once its down task has run.
+    GestureClaim gestureClaim() const { return m_taps.claim(); }
+    /// Whether the last press takes taps (TapState::takesTaps), once its down task has run.
+    bool pressTakesTaps() const { return m_taps.takesTaps(); }
+    /// SDK v1 §5.6 (widget-sandbox v0.1.3): the edge of the bubble the widget asked to stay put when its height changes
+    /// (TelegramWidget::setResizeAnchor), reported with the height; Top until it asks.
+    ResizeAnchor resizeAnchor() const { return m_resizeAnchor; }
+    void setResizeAnchor(ResizeAnchor anchor) { m_resizeAnchor = anchor; }
+    /// The press's pointer state, for Pointer Events' capture (Element::setPointerCapture).
+    TapState& taps() { return m_taps; }
     /// SDK v1 §2.5, user activation (widget-sandbox v0.1.0 packages/core/src/host/user-activation.ts): each trusted
     /// pointer press (Taps, from its pointerdown to its click) is numbered, and its number is active while one of its
     /// pointer and mouse events dispatches (PressScope), and so in the microtask checkpoint after each of their
     /// listeners (the reference's settle drains the jobs inside the press's task, with its gesture); never in a timer, a
     /// frame, a touch event, or a job of a later task. consumeActivation answers true once per press, while it is active and the widget visible.
+    /// Fingers press at once and lift in any order, so each press is consumed on its own, until endPress forgets it.
     uint64_t beginPress() { return ++m_lastPress; }
+    /// The press's last event has dispatched (Taps' up or cancel).
+    void endPress(uint64_t press);
     struct PressScope {
         PressScope(HostState& state, uint64_t press) : state(state), saved(state.m_activePress) { state.m_activePress = press; }
         ~PressScope() { state.m_activePress = saved; }
@@ -102,22 +119,29 @@ public:
     /// otherwise nothing happens. Never throws.
     void themeChanged(JSContext* ctx, Theme theme);
     /// The host's: the chat's palette (ThemePalette, checked as checkThemeParams does) and its button tokens
-    /// (checkButtonTokens; §2.4), with the scheme last set; the change rule as themeChanged's, a token counting as a
-    /// colour. Never throws.
+    /// (checkButtonTokens; §2.4), with the scheme and the text tokens last set; the change rule as themeChanged's, a
+    /// token counting as a colour. Never throws.
     void setThemeParams(JSContext* ctx, const ThemePalette& palette, const ThemeButtonTokens& tokens = {});
-    /// The scheme, the palette and the button tokens at once (the iOS host's theme change): one change, one
-    /// themeChanged, by the same rule. Never throws.
-    void setTheme(JSContext* ctx, Theme theme, const ThemePalette& palette, const ThemeButtonTokens& tokens);
+    /// The scheme, the palette, the button and the text tokens (checkTextTokens) at once (the iOS host's theme change):
+    /// one change, one themeChanged, by the same rule, a text token counting as a colour (a text-size change alone is a
+    /// theme change, §2.4). Never throws.
+    void setTheme(JSContext* ctx, Theme theme, const ThemePalette& palette, const ThemeButtonTokens& tokens,
+                  const ThemeTextTokens& text = {});
     /// The layout width (RenderTree::setWidth), and a task whose end runs the rendering update's steps (media changes,
     /// resize and intersection observations): a width change is told to an idle widget (the V3b review's I4). The
     /// host's, as themeChanged is: it never throws.
     void setWidth(JSContext* ctx, double width);
+    /// The system's Reduce Motion, which prefers-reduced-motion answers: the render tree rebuilds at the next flush, and a
+    /// task runs, after which the media query lists whose answer flipped report a change. Never throws.
+    void setReducedMotion(JSContext* ctx, bool reduced);
     /// The chat's theme as the host last reported it (installRender's options first).
     Theme theme() const { return m_theme; }
     /// TelegramWidget.themeParams' values: the palette completed for the scheme.
     const ThemeParams& themeParams() const { return m_themeParams; }
     /// The button tokens as checked, for the root's --tg-button-* variables.
     const ThemeButtonTokens& buttonTokens() const { return m_buttonTokens; }
+    /// The text tokens as checked, for the root's --tg-text-* variables.
+    const ThemeTextTokens& textTokens() const { return m_textTokens; }
     /// Counts the changes of themeParams, so TelegramWidget keeps one object between them.
     uint64_t themeGeneration() const { return m_themeGeneration; }
     /// The main document's focus, hover and active state (Sources/Events/UserActions.h), installed as its ElementState.
@@ -126,10 +150,12 @@ public:
         m_theme = theme;
         m_themeParams = completeThemeParams(m_palette, theme);
     }
-    /// The same, with the host's first palette and button tokens (before installRender, so the first build has them).
-    void setInitialTheme(Theme theme, ThemePalette palette, const ThemeButtonTokens& tokens) {
+    /// The same, with the host's first palette, button and text tokens (before installRender, so the first build has
+    /// them).
+    void setInitialTheme(Theme theme, ThemePalette palette, const ThemeButtonTokens& tokens, const ThemeTextTokens& text = {}) {
         m_palette = std::move(palette);
         m_buttonTokens = checkButtonTokens(tokens);
+        m_textTokens = checkTextTokens(text);
         this->setInitialTheme(theme);
     }
     /// The canvases' state (V5d plan, Task 3), made by CanvasState::of on first use.
@@ -155,7 +181,7 @@ public:
 
 private:
     /// themeChanged and setThemeParams.
-    void applyTheme(JSContext* ctx, Theme theme, ThemePalette palette, ThemeButtonTokens tokens);
+    void applyTheme(JSContext* ctx, Theme theme, ThemePalette palette, ThemeButtonTokens tokens, ThemeTextTokens text);
 
     JSContext* m_ctx;
     /// Not counted: the window is the global object, alive for the context's life.
@@ -164,14 +190,17 @@ private:
     double m_wallTimeOrigin;
     /// The tap under way. Before the loop, so destroyed after it: a queued phase's task points at it.
     TapState m_taps;
+    ResizeAnchor m_resizeAnchor = ResizeAnchor::Top;
     Theme m_theme = Theme::Light;
     ThemePalette m_palette;
     ThemeButtonTokens m_buttonTokens;
+    ThemeTextTokens m_textTokens;
     ThemeParams m_themeParams = completeThemeParams({}, Theme::Light);
     uint64_t m_themeGeneration = 0;
     uint64_t m_lastPress = 0;
     uint64_t m_activePress = 0;
-    uint64_t m_consumedPress = 0;
+    /// The presses in progress that consumed their activation: at most kMaxPointers.
+    std::vector<uint64_t> m_consumedPresses;
     uint32_t m_activationBlockedReports = 0;
     uint32_t m_navigationBlockedReports = 0;
     std::string m_locale = "en-US";

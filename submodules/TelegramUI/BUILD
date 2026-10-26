@@ -46,12 +46,12 @@ swift_library(
     copts = [
         "-warnings-as-errors",
     ],
-    # DEBUG builds only: widget-sandbox's corpus and conformance set, for Debug Settings' widget insertion
+    # DEBUG builds only: widget-sandbox's conformance set and the client's game examples, for Debug Settings' widget insertion
     # (DebugSettingsUI/Sources/WidgetDebugPosts.swift reads them from this framework's bundle).
     data = select({
         "//third-party/widget-sandbox:debug_build": [
-            "//third-party/widget-sandbox:WidgetCorpusBundle",
             "//third-party/widget-sandbox:WidgetConformanceBundle",
+            "//submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetGamesBundle",
         ],
         "//conditions:default": [],
     }),
@@ -324,6 +324,7 @@ swift_library(
         "//submodules/TelegramUI/Components/SliderContextItem:SliderContextItem",
         "//submodules/TelegramUI/Components/CoreList:CoreList",
         "//submodules/TelegramUI/Components/CoreListComponentHost",
+        "//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend",
         "//submodules/TelegramUI/Components/News/NewsScreen",
         "//submodules/TelegramUI/Components/News/NewsFeedSupport",
         "//submodules/TelegramUI/Components/Stories/StoryContainerScreen",
@@ -559,6 +560,7 @@ swift_library(
         "//submodules/TelegramUI/Components/EmojiGameStakeScreen",
         "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/TelegramUI/Components/AlertComponent/AlertHeaderComponent",
+        "//submodules/TelegramUI/Components/AlertComponent/AlertCheckComponent",
         "//submodules/TelegramUI/Components/Chat/ChatAgeRestrictionAlertController",
         "//submodules/TelegramUI/Components/CocoonInfoScreen",
         "//submodules/TelegramUI/Components/ProxyServerPreviewScreen",

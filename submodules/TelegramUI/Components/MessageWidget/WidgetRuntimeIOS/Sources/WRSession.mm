@@ -15,6 +15,7 @@
 
 #include "CoreTextRenderHost.h"
 #include "LayerTreePainter.h"
+#include "third-party/twidget/LiteHTML/LHHostSupport.h"
 #include "Generated/Bindings.h"
 #include "Sources/DOM/DOM.h"
 #include "Sources/Host/Boot.h"
@@ -76,6 +77,22 @@ wr::ThemeButtonTokens buttonTokens(NSDictionary<NSString*, id>* tokens) {
     return out;
 }
 
+/// SDK v1 §2.4 (v0.1.1): the text tokens as given (the runtime checks each and stands the reference value for the rest).
+wr::ThemeTextTokens textTokens(NSDictionary<NSString*, id>* tokens) {
+    wr::ThemeTextTokens out;
+    const auto number = [&](NSString* key) -> std::optional<double> {
+        id value = tokens[key];
+        return [value isKindOfClass:[NSNumber class]] ? std::optional<double>([value doubleValue]) : std::nullopt;
+    };
+    out.fontSize = number(@"fontSize");
+    out.lineHeight = number(@"lineHeight");
+    id padding = tokens[@"padding"];
+    if ([padding isKindOfClass:[NSString class]]) {
+        out.padding = utf8(padding);
+    }
+    return out;
+}
+
 /// [key, value] pairs, in order; a malformed entry is skipped.
 std::vector<std::pair<std::string, std::string>> pairs(NSArray<NSArray<NSString*>*>* entries) {
     std::vector<std::pair<std::string, std::string>> out;
@@ -97,7 +114,6 @@ public:
     explicit WRProductionHost(WRSession* session) : m_session(session) {}
     double monotonicNow() override { return CACurrentMediaTime() * 1000; }
     double wallClockNow() override { return [NSDate date].timeIntervalSince1970 * 1000; }
-    std::string defaultTimeZone() override { return std::string([NSTimeZone localTimeZone].name.UTF8String ?: "UTC"); }
     void log(wr::LogLevel level, std::string_view line) override;
     void diagnostic(std::string_view kind, std::string_view detail) override;
     void bridgeCall(std::string_view method, std::string_view argsJson) override;
@@ -105,6 +121,7 @@ public:
         return area == "session" ? m_sessionPreload : area == "local" ? m_localPreload : std::vector<std::pair<std::string, std::string>>{};
     }
     void storageCommit(std::string_view area, const std::vector<std::pair<std::string, std::string>>& entries) override;
+    std::string intl(std::string_view requestJson) override;
     /// The client's stored areas (setStoragePreloadLocal:session:), read once at the widget's first touch of each.
     std::vector<std::pair<std::string, std::string>> m_localPreload;
     std::vector<std::pair<std::string, std::string>> m_sessionPreload;
@@ -112,11 +129,54 @@ public:
     __weak id<WRSessionDelegate> delegate;
 };
 
+@interface WREffectStore ()
+- (LHEffectStore*)store;
+@end
+
 @interface WRTree () {
 @public
     std::shared_ptr<const wr::LayerTree> _tree;
 }
 - (instancetype)initWithTree:(std::shared_ptr<const wr::LayerTree>)tree;
+@end
+
+@interface WRSelectableText ()
+- (instancetype)initWithText:(NSString*)text runs:(NSData*)runs carets:(NSData*)carets units:(uint64_t)units;
+@end
+
+@implementation WRSelectableText
+
+- (instancetype)initWithText:(NSString*)text runs:(NSData*)runs carets:(NSData*)carets units:(uint64_t)units {
+    if ((self = [super init])) {
+        _text = [text copy];
+        _runs = [runs copy];
+        _carets = [carets copy];
+        _units = units;
+    }
+    return self;
+}
+
+@end
+
+@implementation WREffectStore {
+    std::unique_ptr<LHEffectStore> _store;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _store = std::make_unique<LHEffectStore>();
+    }
+    return self;
+}
+
+- (NSUInteger)made {
+    return _store->made();
+}
+
+- (LHEffectStore*)store {
+    return _store.get();
+}
+
 @end
 
 @implementation WRTree
@@ -132,9 +192,14 @@ public:
     return CGSizeMake(_tree->width(), _tree->height());
 }
 
-- (CGImageRef)copyImageOfRect:(CGRect)rect scale:(CGFloat)scale {
+- (uint32_t)canvasColor {
+    const litehtml::web_color& color = _tree->canvasColor();
+    return uint32_t(color.red) << 24 | uint32_t(color.green) << 16 | uint32_t(color.blue) << 8 | uint32_t(color.alpha);
+}
+
+- (CGImageRef)copyImageOfRect:(CGRect)rect scale:(CGFloat)scale effects:(WREffectStore*)effects {
     try {
-        return wr::ios::LayerTreePainter::copyImage(*_tree, rect, scale);
+        return wr::ios::LayerTreePainter::copyImage(*_tree, rect, scale, [effects store]);
     } catch (...) {
         return nullptr;
     }
@@ -197,13 +262,14 @@ struct Depth {
     } while (0)
 
 - (instancetype)initWithWidth:(CGFloat)width dark:(BOOL)dark scale:(CGFloat)scale delegate:(id<WRSessionDelegate>)delegate {
-    return [self initWithWidth:width dark:dark themeParams:@{} buttonTokens:@{} scale:scale delegate:delegate];
+    return [self initWithWidth:width dark:dark themeParams:@{} buttonTokens:@{} textTokens:@{} scale:scale delegate:delegate];
 }
 
 - (instancetype)initWithWidth:(CGFloat)width
                          dark:(BOOL)dark
                   themeParams:(NSDictionary<NSString*, NSString*>*)themeParams
                  buttonTokens:(NSDictionary<NSString*, id>*)tokens
+                   textTokens:(NSDictionary<NSString*, id>*)text
                         scale:(CGFloat)scale
                      delegate:(id<WRSessionDelegate>)delegate {
     if (!(self = [super init])) {
@@ -227,7 +293,8 @@ struct Depth {
         JSContext* ctx = _runtime->context();
         wr::installDOM(ctx, wr::Document::createHTML(ctx));
         // TelegramWidget.theme reads the host's theme, the scheme the render tree folds into the CSS its own.
-        wr::installHost(ctx).setInitialTheme(dark ? wr::Theme::Dark : wr::Theme::Light, palette(themeParams), buttonTokens(tokens));
+        wr::installHost(ctx).setInitialTheme(dark ? wr::Theme::Dark : wr::Theme::Light, palette(themeParams), buttonTokens(tokens),
+                                             textTokens(text));
         wr::RenderOptions renderOptions;
         renderOptions.width = width;
         renderOptions.theme = dark ? wr::Theme::Dark : wr::Theme::Light;
@@ -452,11 +519,33 @@ static WRStepResult stepOf(wr::StepResult result) {
     });
 }
 
-- (void)setDark:(BOOL)dark themeParams:(NSDictionary<NSString*, NSString*>*)themeParams buttonTokens:(NSDictionary<NSString*, id>*)tokens {
+- (void)setReducedMotion:(BOOL)reduced {
     WR_GUARD(, {
         if (_runtime) {
             JSContext* ctx = _runtime->context();
-            wr::HostState::of(ctx).setTheme(ctx, dark ? wr::Theme::Dark : wr::Theme::Light, palette(themeParams), buttonTokens(tokens));
+            if (!_booted) {
+                // The first build's option: nothing is built yet to flush, nor listening to report to.
+                if (wr::RenderTree* render = wr::HostState::of(ctx).render()) {
+                    render->setReducedMotion(ctx, reduced);
+                }
+            } else {
+                wr::HostState::of(ctx).setReducedMotion(ctx, reduced);
+                wr::HostState::of(ctx).flushRender(ctx);
+                [self noteTree];
+            }
+        }
+    });
+}
+
+- (void)setDark:(BOOL)dark
+     themeParams:(NSDictionary<NSString*, NSString*>*)themeParams
+    buttonTokens:(NSDictionary<NSString*, id>*)tokens
+      textTokens:(NSDictionary<NSString*, id>*)text {
+    WR_GUARD(, {
+        if (_runtime) {
+            JSContext* ctx = _runtime->context();
+            wr::HostState::of(ctx).setTheme(ctx, dark ? wr::Theme::Dark : wr::Theme::Light, palette(themeParams), buttonTokens(tokens),
+                                            textTokens(text));
             wr::HostState::of(ctx).flushRender(ctx);
             [self noteTree];
         }
@@ -488,17 +577,48 @@ static WRStepResult stepOf(wr::StepResult result) {
 }
 
 - (void)pointer:(WRPointerPhase)phase at:(CGPoint)point pointerId:(int32_t)pointerId primary:(BOOL)primary {
+    [self pointer:phase at:point pointerId:pointerId primary:primary mouse:NO button:0];
+}
+
+- (void)pointer:(WRPointerPhase)phase at:(CGPoint)point pointerId:(int32_t)pointerId primary:(BOOL)primary mouse:(BOOL)mouse button:(NSInteger)button {
     WR_GUARD(, {
         if (_runtime) {
             static const wr::PointerPhase kPhases[] = {wr::PointerPhase::Down, wr::PointerPhase::Move,
-                                                       wr::PointerPhase::Up, wr::PointerPhase::Cancel};
+                                                       wr::PointerPhase::Up, wr::PointerPhase::Cancel,
+                                                       wr::PointerPhase::Retract};
             JSContext* ctx = _runtime->context();
-            wr::HostState::of(ctx).pointer(ctx, kPhases[std::clamp<NSInteger>(phase, 0, 3)], point.x, point.y,
-                                           pointerId, primary);
+            wr::HostState::of(ctx).pointer(ctx, kPhases[std::clamp<NSInteger>(phase, 0, 4)], point.x, point.y,
+                                           pointerId, primary, mouse ? twidget::PointerKind::Mouse : twidget::PointerKind::Touch,
+                                           int16_t(std::clamp<NSInteger>(button, 0, 4)));
             // Queuing the task can latch a memory stop, which drops the runtime as a step's does.
             [self noteTree];
         }
     });
+}
+
+- (WRGestureAxes)gestureClaim {
+    std::lock_guard<std::recursive_mutex> guard(_lock);
+    if (_failed || !_runtime) {
+        return 0;
+    }
+    const wr::GestureClaim claim = wr::HostState::of(_runtime->context()).gestureClaim();
+    return (claim.x ? WRGestureAxesHorizontal : 0) | (claim.y ? WRGestureAxesVertical : 0) | (claim.hold ? WRGestureAxesHold : 0);
+}
+
+- (BOOL)pressTakesTaps {
+    std::lock_guard<std::recursive_mutex> guard(_lock);
+    if (_failed || !_runtime) {
+        return NO;
+    }
+    return wr::HostState::of(_runtime->context()).pressTakesTaps();
+}
+
+- (WRResizeAnchor)resizeAnchor {
+    std::lock_guard<std::recursive_mutex> guard(_lock);
+    if (_failed || !_runtime) {
+        return WRResizeAnchorTop;
+    }
+    return wr::HostState::of(_runtime->context()).resizeAnchor() == wr::ResizeAnchor::Bottom ? WRResizeAnchorBottom : WRResizeAnchorTop;
 }
 
 - (WRStopReason)stopReason {
@@ -596,6 +716,40 @@ static WRStepResult stepOf(wr::StepResult result) {
     });
 }
 
+- (WRSelectableText*)selectableTextWithBudget:(uint64_t)units visibleHeight:(CGFloat)visibleHeight {
+    WR_GUARD(nil, {
+        wr::RenderTree* render = [self renderTree];
+        if (!render) {
+            return nil;
+        }
+        std::optional<wr::SelectableText> exported;
+        try {
+            // A read of the published layout: a failure here is the export's, never the widget's (no latch).
+            exported = render->selectableText(units, double(visibleHeight));
+        } catch (...) {
+            return nil;
+        }
+        if (!exported) {
+            return nil;
+        }
+        NSMutableData* runs = [NSMutableData dataWithLength:exported->runs.size() * sizeof(WRSelectableRun)];
+        NSMutableData* carets = [NSMutableData data];
+        WRSelectableRun* out = static_cast<WRSelectableRun*>(runs.mutableBytes);
+        uint32_t caretIndex = 0;
+        for (const wr::SelectableRun& run : exported->runs) {
+            const double* t = run.transform;
+            *out++ = WRSelectableRun{run.start, run.length, CGRectMake(run.box.x, run.box.y, run.box.width, run.box.height),
+                                     CGAffineTransformMake(t[0], t[1], t[2], t[3], t[4], t[5]), run.node, run.nodeOffset,
+                                     caretIndex};
+            [carets appendBytes:run.carets.data() length:run.carets.size() * sizeof(float)];
+            caretIndex += uint32_t(run.carets.size());
+        }
+        NSString* text = [[NSString alloc] initWithCharacters:reinterpret_cast<const unichar*>(exported->text.data())
+                                                       length:exported->text.size()];
+        return [[WRSelectableText alloc] initWithText:text runs:runs carets:carets units:exported->units];
+    });
+}
+
 - (NSString*)documentElementAttribute:(NSString*)name {
     WR_GUARD(nil, {
         if (!_runtime) {
@@ -675,6 +829,17 @@ void WRProductionHost::diagnostic(std::string_view kind, std::string_view detail
 void WRProductionHost::bridgeCall(std::string_view method, std::string_view argsJson) {
     WRSession* session = m_session;
     [delegate session:session bridge:text(method) args:text(argsJson)];
+}
+
+std::string WRProductionHost::intl(std::string_view requestJson) {
+    WRSession* session = m_session;
+    id<WRSessionDelegate> d = delegate;
+    if (![d respondsToSelector:@selector(session:intl:)]) {
+        return {};
+    }
+    // By length: a list item's U+0000 is in the answer too.
+    NSData* answer = [[d session:session intl:text(requestJson)] dataUsingEncoding:NSUTF8StringEncoding];
+    return answer ? std::string(static_cast<const char*>(answer.bytes), answer.length) : std::string();
 }
 
 void WRProductionHost::storageCommit(std::string_view area, const std::vector<std::pair<std::string, std::string>>& entries) {

@@ -29,6 +29,24 @@ typedef NS_ENUM(NSInteger, WRPointerPhase) {
     WRPointerPhaseMove,
     WRPointerPhaseUp,
     WRPointerPhaseCancel,
+    /// A press the host started before its touch arrived that no touch took up: a cancel to the widget, and a press that
+    /// never was to its double tap.
+    WRPointerPhaseRetract,
+};
+
+/// The drag axes a press takes for the widget (sdk-v1 §5.5).
+typedef NS_OPTIONS(NSUInteger, WRGestureAxes) {
+    WRGestureAxesHorizontal = 1 << 0,
+    /// Never set since widget-sandbox v0.1.3 (G2: vertical drags are the chat's); kept as upstream keeps `y`.
+    WRGestureAxesVertical = 1 << 1,
+    /// The press's hold (touch-action: none): no message menu, the widget's `contextmenu`.
+    WRGestureAxesHold = 1 << 2,
+};
+
+/// The edge of the widget's bubble that stays put when its height changes (sdk-v1 §5.6, widget-sandbox v0.1.3).
+typedef NS_ENUM(NSInteger, WRResizeAnchor) {
+    WRResizeAnchorTop,
+    WRResizeAnchorBottom,
 };
 
 @class WRSession;
@@ -44,6 +62,17 @@ typedef NS_ENUM(NSInteger, WRPointerPhase) {
 /// SDK v1 §3.2: the whole content of a storage area (`local` or `session`) a task changed, as [key, value] pairs in
 /// insertion order, at the end of that task. Not after the widget has stopped.
 - (void)session:(WRSession *)session storageCommit:(NSString *)area entries:(NSArray<NSArray<NSString *> *> *)entries;
+/// widget-sandbox's `intl` capability: a request as its shim sends one, the answer as its glue gives it (the app's
+/// delegate hands it to that glue, widget-sandbox's IntlBridge). All of Intl's locale data comes from here; without it
+/// every format is "". Charged before it is asked.
+- (NSString *)session:(WRSession *)session intl:(NSString *)requestJson;
+@end
+
+/// What the tiles of one draw share (twidget edit 64): each filter and backdrop result they show is made once, by the
+/// first tile to ask for it, and kept until the store goes. Pass one to every tile of a draw, then let it go.
+@interface WREffectStore : NSObject
+/// How many results it made.
+@property (nonatomic, readonly) NSUInteger made;
 @end
 
 /// A published layer tree: immutable, and readable on any thread. It outlives its session.
@@ -51,9 +80,42 @@ typedef NS_ENUM(NSInteger, WRPointerPhase) {
 - (instancetype)init NS_UNAVAILABLE;
 + (instancetype)new NS_UNAVAILABLE;
 @property (nonatomic, readonly) CGSize size;
+/// The canvas's colour (CSS 2.1 §14.2: the root's background colour, or the body's it propagates) as 0xRRGGBBAA; 0 when
+/// neither sets one. The tree paints it over the document only; a host view taller than the document paints it below.
+@property (nonatomic, readonly) uint32_t canvasColor;
 /// The tree's `rect` (CSS px) painted at `scale`: a premultiplied BGRA image of ceil(size × scale) pixels, at most
-/// 4096 a side; nil past that or for an empty rect.
-- (nullable CGImageRef)copyImageOfRect:(CGRect)rect scale:(CGFloat)scale CF_RETURNS_RETAINED;
+/// 4096 a side; nil past that or for an empty rect. The tiles of one draw pass one `effects`.
+- (nullable CGImageRef)copyImageOfRect:(CGRect)rect scale:(CGFloat)scale effects:(nullable WREffectStore *)effects CF_RETURNS_RETAINED;
+@end
+
+/// One run of a selectable text: a drawn word, or part of one, in a layout box.
+typedef struct {
+    /// Its first UTF-16 unit in WRSelectableText.text, and how many.
+    uint32_t start;
+    uint32_t length;
+    /// Its layout box, CSS px, before `transform`.
+    CGRect box;
+    /// Box space → the document (its ancestors' CSS transforms, composed).
+    CGAffineTransform transform;
+    /// Its Text node (a key stable across layouts) and the UTF-16 offset of `start` in that node's drawn text.
+    uint64_t node;
+    uint32_t nodeOffset;
+    /// Its length + 1 caret offsets start at this index of WRSelectableText.carets.
+    uint32_t caretIndex;
+} WRSelectableRun;
+
+/// The text a widget lets the reader select (sdk-v1 §2.4, §5.10: its effective user-select is text), as drawn, in
+/// document order. Immutable; readable on any thread.
+@interface WRSelectableText : NSObject
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
+@property (nonatomic, readonly) NSString *text;
+/// WRSelectableRun[], in `text` order; separators between runs belong to none.
+@property (nonatomic, readonly) NSData *runs;
+/// float[]: each run's caret offsets (CSS px from its box's left, one per UTF-16 boundary; descending right to left).
+@property (nonatomic, readonly) NSData *carets;
+/// What the export spent, in work units (its own, never the widget's).
+@property (nonatomic, readonly) uint64_t units;
 @end
 
 @interface WRSession : NSObject
@@ -64,13 +126,16 @@ typedef NS_ENUM(NSInteger, WRPointerPhase) {
                                   dark:(BOOL)dark
                                  scale:(CGFloat)scale
                               delegate:(id<WRSessionDelegate>)delegate;
-/// The same, with the chat's palette (SDK v1 §2.3: theme key → #rrggbb; unknown keys and other values are dropped) and
+/// The same, with the chat's palette (SDK v1 §2.3: theme key → #rrggbb; unknown keys and other values are dropped),
 /// the client's button tokens (§2.4: `bg`, `text`, `radius`, `font`, `padding`, `height` as strings, `pressedOpacity`,
-/// `disabledOpacity` as numbers; each checked against its grammar), in the first build already.
+/// `disabledOpacity` as numbers) and its text tokens (§2.4: `fontSize` and `lineHeight` as numbers, `padding` as a
+/// string; a missing or refused one is the reference value), each checked against its grammar, in the first build
+/// already.
 - (nullable instancetype)initWithWidth:(CGFloat)width
                                   dark:(BOOL)dark
                            themeParams:(NSDictionary<NSString *, NSString *> *)themeParams
                           buttonTokens:(NSDictionary<NSString *, id> *)buttonTokens
+                            textTokens:(NSDictionary<NSString *, id> *)textTokens
                                  scale:(CGFloat)scale
                               delegate:(id<WRSessionDelegate>)delegate;
 - (instancetype)init NS_UNAVAILABLE;
@@ -97,10 +162,15 @@ typedef NS_ENUM(NSInteger, WRPointerPhase) {
 /// A width or theme change rebuilds and flushes now; a theme change also queues the TelegramWidget.onTheme callbacks.
 - (void)setWidth:(CGFloat)width;
 - (void)setDark:(BOOL)dark;
-/// The scheme, the palette and the button tokens at once: one theme change (one themeChanged) when anything differs.
+/// The system's Reduce Motion (prefers-reduced-motion): the render tree rebuilds, and a task runs after which the media
+/// query lists whose answer flipped report a change. Before the boot it sets the first layout's.
+- (void)setReducedMotion:(BOOL)reduced;
+/// The scheme, the palette, the button and the text tokens at once: one theme change (one themeChanged) when anything
+/// differs, a text-size change alone included.
 - (void)setDark:(BOOL)dark
      themeParams:(NSDictionary<NSString *, NSString *> *)themeParams
-    buttonTokens:(NSDictionary<NSString *, id> *)buttonTokens;
+    buttonTokens:(NSDictionary<NSString *, id> *)buttonTokens
+      textTokens:(NSDictionary<NSString *, id> *)textTokens;
 /// SDK v1 §3.1: the stored areas, as [key, value] pairs in order, read once at the widget's first touch of each area.
 /// Set it before the boot.
 - (void)setStoragePreloadLocal:(NSArray<NSArray<NSString *> *> *)local session:(NSArray<NSArray<NSString *> *> *)session;
@@ -108,8 +178,20 @@ typedef NS_ENUM(NSInteger, WRPointerPhase) {
 /// the boot.
 - (void)setLocale:(NSString *)locale;
 - (void)setVisible:(BOOL)visible;
-/// One phase of a tap at `point` (CSS px), queued as a task.
+/// One phase of a tap at `point` (CSS px), queued as a task: a touch's.
 - (void)pointer:(WRPointerPhase)phase at:(CGPoint)point pointerId:(int32_t)pointerId primary:(BOOL)primary;
+/// The same for a mouse (`mouse`: an iPad pointer) pressing `button` (0 primary, 2 secondary), or a touch.
+- (void)pointer:(WRPointerPhase)phase at:(CGPoint)point pointerId:(int32_t)pointerId primary:(BOOL)primary mouse:(BOOL)mouse button:(NSInteger)button;
+/// sdk-v1 §5.5: the drags the last primary press takes for the widget (the touch-action of its target and the target's
+/// ancestors, or a canceled pointerdown or touchstart), once a step has run its down task; none without a runtime.
+@property (nonatomic, readonly) WRGestureAxes gestureClaim;
+/// Whether the last primary press landed on something the widget handles (a press listener on its path, a link, a
+/// button, a checkbox, a label, a summary, or a drag claim), once a step has run its down task; NO without a runtime.
+/// The client takes a tap there at once and waits for a double tap anywhere else (sdk-v1 §5.5).
+@property (nonatomic, readonly) BOOL pressTakesTaps;
+/// The edge the widget asked to stay put when its height changes (`TelegramWidget.setResizeAnchor`), reported with the
+/// height; Top until it asks, and without a runtime.
+@property (nonatomic, readonly) WRResizeAnchor resizeAnchor;
 
 @property (nonatomic, readonly) WRStopReason stopReason;
 @property (nonatomic, readonly) uint64_t workUnits;
@@ -130,6 +212,11 @@ typedef NS_ENUM(NSInteger, WRPointerPhase) {
 - (nullable NSArray<NSValue *> *)changedRects;
 /// Drops the runtime. Trees already handed out stay valid.
 - (void)teardown;
+/// The selectable text of the current layout (sdk-v1 §5.10) on its own work budget: no script runs, nothing is
+/// flushed, and nothing the widget can observe changes (its work units included). nil past the budget, with no runtime
+/// or after a failure; a text with no runs when nothing is selectable. Text wholly at or below `visibleHeight` CSS px
+/// is left out. Never stops or fails the session.
+- (nullable WRSelectableText *)selectableTextWithBudget:(uint64_t)units visibleHeight:(CGFloat)visibleHeight;
 /// The live document's `<html>` attribute `name` (the conformance runner reads `data-conformance` there): no script
 /// runs and nothing is flushed (the name's string, allocated in the widget's heap, is the only work). nil when absent,
 /// before the boot, after a failure or teardown.
@@ -139,7 +226,8 @@ typedef NS_ENUM(NSInteger, WRPointerPhase) {
 /// completion value as a string, or nil when there is no runtime or the script stopped it.
 - (nullable NSString *)evaluateForTesting:(NSString *)code;
 /// Tests only: the border box (CSS px) of the first element `selector` matches, at the current layout; CGRectNull when
-/// nothing matches, the selector does not parse, or the element has no box.
+/// nothing matches, the selector does not parse, or the element has no box. Public, as evaluateForTesting: is, because
+/// MessageWidget's test support reaches it through MessageWidgetCore across the module boundary.
 - (CGRect)borderBoxForTesting:(NSString *)selector;
 
 @end

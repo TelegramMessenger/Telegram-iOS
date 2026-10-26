@@ -38,8 +38,9 @@ public enum MessageWidgetStorageArea: String {
 }
 
 public final class MessageWidgetInstance {
-    /// SDK v1 §2.3 and §2.4 (WidgetTheme): the chat's colour scheme, its palette (theme key → #rrggbb) and the client's
-    /// button tokens. Two themes are equal when all three are, so a palette change in the same scheme is a change.
+    /// SDK v1 §2.3 and §2.4 (WidgetTheme): the chat's colour scheme, its palette (theme key → #rrggbb), the client's
+    /// button tokens and its text tokens. Two themes are equal when all four are, so a palette or text-size change in
+    /// the same scheme is a change.
     public struct Theme: Equatable {
         public enum ColorScheme: Equatable {
             case light
@@ -83,14 +84,42 @@ public final class MessageWidgetInstance {
             }
         }
 
+        /// §2.4's text tokens (v0.1.1): the chat's message text. A token left nil is the reference value (15 px, 1.35,
+        /// `8px 12px`); the runtime checks each against its grammar.
+        public struct TextTokens: Equatable {
+            /// CSS px (points), 8–64: the Text Size setting.
+            public var fontSize: Double?
+            /// Unitless, 1–3.
+            public var lineHeight: Double?
+            /// The body's margin: one to four lengths in px, em or rem.
+            public var padding: String?
+
+            public init(fontSize: Double? = nil, lineHeight: Double? = nil, padding: String? = nil) {
+                self.fontSize = fontSize
+                self.lineHeight = lineHeight
+                self.padding = padding
+            }
+
+            /// As WRSession takes them.
+            var dictionary: [String: Any] {
+                var out: [String: Any] = [:]
+                out["fontSize"] = self.fontSize
+                out["lineHeight"] = self.lineHeight
+                out["padding"] = self.padding
+                return out
+            }
+        }
+
         public var colorScheme: ColorScheme
         public var params: [String: String]
         public var button: ButtonTokens
+        public var text: TextTokens
 
-        public init(colorScheme: ColorScheme, params: [String: String] = [:], button: ButtonTokens = ButtonTokens()) {
+        public init(colorScheme: ColorScheme, params: [String: String] = [:], button: ButtonTokens = ButtonTokens(), text: TextTokens = TextTokens()) {
             self.colorScheme = colorScheme
             self.params = params
             self.button = button
+            self.text = text
         }
 
         /// The scheme alone: the framework's defaults for every colour and token.
@@ -133,6 +162,14 @@ public final class MessageWidgetInstance {
 
     public private(set) var layoutVersion: Int = 0
     public private(set) var deadReason: String?
+    /// What the widget lets the reader select while its bubble is lifted into the context menu (sdk-v1 §5.10): the last
+    /// export applied, nil when nothing is selectable or the bubble is not lifted.
+    public private(set) var selectableText: MessageWidgetSelectableText?
+    /// Called on main after `selectableText` changes.
+    public var onSelectableTextChange: (() -> Void)?
+    /// The bubble is lifted into its context menu: the widget keeps running, exports its selectable text after every
+    /// publish, takes no input, and main waits for none of its tasks (the selection spec, §5.3).
+    private(set) var extracted = false
     public private(set) var lastError: String?
     /// The runtime could not be created or the widget did not start: the host draws the block as code instead.
     public private(set) var failedToStart = false
@@ -173,6 +210,9 @@ public final class MessageWidgetInstance {
     public var reportedHeight: CGFloat? {
         return self.reportedSize?.height
     }
+    /// The edge the widget asked to stay put when its height changes (sdk-v1 §5.6), as its latest live snapshot reported
+    /// it; top until then. A stopped widget keeps the last one.
+    public private(set) var resizeAnchor: MessageWidgetResizeAnchor = .top
     /// The width last asked of the core: the boot's, `layout`'s or `fill`'s.
     private var requestedWidth: CGFloat = 0.0
     /// The width the layout pass last offered (`layout(width:)`), and whether `fill` has set the widget's width since.
@@ -203,12 +243,19 @@ public final class MessageWidgetInstance {
     /// hide the widget: the bubble's visibility decides then.
     private var windowAttached = true
     private var applicationObserver: NSObjectProtocol?
+    /// The system's Reduce Motion, which the widget reads as prefers-reduced-motion: read at creation (on main) and
+    /// followed through `UIAccessibility.reduceMotionStatusDidChangeNotification`.
+    private var reducedMotion = UIAccessibility.isReduceMotionEnabled
+    private var reduceMotionObserver: NSObjectProtocol?
     private var displayLink: CADisplayLink?
     private var viewStorage: MessageWidgetView?
     public private(set) var diagnostics: [(kind: String, detail: String)] = []
     /// Main's frame: the latest image of every tile (the tile layers' own contents, so it costs nothing extra).
     private let tileScale: CGFloat
     private var tileImages: [Int: CGImage] = [:]
+    private var canvasColor: CGColor?
+    private var canvasTop: CGFloat = 0.0
+    private var bottomCornerColors: (left: CGColor?, right: CGColor?) = (nil, nil)
     private var frameSize: CGSize = .zero
     /// Tests only: the tasks main queued, by kind, waited for or not; the snapshots it applied, by kind.
     private(set) var queuedForTesting: [WidgetSnapshot.Kind: (waited: Int, unwaited: Int)] = [:]
@@ -236,6 +283,9 @@ public final class MessageWidgetInstance {
         self.applicationObserver = NotificationCenter.default.addObserver(forName: MessageWidgetApplicationState.didChangeNotification, object: nil, queue: nil, using: { [weak self] _ in
             self?.updateVisibility()
         })
+        self.reduceMotionObserver = NotificationCenter.default.addObserver(forName: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil, queue: .main, using: { [weak self] _ in
+            self?.setReducedMotion(UIAccessibility.isReduceMotionEnabled)
+        })
     }
 
     deinit {
@@ -247,6 +297,9 @@ public final class MessageWidgetInstance {
         self.displayLink?.invalidate()
         if let applicationObserver = self.applicationObserver {
             NotificationCenter.default.removeObserver(applicationObserver)
+        }
+        if let reduceMotionObserver = self.reduceMotionObserver {
+            NotificationCenter.default.removeObserver(reduceMotionObserver)
         }
     }
 
@@ -340,7 +393,7 @@ public final class MessageWidgetInstance {
 
     /// The frame the view shows: every tile's latest image.
     var currentFrame: WidgetFrame {
-        return WidgetFrame(size: self.frameSize, scale: self.tileScale, tiles: self.tileImages)
+        return WidgetFrame(size: self.frameSize, scale: self.tileScale, tiles: self.tileImages, canvasColor: self.canvasColor, canvasTop: self.canvasTop, bottomLeftColor: self.bottomCornerColors.left, bottomRightColor: self.bottomCornerColors.right)
     }
 
     /// A theme change is waited for, like a width (spec D6), so the switch redraws in the same frame.
@@ -359,6 +412,20 @@ public final class MessageWidgetInstance {
 
     /// The bubble's visibility. The widget is visible only while this is true, its view is in a window and the app
     /// is active (`MessageWidgetApplicationState`).
+    /// The system's Reduce Motion changed (the observer's; tests call it): the widget's prefers-reduced-motion follows.
+    func setReducedMotion(_ reduced: Bool) {
+        guard self.reducedMotion != reduced else {
+            return
+        }
+        self.reducedMotion = reduced
+        guard self.bootQueued, !self.destroyed else {
+            return
+        }
+        self.perform(.theme, wait: true) { core in
+            core.setReducedMotion(reduced)
+        }
+    }
+
     public func setVisible(_ visible: Bool) {
         guard self.hostVisible != visible else {
             return
@@ -400,12 +467,56 @@ public final class MessageWidgetInstance {
     // MARK: internal (view, tests)
 
     /// A touch is waited for (spec D6); its task carries the tap's permission (`MessageWidgetCore.touch`).
-    func touch(action: Int32, at point: CGPoint, pointer: Int32, primary: Bool) {
+    /// A press's down answers what the press is to the widget (SDK v1 §5.5); `.unanswered` when the down has not run
+    /// within the wait.
+    @discardableResult
+    func touch(action: Int32, at point: CGPoint, pointer: Int32, primary: Bool, mouse: Bool = false, button: Int = 0) -> MessageWidgetPress {
         guard self.bootQueued, !self.destroyed, self.deadReason == nil else {
+            return .none
+        }
+        // Lifted, the widget takes no input; only a cancel or a retraction, which end a press the lift interrupted, still
+        // reach it.
+        if self.extracted && action != 3 && action != 4 {
+            return .none
+        }
+        var press: MessageWidgetPress = .none
+        let finished = self.perform(.touch, wait: true) { core in
+            press = core.touch(action: action, at: point, pointer: pointer, primary: primary, mouse: mouse, button: button)
+        }
+        return finished ? press : .unanswered
+    }
+
+    /// The bubble was lifted into its context menu, or put back (`MessageWidgetView.setExtracted`).
+    func setExtracted(_ extracted: Bool) {
+        guard extracted != self.extracted else {
             return
         }
-        self.perform(.touch, wait: true) { core in
-            core.touch(action: action, at: point, pointer: pointer, primary: primary)
+        self.extracted = extracted
+        if extracted {
+            self.requestSelectionExport()
+        } else {
+            self.updateSelectableText(nil)
+        }
+    }
+
+    /// Queues the export after the tasks queued so far; never waited for, and one still queued is replaced.
+    private func requestSelectionExport() {
+        guard self.extracted, self.bootQueued, !self.destroyed, self.deadReason == nil else {
+            return
+        }
+        let visibleHeight = self.maximumHeight
+        self.perform(.selection, wait: false, key: "selection") { core in
+            core.exportSelection(visibleHeight: visibleHeight)
+        }
+    }
+
+    private func updateSelectableText(_ text: MessageWidgetSelectableText?) {
+        guard text != self.selectableText else {
+            return
+        }
+        self.selectableText = text
+        DispatchQueue.main.async { [weak self] in
+            self?.onSelectableTextChange?()
         }
     }
 
@@ -533,9 +644,10 @@ public final class MessageWidgetInstance {
         self.requestedWidth = width
         // Read here, on main: a test clears it in a `defer` that may run before a boot it did not wait for.
         let theme = self.theme, visible = self.visible, budgets = MessageWidgetCore.budgetsForTesting, maximumHeight = self.maximumHeight
+        let reducedMotion = self.reducedMotion
         self.requestedMaximumHeight = maximumHeight
         self.perform(.boot, wait: true) { core in
-            core.boot(width: width, maximumHeight: maximumHeight, theme: theme, visible: visible, budgets: budgets)
+            core.boot(width: width, maximumHeight: maximumHeight, theme: theme, visible: visible, reducedMotion: reducedMotion, budgets: budgets)
         }
     }
 
@@ -587,10 +699,11 @@ public final class MessageWidgetInstance {
         var changed = false
         switch snapshot.state {
         case .live:
-            break
+            self.resizeAnchor = snapshot.resizeAnchor
         case let .frozen(reason):
             if self.deadReason == nil {
                 self.deadReason = reason
+                self.updateSelectableText(nil)
                 self.frameRequested = false
                 self.viewStorage?.setDead()
                 if !self.startedStopped {
@@ -617,6 +730,14 @@ public final class MessageWidgetInstance {
             DispatchQueue.main.async { [weak self] in
                 self?.onLayoutChange?()
             }
+        }
+        if snapshot.exportsSelection {
+            if self.extracted {
+                self.updateSelectableText(snapshot.selectableText)
+            }
+        } else if self.extracted, snapshot.kind != .draw, snapshot.needsDraw || changed {
+            // Every publish while lifted re-exports: a transform animation moves text without a layout change.
+            self.requestSelectionExport()
         }
         for call in snapshot.bridgeCalls {
             DispatchQueue.main.async { [weak self] in
@@ -653,6 +774,9 @@ public final class MessageWidgetInstance {
     /// Merges a task's changed tiles into main's frame, drops the tiles outside its size, and shows it.
     private func applyFrame(_ changed: WidgetFrame) {
         self.frameSize = changed.size
+        self.canvasColor = changed.canvasColor
+        self.canvasTop = changed.canvasTop
+        self.bottomCornerColors = (changed.bottomLeftColor, changed.bottomRightColor)
         self.tileImages.merge(changed.tiles) { _, new in
             new
         }
@@ -665,7 +789,7 @@ public final class MessageWidgetInstance {
     /// is visible and not demoted (spec D6); `key` replaces a fire of the same timer still waiting. A destroyed widget's
     /// fire queues nothing (`perform`).
     private func timerFired(key: String, _ body: @escaping () -> Void) {
-        self.perform(key == "wake" ? .wake : .timer, wait: self.visible && !self.demoted, key: key) { _ in
+        self.perform(key == "wake" ? .wake : .timer, wait: self.visible && !self.demoted && !self.extracted, key: key) { _ in
             body()
         }
     }
@@ -718,7 +842,7 @@ public final class MessageWidgetInstance {
         self.frameRequested = false
         self.frameInFlight = true
         let time = CACurrentMediaTime() * 1000.0
-        self.perform(.frame, wait: self.visible && !self.demoted, key: "frame") { core in
+        self.perform(.frame, wait: self.visible && !self.demoted && !self.extracted, key: "frame") { core in
             core.frame(time: time)
         }
         self.updateDisplayLink()

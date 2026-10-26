@@ -62,6 +62,19 @@ WR_TEST(testAWidthQueryMatchesTheLayoutWidth) {
     CHECK_EQ(env.env().eval("matchMedia('screen') !== matchMedia('screen')"), std::string("true"));
 }
 
+/// The host's reduce-motion setting (the system's Reduce Motion): @media and matchMedia follow it, and a list whose answer
+/// flipped reports a change after the task that set it.
+WR_TEST(testReducedMotionFollowsTheHost) {
+    RenderEnv env(kProbes);
+    CHECK_EQ(env.env().eval("window.events = []; window.q = matchMedia('(prefers-reduced-motion: reduce)');"
+                            " q.addEventListener('change', e => events.push(e.matches)); q.matches + ',' + getComputedStyle(r).color"),
+             std::string("false,rgb(0, 0, 1)"));
+    wr::HostState::of(env.ctx()).setReducedMotion(env.ctx(), true);
+    env.env().drain();
+    CHECK_EQ(env.env().eval("[q.matches, getComputedStyle(r).color, agree(r, '(prefers-reduced-motion: reduce)'), events.join()].join('|')"),
+             std::string("true|rgb(0, 0, 2)|true|true"));
+}
+
 WR_TEST(testMediaIsTheQuery) {
     RenderEnv env(kEmpty);
     CHECK_EQ(env.env().eval("matchMedia('(min-width: 1px)').media.replace(/\\s/g, '')"), std::string("(min-width:1px)"));
@@ -136,8 +149,8 @@ WR_TEST(testAnUnknownMediaKeywordDoesNotGrowTheIdTable) {
 WR_TEST(testMatchMediaIsChargedByTheQuery) {
     RenderEnv env(kEmpty);
     // Both queries are built before the measurement, so the measured script is the same few bytes.
-    // Under the 16 KB cap (testAnOverlongQueryIsRefused).
-    env.env().eval("window.s = '(min-width: 1px)'; window.q = s + ' and (min-width: 1px)'.repeat(700); 1");
+    // Under profile 1's 1,024 units (961: testAQueryOver1024UnitsIsFalse) and the 16 KB cap (testAnOverlongQueryIsRefused).
+    env.env().eval("window.s = '(min-width: 1px)'; window.q = s + ' and (min-width: 1px)'.repeat(45); 1");
     const uint64_t length = uint64_t(std::stoull(env.env().eval("q.length")));
     unitsOf(env, "matchMedia(s).matches");
     const uint64_t shortCost = unitsOf(env, "matchMedia(s).matches");
@@ -165,4 +178,11 @@ WR_TEST(testMatchMediaFollowsTheProfile) {
     for (const char* query : {"(max-width: 9999px)", "(prefers-reduced-motion: no-preference)"}) {
         CHECK_EQ(env.env().eval(std::string("String(matchMedia('") + query + "').matches)"), std::string("true"));
     }
+}
+
+/// RB §8.3: the host answers a query of at most 1,024 units; a longer one is false (V4 plan, Task 8).
+WR_TEST(testAQueryOver1024UnitsIsFalse) {
+    RenderEnv env(kEmpty);
+    CHECK_EQ(env.env().eval("String(matchMedia('(min-width: 1px)'.padEnd(1024)).matches)"), std::string("true"));
+    CHECK_EQ(env.env().eval("String(matchMedia('(min-width: 1px)'.padEnd(1025)).matches)"), std::string("false"));
 }

@@ -67,6 +67,15 @@ public:
     /// nullptr: litehtml's own breaking.
     virtual std::shared_ptr<litehtml::text_breaker> createTextBreaker(const HostFont& font, const std::string& utf8) = 0;
     virtual ShapedText shape(const HostFont& font, std::string_view utf8) = 0;
+    /// Text selection (sdk-v1 §5.10): the x offset of every UTF-16 boundary of `utf8` (its UTF-16 length + 1 values,
+    /// the first at the text's start) where the host draws it with `font`, in CSS px from the text's left; right to left
+    /// they descend. A boundary inside a surrogate pair has the pair's start offset. Empty when the host cannot tell:
+    /// that text is then not selectable.
+    virtual std::vector<float> caretOffsets(const HostFont& font, std::string_view utf8) {
+        (void)font;
+        (void)utf8;
+        return {};
+    }
     virtual void transformText(std::string& utf8, litehtml::text_transform transform) = 0;
     virtual double defaultFontSize() const = 0;
     virtual std::string defaultFontName() const = 0;
@@ -92,10 +101,11 @@ struct RenderOptions {
     /// which the root element takes after its own style attribute (twidget edit 26). installRender sets them from the
     /// HostState's theme; HostState keeps them current.
     std::string rootDeclarations;
-    /// The spec renderer's root CSS (widget-sandbox v0.1.0, `packages/core/src/host/shadow-renderer.ts`), without its
-    /// `:where()`: in the master sheet the author's rules win over it whatever their specificity.
+    /// The spec renderer's root CSS (widget-sandbox v0.1.1, `packages/core/src/host/shadow-renderer.ts`), without its
+    /// `:where()`: in the master sheet the author's rules win over it whatever their specificity. The body's margin is
+    /// the UA layer's (the padding token), which ranks above this sheet (twidget edit 41).
     std::string hostCSS = "html { display: flow-root; position: relative; min-height: 0 } head { display: none } "
-                          "body { display: block; margin: 8px }";
+                          "body { display: block }";
     /// Whether RenderTree keeps renderInput, the test oracle (Ruling E11). Off in production: it would live in the
     /// widget's JS heap, and escaping expands it up to 6×.
     bool keepRenderInput = false;
@@ -103,8 +113,8 @@ struct RenderOptions {
     /// pixels while it paints (pixel_snap_scale, which LHDocument sets from the CTM at draw time); the runtime paints
     /// once, into the tree, so it snaps at the scale the app draws at. 1 keeps whole CSS pixels.
     double pixelSnapScale = 1;
-    /// prefers-reduced-motion (V4 plan, Task 3b; twidget edit 29.5): reduce when true. No host feeds it yet (plan OP6):
-    /// the default is no preference.
+    /// prefers-reduced-motion (twidget edit 29.5): reduce when true, the system's Reduce Motion (HostState::setReducedMotion,
+    /// WRSession's setReducedMotion:); no preference until the host says.
     bool reducedMotion = false;
 };
 

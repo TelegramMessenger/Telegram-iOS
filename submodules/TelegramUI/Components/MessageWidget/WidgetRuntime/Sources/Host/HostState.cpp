@@ -96,11 +96,16 @@ void HostState::bridgeCall(JSContext* ctx, std::string_view method, std::string_
 }
 
 bool HostState::consumeActivation(JSContext* ctx) {
-    if (m_activePress == 0 || m_activePress <= m_consumedPress || DOMState::of(ctx).document().isHidden()) {
+    if (m_activePress == 0 || DOMState::of(ctx).document().isHidden() ||
+        std::find(m_consumedPresses.begin(), m_consumedPresses.end(), m_activePress) != m_consumedPresses.end()) {
         return false;
     }
-    m_consumedPress = m_activePress;
+    m_consumedPresses.push_back(m_activePress);
     return true;
+}
+
+void HostState::endPress(uint64_t press) {
+    m_consumedPresses.erase(std::remove(m_consumedPresses.begin(), m_consumedPresses.end(), press), m_consumedPresses.end());
 }
 
 namespace {
@@ -173,37 +178,56 @@ void HostState::reportLinkDiagnostic(JSContext* ctx, std::string_view kind, cons
 }
 
 void HostState::themeChanged(JSContext* ctx, Theme theme) {
-    this->applyTheme(ctx, theme, m_palette, m_buttonTokens);
+    this->applyTheme(ctx, theme, m_palette, m_buttonTokens, m_textTokens);
 }
 
 void HostState::setThemeParams(JSContext* ctx, const ThemePalette& palette, const ThemeButtonTokens& tokens) {
-    this->applyTheme(ctx, m_theme, palette, checkButtonTokens(tokens));
+    this->applyTheme(ctx, m_theme, palette, checkButtonTokens(tokens), m_textTokens);
 }
 
-void HostState::setTheme(JSContext* ctx, Theme theme, const ThemePalette& palette, const ThemeButtonTokens& tokens) {
-    this->applyTheme(ctx, theme, palette, checkButtonTokens(tokens));
+void HostState::setTheme(JSContext* ctx, Theme theme, const ThemePalette& palette, const ThemeButtonTokens& tokens,
+                         const ThemeTextTokens& text) {
+    this->applyTheme(ctx, theme, palette, checkButtonTokens(tokens), checkTextTokens(text));
 }
 
-void HostState::applyTheme(JSContext* ctx, Theme theme, ThemePalette palette, ThemeButtonTokens tokens) {
+void HostState::applyTheme(JSContext* ctx, Theme theme, ThemePalette palette, ThemeButtonTokens tokens, ThemeTextTokens text) {
     if (Runtime::from(ctx).stopReason() != StopReason::None) {
         return;
     }
     ThemeParams params = completeThemeParams(palette, theme);
     m_palette = std::move(palette);
-    if (theme == m_theme && params == m_themeParams && tokens == m_buttonTokens) {
+    if (theme == m_theme && params == m_themeParams && tokens == m_buttonTokens && text == m_textTokens) {
         return;
     }
     m_theme = theme;
     m_themeParams = std::move(params);
     m_buttonTokens = std::move(tokens);
+    m_textTokens = std::move(text);
     m_themeGeneration++;
     try {
         if (m_render) {
-            m_render->setTheme(ctx, theme, themeRootDeclarations(m_themeParams, theme, m_buttonTokens));
+            m_render->setTheme(ctx, theme, themeRootDeclarations(m_themeParams, theme, m_buttonTokens, m_textTokens));
         }
         m_loop.queueTask(TaskSource::UserInteraction, makeTask(ctx, [](JSContext* ctx) {
             HostState::of(ctx).window().TelegramWidget(ctx)->runEvent(ctx, TelegramWidget::Event::ThemeChanged);
         }));
+    } catch (...) {
+        try {
+            abortForCaughtException(ctx);
+        } catch (const Aborted&) {
+        }
+    }
+}
+
+void HostState::setReducedMotion(JSContext* ctx, bool reduced) {
+    if (Runtime::from(ctx).stopReason() != StopReason::None) {
+        return;
+    }
+    try {
+        if (m_render) {
+            m_render->setReducedMotion(ctx, reduced);
+        }
+        m_loop.queueTask(TaskSource::Rendering, makeTask(ctx, [](JSContext*) {}));
     } catch (...) {
         try {
             abortForCaughtException(ctx);

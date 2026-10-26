@@ -111,8 +111,14 @@ public:
     litehtml::uint_ptr create_font(const litehtml::font_description& descr, const litehtml::document* doc,
                                    litehtml::font_metrics* fm) override;
     void delete_font(litehtml::uint_ptr hFont) override;
+    /// RenderHost::caretOffsets for the font behind litehtml's handle; empty for no font.
+    std::vector<float> caretOffsets(litehtml::uint_ptr hFont, std::string_view utf8) const;
     litehtml::pixel_t text_width(const char* text, litehtml::uint_ptr hFont) override;
     std::shared_ptr<litehtml::text_breaker> create_text_breaker(const std::string& text, litehtml::uint_ptr hFont) override;
+    /// twidget edit 47 (fidelity plan, Task 13): each unit's level from UAX #9 over the line's text (bidi::levels), a
+    /// unit at its first strong character. Laid out inside render(), which pre-charges its boxes; the work is linear in
+    /// the line's text.
+    bool bidi_levels(const std::vector<std::string>& runs, bool rtl, std::vector<uint8_t>& levels) override;
     void transform_text(std::string& text, litehtml::text_transform tt) override;
     litehtml::pixel_t pt_to_px(float pt) const override;
     litehtml::pixel_t get_default_font_size() const override;

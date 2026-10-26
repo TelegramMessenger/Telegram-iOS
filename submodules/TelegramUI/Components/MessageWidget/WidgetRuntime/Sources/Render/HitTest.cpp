@@ -8,6 +8,7 @@
 #include <litehtml.h>
 #include <litehtml/el_svg.h>
 #include <litehtml/render_item.h>
+#include <litehtml/render_table.h>
 
 namespace wr {
 
@@ -51,6 +52,11 @@ litehtml::element::ptr hitElement(const litehtml::document& document, double x, 
             for (auto& c : value) {
                 c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
             }
+            // pointer-events is inherited: inherit, unset and revert (no master sheet rule declares it) take the
+            // parent's; initial is auto.
+            if (value == "inherit" || value == "unset" || value == "revert" || value == "revert-layer") {
+                continue;
+            }
             return value != "none";
         }
         return true;
@@ -85,14 +91,6 @@ std::vector<RenderBox> elementClientRects(const litehtml::element& element) {
             if (mine.empty()) {
                 mine.push_back(RenderBox{double(p.x.value()), double(p.y.value()), 0, 0});
             }
-            if (ri->css().get_display() == litehtml::display_table_row) {
-                // Edit 6: a row's box is the union of its cells, one rect.
-                RenderBox all = mine.front();
-                for (const RenderBox& b : mine) {
-                    all = unite(all, b);
-                }
-                mine.assign(1, all);
-            }
             rects.insert(rects.end(), mine.begin(), mine.end());
             return;
         }
@@ -103,6 +101,25 @@ std::vector<RenderBox> elementClientRects(const litehtml::element& element) {
         rects.push_back(RenderBox{double(p.x.value()) - left, double(p.y.value()) - top,
                                   double(p.width.value()) + left + right, double(p.height.value()) + top + bottom});
     });
+    if (rects.empty()) {
+        // A table row or row group has no render item: its table's grid places it (twidget edit 61).
+        const litehtml::style_display display = element.css().get_display();
+        if (display == litehtml::display_table_row || display == litehtml::display_table_row_group ||
+            display == litehtml::display_table_header_group || display == litehtml::display_table_footer_group) {
+            for (auto el = element.parent(); el; el = el->parent()) {
+                const litehtml::style_display d = el->css().get_display();
+                if (d != litehtml::display_table && d != litehtml::display_inline_table) {
+                    continue;
+                }
+                const auto table = std::dynamic_pointer_cast<litehtml::render_item_table>(el->get_render_item());
+                litehtml::position box;
+                if (table && table->part_placement(&element, box)) {
+                    rects.push_back(boxOf(box));
+                }
+                break;
+            }
+        }
+    }
     return rects;
 }
 
@@ -119,6 +136,66 @@ bool unionOfRects(const std::vector<RenderBox>& rects, RenderBox& out) {
 
 bool elementBorderBox(const litehtml::element& element, RenderBox& out) {
     return unionOfRects(elementClientRects(element), out);
+}
+
+bool visualTransform(const litehtml::element& element, Affine& out, uint64_t* visited) {
+    // The element's own transform and every ancestor's, composed innermost first and applied once (review minors,
+    // Task 4): a bounding box taken at every level inflated a rect whose rotation a child undoes. In double, as each
+    // level used to map: nested large scales pass a float's range.
+    Affine total;
+    bool transformed = false;
+    for (const litehtml::element* el = &element; el; el = el->parent().get()) {
+        if (visited) {
+            (*visited)++;
+        }
+        std::shared_ptr<litehtml::render_item> item;
+        el->for_each_render_item([&](const std::shared_ptr<litehtml::render_item>& ri) {
+            if (!item) {
+                item = ri;
+            }
+        });
+        if (!item) {
+            continue;
+        }
+        const litehtml::transform_matrix m = item->get_visual_transform();
+        if (m.is_identity()) {
+            continue;
+        }
+        const Affine level{m.a, m.b, m.c, m.d, m.tx, m.ty};
+        total = transformed ? Affine{total.a * level.a + total.b * level.c, total.a * level.b + total.b * level.d,
+                                     total.c * level.a + total.d * level.c, total.c * level.b + total.d * level.d,
+                                     total.tx * level.a + total.ty * level.c + level.tx,
+                                     total.tx * level.b + total.ty * level.d + level.ty}
+                            : level;
+        transformed = true;
+    }
+    out = total;
+    return transformed;
+}
+
+void transformRects(const litehtml::element& element, std::vector<RenderBox>& rects) {
+    if (rects.empty()) {
+        return;
+    }
+    Affine total;
+    if (!visualTransform(element, total)) {
+        return;
+    }
+    for (RenderBox& r : rects) {
+        double left = 0, top = 0, right = 0, bottom = 0;
+        bool first = true;
+        for (const auto& [x, y] : {std::pair{r.x, r.y}, std::pair{r.x + r.width, r.y}, std::pair{r.x, r.y + r.height},
+                                   std::pair{r.x + r.width, r.y + r.height}}) {
+            const double mx = total.a * x + total.c * y + total.tx;
+            const double my = total.b * x + total.d * y + total.ty;
+            left = first ? mx : std::min(left, mx);
+            right = first ? mx : std::max(right, mx);
+            top = first ? my : std::min(top, my);
+            bottom = first ? my : std::max(bottom, my);
+            first = false;
+        }
+        r = RenderBox{left, top, right - left, bottom - top};
+    }
 }
 
 } // namespace wr

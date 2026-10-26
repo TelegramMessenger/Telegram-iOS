@@ -6,6 +6,7 @@
 #include "document_container.h"
 #include "types.h"
 #include <cstddef>
+#include "css_parser.h" // Telegram (VENDOR.md edit 32.1): normalize
 
 #define offset(member) offsetof(litehtml::css_properties, member)
 // #define offset(func)	[](const css_properties& css) { return css.func; }
@@ -14,12 +15,13 @@
 // which no charge on the declaring element bounds. Every inherited std::string computed member goes through this: a
 // value over 1 KiB is cut at a comma or a character boundary; a URL (or a value holding url()) over 1 KiB is dropped for
 // `fallback`, because a cut URL loads another image.
+static constexpr size_t max_inherited_string_bytes = 1024;
+
 static void bound_inherited_string(const litehtml::html_tag* el, litehtml::string_id name, std::string& value, bool is_url, const char* fallback)
 {
     // A value the element declares itself is charged to the style-byte budget; the copies descendants inherit are not.
     if(el->declares_value(name))
         return;
-    constexpr size_t max_inherited_string_bytes = 1024;
     if(value.size() <= max_inherited_string_bytes)
         return;
     if(is_url || value.find("url(") != std::string::npos)
@@ -36,6 +38,44 @@ static void bound_inherited_string(const litehtml::html_tag* el, litehtml::strin
     }
     value.resize(cut);
     value.shrink_to_fit();
+}
+
+// Telegram (VENDOR.md edit 60): an image bullet set on a list reaches its items however long its URL. The element's
+// list-style-image as get_property<std::string> resolves it (its own string; nothing for initial; else its parent's), the
+// parent's shared rather than copied. The copies cost a pointer, but a list item hashes and copies the URL as it lays out
+// and paints its marker, so a list item inheriting one over 1 KiB is charged its length (style_charge_bullet).
+static std::shared_ptr<const std::string> computed_list_style_image(const litehtml::html_tag* el, bool list_item)
+{
+    const litehtml::property_value& value = el->own_property(litehtml::_list_style_image_);
+    if(value.is<std::string>())
+    {
+        const std::string& url = value.get<std::string>();
+        return url.empty() ? nullptr : std::make_shared<const std::string>(url);
+    }
+    if(value.is<litehtml::initial>())
+        return nullptr;
+    const auto parent = el->parent();
+    if(!parent)
+        return nullptr;
+    std::shared_ptr<const std::string> url = parent->css().get_list_style_image_shared();
+    if(url && list_item && url->size() > max_inherited_string_bytes && !el->charge_inherited(url->size()))
+        return nullptr;
+    return url;
+}
+
+// Out of line (edit 60): an empty string a header's inline function held as a static would be constant-initialized in
+// read-only memory by a C++20 caller and constructed at run time by a C++17 one (the fork), which then writes to it.
+const std::string& litehtml::css_properties::get_list_style_image() const
+{
+    static const std::string none;
+    return m_list_style_image ? *m_list_style_image : none;
+}
+
+void litehtml::css_properties::charge_inherited_list_style_image(const html_tag* el)
+{
+    if(m_list_style_image && m_display == display_list_item && m_list_style_image->size() > max_inherited_string_bytes &&
+       !el->declares_value(_list_style_image_) && !el->charge_inherited(m_list_style_image->size()))
+        m_list_style_image.reset();
 }
 
 void litehtml::css_properties::compute(const html_tag* el, const document::ptr& doc)
@@ -73,6 +113,10 @@ void litehtml::css_properties::compute(const html_tag* el, const document::ptr& 
     m_white_space =
         static_cast<white_space>(el->get_property<int>(_white_space_, true, white_space_normal, offset(m_white_space)));
     m_overflow_wrap = static_cast<overflow_wrap>(el->get_property<int>(_overflow_wrap_, true, overflow_wrap_normal, offset(m_overflow_wrap)));
+    // Telegram (VENDOR.md edit 32.2).
+    m_word_break = el->get_property<int>(_word_break_, true, word_break_normal, offset(m_word_break));
+    // Telegram (VENDOR.md edit 46).
+    m_direction = el->get_property<int>(_direction_, true, direction_ltr, offset(m_direction));
     m_caption_side = static_cast<caption_side>(
         el->get_property<int>(_caption_side_, true, caption_side_top, offset(m_caption_side)));
 
@@ -292,6 +336,9 @@ void litehtml::css_properties::compute(const html_tag* el, const document::ptr& 
     m_content = el->get_property<std::string>(_content_, false, "", offset(m_content));
     m_cursor  = el->get_property<std::string>(_cursor_, true, "auto", offset(m_cursor));
     bound_inherited_string(el, _cursor_, m_cursor, false, "auto"); // Telegram (VENDOR.md edit 21)
+    // Telegram (VENDOR.md edit 32.4): quotes, inherited; "" is auto.
+    m_quotes = el->get_property<std::string>(_quotes_, true, "", offset(m_quotes));
+    bound_inherited_string(el, _quotes_, m_quotes, false, "");
 
     m_css_text_indent = el->get_property<css_length>(_text_indent_, true, 0, offset(m_css_text_indent));
     doc->cvt_units(m_css_text_indent, m_font_metrics, 0_px);
@@ -324,14 +371,25 @@ void litehtml::css_properties::compute(const html_tag* el, const document::ptr& 
     m_list_style_position = static_cast<list_style_position>(
         el->get_property<int>(_list_style_position_, true, list_style_position_outside, offset(m_list_style_position)));
 
+#if 0
     m_list_style_image = el->get_property<std::string>(_list_style_image_, true, "", offset(m_list_style_image));
     bound_inherited_string(el, _list_style_image_, m_list_style_image, true, ""); // Telegram (VENDOR.md edit 21)
     if(!m_list_style_image.empty())
+#else
+    m_list_style_image = computed_list_style_image(el, m_display == display_list_item); // Telegram (VENDOR.md edit 60)
+    if(m_list_style_image)
+#endif
     {
         m_list_style_image_baseurl =
             el->get_property<std::string>(_list_style_image_baseurl_, true, "", offset(m_list_style_image_baseurl));
         bound_inherited_string(el, _list_style_image_baseurl_, m_list_style_image_baseurl, true, ""); // Telegram (VENDOR.md edit 21)
-        doc->container()->load_image(m_list_style_image.c_str(), m_list_style_image_baseurl.c_str(), true);
+#if 0
+        doc->container()->load_image(get_list_style_image().c_str(), m_list_style_image_baseurl.c_str(), true);
+#else
+        // Telegram (VENDOR.md edit 60): only a list item draws the image; the others only pass the string on.
+        if(m_display == display_list_item)
+            doc->container()->load_image(get_list_style_image().c_str(), m_list_style_image_baseurl.c_str(), true);
+#endif
     }
 
     m_order = el->get_property<int>(_order_, false, 0, offset(m_order));
@@ -440,6 +498,14 @@ void litehtml::css_properties::compute_font(const html_tag* el, const document::
         }
     } else
     {
+        // Telegram (VENDOR.md edit 49): a calc with a percentage reads its em as the parent's size, as the
+        // non-percentage path's to_pixels does.
+        if(sz.is_calc() && sz.units() == css_units_percentage)
+        {
+            font_metrics fm;
+            fm.x_height = fm.font_size = parent_sz;
+            font_size                  = sz.calc_value(parent_sz, doc->calc_fonts_for(fm));
+        } else
         if(sz.units() == css_units_percentage)
         {
             font_size = sz.calc_percent(parent_sz);
@@ -582,6 +648,19 @@ void litehtml::css_properties::compute_font(const html_tag* el, const document::
         m_letter_spacing           = static_cast<float>(doc->to_pixels(letter_spacing, fm, 0_px));
     }
 
+    // Telegram (VENDOR.md edit 32.3): word-spacing, as letter-spacing.
+    css_length word_spacing = el->get_property<css_length>(_word_spacing_, true, css_length::predef_value(0),
+                                                           offset(m_word_spacing));
+    if(word_spacing.is_predefined())
+    {
+        m_word_spacing = 0;
+    } else
+    {
+        font_metrics fm;
+        fm.x_height = fm.font_size = font_size;
+        m_word_spacing             = static_cast<float>(doc->to_pixels(word_spacing, fm, 0_px));
+    }
+
     m_text_shadows.clear();
     if(const auto* tokens = el->get_token_property(_text_shadow_))
     {
@@ -635,6 +714,28 @@ void litehtml::css_properties::compute_font(const html_tag* el, const document::
     m_font_variant_numeric = el->get_property<std::string>(_font_variant_numeric_, true, "", offset(m_font_variant_numeric));
     bound_inherited_string(el, _font_variant_numeric_, m_font_variant_numeric, false, ""); // Telegram (VENDOR.md edit 21)
     descr.tabular_nums     = m_font_variant_numeric.find("tabular-nums") != std::string::npos;
+    // Telegram (VENDOR.md edit 32.1): font-feature-settings "tnum" (on, or a non-zero value) asks for tabular figures
+    // too; the other features are not read.
+    m_font_feature_settings = el->get_property<std::string>(_font_feature_settings_, true, "", offset(m_font_feature_settings));
+    bound_inherited_string(el, _font_feature_settings_, m_font_feature_settings, false, "");
+    if(!descr.tabular_nums && !m_font_feature_settings.empty())
+    {
+        css_token_vector features = normalize(m_font_feature_settings, f_componentize | f_remove_whitespace);
+        bool tnum = false;
+        for(size_t i = 0; i < features.size(); i++)
+        {
+            if(features[i].type != STRING || lowcase(features[i].str()) != "tnum")
+                continue;
+            tnum = true;
+            if(i + 1 < features.size())
+            {
+                const css_token& next = features[i + 1];
+                if((next.type == NUMBER && next.n.number == 0) || (next.type == IDENT && lowcase(next.ident()) == "off"))
+                    tnum = false;
+            }
+        }
+        descr.tabular_nums = tnum;
+    }
 
     m_font = doc->get_font(descr, &m_font_metrics);
 }
@@ -961,6 +1062,42 @@ void litehtml::css_properties::compute_effects(const html_tag* el, const documen
             if(!finite)
                 m_transform.clear();
         }
+    }
+    // Telegram (VENDOR.md edit 37): object-fit and object-position (as background-position: one or two values).
+    m_object_fit        = el->get_property<int>(_object_fit_, false, object_fit_fill, offset(m_object_fit));
+    m_text_overflow     = el->get_property<int>(_text_overflow_, false, text_overflow_clip, offset(m_text_overflow)); // edit 40
+    m_object_position_x = css_length(50, css_units_percentage);
+    m_object_position_y = css_length(50, css_units_percentage);
+    if(const auto* tokens = el->get_token_property(_object_position_))
+    {
+        int        index = 0;
+        css_length x, y;
+        if(parse_bg_position(*tokens, index, x, y, true) && index == static_cast<int>(tokens->size()))
+        {
+            doc->cvt_units(x, m_font_metrics, 0_px);
+            doc->cvt_units(y, m_font_metrics, 0_px);
+            m_object_position_x = x;
+            m_object_position_y = y;
+        }
+    }
+    // Telegram (VENDOR.md edit 34): translate, rotate and scale, before transform's functions in that order (CSS
+    // Transforms 2 §6: translate · rotate · scale · transform, about the origin).
+    m_transform_individual = 0;
+    {
+        transform_vector individual;
+        for(string_id name : {_translate_, _rotate_, _scale_})
+        {
+            const auto*        tokens = el->get_token_property(name);
+            transform_function fn;
+            if(!tokens || !parse_individual_transform(name, *tokens, fn))
+                continue;
+            doc->cvt_units(fn.x, m_font_metrics, 0_px);
+            doc->cvt_units(fn.y, m_font_metrics, 0_px);
+            if(std::isfinite(fn.x.val()) && std::isfinite(fn.y.val()))
+                individual.push_back(fn);
+        }
+        m_transform.insert(m_transform.begin(), individual.begin(), individual.end());
+        m_transform_individual = individual.size();
     }
     if(const auto* tokens = el->get_token_property(_transform_origin_))
     {

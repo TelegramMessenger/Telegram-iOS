@@ -171,6 +171,9 @@ interface MouseEvent : UIEvent {
   readonly attribute unsigned short buttons;
   readonly attribute EventTarget? relatedTarget;
   boolean getModifierState(DOMString keyArg);
+  // Pointer Lock 2's MouseEvent extension (fidelity plan, Task 4): the delta from the last move delivered.
+  readonly attribute double movementX;
+  readonly attribute double movementY;
 };
 
 dictionary MouseEventInit : EventModifierInit {
@@ -181,6 +184,8 @@ dictionary MouseEventInit : EventModifierInit {
   short button = 0;
   unsigned short buttons = 0;
   EventTarget? relatedTarget = null;
+  double movementX = 0;
+  double movementY = 0;
 };
 
 dictionary PointerEventInit : MouseEventInit {
@@ -215,6 +220,13 @@ interface PointerEvent : MouseEvent {
   readonly attribute DOMString pointerType;
   readonly attribute boolean isPrimary;
   readonly attribute long persistentDeviceId;
+};
+
+// Pointer Events' capture (profile 1's input.drag; Sources/Events/Taps.cpp).
+partial interface Element {
+  undefined setPointerCapture(long pointerId);
+  undefined releasePointerCapture(long pointerId);
+  boolean hasPointerCapture(long pointerId);
 };
 
 enum TouchType {

@@ -13,15 +13,16 @@ import ChatMessageDateAndStatusNode
 import ChatMessageItemCommon
 import ChatControllerInteraction
 import MessageWidget
+import TextSelectionNode
 import UnsupportedContentPill
 import WallpaperBackgroundNode
 import MessageWidgetStorage
 
-/// Whether widget messages render as widgets: the client's own flag (Debug Settings ▸ "Widget messages"; widget-sandbox
-/// v0.1.0, integration.md "Enabling") on and the app-config kill switch off. Off, a widget message shows as unsupported
-/// media with its caption.
-public func chatMessageWidgetRenderingEnabled(context: AccountContext) -> Bool {
-    return context.sharedContext.immediateExperimentalUISettings.widgetMessages && !MessageWidgetKillSwitch.isEngaged
+/// Whether widget messages render as widgets: on unless the app configuration's kill switch is engaged (on by
+/// default since 2026-10-22, when the debug flag went). Off, a widget message shows as unsupported media with its
+/// caption.
+public func chatMessageWidgetRenderingEnabled() -> Bool {
+    return !MessageWidgetKillSwitch.isEngaged
 }
 
 /// One subscription for the whole process, started by the first pass that lays a widget out (on main): every widget
@@ -47,6 +48,10 @@ public func feedMessageWidgetApplicationState(context: AccountContext) {
 public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentNode {
     /// One widget per message, at this path in the registry.
     private static let path: [Int] = []
+    /// The padding of the bubble's own around the widget: none (widget-sandbox v0.1.1, sdk-v1 §5.1 "The widget view
+    /// fills the bubble"). The widget's body margin, the text tokens' padding, is the inset, and a background the widget
+    /// paints reaches the bubble's rounded edges.
+    static let bubbleInset: CGFloat = 0.0
 
     private let registry: MessageWidgetRegistry
     /// Clips the widget to the bubble's height and corners.
@@ -55,8 +60,18 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
     private let dateAndStatusNode: ChatMessageDateAndStatusNode
     /// Shown instead of the widget when it cannot run.
     private let pillView: UnsupportedContentPillView
+    /// Under the widget where the bubble's tail joins its bottom corner: the tail's shape (`chatBubbleMediaCorner`, the
+    /// mask a photo's tail corner uses) in the colour the widget shows at that corner, so a widget that paints to its
+    /// edge continues into the tail as a photo does.
+    private let tailLayer = CALayer()
+    private let tailMask = CALayer()
+    /// The tail's side while the widget's bottom corner joins one (true: the left, an incoming bubble's); nil without.
+    private var tailOnLeft: Bool?
     /// What `chatMessageWidgetRenderingEnabled` answered in the last applied layout; nil before the first.
     private var laidOutEnabled: Bool?
+    /// What the last applied layout showed, for the resize anchor of the next height change (`resizeAnchor`), and the
+    /// widget's source and cache key to read the anchor by.
+    private var laidOutResize: (height: MessageWidgetLaidOutHeight, source: String, heightKey: AnyHashable)?
     private var availabilityObserver: NSObjectProtocol?
     private let hapticFeedback = HapticFeedback()
 
@@ -74,6 +89,13 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
     /// Where the widget of the message the last pass laid out commits its storage (SDK v1 §5.4); its key is also the
     /// one the writes on hide and teardown flush.
     private var storageSink: MessageWidgetStorageSink?
+
+    /// The bubble is lifted into its context menu (sdk-v1 §5.10: text the widget marked selectable selects there).
+    private var isExtracted = false
+    /// The live widget view lifted with it.
+    private weak var extractedWidgetView: MessageWidgetView?
+    private var textSelectionAdapter: MessageWidgetTextSelectionAdapter?
+    private var textSelectionNode: TextSelectionNode?
 
     required public init(lottieSettings: LottieRenderingSettings) {
         self.registry = MessageWidgetRegistry()
@@ -107,7 +129,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
             guard let self, let item = self.item, let laidOutEnabled = self.laidOutEnabled else {
                 return
             }
-            if chatMessageWidgetRenderingEnabled(context: item.context) != laidOutEnabled {
+            if chatMessageWidgetRenderingEnabled() != laidOutEnabled {
                 item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
             }
         })
@@ -190,6 +212,11 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
         // Below the date pill and anything else the bubble adds.
         self.view.insertSubview(self.clipView, at: 0)
         self.view.insertSubview(self.pillView, aboveSubview: self.clipView)
+        self.tailLayer.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull(), "hidden": NSNull()]
+        self.tailMask.actions = ["position": NSNull(), "bounds": NSNull(), "contents": NSNull()]
+        self.tailLayer.mask = self.tailMask
+        self.tailLayer.isHidden = true
+        self.view.layer.insertSublayer(self.tailLayer, below: self.clipView.layer)
     }
 
     override public func asyncLayoutContent() -> (_ item: ChatMessageBubbleContentItem, _ layoutConstants: ChatMessageItemLayoutConstants, _ preparePosition: ChatMessageBubblePreparePosition, _ messageSelection: Bool?, _ constrainedSize: CGSize, _ avatarInset: CGFloat) -> (ChatMessageBubbleContentProperties, CGSize?, CGFloat, (CGSize, ChatMessageBubbleContentPosition) -> (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation, Bool, ListViewItemApply?) -> Void))) {
@@ -203,7 +230,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
             let anchors = MessageWidgetAnchors(width: widget?.width ?? 0, height: widget?.height ?? 0)
             let source = widget?.html() ?? ""
             // Whether the widget may run at all: the client's flag, and a payload that decodes to some HTML.
-            let enabled = chatMessageWidgetRenderingEnabled(context: item.context)
+            let enabled = chatMessageWidgetRenderingEnabled()
             let renderable = enabled && !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let heightKey = AnyHashable(item.message.stableId)
 
@@ -211,12 +238,8 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
             if let subject = item.associatedData.subject, case let .messageOptions(_, _, info) = subject, case .forward = info {
                 incoming = false
             }
-            let bubbleInsets: UIEdgeInsets
-            if case .color = item.presentationData.theme.wallpaper {
-                bubbleInsets = UIEdgeInsets()
-            } else {
-                bubbleInsets = layoutConstants.image.bubbleInsets
-            }
+            let inset = ChatMessageWidgetBubbleContentNode.bubbleInset
+            let bubbleInsets = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
 
             return (contentProperties, nil, CGFloat.greatestFiniteMagnitude, { constrainedSize, position in
                 let maximumWidgetWidth = max(1.0, constrainedSize.width - bubbleInsets.left - bubbleInsets.right)
@@ -227,6 +250,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                 // or fixed height and shows no widget until a main-thread pass.
                 let isMainThreadPass = Thread.isMainThread
                 var reported: CGFloat?
+                var reportedAnchor: MessageWidgetResizeAnchor = .top
                 var cached: CGFloat?
                 var failedToStart = false
                 if isMainThreadPass {
@@ -259,9 +283,9 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     registry.onStorageCommit = { commit in
                         storageSink.commit(commit)
                     }
-                    // Another message's stable id (the node was recycled) destroys the runtime. SDK v1 §2.3, §5.1: the
-                    // chat's palette.
-                    registry.beginPass(ownerId: heightKey, theme: messageWidgetTheme(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper))
+                    // Another message's stable id (the node was recycled) destroys the runtime. SDK v1 §2.3, §2.4, §5.1:
+                    // the chat's palette and its message text.
+                    registry.beginPass(ownerId: heightKey, theme: messageWidgetTheme(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper, incoming: incoming, fontSize: item.presentationData.fontSize, textInsets: layoutConstants.text.bubbleInsets))
                     // Not asked when it may not run: the pass then ends with no widget, which destroys a running one
                     // (the flag was just turned off).
                     if renderable {
@@ -270,13 +294,14 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                         registry.maximumHeight = anchors.height > 0 ? MessageWidgetBubbleSize.height(anchors: anchors, reported: nil, cached: nil) : MessageWidgetBubbleSize.maximumHeight
                         if registry.size(path: ChatMessageWidgetBubbleContentNode.path, source: source, width: widgetWidth) != nil {
                             reported = registry.reportedHeight(path: ChatMessageWidgetBubbleContentNode.path, source: source)
+                            reportedAnchor = registry.resizeAnchor(path: ChatMessageWidgetBubbleContentNode.path, source: source) ?? .top
                         } else {
                             failedToStart = true
                         }
                     }
                     registry.endPass()
                     if anchors.height <= 0, let reported {
-                        MessageWidgetHeightCache.shared.set(reported, for: heightKey)
+                        MessageWidgetHeightCache.shared.set(reported, anchor: reportedAnchor, for: heightKey)
                     }
                     cached = MessageWidgetHeightCache.shared.height(for: heightKey)
                 }
@@ -290,6 +315,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                 )
                 let pillLayout = UnsupportedContentPill.layout(strings: pillStrings, colors: pillColors, constrainedWidth: maximumWidgetWidth)
                 let widgetHeight = showsPill ? pillLayout.size.height : MessageWidgetBubbleSize.height(anchors: anchors, reported: reported, cached: cached)
+                let showsPlaceholder = !showsPill && anchors.height <= 0 && reported == nil && cached == nil
 
                 let statusType: ChatMessageDateAndStatusType?
                 if case .customChatContents = item.associatedData.subject {
@@ -383,8 +409,26 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     // A fixed-width widget in a wider bubble (a longer caption) is centred; the pill fills the bubble.
                     let frameWidth = showsPill ? boundingWidth - bubbleInsets.left - bubbleInsets.right : widgetWidth
                     let widgetFrame = CGRect(x: floor((boundingWidth - frameWidth) / 2.0), y: bubbleInsets.top, width: frameWidth, height: widgetHeight)
-                    let corners = chatMessageBubbleImageContentCorners(relativeContentPosition: position, normalRadius: layoutConstants.image.defaultCornerRadius, mergedRadius: layoutConstants.image.mergedCornerRadius, mergedWithAnotherContentRadius: layoutConstants.image.contentMergedCornerRadius, layoutConstants: layoutConstants, chatPresentationData: item.presentationData)
-                    let statusFrame = CGRect(origin: CGPoint(x: layoutSize.width - bubbleInsets.right - layoutConstants.image.statusInsets.right - statusSize.width, y: layoutSize.height - bubbleInsets.bottom - layoutConstants.image.statusInsets.bottom - statusSize.height), size: statusSize)
+                    // The bubble's own radii, as its background draws them (`messageBubbleImage`: a merged corner is the
+                    // auxiliary radius when the setting merges corners), so the widget's edge is the bubble's.
+                    let bubbleCorners = item.presentationData.chatBubbleCorners
+                    let mergedRadius = (bubbleCorners.mergeBubbleCorners && bubbleCorners.mainRadius >= 10.0) ? bubbleCorners.auxiliaryRadius : bubbleCorners.mainRadius
+                    let corners = chatMessageBubbleImageContentCorners(relativeContentPosition: position, normalRadius: bubbleCorners.mainRadius, mergedRadius: mergedRadius, mergedWithAnotherContentRadius: layoutConstants.image.contentMergedCornerRadius, layoutConstants: layoutConstants, chatPresentationData: item.presentationData)
+                    // The bubble's body is square where its tail joins it; an incoming bubble without tails is rounded there.
+                    let drawsTail = !incoming || bubbleCorners.hasTails
+                    var tailOnLeft: Bool?
+                    if drawsTail && !showsPill {
+                        if case .Tail = corners.bottomLeft {
+                            tailOnLeft = true
+                        } else if case .Tail = corners.bottomRight {
+                            tailOnLeft = false
+                        }
+                    }
+                    let tailImage = tailOnLeft.flatMap { PresentationResourcesChat.chatBubbleMediaCorner(item.presentationData.theme.theme, incoming: $0, mainRadius: bubbleCorners.mainRadius, inset: 0.0) }
+                    // The date sits where it sits on a photo: the photo's inset plus the status inset from the bubble's edge.
+                    let statusRight = layoutConstants.image.bubbleInsets.right + layoutConstants.image.statusInsets.right
+                    let statusBottom = layoutConstants.image.bubbleInsets.bottom + layoutConstants.image.statusInsets.bottom
+                    let statusFrame = CGRect(origin: CGPoint(x: layoutSize.width - statusRight - statusSize.width, y: layoutSize.height - statusBottom - statusSize.height), size: statusSize)
 
                     return (layoutSize, { [weak self] animation, _, _ in
                         guard let self else {
@@ -392,12 +436,26 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                         }
                         self.item = item
                         self.laidOutEnabled = enabled
+                        self.laidOutResize = (MessageWidgetLaidOutHeight(autoHeight: anchors.height <= 0, placeholder: showsPlaceholder, pill: showsPill, widgetsEnabled: enabled, height: widgetHeight), source, heightKey)
 
-                        self.clipView.frame = widgetFrame
-                        self.clipMask.frame = CGRect(origin: CGPoint(), size: widgetFrame.size)
-                        self.clipMask.path = ChatMessageWidgetBubbleContentNode.roundedPath(size: widgetFrame.size, corners: corners)
+                        // The clip follows the bubble's own height animation, so the widget never shows past the bubble's
+                        // edge while the bubble grows or shrinks.
+                        let previousClipHeight = self.clipView.bounds.height
+                        animation.animator.updateFrame(layer: self.clipView.layer, frame: widgetFrame, completion: nil)
+                        animation.animator.updateFrame(layer: self.clipMask, frame: CGRect(origin: CGPoint(), size: widgetFrame.size), completion: nil)
+                        animation.animator.updateShapeLayerPath(layer: self.clipMask, path: ChatMessageWidgetBubbleContentNode.roundedPath(size: widgetFrame.size, corners: corners, drawsTail: drawsTail), completion: nil)
                         self.clipView.isHidden = showsPill
                         self.pillView.isHidden = !showsPill
+                        self.tailOnLeft = tailImage == nil ? nil : tailOnLeft
+                        if let tailOnLeft, let tailImage {
+                            // The image's body edge is 6 pt in from its tail side (mediaBubbleCornerImage).
+                            let size = tailImage.size
+                            let x = tailOnLeft ? widgetFrame.minX - (size.width - bubbleCorners.mainRadius - 1.0) : widgetFrame.maxX - (bubbleCorners.mainRadius + 1.0)
+                            animation.animator.updateFrame(layer: self.tailLayer, frame: CGRect(x: x, y: widgetFrame.maxY - size.height, width: size.width, height: size.height), completion: nil)
+                            self.tailMask.frame = CGRect(origin: CGPoint(), size: size)
+                            self.tailMask.contentsScale = tailImage.scale
+                            self.tailMask.contents = tailImage.cgImage
+                        }
                         if showsPill {
                             self.pillView.frame = widgetFrame
                             self.pillView.update(layout: pillLayout, colors: pillColors, strings: pillStrings, size: widgetFrame.size, wallpaperBackgroundNode: item.controllerInteraction.presentationContext.backgroundNode, animation: animation)
@@ -405,20 +463,60 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
 
                         if isMainThreadPass {
                             if let live = registry.view(path: ChatMessageWidgetBubbleContentNode.path, source: source) {
-                                for subview in self.clipView.subviews where subview !== live {
+                                for subview in self.clipView.subviews where subview !== live && subview !== self.textSelectionNode?.highlightAreaNode.view {
                                     subview.removeFromSuperview()
                                 }
                                 if live.superview !== self.clipView {
                                     self.clipView.addSubview(live)
                                 }
+                                (live as? MessageWidgetView)?.onBottomCornerColorsChange = { [weak self] _, _ in
+                                    self?.updateTailColor()
+                                }
+                                // An iPad pointer's secondary click on a part that claims no holds: the message's menu.
+                                (live as? MessageWidgetView)?.onSecondaryClick = { [weak self, weak live] point in
+                                    guard let self, let live else {
+                                        return
+                                    }
+                                    self.secondaryTap?(self.view.convert(point, from: live))
+                                }
+                                if let widgetView = live as? MessageWidgetView, widgetView.interactiveTransitionGestureRecognizerTest == nil {
+                                    // SDK v1 §5.5: a press that takes horizontal drags for the widget keeps the back swipe
+                                    // to the screen's edge; it begins after 2 pt, before the widget's own drag does.
+                                    widgetView.interactiveTransitionGestureRecognizerTest = { [weak widgetView] point in
+                                        return widgetView?.claimsHorizontalDrag(at: point) ?? false
+                                    }
+                                }
                                 // Laid out at its own width; its height is the content's, which the clip cuts at the bubble's.
-                                live.frame = CGRect(origin: CGPoint(), size: CGSize(width: widgetWidth, height: max(widgetHeight, reported ?? 0.0)))
+                                let liveFrame = CGRect(origin: CGPoint(), size: CGSize(width: widgetWidth, height: max(widgetHeight, reported ?? 0.0)))
+                                // widget-sandbox v0.1.3 (integration.md "Which edge stays put"): while the height animates, a
+                                // bottom-anchored widget rides the clip's bottom, so its picture stays on the edge that stays put; a
+                                // top-anchored one is laid from the clip's top anyway.
+                                if animation.isAnimated, previousClipHeight > 0.0, abs(previousClipHeight - widgetFrame.height) > 0.5, registry.resizeAnchor(path: ChatMessageWidgetBubbleContentNode.path, source: source) == .bottom {
+                                    live.frame = liveFrame.offsetBy(dx: 0.0, dy: previousClipHeight - widgetFrame.height)
+                                    animation.animator.updateFrame(layer: live.layer, frame: liveFrame, completion: nil)
+                                } else {
+                                    live.frame = liveFrame
+                                }
+                                if self.isExtracted && self.extractedWidgetView !== live {
+                                    // Lifted, and the widget was replaced (an edit's new HTML): its selection goes with it.
+                                    self.tearDownTextSelection(animated: false)
+                                    self.releaseExtractedWidgetView()
+                                    self.extractWidgetView()
+                                }
+                                self.layoutTextSelection()
                             } else {
+                                if self.isExtracted {
+                                    // Lifted, and the widget went (the kill switch's pill): so does its selection.
+                                    self.tearDownTextSelection(animated: false)
+                                    self.releaseExtractedWidgetView()
+                                }
                                 for subview in self.clipView.subviews {
                                     subview.removeFromSuperview()
                                 }
                             }
                         }
+
+                        self.updateTailColor()
 
                         if let statusApply {
                             if self.dateAndStatusNode.supernode == nil {
@@ -435,14 +533,31 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
         }
     }
 
-    /// A rounded rect with each corner's own radius (`ImageCorners`: a corner merged with a neighbour is smaller).
-    private static func roundedPath(size: CGSize, corners: ImageCorners) -> CGPath {
+    /// The tail takes the colour the live widget shows at the corner it joins; nothing without one.
+    private func updateTailColor() {
+        var color: CGColor?
+        if let tailOnLeft = self.tailOnLeft, !self.clipView.isHidden, let live = self.clipView.subviews.first as? MessageWidgetView {
+            color = tailOnLeft ? live.bottomCornerColors.left : live.bottomCornerColors.right
+        }
+        self.tailLayer.backgroundColor = color
+        self.tailLayer.isHidden = color == nil
+    }
+
+    /// A rounded rect with each corner's own radius (`ImageCorners`: a corner merged with a neighbour is smaller); the
+    /// corner the bubble's tail joins is square when the bubble draws one.
+    static func roundedPath(size: CGSize, corners: ImageCorners, drawsTail: Bool) -> CGPath {
         let path = CGMutablePath()
         let limit = min(size.width, size.height) / 2.0
-        let topLeft = min(corners.topLeft.radius, limit)
-        let topRight = min(corners.topRight.radius, limit)
-        let bottomLeft = min(corners.bottomLeft.radius, limit)
-        let bottomRight = min(corners.bottomRight.radius, limit)
+        let radius: (ImageCorner) -> CGFloat = { corner in
+            if case .Tail = corner, drawsTail {
+                return 0.0
+            }
+            return min(corner.radius, limit)
+        }
+        let topLeft = radius(corners.topLeft)
+        let topRight = radius(corners.topRight)
+        let bottomLeft = radius(corners.bottomLeft)
+        let bottomRight = radius(corners.bottomRight)
         path.move(to: CGPoint(x: topLeft, y: 0.0))
         path.addLine(to: CGPoint(x: size.width - topRight, y: 0.0))
         path.addArc(tangent1End: CGPoint(x: size.width, y: 0.0), tangent2End: CGPoint(x: size.width, y: topRight), radius: topRight)
@@ -463,6 +578,187 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
         if value, let widgetView = self.clipView.subviews.first as? MessageWidgetView {
             widgetView.cancelTouches()
         }
+        if !value {
+            self.endExtraction()
+        }
+    }
+
+    override public func updateIsExtractedToContextPreview(_ value: Bool) {
+        // Both hooks end it, as in the text and rich bubbles: the send animation fires only this one.
+        if value {
+            self.isExtracted = true
+            self.extractWidgetView()
+        } else {
+            self.endExtraction()
+        }
+    }
+
+    override public func resignTextSelection() {
+        self.textSelectionNode?.cancelSelection()
+    }
+
+    // MARK: text selection (sdk-v1 §2.4, §5.10)
+
+    /// Lifts the live widget view with the bubble: it keeps running, takes no input, and exports what the reader may
+    /// select, which `updateTextSelection` puts under a `TextSelectionNode` as the rich bubble does its page.
+    private func extractWidgetView() {
+        guard self.isExtracted, !self.clipView.isHidden, let widgetView = self.clipView.subviews.first as? MessageWidgetView, widgetView !== self.extractedWidgetView else {
+            return
+        }
+        self.extractedWidgetView = widgetView
+        widgetView.onSelectableTextChange = { [weak self, weak widgetView] in
+            guard let self, let widgetView, widgetView === self.extractedWidgetView else {
+                return
+            }
+            self.updateTextSelection()
+        }
+        widgetView.setExtracted(true)
+        self.updateTextSelection()
+    }
+
+    private func releaseExtractedWidgetView() {
+        if let widgetView = self.extractedWidgetView {
+            widgetView.onSelectableTextChange = nil
+            widgetView.setExtracted(false)
+        }
+        self.extractedWidgetView = nil
+    }
+
+    private func endExtraction() {
+        self.tearDownTextSelection(animated: true)
+        self.isExtracted = false
+        self.releaseExtractedWidgetView()
+    }
+
+    /// The widget exported new selectable text (the widget keeps running): the selection is put over it, or kept on the
+    /// text it was made on (its two ends found again by Text node), or dropped when either end is gone.
+    private func updateTextSelection() {
+        guard self.isExtracted, let widgetView = self.extractedWidgetView, let item = self.item else {
+            self.tearDownTextSelection(animated: true)
+            return
+        }
+        // Copy is the only action, so where the chat forbids copying nothing selects.
+        let copyAllowed = (!item.associatedData.isCopyProtectionEnabled && !item.message.isCopyProtected()) || item.message.id.peerId.isVerificationCodes
+        guard copyAllowed, let text = widgetView.selectableText, !text.isEmpty, let rootNode = item.controllerInteraction.chatControllerNode() else {
+            self.tearDownTextSelection(animated: true)
+            return
+        }
+        if let adapter = self.textSelectionAdapter, let textSelectionNode = self.textSelectionNode {
+            let previous = adapter.text
+            let range = textSelectionNode.getSelection()
+            adapter.update(text)
+            self.layoutTextSelection()
+            guard let range, range.length > 0 else {
+                return
+            }
+            if let remapped = text.remap(range, from: previous) {
+                if remapped == range {
+                    textSelectionNode.updateLayout()
+                } else {
+                    textSelectionNode.setSelection(range: remapped, displayMenu: false)
+                }
+            } else {
+                textSelectionNode.cancelSelection()
+            }
+            return
+        }
+
+        let incoming = item.message.effectivelyIncoming(item.context.account.peerId)
+        let theme = item.presentationData.theme.theme
+        let selectionColor = incoming ? theme.chat.message.incoming.textSelectionColor : theme.chat.message.outgoing.textSelectionColor
+        let knobColor = incoming ? theme.chat.message.incoming.textSelectionKnobColor : theme.chat.message.outgoing.textSelectionKnobColor
+        let adapter = MessageWidgetTextSelectionAdapter(text: text)
+        let textSelectionNode = TextSelectionNode(
+            theme: TextSelectionTheme(selection: selectionColor, knob: knobColor, isDark: theme.overallDarkAppearance),
+            strings: item.presentationData.strings,
+            textNodeOrView: .node(adapter),
+            updateIsActive: { [weak self] value in
+                self?.updateIsTextSelectionActive?(value)
+            },
+            present: { [weak self] c, a in
+                guard let self, let item = self.item else {
+                    return
+                }
+                if let subject = item.associatedData.subject, case let .messageOptions(_, _, info) = subject, case .reply = info {
+                    item.controllerInteraction.presentControllerInCurrent(c, a)
+                } else {
+                    item.controllerInteraction.presentGlobalOverlayController(c, a)
+                }
+            },
+            rootView: { [weak rootNode] in
+                return rootNode?.view
+            },
+            performAction: { [weak self] _, action in
+                self?.performTextSelectionAction(action)
+            }
+        )
+        textSelectionNode.enableCopy = true
+        textSelectionNode.enableQuote = false
+        textSelectionNode.enableLookup = false
+        textSelectionNode.enableTranslate = false
+        textSelectionNode.enableShare = false
+        textSelectionNode.enableSpeak = false
+        self.textSelectionAdapter = adapter
+        self.textSelectionNode = textSelectionNode
+        self.addSubnode(adapter)
+        // Over the widget, which may paint its own background, and inside the bubble's clip so it keeps the corners.
+        self.clipView.addSubview(textSelectionNode.highlightAreaNode.view)
+        self.addSubnode(textSelectionNode)
+        self.layoutTextSelection()
+    }
+
+    /// The overlay covers the widget's visible area; the adapter's coordinates are the widget view's (the document's).
+    private func layoutTextSelection() {
+        guard let adapter = self.textSelectionAdapter, let textSelectionNode = self.textSelectionNode, let widgetView = self.extractedWidgetView else {
+            return
+        }
+        adapter.frame = self.clipView.convert(widgetView.frame, to: self.view)
+        textSelectionNode.frame = self.clipView.frame
+        textSelectionNode.highlightAreaNode.frame = self.clipView.bounds
+        textSelectionNode.updateLayout()
+    }
+
+    /// Copy copies what is highlighted when it is tapped, read from the live export (the widget kept running since the
+    /// menu was shown).
+    private func performTextSelectionAction(_ action: TextSelectionAction) {
+        guard case .copy = action, let item = self.item, let adapter = self.textSelectionAdapter, let range = self.textSelectionNode?.getSelection() else {
+            return
+        }
+        let text = adapter.text.text
+        let clamped = NSIntersectionRange(range, NSRange(location: 0, length: text.length))
+        guard clamped.length > 0 else {
+            return
+        }
+        // Whole characters, whatever the knobs left: never half of a surrogate pair on the pasteboard.
+        let selected = text.rangeOfComposedCharacterSequences(for: clamped)
+        item.controllerInteraction.performTextSelectionAction(item.message, true, NSAttributedString(string: text.substring(with: selected)), nil, .copy)
+    }
+
+    /// Removes the selection overlay. Every un-lift path reaches this: the overlay takes every point of the widget, so one
+    /// left behind would take every touch the widget should get (the rich bubble's `tearDownTextSelection`).
+    private func tearDownTextSelection(animated: Bool) {
+        if let adapter = self.textSelectionAdapter {
+            self.textSelectionAdapter = nil
+            adapter.removeFromSupernode()
+        }
+        guard let textSelectionNode = self.textSelectionNode else {
+            return
+        }
+        self.textSelectionNode = nil
+        // Its menu goes with it (final review I1): the node holds its menu weakly and dismisses nothing when it goes, so a
+        // teardown while the bubble stays lifted (the widget replaced, stopped or unselectable) left the menu floating.
+        textSelectionNode.cancelSelection()
+        self.updateIsTextSelectionActive?(false)
+        if animated {
+            textSelectionNode.highlightAreaNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
+            textSelectionNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak textSelectionNode] _ in
+                textSelectionNode?.highlightAreaNode.view.removeFromSuperview()
+                textSelectionNode?.removeFromSupernode()
+            })
+        } else {
+            textSelectionNode.highlightAreaNode.view.removeFromSuperview()
+            textSelectionNode.removeFromSupernode()
+        }
     }
 
     override public func tapActionAtPoint(_ point: CGPoint, gesture: TapLongTapOrDoubleTapGesture, isEstimating: Bool) -> ChatMessageBubbleContentTapAction {
@@ -472,12 +768,45 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
             }
             return ChatMessageBubbleContentTapAction(content: .none)
         }
-        // A live widget takes its own taps (MessageWidgetView); the long press stays with the bubble, whose context
-        // menu opens over the widget too (`hasLongTapAction: false`). A stopped widget leaves everything to the bubble.
+        // A live widget takes its own touches (MessageWidgetView): every tap and double tap over it is the widget's
+        // (widget-sandbox v0.1.2), so the bubble's tap recognizer fails there (`.ignore`) and the double-tap reaction stays
+        // outside the widget (the caption, the time). A hold is by the press's touch-action: one that claims it (none) is
+        // the widget's (`hasLongTapAction` stops the bubble's context gesture), any other opens the message's menu, which
+        // ends the widget's touch. A secondary click's menu is asked after its press ended (`onSecondaryClick`). A
+        // stopped widget leaves everything to the bubble.
         if self.clipView.frame.contains(point) && self.registry.isLive(path: ChatMessageWidgetBubbleContentNode.path) {
-            return ChatMessageBubbleContentTapAction(content: .ignore, hasLongTapAction: false)
+            if case .secondaryTap = gesture {
+                return ChatMessageBubbleContentTapAction(content: .ignore, hasLongTapAction: false)
+            }
+            let widgetView = self.clipView.subviews.first as? MessageWidgetView
+            let hold = widgetView.map { $0.pressClaimsHold(at: self.view.convert(point, to: $0), duringTouch: isEstimating) } ?? false
+            return ChatMessageBubbleContentTapAction(content: .ignore, hasLongTapAction: hold)
         }
         return ChatMessageBubbleContentTapAction(content: .none)
+    }
+
+    /// widget-sandbox v0.1.3 (integration.md "Which edge stays put"): the edge the next update keeps, decided by
+    /// `MessageWidgetBubbleSize.resizeAnchor` from the last layout and the widget as the registry has it now.
+    override public var resizeAnchor: ListViewItemResizeAnchor? {
+        guard let laidOut = self.laidOutResize else {
+            return nil
+        }
+        let widget = self.registry.runState(path: ChatMessageWidgetBubbleContentNode.path, source: laidOut.source)
+        switch MessageWidgetBubbleSize.resizeAnchor(laidOut: laidOut.height, widgetsEnabled: chatMessageWidgetRenderingEnabled(), widget: widget, cachedAnchor: MessageWidgetHeightCache.shared.entry(for: laidOut.heightKey)?.anchor) {
+        case .top:
+            return .top
+        case .bottom:
+            return .bottom
+        case nil:
+            return nil
+        }
+    }
+
+    override public func claimsHorizontalDrag(at point: CGPoint) -> Bool {
+        guard self.pillView.isHidden, self.clipView.frame.contains(point), self.registry.isLive(path: ChatMessageWidgetBubbleContentNode.path), let widgetView = self.clipView.subviews.first as? MessageWidgetView else {
+            return false
+        }
+        return widgetView.claimsHorizontalDrag(at: self.view.convert(point, to: widgetView))
     }
 
     override public func reactionTargetView(value: MessageReaction.Reaction) -> UIView? {

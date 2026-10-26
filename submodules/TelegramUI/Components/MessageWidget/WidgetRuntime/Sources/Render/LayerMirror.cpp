@@ -1,6 +1,7 @@
 #include "Sources/Render/LayerMirror.h"
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <new>
 #include <set>
@@ -37,6 +38,10 @@ struct LayerMirror::ItemInfo {
     LayerId clipper = 0;
     /// Its runs are split by a nested inline context (an inline table's cells).
     bool runsSplit = false;
+    /// An inline element in its line opens a context of its own (a paint group): that context's run moves with the text
+    /// before it, and nothing reports the move (an inline item has no box of its own), so re-capturing this inline
+    /// context's runs does not place it.
+    bool subContexts = false;
     /// Its own paint was visited more than once (litehtml's block pass enters an inline-flex or inline-grid, which
     /// then paints its own content again in its context): the mirror does not update what it paints.
     bool multi = false;
@@ -262,6 +267,14 @@ public:
         info.own = node.id;
         info.context = parent ? parent->node->id : 0;
         if (kind == litehtml::paint_context::group) {
+            // An inline element's paint group, in its inline context's line (ItemInfo::subContexts).
+            if (item->src_el()->is_inline() && !isInlineBox(*item)) {
+                if (const render_item* line = innermostInlineContext(); line && isInlineContext(line)) {
+                    if (auto at = m.m_items.find(line); at != m.m_items.end() && at->second) {
+                        at->second->subContexts = true;
+                    }
+                }
+            }
             frame.group = std::make_shared<MirrorGroup>();
             if (parent) {
                 info.pass = parent->pass;
@@ -1024,7 +1037,15 @@ private:
             }
         }
         for (const render_item* text : m.m_texts) {
-            m_runs.add(text);
+            // Replaced text (twidget edit 16) re-captures its inline context's runs: the context itself, or for an inline
+            // element's text the context it paints in (ItemInfo::runOf). An inline element that opens a context of its own
+            // (a paint group) has none, its run being that context's, which is not placed here.
+            const ItemInfo* found = info(text);
+            const render_item* context = isInlineContext(text) ? text : (found ? found->runOf : nullptr);
+            if (!found || !context) {
+                return lose();
+            }
+            m_runs.add(context);
         }
         for (const auto& [item, what] : m.m_geometry) {
             if (!info(item)) {
@@ -1467,7 +1488,9 @@ private:
         if (!found || !locked || found->runs.empty()) {
             return true;
         }
-        if (found->runsSplit || found->multi) {
+        // A line that changed (text, a restyle, a reflow) moves an inline paint group in it, whose run is its own
+        // context's: not placed by re-capturing this one's (ItemInfo::subContexts). A line that moved whole did not.
+        if (found->runsSplit || found->multi || (found->subContexts && !m_moving)) {
             return lose();
         }
         Walker walker(m, m_container, Walker::Mode::Runs);
@@ -1552,7 +1575,15 @@ private:
             }
         }
         std::vector<LayerId> framed;
+        // Painting rounds a box to whole pixels and text to the snap grid, in document coordinates: content moved by a
+        // fraction of a pixel is not what painting it at its new place gives (widget-sandbox v0.1.1's line height 1.35
+        // makes such moves common), so the subtree is then painted again. Any fraction: a move a hair off a whole number
+        // (twidget edit 20 reports it exactly) leaves content captured at the old place a hair off a fresh walk's.
+        bool fractional = false;
         auto place = [&](LayerId id, const litehtml::pointF& origin) {
+            const litehtml::pointF before = current(id).origin;
+            const double dx = double(origin.x) - double(before.x), dy = double(origin.y) - double(before.y);
+            fractional = fractional || dx != std::round(dx) || dy != std::round(dy);
             frame(id, origin);
             framed.push_back(id);
         };
@@ -1589,6 +1620,22 @@ private:
             }
             if (affected && !reclip(id)) {
                 return lose();
+            }
+        }
+        if (fractional) {
+            struct Moving {
+                bool& flag;
+                ~Moving() { flag = false; }
+            } moving{m_moving};
+            m_moving = true;
+            for (const render_item* at : items) {
+                const ItemInfo* found = info(at);
+                if (!found) {
+                    continue;
+                }
+                if (!recaptureBox(at) || (!found->runs.empty() && !recaptureRuns(at))) {
+                    return false;
+                }
             }
         }
         return true;
@@ -1830,7 +1877,7 @@ private:
             }
         }
         const std::shared_ptr<const LayerTree> before = m.m_tree;
-        published.tree = std::make_shared<const LayerTree>(width, height, root);
+        published.tree = std::make_shared<const LayerTree>(width, height, root, canvasColor(*m.m_document));
         if (before && (before->width() != width || before->height() != height)) {
             published.changedRects = std::nullopt;
         } else {
@@ -1854,6 +1901,8 @@ private:
     std::vector<LayerOp> m_ops;
     std::set<std::pair<int, LayerId>> m_emitted;
     std::unordered_set<const render_item*> m_runsDone;
+    /// Set while moved() paints a fractionally moved subtree again (recaptureRuns).
+    bool m_moving = false;
     Ordered<const render_item*> m_boxes, m_runs, m_movedSet, m_clipperSet, m_groupItems;
     Ordered<LayerId> m_groupNodes;
     std::vector<const render_item*> m_moved, m_clippers, m_paintOrder;
@@ -1934,7 +1983,7 @@ std::shared_ptr<const LayerTree> LayerMirror::build(litehtml::document& document
         }
     }
     m_lost = walker.lost;
-    m_tree = std::make_shared<const LayerTree>(m_width, m_height, std::shared_ptr<const MirrorNode>(root));
+    m_tree = std::make_shared<const LayerTree>(m_width, m_height, std::shared_ptr<const MirrorNode>(root), canvasColor(document));
     if (observe) {
         document.set_render_observer(this);
         m_observing = true;

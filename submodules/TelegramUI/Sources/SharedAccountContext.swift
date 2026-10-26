@@ -127,7 +127,6 @@ import TextProcessingScreen
 import CreateBotScreen
 import EmojiStatusSelectionComponent
 import EntityKeyboard
-import MessageWidget
 
 private final class AccountUserInterfaceInUseContext {
     let subscribers = Bag<(Bool) -> Void>()
@@ -542,11 +541,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         self.experimentalUISettingsDisposable = (self.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.experimentalUISettings])
         |> deliverOnMainQueue).start(next: { sharedData in
             if let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.experimentalUISettings]?.get(ExperimentalUISettings.self) {
-                let previousSettings = immediateExperimentalUISettingsValue.swap(settings)
-                if previousSettings.widgetMessages != settings.widgetMessages {
-                    // Widget bubbles in open chats lay out again: a running widget stops, a pill becomes a widget.
-                    MessageWidgetAvailability.noteChange()
-                }
+                let _ = immediateExperimentalUISettingsValue.swap(settings)
                 
                 flatBuffers_checkedGet = settings.checkSerializedData
                 GlassBackgroundView.useCustomGlassImpl = settings.fakeGlass
@@ -4641,10 +4636,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
         screen.canSendInHighQuality = params.canSendInHighQuality
         screen.actionCompleted = params.actionCompleted
-        screen.enqueued = { ids, correlationIds in
+        screen.sent = { ids in
             shared = true
-            params.enqueued?(ids, correlationIds)
             params.completed?(ids)
+        }
+        screen.enqueued = { ids, correlationIds in
+            params.enqueued?(ids, correlationIds)
         }
         screen.dismissed = { params.dismissed?(shared) }
         let theme = params.forceTheme ?? params.updatedPresentationData?.initial.theme ?? self.currentPresentationData.with { $0 }.theme

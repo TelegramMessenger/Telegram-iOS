@@ -2,6 +2,7 @@ import Foundation
 import MessageWidgetRendering
 import QuartzCore
 import WidgetRuntimeIOS
+import WidgetSandboxIntl
 
 /// One message widget, the worker half (spec 2026-10-15 D2), on WidgetRuntime (M1d plan, Task 8): its session
 /// (`WRSession`: the runtime, its render tree and its CoreText host), its tree renderer and its tile drawer. Main never
@@ -23,6 +24,13 @@ final class MessageWidgetCore {
     static var budgetsForTesting: (parse: UInt64, boot: UInt64, task: UInt64)?
     /// The longest bridge method name; a longer one is ignored.
     static let maximumBridgeMethodLength = 64
+    /// The selectable text's export (sdk-v1 §5.10): the host's work, on a budget of its own that is never the widget's
+    /// and never stops it. Four times the export at the render limits (1,259,504 units: 10,000 one-piece Text nodes
+    /// holding the 262,144-unit text budget, SelectableTextTests, carets charged at `work::kCaretUnit`), rounded up to a
+    /// whole million.
+    static let selectionWorkUnits: UInt64 = 6_000_000
+    /// Tests only: replaces `selectionWorkUnits`.
+    static var selectionBudgetForTesting: UInt64?
 
     private let source: String
     private let stoppedLabel: String
@@ -58,6 +66,8 @@ final class MessageWidgetCore {
     private var diagnostics: [(kind: String, detail: String)] = []
     private var diagnosticCount = 0
     private var lastError: String?
+    /// What the running task exported for the selection, when it is a `.selection` task.
+    private var exportedSelection: (text: MessageWidgetSelectableText?, done: Bool) = (nil, false)
     private var sequence = 0
     /// The running task's meter (nil between tasks), and the session's work counter as last added to it.
     private var meter: WorkMeter?
@@ -120,6 +130,11 @@ final class MessageWidgetCore {
         if kind == .draw {
             let drawStart = CACurrentMediaTime()
             frame = self.renderer.map { self.drawer.draw($0) }
+            // A tile the renderer could not draw though it has a tree (a bitmap past its pixel cap, a refused
+            // allocation): the drawer keeps the last frame up, and the diagnostics say why it is stale.
+            if let renderer = self.renderer, renderer.hasTree, self.drawer.needsDraw(renderer) {
+                self.appendDiag("tile-draw-failed", "the last frame stays at \(Int(renderer.documentSize.width))x\(Int(renderer.documentSize.height))")
+            }
             self.lastDrawMilliseconds = (CACurrentMediaTime() - drawStart) * 1000.0
         } else {
             self.lastStepMilliseconds = (CACurrentMediaTime() - stepStart) * 1000.0
@@ -129,7 +144,9 @@ final class MessageWidgetCore {
         self.meter = nil
         self.sequence += 1
         let wantsFrame = self.state == .live && self.session?.wantsAnimationFrame() == true
-        let snapshot = WidgetSnapshot(sequence: self.sequence, kind: kind, width: self.width, size: self.renderer?.documentSize, frame: frame, needsDraw: needsDraw, drawRequest: kind == .draw ? self.drawRequest : 0, state: self.state, bridgeCalls: self.bridgeCalls, wantsFrame: wantsFrame, lastError: self.lastError, diagnostics: self.diagnostics, units: meter.spent)
+        let resizeAnchor: MessageWidgetResizeAnchor = self.session?.resizeAnchor == .bottom ? .bottom : .top
+        let snapshot = WidgetSnapshot(sequence: self.sequence, kind: kind, width: self.width, size: self.renderer?.documentSize, resizeAnchor: resizeAnchor, frame: frame, needsDraw: needsDraw, drawRequest: kind == .draw ? self.drawRequest : 0, state: self.state, bridgeCalls: self.bridgeCalls, wantsFrame: wantsFrame, lastError: self.lastError, diagnostics: self.diagnostics, units: meter.spent, selectableText: self.exportedSelection.text, exportsSelection: self.exportedSelection.done)
+        self.exportedSelection = (nil, false)
         self.bridgeCalls.removeAll()
         if !self.storageCommits.isEmpty {
             // Posted before the snapshot is handed over, so they reach main ahead of the snapshot's bridge calls.
@@ -149,7 +166,7 @@ final class MessageWidgetCore {
     /// Creates the session and runs the widget's parse and boot. A session that cannot be made or a boot that does not
     /// start (a C++ failure, a parse past its ceiling) is `.failedToStart`; a boot its scripts stopped is `.frozen`, as at
     /// any other time, with its parsed markup.
-    func boot(width: CGFloat, maximumHeight: CGFloat = WidgetTreeRenderer.maximumHeight, theme: MessageWidgetInstance.Theme, visible: Bool, budgets: (parse: UInt64, boot: UInt64, task: UInt64)?) {
+    func boot(width: CGFloat, maximumHeight: CGFloat = WidgetTreeRenderer.maximumHeight, theme: MessageWidgetInstance.Theme, visible: Bool, reducedMotion: Bool = false, budgets: (parse: UInt64, boot: UInt64, task: UInt64)?) {
         self.width = width
         self.visible = visible
         if let budgets {
@@ -165,13 +182,15 @@ final class MessageWidgetCore {
             return
         }
         let delegate = SessionDelegate(core: self)
-        guard let session = WRSession(width: width, dark: theme.isDark, themeParams: theme.params, buttonTokens: theme.button.dictionary, scale: self.scale, delegate: delegate) else {
+        guard let session = WRSession(width: width, dark: theme.isDark, themeParams: theme.params, buttonTokens: theme.button.dictionary, textTokens: theme.text.dictionary, scale: self.scale, delegate: delegate) else {
             self.appendDiag("core-error", "the widget runtime could not be created")
             self.state = .failedToStart
             return
         }
         self.sessionDelegate = delegate
         session.setLocale(self.locale)
+        // The first layout's prefers-reduced-motion: the render tree exists already, the boot builds it.
+        session.setReducedMotion(reducedMotion)
         session.setStoragePreloadLocal(self.storage.local.map { [$0.key, $0.value] }, session: self.storage.session.map { [$0.key, $0.value] })
         self.session = session
         self.renderer = WidgetTreeRenderer(width: width, maximumHeight: maximumHeight)
@@ -222,16 +241,28 @@ final class MessageWidgetCore {
             return
         }
         session.setWorkLimitAfter(self.taskBudget)
-        session.setDark(theme.isDark, themeParams: theme.params, buttonTokens: theme.button.dictionary)
+        session.setDark(theme.isDark, themeParams: theme.params, buttonTokens: theme.button.dictionary, textTokens: theme.text.dictionary)
+        self.drain(at: CACurrentMediaTime() * 1000.0)
+    }
+
+    /// The system's Reduce Motion changed: prefers-reduced-motion follows, and the media query lists whose answer flipped
+    /// report a change.
+    func setReducedMotion(_ reduced: Bool) {
+        guard self.state == .live, let session = self.session else {
+            return
+        }
+        session.setWorkLimitAfter(self.taskBudget)
+        session.setReducedMotion(reduced)
         self.drain(at: CACurrentMediaTime() * 1000.0)
     }
 
     /// One touch phase, queued as the session's task and run with whatever else is runnable, after what was runnable
     /// before it. The press's permission for a link call is the runtime's (SDK v1 §2.5: one call per press, from the
-    /// press's own events only).
-    func touch(action: Int32, at point: CGPoint, pointer: Int32, primary: Bool) {
+    /// press's own events only). A press's down answers what the press is to the widget (SDK v1 §5.5).
+    @discardableResult
+    func touch(action: Int32, at point: CGPoint, pointer: Int32, primary: Bool, mouse: Bool = false, button: Int = 0) -> MessageWidgetPress {
         guard self.state == .live, let session = self.session else {
-            return
+            return .none
         }
         let phase: WRPointerPhase
         switch action {
@@ -241,16 +272,33 @@ final class MessageWidgetCore {
             phase = .move
         case 2:
             phase = .up
+        case 4:
+            phase = .retract
         default:
             phase = .cancel
         }
         let now = CACurrentMediaTime() * 1000.0
         self.drain(at: now)
         guard self.state == .live, !self.isStopped(session) else {
-            return
+            return .none
         }
-        session.pointer(phase, at: point, pointerId: pointer, primary: primary)
+        session.pointer(phase, at: point, pointerId: pointer, primary: primary, mouse: mouse, button: button)
         self.drain(at: now)
+        // Every finger's down answers, not only the primary's (multitouch design §5.1).
+        guard phase == .down else {
+            return .none
+        }
+        let axes = session.gestureClaim
+        if mouse {
+            // The policy's mouse: no hold menu and no swipes, so its holds and sideways drags are the widget's whatever
+            // the touch-action (a vertical drag still scrolls the chat). Its secondary click claims holds where a touch
+            // would (the widget's contextmenu), else it is the chat's menu.
+            return MessageWidgetPress(claim: .horizontal, takesTaps: session.pressTakesTaps, hold: button != 2 || axes.contains(.hold))
+        }
+        // Only the horizontal axis: the chat always scrolls (`MessageWidgetGestureClaim`; widget-sandbox v0.1.3's G2,
+        // whose policy never claims the vertical one).
+        let claim: MessageWidgetGestureClaim = axes.contains(.horizontal) ? .horizontal : []
+        return MessageWidgetPress(claim: claim, takesTaps: session.pressTakesTaps, hold: axes.contains(.hold))
     }
 
     /// One animation frame, while the widget is visible and wants one.
@@ -271,6 +319,17 @@ final class MessageWidgetCore {
         }
         session.setVisible(visible)
         self.drain(at: CACurrentMediaTime() * 1000.0)
+    }
+
+    /// A `.selection` task's body: the selectable text of the current layout, text wholly below `visibleHeight` left out
+    /// (sdk-v1 §5.10). Its work is the export's own and never reaches the widget's meter or budget.
+    func exportSelection(visibleHeight: CGFloat) {
+        var text: MessageWidgetSelectableText?
+        if self.state == .live, let session = self.session {
+            let budget = MessageWidgetCore.selectionBudgetForTesting ?? MessageWidgetCore.selectionWorkUnits
+            text = session.selectableText(withBudget: budget, visibleHeight: visibleHeight).map(MessageWidgetSelectableText.init)
+        }
+        self.exportedSelection = (text?.isEmpty == false ? text : nil, true)
     }
 
     /// A `.draw` task's body: `run` draws the tiles; this records the request it answers.
@@ -526,5 +585,9 @@ private final class SessionDelegate: NSObject, WRSessionDelegate {
 
     func session(_ session: WRSession, storageCommit area: String, entries: [[String]]) {
         self.core?.storageCommit(area, entries: entries)
+    }
+
+    func session(_ session: WRSession, intl requestJson: String) -> String {
+        return WidgetSandboxIntl.answer(requestJson)
     }
 }

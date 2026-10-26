@@ -1,5 +1,6 @@
 #include "Sources/Events/UserActions.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <string>
 #include <string_view>
@@ -84,18 +85,6 @@ void noteRender(JSContext* ctx) {
             render->userActionStateChanged();
         }
     }
-}
-
-void fireFocus(JSContext* ctx, std::string_view type, Element& target, Element* related, bool bubbles) {
-    Ref<FocusEvent> event = create<FocusEvent>(ctx, idl::kFocusEvent, ctx);
-    Atom atom = Atom::fromUTF8(ctx, type);
-    event->initialize(ctx, atom.get(), bubbles, false);
-    event->setComposed(true);
-    event->setView(ctx, &HostState::of(ctx).window());
-    event->setRelatedTarget(ctx, related);
-    event->setIsTrusted(true);
-    Ref<Element> held = Ref<Element>::retain(ctx, &target);
-    dispatch(ctx, *event, target);
 }
 
 // An `input` element's type keyword ("text" when absent).
@@ -204,72 +193,59 @@ void clickControl(JSContext* ctx, Element& control, bool trusted) {
 
 // UserActions
 
-bool UserActions::focused(JSContext* ctx, Element& element) {
-    return m_focus.get() == &element && element.isConnected(ctx);
-}
-
-bool UserActions::focusWithin(JSContext* ctx, Element& element) {
-    Element* focus = this->focusedElement(ctx);
-    return focus && isInclusiveAncestor(element, focus);
-}
-
 bool UserActions::hovered(JSContext*, Element& element) {
     return m_hover && isInclusiveAncestor(element, m_hover.get());
 }
 
 bool UserActions::active(JSContext*, Element& element) {
-    return m_active && isInclusiveAncestor(element, m_active.get());
+    return std::any_of(m_active.begin(), m_active.end(),
+                       [&](const Active& active) { return isInclusiveAncestor(element, active.element.get()); });
 }
 
-Element* UserActions::focusedElement(JSContext* ctx) const {
-    return m_focus && m_focus->isConnected(ctx) ? m_focus.get() : nullptr;
-}
-
-void UserActions::setFocus(JSContext* ctx, Element* element) {
-    Element* current = this->focusedElement(ctx);
-    if (current == element) {
-        return;
-    }
-    Ref<Element> old = Ref<Element>::retain(ctx, current);
-    m_focus = element ? Ref<Element>::retain(ctx, element) : Ref<Element>();
-    noteRender(ctx);
-    if (old) {
-        fireFocus(ctx, "blur", *old, element, false);
-        fireFocus(ctx, "focusout", *old, element, true);
-    }
-    if (element) {
-        Ref<Element> next = Ref<Element>::retain(ctx, element);
-        fireFocus(ctx, "focus", *next, old.get(), false);
-        fireFocus(ctx, "focusin", *next, old.get(), true);
-    }
-}
-
-void UserActions::setPointer(JSContext* ctx, Element* hover, Element* active) {
-    if (m_hover.get() == hover && m_active.get() == active) {
+void UserActions::setHover(JSContext* ctx, Element* hover) {
+    if (m_hover.get() == hover) {
         return;
     }
     m_hover = hover ? Ref<Element>::retain(ctx, hover) : Ref<Element>();
-    m_active = active ? Ref<Element>::retain(ctx, active) : Ref<Element>();
+    noteRender(ctx);
+}
+
+void UserActions::addActive(JSContext* ctx, Element* element, uint64_t press) {
+    if (!element) {
+        return;
+    }
+    m_active.push_back(Active{press, Ref<Element>::retain(ctx, element)});
+    noteRender(ctx);
+}
+
+void UserActions::removeActive(JSContext* ctx, uint64_t press) {
+    const auto it = std::find_if(m_active.begin(), m_active.end(), [&](const Active& active) { return active.press == press; });
+    if (it == m_active.end()) {
+        return;
+    }
+    m_active.erase(it);
     noteRender(ctx);
 }
 
 void UserActions::nodeRemoved(JSContext* ctx, Node& node) {
     bool changed = false;
-    for (Ref<Element>* ref : {&m_focus, &m_hover, &m_active}) {
-        if (*ref && isInclusiveAncestor(node, ref->get())) {
-            *ref = Ref<Element>();
-            changed = true;
-        }
+    if (m_hover && isInclusiveAncestor(node, m_hover.get())) {
+        m_hover = Ref<Element>();
+        changed = true;
     }
+    const size_t before = m_active.size();
+    m_active.erase(std::remove_if(m_active.begin(), m_active.end(),
+                                  [&](const Active& active) { return isInclusiveAncestor(node, active.element.get()); }),
+                   m_active.end());
+    changed = changed || m_active.size() != before;
     if (changed) {
         noteRender(ctx);
     }
 }
 
 void UserActions::clear() {
-    m_focus = Ref<Element>();
     m_hover = Ref<Element>();
-    m_active = Ref<Element>();
+    m_active.clear();
 }
 
 // Focus
@@ -315,28 +291,11 @@ bool focusableKind(JSContext* ctx, Element& element) {
 
 } // namespace
 
-bool isFocusable(JSContext* ctx, Element& element) {
-    if (!element.isHTMLElement() || !element.isConnected(ctx) || isDisabledControl(ctx, element)) {
-        return false;
-    }
-    return parsedTabIndex(ctx, element).has_value() || focusableKind(ctx, element);
-}
-
 int32_t tabIndexOf(JSContext* ctx, Element& element) {
     if (std::optional<int32_t> parsed = parsedTabIndex(ctx, element)) {
         return *parsed;
     }
     return element.isHTMLElement() && focusableKind(ctx, element) ? 0 : -1;
-}
-
-Element* focusableAncestor(JSContext* ctx, Node* node) {
-    for (Node* n = node; n; n = n->parentNode(ctx)) {
-        charge(ctx, work::kNodeVisit);
-        if (n->isElement() && isFocusable(ctx, static_cast<Element&>(*n))) {
-            return static_cast<Element*>(n);
-        }
-    }
-    return nullptr;
 }
 
 // Activation

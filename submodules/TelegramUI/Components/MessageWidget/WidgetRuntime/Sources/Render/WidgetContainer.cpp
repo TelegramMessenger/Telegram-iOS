@@ -4,12 +4,17 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
+#include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include <litehtml.h>
 
 #include "Sources/Host/CSSPolicy.h"
+#include "Sources/Host/ICU.h"
+#include "Sources/Render/Bidi.h"
 #include "Sources/Render/DataUrl.h"
 #include "Sources/Render/LayerTree.h"
 
@@ -54,11 +59,15 @@ void appendLength(std::string& key, const litehtml::css_length& length) {
     appendInt(key, length.predef());
     appendFloat(key, length.val());
     appendInt(key, static_cast<long long>(length.units()));
+    // A calc's val() is its value at a zero percentage base, so its tree is the key (twidget edit 48), as
+    // calc_node::to_string prints it: terms equal to six significant digits share a font.
+    appendString(key, length.is_calc() ? length.to_string() : std::string());
 }
 
-// The font cache's key: every field of the description, exactly. litehtml's own font_description::hash() is not used
-// because it leaves some out (a colour's current-color flag, a transparent shadow's geometry); with every field, a
-// cached font is always one the host made from an equal description, whatever earlier builds asked for.
+// The font cache's key: every field of the description, exactly (a calc length as its printed tree, below).
+// litehtml's own font_description::hash() is not used because it leaves some out (a colour's current-color flag, a
+// transparent shadow's geometry); with every field, a cached font is always one the host made from an equal
+// description, whatever earlier builds asked for.
 std::string fontKey(const litehtml::font_description& d) {
     std::string key;
     appendString(key, d.family);
@@ -295,7 +304,7 @@ std::shared_ptr<const LayerTree> WidgetContainer::record(litehtml::document& doc
     } closing{m_open};
     m_open.assign(1, &root);
     document.draw(reinterpret_cast<litehtml::uint_ptr>(&root), litehtml::pixel_t(0), litehtml::pixel_t(0), nullptr);
-    return std::make_shared<const LayerTree>(width, height, std::move(root));
+    return std::make_shared<const LayerTree>(width, height, std::move(root), canvasColor(document));
 }
 
 // The recorder's bounds rules (LayerTree.h, PaintItem::bounds), from an item's payload; each draw_* below computes the
@@ -445,6 +454,11 @@ litehtml::uint_ptr WidgetContainer::create_font(const litehtml::font_description
     return reinterpret_cast<litehtml::uint_ptr>(new FontHandle{found->second.font, found->second.description});
 }
 
+std::vector<float> WidgetContainer::caretOffsets(litehtml::uint_ptr hFont, std::string_view utf8) const {
+    const std::shared_ptr<const HostFont>& font = fontOf(hFont);
+    return font ? m_host.caretOffsets(*font, utf8) : std::vector<float>();
+}
+
 void WidgetContainer::delete_font(litehtml::uint_ptr hFont) {
     delete reinterpret_cast<FontHandle*>(hFont);
 }
@@ -455,6 +469,47 @@ litehtml::pixel_t WidgetContainer::text_width(const char* text, litehtml::uint_p
         return 0;
     }
     return px(m_host.textWidth(*font, text));
+}
+
+bool WidgetContainer::bidi_levels(const std::vector<std::string>& runs, bool rtl, std::vector<uint8_t>& levels) {
+    // The line's text in UTF-16, each run sampled at its first strong character (L, R or AL), else at its first unit
+    // (review minors, Task 5: a run can start with a neutral, whose level is its neighbours'); a malformed byte reads as
+    // U+FFFD.
+    std::u16string text;
+    std::vector<size_t> starts;
+    starts.reserve(runs.size());
+    for (const std::string& run : runs) {
+        starts.push_back(text.size());
+        bool strongSeen = false;
+        for (size_t i = 0; i < run.size();) {
+            UChar32 c = 0;
+            int32_t offset = int32_t(i);
+            U8_NEXT_OR_FFFD(reinterpret_cast<const uint8_t*>(run.data()), offset, int32_t(run.size()), c);
+            i = size_t(offset);
+            if (!strongSeen) {
+                const UCharDirection direction = u_charDirection(c);
+                if (direction == U_LEFT_TO_RIGHT || direction == U_RIGHT_TO_LEFT || direction == U_RIGHT_TO_LEFT_ARABIC) {
+                    starts.back() = text.size();
+                    strongSeen = true;
+                }
+            }
+            if (c > 0xFFFF) {
+                text.push_back(char16_t(U16_LEAD(c)));
+                text.push_back(char16_t(U16_TRAIL(c)));
+            } else {
+                text.push_back(char16_t(c));
+            }
+        }
+        if (run.empty()) {
+            text.push_back(u'\uFFFC');
+        }
+    }
+    const std::vector<uint8_t> resolved = bidi::levels(text, rtl ? 1 : 0);
+    levels.clear();
+    for (size_t start : starts) {
+        levels.push_back(resolved[start]);
+    }
+    return true;
 }
 
 std::shared_ptr<litehtml::text_breaker> WidgetContainer::create_text_breaker(const std::string& text,

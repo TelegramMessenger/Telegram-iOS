@@ -11,11 +11,13 @@
 
 #include "../Sources/CoreTextRenderHost.h"
 #include "../Sources/LayerTreePainter.h"
+#include "third-party/twidget/LiteHTML/LHHostSupport.h"
 #include "Generated/Bindings.h"
 #include "Sources/DOM/DOM.h"
 #include "Sources/Host/Boot.h"
 #include "Sources/Host/EventLoop.h"
 #include "Sources/Host/HostState.h"
+#include "Sources/Render/Builder.h"
 #include "Sources/Render/LayerTree.h"
 #include "Sources/Render/RenderTree.h"
 #include "Sources/Runtime/Runtime.h"
@@ -26,7 +28,6 @@ class QuietHost final : public wr::Host {
 public:
     double monotonicNow() override { return 0; }
     double wallClockNow() override { return 1767225600000.0; }
-    std::string defaultTimeZone() override { return "UTC"; }
     void log(wr::LogLevel, std::string_view) override {}
     void diagnostic(std::string_view, std::string_view) override {}
 };
@@ -167,7 +168,11 @@ size_t paintedPixels(CGImageRef image) {
         if (!tree) {
             continue;
         }
-        LHDocument* document = [[LHDocument alloc] initWithHTML:@(html.c_str()) css:@(kHostCSS)];
+        // LHDocument with the runtime's master (the UA layer, an origin above the master's other rules) and the theme's
+        // root declarations, which the layer's values read.
+        const std::string master = wr::masterWithHostCSS(wr::RenderOptions().hostCSS) + "\nhtml{" +
+                                   wr::HostState::of(booted.runtime->context()).render()->options().rootDeclarations + "}";
+        LHDocument* document = [[LHDocument alloc] initWithHTML:@(html.c_str()) css:@(master.c_str())];
         CGSize size = [document layoutWithMaxWidth:300 preferredWidth:300];
         const CGFloat height = std::min<CGFloat>(std::ceil(size.height), tree->height());
         const CGRect rect = CGRectMake(0, 0, 300, height);
@@ -241,8 +246,36 @@ size_t paintedPixels(CGImageRef image) {
 
 /// A rounded border whose sides differ (a CSS spinner: one side coloured) fills its whole ring: the parts of the ring
 /// inside the inner rect's corners belong to a side too. They were left unpainted, a square hole in a round ring.
+// Fidelity plan, Task 8 (twidget edit 36): Blink's dash metrics. A 6px dashed side 100px long: dashes 2w = 12 and a gap
+// fitted near w so the side starts and ends with a dash, 6 dashes and gaps of 5.6 ([0, 12], [17.6, 29.6], …, [88, 100]).
+// Dotted: round dots w across, 9 of them with gaps of 5.75, centred at 3, 14.75, 26.5, …, 97.
+- (void)testDashesAndDotsFollowBlinksMetrics {
+    Booted booted("<!doctype html><html><head></head><body style=\"margin:0\">"
+                  "<div style=\"width:88px;height:28px;border:6px dashed rgb(0,0,0)\"></div>"
+                  "<div style=\"width:88px;height:28px;border:6px dotted rgb(0,0,0)\"></div></body></html>",
+                  1);
+    std::shared_ptr<const wr::LayerTree> tree = booted.tree();
+    XCTAssertTrue(tree != nullptr);
+    if (!tree) {
+        return;
+    }
+    CGImageRef image = wr::ios::LayerTreePainter::copyImage(*tree, CGRectMake(0, 0, 100, 80), 1);
+    XCTAssertTrue(image != nullptr);
+    std::vector<uint8_t> px = rgba(image, 100, 80);
+    CGImageRelease(image);
+    auto alpha = [&](int x, int y) { return int(px[(size_t(y) * 100 + size_t(x)) * 4 + 3]); };
+    // Dashed, top side (y 3): ink at 5, 20 and 95; the gap at 14.
+    XCTAssertEqual(alpha(5, 3), 255);
+    XCTAssertEqual(alpha(14, 3), 0);
+    XCTAssertEqual(alpha(20, 3), 255);
+    XCTAssertEqual(alpha(95, 3), 255);
+    // Dotted, top side (y 40 + 3): the dot centred at 85.25 covers 83; 89 is in the gap before the last, at 97.
+    XCTAssertGreaterThan(alpha(83, 43), 200);
+    XCTAssertEqual(alpha(89, 43), 0);
+}
+
 - (void)testARoundedBorderWithOneSideColouredFillsItsRing {
-    Booted booted("<!doctype html><html><head></head><body><div style=\"width:46px;height:46px;border-radius:50%;"
+    Booted booted("<!doctype html><html><head></head><body style=\"margin:8px\"><div style=\"width:46px;height:46px;border-radius:50%;"
                   "border:6px solid rgb(221,221,221);border-top-color:rgb(51,102,204);box-sizing:border-box\"></div>"
                   "</body></html>",
                   1);
@@ -276,6 +309,108 @@ size_t paintedPixels(CGImageRef image) {
     CGImageRef image = wr::ios::LayerTreePainter::copyImage(*tree, CGRectMake(0, 0, 300, tree->height()), 2);
     XCTAssertTrue(image != nullptr);
     CGImageRelease(image);
+}
+
+// Twidget edit 64: the tiles of one draw share an LHEffectStore, so a filter or a backdrop is made once however many
+// tiles show it, and not for a tile it misses. Here the blurred box covers 20…220 and 24 px of blur around it, the
+// backdrop 100…160: both show in each of the four tiles of 0…256.
+static const char* const kEffectsPage = "<!doctype html><html><head></head><body style=\"margin:0\">"
+    "<div style=\"position:absolute;left:20px;top:20px;width:200px;height:200px;background:#f00;filter:blur(8px)\"></div>"
+    "<div style=\"position:absolute;left:100px;top:100px;width:60px;height:60px;backdrop-filter:blur(4px)\"></div>"
+    "</body></html>";
+
+- (void)testADrawMakesEachEffectOnce {
+    Booted booted(kEffectsPage, 3);
+    std::shared_ptr<const wr::LayerTree> tree = booted.tree();
+    XCTAssertTrue(tree != nullptr);
+    if (!tree) {
+        return;
+    }
+    LHEffectStore effects;
+    for (int ty = 0; ty < 2; ty++) {
+        for (int tx = 0; tx < 2; tx++) {
+            CGImageRef tile = wr::ios::LayerTreePainter::copyImage(*tree, CGRectMake(tx * 128, ty * 128, 128, 128), 3, &effects);
+            XCTAssertTrue(tile != nullptr);
+            CGImageRelease(tile);
+        }
+    }
+    XCTAssertEqual(effects.made(), 2u);
+}
+
+- (void)testATileAnEffectMissesDoesNotMakeIt {
+    Booted booted(kEffectsPage, 3);
+    std::shared_ptr<const wr::LayerTree> tree = booted.tree();
+    XCTAssertTrue(tree != nullptr);
+    if (!tree) {
+        return;
+    }
+    LHEffectStore effects;
+    CGImageRef tile = wr::ios::LayerTreePainter::copyImage(*tree, CGRectMake(256, 256, 128, 128), 3, &effects);
+    CGImageRelease(tile);
+    XCTAssertEqual(effects.made(), 0u);
+    // Inside the blur's reach, past the backdrop: the filter alone.
+    tile = wr::ios::LayerTreePainter::copyImage(*tree, CGRectMake(170, 170, 60, 60), 3, &effects);
+    CGImageRelease(tile);
+    XCTAssertEqual(effects.made(), 1u);
+}
+
+// Tiles drawn at once wait for the one making an effect they share, a backdrop inside a filter and a backdrop over one
+// included: the green box and its inner backdrop show in the top two tiles, the blue box and the backdrop over it in the
+// bottom two. Four effects, each made once, and no tile waits forever.
+- (void)testTilesDrawnTogetherShareTheirEffects {
+    Booted booted("<!doctype html><html><head></head><body style=\"margin:0\">"
+                  "<div style=\"position:absolute;left:16px;top:16px;width:224px;height:100px;background:#0a0;filter:blur(2px)\">"
+                  "<div style=\"position:absolute;left:40px;top:20px;width:150px;height:40px;backdrop-filter:blur(3px)\"></div></div>"
+                  "<div style=\"position:absolute;left:16px;top:140px;width:224px;height:100px;background:#00a;filter:blur(2px)\"></div>"
+                  "<div style=\"position:absolute;left:60px;top:160px;width:120px;height:60px;backdrop-filter:blur(3px)\"></div>"
+                  "</body></html>",
+                  3);
+    std::shared_ptr<const wr::LayerTree> tree = booted.tree();
+    XCTAssertTrue(tree != nullptr);
+    if (!tree) {
+        return;
+    }
+    LHEffectStore effects;
+    // A block copies what it captures: the store goes in by its address.
+    LHEffectStore* store = &effects;
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        dispatch_apply(4, DISPATCH_APPLY_AUTO, ^(size_t i) {
+            CGImageRef tile = wr::ios::LayerTreePainter::copyImage(*tree, CGRectMake(CGFloat(i % 2) * 128, CGFloat(i / 2) * 128, 128, 128), 3, store);
+            CGImageRelease(tile);
+        });
+    });
+    XCTAssertEqual(dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC)), 0);
+    XCTAssertEqual(effects.made(), 4u);
+}
+
+// A paint allows its first 8 backdrops in tree order (LHContainer's kMaxBackdrops), whichever it shows: a tile the green
+// box misses still counts the two backdrops inside it, so it allows b3…b8 and not b9 and b10, as every other tile does.
+- (void)testEveryTileAllowsTheSameBackdrops {
+    std::string html = "<!doctype html><html><head></head><body style=\"margin:0\">"
+                       "<div style=\"position:absolute;left:8px;top:8px;width:100px;height:100px;background:#0a0;filter:blur(1px)\">"
+                       "<div style=\"position:absolute;left:10px;top:10px;width:20px;height:20px;backdrop-filter:blur(2px)\"></div>"
+                       "<div style=\"position:absolute;left:50px;top:10px;width:20px;height:20px;backdrop-filter:blur(2px)\"></div></div>";
+    for (int i = 0; i < 8; i++) {
+        html += "<div style=\"position:absolute;left:140px;top:" + std::to_string(8 + i * 12) +
+                "px;width:100px;height:10px;backdrop-filter:blur(2px)\"></div>";
+    }
+    html += "</body></html>";
+    Booted booted(html, 3);
+    std::shared_ptr<const wr::LayerTree> tree = booted.tree();
+    XCTAssertTrue(tree != nullptr);
+    if (!tree) {
+        return;
+    }
+    LHEffectStore right;
+    CGImageRef tile = wr::ios::LayerTreePainter::copyImage(*tree, CGRectMake(128, 0, 128, 128), 3, &right);
+    CGImageRelease(tile);
+    XCTAssertEqual(right.made(), 6u);
+    // The box and the two backdrops inside it.
+    LHEffectStore left;
+    tile = wr::ios::LayerTreePainter::copyImage(*tree, CGRectMake(0, 0, 128, 128), 3, &left);
+    CGImageRelease(tile);
+    XCTAssertEqual(left.made(), 3u);
 }
 
 @end

@@ -1,6 +1,8 @@
 // CSSOM View's geometry queries (V3 plan, Task 3): each flushes what is pending and reads the published layout
 // (RenderTree::flushForQuery, then borderBox / clientRects / nodeAt / boxMetrics), in CSS px from the document's
-// top-left (there is no scrolling viewport). The default layout is 300 px wide under the host's `body { margin: 8px }`.
+// top-left (there is no scrolling viewport). The default layout is 300 px wide under the UA layer's body margin, the
+// padding token (its reference default `8px 12px` here: widget-sandbox v0.1.1).
+#include <cstdio>
 #include <string>
 
 #include "Sources/Runtime/Runtime.h"
@@ -12,7 +14,7 @@ using wr_test::RenderEnv;
 
 namespace {
 
-// a: 100×40 at (8, 8). p: below it, 20 px further in, a 2 px border and 3 px padding around 50×30, positioned;
+// a: 100×40 at (12, 8). p: below it, 20 px further in, a 2 px border and 3 px padding around 50×30, positioned;
 // c: a 10 px block inside p's content box, 4 px down.
 const char* const kBoxes =
     "<!doctype html><html><head></head><body><div id=a style=\"width:100px;height:40px\"></div>"
@@ -25,11 +27,11 @@ const char* const kBoxes =
 WR_TEST(testTheBoundingRectIsTheBorderBox) {
     RenderEnv env(kBoxes);
     CHECK_EQ(env.env().eval("var r = a.getBoundingClientRect(); [r.x, r.y, r.width, r.height, r.top, r.right, r.bottom, r.left].join(',')"),
-             std::string("8,8,100,40,8,108,48,8"));
+             std::string("12,8,100,40,8,112,48,12"));
     CHECK_EQ(env.env().eval("a.getBoundingClientRect() instanceof DOMRect && a.getBoundingClientRect() instanceof DOMRectReadOnly"),
              std::string("true"));
     CHECK_EQ(env.env().eval("JSON.stringify(a.getBoundingClientRect())"),
-             std::string("{\"x\":8,\"y\":8,\"width\":100,\"height\":40,\"top\":8,\"right\":108,\"bottom\":48,\"left\":8}"));
+             std::string("{\"x\":12,\"y\":8,\"width\":100,\"height\":40,\"top\":8,\"right\":112,\"bottom\":48,\"left\":12}"));
     // A new object per call.
     CHECK_EQ(env.env().eval("a.getBoundingClientRect() !== a.getBoundingClientRect()"), std::string("true"));
     // An element with no box: all zero.
@@ -60,12 +62,12 @@ WR_TEST(testElementFromPoint) {
 
 WR_TEST(testTheOffsetGeometry) {
     RenderEnv env(kBoxes);
-    // p's border box starts at (28, 48); its padding edge at (30, 50); c sits at (33, 57), 50 wide (p's content box).
+    // p's border box starts at (32, 48); its padding edge at (34, 50); c sits at (37, 57), 50 wide (p's content box).
     CHECK_EQ(env.env().eval("c.offsetParent === p"), std::string("true"));
     CHECK_EQ(env.env().eval("[c.offsetLeft, c.offsetTop, c.offsetWidth, c.offsetHeight].join(',')"), std::string("3,7,50,10"));
     // Without a positioned ancestor the offset parent is the body, and the offsets are the document's.
     CHECK_EQ(env.env().eval("a.offsetParent === document.body"), std::string("true"));
-    CHECK_EQ(env.env().eval("[a.offsetLeft, a.offsetTop, p.offsetLeft, p.offsetTop].join(',')"), std::string("8,8,28,48"));
+    CHECK_EQ(env.env().eval("[a.offsetLeft, a.offsetTop, p.offsetLeft, p.offsetTop].join(',')"), std::string("12,8,32,48"));
     CHECK_EQ(env.env().eval("document.body.offsetParent"), std::string("null"));
     CHECK_EQ(env.env().eval("document.createElement('div').offsetParent"), std::string("null"));
 }
@@ -94,6 +96,19 @@ WR_TEST(testTheWindowSizes) {
     CHECK_EQ(env.env().eval("innerWidth"), std::string("300"));
     // No viewport: the document's height. 8 + 40 + 40 + 8.
     CHECK_EQ(env.env().eval("innerHeight"), std::string("96"));
+}
+
+/// devicePixelRatio (CSSOM View; profile 1's canvas.hidpi) is the scale the widget is drawn at, the render options'
+/// pixelSnapScale (the screen's), and a bare global as in a browser: a game sizes its canvas's backing store by it, and
+/// four of the user's games (2026-10-22, Fixtures 11-14) stopped at their first line without it.
+WR_TEST(testDevicePixelRatioIsTheDrawingScale) {
+    RenderEnv one(kBoxes);
+    CHECK_EQ(one.env().eval("[typeof devicePixelRatio, devicePixelRatio, window.devicePixelRatio].join()"),
+             std::string("number,1,1"));
+    wr::RenderOptions threeTimes;
+    threeTimes.pixelSnapScale = 3;
+    RenderEnv three(kBoxes, threeTimes);
+    CHECK_EQ(three.env().eval("devicePixelRatio"), std::string("3"));
 }
 
 WR_TEST(testAQueryLoopStopsAtTheLayoutQueryLimit) {
@@ -205,4 +220,111 @@ WR_TEST(testTheOffsetParentAndScrollWalksAreCharged) {
     (void)lotsUnits;
     CHECK(lotsQueries >= fewQueries + 299 * (wr::work::kNodeVisit + wr::work::kLayoutBox));
     CHECK_EQ(lots.env().eval("p.scrollHeight"), std::string("300"));
+}
+
+namespace {
+
+std::string absoluteIn(int depth) {
+    std::string html = "<!doctype html><body>";
+    for (int i = 0; i < depth; i++) {
+        html += "<div>";
+    }
+    html += "<span id=c style=\"position:absolute\">x</span>";
+    for (int i = 0; i < depth; i++) {
+        html += "</div>";
+    }
+    return html + "<script>window.c = document.getElementById('c');</script></body>";
+}
+
+} // namespace
+
+/// Final review I4: getComputedStyle's ancestor walks (an inherited declaration's, an absolute element's containing
+/// block's) count against the query budget per element, as the other queries' walks do.
+WR_TEST(testComputedStyleWalksAreCharged) {
+    RenderEnv shallow(nestedIn(1));
+    RenderEnv deep(nestedIn(200));
+    costOf(shallow, "getComputedStyle(c).fontFeatureSettings");
+    costOf(deep, "getComputedStyle(c).fontFeatureSettings");
+    const auto [shallowUnits, shallowQueries] = costOf(shallow, "getComputedStyle(c).fontFeatureSettings");
+    const auto [deepUnits, deepQueries] = costOf(deep, "getComputedStyle(c).fontFeatureSettings");
+    (void)shallowUnits;
+    (void)deepUnits;
+    CHECK(deepQueries >= shallowQueries + 199 * wr::work::kNodeVisit);
+    RenderEnv near(absoluteIn(1));
+    RenderEnv far(absoluteIn(200));
+    costOf(near, "getComputedStyle(c).right");
+    costOf(far, "getComputedStyle(c).right");
+    const auto [nearUnits, nearQueries] = costOf(near, "getComputedStyle(c).right");
+    const auto [farUnits, farQueries] = costOf(far, "getComputedStyle(c).right");
+    (void)nearUnits;
+    (void)farUnits;
+    CHECK(farQueries >= nearQueries + 199 * wr::work::kNodeVisit);
+}
+
+namespace {
+
+std::string inheritingIn(int depth) {
+    std::string html = "<!doctype html><head><style>div, span { row-gap: inherit }</style></head><body>";
+    for (int i = 0; i < depth; i++) {
+        html += "<div>";
+    }
+    html += "<span id=c>x</span>";
+    for (int i = 0; i < depth; i++) {
+        html += "</div>";
+    }
+    return html + "<script>window.c = document.getElementById('c');</script></body>";
+}
+
+std::string rawJunk(const std::string& rule, const std::string& junk) {
+    return "<!doctype html><head><style>" + rule + junk + "}</style></head><body><div style=\"display:flex\"><div id=c>"
+           "</div></div><script>window.c = document.getElementById('c');</script></body>";
+}
+
+} // namespace
+
+/// A longhand read from litehtml's parse walks the ancestors that inherit it too, each a node visit charged, and never
+/// recurses (final review I3).
+WR_TEST(testAnInheritWalkIsCharged) {
+    RenderEnv shallow(inheritingIn(1));
+    RenderEnv deep(inheritingIn(200));
+    costOf(shallow, "getComputedStyle(c).rowGap");
+    costOf(deep, "getComputedStyle(c).rowGap");
+    const auto [shallowUnits, shallowQueries] = costOf(shallow, "getComputedStyle(c).rowGap");
+    const auto [deepUnits, deepQueries] = costOf(deep, "getComputedStyle(c).rowGap");
+    (void)shallowUnits;
+    (void)deepUnits;
+    CHECK(deepQueries >= shallowQueries + 199 * wr::work::kNodeVisit);
+    CHECK_EQ(deep.env().eval("getComputedStyle(c).rowGap"), std::string("normal"));
+}
+
+/// A raw declaration a read spells from is charged by its length: its copy is kept before litehtml validates it, so a
+/// long invalid place-content or flex would otherwise be scanned for nothing on every read (final review I2).
+WR_TEST(testRawDeclarationReadsAreChargedByLength) {
+    // No trailing space: the declaration keeps exactly these bytes.
+    std::string junk = "a";
+    for (int i = 1; i < 30000; i++) {
+        junk += " a";
+    }
+    const struct {
+        const char* rule;
+        const char* read;
+    } cases[] = {
+        {"#c{display:flex;justify-content:flex-start;place-content:", "getComputedStyle(c).justifyContent"},
+        {"#c{flex:1;flex:", "getComputedStyle(c).flexBasis"},
+    };
+    for (const auto& item : cases) {
+        RenderEnv small(rawJunk(item.rule, "a a a"));
+        RenderEnv large(rawJunk(item.rule, junk));
+        costOf(small, item.read);
+        costOf(large, item.read);
+        const auto [smallUnits, smallQueries] = costOf(small, item.read);
+        const auto [largeUnits, largeQueries] = costOf(large, item.read);
+        (void)smallUnits;
+        (void)largeUnits;
+        if (largeQueries < smallQueries + junk.size() / 8 * wr::work::kScanEightUnits) {
+            std::printf("  %s: %llu query units, against %llu with a short declaration\n", item.read,
+                        (unsigned long long)largeQueries, (unsigned long long)smallQueries);
+        }
+        CHECK(largeQueries >= smallQueries + junk.size() / 8 * wr::work::kScanEightUnits);
+    }
 }

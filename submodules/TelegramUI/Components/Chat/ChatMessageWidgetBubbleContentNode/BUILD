@@ -27,6 +27,7 @@ swift_library(
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidget",
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetStorage",
         "//submodules/TelegramUI/Components/UnsupportedContentPill",
+        "//submodules/TextSelectionNode",
         "//submodules/WallpaperBackgroundNode",
     ],
     visibility = [
@@ -45,6 +46,8 @@ swift_library(
         "//submodules/AccountContext",
         "//submodules/TelegramCore",
         "//submodules/TelegramPresentationData",
+        "//submodules/TelegramUIPreferences",
+        "//submodules/TelegramUI/Components/Chat/ChatMessageItemCommon",
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidget",
     ],
 )

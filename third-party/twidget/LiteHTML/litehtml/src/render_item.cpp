@@ -54,6 +54,9 @@ bool litehtml::render_item::layout_cacheable(formatting_context* fmt_ctx) const
     const document* doc = src_el()->doc_ptr();
     if(!doc || !doc->layout_cache_enabled() || m_out_of_flow)
         return false;
+    // Telegram (VENDOR.md edit 39): a measuring pass lays nested keyword boxes out as auto, which no later pass may reuse.
+    if(doc->intrinsic_measuring() > 0)
+        return false;
     const element_position position = css().get_position();
     if(position == element_position_absolute || position == element_position_fixed)
         return false;
@@ -296,6 +299,20 @@ litehtml::pixel_t litehtml::render_item::calc_auto_margins(pixel_t parent_width)
                 m_pos.width + m_borders.left + m_borders.right + m_padding.left + m_padding.right + m_margins.left;
             m_margins.right = parent_width - el_width;
             m_margins.right = std::max<pixel_t>(m_margins.right, 0_px);
+        }
+        // Telegram (VENDOR.md edit 46): over-constrained (neither margin auto) in a right-to-left containing block,
+        // margin-left is the one ignored (CSS 2.1 §10.3.3): the box ends at the right margin. The shift is returned.
+        if(!src_el()->css().get_margins().left.is_predefined() && !src_el()->css().get_margins().right.is_predefined())
+        {
+            const auto parent = src_el()->parent();
+            if(parent && parent->css().get_direction() == direction_rtl)
+            {
+                const pixel_t used =
+                    m_pos.width + m_borders.left + m_borders.right + m_padding.left + m_padding.right + m_margins.left + m_margins.right;
+                const pixel_t shift = parent_width - used;
+                m_margins.left += shift;
+                return shift;
+            }
         }
     }
     return 0_px;
@@ -1520,6 +1537,8 @@ void litehtml::render_item::draw_children(uint_ptr hdc, pixel_t x, pixel_t y, co
     {
         if(!doc->skip_paint.empty() && doc->skip_paint.count(el->src_el().get()))
             continue;
+        if(el->ellipsis_hidden()) // Telegram (VENDOR.md edit 40): past its line's ellipsis
+            continue;
         if(cull && el->ink(generation, true).misses(*clip, pos.x.value(), pos.y.value()))
             continue;
         if(el->is_visible())
@@ -2387,9 +2406,25 @@ namespace
         }
     }
 
+    // Telegram (VENDOR.md edit 20): values compared exactly, not within litehtml's pixel epsilon: a layout on a kept render
+    // tree can move a box by less than it, and what the mirror holds must be what a fresh walk records.
+    bool same(litehtml::pixel_t a, litehtml::pixel_t b)
+    {
+        return a.value() == b.value();
+    }
+
+    bool same_position(const litehtml::position& a, const litehtml::position& b)
+    {
+        return same(a.x, b.x) && same(a.y, b.y) && same(a.width, b.width) && same(a.height, b.height);
+    }
+
     bool same_margins(const litehtml::margins& a, const litehtml::margins& b)
     {
+#if 0
         return a.left == b.left && a.right == b.right && a.top == b.top && a.bottom == b.bottom;
+#else
+        return same(a.left, b.left) && same(a.right, b.right) && same(a.top, b.top) && same(a.bottom, b.bottom);
+#endif
     }
 } // namespace
 
@@ -2429,16 +2464,16 @@ void litehtml::render_item::observe_geometry()
 unsigned litehtml::render_item::observed_change() const
 {
     unsigned what = 0;
-    if(!(m_observed_pos.x == m_pos.x) || !(m_observed_pos.y == m_pos.y))
+    if(!same(m_observed_pos.x, m_pos.x) || !same(m_observed_pos.y, m_pos.y))
         what |= render_observer::moved;
-    if(!(m_observed_pos.width == m_pos.width) || !(m_observed_pos.height == m_pos.height) ||
+    if(!same(m_observed_pos.width, m_pos.width) || !same(m_observed_pos.height, m_pos.height) ||
        !same_margins(m_observed_padding, m_padding) || !same_margins(m_observed_borders, m_borders))
         what |= render_observer::resized;
     if(dynamic_cast<const render_item_inline_context*>(this))
     {
         std::vector<position> now;
         inline_geometry(*this, now);
-        if(now.size() != m_observed_inline.size() || !std::equal(now.begin(), now.end(), m_observed_inline.begin()))
+        if(now.size() != m_observed_inline.size() || !std::equal(now.begin(), now.end(), m_observed_inline.begin(), same_position))
             what |= render_observer::reflowed;
     }
     return what;
