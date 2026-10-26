@@ -60,6 +60,8 @@ enum UpdateGroup {
 
 func apiUpdatePtsRange(_ update: Api.Update) -> (Int32, Int32)? {
     switch update {
+        case let .updateMessageWidgetData(data):
+            return (data.pts, data.ptsCount)
         case let .updateDeleteMessages(updateDeleteMessagesData):
             let (pts, ptsCount) = (updateDeleteMessagesData.pts, updateDeleteMessagesData.ptsCount)
             return (pts, ptsCount)

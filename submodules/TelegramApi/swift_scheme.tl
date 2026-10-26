@@ -48,7 +48,7 @@ inputMediaWebPage#c21b8849 flags:# force_large_media:flags.0?true force_small_me
 inputMediaPaidMedia#c4103386 flags:# stars_amount:long extended_media:Vector<InputMedia> payload:flags.0?string = InputMedia;
 inputMediaTodo#9fc55fde todo:TodoList = InputMedia;
 inputMediaStakeDice#f3a9244a game_hash:string ton_amount:long client_seed:bytes = InputMedia;
-inputMediaWidget#297da8f8 width:int height:int html:string = InputMedia;
+inputMediaWidget#52d8dd85 flags:# allow_queries:flags.0?true fwd_allow_queries:flags.1?true shared_widget:flags.2?true width:int height:int html:string public_data:flags.3?bytes chat_data:flags.4?bytes = InputMedia;
 
 inputChatPhotoEmpty#1ca48f57 = InputChatPhoto;
 inputChatUploadedPhoto#bdcdaec0 flags:# file:flags.0?InputFile video:flags.1?InputFile video_start_ts:flags.2?double video_emoji_markup:flags.3?VideoSize = InputChatPhoto;
@@ -144,7 +144,7 @@ messageMediaGiveawayResults#ceaa3ea1 flags:# only_new_subscribers:flags.0?true r
 messageMediaPaidMedia#a8852491 stars_amount:long extended_media:Vector<MessageExtendedMedia> = MessageMedia;
 messageMediaToDo#8a53b014 flags:# todo:TodoList completions:flags.0?Vector<TodoCompletion> = MessageMedia;
 messageMediaVideoStream#ca5cab89 flags:# rtmp_stream:flags.0?true call:InputGroupCall = MessageMedia;
-messageMediaWidget#b7ed7b0d width:int height:int payload:bytes = MessageMedia;
+messageMediaWidget#a831bf37 flags:# is_copy:flags.0?true can_query:flags.1?true background_query:flags.2?true width:int height:int payload:bytes public_data:flags.3?bytes chat_data:flags.4?bytes widget_id:flags.5?long = MessageMedia;
 
 messageActionEmpty#b6aef7b0 = MessageAction;
 messageActionChatCreate#bd47cbad title:string users:Vector<long> = MessageAction;
@@ -2404,6 +2404,28 @@ agent.providerKey#784d7e10 provider:string key_last4:string date_connected:int =
 agent.settings#fcc362b5 flags:# keys:Vector<agent.ProviderKey> active_provider:flags.0?string = agent.Settings;
 updateAgentSettings#9434e98d settings:agent.settings = Update;
 
+inputMediaWidgetId#7c855cb5 flags:# widget_id:long chat_data:flags.0?bytes = InputMedia;
+
+inputBotInlineMessageWidget#c32aafcc flags:# allow_queries:flags.0?true fwd_allow_queries:flags.1?true shared_widget:flags.2?true width:int height:int html:string public_data:flags.3?bytes chat_data:flags.4?bytes reply_markup:flags.5?ReplyMarkup = InputBotInlineMessage;
+
+inputBotInlineMessageWidgetId#2faae1fd flags:# widget_id:long chat_data:flags.0?bytes reply_markup:flags.1?ReplyMarkup = InputBotInlineMessage;
+
+botInlineMessageWidget#3983e831 flags:# width:int height:int payload:bytes public_data:flags.0?bytes chat_data:flags.1?bytes widget_id:flags.2?long reply_markup:flags.3?ReplyMarkup = BotInlineMessage;
+
+messages.botWidgetQueryAnswer#95b73023 flags:# result:flags.0?bytes = messages.BotWidgetQueryAnswer;
+
+messages.widgetPublicDataNotModified#b9196e57 period:int = messages.WidgetPublicData;
+
+messages.widgetPublicData#04493bff hash:long data:bytes period:int = messages.WidgetPublicData;
+
+updateBotWidgetQuery#26816906 flags:# query_id:long user_id:long peer:Peer msg_id:int chat_instance:long chat_type:string data:bytes widget_id:flags.0?long = Update;
+
+updateInlineBotWidgetQuery#ab6fb64b flags:# query_id:long user_id:long inline_message_id:InputBotInlineMessageID chat_instance:long chat_type:string data:bytes widget_id:flags.0?long = Update;
+
+updateBotWidgetCopyQuery#b3323f58 flags:# query_id:long user_id:long data:bytes widget_id:long = Update;
+
+updateMessageWidgetData#3800a794 flags:# peer:Peer msg_id:int public_data:flags.0?bytes chat_data:flags.1?bytes pts:int pts_count:int = Update;
+
 ---functions---
 
 invokeAfterMsg#cb9f372d {X:Type} msg_id:long query:!X = X;
@@ -3306,3 +3328,10 @@ agent.getSettings#fb0f9757 = agent.Settings;
 agent.connect#ff2471ec provider:string key:string = agent.Settings;
 agent.disconnect#9abcf719 provider:string = agent.Settings;
 agent.setActiveProvider#bcb25188 provider:string = agent.Settings;
+
+messages.getBotWidgetQueryAnswer#d78dba1a peer:InputPeer msg_id:int data:bytes = messages.BotWidgetQueryAnswer;
+messages.setBotWidgetQueryAnswer#f8cdec6a flags:# query_id:long result:flags.0?bytes = Bool;
+messages.editMessageWidgetData#f624bc1e flags:# peer:InputPeer id:int public_data:flags.0?bytes chat_data:flags.1?bytes = Updates;
+messages.editInlineBotMessageWidgetData#6396ce2b flags:# id:InputBotInlineMessageID public_data:flags.0?bytes chat_data:flags.1?bytes = Bool;
+messages.editWidgetData#eac343c0 flags:# widget_id:long public_data:bytes cache_time:flags.0?int = Bool;
+messages.getWidgetPublicData#6fc53181 peer:InputPeer msg_id:int hash:long = messages.WidgetPublicData;

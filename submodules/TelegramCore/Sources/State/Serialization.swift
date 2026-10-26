@@ -16,7 +16,7 @@ private let apiPrefixLength = apiPrefix.count
 
 private let redactChildrenOfType: [String: Set<String>] = [
     "Message.message": Set(["message"]),
-    "MessageMedia.messageMediaWidget": Set(["payload"]),
+    "MessageMedia.messageMediaWidget": Set(["payload", "publicData", "chatData"]),
     "InputMedia.inputMediaWidget": Set(["html"]),
     "Updates.updateShortMessage": Set(["message"]),
     "Updates.updateShortChatMessage": Set(["message"]),
