@@ -18,13 +18,14 @@ public final class TelegramMediaWidget: Media, EngineCustomMedia, Equatable {
     public let publicData: Data?
     public let chatData: Data?
     public let widgetId: Int64?
+    public let publicDataHash: Int64?
 
     public var isCopy: Bool { flags & (1 << 0) != 0 }
     public var canQuery: Bool { flags & (1 << 1) != 0 }
     public var backgroundQuery: Bool { flags & (1 << 2) != 0 }
 
     public func withUpdatedData(publicData: Data?, chatData: Data?) -> TelegramMediaWidget {
-        return TelegramMediaWidget(width: width, height: height, payload: payload, flags: flags, publicData: publicData ?? self.publicData, chatData: chatData ?? self.chatData, widgetId: widgetId)
+        return TelegramMediaWidget(width: width, height: height, payload: payload, flags: flags, publicData: publicData ?? self.publicData, chatData: chatData ?? self.chatData, widgetId: widgetId, publicDataHash: publicData == nil ? publicDataHash : nil)
     }
 
     public let peerIds: [PeerId] = []
@@ -33,7 +34,7 @@ public final class TelegramMediaWidget: Media, EngineCustomMedia, Equatable {
         return nil
     }
 
-    public init(width: Int32, height: Int32, payload: Data, flags: Int32 = 0, publicData: Data? = nil, chatData: Data? = nil, widgetId: Int64? = nil) {
+    public init(width: Int32, height: Int32, payload: Data, flags: Int32 = 0, publicData: Data? = nil, chatData: Data? = nil, widgetId: Int64? = nil, publicDataHash: Int64? = nil) {
         self.width = width
         self.height = height
         self.payload = payload
@@ -41,6 +42,7 @@ public final class TelegramMediaWidget: Media, EngineCustomMedia, Equatable {
         self.publicData = publicData
         self.chatData = chatData
         self.widgetId = widgetId
+        self.publicDataHash = publicDataHash
     }
 
     /// `html` compressed as the server compresses it, zlib at level 9 (for local messages); nil only if compression fails.
@@ -65,6 +67,7 @@ public final class TelegramMediaWidget: Media, EngineCustomMedia, Equatable {
         self.publicData = decoder.decodeDataForKey("pd")
         self.chatData = decoder.decodeDataForKey("cd")
         self.widgetId = decoder.decodeOptionalInt64ForKey("wi")
+        self.publicDataHash = decoder.decodeOptionalInt64ForKey("ph")
         self.width = decoder.decodeInt32ForKey("w", orElse: 0)
         self.height = decoder.decodeInt32ForKey("h", orElse: 0)
         self.payload = decoder.decodeDataForKey("p") ?? Data()
@@ -78,6 +81,7 @@ public final class TelegramMediaWidget: Media, EngineCustomMedia, Equatable {
         if let publicData { encoder.encodeData(publicData, forKey: "pd") } else { encoder.encodeNil(forKey: "pd") }
         if let chatData { encoder.encodeData(chatData, forKey: "cd") } else { encoder.encodeNil(forKey: "cd") }
         if let widgetId { encoder.encodeInt64(widgetId, forKey: "wi") } else { encoder.encodeNil(forKey: "wi") }
+        if let publicDataHash { encoder.encodeInt64(publicDataHash, forKey: "ph") } else { encoder.encodeNil(forKey: "ph") }
     }
 
     /// The widget's HTML: the payload inflated (strictly: nil on any inflate error or an unfinished stream), nil unless
@@ -108,7 +112,7 @@ public final class TelegramMediaWidget: Media, EngineCustomMedia, Equatable {
         guard let other = other as? TelegramMediaWidget else {
             return false
         }
-        return self.width == other.width && self.height == other.height && self.payload == other.payload && flags == other.flags && publicData == other.publicData && chatData == other.chatData && widgetId == other.widgetId
+        return self.width == other.width && self.height == other.height && self.payload == other.payload && flags == other.flags && publicData == other.publicData && chatData == other.chatData && widgetId == other.widgetId && publicDataHash == other.publicDataHash
     }
 
     public func isSemanticallyEqual(to other: Media) -> Bool {
