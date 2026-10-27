@@ -10,7 +10,7 @@ public enum ChatContextResultMessage: PostboxCoding, Equatable, Codable {
         case data
     }
     
-    case widget(media: TelegramMediaWidget, replyMarkup: ReplyMarkupMessageAttribute?)
+    case widget(media: TelegramMediaWidget, caption: String, entities: TextEntitiesMessageAttribute?, invertMedia: Bool, replyMarkup: ReplyMarkupMessageAttribute?)
     case auto(caption: String, entities: TextEntitiesMessageAttribute?, replyMarkup: ReplyMarkupMessageAttribute?)
     case text(text: String, entities: TextEntitiesMessageAttribute?, richText: RichTextMessageAttribute?, disableUrlPreview: Bool, previewParameters: WebpagePreviewMessageAttribute?, replyMarkup: ReplyMarkupMessageAttribute?)
     case mapLocation(media: TelegramMediaMap, replyMarkup: ReplyMarkupMessageAttribute?)
@@ -31,7 +31,7 @@ public enum ChatContextResultMessage: PostboxCoding, Equatable, Codable {
         case 4:
             self = .invoice(media: decoder.decodeObjectForKey("i") as! TelegramMediaInvoice, replyMarkup: decoder.decodeObjectForKey("m") as? ReplyMarkupMessageAttribute)
         case 6:
-            self = .widget(media: decoder.decodeObjectForKey("w", decoder: { TelegramMediaWidget(decoder: $0) }) as! TelegramMediaWidget, replyMarkup: decoder.decodeObjectForKey("m") as? ReplyMarkupMessageAttribute)
+            self = .widget(media: decoder.decodeObjectForKey("w", decoder: { TelegramMediaWidget(decoder: $0) }) as! TelegramMediaWidget, caption: decoder.decodeStringForKey("c", orElse: ""), entities: decoder.decodeObjectForKey("e") as? TextEntitiesMessageAttribute, invertMedia: decoder.decodeInt32ForKey("im", orElse: 0) != 0, replyMarkup: decoder.decodeObjectForKey("m") as? ReplyMarkupMessageAttribute)
         case 5:
             self = .webpage(text: decoder.decodeStringForKey("t", orElse: ""), entities: decoder.decodeObjectForKey("e") as? TextEntitiesMessageAttribute, url: decoder.decodeStringForKey("url", orElse: ""), previewParameters: decoder.decodeObjectForKey("prp") as? WebpagePreviewMessageAttribute, replyMarkup: decoder.decodeObjectForKey("m") as? ReplyMarkupMessageAttribute)
         default:
@@ -41,9 +41,12 @@ public enum ChatContextResultMessage: PostboxCoding, Equatable, Codable {
     
     public func encode(_ encoder: PostboxEncoder) {
         switch self {
-        case let .widget(media, replyMarkup):
+        case let .widget(media, caption, entities, invertMedia, replyMarkup):
             encoder.encodeInt32(6, forKey: "_v")
             encoder.encodeObject(media, forKey: "w")
+            encoder.encodeString(caption, forKey: "c")
+            encoder.encodeInt32(invertMedia ? 1 : 0, forKey: "im")
+            if let entities { encoder.encodeObject(entities, forKey: "e") } else { encoder.encodeNil(forKey: "e") }
             if let replyMarkup { encoder.encodeObject(replyMarkup, forKey: "m") } else { encoder.encodeNil(forKey: "m") }
         case let .auto(caption, entities, replyMarkup):
             encoder.encodeInt32(0, forKey: "_v")
@@ -145,8 +148,10 @@ public enum ChatContextResultMessage: PostboxCoding, Equatable, Codable {
     
     public static func ==(lhs: ChatContextResultMessage, rhs: ChatContextResultMessage) -> Bool {
         switch lhs {
-        case let .widget(media, markup):
-            if case let .widget(other, otherMarkup) = rhs { return media == other && markup == otherMarkup }
+        case let .widget(media, caption, entities, invertMedia, markup):
+            if case let .widget(other, otherCaption, otherEntities, otherInvertMedia, otherMarkup) = rhs {
+                return media == other && caption == otherCaption && entities == otherEntities && invertMedia == otherInvertMedia && markup == otherMarkup
+            }
             return false
         case let .auto(lhsCaption, lhsEntities, lhsReplyMarkup):
             if case let .auto(rhsCaption, rhsEntities, rhsReplyMarkup) = rhs {
@@ -505,7 +510,8 @@ extension ChatContextResultMessage {
     init(apiMessage: Api.BotInlineMessage) {
         switch apiMessage {
             case let .botInlineMessageWidget(value):
-                self = .widget(media: TelegramMediaWidget(width: value.width, height: value.height, payload: value.payload.makeData(), publicData: value.publicData?.makeData(), chatData: value.chatData?.makeData(), widgetId: value.widgetId), replyMarkup: value.replyMarkup.map { ReplyMarkupMessageAttribute(apiMarkup: $0) })
+                let entities = value.entities.flatMap { $0.isEmpty ? nil : TextEntitiesMessageAttribute(entities: messageTextEntitiesFromApiEntities($0)) }
+                self = .widget(media: TelegramMediaWidget(width: value.width, height: value.height, payload: value.payload.makeData(), publicData: value.publicData.map { Data($0.utf8) }, chatData: value.chatData.map { Data($0.utf8) }, widgetId: value.widgetId, publicDataHash: value.publicDataHash), caption: value.message, entities: entities, invertMedia: (value.flags & (1 << 5)) != 0, replyMarkup: value.replyMarkup.map { ReplyMarkupMessageAttribute(apiMarkup: $0) })
             case let .botInlineMessageMediaAuto(botInlineMessageMediaAutoData):
                 let (_, message, entities, replyMarkup) = (botInlineMessageMediaAutoData.flags, botInlineMessageMediaAutoData.message, botInlineMessageMediaAutoData.entities, botInlineMessageMediaAutoData.replyMarkup)
                 var parsedEntities: TextEntitiesMessageAttribute?
