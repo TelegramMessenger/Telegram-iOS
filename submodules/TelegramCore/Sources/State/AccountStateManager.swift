@@ -136,6 +136,8 @@ public final class AccountStateManager {
         let auxiliaryMethods: AccountAuxiliaryMethods
         private let ignoresShortSentMessages: Bool
         
+        let audioFileTranscriptionUpdatesPipe = ValuePipe<AudioFileTranscription>()
+
         private var updateService: UpdateMessageService?
         private let updateServiceDisposable = MetaDisposable()
         
@@ -457,6 +459,9 @@ public final class AccountStateManager {
         
         func addUpdateGroups(_ groups: [UpdateGroup]) {
             self.queue.async {
+                for result in audioFileTranscriptionsFromUpdates(groups.flatMap { $0.updates }) {
+                    self.audioFileTranscriptionUpdatesPipe.putNext(result)
+                }
                 if self.operations.absorbUpdateGroups(groups) {
                     self.startFirstOperation()
                 } else {
@@ -1305,6 +1310,12 @@ public final class AccountStateManager {
         }
     }
     
+    func audioFileTranscriptionUpdates() -> Signal<AudioFileTranscription, NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            return impl.audioFileTranscriptionUpdatesPipe.signal().start(next: subscriber.putNext)
+        }
+    }
+
     public func updatedStarsBalance() -> Signal<[PeerId: StarsAmount], NoError> {
         return self.impl.signalWith { impl, subscriber in
             return impl.updatedStarsBalance().start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
