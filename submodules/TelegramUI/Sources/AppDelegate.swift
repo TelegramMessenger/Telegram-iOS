@@ -54,6 +54,7 @@ import WalletSendScreen
 import PasscodeCore
 import LiquidGlassShapes
 import MTProtoRustEngine
+import ChatControllerInteraction
 
 #if DEBUG
 import AlertComponent
@@ -252,6 +253,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private var isInForegroundValue = false
     private let isActivePromise = ValuePromise<Bool>(false, ignoreRepeated: true)
     private var isActiveValue = false
+    private let chatReadHold = ApplicationChatReadHold()
     let hasActiveAudioSession = Promise<Bool>(false)
     
     private let sharedContextPromise = Promise<SharedApplicationContext>()
@@ -271,6 +273,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     private let openNotificationSettingsWhenReadyDisposable = MetaDisposable()
     private let openChatWhenReadyDisposable = MetaDisposable()
+    private var openChatWhenReadyChatReadHold: Disposable?
     private let openUrlWhenReadyDisposable = MetaDisposable()
     
     private let badgeDisposable = MetaDisposable()
@@ -1055,7 +1058,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 UIDevice.current.setValue(value, forKey: "orientation")
                 UINavigationController.attemptRotationToDeviceOrientation()
             }
-        })
+        }, chatReadsHeld: self.chatReadHold.isHeld)
         
         let accountManager: AccountManager<TelegramAccountManagerTypes> = setupAccountManager(basePath: rootPath + "/accounts-metadata", isTemporary: false, isReadOnly: false, useCaches: true, removeDatabaseOnError: true, resetLocalSecrets: {
             try resetWalletLocalSecrets()
@@ -2109,6 +2112,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
 
     func handleWillEnterForeground() {
+        self.chatReadHold.willEnterForeground()
+        
         if self.isActiveValue {
             self.isInForegroundValue = true
             self.isInForegroundPromise.set(true)
@@ -2145,6 +2150,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         self.isInForegroundPromise.set(true)
         self.isActiveValue = true
         self.isActivePromise.set(true)
+        self.chatReadHold.didBecomeActive()
 
         self.resetBadge()
         
@@ -2969,9 +2975,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }))
     }
     
-    private func openChatWhenReady(accountId: AccountRecordId?, peerId: PeerId, threadId: Int64?, messageId: MessageId? = nil, activateInput: Bool = false, storyId: StoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false) {
+    /// `chatReadHold` is released once the chat is open, or once this open is superseded by another.
+    private func openChatWhenReady(accountId: AccountRecordId?, peerId: PeerId, threadId: Int64?, messageId: MessageId? = nil, activateInput: Bool = false, storyId: StoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false, chatReadHold: Disposable? = nil) {
         if let messageId, messageId.namespace == Namespaces.Message.Cloud,
            peerId == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(777000)) {
+            chatReadHold?.dispose()
             if self.walletTonConnectNotifications.enqueue(accountId: accountId, messageId: messageId, alwaysKeepMessageId: alwaysKeepMessageId) {
                 self.openNextWalletTonConnectNotification()
             }
@@ -2994,9 +3002,14 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 |> take(1)
             }
         }
+        // A superseded open never completes: its hold goes with it rather than waiting for its timeout.
+        self.openChatWhenReadyChatReadHold?.dispose()
+        self.openChatWhenReadyChatReadHold = chatReadHold
         self.openChatWhenReadyDisposable.set((signal
         |> deliverOnMainQueue).start(next: { context in
-            context.openChatWithPeerId(peerId: peerId, threadId: threadId, messageId: messageId, activateInput: activateInput, storyId: storyId, openAppIfAny: openAppIfAny, alwaysKeepMessageId: alwaysKeepMessageId)
+            context.openChatWithPeerId(peerId: peerId, threadId: threadId, messageId: messageId, activateInput: activateInput, storyId: storyId, openAppIfAny: openAppIfAny, alwaysKeepMessageId: alwaysKeepMessageId, completion: {
+                chatReadHold?.dispose()
+            })
         }))
     }
     
@@ -3082,6 +3095,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        // Taken before anything asynchronous: the chat left open must not read until the notification's chat is open.
+        var chatReadHold: Disposable?
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier, response.notification.request.content.userInfo["url"] == nil, peerIdFromNotification(response.notification) != nil {
+            chatReadHold = self.chatReadHold.beginNotificationOpen()
+        }
         let _ = (accountIdFromNotification(response.notification, sharedContext: self.sharedContextPromise.get())
         |> deliverOnMainQueue).start(next: { accountId in
             if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
@@ -3096,7 +3114,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                             messageId = messageIdFromNotification(peerId: peerId, notification: response.notification)
                         }
                         let storyId = storyIdFromNotification(peerId: peerId, notification: response.notification)
-                        self.openChatWhenReady(accountId: accountId, peerId: peerId, threadId: threadId, messageId: messageId, storyId: storyId)
+                        self.openChatWhenReady(accountId: accountId, peerId: peerId, threadId: threadId, messageId: messageId, storyId: storyId, chatReadHold: chatReadHold)
                     }
                 }
                 completionHandler()

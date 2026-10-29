@@ -7109,12 +7109,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
 
         
+        // `chatReadsHeld`: the app is opening a tapped notification, which may be for another chat.
         self.canReadHistoryDisposable = (combineLatest(
             context.sharedContext.applicationBindings.applicationInForeground,
             self.canReadHistory.get(),
-            self.hasBrowserOrAppInFront.get()
-        ) |> map { inForeground, globallyEnabled, hasBrowserOrWebAppInFront in
-            return inForeground && globallyEnabled && !hasBrowserOrWebAppInFront
+            self.hasBrowserOrAppInFront.get(),
+            context.sharedContext.applicationBindings.chatReadsHeld
+        ) |> map { inForeground, globallyEnabled, hasBrowserOrWebAppInFront, chatReadsHeld in
+            return inForeground && globallyEnabled && !hasBrowserOrWebAppInFront && !chatReadsHeld
         } |> deliverOnMainQueue).startStrict(next: { [weak self] value in
             if let strongSelf = self, strongSelf.canReadHistoryValue != value {
                 strongSelf.canReadHistoryValue = value
