@@ -112,6 +112,17 @@ Under `.spring` the vertical axis, the horizontal axis and the bubble scale each
 - The reverse bridge (CoreList curve → ComponentFlow `Curve`, for item internals) degrades `.customSpring` to `.spring`:
   ComponentFlow has no custom spring.
 
+## Reads while the app opens a tapped notification
+
+The chat left open when the app went to the background must not read what arrived meanwhile when a notification for
+another chat brings the app back (it is on screen only until that chat replaces it). `ApplicationChatReadHold`
+(`ChatControllerInteraction`, driven by `AppDelegate`) holds every chat's reads, as
+`TelegramApplicationBindings.chatReadsHeld` in `ChatController`'s `canReadHistory` combine: from
+`sceneWillEnterForeground` until a main-queue turn after `sceneDidBecomeActive`, and from the notification response
+until `openChatWithPeerId` reports the chat (or story) on screen, the open is superseded, or 5 s pass. It relies on
+iOS handing the response over before activation or in the same turn, unverified on a device when written; the
+`chatReadsHeld` / `notification open` log lines next to `isActive` show the order.
+
 ## A non-contact's chat before it is accepted (suspicious peer)
 
 While a user's chat shows the report/block panel (`PeerStatusSettings` `canReport`/`canBlock`; the one

@@ -113,6 +113,27 @@ final class ApplicationChatReadHoldTests: XCTestCase {
         XCTAssertEqual(recorder.values, [false, true, false])
     }
 
+    // An open whose disposable is dropped without being disposed is still ended by the timeout.
+    func testNotificationOpenWhoseDisposableIsDroppedIsReleasedAfterTheTimeout() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        self.onQueue { let _ = hold.beginNotificationOpen() }
+        XCTAssertEqual(recorder.values, [false, true])
+        self.wait(self.timeout + self.margin)
+        XCTAssertEqual(recorder.values, [false, true, false])
+    }
+
+    // A foreground entry that goes back to the background without becoming active does not hold the next one.
+    func testBackgroundWithoutActivationClearsTheForegroundHold() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        self.onQueue { hold.willEnterForeground() }
+        self.onQueue { hold.didEnterBackground() }
+        XCTAssertEqual(recorder.values, [false, true, false])
+    }
+
     // Two opens in a row: reads stay held until both are done, and ending one twice does not end the other.
     func testOverlappingNotificationOpensHoldUntilBothAreDone() {
         let (hold, recorder, disposable) = self.makeHold()

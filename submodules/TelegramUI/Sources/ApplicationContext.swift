@@ -886,7 +886,8 @@ final class AuthorizedApplicationContext {
         }))
     }
     
-    /// `completion` is called once the chat is on screen, or once there is nothing to open.
+    /// `completion` is called once the chat or story is on screen, or once there is nothing to open. A few routes never
+    /// report (a forum's topic list, a story that fails to open): the caller must not rely on it alone.
     func openChatWithPeerId(peerId: EnginePeer.Id, threadId: Int64?, messageId: EngineMessage.Id? = nil, activateInput: Bool = false, storyId: EngineStoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false, completion: @escaping () -> Void = {}) {
         if let storyId {
             var controllers = self.rootController.viewControllers
@@ -898,8 +899,11 @@ final class AuthorizedApplicationContext {
             }
             self.rootController.setViewControllers(controllers, animated: false)
             
-            self.rootController.chatListController?.openStoriesFromNotification(peerId: storyId.peerId, storyId: storyId.id)
-            completion()
+            if let chatListController = self.rootController.chatListController {
+                chatListController.openStoriesFromNotification(peerId: storyId.peerId, storyId: storyId.id, completion: completion)
+            } else {
+                completion()
+            }
         } else {
             var visiblePeerId: EnginePeer.Id?
             if let controller = self.rootController.topViewController as? ChatControllerImpl, controller.chatLocation.peerId == peerId, controller.chatLocation.threadId == threadId {
