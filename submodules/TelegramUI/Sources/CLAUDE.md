@@ -119,7 +119,7 @@ another chat brings the app back (it is on screen only until that chat replaces 
 (`ChatControllerInteraction`, driven by `AppDelegate`) holds every chat's reads, as
 `TelegramApplicationBindings.chatReadsHeld` in `ChatController`'s `canReadHistory` combine: from
 `sceneWillEnterForeground` until a main-queue turn after `sceneDidBecomeActive`, and from the notification response
-until `openChatWithPeerId` reports the chat (or story) on screen, the open is superseded, or 5 s pass. It relies on
+until `openChatWithPeerId` reports the chat (or story) on screen, the open is superseded, or 15 s pass. It relies on
 iOS handing the response over before activation or in the same turn, unverified on a device when written; the
 `chatReadsHeld` / `notification open` log lines next to `isActive` show the order.
 

@@ -4370,10 +4370,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                     guard let self else {
                         return
                     }
-                    self.sharedOpenStoryProgressDisposable.set(signal.startStrict())
-                },
-                completion: { _ in
-                    completion()
+                    // Completes once the viewer is pushed, or once there turns out to be nothing to show.
+                    self.sharedOpenStoryProgressDisposable.set(signal.startStrict(completed: {
+                        completion()
+                    }))
                 }
             )
         }))

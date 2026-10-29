@@ -134,6 +134,24 @@ final class ApplicationChatReadHoldTests: XCTestCase {
         XCTAssertEqual(recorder.values, [false, true, false])
     }
 
+    // Going to the background mid-open ends only the foreground hold: the open still holds until it is done.
+    func testBackgroundDuringNotificationOpenKeepsItHeld() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        var open: Disposable?
+        self.onQueue {
+            hold.willEnterForeground()
+            open = hold.beginNotificationOpen()
+        }
+        self.onQueue { hold.didEnterBackground() }
+        XCTAssertEqual(recorder.values, [false, true])
+
+        open?.dispose()
+        self.onQueue {}
+        XCTAssertEqual(recorder.values, [false, true, false])
+    }
+
     // Two opens in a row: reads stay held until both are done, and ending one twice does not end the other.
     func testOverlappingNotificationOpensHoldUntilBothAreDone() {
         let (hold, recorder, disposable) = self.makeHold()

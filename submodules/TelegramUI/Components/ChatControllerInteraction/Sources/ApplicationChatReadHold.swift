@@ -25,7 +25,9 @@ public final class ApplicationChatReadHold {
         return self.isHeldPromise.get()
     }
 
-    public init(notificationOpenTimeout: Double = 5.0, queue: Queue = .mainQueue()) {
+    // The default outlasts the slowest open that does report: a story's up to 5 s wait for its peer's stories and 4 s
+    // for its media, after the account is ready.
+    public init(notificationOpenTimeout: Double = 15.0, queue: Queue = .mainQueue()) {
         self.notificationOpenTimeout = notificationOpenTimeout
         self.queue = queue
     }

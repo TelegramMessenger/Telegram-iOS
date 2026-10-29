@@ -886,8 +886,8 @@ final class AuthorizedApplicationContext {
         }))
     }
     
-    /// `completion` is called once the chat or story is on screen, or once there is nothing to open. A few routes never
-    /// report (a forum's topic list, a story that fails to open): the caller must not rely on it alone.
+    /// `completion` is called once the chat, forum or story is on screen, or once there is nothing to open. A few routes
+    /// never report (age verification, Saved Messages opening as a profile): the caller must not rely on it alone.
     func openChatWithPeerId(peerId: EnginePeer.Id, threadId: Int64?, messageId: EngineMessage.Id? = nil, activateInput: Bool = false, storyId: EngineStoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false, completion: @escaping () -> Void = {}) {
         if let storyId {
             var controllers = self.rootController.viewControllers
@@ -963,6 +963,8 @@ final class AuthorizedApplicationContext {
                         completion()
                     } else {
                         self.context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: self.rootController, context: self.context, chatLocation: chatLocation, subject: alwaysKeepMessageId || isOutgoingMessage ? messageId.flatMap { .message(id: .id($0), highlight: ChatControllerSubject.MessageHighlight(quote: nil), timecode: nil, setupReply: false) } : nil, activateInput: activateInput ? .text : nil, completion: { _ in
+                            completion()
+                        }, chatListCompletion: { _ in
                             completion()
                         }))
                     }

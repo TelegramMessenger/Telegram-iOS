@@ -3102,7 +3102,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
-        // Taken before anything asynchronous: the chat left open must not read until the notification's chat is open.
+        // Taken before anything asynchronous (UIKit calls this on the main thread): the chat left open must not read until
+        // the notification's chat is open.
         var chatReadHold: Disposable?
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier, response.notification.request.content.userInfo["url"] == nil, peerIdFromNotification(response.notification) != nil {
             chatReadHold = self.chatReadHold.beginNotificationOpen()
