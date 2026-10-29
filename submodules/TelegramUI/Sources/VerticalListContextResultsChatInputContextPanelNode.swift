@@ -140,13 +140,19 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
     private let backgroundMover: UIView
     private let backgroundView: GlassBackgroundView
     private var backgroundIsDark = false
-    /// The glass as it was presented when this run-loop turn's first pass began, and the turn's first animated
-    /// transition: every pass of the turn moves the glass on from there, the last one's choice standing. Between passes
-    /// of one turn nothing is committed, so the screen still shows the turn's start (a swap, a layout pass and a widget's
-    /// height report can all land in one turn). Cleared after the turn's commit.
+    /// The glass as it was presented when a turn's first pass began, and the turn's first animated transition: every pass
+    /// of the turn moves the glass on from there, the last one's choice standing. A turn ends when Core Animation commits
+    /// what its passes did; until then the screen still shows its start, though a swap, a layout pass and a widget's
+    /// height report can all land in one, across main-queue blocks (measured: a block queued by another runs before the
+    /// commit). `turnCommitMarker` tells: each capture flips its opacity, and once its presentation shows the flipped
+    /// value, the turn's passes are on screen (an explicit flush included) and the next pass starts a new turn.
     private var turnBackgroundBefore: BackgroundBeforePass?
     private var turnBackgroundTransition: CoreListTransition = .immediate
-    private var turnEndObserver: CFRunLoopObserver?
+    /// The turn's first animated transition that changed the first loaded row: a slide to another row runs on it, with the
+    /// rows that pass moved.
+    private var turnFirstRowChangeTransition: CoreListTransition?
+    private var hasTurn = false
+    private let turnCommitMarker = CALayer()
     private let listView: CoreVirtualListView
     private let listMaskView: UIImageView
     private let selectionRecognizer: ListViewItemCoreListSelectionRecognizer
@@ -196,6 +202,8 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
         self.backgroundClipView.addSubview(self.backgroundMover)
         self.backgroundMover.addSubview(self.backgroundView)
         self.view.addSubview(self.listView)
+        self.turnCommitMarker.actions = ["opacity": NSNull()]
+        self.view.layer.addSublayer(self.turnCommitMarker)
         self.listView.addContentMotionMirror(self.backgroundMover)
         self.listView.mask = self.listMaskView
         self.listView.scrollGestureHostView.addGestureRecognizer(self.selectionRecognizer)
@@ -314,24 +322,21 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
         insets.bottom = bottomInset
         
         let appears = !self.hasAppeared && !items.isEmpty
-        if self.turnEndObserver == nil {
+        if !self.hasTurn || self.turnWasCommitted {
             self.turnBackgroundBefore = self.backgroundBeforePass()
             self.turnBackgroundTransition = .immediate
-            // After Core Animation's commit (its observer's order is 2000000): the next turn starts from what this one
-            // committed. A pass made during the commit (its layout) adds this too late for that callout, so the next
-            // wake-up clears it instead, before anything else runs.
-            let activities = CFRunLoopActivity.beforeWaiting.rawValue | CFRunLoopActivity.exit.rawValue | CFRunLoopActivity.afterWaiting.rawValue
-            let observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, activities, false, CFIndex.max, { [weak self] _, _ in
-                self?.turnBackgroundBefore = nil
-                self?.turnEndObserver = nil
-            })
-            self.turnEndObserver = observer
-            CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+            self.turnFirstRowChangeTransition = nil
+            self.hasTurn = true
+            self.turnCommitMarker.opacity = self.turnCommitMarker.opacity == 1.0 ? 0.5 : 1.0
         }
         if self.turnBackgroundTransition.isImmediate, !transition.isImmediate {
             self.turnBackgroundTransition = transition
         }
+        let firstRowBefore = self.firstLoadedRow
         self.listView.applyChanges(items: items, newSize: size, newInsets: insets, transition: appears ? .immediate : transition)
+        if self.turnFirstRowChangeTransition == nil, !transition.isImmediate, self.firstLoadedRow !== firstRowBefore {
+            self.turnFirstRowChangeTransition = transition
+        }
         
         if appears {
             self.hasAppeared = true
@@ -346,11 +351,24 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
                 appearTransition.animatePositionAdditive(layer: self.backgroundClipView.layer, offset: CGPoint(x: 0.0, y: offset))
             }
         } else {
-            self.animateBackground(after: self.turnBackgroundBefore, transition: self.turnBackgroundTransition)
+            self.animateBackground(after: self.turnBackgroundBefore, transition: self.turnBackgroundTransition, firstRowChangeTransition: self.turnFirstRowChangeTransition ?? self.turnBackgroundTransition)
         }
     }
     
-    /// Where the glass and its first row were on screen, presented, when the run-loop turn's first pass began, for the
+    /// Whether the turn's passes are on screen: the marker's presentation shows the value the turn's capture flipped it to.
+    private var turnWasCommitted: Bool {
+        guard let presentation = self.turnCommitMarker.presentation() else {
+            return false
+        }
+        return presentation.opacity == self.turnCommitMarker.opacity
+    }
+    
+    private var firstLoadedRow: UIView? {
+        var entries = self.listView.loadedItemEntries
+        return entries.next()?.view
+    }
+    
+    /// Where the glass and its first row were on screen, presented, when a turn's first pass began, for the
     /// turn's passes to move the glass on from there.
     private struct BackgroundBeforePass {
         let firstRow: UIView?
@@ -359,6 +377,13 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
         /// is its model one, without its own slide, at the engine's last sampled offset, a frame behind a flight; and a
         /// model read can be newer than the commit (see `moverMotion`).
         let glassGapFromFirstRow: CGFloat?
+        /// The glass's presented top in the content, and each committed loaded row's, for a row that slides into first
+        /// place in the turn.
+        let glassContentTop: CGFloat?
+        let rowContentTops: [ObjectIdentifier: CGFloat]
+        /// The first row's resting top on screen: a pass that moves it without a slide of its own (an immediate height
+        /// report re-stacks the rows) made it jump.
+        let firstRowSettledTop: CGFloat?
         let glassTop: CGFloat
         /// The content's motion under way on the mirror: its presented origin less its model one, as committed. A scroll
         /// tick earlier in the turn can have rebased the content's coordinates, which moves the content's origin and
@@ -390,6 +415,12 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
                 break
             }
         }
+        var rowContentTops: [ObjectIdentifier: CGFloat] = [:]
+        for (_, view) in self.listView.loadedItemEntries {
+            if let rowTop = self.presentedContentTop(of: view) {
+                rowContentTops[ObjectIdentifier(view)] = rowTop
+            }
+        }
         var glassGapFromFirstRow: CGFloat?
         if let firstRow {
             if let glassPresentation = self.backgroundView.layer.presentation() {
@@ -404,6 +435,9 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
         return BackgroundBeforePass(
             firstRow: firstRow,
             glassGapFromFirstRow: glassGapFromFirstRow,
+            glassContentTop: self.backgroundView.layer.presentation()?.frame.minY,
+            rowContentTops: rowContentTops,
+            firstRowSettledTop: firstRow.map { self.listView.settledFrame(of: $0).minY },
             glassTop: glassLayer.frame.minY - moverLayer.bounds.origin.y,
             moverMotion: moverLayer.bounds.origin.y - (self.backgroundMover.layer.bounds.origin.y - uncommittedRebase),
             viewportMotion: self.listView.viewportAnimationOffset
@@ -464,29 +498,43 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
     /// never steps away from what it is attached to.
     /// - The same first row: the mirror carries the content's motion and the glass copies the row's own slide (a
     ///   survivor whose resting place changed gets an additive track while the resting offset changes at once), so it
-    ///   moves as the row does, a jump included; a gap it had from the row (a slide this turn replaces) closes on the
-    ///   turn's curve.
-    /// - Another first row (one inserted above it, its delete, new results): the glass slides from where it was to the
-    ///   new first row's top on the turn's curve, apart from this turn's own viewport motion, which it cancels; motion
-    ///   already under way on the mirror stays, as the rows keep it. A top parked at the panel's top looks the same
-    ///   wherever above it is, so the slide starts there.
+    ///   moves as the row does; a gap it had from the row (a slide this turn replaces) closes on the turn's curve. When
+    ///   the glass already carries exactly the row's slides, its animations run on: restarting the gap's ease on every
+    ///   widget height report stretched it and broke its speed. A row that JUMPS (its resting place moves with no slide
+    ///   of its own: an immediate pass, a widget's height report re-stacking the rows, often a commit after the results
+    ///   arrived and while the row still fades in) is not followed; the glass moves to it as to another row, below.
+    /// - Another first row that slides into first place this turn (one above it deleted, say): the glass rides its slide
+    ///   too, closing the gap it had from it on the curve of the pass that changed the first row.
+    /// - Another first row otherwise (one inserted above it, new results): the glass slides from where it was to the new
+    ///   first row's top on that curve, apart from this turn's own viewport motion, which it cancels; motion already under
+    ///   way on the mirror stays, as the rows keep it. A top parked at the panel's top looks the same wherever above it
+    ///   is, so the slide starts there.
     /// Copies and slides take no completions; each pass replaces them from what it finds.
-    private func animateBackground(after before: BackgroundBeforePass?, transition: CoreListTransition) {
+    private func animateBackground(after before: BackgroundBeforePass?, transition: CoreListTransition, firstRowChangeTransition: CoreListTransition) {
         guard let firstRow = self.placeBackground() else {
             return
         }
-        let glassLayer = self.backgroundView.layer
-        for key in glassLayer.animationKeys() ?? [] where key.hasPrefix(Self.glassAnimationKeyPrefix) {
-            glassLayer.removeAnimation(forKey: key)
-        }
         guard let before else {
+            self.removeBackgroundAnimations()
             return
         }
+        let sameRow = firstRow === before.firstRow
+        let rowJumped = sameRow && !Self.slidesThisTurn(firstRow.layer) && before.firstRowSettledTop.map { abs(self.listView.settledFrame(of: firstRow).minY - $0) > 0.5 } == true
+        if sameRow, !rowJumped, self.backgroundCarriesSlides(of: firstRow) {
+            return
+        }
+        self.removeBackgroundAnimations()
         let layoutTransition = ComponentTransition(transition).containedViewLayoutTransition
-        if firstRow === before.firstRow, let gap = before.glassGapFromFirstRow {
+        let changeTransition = ComponentTransition(firstRowChangeTransition).containedViewLayoutTransition
+        if sameRow, !rowJumped, let gap = before.glassGapFromFirstRow {
             self.copyAdditiveAnimations(from: firstRow.layer, keyPath: "position.y", into: "row.", onlyUncommitted: false)
             self.slideBackground(from: gap, transition: layoutTransition, durationWhenImmediate: 0.2)
-        } else if case .animated = layoutTransition {
+        } else if !sameRow, Self.slidesThisTurn(firstRow.layer), let glassTop = before.glassContentTop, let rowTop = before.rowContentTops[ObjectIdentifier(firstRow)] {
+            self.copyAdditiveAnimations(from: firstRow.layer, keyPath: "position.y", into: "row.", onlyUncommitted: false)
+            self.slideBackground(from: glassTop - rowTop, transition: changeTransition, durationWhenImmediate: 0.2)
+        } else {
+            // Another first row, or the same one jumped: the glass moves to its top from where it was.
+            let moveTransition = rowJumped ? layoutTransition : changeTransition
             let newTop = self.listView.settledFrame(of: firstRow).minY
             guard before.glassTop > 0.0 || newTop > 0.0 else {
                 return
@@ -496,8 +544,56 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
             // motion carries on and the slide starts against all of it.
             let cancelsViewportMotion = self.copyAdditiveAnimations(from: self.backgroundMover.layer, keyPath: "bounds.origin.y", into: "viewport.", onlyUncommitted: true)
             let carriedMotion = cancelsViewportMotion ? before.moverMotion - before.viewportMotion : before.moverMotion
-            self.slideBackground(from: max(before.glassTop, 0.0) - newTop + carriedMotion, transition: layoutTransition, durationWhenImmediate: nil)
+            self.slideBackground(from: max(before.glassTop, 0.0) - newTop + carriedMotion, transition: moveTransition, durationWhenImmediate: 0.2)
         }
+    }
+    
+    /// Whether a pass this turn gave the row a slide of its own (an additive `position.y` track not yet committed).
+    private static func slidesThisTurn(_ layer: CALayer) -> Bool {
+        return (layer.animationKeys() ?? []).contains { key in
+            guard let animation = layer.animation(forKey: key) as? CAPropertyAnimation else {
+                return false
+            }
+            return animation.keyPath == "position.y" && animation.isAdditive && animation.beginTime == 0.0
+        }
+    }
+    
+    private func removeBackgroundAnimations() {
+        let glassLayer = self.backgroundView.layer
+        for key in glassLayer.animationKeys() ?? [] where key.hasPrefix(Self.glassAnimationKeyPrefix) {
+            glassLayer.removeAnimation(forKey: key)
+        }
+    }
+    
+    /// Whether the glass carries exactly the row's additive `position.y` slides, as copied (same keys, origins, curves and
+    /// values), and nothing that cancels viewport motion: then it stays on the row as it is.
+    private func backgroundCarriesSlides(of row: UIView) -> Bool {
+        func signature(_ animation: CAAnimation?) -> String {
+            guard let animation = animation as? CAPropertyAnimation else {
+                return "-"
+            }
+            let from = (animation as? CABasicAnimation)?.fromValue.map { "\($0)" } ?? "nil"
+            let values = (animation as? CAKeyframeAnimation)?.values?.count ?? -1
+            return "\(animation.beginTime)|\(animation.duration)|\(animation.speed)|\(from)|\(values)"
+        }
+        let rowPrefix = Self.glassAnimationKeyPrefix + "row."
+        var rowSlides: [String: String] = [:]
+        for key in row.layer.animationKeys() ?? [] {
+            if let animation = row.layer.animation(forKey: key) as? CAPropertyAnimation, animation.keyPath == "position.y", animation.isAdditive {
+                rowSlides[key] = signature(animation)
+            }
+        }
+        var copies: [String: String] = [:]
+        let glassLayer = self.backgroundView.layer
+        for key in glassLayer.animationKeys() ?? [] where key.hasPrefix(Self.glassAnimationKeyPrefix) {
+            guard key.hasPrefix(rowPrefix) || key == Self.glassAnimationKeyPrefix + "slide" else {
+                return false
+            }
+            if key.hasPrefix(rowPrefix) {
+                copies[String(key.dropFirst(rowPrefix.count))] = signature(glassLayer.animation(forKey: key))
+            }
+        }
+        return rowSlides == copies
     }
     
     /// Copies `source`'s additive `keyPath` animations onto the glass as `position.y`: the row's slide as it is, the
