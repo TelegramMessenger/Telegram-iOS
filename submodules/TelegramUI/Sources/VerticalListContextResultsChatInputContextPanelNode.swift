@@ -155,8 +155,11 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
     /// of an interactive drag). Rows it moves move with all the content; a first row that moves in a turn without it
     /// (a widget's height report re-stacking the rows) jumped.
     private var turnChangedGeometry = false
-    private var lastGeometry: (size: CGSize, insets: UIEdgeInsets)?
+    private var lastGeometry: (size: CGSize, insets: UIEdgeInsets, leftInset: CGFloat, rightInset: CGFloat)?
     private var hasTurn = false
+    /// Counts the turns, keying the slide a turn gives the glass for its first row's jump: later passes of the turn
+    /// replace it rather than add to it.
+    private var turnSerial = 0
     private let turnCommitMarker = CALayer()
     private let listView: CoreVirtualListView
     private let listMaskView: UIImageView
@@ -333,15 +336,16 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
             self.turnFirstRowChangeTransition = nil
             self.turnChangedGeometry = false
             self.hasTurn = true
+            self.turnSerial += 1
             self.turnCommitMarker.opacity = self.turnCommitMarker.opacity == 1.0 ? 0.5 : 1.0
         }
         if self.turnBackgroundTransition.isImmediate, !transition.isImmediate {
             self.turnBackgroundTransition = transition
         }
-        if let lastGeometry = self.lastGeometry, lastGeometry.size != size || lastGeometry.insets != insets {
+        if let lastGeometry = self.lastGeometry, lastGeometry.size != size || lastGeometry.insets != insets || lastGeometry.leftInset != leftInset || lastGeometry.rightInset != rightInset {
             self.turnChangedGeometry = true
         }
-        self.lastGeometry = (size, insets)
+        self.lastGeometry = (size, insets, leftInset, rightInset)
         let firstRowBefore = self.firstLoadedRow
         self.listView.applyChanges(items: items, newSize: size, newInsets: insets, transition: appears ? .immediate : transition)
         if self.turnFirstRowChangeTransition == nil, !transition.isImmediate, self.firstLoadedRow !== firstRowBefore {
@@ -394,6 +398,10 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
         /// The first row's resting top on screen: a pass that moves it without a slide of its own (an immediate height
         /// report re-stacks the rows) made it jump.
         let firstRowSettledTop: CGFloat?
+        /// Whether the first row was still fading in (an insert's opacity track), so not yet seen.
+        let firstRowFadingIn: Bool
+        /// The glass's model top on screen (in the content, less the content's model origin), for what a jump moves it by.
+        let glassModelScreenTop: CGFloat
         let glassTop: CGFloat
         /// The content's motion under way on the mirror: its presented origin less its model one, as committed. A scroll
         /// tick earlier in the turn can have rebased the content's coordinates, which moves the content's origin and
@@ -448,6 +456,8 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
             glassContentTop: self.backgroundView.layer.presentation()?.frame.minY,
             rowContentTops: rowContentTops,
             firstRowSettledTop: firstRow.map { self.listView.settledFrame(of: $0).minY },
+            firstRowFadingIn: firstRow.map { ($0.layer.presentation()?.opacity ?? 0.0) < 0.99 } ?? false,
+            glassModelScreenTop: self.backgroundView.frame.minY - self.backgroundMover.layer.bounds.origin.y,
             glassTop: glassLayer.frame.minY - moverLayer.bounds.origin.y,
             moverMotion: moverLayer.bounds.origin.y - (self.backgroundMover.layer.bounds.origin.y - uncommittedRebase),
             viewportMotion: self.listView.viewportAnimationOffset
@@ -510,10 +520,11 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
     ///   survivor whose resting place changed gets an additive track while the resting offset changes at once), so it
     ///   moves as the row does; a gap it had from the row (a slide this turn replaces) closes on the turn's curve. When
     ///   the glass already carries exactly the row's slides, its animations run on: restarting the gap's ease on every
-    ///   widget height report stretched it and broke its speed. A row that JUMPS (its resting place moves with no slide
-    ///   of its own: an immediate pass, a widget's height report re-stacking the rows, often a commit after the results
-    ///   arrived and while the row still fades in) is not followed: the glass moves to it from where it is, as to another
-    ///   row, below. A turn that changed the list's size or insets moves all the content, so there the glass rides it.
+    ///   widget height report stretched it and broke its speed. A row that JUMPS while the glass is still sliding to it
+    ///   or before it is seen (an immediate pass, a widget's height report re-stacking the rows, often a commit after the
+    ///   results arrived and while the row still fades in) is not followed at once: the glass keeps what it was doing and
+    ///   takes the jump in over 0.2 s. A seen row the glass is on keeps it on, and a turn that changed the list's size or
+    ///   insets moves all the content, which the glass rides.
     /// - Another first row that slides into first place this turn (one above it deleted, say): the glass rides its slide
     ///   too, closing the gap it had from it on the curve of the pass that changed the first row.
     /// - Another first row otherwise (one inserted above it, new results): the glass slides from where it was to the new
@@ -530,24 +541,36 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
             return
         }
         let sameRow = firstRow === before.firstRow
-        // A size or inset pass moves all the content at once (every frame of an interactive keyboard drag): the glass rides
-        // it, and a slide it has runs on. Without one, a first row that moved with no slide of its own jumped.
-        let rowJumped = sameRow && !self.turnChangedGeometry && !Self.slidesThisTurn(firstRow.layer) && before.firstRowSettledTop.map { abs(self.listView.settledFrame(of: firstRow).minY - $0) > 0.5 } == true
-        if sameRow, !rowJumped, self.backgroundCarriesSlides(of: firstRow) {
+        // The first row JUMPED: it moved, with no slide of its own, in a turn with no animation that changed neither the
+        // list's size nor its insets (those move all the content at once, every frame of an interactive keyboard drag, and
+        // the glass rides them), while the glass was not on it (still sliding to it) or it was not yet seen (fading in):
+        // a widget's height report re-stacking the rows, often a commit after the results arrived. A seen row that the
+        // glass is on keeps it on.
+        let offItsRow = before.glassGapFromFirstRow.map { abs($0) > 0.5 } ?? false
+        let rowJumped = sameRow && transition.isImmediate && !self.turnChangedGeometry && (offItsRow || before.firstRowFadingIn) && !Self.slidesThisTurn(firstRow.layer) && before.firstRowSettledTop.map { abs(self.listView.settledFrame(of: firstRow).minY - $0) > 0.5 } == true
+        if rowJumped {
+            // What it was doing runs on; the jump comes back as a slide of its own, which the turn's later passes replace.
+            // A slide restarted from rest at every jump would hold the glass nearly still through a run of them.
+            let jump = (self.backgroundView.frame.minY - self.backgroundMover.layer.bounds.origin.y) - before.glassModelScreenTop
+            let key = "jump.\(self.turnSerial)"
+            self.backgroundView.layer.removeAnimation(forKey: Self.glassAnimationKeyPrefix + key)
+            self.slideBackground(from: -jump, transition: .immediate, durationWhenImmediate: 0.2, key: key)
+            return
+        }
+        if sameRow, self.backgroundCarriesSlides(of: firstRow) {
             return
         }
         self.removeBackgroundAnimations()
         let layoutTransition = ComponentTransition(transition).containedViewLayoutTransition
         let changeTransition = ComponentTransition(firstRowChangeTransition).containedViewLayoutTransition
-        if sameRow, !rowJumped, let gap = before.glassGapFromFirstRow {
+        if sameRow, let gap = before.glassGapFromFirstRow {
             self.copyAdditiveAnimations(from: firstRow.layer, keyPath: "position.y", into: "row.", onlyUncommitted: false)
             self.slideBackground(from: gap, transition: layoutTransition, durationWhenImmediate: 0.2)
         } else if !sameRow, Self.slidesThisTurn(firstRow.layer), let glassTop = before.glassContentTop, let rowTop = before.rowContentTops[ObjectIdentifier(firstRow)] {
             self.copyAdditiveAnimations(from: firstRow.layer, keyPath: "position.y", into: "row.", onlyUncommitted: false)
             self.slideBackground(from: glassTop - rowTop, transition: changeTransition, durationWhenImmediate: 0.2)
         } else {
-            // Another first row, or the same one jumped: the glass moves to its top from where it was.
-            let moveTransition = rowJumped ? layoutTransition : changeTransition
+            // Another first row: the glass moves to its top from where it was.
             let newTop = self.listView.settledFrame(of: firstRow).minY
             guard before.glassTop > 0.0 || newTop > 0.0 else {
                 return
@@ -557,7 +580,7 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
             // motion carries on and the slide starts against all of it.
             let cancelsViewportMotion = self.copyAdditiveAnimations(from: self.backgroundMover.layer, keyPath: "bounds.origin.y", into: "viewport.", onlyUncommitted: true)
             let carriedMotion = cancelsViewportMotion ? before.moverMotion - before.viewportMotion : before.moverMotion
-            self.slideBackground(from: max(before.glassTop, 0.0) - newTop + carriedMotion, transition: moveTransition, durationWhenImmediate: 0.2)
+            self.slideBackground(from: max(before.glassTop, 0.0) - newTop + carriedMotion, transition: changeTransition, durationWhenImmediate: 0.2)
         }
     }
     
@@ -599,7 +622,7 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
         var copies: [String: String] = [:]
         let glassLayer = self.backgroundView.layer
         for key in glassLayer.animationKeys() ?? [] where key.hasPrefix(Self.glassAnimationKeyPrefix) {
-            guard key.hasPrefix(rowPrefix) || key == Self.glassAnimationKeyPrefix + "slide" else {
+            guard key.hasPrefix(rowPrefix) || key == Self.glassAnimationKeyPrefix + "slide" || key.hasPrefix(Self.glassAnimationKeyPrefix + "jump.") else {
                 return false
             }
             if key.hasPrefix(rowPrefix) {
@@ -628,7 +651,7 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
     
     /// An additive slide of the glass from `offset` to its place, on the pass's curve; an immediate pass slides only when
     /// it says how long.
-    private func slideBackground(from offset: CGFloat, transition: ContainedViewLayoutTransition, durationWhenImmediate: Double?) {
+    private func slideBackground(from offset: CGFloat, transition: ContainedViewLayoutTransition, durationWhenImmediate: Double?, key: String = "slide") {
         guard abs(offset) > 0.5 else {
             return
         }
@@ -645,7 +668,7 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
             duration = durationWhenImmediate
             curve = .easeInOut
         }
-        self.backgroundView.layer.animate(from: offset as NSNumber, to: 0.0 as NSNumber, keyPath: "position.y", timingFunction: curve.timingFunction, duration: duration, mediaTimingFunction: curve.mediaTimingFunction, additive: true, key: Self.glassAnimationKeyPrefix + "slide")
+        self.backgroundView.layer.animate(from: offset as NSNumber, to: 0.0 as NSNumber, keyPath: "position.y", timingFunction: curve.timingFunction, duration: duration, mediaTimingFunction: curve.mediaTimingFunction, additive: true, key: Self.glassAnimationKeyPrefix + key)
     }
     
     /// A widget result's widget reported a new height: its row lays out again from it.
