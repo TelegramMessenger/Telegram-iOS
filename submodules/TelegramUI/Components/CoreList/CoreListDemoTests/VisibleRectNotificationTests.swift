@@ -107,6 +107,67 @@ final class VisibleRectNotificationTests: XCTestCase {
                       "a row transferred to the exit overlay must be notified nil so it stops playing")
     }
 
+    /// Counts a row's `nil` reports on an object the test holds, so the test needs no reference to the row's view (the
+    /// list is then its only owner).
+    private final class NilCounter {
+        var nils = 0
+    }
+
+    private final class NilCountingItem: CoreListItem {
+        let id = UUID()
+        var identity: AnyHashable { id }
+        let counter: NilCounter
+        init(counter: NilCounter) { self.counter = counter }
+        func view() -> UIView & CoreListItemView { NilCountingItemView(counter: self.counter) }
+        func isEqual(to other: CoreListItem) -> Bool { (other as? NilCountingItem)?.id == self.id }
+    }
+
+    private final class NilCountingItemView: UIView, CoreListItemView {
+        let counter: NilCounter
+        var onContentDidChange: ((Bool) -> Void)?
+        init(counter: NilCounter) {
+            self.counter = counter
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        nonisolated func update(width: CGFloat, transition: CoreListTransition) -> CGFloat { 60 }
+        nonisolated func visibleRectUpdated(_ visibleRect: CGRect?) {
+            if visibleRect == nil {
+                self.counter.nils += 1
+            }
+        }
+    }
+
+    /// A full rebuild (the `items` setter) drops the overlays at once: a row still fading out on screen, which only the
+    /// list holds, is reported invisible before the list lets it go.
+    func testARebuildReportsADepartingRowInvisibleBeforeLettingItGo() {
+        let counter = NilCounter()
+        let departing = NilCountingItem(counter: counter)
+        let others = (0..<20).map { _ in VisibleRectRecordingItem(id: UUID(), height: rowHeight) }
+        let fixture = VirtualListFixture(viewport: viewport, items: [departing] + others)
+        fixture.apply(others, duration: 0.3)
+        XCTAssertEqual(counter.nils, 0, "precondition: the row fades out on screen")
+
+        fixture.listView.items = others
+        XCTAssertEqual(counter.nils, 1, "a row dropped by a rebuild was never reported invisible")
+    }
+
+    /// A list let go while a row fades out reports the row invisible too.
+    func testAListLetGoMidExitReportsItsDepartingRowsInvisible() {
+        let counter = NilCounter()
+        weak var weakList: CoreVirtualListView?
+        autoreleasepool {
+            let departing = NilCountingItem(counter: counter)
+            let others = (0..<20).map { _ in VisibleRectRecordingItem(id: UUID(), height: rowHeight) }
+            let fixture = VirtualListFixture(viewport: viewport, items: [departing] + others)
+            weakList = fixture.listView
+            fixture.apply(others, duration: 0.3)
+            XCTAssertEqual(counter.nils, 0, "precondition: the row fades out on screen")
+        }
+        XCTAssertNil(weakList, "precondition: the list was let go")
+        XCTAssertEqual(counter.nils, 1, "a row fading out when its list went was never reported invisible")
+    }
+
     /// A deleted row that fades out is still on screen: it keeps its last report until its exit ends, as `ListViewImpl`
     /// keeps a removed node's visibility through its removal animation (a widget in it must not go blank while it
     /// fades), and it is reported invisible when the list removes it.

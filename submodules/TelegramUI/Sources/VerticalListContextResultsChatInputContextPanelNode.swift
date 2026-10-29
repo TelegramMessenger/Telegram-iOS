@@ -502,7 +502,8 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
     ///   the glass already carries exactly the row's slides, its animations run on: restarting the gap's ease on every
     ///   widget height report stretched it and broke its speed. A row that JUMPS (its resting place moves with no slide
     ///   of its own: an immediate pass, a widget's height report re-stacking the rows, often a commit after the results
-    ///   arrived and while the row still fades in) is not followed; the glass moves to it as to another row, below.
+    ///   arrived and while the row still fades in) while the glass is still sliding to it is not followed: the glass
+    ///   moves to it from where it is, as to another row, below. A glass already on its row stays on it.
     /// - Another first row that slides into first place this turn (one above it deleted, say): the glass rides its slide
     ///   too, closing the gap it had from it on the curve of the pass that changed the first row.
     /// - Another first row otherwise (one inserted above it, new results): the glass slides from where it was to the new
@@ -519,7 +520,10 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
             return
         }
         let sameRow = firstRow === before.firstRow
-        let rowJumped = sameRow && !Self.slidesThisTurn(firstRow.layer) && before.firstRowSettledTop.map { abs(self.listView.settledFrame(of: firstRow).minY - $0) > 0.5 } == true
+        // On its row, the glass stays on it whatever moves it: an inset or size pass moves all the content at once, every
+        // frame of an interactive keyboard drag. Off it, mid-slide, it is not dragged along by the row's jump.
+        let offItsRow = before.glassGapFromFirstRow.map { abs($0) > 0.5 } ?? false
+        let rowJumped = sameRow && offItsRow && !Self.slidesThisTurn(firstRow.layer) && before.firstRowSettledTop.map { abs(self.listView.settledFrame(of: firstRow).minY - $0) > 0.5 } == true
         if sameRow, !rowJumped, self.backgroundCarriesSlides(of: firstRow) {
             return
         }

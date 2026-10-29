@@ -256,9 +256,10 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         // analogous `finalizeFlight` and TestScrollEngine.setOffset; required by the
         // 4c §4(b) halt idiom `engine.setOffset(engine.offset)`, where Tasks 4-6 (and the §4(b)
         // halt sites in CoreVirtualListView) rely on this call to halt motion fully.
+        // The core idles first, so the flight's end the catch reports (`onFlightChanged(nil)`) finds it at rest.
+        core.cancelDeceleration()
         if flight != nil { catchFlight() }
         stopDisplayLink()
-        core.cancelDeceleration()
         core.setOffset(y)
     }
     public func reanchorDragToCurrentPosition() {
@@ -278,9 +279,9 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         FlightTrace.shared.log("HALT offset=\(core.offset) flight=\(flight != nil) by \(FlightTrace.callers(4))")
         // Same teardown as `setOffset` minus the offset write: `catchFlight` already snaps the physics and
         // the layer model to the live position and removes the animation, so the content does not move.
+        core.cancelDeceleration()
         if flight != nil { catchFlight() }
         stopDisplayLink()
-        core.cancelDeceleration()
     }
     func syncToPresentedPosition() {
         // Exactly what a sampling tick does first: reseed the physics at the flight's live sample. The CA

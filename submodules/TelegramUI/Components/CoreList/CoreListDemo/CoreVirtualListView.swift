@@ -2768,6 +2768,7 @@ public final class CoreVirtualListView: UIView {
     }
 
     private func rebuildFromScratch() {
+        let departingViewsBeforeReset = departingVisibleViews.allObjects
         defer {
             notifyVisibleRects()
             refreshReachedLoadedEdges()
@@ -2786,7 +2787,10 @@ public final class CoreVirtualListView: UIView {
         crossingOverlay.subviews.forEach { $0.removeFromSuperview() }
         exitOverlay.subviews.forEach { $0.removeFromSuperview() }
         carouselExitOverlay.subviews.forEach { $0.removeFromSuperview() }
-        reportEndedDepartures()
+        // Held through the sweep: the ghosts and carries just dropped may have been their last owners.
+        withExtendedLifetime(departingViewsBeforeReset) {
+            reportEndedDepartures()
+        }
         engine.contentHost.frame = bounds
         layoutExitOverlay()
         engine.setEdges(min: 0, max: 0)
@@ -3287,6 +3291,13 @@ public final class CoreVirtualListView: UIView {
     /// `ListViewImpl` keeps a removed node's visibility through its removal animation (a widget in a deleted row must
     /// not go blank while the row fades); `reportEndedDepartures()` then delivers their `nil`.
     private let departingVisibleViews = NSHashTable<UIView>.weakObjects()
+
+    /// A list let go while rows fade out on its overlays reports them invisible: nothing else would.
+    deinit {
+        for view in departingVisibleViews.allObjects {
+            (view as? CoreListItemView)?.visibleRectUpdated(nil)
+        }
+    }
 
     /// Reports invisible the departing rows that have left this list's view tree: their exit ended.
     private func reportEndedDepartures() {
