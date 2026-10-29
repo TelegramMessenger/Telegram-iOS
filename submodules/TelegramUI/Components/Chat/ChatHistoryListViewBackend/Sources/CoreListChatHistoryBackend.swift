@@ -558,12 +558,18 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     /// own placement already does. The list keeps what lies on the screen-bottom side of a changed row (the rotated list's
     /// low indices), so: a row on screen, even partly, keeps its `anchor` edge (its screen top is the list's maxY, its
     /// screen bottom the list's minY); a row below the viewport keeps the lowest visible row; a row above it needs
-    /// nothing. At the chat's bottom a top-anchored row that grows leaves the chat scrolled up by its growth, a valid
-    /// place; one that shrinks would need space past the end, which the target's clamp refuses. The target
-    /// is the pass's own (no hold), placed from the row's new height and clamped at the ends as any target is (the list
-    /// never shows space past its ends), and it replaces a held jump. Settled geometry, so passes in flight compose.
+    /// nothing. At the chat's bottom the chat stays at its bottom (the user, 2026-10-28): a top-anchored row keeps its
+    /// screen bottom there, growing upward until its top reaches the screen's top inset, which its top then keeps, the
+    /// rest of the growth going downward; a top already past the inset stays (the inset is a ceiling, never crossed), and
+    /// a shrink keeps the bottom. None while the list holds a pinned row (the user's message while a bot streams its
+    /// reply, until a drag or a held jump to another message, which ends it): every pass re-places that row, so any
+    /// target that moved it would see it jump back on the next; the pin anchors the pass instead and every widget grows
+    /// away from it, a bottom anchor included. Under a held jump the widget's edge wins (the user, 2026-10-29). The target
+    /// is the pass's own (no hold), never arms the pin (`pinsRow: false`: aimed at a released pin's row it would arm it
+    /// again), is placed from the row's new height and clamped at the ends as any target is (the list never shows
+    /// space past its ends), and it replaces a held jump. Settled geometry, so passes in flight compose.
     private func keepingEdge(of index: Int, anchor: ListViewItemResizeAnchor) -> CoreListScrollTarget? {
-        guard index >= 0, index < self.entries.count, let view = self.coreList.loadedItemView(at: index) else {
+        guard index >= 0, index < self.entries.count, !self.coreList.holdsPinnedRowAtBottomEdge, let view = self.coreList.loadedItemView(at: index) else {
             return nil
         }
         let frame = self.coreList.settledFrame(of: view)
@@ -573,6 +579,16 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // through them.
         let visibleMinY: CGFloat = 0.0
         let visibleMaxY = self.currentSize.height
+        // The screen's top inset, in the list's coordinates: the list's bottom inset is the navigation bar's side.
+        let topInsetY = visibleMaxY - self.currentInsets.bottom
+        // At the chat's bottom: the newest row rests on its edge, or past it while the overscroll hold keeps the edge open
+        // or a released pin's room does (a negative offset).
+        let isAtBottom: Bool
+        if case let .known(offset) = self.visibleContentOffset(.settled), offset <= 0.9 {
+            isAtBottom = true
+        } else {
+            isAtBottom = false
+        }
         if frame.minY >= visibleMaxY {
             return nil
         }
@@ -587,13 +603,19 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             guard let lowest else {
                 return nil
             }
-            return CoreListScrollTarget(index: lowest.index, direction: .forward, hold: nil) { _, _ in
+            return CoreListScrollTarget(index: lowest.index, direction: .forward, hold: nil, pinsRow: false) { _, _ in
                 return lowest.frame.minY - insetTop
             }
         }
-        return CoreListScrollTarget(index: index, direction: .forward, hold: nil) { height, _ in
+        return CoreListScrollTarget(index: index, direction: .forward, hold: nil, pinsRow: false) { height, _ in
             switch anchor {
             case .top:
+                if isAtBottom {
+                    // The row's new screen top, its bottom kept: a growth stops at the top inset, or where a top
+                    // already past it is.
+                    let maxY = min(frame.minY + height, max(frame.maxY, topInsetY))
+                    return maxY - height - insetTop
+                }
                 return frame.maxY - height - insetTop
             case .bottom:
                 return frame.minY - insetTop
@@ -1759,7 +1781,33 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     func isStrictlyScrolledToPinToEdgeItem() -> Bool {
         return self.coreList.isStrictlyPinnedToBottomEdge
     }
-    func scrollWithDirection(_ direction: ListViewScrollDirection, distance: CGFloat) -> Bool { return false }
+    // Parity with ListViewImpl.scrollWithDirection (Display/Source/ListView.swift:5436). Its one chat
+    // caller is the two-finger selection's edge auto-scroll (`ChatHistoryListNodeImpl
+    // .setupSelectionScrolling`); a hard `false` here, left from the PoC, stopped that selection at the
+    // rows already on screen. `.up` lowers ListViewImpl's contentOffset, towards index 0, which is content
+    // moving DOWN in CoreList's space: `scroll(by:)`'s positive sign.
+    //
+    // `scroll(by:)` runs as a drag frame, so `onVisibleWindowChanged` makes the reports a scroll owes
+    // (range, content offset, trailing space), and the date headers flash and the bubbles tilt as under a
+    // drag. ListViewImpl does neither here (its scroller is not dragging), which is a deliberate
+    // difference: the dates show while a selection crosses days.
+    //
+    // That callback also marks the drag witness, which is restored: no drag moved the content. This
+    // diverges from ListViewImpl, whose tracking pan also begins on the two-finger selection and so
+    // accumulates the auto-scroll into `trackingOffset`. The one consumer of the witness
+    // (`ChatControllerNode`'s keyboard snap-back) also needs `dismissedInputByDragging`, which a
+    // selection cannot produce, so the two agree in effect.
+    //
+    // A step that catches a momentum flight ends it, unbraked, which reports `didEndScrolling` as any
+    // caught flight does. Rare: the fingers landing catch the motion (`noteTouchDown`), and what remains is
+    // an overscroll bounce relaunched when the scroll pan fails to the two-finger selection.
+    func scrollWithDirection(_ direction: ListViewScrollDirection, distance: CGFloat) -> Bool {
+        let didMoveContentDuringDrag = self.didMoveContentDuringDrag
+        defer {
+            self.didMoveContentDuringDrag = didMoveContentDuringDrag
+        }
+        return self.coreList.scroll(by: direction == .up ? distance : -distance)
+    }
 }
 
 // A CoreListItem wrapping a ListViewItem.

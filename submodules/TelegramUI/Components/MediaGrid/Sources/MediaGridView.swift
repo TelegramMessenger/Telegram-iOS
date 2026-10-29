@@ -111,6 +111,23 @@ public final class MediaGridView: UIView {
         }
     }
 
+    public var compactLevelTopInset: CGFloat? {
+        didSet {
+            if self.compactLevelTopInset != oldValue {
+                self.invalidateGridLayout()
+            }
+        }
+    }
+
+    public var onTargetLevelChanged: ((MediaGridLevel) -> Void)? {
+        didSet {
+            self.reportedTargetLevel = self.targetLevel
+        }
+    }
+    private var reportedTargetLevel: MediaGridLevel?
+    private var interactiveTopInset: CGFloat = 0.0
+    private var headerFrame: CGRect = .zero
+
     public var cellAspect: CGFloat = 1.0 {
         didSet {
             if self.cellAspect != oldValue {
@@ -141,6 +158,20 @@ public final class MediaGridView: UIView {
     public var onDidEndDragging: (() -> Void)?
     public var bounces = true
     public var onZoomingChanged: ((Bool) -> Void)?
+    public var onZoomFrame: (() -> Void)?
+
+    public var zoomContentMinY: CGFloat? {
+        guard let transition = self.transition else {
+            return nil
+        }
+        var minY = CGFloat.greatestFiniteMagnitude
+        for layer in [transition.outgoing, transition.incoming] where layer.opacity > 0.0 && !layer.isHidden {
+            for (_, cell) in layer.visibleCells where !cell.isHidden {
+                minY = min(minY, layer.convert(cell.frame, to: self.layer).minY - self.bounds.minY)
+            }
+        }
+        return minY == CGFloat.greatestFiniteMagnitude ? nil : minY
+    }
     private var reportedZooming = false
     public let overlayView = UIView()
 
@@ -177,17 +208,117 @@ public final class MediaGridView: UIView {
         }
     }
 
+    public var cameraLevels: Set<MediaGridLevel> = [.three] {
+        didSet {
+            if self.cameraLevels != oldValue {
+                self.endInteraction()
+                self.invalidateGridLayout()
+            }
+        }
+    }
+
+    public var accessoryView: UIView? {
+        didSet {
+            if self.accessoryView !== oldValue {
+                self.endInteraction()
+                oldValue?.removeFromSuperview()
+                if let accessoryView = self.accessoryView {
+                    self.engine.contentHost.addSubview(accessoryView)
+                }
+                self.invalidateGridLayout()
+            }
+        }
+    }
+
+    public var accessoryLevels: Set<MediaGridLevel> = [.three, .five] {
+        didSet {
+            if self.accessoryLevels != oldValue {
+                self.endInteraction()
+                self.invalidateGridLayout()
+            }
+        }
+    }
+
+    public var compactLevelsRequestSharpImages: Bool = false {
+        didSet {
+            if self.compactLevelsRequestSharpImages != oldValue {
+                self.activeLayoutLayer.compactRequestsSharpImages = self.compactLevelsRequestSharpImages
+                self.spareLayoutLayer?.compactRequestsSharpImages = self.compactLevelsRequestSharpImages
+                if !self.layoutLevel.isInteractive {
+                    self.requestVisibleSharpImages()
+                    self.updatePrefetch(offset: self.engine.offset)
+                }
+            }
+        }
+    }
+
+    public var isScrollingLockedAtTop: Bool = false {
+        didSet {
+            if self.isScrollingLockedAtTop == oldValue {
+                return
+            }
+            if self.isScrollingLockedAtTop {
+                self.stopScrollAnimation()
+                self.engine.isScrollEnabled = false
+                if self.engine.offset != 0.0 {
+                    self.setContentOffset(0.0)
+                }
+            } else {
+                self.engine.isScrollEnabled = self.transition == nil && self.pinch == nil && !self.isSelecting
+            }
+        }
+    }
+
+    public var availableLevels: [MediaGridLevel] = MediaGridLevel.allCases {
+        didSet {
+            let sorted = self.availableLevels.sorted()
+            if sorted.isEmpty {
+                self.availableLevels = oldValue
+                return
+            }
+            if sorted != self.availableLevels {
+                self.availableLevels = sorted
+                return
+            }
+            if sorted != oldValue, !sorted.contains(self.level) {
+                self.setLevel(self.level, animated: false)
+            }
+        }
+    }
+
+    public var isSelectionPanEnabled: Bool = true {
+        didSet {
+            if self.isSelectionPanEnabled != oldValue {
+                self.updateGestureAvailability()
+            }
+        }
+    }
+
     private let tapRecognizer = UITapGestureRecognizer()
     let selectionGesture = MediaGridSelectionGesture()
     private let pinchRecognizer = UIPinchGestureRecognizer()
     private let pinchDelegate = MediaGridPinchDelegate()
     private let touchFilter = MediaGridTouchFilter()
-    private var lastTopInset: CGFloat?
 
     private static let cameraSlots: Set<MediaGridSlot> = [MediaGridSlot(row: 0, column: 0), MediaGridSlot(row: 1, column: 0)]
 
+    private func cameraSlots(for level: MediaGridLevel) -> Set<MediaGridSlot> {
+        return self.cameraLevels.contains(level) && self.cameraView != nil ? MediaGridView.cameraSlots : []
+    }
+
+    private func accessorySlots(for level: MediaGridLevel) -> Set<MediaGridSlot> {
+        guard self.accessoryView != nil, self.accessoryLevels.contains(level) else {
+            return []
+        }
+        let column = self.cameraSlots(for: level).isEmpty ? 0 : 1
+        guard column < level.columns else {
+            return []
+        }
+        return [MediaGridSlot(row: 0, column: column)]
+    }
+
     private func reservedSlots(for level: MediaGridLevel) -> Set<MediaGridSlot> {
-        return level.showsCamera && self.cameraView != nil ? MediaGridView.cameraSlots : []
+        return self.cameraSlots(for: level).union(self.accessorySlots(for: level))
     }
 
     public init(dataSource: MediaGridDataSource, cellFactory: @escaping () -> MediaGridCellLayer) {
@@ -234,7 +365,7 @@ public final class MediaGridView: UIView {
             if began {
                 self.stopScrollAnimation()
             }
-            self.engine.isScrollEnabled = isEnabled && self.transition == nil && self.pinch == nil
+            self.engine.isScrollEnabled = isEnabled && self.transition == nil && self.pinch == nil && !self.isScrollingLockedAtTop
             if began {
                 self.onSelectionPanBegan?()
             }
@@ -490,7 +621,7 @@ public final class MediaGridView: UIView {
         self.stopMotion()
         let previousLevel = self.level
         if rotates {
-            let target = self.level.rotated(toLandscape: isLandscape)
+            let target = self.level.rotated(toLandscape: isLandscape, within: self.availableLevels)
             if target != self.level {
                 self.level = target
                 self.layoutLevel = target
@@ -522,6 +653,7 @@ public final class MediaGridView: UIView {
             self.updateGestureAvailability()
             self.onLevelChanged?(self.level)
         }
+        self.noteTargetLevel()
     }
 
     private func stopMotion() {
@@ -600,6 +732,27 @@ public final class MediaGridView: UIView {
         if isZooming != self.reportedZooming {
             self.reportedZooming = isZooming
             self.onZoomingChanged?(isZooming)
+            self.onZoomFrame?()
+        }
+        self.noteTargetLevel()
+    }
+
+    public var targetLevel: MediaGridLevel {
+        if let pinch = self.pinch, pinch.isTracking {
+            return pinch.state.settle(velocity: 0.0)
+        }
+        if let transition = self.transition {
+            let progress = transition.destination ?? transition.progress
+            return progress >= 0.5 ? transition.targetLevel : transition.sourceLevel
+        }
+        return self.pinch != nil ? self.layoutLevel : self.level
+    }
+
+    private func noteTargetLevel() {
+        let target = self.targetLevel
+        if target != self.reportedTargetLevel {
+            self.reportedTargetLevel = target
+            self.onTargetLevelChanged?(target)
         }
     }
 
@@ -612,10 +765,11 @@ public final class MediaGridView: UIView {
 
     private var scrollAnimation: (from: CGFloat, start: CFTimeInterval)?
     private var scrollAnimationLink: CADisplayLink?
+    private var velocityTransfer: (velocity: CGFloat, start: CFTimeInterval)?
     var _testAllowsWindowlessScrollAnimation = false
 
     public var isAnimatingScroll: Bool {
-        return self.scrollAnimation != nil
+        return self.scrollAnimation != nil || self.velocityTransfer != nil
     }
 
     public func scrollToTop(animated: Bool) {
@@ -641,13 +795,59 @@ public final class MediaGridView: UIView {
         }
     }
 
+    public func transferVelocity(_ velocity: CGFloat) {
+        guard velocity > 0.0, velocity.isFinite, self.gridLayout != nil, self.window != nil || self._testAllowsWindowlessScrollAnimation, !self.isScrollingLockedAtTop else {
+            return
+        }
+        self.stopScrollAnimation()
+        self.endInteraction()
+        self.engine.haltMotionInPlace()
+        self.velocityTransfer = (velocity, self.motionClock())
+        if self.window != nil {
+            let link = CADisplayLink(target: MediaGridDisplayLinkTarget(self), selector: #selector(MediaGridDisplayLinkTarget.tick))
+            link.add(to: .main, forMode: .common)
+            self.scrollAnimationLink = link
+        }
+    }
+
+    private func stepVelocityTransfer() {
+        guard let transfer = self.velocityTransfer else {
+            return
+        }
+        let t = max(0.0, self.motionClock() - transfer.start)
+        let velocity = transfer.velocity * 15.0 * CGFloat(pow(MediaGridView.velocityTransferDecelerationRate, 1000.0 * t))
+        let maxOffset = max(0.0, self.contentHeight - self.bounds.height)
+        var offset = self.engine.offset + velocity
+        var ended = abs(velocity) < 0.1
+        if offset >= maxOffset {
+            offset = maxOffset
+            ended = true
+        }
+        if ended {
+            self.stopScrollAnimation()
+        }
+        self.engine.setOffset(offset)
+        self.scrolled(to: offset)
+    }
+
+    private static let velocityTransferDecelerationRate: Double = 0.998
+
+    func _testStepTransferredVelocity() {
+        self.stepVelocityTransfer()
+    }
+
     private func stopScrollAnimation() {
         self.scrollAnimation = nil
+        self.velocityTransfer = nil
         self.scrollAnimationLink?.invalidate()
         self.scrollAnimationLink = nil
     }
 
     fileprivate func stepScrollAnimation() {
+        if self.velocityTransfer != nil {
+            self.stepVelocityTransfer()
+            return
+        }
         guard let animation = self.scrollAnimation else {
             self.stopScrollAnimation()
             return
@@ -722,6 +922,9 @@ public final class MediaGridView: UIView {
         if let cameraView = self.cameraView, view.isDescendant(of: cameraView) {
             return false
         }
+        if let accessoryView = self.accessoryView, view.isDescendant(of: accessoryView) {
+            return false
+        }
         return true
     }
 
@@ -752,22 +955,22 @@ public final class MediaGridView: UIView {
             self.onTapItem?(index)
             self.onTapItemAt?(index, point)
             self.updateSelectionForVisibleItems()
-        } else if self.isZoomEnabled, let target = self.layoutLevel.zoomedIn {
+        } else if self.isZoomEnabled, let target = self.layoutLevel.zoomedIn(within: self.availableLevels) {
             self.setLevel(target, animated: true, anchor: MediaGridZoomAnchor(index: index, pointInView: point))
         }
     }
 
     public var canZoomIn: Bool {
-        return self.isZoomEnabled && self.level.zoomedIn != nil
+        return self.isZoomEnabled && self.level.zoomedIn(within: self.availableLevels) != nil
     }
 
     public var canZoomOut: Bool {
-        return self.isZoomEnabled && self.level.zoomedOut != nil
+        return self.isZoomEnabled && self.level.zoomedOut(within: self.availableLevels) != nil
     }
 
     public func zoomIn() {
         self.endInteraction()
-        guard self.isZoomEnabled, let target = self.level.zoomedIn else {
+        guard self.isZoomEnabled, let target = self.level.zoomedIn(within: self.availableLevels) else {
             return
         }
         self.setLevel(target, animated: true, anchor: self.centerAnchor())
@@ -775,7 +978,7 @@ public final class MediaGridView: UIView {
 
     public func zoomOut() {
         self.endInteraction()
-        guard self.isZoomEnabled, let target = self.level.zoomedOut else {
+        guard self.isZoomEnabled, let target = self.level.zoomedOut(within: self.availableLevels) else {
             return
         }
         self.setLevel(target, animated: true, anchor: self.centerAnchor())
@@ -810,6 +1013,7 @@ public final class MediaGridView: UIView {
     }
 
     public func setLevel(_ level: MediaGridLevel, animated: Bool, anchor: MediaGridZoomAnchor? = nil) {
+        let level = level.nearest(within: self.availableLevels)
         self.endInteraction()
         self.rotationAnchor = nil
         guard level != self.level else {
@@ -822,6 +1026,7 @@ public final class MediaGridView: UIView {
             self.invalidateGridLayout()
             self.updateGridLayout()
             self.onLevelChanged?(level)
+            self.noteTargetLevel()
             return
         }
         let relative = self.relativePosition(of: resolvedAnchor)
@@ -833,6 +1038,7 @@ public final class MediaGridView: UIView {
             self.needsLayoutRebuild = true
             self.updateGridLayout()
             self.onLevelChanged?(level)
+            self.noteTargetLevel()
             return
         }
         let transition = self.beginTransition(to: level, source: source, anchor: resolvedAnchor, relativePosition: relative, binding: 0.0 ... 1.0)
@@ -842,9 +1048,25 @@ public final class MediaGridView: UIView {
             }
             self.finishTransition()
         })
+        self.noteTargetLevel()
+    }
+
+    private func showsHeader(at level: MediaGridLevel) -> Bool {
+        return level.isInteractive || self.compactLevelTopInset == nil
+    }
+
+    private func levelGeometry(_ geometry: MediaGridGeometry, level: MediaGridLevel) -> MediaGridGeometry {
+        var geometry = geometry
+        if level.isInteractive {
+            geometry.topInset = self.interactiveTopInset
+        } else {
+            geometry.topInset = self.compactLevelTopInset ?? self.interactiveTopInset
+        }
+        return geometry
     }
 
     private func makeLayout(level: MediaGridLevel, geometry: MediaGridGeometry, requestsTable: Bool = true) -> MediaGridLayout {
+        let geometry = self.levelGeometry(geometry, level: level)
         if level == .one {
             let key = MediaGridAspectTable.Key(geometry: geometry)
             let table = self.aspectTables.first(where: { $0.key == key }) ?? self.aspectTables.first
@@ -985,6 +1207,7 @@ public final class MediaGridView: UIView {
         let shift = sourceOffset - targetOffset
 
         let incoming = self.spareLayoutLayer ?? MediaGridLayoutLayer(dataSource: self.dataSource, pool: self.pool)
+        incoming.compactRequestsSharpImages = self.compactLevelsRequestSharpImages
         self.spareLayoutLayer = nil
         incoming.isItemSelected = self.isItemSelected
         incoming.suspendsSharpRequests = false
@@ -1001,8 +1224,8 @@ public final class MediaGridView: UIView {
         var cameraRole: MediaGridZoomTransition.CameraRole = .none
         var cameraAlpha: (CGFloat, CGFloat) = (0.0, 0.0)
         if let cameraView = self.cameraView {
-            let sourceShows = !self.reservedSlots(for: sourceLevel).isEmpty
-            let targetSlots = self.reservedSlots(for: level)
+            let sourceShows = !self.cameraSlots(for: sourceLevel).isEmpty
+            let targetSlots = self.cameraSlots(for: level)
             let targetFrame = (target as? MediaGridUniformLayout)?.reservedFrame(targetSlots)
             if sourceShows, !targetSlots.isEmpty, let frame = targetFrame {
                 cameraRole = .moving(from: cameraView.frame, to: frame.offsetBy(dx: 0.0, dy: shift))
@@ -1019,6 +1242,22 @@ public final class MediaGridView: UIView {
             }
         }
 
+        self.accessoryView?.isHidden = true
+
+        var headerRole: MediaGridZoomTransition.CameraRole = .none
+        if let headerView = self.headerView, self.headerFrame.height > 0.0 {
+            let sourceShows = self.showsHeader(at: sourceLevel)
+            let targetShows = self.showsHeader(at: level)
+            if sourceShows && !targetShows {
+                headerRole = .outgoing
+            } else if !sourceShows && targetShows {
+                headerRole = .incoming
+                headerView.layer.transform = CATransform3DIdentity
+                headerView.frame = self.headerFrame.offsetBy(dx: 0.0, dy: shift)
+                headerView.isHidden = false
+            }
+        }
+
         var cameraTakesPart = true
         if case .none = cameraRole {
             cameraTakesPart = false
@@ -1026,6 +1265,11 @@ public final class MediaGridView: UIView {
         let transition = MediaGridZoomTransition(sourceLevel: sourceLevel, targetLevel: level, sourceLayout: source, outgoing: self.activeLayoutLayer, outgoingLocalAnchor: anchorPoint, incoming: incoming, incomingLocalAnchor: CGPoint(x: anchorPoint.x, y: anchorPoint.y - shift), anchorPoint: anchorPoint, viewportSize: CGSize(width: width, height: height), scale: scale, heightRatio: heightRatio, targetLayout: target, targetOffset: targetOffset, camera: cameraTakesPart ? self.cameraView : nil, cameraRole: cameraRole, cameraAlphaRange: cameraAlpha)
         transition.viewport = CGRect(x: 0.0, y: sourceOffset, width: width, height: height)
         transition.shift = shift
+        if case .none = headerRole {
+        } else {
+            transition.header = self.headerView
+            transition.headerRole = headerRole
+        }
         self.transition = transition
         self.transitionAnchor = (anchor, relativePosition)
         self.bindTransition(transition, covering: binding)
@@ -1160,7 +1404,7 @@ public final class MediaGridView: UIView {
             self.resetPrefetch()
             self.prefetchLayout = layout
         }
-        self.engine.isScrollEnabled = true
+        self.engine.isScrollEnabled = !self.isScrollingLockedAtTop
         self.updateGestureAvailability()
         self.applyAspects(notify: false)
         self.scrolled(to: self.engine.offset)
@@ -1171,6 +1415,7 @@ public final class MediaGridView: UIView {
             self.onLevelChanged?(self.level)
         }
         self.noteZoomingChanged()
+        self.noteTargetLevel()
     }
 
     private static func samePixelSizes(_ lhs: MediaGridLayout?, _ rhs: MediaGridLayout) -> Bool {
@@ -1187,7 +1432,7 @@ public final class MediaGridView: UIView {
         let idle = self.transition == nil && self.pinch == nil
         let interactive = self.layoutLevel.isInteractive
         self.tapRecognizer.isEnabled = idle && (interactive || self.isZoomEnabled)
-        self.selectionGesture.isEnabled = idle && interactive
+        self.selectionGesture.isEnabled = idle && interactive && self.isSelectionPanEnabled
         self.pinchRecognizer.isEnabled = self.isZoomEnabled
     }
 
@@ -1244,7 +1489,7 @@ public final class MediaGridView: UIView {
         let relativePosition: CGPoint
         if let transition = self.transition, let (anchor, relative) = self.transitionAnchor {
             transition.interrupt()
-            state = MediaGridPinchState(startLevel: transition.sourceLevel, anchor: anchor, toward: transition.targetLevel, startProgress: transition.progress)
+            state = MediaGridPinchState(startLevel: transition.sourceLevel, anchor: anchor, toward: transition.targetLevel, startProgress: transition.progress, levels: self.availableLevels)
             relativePosition = relative
         } else {
             let hostLayer = self.engine.contentHost.layer
@@ -1254,7 +1499,7 @@ public final class MediaGridView: UIView {
             guard let anchor = self.anchor(at: center) else {
                 return
             }
-            state = MediaGridPinchState(startLevel: self.layoutLevel, anchor: anchor)
+            state = MediaGridPinchState(startLevel: self.layoutLevel, anchor: anchor, levels: self.availableLevels)
             relativePosition = self.relativePosition(of: anchor)
         }
         self.pinch = PinchSession(state: state, relativePosition: relativePosition, isTracking: true)
@@ -1282,7 +1527,7 @@ public final class MediaGridView: UIView {
         let host = self.engine.contentHost.frame
         let point = CGPoint(x: anchor.pointInView.x - host.minX, y: anchor.pointInView.y - host.minY)
         var ranges: [Range<Int>] = []
-        for level in [self.layoutLevel.zoomedIn, self.layoutLevel.zoomedOut] {
+        for level in [self.layoutLevel.zoomedIn(within: self.availableLevels), self.layoutLevel.zoomedOut(within: self.availableLevels)] {
             guard let level else {
                 continue
             }
@@ -1358,6 +1603,8 @@ public final class MediaGridView: UIView {
         self.pinch = session
         self.drivePinch(from: result.from, to: result.to, progress: result.progress)
         self.applyOvershoot(session.state.overshoot, about: session.state.anchor.pointInView)
+        self.noteTargetLevel()
+        self.onZoomFrame?()
     }
 
     private func drivePinch(from: MediaGridLevel, to: MediaGridLevel, progress: CGFloat) {
@@ -1410,7 +1657,7 @@ public final class MediaGridView: UIView {
                 let next = level == from ? to : from
                 let start = level == from ? progress : 1.0 - progress
                 self.beginTransition(to: next, source: source, anchor: anchor, relativePosition: session.relativePosition, binding: start ... start)
-            } else if let next = from > level ? level.zoomedOut : level.zoomedIn {
+            } else if let next = from > level ? level.zoomedOut(within: self.availableLevels) : level.zoomedIn(within: self.availableLevels) {
                 self.jumpLayout(to: next, anchor: anchor, relativePosition: session.relativePosition)
             } else {
                 return
@@ -1464,11 +1711,13 @@ public final class MediaGridView: UIView {
             let next = self.beginTransition(to: target, source: source, anchor: anchor.anchor, relativePosition: anchor.relativePosition, binding: start ... 1.0)
             next.apply(progress: start)
             self.settle(next, to: 1.0, velocity: self.transitionVelocity(stateVelocity, pair: pair, transition: next))
+            self.noteTargetLevel()
             return
         }
         let destination: CGFloat = target == transition.targetLevel ? 1.0 : 0.0
         self.bindTransition(transition, covering: min(transition.progress, destination) ... max(transition.progress, destination))
         self.settle(transition, to: destination, velocity: self.transitionVelocity(stateVelocity, pair: pair, transition: transition))
+        self.noteTargetLevel()
     }
 
     private func transitionVelocity(_ velocity: CGFloat, pair: (from: MediaGridLevel, to: MediaGridLevel, progress: CGFloat), transition: MediaGridZoomTransition) -> CGFloat {
@@ -1559,12 +1808,37 @@ public final class MediaGridView: UIView {
     }
     #endif
 
+    private func layoutHeader() {
+        guard let headerView = self.headerView else {
+            return
+        }
+        headerView.layer.transform = CATransform3DIdentity
+        headerView.frame = self.headerFrame
+        headerView.alpha = 1.0
+        headerView.isHidden = !self.showsHeader(at: self.layoutLevel)
+    }
+
+    private func layoutAccessory(layout: MediaGridLayout) {
+        guard let accessoryView = self.accessoryView else {
+            return
+        }
+        let slots = self.accessorySlots(for: self.layoutLevel)
+        if !slots.isEmpty, let frame = (layout as? MediaGridUniformLayout)?.reservedFrame(slots) {
+            accessoryView.isHidden = false
+            accessoryView.frame = frame
+        } else {
+            accessoryView.isHidden = true
+        }
+    }
+
     private func layoutCamera(layout: MediaGridLayout) {
+        self.layoutHeader()
+        self.layoutAccessory(layout: layout)
         guard let cameraView = self.cameraView else {
             return
         }
         cameraView.layer.transform = CATransform3DIdentity
-        if !self.reservedSlots(for: self.layoutLevel).isEmpty, let frame = (layout as? MediaGridUniformLayout)?.reservedFrame(MediaGridView.cameraSlots) {
+        if !self.cameraSlots(for: self.layoutLevel).isEmpty, let frame = (layout as? MediaGridUniformLayout)?.reservedFrame(MediaGridView.cameraSlots) {
             cameraView.isHidden = false
             cameraView.alpha = 1.0
             cameraView.frame = frame
@@ -1633,15 +1907,22 @@ public final class MediaGridView: UIView {
         }
         let insets = self.geometryInsets
         let headerHeight = max(0.0, self.headerHeight)
-        let topInset = insets.top + headerHeight
-        let geometry = MediaGridGeometry(width: size.width, sideInset: max(insets.left, insets.right), topInset: topInset, bottomInset: insets.bottom, spacing: 1.0, scale: self.displayScale)
-        self.headerView?.frame = CGRect(x: 0.0, y: insets.top, width: size.width, height: headerHeight)
+        self.interactiveTopInset = insets.top + headerHeight
+        let baseGeometry = MediaGridGeometry(width: size.width, sideInset: max(insets.left, insets.right), topInset: self.interactiveTopInset, bottomInset: insets.bottom, spacing: 1.0, scale: self.displayScale)
+        let headerFrame = CGRect(x: 0.0, y: insets.top, width: size.width, height: headerHeight)
         if let transition = self.transition {
-            if !self.needsLayoutRebuild && transition.targetLayout.geometry == geometry {
+            if !self.needsLayoutRebuild && transition.targetLayout.geometry == self.levelGeometry(baseGeometry, level: transition.targetLevel) && headerFrame == self.headerFrame {
                 return
             }
             self.finishTransition()
         }
+        self.headerFrame = headerFrame
+        if let headerView = self.headerView {
+            headerView.frame = headerFrame
+            headerView.isHidden = !self.showsHeader(at: self.layoutLevel)
+        }
+        let geometry = self.levelGeometry(baseGeometry, level: self.layoutLevel)
+        let topInset = geometry.topInset
         if self.pinch != nil && (self.needsLayoutRebuild || self.gridLayout?.geometry != geometry) {
             self.completeZoom()
         }
@@ -1662,7 +1943,7 @@ public final class MediaGridView: UIView {
             if let anchor, anchor.index < layout.count {
                 let frame = layout.frame(at: anchor.index)
                 anchoredOffset = (frame.minY + anchor.fraction * frame.height - geometry.topInset, anchor.index, anchor.fraction)
-            } else if let lastTopInset = self.lastTopInset, lastTopInset != topInset, self.engine.offset > 0.0, self.pendingContentOffset == nil {
+            } else if let lastTopInset = self.gridLayout?.geometry.topInset, lastTopInset != topInset, self.engine.offset > 0.0, self.pendingContentOffset == nil {
                 compensatedOffset = max(0.0, self.engine.offset + (topInset - lastTopInset))
             }
             if let zoom = self.pendingZoom {
@@ -1672,7 +1953,6 @@ public final class MediaGridView: UIView {
                 let point = CGPoint(x: zoom.anchor.pointInView.x - host.minX, y: zoom.anchor.pointInView.y - host.minY)
                 zoomOffset = MediaGridZoomMath.targetOffset(anchor: MediaGridZoomAnchor(index: zoom.anchor.index, pointInView: point), in: layout, viewportHeight: size.height, relativePosition: zoom.relativePosition)
             }
-            self.lastTopInset = topInset
             self.motionSample = nil
             self.resetPrefetch()
             self.gridLayout = layout
@@ -1897,7 +2177,7 @@ public final class MediaGridView: UIView {
         guard let layout = self.gridLayout else {
             return
         }
-        if self.defersCellBinding || self.isCellBindingScheduled || self.isMovingFast || !self.layoutLevel.isInteractive {
+        if self.defersCellBinding || self.isCellBindingScheduled || self.isMovingFast || !self.requestsSharpImages(at: self.layoutLevel) {
             return
         }
         let sizing = self.prefetchLayout ?? layout
@@ -1970,6 +2250,25 @@ public final class MediaGridView: UIView {
             self.activeLayoutLayer.updateVisibleRange(range, priority: priority)
         }
         self.pool.setVisibleCount(self.activeLayoutLayer.visibleCells.count)
+        self.noteVisibleRange(priority)
+    }
+
+    public var visibleIndexRange: Range<Int>? {
+        guard let layout = self.gridLayout, self.bounds.height > 0.0 else {
+            return nil
+        }
+        return layout.indexRange(intersecting: CGRect(x: 0.0, y: self.engine.offset, width: self.bounds.width, height: self.bounds.height))
+    }
+
+    public var onVisibleRangeChanged: ((Range<Int>) -> Void)?
+    private var lastReportedVisibleRange: Range<Int>?
+
+    private func noteVisibleRange(_ range: Range<Int>) {
+        if range == self.lastReportedVisibleRange {
+            return
+        }
+        self.lastReportedVisibleRange = range
+        self.onVisibleRangeChanged?(range)
     }
 
     private func scheduleCellBinding() {
@@ -1992,6 +2291,10 @@ public final class MediaGridView: UIView {
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
         CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
+    private func requestsSharpImages(at level: MediaGridLevel) -> Bool {
+        return level.isInteractive || self.compactLevelsRequestSharpImages
     }
 
     private func windowMargin(level: MediaGridLevel) -> CGFloat {

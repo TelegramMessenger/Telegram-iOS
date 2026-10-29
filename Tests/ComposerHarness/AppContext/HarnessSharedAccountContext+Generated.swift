@@ -26,7 +26,6 @@ import MultiAnimationRenderer
 import Photos
 import TextFormat
 import WalletContext
-import LottieSettings
 import Postbox
 import AccountContext
 
@@ -150,6 +149,9 @@ extension HarnessSharedAccountContext {
     }
     public func makeChatMessagePreviewItem(context: AccountContext, messages: [EngineMessage], theme: PresentationTheme, strings: PresentationStrings, wallpaper: TelegramWallpaper, fontSize: PresentationFontSize, chatBubbleCorners: PresentationChatBubbleCorners, dateTimeFormat: PresentationDateTimeFormat, nameOrder: PresentationPersonNameOrder, forcedResourceStatus: FileMediaResourceStatus?, tapMessage: ((EngineMessage) -> Void)?, clickThroughMessage: ((UIView?, CGPoint?) -> Void)?, backgroundNode: ASDisplayNode?, availableReactions: AvailableReactions?, accountPeer: EnginePeer?, isCentered: Bool, isPreview: Bool, isStandalone: Bool, rank: String?, rankRole: ChatRankInfoScreenRole?, isGiftMessageComposerPreview: Bool, activateGiftMessageInput: (() -> Void)?) -> ListViewItem {
         fatalError("harness: SharedAccountContext.makeChatMessagePreviewItem is not provided")
+    }
+    public func makeChatMessageFeedItem(context: AccountContext, messages: [EngineMessage], presentationData: PresentationData, accountPeer: EnginePeer?, actions: ChatMessageFeedItemActions) -> ListViewItem {
+        fatalError("harness: SharedAccountContext.makeChatMessageFeedItem is not provided")
     }
     public func makeChatMessageDateHeaderItem(context: AccountContext, timestamp: Int32, theme: PresentationTheme, strings: PresentationStrings, wallpaper: TelegramWallpaper, fontSize: PresentationFontSize, chatBubbleCorners: PresentationChatBubbleCorners, dateTimeFormat: PresentationDateTimeFormat, nameOrder: PresentationPersonNameOrder) -> ListViewItemHeader {
         fatalError("harness: SharedAccountContext.makeChatMessageDateHeaderItem is not provided")
@@ -739,7 +741,7 @@ extension HarnessSharedAccountContext {
     public func makeTextProcessingScreen( context: AccountContext, theme: PresentationTheme?, mode: TextProcessingScreenMode, inputText: ComposedRichMessage, copyResult: ((ComposedRichMessage) -> Void)?, translateChat: ((String) -> Void)? ) async -> ViewController {
         fatalError("harness: SharedAccountContext.makeTextProcessingScreen is not provided")
     }
-    public func makeCreateBotScreen( context: AccountContext, parentBot: EnginePeer.Id, initialUsername: String?, initialTitle: String?, openAutomatically: Bool, completion: @escaping (EnginePeer.Id?) -> Void ) async -> ViewController? {
+    public func makeCreateBotScreen( context: AccountContext, parentBot: EnginePeer.Id, initialUsername: String?, initialTitle: String?, openAutomatically: Bool, viaDeeplink: Bool, completion: @escaping (EnginePeer.Id?) -> Void ) async -> ViewController? {
         fatalError("harness: SharedAccountContext.makeCreateBotScreen is not provided")
     }
     public func makeEmojiStatusSelectionController(context: AccountContext, mode: EmojiStatusSelectionControllerMode, sourceView: UIView, emojiContent: Signal<AnyObject, NoError>, currentSelection: Int64?, color: UIColor?, destinationItemView: @escaping () -> UIView?) -> ViewController {

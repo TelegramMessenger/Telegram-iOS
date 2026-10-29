@@ -697,7 +697,9 @@ never use confirm-before-delete (`historyFillReconciles` covers private chats an
 `testChannelFillIsUnchanged`). A fill stores and closes the hole in its first transaction and resolves reply targets,
 emoji and stories in a follow-up started inside that transaction (master `51c8a7e596`, merged in 2026-10-24): it
 registers the stored messages waiting for a missing reference in `PendingMessageReferences` (views draw skeletons for
-them), and when it ends it releases them and rewrites them from their current rows so they redraw. The follow-up's
+them), and when it ends it releases them and rewrites them from their current rows so they redraw. Rich messages
+with a custom emoji whose file is not stored are rewritten then too, without registering (their previews draw such an
+emoji as its alt text, not a skeleton; `HistoryFillRichTextEmojiTests`). The follow-up's
 answers are stored only while none is older than `FetchedAnswerAge.maximum` (otherwise it fetches again), and reply
 targets deleted meanwhile are not stored. A forum or monoforum fill stores first too unless a fetched message's topic
 info is neither stored nor in the answer (`forumFillStoresFirst`); then it resolves first, as before (C3, fixed;
@@ -716,7 +718,9 @@ transaction that parses the answer, `historyFillReconciliation` reads the stored
 the fill started from (by id, or from the tag's date-ordered index in a tag fill), and each one the answer lacks is a
 candidate. `historyFillConfirmationPlan` takes at most `historyFillConfirmationLimit` (200) of them, nearest the edge
 first; with more, the fill closes only `closedRange`, cut just before the nearest left-over on each side (it always
-holds the edge), and the rest stays a hole for the next fill. The same transaction reads the `stableVersion` of each
+holds the edge), and makes the rest of `filledRange` a hole for the next fill, also where it was none: an earlier
+fill can have closed part of it over messages since deleted (one held across a cleared history and an account reset).
+The same transaction reads the `stableVersion` of each
 batch candidate and of each answer message already stored. With candidates, nothing is stored and no hole closes until
 `confirmStoredMessages` answers (through the fill's own source, so a preload fill confirms through its download
 session); a fill disposed meanwhile writes nothing. Then one transaction stores the answer without the messages deleted

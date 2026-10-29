@@ -10,7 +10,9 @@ value box, using `@testable import Postbox`; add new Postbox regression tests un
 
 `//submodules/TelegramCallsUI:TelegramCallsUITests` drives `SharedCallAudioContext` through a fake
 `ManagedAudioSession` (implementable from outside through `ManagedAudioSessionControl`'s public closure initializer).
-Creating the context builds a real tgcalls audio device, which is fine in the simulator test process.
+Creating the context builds a real tgcalls audio device, which is fine in the simulator test process. It also pins
+where the group call header puts its "speaking" line (`VideoChatTitleComponent.View.layoutActivityStatusNode`, with a
+real `ChatTitleActivityNode`; the component itself needs `PresentationStrings`).
 
 `//submodules/TelegramAudio:TelegramAudioTests` covers pure `ManagedAudioSessionType` helpers such as
 `voiceMessageRecording(beginWithTone:pauseMusicOnRecording:)` (the mapping for the Data & Storage "Pause Music While
@@ -46,6 +48,15 @@ title and its avatar, so a Saved Messages token draws the Saved Messages icon ra
 `PresentationStrings` cannot be built in a test process (it asserts without the app bundle's
 `PresentationStrings.data`), so the alias is strings-free and the title stays in `ContactMultiselectionController`.
 
+`//submodules/TelegramUI/Components/ChatTitleView:ChatTitleViewTests` covers `chatTitleLeadingIconsLayout`, the
+placement of the icons before a chat header's title: a secret chat's lock next to the name, and a third-party
+verification icon to the left of the lock, never on top of it.
+
+`//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests` covers the round video
+message camera's placement helpers (`VideoMessageCameraLayout.swift`): on iPhone Duo the preview kept above the chat's
+input panel and the trailing buttons clear of the status corner, and on every phone the touches that reach the panel
+above a bot keyboard, which the window does not report as input.
+
 `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests` covers `avatarGalleryUserEntries`, the one builder both
 user-gallery paths use. Slot 0 is the peer record's current photo, but `photos.getUserPhotos` keeps its order when an
 older photo is made the main one again (the server swaps a copy under a **new photo id** into that photo's place), so
@@ -57,6 +68,14 @@ copies the chosen photo's downloaded sizes to the returned photo's files (the re
 `TelegramUser.photo` from the returned photo, because the result's user list does not carry it for the account itself;
 otherwise every avatar downloads the photo again.
 
+`//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests` covers
+`chatSendStarsShownTopPeers`, the paid-reaction sheet's "Top Senders": the message's top reactors, most Stars first, cut
+to three only after dropping a sender whose peer is not stored locally (it has no name or avatar to draw); an anonymous
+sender needs no stored peer. The server sends only the top three plus the account's own entry, so a dropped sender
+leaves the sheet with two: what keeps three is the reactions poll (`AccountViewTracker.updateReactionsForMessageIds`)
+storing the users and chats it returns, since a sender who reached the leaderboard after the message was stored is known
+only from that response. No test covers that networked path.
+
 `//submodules/MediaPlayer:UniversalMediaPlayerTests` drives a real `ChunkMediaPlayerV2` (wait for
 `MediaPlayerNode.videoLayer`, which the node creates asynchronously, before constructing it) from an `.externalParts`
 promise. With no parts the player stays buffering, so the clock only moves on a seek; a part backed by an empty
@@ -65,6 +84,55 @@ keeps a 0.1 s end tolerance for HLS chunks that do not line up with the declared
 (`ChunkMediaPlayerV2.endTolerance`; do not remove it), so a video no longer than that is at its end from position 0 and
 is not played — its clock never moves, even on a later `play()`. Looping one would seek to where the clock already is,
 and that no-op `seek` re-runs the end check synchronously until the stack overflows.
+
+`//submodules/UndoUI:UndoUITests` covers `undoOverlayHorizontalLayout`, the undo toast's panel and text widths. A
+chat's presentation context carries its history list's side insets (the safe insets, left and right swapped), so the
+context's left inset widens the toast's margin less the Duo's side strip; with equal side insets the metrics are the
+previous ones.
+
+`//submodules/ContactsPeerItem:ContactsPeerItemTests` covers `ContactItemHighlighting`, the Contacts list's highlight of
+the chat a split view's detail pane shows. When the split goes away (folding iPhone Duo) it clears the selection with no
+chat and progress 0; a progress without a chat must count as no selection in progress, or every row on screen takes
+`1 - 0` as its highlight and stays gray, and a pressed row shows none.
+
+`//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests` covers `EntityKeyboardSideInsets.swift`, the
+emoji / stickers / GIFs keyboard's placement beside the Duo's side strip: the grid and the centred controls (group
+headers, the GIFs / Stickers / Emoji switcher) centre on the band between the side insets, and the side strips the pack
+rows are clipped by; with equal side insets the old expressions come out exactly. The clipping itself is checked on
+the Duo simulator.
+
+`//submodules/PasswordSetupUI:PasswordSetupUITests` covers `twoFactorDataInputHorizontalLayout`, the bands of the
+2FA data input screen per Duo posture: content, bottom button, and the text actions that take the hidden button's place
+(in the fields' row in Settings, in the button's frame in the login flow); with equal side insets all are the previous
+ones.
+
+`//submodules/ItemListUI:ItemListUITests` covers `itemListDisclosureLabelConstrainedWidth`, the room an
+`ItemListDisclosureItem` row leaves its trailing value after the title: the legacy reserve by default, or the
+`minimumLabelSpacing` a row names (Data and Storage's usage rows use 6pt, so «Использование трафика» and a compact
+size share a 390pt line; on 375pt and narrower the value truncates). Titles are never shortened for the value.
+
+`//submodules/LegacyMediaPickerUI:LegacyMediaPickerUITests` covers `DocumentPickerPresentation`, which tells when the
+system document picker of `legacyICloudFilePicker` ("Select from Files") is gone without a word to its delegate. The
+picker is presented over an invisible full-screen host that leaves only through the picker's callbacks. UIKit holds the
+picker's presentation back for up to 3 s, and a dismissal on the root controller meanwhile cancels it silently: the app
+lock does that when the app goes inactive with passcode auto-lock on, as for the Face ID prompt of a Files app locked with
+Face ID (#40, read from the code, not reproduced). The host then stayed and took every touch. A picker not on screen
+counts as lost only past that limit (or at once when UIKit released it), so one still held back is never cancelled. A
+`UIWindow` cannot be used in this hostless test process: it traps at exit, when UIKit invalidates its screen-based scene,
+so the picker-on-screen case has no test.
+
+`//submodules/TelegramUI/Components/RichTextEditorMediaView:RichTextEditorMediaViewTests` covers
+`MediaChromeLayout`, where the article editor's glass media buttons go: a tile's "…" keeps clear of the
+container's "+" and layout toggle (#28), checked over the real album layouts (`MosaicCellFrames`).
+
+`//submodules/TelegramPresentationData:TelegramPresentationDataTests` covers the theme settings' storage and the
+bubble-free mode's themes. With bubbles on, the stored bytes are master's (captured before the bubble-free fields
+existed). No builtin raw value an older build does not know reaches `"t"` or `"theme_v2"`, which older builds and both
+extensions force-unwrap at launch. The bubble-free theme is built and recoloured as the app does. Building a
+`PresentationTheme` works in the test process (`makePresentationTheme` takes a `MediaBox` on a temporary directory);
+`PresentationStrings` does not, so no `PresentationData` and no theme names in these tests.
+It also covers `dataSizeString`'s `compact` format ("48 МБ", "131 МБ", "27,2 ГБ", "1 ГБ" for 1000 MB), with a
+`DataSizeStringFormatting` built from plain `FormattedString`s instead of the app's strings.
 
 The RichTextEditor SwiftPM package keeps its own suite (`swift test` / `Scripts/iostest.sh`). MtProtoKit's suite
 (`//submodules/MtProtoKit:MtProtoKitTests`) also runs on macOS: `swift test` in `submodules/MtProtoKit` (the package's

@@ -1,5 +1,4 @@
 import Foundation
-import LottieSettings
 import UIKit
 import AsyncDisplayKit
 import Display
@@ -418,8 +417,7 @@ public final class ContextControllerActionsListActionItemNode: HighlightTracking
                     content: LottieComponent.AppBundleContent(name: iconAnimation.name),
                     color: titleColor,
                     startingPosition: iconAnimation.loop ? .begin : .end,
-                    loop: iconAnimation.loop,
-                    lottieSettings: self.context?.lottieRenderingSettings ?? .noAccountFallback
+                    loop: iconAnimation.loop
                 )),
                 environment: {},
                 containerSize: animatedIconSize
@@ -1780,6 +1778,14 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
     
     public var storedScrollingState: CGFloat? {
         return self.itemContainers.last?.storedScrollingState
+    }
+    
+    /// The submenu on top, when one has been pushed onto the root menu.
+    public var topPushedItemId: ObjectIdentifier? {
+        guard self.itemContainers.count > 1, let itemContainer = self.itemContainers.last else {
+            return nil
+        }
+        return ObjectIdentifier(itemContainer)
     }
     
     public init(

@@ -78,18 +78,21 @@ public struct MediaGridPinchState {
 
     public let startLevel: MediaGridLevel
     public let anchor: MediaGridZoomAnchor
+    private let levels: [MediaGridLevel]
     private let startPosition: CGFloat
     private var scale: CGFloat = 1.0
     private var rawPosition: CGFloat
     private(set) var current: (from: MediaGridLevel, to: MediaGridLevel, progress: CGFloat)
 
-    public init(startLevel: MediaGridLevel, anchor: MediaGridZoomAnchor) {
-        self.init(startLevel: startLevel, anchor: anchor, toward: startLevel, startProgress: 0.0)
+    public init(startLevel: MediaGridLevel, anchor: MediaGridZoomAnchor, levels: [MediaGridLevel] = MediaGridLevel.allCases) {
+        self.init(startLevel: startLevel, anchor: anchor, toward: startLevel, startProgress: 0.0, levels: levels)
     }
 
-    init(startLevel: MediaGridLevel, anchor: MediaGridZoomAnchor, toward target: MediaGridLevel, startProgress: CGFloat) {
+    init(startLevel: MediaGridLevel, anchor: MediaGridZoomAnchor, toward target: MediaGridLevel, startProgress: CGFloat, levels: [MediaGridLevel] = MediaGridLevel.allCases) {
         self.startLevel = startLevel
         self.anchor = anchor
+        let sorted = levels.sorted()
+        self.levels = sorted.isEmpty ? MediaGridLevel.allCases.sorted() : sorted
         let from = MediaGridPinchState.position(of: startLevel)
         let to = MediaGridPinchState.position(of: target)
         self.startPosition = from + (to - from) * min(1.25, max(-0.25, startProgress))
@@ -98,18 +101,16 @@ public struct MediaGridPinchState {
         self.current = self.resolve(self.startPosition)
     }
 
-    private static let levels: [MediaGridLevel] = MediaGridLevel.allCases.sorted()
-
     static func position(of level: MediaGridLevel) -> CGFloat {
         return log(CGFloat(level.columns))
     }
 
     private var bounds: (CGFloat, CGFloat) {
-        return (MediaGridPinchState.position(of: MediaGridPinchState.levels[0]), MediaGridPinchState.position(of: MediaGridPinchState.levels[MediaGridPinchState.levels.count - 1]))
+        return (MediaGridPinchState.position(of: self.levels[0]), MediaGridPinchState.position(of: self.levels[self.levels.count - 1]))
     }
 
     private func resolve(_ position: CGFloat) -> (from: MediaGridLevel, to: MediaGridLevel, progress: CGFloat) {
-        let levels = MediaGridPinchState.levels
+        let levels = self.levels
         let start = MediaGridPinchState.position(of: self.startLevel)
         if position > start + MediaGridPinchState.epsilon {
             for index in 1 ..< levels.count {
@@ -204,6 +205,8 @@ final class MediaGridZoomTransition {
     let camera: UIView?
     let cameraRole: CameraRole
     let cameraAlphaRange: (CGFloat, CGFloat)
+    var header: UIView?
+    var headerRole: CameraRole = .none
     private(set) var progress: CGFloat = 0.0
     private(set) var destination: CGFloat?
     var viewport: CGRect = .zero
@@ -279,7 +282,27 @@ final class MediaGridZoomTransition {
     }
 
     private func cameraTransform(_ progress: CGFloat, layer: CALayer) -> CATransform3D {
-        switch self.cameraRole {
+        return self.accessoryTransform(progress, role: self.cameraRole, layer: layer)
+    }
+
+    private func headerTransform(_ progress: CGFloat, layer: CALayer) -> CATransform3D {
+        return self.accessoryTransform(progress, role: self.headerRole, layer: layer)
+    }
+
+    private func headerAlpha(_ progress: CGFloat) -> CGFloat {
+        let clamped = min(1.0, max(0.0, progress))
+        switch self.headerRole {
+        case .outgoing:
+            return 1.0 - clamped
+        case .incoming:
+            return clamped
+        case .none, .moving:
+            return 1.0
+        }
+    }
+
+    private func accessoryTransform(_ progress: CGFloat, role: CameraRole, layer: CALayer) -> CATransform3D {
+        switch role {
         case .none, .moving:
             return CATransform3DIdentity
         case .outgoing:
@@ -325,6 +348,10 @@ final class MediaGridZoomTransition {
                 camera.layer.transform = self.cameraTransform(progress, layer: camera.layer)
             }
             camera.alpha = self.cameraAlpha(clamped)
+        }
+        if let header = self.header {
+            header.layer.transform = self.headerTransform(progress, layer: header.layer)
+            header.alpha = self.headerAlpha(progress)
         }
     }
 
@@ -389,6 +416,10 @@ final class MediaGridZoomTransition {
             }
             self.add(keyPath: "opacity", layer: camera.layer, from: NSNumber(value: Float(self.cameraAlpha(clampedFrom))), to: NSNumber(value: camera.layer.opacity))
         }
+        if let header = self.header {
+            self.add(keyPath: "transform", layer: header.layer, from: NSValue(caTransform3D: self.headerTransform(from, layer: header.layer)), to: NSValue(caTransform3D: header.layer.transform))
+            self.add(keyPath: "opacity", layer: header.layer, from: NSNumber(value: Float(self.headerAlpha(from))), to: NSNumber(value: header.layer.opacity))
+        }
         CATransaction.commit()
         self.springVelocity = 0.0
     }
@@ -452,6 +483,11 @@ final class MediaGridZoomTransition {
         if let camera = self.camera {
             for key in ["transform", "opacity", "position", "bounds"] {
                 camera.layer.removeAnimation(forKey: "mediaGridZoom.\(key)")
+            }
+        }
+        if let header = self.header {
+            for key in ["transform", "opacity"] {
+                header.layer.removeAnimation(forKey: "mediaGridZoom.\(key)")
             }
         }
     }
