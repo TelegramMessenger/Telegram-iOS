@@ -18,6 +18,13 @@ private func sortedUpdates(_ updates: [Api.Update]) -> [Api.Update] {
                 } else {
                     updatesByChannel[peerId]!.append(update)
                 }
+            case let .updateEditForumTopic(data):
+                let peerId = data.peer.peerId
+                if peerId.namespace == Namespaces.Peer.CloudChannel {
+                    updatesByChannel[peerId, default: []].append(update)
+                } else {
+                    otherUpdates.append(update)
+                }
             case let .updatePinnedForumTopic(updatePinnedForumTopicData):
                 let peerId = updatePinnedForumTopicData.peer.peerId
                 if updatesByChannel[peerId] == nil {
@@ -305,6 +312,8 @@ struct UpdateInterpreter {
                 self.applyPinnedSavedDialogs(updatePinnedSavedDialogsData)
             case let .updatePinnedForumTopic(updatePinnedForumTopicData):
                 self.applyPinnedForumTopic(updatePinnedForumTopicData)
+            case let .updateEditForumTopic(data):
+                self.applyEditForumTopic(data)
             case let .updateReadMessagesContents(updateReadMessagesContentsData):
                 self.applyReadMessagesContents(updateReadMessagesContentsData)
             case let .updateChannelReadMessagesContents(updateChannelReadMessagesContentsData):

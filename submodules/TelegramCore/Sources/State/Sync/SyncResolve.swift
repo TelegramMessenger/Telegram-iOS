@@ -69,6 +69,8 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                     }
                 }
             }
+        case let .UpdateForumTopic(peerId, threadId, _):
+            forumThreadIds.insert(PeerAndBoundThreadId(peerId: peerId, threadId: threadId))
         default:
             break
         }

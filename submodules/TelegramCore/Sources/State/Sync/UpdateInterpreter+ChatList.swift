@@ -60,6 +60,25 @@ extension UpdateInterpreter {
         }
     }
     
+    mutating func applyEditForumTopic(_ data: Api.Update.Cons_updateEditForumTopic) {
+        var components: [TelegramMediaActionType.ForumTopicEditComponent] = []
+        if let title = data.title {
+            components.append(.title(title))
+        }
+        if let iconEmojiId = data.iconEmojiId {
+            components.append(.iconFileId(iconEmojiId == 0 ? nil : iconEmojiId))
+        }
+        if let closed = data.closed {
+            components.append(.isClosed(closed == .boolTrue))
+        }
+        if let hidden = data.hidden {
+            components.append(.isHidden(hidden == .boolTrue))
+        }
+        if !components.isEmpty {
+            updatedState.addOperation(.UpdateForumTopic(peerId: data.peer.peerId, threadId: Int64(data.topicId), components: components))
+        }
+    }
+
     mutating func applyPinnedForumTopic(_ updatePinnedForumTopicData: Api.Update.Cons_updatePinnedForumTopic) {
         let isPinned = (updatePinnedForumTopicData.flags & (1 << 0)) != 0
         updatedState.addUpdatePinnedTopic(peerId: updatePinnedForumTopicData.peer.peerId, threadId: Int64(updatePinnedForumTopicData.topicId), isPinned: isPinned)

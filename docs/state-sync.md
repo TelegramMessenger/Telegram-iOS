@@ -294,6 +294,17 @@ on lines of its own; `updateState` records `updatedQts` only when qts differs fr
 `.applyThenAwaitGap` if `incomplete`, else `.apply` (`testFollowUpForEveryFlagCombination`); only `runProcessBatch`
 reads it (`grep -rn '\.followUp' Sources`).
 
+`updateEditForumTopic` (layer 233) becomes `UpdateForumTopic`, a content operation and batching barrier.
+The interpreter retains only present title/icon/closed/hidden fields as topic-edit components, including
+icon 0 (remove) and Bool false (clear). Channel edits share their channel's update ordering; bot edits stay
+in the ordinary update order. The topic is added to `resolveForumThreads` even without a message, so a
+missing info uses the existing `getForumTopicsByID` path, without manufacturing a partial topic. Cached
+infos need no request or peer validation. Unknown peers and failed/missing fetch results retain the
+existing resolver behavior; a later topic/history fetch supplies the current state. Replay updates only
+the supplied fields and preserves counters, read state, ownership, color and notification settings.
+Topic-edit service messages use the same replay helper; duplicate values cause no extra thread write.
+No service message is synthesized.
+
 ### The batch's follow-up and the gap wait
 
 `runProcessBatch` stores the pre-cached resources unless `.discard`, copies `removePossiblyDeliveredMessagesUniqueIds`
@@ -334,16 +345,16 @@ the latter. `replayFinalState` runs, in order:
    `applyDeleteMessages` passes `_internal_deleteMessages` an optional, hence escaping, thread-stats callback that
    writes an accumulator through `self`.
 4. `batchContentAndDeferStateOperations`: adjacent `.AddMessages` at one location merge; scheduled and quick-reply adds
-   accumulate; any of the other 80 content operations is a barrier that emits the pending batches in the fixed order
+   accumulate; any of the other 81 content operations is a barrier that emits the pending batches in the fixed order
    AddMessages, AddScheduledMessages, AddQuickReplyMessages, then itself (so their relative order within a run is not
    kept). `.UpdateState`, `.UpdateChannelState`, `.UpdateChannelInvalidationPts` and
    `.UpdateChannelSynchronizedUntilMessage` end no batch and go into `StateAdvance`, last value per kind and channel
    (`ReplayBatchingTests`).
-5. `applyContentOperations`: 87 labels, no default. `walletTonConnectEvents(operation:)` runs first for each operation;
+5. `applyContentOperations`: 88 labels, no default. `walletTonConnectEvents(operation:)` runs first for each operation;
    then a read-state operation for a stored non-member channel (not a monoforum) is skipped (invariant 30);
    `.UpdateAttachMenuBots` and `.UpdateWalletTonConnectEvent` do nothing; the four state labels are unreachable; the
-   other 81 call one family method: Messages 19, Settings 11, Payments 8, ReadStates 8, Calls 7, Peers 7, ChatList 6,
-   Threads 5, Stories 4, SecretChats 3, Typing 3.
+   other 82 call one family method: Messages 19, Settings 11, Payments 8, ReadStates 8, Calls 7, Peers 7, ChatList 6,
+   Threads 6, Stories 4, SecretChats 3, Typing 3.
 6. `applyStateAdvance`, after all content: the account state (`applyUpdateState` force-casts the stored state and keeps
    the stored date under `keepsStoredDate`), then every channel pts, every `invalidatedPts`, every
    `synchronizedUntilMessageId`. Channel writes create a missing `ChannelState` (pts 0 for the last two) and overwrite
