@@ -152,6 +152,19 @@ final class VisibleRectNotificationTests: XCTestCase {
         XCTAssertEqual(counter.nils, 1, "a row dropped by a rebuild was never reported invisible")
     }
 
+    /// A rebuild drops the live window too: a visible row that is not in the new collection, which only the list held,
+    /// is reported invisible before it is let go.
+    func testARebuildReportsADroppedLiveRowInvisible() {
+        let counter = NilCounter()
+        let dropped = NilCountingItem(counter: counter)
+        let others = (0..<20).map { _ in VisibleRectRecordingItem(id: UUID(), height: rowHeight) }
+        let fixture = VirtualListFixture(viewport: viewport, items: [dropped] + others)
+        XCTAssertEqual(counter.nils, 0, "precondition: the row is visible")
+
+        fixture.listView.items = others
+        XCTAssertEqual(counter.nils, 1, "a live row dropped by a rebuild was never reported invisible")
+    }
+
     /// A list let go while a row fades out reports the row invisible too.
     func testAListLetGoMidExitReportsItsDepartingRowsInvisible() {
         let counter = NilCounter()

@@ -2768,9 +2768,13 @@ public final class CoreVirtualListView: UIView {
     }
 
     private func rebuildFromScratch() {
+        // Held until they are reported: the window, ghosts and carries this drops may be their last owners.
         let departingViewsBeforeReset = departingVisibleViews.allObjects
+        let visibleViewsBeforeReset = visibleRectNotifiedViews.allObjects
         defer {
-            notifyVisibleRects()
+            withExtendedLifetime(visibleViewsBeforeReset) {
+                notifyVisibleRects()
+            }
             refreshReachedLoadedEdges()
         }
         // A rebuild re-anchors at index 0, like a full replace: nothing it builds is held.
@@ -2787,7 +2791,6 @@ public final class CoreVirtualListView: UIView {
         crossingOverlay.subviews.forEach { $0.removeFromSuperview() }
         exitOverlay.subviews.forEach { $0.removeFromSuperview() }
         carouselExitOverlay.subviews.forEach { $0.removeFromSuperview() }
-        // Held through the sweep: the ghosts and carries just dropped may have been their last owners.
         withExtendedLifetime(departingViewsBeforeReset) {
             reportEndedDepartures()
         }
@@ -3292,10 +3295,22 @@ public final class CoreVirtualListView: UIView {
     /// not go blank while the row fades); `reportEndedDepartures()` then delivers their `nil`.
     private let departingVisibleViews = NSHashTable<UIView>.weakObjects()
 
-    /// A list let go while rows fade out on its overlays reports them invisible: nothing else would.
+    /// A list let go while rows fade out on its overlays reports them invisible: nothing else would. On the main thread:
+    /// its owners are display nodes, which can be released elsewhere, and a report sets an item node's visibility.
     deinit {
-        for view in departingVisibleViews.allObjects {
-            (view as? CoreListItemView)?.visibleRectUpdated(nil)
+        let views = departingVisibleViews.allObjects
+        guard !views.isEmpty else {
+            return
+        }
+        let report = {
+            for view in views {
+                (view as? CoreListItemView)?.visibleRectUpdated(nil)
+            }
+        }
+        if Thread.isMainThread {
+            report()
+        } else {
+            DispatchQueue.main.async(execute: report)
         }
     }
 

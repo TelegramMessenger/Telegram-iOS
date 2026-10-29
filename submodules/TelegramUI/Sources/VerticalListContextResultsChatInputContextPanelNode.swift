@@ -151,6 +151,11 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
     /// The turn's first animated transition that changed the first loaded row: a slide to another row runs on it, with the
     /// rows that pass moved.
     private var turnFirstRowChangeTransition: CoreListTransition?
+    /// Whether a pass of the turn changed the list's size or insets: the panel resized, the keyboard moved (every frame
+    /// of an interactive drag). Rows it moves move with all the content; a first row that moves in a turn without it
+    /// (a widget's height report re-stacking the rows) jumped.
+    private var turnChangedGeometry = false
+    private var lastGeometry: (size: CGSize, insets: UIEdgeInsets)?
     private var hasTurn = false
     private let turnCommitMarker = CALayer()
     private let listView: CoreVirtualListView
@@ -326,12 +331,17 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
             self.turnBackgroundBefore = self.backgroundBeforePass()
             self.turnBackgroundTransition = .immediate
             self.turnFirstRowChangeTransition = nil
+            self.turnChangedGeometry = false
             self.hasTurn = true
             self.turnCommitMarker.opacity = self.turnCommitMarker.opacity == 1.0 ? 0.5 : 1.0
         }
         if self.turnBackgroundTransition.isImmediate, !transition.isImmediate {
             self.turnBackgroundTransition = transition
         }
+        if let lastGeometry = self.lastGeometry, lastGeometry.size != size || lastGeometry.insets != insets {
+            self.turnChangedGeometry = true
+        }
+        self.lastGeometry = (size, insets)
         let firstRowBefore = self.firstLoadedRow
         self.listView.applyChanges(items: items, newSize: size, newInsets: insets, transition: appears ? .immediate : transition)
         if self.turnFirstRowChangeTransition == nil, !transition.isImmediate, self.firstLoadedRow !== firstRowBefore {
@@ -502,8 +512,8 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
     ///   the glass already carries exactly the row's slides, its animations run on: restarting the gap's ease on every
     ///   widget height report stretched it and broke its speed. A row that JUMPS (its resting place moves with no slide
     ///   of its own: an immediate pass, a widget's height report re-stacking the rows, often a commit after the results
-    ///   arrived and while the row still fades in) while the glass is still sliding to it is not followed: the glass
-    ///   moves to it from where it is, as to another row, below. A glass already on its row stays on it.
+    ///   arrived and while the row still fades in) is not followed: the glass moves to it from where it is, as to another
+    ///   row, below. A turn that changed the list's size or insets moves all the content, so there the glass rides it.
     /// - Another first row that slides into first place this turn (one above it deleted, say): the glass rides its slide
     ///   too, closing the gap it had from it on the curve of the pass that changed the first row.
     /// - Another first row otherwise (one inserted above it, new results): the glass slides from where it was to the new
@@ -520,10 +530,9 @@ final class VerticalListContextResultsChatInputContextPanelNode: ChatInputContex
             return
         }
         let sameRow = firstRow === before.firstRow
-        // On its row, the glass stays on it whatever moves it: an inset or size pass moves all the content at once, every
-        // frame of an interactive keyboard drag. Off it, mid-slide, it is not dragged along by the row's jump.
-        let offItsRow = before.glassGapFromFirstRow.map { abs($0) > 0.5 } ?? false
-        let rowJumped = sameRow && offItsRow && !Self.slidesThisTurn(firstRow.layer) && before.firstRowSettledTop.map { abs(self.listView.settledFrame(of: firstRow).minY - $0) > 0.5 } == true
+        // A size or inset pass moves all the content at once (every frame of an interactive keyboard drag): the glass rides
+        // it, and a slide it has runs on. Without one, a first row that moved with no slide of its own jumped.
+        let rowJumped = sameRow && !self.turnChangedGeometry && !Self.slidesThisTurn(firstRow.layer) && before.firstRowSettledTop.map { abs(self.listView.settledFrame(of: firstRow).minY - $0) > 0.5 } == true
         if sameRow, !rowJumped, self.backgroundCarriesSlides(of: firstRow) {
             return
         }
