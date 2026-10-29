@@ -672,8 +672,9 @@ clock); `TestScrollEngine` has no render server.
 - **A touch-down catch idles the physics too** (`core.cancelDeceleration()` in `catchMotionForFingerRest`): the drag
   that would rebuild it may never begin (an ancestor's pop recognizer wins, a tracking `UIControl` refuses it), and a core
   left `.decelerating` with no driver reported `isScrollDecelerating` until the next drag and took the next tap for
-  another catch (`lastTouchCaughtMovingContent`). The streak is decided before it (`beginTouchTracking`).
-  `CatchWithoutDragTests`.
+  another catch (`lastTouchCaughtMovingContent`). The streak is decided before it (`beginTouchTracking`). It idles
+  before `catchFlight`, so the flight's end (`onFlightChanged(nil)` → `didEndScrolling`) is reported with
+  `isScrollDecelerating` already false. `CatchWithoutDragTests`.
 - **UIScrollView's one-frame release hand-off is a model-write driver's compensation; a baked deceleration
   must NOT keep it.** (`-[UIScrollView _endPanNormal:]` steps once synchronously from
   `now − 1/maxFPS`; `.stepped` inherits it.) A baked `Trajectory` played from an explicit `beginTime` is
