@@ -2986,7 +2986,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     private func openChatWhenReady(accountId: AccountRecordId?, peerId: PeerId, threadId: Int64?, messageId: MessageId? = nil, activateInput: Bool = false, storyId: StoryId?, openAppIfAny: Bool = false, alwaysKeepMessageId: Bool = false, chatReadHold: Disposable? = nil) {
         if let messageId, messageId.namespace == Namespaces.Message.Cloud,
            peerId == PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(777000)) {
-            chatReadHold?.dispose()
+            // This route opens after a download and does not report: its backstop or the next open ends the hold.
+            self.openChatWhenReadyChatReadHold?.dispose()
+            self.openChatWhenReadyChatReadHold = chatReadHold
             if self.walletTonConnectNotifications.enqueue(accountId: accountId, messageId: messageId, alwaysKeepMessageId: alwaysKeepMessageId) {
                 self.openNextWalletTonConnectNotification()
             }
