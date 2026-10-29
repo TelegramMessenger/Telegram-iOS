@@ -1,7 +1,10 @@
 import Foundation
+import os.log
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
+
+private let audioFileTranscriptionLog = OSLog(subsystem: "org.telegram.AudioFileTranscription", category: "Core")
 
 public struct AudioFileTranscription: Equatable {
     public let id: Int64
@@ -48,6 +51,7 @@ func validateAudioFileTranscription(data: Data, duration: Double) -> AudioFileTr
 func audioFileTranscriptionsFromUpdates(_ updates: [Api.Update]) -> [AudioFileTranscription] {
     return updates.compactMap { update in
         guard case let .updateTranscribedAudioFile(value) = update else { return nil }
+        os_log("pushed update pending=%{public}d characters=%{public}ld", log: audioFileTranscriptionLog, type: .default, value.flags & 1, value.text.utf16.count)
         return AudioFileTranscription(id: value.transcriptionId, text: value.text, isPending: value.flags & 1 != 0)
     }
 }
@@ -105,20 +109,29 @@ func resolveAudioFileTranscription(request: Signal<AudioFileTranscription, Audio
 }
 
 func _internal_transcribeAudioFile(account: Account, data: Data, duration: Double) -> Signal<AudioFileTranscription, AudioFileTranscriptionError> {
+    os_log("request starting bytes=%{public}ld duration=%{public}.3f", log: audioFileTranscriptionLog, type: .default, data.count, duration)
     if let error = validateAudioFileTranscription(data: data, duration: duration) {
         return .fail(error)
     }
     return multipartUpload(network: account.network, postbox: account.postbox, source: .data(data), encrypt: false, tag: nil, hintFileSize: Int64(data.count), hintFileIsLarge: false, forceNoBigParts: true, useLargerParts: false, useMultiplexedRequests: false)
-    |> mapError { _ in AudioFileTranscriptionError.generic }
+    |> mapError { _ in
+        os_log("upload failed", log: audioFileTranscriptionLog, type: .error)
+        return AudioFileTranscriptionError.generic
+    }
     |> mapToSignal { value -> Signal<AudioFileTranscription, AudioFileTranscriptionError> in
         switch value {
         case .progress:
             return .complete()
         case let .inputFile(file):
+            os_log("upload complete, calling transcribeAudioFile", log: audioFileTranscriptionLog, type: .default)
             let request = account.network.request(Api.functions.messages.transcribeAudioFile(file: file), automaticFloodWait: false)
-            |> mapError { audioFileTranscriptionError($0.errorDescription) }
+            |> mapError { error in
+                os_log("RPC error code=%{public}d reason=%{public}@", log: audioFileTranscriptionLog, type: .error, error.errorCode, error.errorDescription)
+                return audioFileTranscriptionError(error.errorDescription)
+            }
             |> mapToSignal { result -> Signal<AudioFileTranscription, AudioFileTranscriptionError> in
                 guard case let .transcribedAudio(value) = result else { return .fail(.generic) }
+                os_log("RPC response pending=%{public}d characters=%{public}ld", log: audioFileTranscriptionLog, type: .default, value.flags & 1, value.text.utf16.count)
                 return account.postbox.transaction { transaction -> AudioFileTranscription in
                     _internal_updateAudioTranscriptionTrialState(transaction: transaction) { current in
                         if let remaining = value.trialRemainsNum, remaining > 0 {
