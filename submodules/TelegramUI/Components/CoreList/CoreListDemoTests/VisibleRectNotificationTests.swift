@@ -106,4 +106,21 @@ final class VisibleRectNotificationTests: XCTestCase {
         XCTAssertTrue(row.wasNotifiedNil,
                       "a row transferred to the exit overlay must be notified nil so it stops playing")
     }
+
+    /// A deleted row that fades out is still on screen: it keeps its last report until its exit ends, as `ListViewImpl`
+    /// keeps a removed node's visibility through its removal animation (a widget in it must not go blank while it
+    /// fades), and it is reported invisible when the list removes it.
+    func testAnAnimatedDepartureKeepsItsLastRectUntilItsExitEnds() throws {
+        let (fixture, items) = makeFixture()
+        let row = try view(fixture, items, 0)
+        XCTAssertEqual(row.lastRect, CGRect(x: 0, y: 0, width: 390, height: rowHeight))
+
+        fixture.apply(Array(items.dropFirst()), duration: 0.3)
+        XCTAssertNotNil(row.superview, "precondition: the departing row is still on screen, fading")
+        XCTAssertFalse(row.wasNotifiedNil, "a row fading out on screen was reported invisible")
+
+        fixture.advance(by: 0.5)
+        XCTAssertNil(row.superview, "precondition: the exit ended")
+        XCTAssertTrue(row.wasNotifiedNil, "a departed row was never reported invisible")
+    }
 }
