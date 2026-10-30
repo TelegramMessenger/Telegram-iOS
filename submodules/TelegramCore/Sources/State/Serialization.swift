@@ -266,7 +266,7 @@ public class BoxedMessage: NSObject {
 
 public class Serialization: NSObject, MTSerialization {
     public func currentLayer() -> UInt {
-        return 233
+        return 234
     }
     
     public func parseMessage(_ data: Data!) -> Any! {
