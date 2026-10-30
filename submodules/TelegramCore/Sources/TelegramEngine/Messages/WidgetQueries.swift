@@ -8,15 +8,24 @@ public struct BotWidgetUserWallet: Equatable, Sendable {
     public let address: String
     public let balance: Int64
     public let publicKey: Data?
+    public let stateInit: Data?
 
-    public init(address: String, balance: Int64, publicKey: Data?) {
+    public init(address: String, balance: Int64) {
+        self.address = address
+        self.balance = balance
+        self.publicKey = nil
+        self.stateInit = nil
+    }
+
+    public init(address: String, balance: Int64, publicKey: Data, stateInit: Data) {
         self.address = address
         self.balance = balance
         self.publicKey = publicKey
+        self.stateInit = stateInit
     }
 
     var apiWallet: Api.UserWallet {
-        .userWallet(.init(flags: publicKey == nil ? 0 : 1, address: address, balance: balance, publicKey: publicKey.map { Buffer(data: $0) }))
+        .userWallet(.init(flags: publicKey == nil ? 0 : 1, address: address, balance: balance, publicKey: publicKey.map { Buffer(data: $0) }, stateInit: stateInit.map { Buffer(data: $0) }))
     }
 }
 

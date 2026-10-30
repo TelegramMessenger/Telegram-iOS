@@ -1761,6 +1761,15 @@ extension WalletEngineRuntime {
         return value
     }
 
+    func widgetWalletStateInit(address: String) async throws -> Data {
+        try await self.withFfi {
+            guard let descriptor = self.descriptor, walletEngineAddressesEqual(descriptor.address, address) else { throw WalletContext.WalletError.unavailable }
+            let account = try self.lifecycle.tonConnectAccount(descriptor: descriptor)
+            guard walletEngineAddressesEqual(account.address, address), let data = Data(base64Encoded: account.walletStateInit), !data.isEmpty else { throw WalletContext.WalletError.unavailable }
+            return data
+        }
+    }
+
     func signWidgetData(_ payload: TonConnectSignDataPayload, domain: String, timestamp: UInt64, address: String) async throws -> TonConnectSignedData {
         try await self.withFfi {
             try await self.ensureKeyRotationAllowsSigning()

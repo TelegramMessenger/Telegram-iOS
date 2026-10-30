@@ -2422,7 +2422,7 @@ agent.providerKey#784d7e10 provider:string key_last4:string date_connected:int =
 
 agent.settings#fcc362b5 flags:# keys:Vector<agent.ProviderKey> active_provider:flags.0?string = agent.Settings;
 
-userWallet#efedac05 flags:# address:string balance:long public_key:flags.0?bytes = UserWallet;
+userWallet#454d2737 flags:# address:string balance:long public_key:flags.0?bytes state_init:flags.0?bytes = UserWallet;
 
 widgetQueryTypeData#16d8cf0b flags:# with_wallet:flags.0?true = WidgetQueryType;
 

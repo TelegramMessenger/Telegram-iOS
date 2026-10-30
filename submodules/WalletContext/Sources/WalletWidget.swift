@@ -108,16 +108,26 @@ extension WalletContextImpl {
               info.address == expected.address, info.publicKey == expected.publicKey else { throw WalletError.unavailable }
     }
 
-    func widgetWalletOutcome(_ expected: WalletContext.WalletInfo) throws -> BotWidgetUserWallet {
+    func widgetWalletOutcome(_ expected: WalletContext.WalletInfo, publicKey: Data? = nil) async throws -> BotWidgetUserWallet {
         try checkWidgetWallet(expected)
-        let hex = Array(expected.publicKey.utf8)
-        guard hex.count == 64, let balance = currentState.balance.currentValue else { throw WalletError.unavailable }
-        var key = Data()
-        for index in stride(from: 0, to: hex.count, by: 2) {
-            guard let value = UInt8(String(decoding: hex[index...index + 1], as: UTF8.self), radix: 16) else { throw WalletError.publicKeyInvalid }
-            key.append(value)
+        let stateInit = try await runtime.widgetWalletStateInit(address: expected.address)
+        try checkWidgetWallet(expected)
+        guard let balance = currentState.balance.currentValue else { throw WalletError.unavailable }
+        let key: Data
+        if let publicKey {
+            guard publicKey.count == 32 else { throw WalletError.publicKeyInvalid }
+            key = publicKey
+        } else {
+            let hex = Array(expected.publicKey.utf8)
+            guard hex.count == 64 else { throw WalletError.publicKeyInvalid }
+            var decoded = Data()
+            for index in stride(from: 0, to: hex.count, by: 2) {
+                guard let value = UInt8(String(decoding: hex[index...index + 1], as: UTF8.self), radix: 16) else { throw WalletError.publicKeyInvalid }
+                decoded.append(value)
+            }
+            key = decoded
         }
-        return BotWidgetUserWallet(address: expected.address, balance: balance, publicKey: key)
+        return BotWidgetUserWallet(address: expected.address, balance: balance, publicKey: key, stateInit: stateInit)
     }
 
     func prepareWidgetWalletCall(method: String, json: String, botId: Int64, botName: String, botUsername: String?, operationId: UUID) async throws -> WidgetWalletPreparedCall {
@@ -168,10 +178,10 @@ extension WalletContextImpl {
             try checkWidgetWallet(call.wallet)
             let signed = try await runtime.signWidgetData(payload, domain: sign.domain, timestamp: UInt64(max(0, engine.account.network.globalTime)), address: call.wallet.address)
             try checkWidgetWallet(call.wallet)
-            let wallet = try widgetWalletOutcome(call.wallet)
+            let wallet = try await widgetWalletOutcome(call.wallet, publicKey: signed.publicKey)
             let outcome: [String: Any] = ["signature": signed.signature.base64EncodedString(), "address": wallet.address, "timestamp": signed.timestamp, "domain": signed.domain, "payload": widgetSignPayloadJSON(signed.request.payload)]
             let data = try JSONSerialization.data(withJSONObject: outcome, options: [.sortedKeys])
-            return .signData(wallet: BotWidgetUserWallet(address: wallet.address, balance: wallet.balance, publicKey: signed.publicKey), data: String(decoding: data, as: UTF8.self))
+            return .signData(wallet: wallet, data: String(decoding: data, as: UTF8.self))
         }
     }
 }
