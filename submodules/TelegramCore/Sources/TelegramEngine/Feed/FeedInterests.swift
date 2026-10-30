@@ -5,24 +5,7 @@ import MtProtoKit
 internal import TelegramApi
 
 func _internal_refreshFeedInterestCategories(account: Account) -> Signal<Never, NoError> {
-    return account.network.request(Api.functions.feed.getInterestCategories(hash: 0))
-    |> map(Optional.init)
-    |> `catch` { _ -> Signal<Api.feed.InterestCategories?, NoError> in
-        return .single(nil)
-    }
-    |> mapToSignal { result -> Signal<Never, NoError> in
-        guard let result, let categories = parseInterestCategories(result) else {
-            Logger.shared.log("ForYouFeed", "getInterestCategories: \(result == nil ? "failed" : "not modified")")
-            return .complete()
-        }
-        Logger.shared.log("ForYouFeed", "getInterestCategories: \(categories.categories.count) categories, selected \(categories.selectedIds)")
-        return account.postbox.transaction { transaction -> Void in
-            if let entry = CodableEntry(categories) {
-                transaction.putItemCacheEntry(id: feedInterestCategoriesEntryId(), entry: entry)
-            }
-        }
-        |> ignoreValues
-    }
+    return .complete()
 }
 
 /// The cached categories (nil before the first fetch), refreshed from the server on subscription.
@@ -48,38 +31,5 @@ func _internal_feedInterestCategories(account: Account) -> Signal<EngineInterest
 
 /// Replaces the selection: optimistically in the cache, then on the server; reverts on failure.
 func _internal_setFeedInterestCategories(account: Account, ids: [Int32]) -> Signal<Never, NoError> {
-    let entryId = feedInterestCategoriesEntryId()
-    return account.postbox.transaction { transaction -> [Int32]? in
-        guard var current = transaction.retrieveItemCacheEntry(id: entryId)?.get(EngineInterestCategories.self) else {
-            return nil
-        }
-        let previous = current.selectedIds
-        current.selectedIds = ids
-        if let entry = CodableEntry(current) {
-            transaction.putItemCacheEntry(id: entryId, entry: entry)
-        }
-        return previous
-    }
-    |> mapToSignal { previous -> Signal<Never, NoError> in
-        return account.network.request(Api.functions.feed.setInterestCategories(categoryIds: ids))
-        |> ignoreValues
-        |> `catch` { error -> Signal<Never, NoError> in
-            if error.errorDescription == "CATEGORY_ID_INVALID" {
-                return _internal_refreshFeedInterestCategories(account: account)
-            }
-            guard let previous else {
-                return .complete()
-            }
-            return account.postbox.transaction { transaction -> Void in
-                guard var current = transaction.retrieveItemCacheEntry(id: entryId)?.get(EngineInterestCategories.self), current.selectedIds == ids else {
-                    return
-                }
-                current.selectedIds = previous
-                if let entry = CodableEntry(current) {
-                    transaction.putItemCacheEntry(id: entryId, entry: entry)
-                }
-            }
-            |> ignoreValues
-        }
-    }
+    return .complete()
 }

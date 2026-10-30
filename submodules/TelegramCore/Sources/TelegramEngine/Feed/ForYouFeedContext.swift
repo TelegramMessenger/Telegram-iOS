@@ -8,41 +8,7 @@ private let forYouSnapshotLimit = 300
 /// One `feed.getForYou` batch, stored and turned into items in server order. nil on a network error. With a
 /// `query` the batch is the server's search results instead of the feed's next batch.
 private func fetchForYouBatch(account: Account, query: String?, limit: Int32) -> Signal<[EngineForYouItem]?, NoError> {
-    var flags: Int32 = 0
-    if query != nil {
-        flags |= 1 << 0
-    }
-    return account.network.request(Api.functions.feed.getForYou(flags: flags, query: query, limit: limit))
-    |> map(Optional.init)
-    |> `catch` { error -> Signal<Api.feed.ForYouFeed?, NoError> in
-        Logger.shared.log("ForYouFeed", "getForYou(\(query == nil ? "" : "query, ")limit: \(limit)): \(error.errorDescription ?? "error")")
-        return .single(nil)
-    }
-    |> mapToSignal { result -> Signal<[EngineForYouItem]?, NoError> in
-        guard let result else {
-            return .single(nil)
-        }
-        let parsed = parseForYouFeed(result)
-        return account.postbox.transaction { transaction -> [EngineForYouItem]? in
-            let apiMessages = parsed.elements.flatMap { element -> [Api.Message] in
-                switch element {
-                case let .message(message):
-                    return [message]
-                case let .messageGroup(messages):
-                    return messages
-                case .interests:
-                    return []
-                }
-            }
-            let stored = storeFeedMessages(transaction: transaction, accountPeerId: account.peerId, messages: apiMessages, chats: parsed.chats, users: parsed.users)
-            Logger.shared.log("ForYouFeed", "getForYou(\(query == nil ? "" : "query, ")limit: \(limit)): \(parsed.elements.count) items (\(apiMessages.count) messages), \(parsed.chats.count) chats, \(parsed.users.count) users; stored \(stored.count)")
-            var storedById: [MessageId: FeedPageMessage] = [:]
-            for message in stored {
-                storedById[message.id] = message
-            }
-            return forYouItems(from: forYouBatchElements(parsed.elements, storedById: storedById))
-        }
-    }
+    return .single(nil)
 }
 
 /// The posts `feed.getForYou` finds for `query`, in server order. nil on a network error. They are stored as the

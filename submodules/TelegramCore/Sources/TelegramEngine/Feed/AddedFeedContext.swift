@@ -16,33 +16,7 @@ private struct AddedFeedPage {
 
 /// One `feed.getFeed` page, stored and grouped (newest first). nil on a network error.
 private func fetchAddedFeedPage(account: Account, filterId: Int32, offsetToMaxRead: Bool, offsetPosition: EngineFeedPosition?, addOffset: Int32, limit: Int32) -> Signal<AddedFeedPage?, NoError> {
-    var flags: Int32 = 0
-    if offsetPosition != nil {
-        flags |= 1 << 0
-    }
-    if offsetToMaxRead {
-        flags |= 1 << 3
-    }
-    return account.network.request(Api.functions.feed.getFeed(flags: flags, filterId: filterId, offsetPosition: offsetPosition?.apiPosition, addOffset: addOffset, limit: limit, maxPosition: nil, minPosition: nil, hash: 0))
-    |> map(Optional.init)
-    |> `catch` { _ -> Signal<Api.feed.FeedMessages?, NoError> in
-        return .single(nil)
-    }
-    |> mapToSignal { result -> Signal<AddedFeedPage?, NoError> in
-        guard let result else {
-            return .single(nil)
-        }
-        switch parseFeedMessages(result) {
-        case .notModified:
-            return .single(AddedFeedPage(entries: [], readMaxPosition: nil))
-        case let .page(page):
-            return account.postbox.transaction { transaction -> AddedFeedPage? in
-                let stored = storeFeedMessages(transaction: transaction, accountPeerId: account.peerId, messages: page.messages, chats: page.chats, users: page.users)
-                let entries = groupFeedMessages(stored).sorted(by: { $0.position > $1.position })
-                return AddedFeedPage(entries: entries, readMaxPosition: page.readMaxPosition)
-            }
-        }
-    }
+    return .single(nil)
 }
 
 /// What `AddedFeedContext` drives: the server's feed, or the device-built one (`LocalChannelsFeedContextImpl`).
@@ -345,28 +319,9 @@ private final class AddedFeedContextImpl: AddedFeedContextSource {
     }
 
     private func commitRead() {
-        guard let position = self.pendingReadPosition else {
-            return
-        }
         self.pendingReadPosition = nil
-        let account = self.account
-        let filterId = self.filterId
-        self.readRequestDisposables.add((account.postbox.transaction { transaction -> Void in
-            applyFeedReadState(transaction: transaction, filterId: filterId, maxPosition: position)
-        }
-        |> mapToSignal { _ -> Signal<Api.Updates?, NoError> in
-            return account.network.request(Api.functions.feed.readFeed(filterId: filterId, maxPosition: position.apiPosition))
-            |> map(Optional.init)
-            |> `catch` { _ -> Signal<Api.Updates?, NoError> in
-                return .single(nil)
-            }
-        }).start(next: { updates in
-            if let updates {
-                account.stateManager.addUpdates(updates)
-            }
-        }))
         self.persist()
-    }
+}
 
     private func persist() {
         let cached = CachedAddedFeed(entries: Array(self.state.entries.prefix(addedFeedSnapshotLimit)), readMaxPosition: self.state.readMaxPosition)
