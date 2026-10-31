@@ -12,9 +12,9 @@ private enum ChatListForumApi {
     /// `user#b1b8cc83` for a bot: `bot` flags.14 (which also carries `bot_info_version`, so that is set
     /// too), `access_hash` flags.0, `first_name` flags.1, and `bot_forum_view` flags2.16 when the bot's
     /// chat has topics (`BotUserInfoFlags.hasForum`).
-    static func bot(id: Int64, hasForum: Bool) -> Api.User {
+    static func bot(id: Int64, hasForum: Bool, hasSidebar: Bool = false) -> Api.User {
         let flags: Int32 = (1 << 0) | (1 << 1) | (1 << 14)
-        let flags2: Int32 = hasForum ? (1 << 16) : 0
+        let flags2: Int32 = (hasForum ? (1 << 16) : 0) | (hasSidebar ? (1 << 22) : 0)
         return .user(.init(flags: flags, flags2: flags2, id: id, accessHash: 1, firstName: "Bot", lastName: nil, username: nil, phone: nil, photo: nil, status: nil, botInfoVersion: 1, restrictionReason: nil, botInlinePlaceholder: nil, langCode: nil, emojiStatus: nil, usernames: nil, storiesMaxId: nil, color: nil, profileColor: nil, botActiveUsers: nil, botVerificationIcon: nil, sendPaidMessagesStars: nil, linkedCommunityId: nil))
     }
 
@@ -49,6 +49,17 @@ private enum ChatListForumApi {
 /// returned in `threadInfos`. The page's peers are what `parseDialogs` builds,
 /// `AccumulatedPeers(chats:users:)`: groups and channels in `peers`, users (bots too) in `users`.
 final class ChatListForumThreadsTests: StateSyncTestCase {
+    func testBotForumSidebarRequiresForumView() {
+        let sidebarBot = TelegramUser(user: ChatListForumApi.bot(id: 700, hasForum: true, hasSidebar: true))
+        XCTAssertTrue(sidebarBot.botInfo?.flags.contains(.forumSidebar) == true)
+
+        let ordinaryForumBot = TelegramUser(user: ChatListForumApi.bot(id: 701, hasForum: true))
+        XCTAssertFalse(ordinaryForumBot.botInfo?.flags.contains(.forumSidebar) == true)
+
+        let invalidSidebarBot = TelegramUser(user: ChatListForumApi.bot(id: 702, hasForum: false, hasSidebar: true))
+        XCTAssertFalse(invalidSidebarBot.botInfo?.flags.contains(.forumSidebar) == true)
+    }
+
     private func chatList(peers: AccumulatedPeers, messages: [StoreMessage]) -> FetchedChatList {
         return FetchedChatList(
             chatPeerIds: messages.compactMap { message -> PeerId? in
