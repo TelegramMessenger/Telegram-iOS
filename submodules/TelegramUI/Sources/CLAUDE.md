@@ -116,18 +116,21 @@ Under `.spring` the vertical axis, the horizontal axis and the bubble scale each
 
 The chat left open when the app went to the background must not read what arrived meanwhile when a notification for
 another chat brings the app back (it is on screen only until that chat replaces it). `ApplicationChatReadHold`
-(`ChatControllerInteraction`, driven by `AppDelegate`) holds every chat's reads, as
+(`ChatControllerInteraction`, driven by `AppDelegate`) holds every chat's reads, app-wide, as
 `TelegramApplicationBindings.chatReadsHeld` in `ChatController`'s `canReadHistory` combine:
 
 - from `sceneWillEnterForeground` until a main-queue turn after `sceneDidBecomeActive`;
-- from the notification response, when a chat is on screen (`ChatControllerImpl.isOnScreen`, viewDidAppear until
+- from the notification response, when a chat is on screen (`ChatControllerImpl.isOnScreen`: viewDidAppear until
   viewWillDisappear has switched the history's reads off), until every such chat has left the screen, the open lands on
-  one of them or opens nothing (`openChatWithPeerId`'s completion), a newer open supersedes it, or 15 s pass
-  (`NotificationOpenChatReadHold` in `AppDelegate.swift`).
+  one of them showing the notification's chat and topic, or opens nothing (`openChatWithPeerId`'s completion), a newer
+  open supersedes it, or 15 s pass (`NotificationOpenChatReadHold`, beside `ApplicationChatReadHold`).
 
 **Not the navigation's completion:** a push reports synchronously, before the pushed chat is ready, so the chat left
-open would read in between. The chat that replaces it reads only from its own viewDidAppear anyway. A topic switch in
-place unbinds the old thread's history node (`ChatControllerNode`), so a held read never lands in it.
+open would read in between. The chat that replaces it reads only from its own viewDidAppear anyway. Screens that cover
+the chat rather than replace it (the story viewer, a sheet) do not make it disappear, only lose focus: while held, that
+counts as leaving, and its history stops reading until it is in focus again (`setHeldByNotificationOpen`), so it does not
+read behind them once the hold ends. A topic switch in place unbinds the old thread's history node
+(`ChatControllerNode`), and releases the hold only once the notification's topic is on screen.
 
 It relies on iOS handing the response over before activation or in the same turn, unverified on a device when written;
 the `chatReadsHeld` / `notification open` log lines next to `isActive` show the order.

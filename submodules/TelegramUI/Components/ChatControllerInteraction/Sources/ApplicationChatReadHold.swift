@@ -7,9 +7,10 @@ import SwiftSignalKit
 //
 // Reads are held from entering the foreground until the app is active, since a notification tap is handed over in that
 // window, and the release waits one more turn of `queue` in case it comes in the same turn just after the activation.
-// A tapped notification holds them from `beginNotificationOpen()` until the returned disposable is disposed (its
-// navigation is done), or for `notificationOpenTimeout` should it never be, even if the disposable is dropped
-// undisposed. All calls are made on `queue`.
+// A tapped notification holds them from `beginNotificationOpen()` until the returned disposable is disposed
+// (`NotificationOpenChatReadHold` does once the chats on screen at the tap have left it), or for
+// `notificationOpenTimeout` should it never be, even if the disposable is dropped undisposed. All calls are made on
+// `queue`.
 //
 // It lives here, beside the chat's other read gates, for this module's test target; the app delegate drives it.
 public final class ApplicationChatReadHold {
@@ -19,14 +20,16 @@ public final class ApplicationChatReadHold {
     private var isEnteringForeground = false
     private var nextNotificationOpenId = 0
     private var notificationOpenTimers: [Int: SwiftSignalKit.Timer] = [:]
+    private var notificationOpenEndHandlers: [Int: () -> Void] = [:]
 
     private let isHeldPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
     public var isHeld: Signal<Bool, NoError> {
         return self.isHeldPromise.get()
     }
 
-    // The default outlasts the slowest open that does report: a story's up to 5 s wait for its peer's stories and 4 s
-    // for its media, after the account is ready.
+    // The default is the backstop for an open whose chats neither leave the screen nor get covered (an alert over the
+    // chat, such as age verification): it outlasts an account switch and a slow chat load, and bounds a hold that
+    // nothing ends.
     public init(notificationOpenTimeout: Double = 15.0, queue: Queue = .mainQueue()) {
         self.notificationOpenTimeout = notificationOpenTimeout
         self.queue = queue
@@ -56,10 +59,14 @@ public final class ApplicationChatReadHold {
         }
     }
 
-    public func beginNotificationOpen() -> Disposable {
+    /// `onEnded` runs on `queue` once the open ends, by its disposable or its timeout.
+    public func beginNotificationOpen(onEnded: (() -> Void)? = nil) -> Disposable {
         assert(self.queue.isCurrent())
         let id = self.nextNotificationOpenId
         self.nextNotificationOpenId += 1
+        if let onEnded {
+            self.notificationOpenEndHandlers[id] = onEnded
+        }
 
         // Held here rather than by the disposable, so that the timeout also ends an open whose disposable is dropped.
         let timer = SwiftSignalKit.Timer(timeout: self.notificationOpenTimeout, repeat: false, completion: { [weak self] in
@@ -81,6 +88,7 @@ public final class ApplicationChatReadHold {
         if let timer = self.notificationOpenTimers.removeValue(forKey: id) {
             timer.invalidate()
             self.update()
+            self.notificationOpenEndHandlers.removeValue(forKey: id)?()
         }
     }
 
@@ -90,9 +98,11 @@ public final class ApplicationChatReadHold {
 }
 
 /// A chat a tapped notification's read hold waits on: on screen from its viewDidAppear until its viewWillDisappear has
-/// switched its history's reads off, and off screen once it is gone.
+/// switched its history's reads off, and off screen once it is gone. While held, a screen covering it (a story viewer, a
+/// sheet: it loses focus) switches its history's reads off until it is in focus again, which counts as leaving too.
 public protocol NotificationOpenHeldChat: AnyObject {
     var isOnScreenSignal: Signal<Bool, NoError> { get }
+    func setHeldByNotificationOpen(_ isHeld: Bool)
 }
 
 // A tapped notification's hold on chat reads (`ApplicationChatReadHold.beginNotificationOpen`). The chats on screen at
@@ -115,9 +125,17 @@ public final class NotificationOpenChatReadHold: Disposable {
     private let screenDisposable = MetaDisposable()
 
     public init(hold: ApplicationChatReadHold, chats: [NotificationOpenHeldChat]) {
-        let open = hold.beginNotificationOpen()
+        let heldChats = chats.map(WeakChat.init)
+        let open = hold.beginNotificationOpen(onEnded: {
+            for chat in heldChats {
+                chat.value?.setHeldByNotificationOpen(false)
+            }
+        })
         self.open = open
-        self.heldChats = chats.map(WeakChat.init)
+        self.heldChats = heldChats
+        for chat in chats {
+            chat.setHeldByNotificationOpen(true)
+        }
         // `open`, not self: the hold ends with the chats leaving even if this object is dropped.
         self.screenDisposable.set((combineLatest(chats.map { $0.isOnScreenSignal })
         |> filter { values in

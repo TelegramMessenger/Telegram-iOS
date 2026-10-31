@@ -3019,6 +3019,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         self.openChatWhenReadyDisposable.set((signal
         |> deliverOnMainQueue).start(next: { context in
             context.openChatWithPeerId(peerId: peerId, threadId: threadId, messageId: messageId, activateInput: activateInput, storyId: storyId, openAppIfAny: openAppIfAny, alwaysKeepMessageId: alwaysKeepMessageId, completion: { landedController in
+                // An in-place topic switch reports before swapping the notification's topic in, or without switching:
+                // the topic on screen is still the one left open, so the hold waits for the chat to leave.
+                if let chat = landedController as? ChatControllerImpl, !chat.isShowingHistory(peerId: peerId, threadId: threadId) {
+                    return
+                }
                 chatReadHold?.landed(on: landedController)
             })
         }))

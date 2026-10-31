@@ -495,8 +495,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     var willAppear = false
     var didAppear = false
-    // From viewDidAppear until viewWillDisappear has stopped the history's reads: a tapped notification holds chat reads
-    // until every chat on screen at the tap has left it (`AppDelegate.chatsOnScreen`, `ApplicationChatReadHold`).
+    // A tapped notification holds chat reads until every chat on screen at the tap has left it
+    // (`AppDelegate.chatsOnScreen`, `NotificationOpenChatReadHold`). On screen: from viewDidAppear until viewWillDisappear
+    // has stopped the history's reads, except while such a hold finds it covered (`historyReadsSuspendedWhileCovered`).
+    private var isAppeared = false
+    private var isHeldByNotificationOpen = false
+    private var historyReadsSuspendedWhileCovered = false
     private(set) var isOnScreen = false
     private let isOnScreenPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
     public var isOnScreenSignal: Signal<Bool, NoError> {
@@ -7998,8 +8002,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         self.chatDisplayNode.historyNode.experimentalSnapScrollToItem = false
         self.chatDisplayNode.historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
-        self.isOnScreen = true
-        self.isOnScreenPromise.set(true)
+        self.isAppeared = true
+        self.historyReadsSuspendedWhileCovered = false
+        self.updateIsOnScreen()
         self.chatDisplayNode.historyNode.areContentAnimationsEnabled = true
         
         if !self.alwaysShowSearchResultsAsList {
@@ -8461,8 +8466,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
         
         self.chatDisplayNode.historyNode.canReadHistory.set(.single(false))
-        self.isOnScreen = false
-        self.isOnScreenPromise.set(false)
+        self.isAppeared = false
+        self.historyReadsSuspendedWhileCovered = false
+        self.updateIsOnScreen()
         self.saveInterfaceState()
         
         self.dismissAllTooltips()
@@ -8540,6 +8546,49 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     override public func inFocusUpdated(isInFocus: Bool) {
         self.disableStickerAnimationsPromise.set(!isInFocus)
         self.chatDisplayNode.inFocusUpdated(isInFocus: isInFocus)
+        
+        if !isInFocus {
+            if self.isHeldByNotificationOpen {
+                self.suspendHistoryReadsWhileCovered()
+            }
+        } else if self.historyReadsSuspendedWhileCovered {
+            self.historyReadsSuspendedWhileCovered = false
+            if self.isAppeared {
+                self.chatDisplayNode.historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
+            }
+            self.updateIsOnScreen()
+        }
+    }
+    
+    private func updateIsOnScreen() {
+        let isOnScreen = self.isAppeared && !self.historyReadsSuspendedWhileCovered
+        self.isOnScreen = isOnScreen
+        self.isOnScreenPromise.set(isOnScreen)
+    }
+    
+    // A chat a tapped notification holds that a screen covers (the story viewer it opens, a sheet) must not read behind
+    // it once the hold ends: its history stops reading until the chat is in focus again, and it counts as having left.
+    private func suspendHistoryReadsWhileCovered() {
+        guard self.isAppeared, !self.historyReadsSuspendedWhileCovered else {
+            return
+        }
+        self.historyReadsSuspendedWhileCovered = true
+        self.chatDisplayNode.historyNode.canReadHistory.set(.single(false))
+        self.updateIsOnScreen()
+    }
+    
+    public func setHeldByNotificationOpen(_ isHeld: Bool) {
+        self.isHeldByNotificationOpen = isHeld
+        if isHeld && !self.isInFocus {
+            self.suspendHistoryReadsWhileCovered()
+        }
+    }
+    
+    // Whether the history on screen is the given chat's (topic's): false while an in-place topic switch has not swapped
+    // its history node in yet, or did not switch.
+    func isShowingHistory(peerId: EnginePeer.Id, threadId: Int64?) -> Bool {
+        let chatLocation = self.chatDisplayNode.historyNode.chatLocation
+        return chatLocation.peerId == peerId && chatLocation.threadId == threadId
     }
     
     func canManagePin() -> Bool {

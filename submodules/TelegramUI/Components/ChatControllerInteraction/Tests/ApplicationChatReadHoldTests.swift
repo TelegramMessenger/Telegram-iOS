@@ -191,6 +191,11 @@ final class ApplicationChatReadHoldTests: XCTestCase {
         var isOnScreenSignal: Signal<Bool, NoError> {
             return self.isOnScreenPromise.get()
         }
+        private(set) var heldUpdates: [Bool] = []
+
+        func setHeldByNotificationOpen(_ isHeld: Bool) {
+            self.heldUpdates.append(isHeld)
+        }
 
         deinit {
             self.isOnScreenPromise.set(false)
@@ -244,18 +249,84 @@ final class ApplicationChatReadHoldTests: XCTestCase {
 
         let chat = FakeChat()
         let open = self.beginOpen(hold, chats: [chat])
+        XCTAssertEqual(recorder.values, [false, true])
         self.onQueue { open.landed(on: chat) }
         XCTAssertEqual(recorder.values, [false, true, false])
+        withExtendedLifetime(chat) {}
     }
 
-    // Nothing opened (no such peer, a web app over the chat): the chat on screen reads again.
+    // Nothing opened (no such peer): the chat on screen reads again.
     func testOpenThatOpensNothingReleases() {
         let (hold, recorder, disposable) = self.makeHold()
         defer { disposable.dispose() }
 
-        let open = self.beginOpen(hold, chats: [FakeChat()])
+        let chat = FakeChat()
+        let open = self.beginOpen(hold, chats: [chat])
+        XCTAssertEqual(recorder.values, [false, true])
         self.onQueue { open.landed(on: nil) }
         XCTAssertEqual(recorder.values, [false, true, false])
+        withExtendedLifetime(chat) {}
+    }
+
+    // The held chats are told the hold is on, and that it is over whichever way it ends, so a chat covered meanwhile
+    // stops reading only while held.
+    func testHeldChatsAreToldWhenTheHoldEnds() {
+        let (hold, _, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        let leaving = FakeChat()
+        let staying = FakeChat()
+        let _ = self.beginOpen(hold, chats: [leaving, staying])
+        XCTAssertEqual(leaving.heldUpdates, [true])
+        XCTAssertEqual(staying.heldUpdates, [true])
+        self.onQueue {
+            leaving.isOnScreenPromise.set(false)
+            staying.isOnScreenPromise.set(false)
+        }
+        XCTAssertEqual(leaving.heldUpdates, [true, false])
+        XCTAssertEqual(staying.heldUpdates, [true, false])
+
+        let landed = FakeChat()
+        let landedOpen = self.beginOpen(hold, chats: [landed])
+        self.onQueue { landedOpen.landed(on: landed) }
+        XCTAssertEqual(landed.heldUpdates, [true, false])
+    }
+
+    // The timeout tells them too.
+    func testHeldChatsAreToldWhenTheHoldTimesOut() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        let chat = FakeChat()
+        let open = self.beginOpen(hold, chats: [chat])
+        self.wait(self.timeout + self.margin)
+        XCTAssertEqual(recorder.values, [false, true, false])
+        XCTAssertEqual(chat.heldUpdates, [true, false])
+        withExtendedLifetime(open) {}
+    }
+
+    // A chat that a screen covers while held reports itself off screen (the chat does it, see
+    // `ChatControllerImpl.setHeldByNotificationOpen`), and that ends the hold as leaving does.
+    func testHeldChatCoveredOnBeginEndsTheHoldAtOnce() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        final class CoveredChat: NotificationOpenHeldChat {
+            let isOnScreenPromise = ValuePromise<Bool>(true, ignoreRepeated: true)
+            var isOnScreenSignal: Signal<Bool, NoError> {
+                return self.isOnScreenPromise.get()
+            }
+            func setHeldByNotificationOpen(_ isHeld: Bool) {
+                if isHeld {
+                    self.isOnScreenPromise.set(false)
+                }
+            }
+        }
+        let chat = CoveredChat()
+        var open: NotificationOpenChatReadHold?
+        self.onQueue { open = NotificationOpenChatReadHold(hold: hold, chats: [chat]) }
+        XCTAssertEqual(recorder.values.last, false)
+        withExtendedLifetime(open) {}
     }
 
     // A newer open supersedes this one.
