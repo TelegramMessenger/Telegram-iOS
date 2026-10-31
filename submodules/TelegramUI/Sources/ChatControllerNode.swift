@@ -2210,6 +2210,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             let previousHistoryNode = self.historyNode
             // Switching in place (another forum topic) does not go through viewWillDisappear.
             previousHistoryNode.readVisibleMessagesBeforeLeaving()
+            // As in viewWillDisappear: the thread being left stops reading, though it may live on through an animated
+            // switch (and a held read, e.g. while a tapped notification opens, must not land in it once released).
+            previousHistoryNode.canReadHistory.set(.single(false))
             self.historyNode = pendingSwitchToChatLocation.historyNode
             
             self.historyNode.position = previousHistoryNode.position

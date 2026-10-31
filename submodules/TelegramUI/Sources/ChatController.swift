@@ -243,7 +243,7 @@ struct ScrolledToMessageId: Equatable {
     var allowedReplacementDirection: AllowedReplacementDirections
 }
 
-public final class ChatControllerImpl: TelegramBaseController, ChatController, GalleryHiddenMediaTarget, UIDropInteractionDelegate {    
+public final class ChatControllerImpl: TelegramBaseController, ChatController, GalleryHiddenMediaTarget, UIDropInteractionDelegate, NotificationOpenHeldChat {    
     var validLayout: ContainerViewLayout?
     
     public weak var parentController: ViewController?
@@ -495,6 +495,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     var willAppear = false
     var didAppear = false
+    // From viewDidAppear until viewWillDisappear has stopped the history's reads: a tapped notification holds chat reads
+    // until every chat on screen at the tap has left it (`AppDelegate.chatsOnScreen`, `ApplicationChatReadHold`).
+    private(set) var isOnScreen = false
+    private let isOnScreenPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
+    public var isOnScreenSignal: Signal<Bool, NoError> {
+        return self.isOnScreenPromise.get()
+    }
     var enableAnimations = false
     var scheduledActivateInput: ChatControllerActivateInput?
     
@@ -7196,6 +7203,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
 
     deinit {
+        self.isOnScreenPromise.set(false)
         let _ = ChatControllerCount.modify { value in
             return value - 1
         }
@@ -7990,6 +7998,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         self.chatDisplayNode.historyNode.experimentalSnapScrollToItem = false
         self.chatDisplayNode.historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
+        self.isOnScreen = true
+        self.isOnScreenPromise.set(true)
         self.chatDisplayNode.historyNode.areContentAnimationsEnabled = true
         
         if !self.alwaysShowSearchResultsAsList {
@@ -8451,6 +8461,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
         
         self.chatDisplayNode.historyNode.canReadHistory.set(.single(false))
+        self.isOnScreen = false
+        self.isOnScreenPromise.set(false)
         self.saveInterfaceState()
         
         self.dismissAllTooltips()

@@ -29,8 +29,7 @@ public protocol ChatListController: ViewController {
     func navigateToFolder(folderId: Int32, completion: @escaping () -> Void)
     
     func openStories(peerId: EnginePeer.Id)
-    /// `completion` is called once the story viewer is pushed or there is nothing to show; never, if superseded.
-    func openStoriesFromNotification(peerId: EnginePeer.Id, storyId: Int32, completion: @escaping () -> Void)
+    func openStoriesFromNotification(peerId: EnginePeer.Id, storyId: Int32)
     
     func resetForumStackIfOpen()
     

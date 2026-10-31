@@ -117,11 +117,20 @@ Under `.spring` the vertical axis, the horizontal axis and the bubble scale each
 The chat left open when the app went to the background must not read what arrived meanwhile when a notification for
 another chat brings the app back (it is on screen only until that chat replaces it). `ApplicationChatReadHold`
 (`ChatControllerInteraction`, driven by `AppDelegate`) holds every chat's reads, as
-`TelegramApplicationBindings.chatReadsHeld` in `ChatController`'s `canReadHistory` combine: from
-`sceneWillEnterForeground` until a main-queue turn after `sceneDidBecomeActive`, and from the notification response
-until `openChatWithPeerId` reports the chat (or story) on screen, the open is superseded, or 15 s pass. It relies on
-iOS handing the response over before activation or in the same turn, unverified on a device when written; the
-`chatReadsHeld` / `notification open` log lines next to `isActive` show the order.
+`TelegramApplicationBindings.chatReadsHeld` in `ChatController`'s `canReadHistory` combine:
+
+- from `sceneWillEnterForeground` until a main-queue turn after `sceneDidBecomeActive`;
+- from the notification response, when a chat is on screen (`ChatControllerImpl.isOnScreen`, viewDidAppear until
+  viewWillDisappear has switched the history's reads off), until every such chat has left the screen, the open lands on
+  one of them or opens nothing (`openChatWithPeerId`'s completion), a newer open supersedes it, or 15 s pass
+  (`NotificationOpenChatReadHold` in `AppDelegate.swift`).
+
+**Not the navigation's completion:** a push reports synchronously, before the pushed chat is ready, so the chat left
+open would read in between. The chat that replaces it reads only from its own viewDidAppear anyway. A topic switch in
+place unbinds the old thread's history node (`ChatControllerNode`), so a held read never lands in it.
+
+It relies on iOS handing the response over before activation or in the same turn, unverified on a device when written;
+the `chatReadsHeld` / `notification open` log lines next to `isActive` show the order.
 
 ## A non-contact's chat before it is accepted (suspicious peer)
 

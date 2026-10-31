@@ -88,3 +88,57 @@ public final class ApplicationChatReadHold {
         self.isHeldPromise.set(self.isEnteringForeground || !self.notificationOpenTimers.isEmpty)
     }
 }
+
+/// A chat a tapped notification's read hold waits on: on screen from its viewDidAppear until its viewWillDisappear has
+/// switched its history's reads off, and off screen once it is gone.
+public protocol NotificationOpenHeldChat: AnyObject {
+    var isOnScreenSignal: Signal<Bool, NoError> { get }
+}
+
+// A tapped notification's hold on chat reads (`ApplicationChatReadHold.beginNotificationOpen`). The chats on screen at
+// the tap must not read until the notification's chat (or story, or profile) has replaced them, which takes several
+// asynchronous steps; the navigation's own completion comes too early for that (a push reports before the pushed chat is
+// even ready). So the hold ends once every one of those chats has left the screen (its reads are off by then), once the
+// open lands on one of them or opens nothing (`landed(on:)`), once it is superseded (`dispose()`), or after the hold's
+// timeout. Made on the hold's queue.
+public final class NotificationOpenChatReadHold: Disposable {
+    private final class WeakChat {
+        weak var value: NotificationOpenHeldChat?
+
+        init(_ value: NotificationOpenHeldChat) {
+            self.value = value
+        }
+    }
+
+    private let open: Disposable
+    private let heldChats: [WeakChat]
+    private let screenDisposable = MetaDisposable()
+
+    public init(hold: ApplicationChatReadHold, chats: [NotificationOpenHeldChat]) {
+        let open = hold.beginNotificationOpen()
+        self.open = open
+        self.heldChats = chats.map(WeakChat.init)
+        // `open`, not self: the hold ends with the chats leaving even if this object is dropped.
+        self.screenDisposable.set((combineLatest(chats.map { $0.isOnScreenSignal })
+        |> filter { values in
+            return !values.contains(true)
+        }
+        |> take(1)).start(next: { _ in
+            open.dispose()
+        }))
+    }
+
+    /// `controller` is what the open put on screen, nil when it opened nothing there. Landing on a chat that was on
+    /// screen at the tap (the notification was for it) lets it read; a new screen leaves the hold to the chats leaving.
+    public func landed(on controller: AnyObject?) {
+        if let controller, !self.heldChats.contains(where: { $0.value === controller }) {
+            return
+        }
+        self.dispose()
+    }
+
+    public func dispose() {
+        self.screenDisposable.dispose()
+        self.open.dispose()
+    }
+}

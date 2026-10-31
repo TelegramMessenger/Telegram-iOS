@@ -185,4 +185,128 @@ final class ApplicationChatReadHoldTests: XCTestCase {
         self.onQueue {}
         XCTAssertEqual(recorder.values, [false, true, false])
     }
+
+    private final class FakeChat: NotificationOpenHeldChat {
+        let isOnScreenPromise = ValuePromise<Bool>(true, ignoreRepeated: true)
+        var isOnScreenSignal: Signal<Bool, NoError> {
+            return self.isOnScreenPromise.get()
+        }
+
+        deinit {
+            self.isOnScreenPromise.set(false)
+        }
+    }
+
+    private final class OtherScreen {
+    }
+
+    private func beginOpen(_ hold: ApplicationChatReadHold, chats: [FakeChat]) -> NotificationOpenChatReadHold {
+        var open: NotificationOpenChatReadHold?
+        self.onQueue { open = NotificationOpenChatReadHold(hold: hold, chats: chats) }
+        return open!
+    }
+
+    // The issue's route: the open pushes another chat and reports at once, before that chat is ready. The chat left
+    // open stays held until it has left the screen.
+    func testOpenLandingOnANewScreenHoldsUntilTheChatOnScreenLeaves() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        let chat = FakeChat()
+        let open = self.beginOpen(hold, chats: [chat])
+        let pushed = OtherScreen()
+        self.onQueue { open.landed(on: pushed) }
+        XCTAssertEqual(recorder.values, [false, true])
+
+        self.onQueue { chat.isOnScreenPromise.set(false) }
+        XCTAssertEqual(recorder.values, [false, true, false])
+    }
+
+    // With two chats on screen (a split view), one leaving is not enough.
+    func testOpenHoldsUntilEveryChatOnScreenHasLeft() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        let first = FakeChat()
+        let second = FakeChat()
+        let _ = self.beginOpen(hold, chats: [first, second])
+        self.onQueue { first.isOnScreenPromise.set(false) }
+        XCTAssertEqual(recorder.values, [false, true])
+
+        self.onQueue { second.isOnScreenPromise.set(false) }
+        XCTAssertEqual(recorder.values, [false, true, false])
+    }
+
+    // The notification was for the chat on screen: it reads once the open lands on it.
+    func testOpenLandingOnTheChatOnScreenReleasesIt() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        let chat = FakeChat()
+        let open = self.beginOpen(hold, chats: [chat])
+        self.onQueue { open.landed(on: chat) }
+        XCTAssertEqual(recorder.values, [false, true, false])
+    }
+
+    // Nothing opened (no such peer, a web app over the chat): the chat on screen reads again.
+    func testOpenThatOpensNothingReleases() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        let open = self.beginOpen(hold, chats: [FakeChat()])
+        self.onQueue { open.landed(on: nil) }
+        XCTAssertEqual(recorder.values, [false, true, false])
+    }
+
+    // A newer open supersedes this one.
+    func testSupersededOpenReleases() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        let chat = FakeChat()
+        let open = self.beginOpen(hold, chats: [chat])
+        self.onQueue { open.dispose() }
+        XCTAssertEqual(recorder.values, [false, true, false])
+        withExtendedLifetime(chat) {}
+    }
+
+    // An open that is dropped (as the 777000 route keeps it unreported) still ends when the chat leaves.
+    func testDroppedOpenStillEndsWhenTheChatLeaves() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        let chat = FakeChat()
+        self.onQueue { let _ = NotificationOpenChatReadHold(hold: hold, chats: [chat]) }
+        XCTAssertEqual(recorder.values, [false, true])
+
+        self.onQueue { chat.isOnScreenPromise.set(false) }
+        XCTAssertEqual(recorder.values, [false, true, false])
+    }
+
+    // A chat that goes away without leaving the screen first (an account switch tearing it down) ends the hold too.
+    func testChatGoingAwayEndsTheHold() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        var chat: FakeChat? = FakeChat()
+        let open = self.beginOpen(hold, chats: [chat!])
+        XCTAssertEqual(recorder.values, [false, true])
+
+        self.onQueue { chat = nil }
+        XCTAssertEqual(recorder.values, [false, true, false])
+        withExtendedLifetime(open) {}
+    }
+
+    // An open the chats never leave, nor report, is still bounded by the timeout.
+    func testOpenTheChatNeverLeavesEndsAtTheTimeout() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        let chat = FakeChat()
+        let open = self.beginOpen(hold, chats: [chat])
+        self.onQueue { open.landed(on: OtherScreen()) }
+        self.wait(self.timeout + self.margin)
+        XCTAssertEqual(recorder.values, [false, true, false])
+        withExtendedLifetime(chat) {}
+    }
 }

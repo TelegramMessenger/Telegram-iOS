@@ -4385,7 +4385,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         })
     }
     
-    public func openStoriesFromNotification(peerId: EnginePeer.Id, storyId: Int32, completion: @escaping () -> Void) {
+    public func openStoriesFromNotification(peerId: EnginePeer.Id, storyId: Int32) {
         let presentationData = self.presentationData
         let progressSignal = Signal<Never, NoError> { [weak self] subscriber in
             let controller = OverlayStatusController(theme: presentationData.theme, type: .loading(cancelled: nil))
@@ -4438,10 +4438,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                     guard let self else {
                         return
                     }
-                    // Completes once the viewer is pushed, or once there turns out to be nothing to show.
-                    self.sharedOpenStoryProgressDisposable.set(signal.startStrict(completed: {
-                        completion()
-                    }))
+                    self.sharedOpenStoryProgressDisposable.set(signal.startStrict())
                 }
             )
         }))
