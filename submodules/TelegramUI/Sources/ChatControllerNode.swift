@@ -2214,6 +2214,15 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             // switch (and a held read, e.g. while a tapped notification opens, must not land in it once released).
             previousHistoryNode.canReadHistory.set(.single(false))
             self.historyNode = pendingSwitchToChatLocation.historyNode
+            // The new thread reads only while the chat is on screen, whatever the chat's state when its node was made:
+            // it may have disappeared or appeared since, or a tapped notification's read hold may have found it covered.
+            if let controller = self.controller {
+                if controller.isOnScreen {
+                    self.historyNode.canReadHistory.set(controller.computedCanReadHistoryPromise.get())
+                } else {
+                    self.historyNode.canReadHistory.set(.single(false))
+                }
+            }
             
             self.historyNode.position = previousHistoryNode.position
             self.historyNode.bounds = previousHistoryNode.bounds

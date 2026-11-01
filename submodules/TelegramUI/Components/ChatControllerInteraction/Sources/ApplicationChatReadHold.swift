@@ -100,6 +100,7 @@ public final class ApplicationChatReadHold {
 /// A chat a tapped notification's read hold waits on: on screen from its viewDidAppear until its viewWillDisappear has
 /// switched its history's reads off, and off screen once it is gone. While held, a screen covering it (a story viewer, a
 /// sheet: it loses focus) switches its history's reads off until it is in focus again, which counts as leaving too.
+/// Calls nest (a second tap's hold begins before the first ends): a chat counts them.
 public protocol NotificationOpenHeldChat: AnyObject {
     var isOnScreenSignal: Signal<Bool, NoError> { get }
     func setHeldByNotificationOpen(_ isHeld: Bool)

@@ -300,6 +300,7 @@ final class ApplicationChatReadHoldTests: XCTestCase {
         let chat = FakeChat()
         let open = self.beginOpen(hold, chats: [chat])
         self.wait(self.timeout + self.margin)
+        self.onQueue {}
         XCTAssertEqual(recorder.values, [false, true, false])
         XCTAssertEqual(chat.heldUpdates, [true, false])
         withExtendedLifetime(open) {}
@@ -325,8 +326,26 @@ final class ApplicationChatReadHoldTests: XCTestCase {
         let chat = CoveredChat()
         var open: NotificationOpenChatReadHold?
         self.onQueue { open = NotificationOpenChatReadHold(hold: hold, chats: [chat]) }
-        XCTAssertEqual(recorder.values.last, false)
+        XCTAssertEqual(recorder.values, [false, true, false])
         withExtendedLifetime(open) {}
+    }
+
+    // A second tap's hold on the same chat begins before the first one is superseded: the chat is told twice, and the
+    // first one's end must not count as the second's (the chat counts them).
+    func testOverlappingOpensOnOneChatAreToldApart() {
+        let (hold, recorder, disposable) = self.makeHold()
+        defer { disposable.dispose() }
+
+        let chat = FakeChat()
+        let first = self.beginOpen(hold, chats: [chat])
+        let second = self.beginOpen(hold, chats: [chat])
+        self.onQueue { first.dispose() }
+        XCTAssertEqual(chat.heldUpdates, [true, true, false])
+        XCTAssertEqual(recorder.values, [false, true])
+
+        self.onQueue { second.dispose() }
+        XCTAssertEqual(chat.heldUpdates, [true, true, false, false])
+        XCTAssertEqual(recorder.values, [false, true, false])
     }
 
     // A newer open supersedes this one.

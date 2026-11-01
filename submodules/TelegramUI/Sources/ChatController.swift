@@ -499,7 +499,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     // (`AppDelegate.chatsOnScreen`, `NotificationOpenChatReadHold`). On screen: from viewDidAppear until viewWillDisappear
     // has stopped the history's reads, except while such a hold finds it covered (`historyReadsSuspendedWhileCovered`).
     private var isAppeared = false
-    private var isHeldByNotificationOpen = false
+    private var notificationOpenHoldCount = 0
     private var historyReadsSuspendedWhileCovered = false
     private(set) var isOnScreen = false
     private let isOnScreenPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
@@ -8548,7 +8548,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.chatDisplayNode.inFocusUpdated(isInFocus: isInFocus)
         
         if !isInFocus {
-            if self.isHeldByNotificationOpen {
+            if self.notificationOpenHoldCount > 0 {
                 self.suspendHistoryReadsWhileCovered()
             }
         } else if self.historyReadsSuspendedWhileCovered {
@@ -8577,16 +8577,24 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.updateIsOnScreen()
     }
     
+    // Holds nest: a second tap's hold begins before the first one ends.
     public func setHeldByNotificationOpen(_ isHeld: Bool) {
-        self.isHeldByNotificationOpen = isHeld
-        if isHeld && !self.isInFocus {
-            self.suspendHistoryReadsWhileCovered()
+        if isHeld {
+            self.notificationOpenHoldCount += 1
+            if !self.isInFocus {
+                self.suspendHistoryReadsWhileCovered()
+            }
+        } else {
+            self.notificationOpenHoldCount = max(0, self.notificationOpenHoldCount - 1)
         }
     }
     
     // Whether the history on screen is the given chat's (topic's): false while an in-place topic switch has not swapped
     // its history node in yet, or did not switch.
     func isShowingHistory(peerId: EnginePeer.Id, threadId: Int64?) -> Bool {
+        guard self.isNodeLoaded else {
+            return false
+        }
         let chatLocation = self.chatDisplayNode.historyNode.chatLocation
         return chatLocation.peerId == peerId && chatLocation.threadId == threadId
     }
