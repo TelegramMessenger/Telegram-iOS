@@ -131,8 +131,9 @@ the chat rather than replace it (the story viewer, a sheet) do not make it disap
 counts as leaving, and its history stops reading until it is in focus again (`setHeldByNotificationOpen`), so it does not
 read behind them once the hold ends. A topic switch in place unbinds the old thread's history node
 (`ChatControllerNode`); its landing releases the hold only if the notification's topic is on screen when it reports,
-otherwise the chat leaving or the timeout does. The swap binds the new topic's history node to the chat's reads only
-if the chat is on screen then (`isOnScreen`); otherwise viewDidAppear or the return of focus binds it.
+otherwise the chat leaving or the timeout does. A history node is bound to the chat's reads only while the chat is on
+screen (`isOnScreen`): at the swap and in `setupChatHistoryNode`, which runs after a synchronous swap; otherwise
+viewDidAppear or the return of focus binds it.
 
 It relies on iOS handing the response over before activation or in the same turn, unverified on a device when written;
 the `chatReadsHeld` / `notification open` log lines next to `isActive` show the order.
