@@ -4,16 +4,54 @@ import SwiftSignalKit
 internal import TelegramApi
 import MtProtoKit
 
-/// Why a message widget's request to its bot (`messages.getBotWidgetQueryAnswer`) has no answer (widget-sandbox v0.2,
-/// sdk-v1 §5.11): the widget's promise rejects with `TIMEOUT`, `RATE_LIMITED` or `FAILED`.
+public struct BotWidgetUserWallet: Equatable, Sendable {
+    public let address: String
+    public let balance: Int64
+    public let publicKey: Data?
+    public let stateInit: Data?
+
+    public init(address: String, balance: Int64) {
+        self.address = address
+        self.balance = balance
+        self.publicKey = nil
+        self.stateInit = nil
+    }
+
+    public init(address: String, balance: Int64, publicKey: Data, stateInit: Data) {
+        self.address = address
+        self.balance = balance
+        self.publicKey = publicKey
+        self.stateInit = stateInit
+    }
+
+    var apiWallet: Api.UserWallet {
+        .userWallet(.init(flags: publicKey == nil ? 0 : 1, address: address, balance: balance, publicKey: publicKey.map { Buffer(data: $0) }, stateInit: stateInit.map { Buffer(data: $0) }))
+    }
+}
+
+public enum BotWidgetQueryType: Equatable, Sendable {
+    case data(withWallet: Bool)
+    case signData(wallet: BotWidgetUserWallet, data: String)
+    case sentTransaction(wallet: BotWidgetUserWallet, messageHash: String)
+
+    var apiType: Api.WidgetQueryType {
+        switch self {
+        case let .data(withWallet):
+            return .widgetQueryTypeData(.init(flags: withWallet ? 1 : 0))
+        case let .signData(wallet, data):
+            return .widgetQueryTypeSignData(.init(wallet: wallet.apiWallet, signData: .dataJSON(.init(data: data))))
+        case let .sentTransaction(wallet, messageHash):
+            return .widgetQueryTypeSentTransaction(.init(wallet: wallet.apiWallet, msgHash: messageHash))
+        }
+    }
+}
+
 public enum BotWidgetQueryError: Error, Equatable {
     case timeout
     case rateLimited
     case failed
 }
 
-/// The tag's mapping (design §4 call 5): `WIDGET_RESPONSE_TIMEOUT` is a timeout, a flood wait a rate limit, and everything
-/// else a failure, `WIDGET_QUERY_NOT_ALLOWED` included.
 func botWidgetQueryError(_ error: MTRpcError) -> BotWidgetQueryError {
     if error.errorDescription == "WIDGET_RESPONSE_TIMEOUT" {
         return .timeout
@@ -24,15 +62,7 @@ func botWidgetQueryError(_ error: MTRpcError) -> BotWidgetQueryError {
     }
 }
 
-/// Sends a widget's request (`data`, already admitted by the widget's request gate) to the bot of the message
-/// `messageId`, and yields the answer's `result` (nil without one). One of the two requests the app makes for a widget
-/// (design §4.A): only to Telegram's server, only the bot's data.
-///
-/// Exactly one outcome: a message that is not a cloud message (a local one means nothing to the server), or one whose
-/// peer is unknown, fails at once, and no answer within `timeout` fails too (the server's own limit is 15 s; this keeps
-/// a lost connection from leaving the widget's gate busy). Flood waits are not waited out (`automaticFloodWait: false`),
-/// so a rate limit reaches the widget instead of the guard firing first.
-func _internal_requestBotWidgetQueryAnswer(postbox: Postbox, network: Network, messageId: MessageId, data: Data, timeout guardTimeout: Double = 30.0) -> Signal<Data?, BotWidgetQueryError> {
+func _internal_requestBotWidgetQueryAnswer(postbox: Postbox, network: Network, messageId: MessageId, data: Data, queryType: BotWidgetQueryType = .data(withWallet: false), timeout guardTimeout: Double = 30.0) -> Signal<Data?, BotWidgetQueryError> {
     if messageId.namespace != Namespaces.Message.Cloud {
         return .fail(.failed)
     }
@@ -44,7 +74,7 @@ func _internal_requestBotWidgetQueryAnswer(postbox: Postbox, network: Network, m
         guard let inputPeer else {
             return .fail(.failed)
         }
-        return network.request(Api.functions.messages.getBotWidgetQueryAnswer(peer: inputPeer, msgId: messageId.id, data: Buffer(data: data)), automaticFloodWait: false)
+        return network.request(Api.functions.messages.getBotWidgetQueryAnswer(peer: inputPeer, msgId: messageId.id, queryType: queryType.apiType, data: Buffer(data: data)), automaticFloodWait: false)
         |> mapError(botWidgetQueryError)
         |> map { answer -> Data? in
             switch answer {
@@ -53,5 +83,5 @@ func _internal_requestBotWidgetQueryAnswer(postbox: Postbox, network: Network, m
             }
         }
     }
-    |> timeout(guardTimeout, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.failed))
+    |> timeout(guardTimeout, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.timeout))
 }

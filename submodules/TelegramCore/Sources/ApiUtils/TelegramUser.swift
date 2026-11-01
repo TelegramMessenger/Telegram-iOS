@@ -145,6 +145,9 @@ extension TelegramUser {
                 if (flags2 & (1 << 20)) != 0 {
                     botFlags.insert(.isGuardBot)
                 }
+                if (flags2 & (1 << 22)) != 0 && botFlags.contains(.hasForum) {
+                    botFlags.insert(.forumSidebar)
+                }
                 botInfo = BotUserInfo(flags: botFlags, inlinePlaceholder: botInlinePlaceholder)
             }
             
