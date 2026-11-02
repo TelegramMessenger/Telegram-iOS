@@ -68,12 +68,20 @@ final class LinkHighlightRectsImageTests: XCTestCase {
         XCTAssertEqual(self.alpha(at: CGPoint(x: 100.0, y: rects[0].maxY + gap * 0.5), rects: rects), 0)
     }
 
+    func testLinesThatTouchOnceInsetFormOneShapeWithAlignedEdges() {
+        // The largest gap that joins: the inset rects touch, and the snap loop still aligns near-equal edges.
+        let gap = self.inset * 2.0
+        let rects = self.lineRects(widths: [200.0, 199.0], gap: gap)
+        XCTAssertEqual(self.alpha(at: CGPoint(x: 9.0, y: rects[0].maxY + gap * 0.5), rects: rects), 255)
+        XCTAssertEqual(self.alpha(at: CGPoint(x: 211.5, y: rects[1].midY), rects: rects), 255)
+    }
+
     func testLinesTheInsetDoesNotCloseStaySeparate() {
-        // Joined, a gap left open after the inset would draw a notch in the edge rather than a straight one.
+        // Only rects that overlap or touch once inset join: the snap loop cannot align the edges of rects still apart.
         let gap = self.inset * 2.0 + 0.9
         let rects = self.lineRects(widths: [200.0, 200.0], gap: gap)
-        // Joined, the gap left open after the inset is filled solid; apart, it is not (the gap is under a pixel at
-        // scale 1, so it shows only as antialiasing there).
+        // Joined, the remaining gap would be filled solid; apart, it is not (the gap is under a pixel at scale 1, so it
+        // shows only as antialiasing there).
         let rowAlphas = stride(from: rects[0].maxY + self.inset, through: rects[1].minY - self.inset, by: 0.1).map { y in
             self.alpha(at: CGPoint(x: 100.0, y: y), rects: rects)
         }
