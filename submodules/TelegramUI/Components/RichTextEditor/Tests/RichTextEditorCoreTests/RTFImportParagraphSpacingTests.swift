@@ -242,6 +242,10 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
         XCTAssertEqual(blocks("{\\rtf1\\ansi\\cocoatextscaling1\\pard\\sa300\\fs48 Why it works\\\n\\fs32 It does.\\\n}"), ["# Why it works", "It does."])
         // A title and a heading over a short line, the title the longest text (a Notes- or Pages-shaped copy).
         XCTAssertEqual(blocks("{\\rtf1\\ansi\\cocoatextscaling1\\pard\\fs56 Weekend trip planning notes\\\n\\fs44 Things to pack\\\n\\fs34 Socks\\\n}"), ["# Weekend trip planning notes", "# Things to pack", "Socks"])
+        // Two headings of one size over short lines: text below 18pt means the page is not scaled up.
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\cocoatextscaling1\\pard\\fs56 Trip\\\n\\fs44 Things to pack for the weekend\\\n\\fs34 Socks\\\n\\fs44 Things to buy before we leave\\\n\\fs34 Milk\\\n}"), [
+            "# Trip", "# Things to pack for the weekend", "Socks", "# Things to buy before we leave", "Milk"
+        ])
     }
 
     /// Scaled text with a 20pt body: the 18pt list items under it are body text, not headings.

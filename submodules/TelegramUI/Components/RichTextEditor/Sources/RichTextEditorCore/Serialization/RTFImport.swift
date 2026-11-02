@@ -127,7 +127,8 @@ final class RTFDocumentParser {
     /// scales them (`\cocoatextscaling1`): Safari writes a copied page's body at 20–23pt and its `<h3>` smaller, which
     /// would read as headings throughout. In scaled text, a paragraph no larger than the body size is body text. The
     /// body size is the size most of the text is set in, run by run (WebKit ends a list item at a smaller size than
-    /// its text), and must be at least 18pt and either hold half the text in two paragraphs or more, or sit right
+    /// its text), and must be at least 18pt and either hold half the text in two paragraphs or more (with no text
+    /// paragraph below 18pt), or sit right
     /// under a smaller paragraph of 18pt or more, or be larger than list items of 18pt or more (a heading, or a list,
     /// smaller than its body only happens on a scaled-up page). So a copy that is mostly headings keeps them, and so
     /// does a lone paragraph; unscaled RTF keeps the absolute reading.
@@ -150,7 +151,9 @@ final class RTFDocumentParser {
             }
             return (size, false)
         }
-        let holdsTheBody = (lengthBySize[bodySize] ?? 0) * 2 >= lengthBySize.values.reduce(0, +) && paragraphs.filter({ $0.size == bodySize }).count >= 2
+        // A page with a text paragraph below 18pt is not scaled up: its large paragraphs are headings, however much
+        // text they hold.
+        let holdsTheBody = (lengthBySize[bodySize] ?? 0) * 2 >= lengthBySize.values.reduce(0, +) && paragraphs.filter({ $0.size == bodySize }).count >= 2 && !paragraphs.contains(where: { $0.size < 18 })
         let hasASmallerHeadingOrList = paragraphs.indices.contains { i in
             guard paragraphs[i].size >= 18, paragraphs[i].size < bodySize else { return false }
             return paragraphs[i].isListItem || (i + 1 < paragraphs.count && paragraphs[i + 1].size == bodySize)
