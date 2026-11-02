@@ -240,5 +240,13 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
         XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\fs42 Getting started\\\n\\fs38 Installation\\\n}"), ["# Getting started", "# Installation"])
         XCTAssertEqual(blocks("{\\rtf1\\ansi\\cocoatextscaling1\\pard\\fs48 Title\\\n\\fs42 Section\\\n\\fs34 Body\\\n}"), ["# Title", "# Section", "Body"])
         XCTAssertEqual(blocks("{\\rtf1\\ansi\\cocoatextscaling1\\pard\\sa300\\fs48 Why it works\\\n\\fs32 It does.\\\n}"), ["# Why it works", "It does."])
+        // A title and a heading over a short line, the title the longest text (a Notes- or Pages-shaped copy).
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\cocoatextscaling1\\pard\\fs56 Weekend trip planning notes\\\n\\fs44 Things to pack\\\n\\fs34 Socks\\\n}"), ["# Weekend trip planning notes", "# Things to pack", "Socks"])
+    }
+
+    /// Scaled text with a 20pt body: the 18pt list items under it are body text, not headings.
+    func test_scaledCopy_listItemsSmallerThanTheBody_areBodyText() {
+        let rtf = "{\\rtf1\\ansi\\cocoatextscaling1\\pard\\sa300\\fs40 They should know the following:\\\n\\pard\\ls1\\ilvl0\\fs36 {\\listtext\t\\u8226 \t}Table setting\\\n\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Silver service\\\n}"
+        XCTAssertEqual(blocks(rtf), ["They should know the following:", "", "• Table setting", "• Silver service"])
     }
 }

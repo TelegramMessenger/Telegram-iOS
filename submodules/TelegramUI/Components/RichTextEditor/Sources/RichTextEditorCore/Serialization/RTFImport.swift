@@ -127,9 +127,10 @@ final class RTFDocumentParser {
     /// scales them (`\cocoatextscaling1`): Safari writes a copied page's body at 20–23pt and its `<h3>` smaller, which
     /// would read as headings throughout. In scaled text, a paragraph no larger than the body size is body text. The
     /// body size is the size most of the text is set in, run by run (WebKit ends a list item at a smaller size than
-    /// its text), and must be at least 18pt and either hold half the text in two paragraphs or more, or sit under a
-    /// smaller paragraph of 18pt or more (a heading smaller than its body only happens on a scaled-up page). So a copy
-    /// that is mostly headings keeps them, and so does a lone paragraph; unscaled RTF keeps the absolute reading.
+    /// its text), and must be at least 18pt and either hold half the text in two paragraphs or more, or sit right
+    /// under a smaller paragraph of 18pt or more, or be larger than list items of 18pt or more (a heading, or a list,
+    /// smaller than its body only happens on a scaled-up page). So a copy that is mostly headings keeps them, and so
+    /// does a lone paragraph; unscaled RTF keeps the absolute reading.
     private func readHeadingsAgainstBodySize() {
         guard textIsScaled, paragraphPointSizes.count >= 2 else { return }
         func largestShare(_ lengthBySize: [Int: Int]) -> Int? {
@@ -141,10 +142,20 @@ final class RTFDocumentParser {
             lengthBySize.merge(entry.lengthBySize, uniquingKeysWith: +)
         }
         guard let bodySize = largestShare(lengthBySize), bodySize >= 18 else { return }
-        let paragraphSizes = paragraphPointSizes.values.compactMap { largestShare($0.lengthBySize) }
-        let holdsTheBody = (lengthBySize[bodySize] ?? 0) * 2 >= lengthBySize.values.reduce(0, +) && paragraphSizes.filter({ $0 == bodySize }).count >= 2
-        let hasASmallerHeading = paragraphSizes.contains(where: { $0 >= 18 && $0 < bodySize })
-        guard holdsTheBody || hasASmallerHeading else { return }
+        // Each text paragraph's main size, in document order, and whether it is a list item.
+        let paragraphs: [(size: Int, isListItem: Bool)] = paragraphPointSizes.keys.sorted().compactMap { index in
+            guard let size = largestShare(paragraphPointSizes[index]?.lengthBySize ?? [:]) else { return nil }
+            if case .paragraph(let paragraph) = blocks[index] {
+                return (size, paragraph.list != nil)
+            }
+            return (size, false)
+        }
+        let holdsTheBody = (lengthBySize[bodySize] ?? 0) * 2 >= lengthBySize.values.reduce(0, +) && paragraphs.filter({ $0.size == bodySize }).count >= 2
+        let hasASmallerHeadingOrList = paragraphs.indices.contains { i in
+            guard paragraphs[i].size >= 18, paragraphs[i].size < bodySize else { return false }
+            return paragraphs[i].isListItem || (i + 1 < paragraphs.count && paragraphs[i + 1].size == bodySize)
+        }
+        guard holdsTheBody || hasASmallerHeadingOrList else { return }
         for (index, entry) in paragraphPointSizes where entry.pt <= bodySize {
             if case .paragraph(var paragraph) = blocks[index], paragraph.style != .body {
                 paragraph.style = .body
