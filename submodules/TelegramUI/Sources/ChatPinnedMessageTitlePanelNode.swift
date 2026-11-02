@@ -469,11 +469,10 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
             }
             self.actionButtonTitleNode.attributedText = attributedTitle
             
-            let actionButtonTitleSize: CGSize
+            var actionButtonTitleSize = self.actionButtonTitleNode.updateLayout(CGSize(width: actionIconFileId != nil ? 150.0 - ChatPinnedPanelActionButtonLayout.iconSize.width - ChatPinnedPanelActionButtonLayout.iconSpacing : 150.0, height: .greatestFiniteMagnitude))
             if actionTitle.isEmpty {
+                // An emoji-only label.
                 actionButtonTitleSize = CGSize()
-            } else {
-                actionButtonTitleSize = self.actionButtonTitleNode.updateLayout(CGSize(width: actionIconFileId != nil ? 150.0 - ChatPinnedPanelActionButtonLayout.iconSize.width - ChatPinnedPanelActionButtonLayout.iconSpacing : 150.0, height: .greatestFiniteMagnitude))
             }
             let actionButtonLayout = chatPinnedPanelActionButtonLayout(titleSize: actionButtonTitleSize, titleHasRTL: self.actionButtonTitleNode.cachedLayout?.hasRTL ?? false, hasIcon: actionIconFileId != nil)
             let actionButtonFrame = CGRect(origin: CGPoint(x: buttonsContainerSize.width + 11.0 - actionButtonLayout.size.width, y: floor((panelHeight - actionButtonLayout.size.height) / 2.0)), size: actionButtonLayout.size)
@@ -550,6 +549,13 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
                     })
                     buttonSnapshot.layer.animateScale(from: 1.0, to: 0.01, duration: 0.2)
                 }
+            }
+            
+            // A hidden emoji would keep animating.
+            self.actionButtonIconFileId = nil
+            if let icon = self.actionButtonIcon {
+                self.actionButtonIcon = nil
+                icon.view?.removeFromSuperview()
             }
         }
         
