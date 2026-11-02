@@ -15,10 +15,6 @@ import TelegramCore
 /// **Tier 1**: `paste(_:)` is what the edit menu calls, and the pasteboard is this process's own.
 final class HarnessChatGPTPasteTests: XCTestCase {
     private func paste(_ text: String) throws -> ChatInputContent {
-        return try self.paste { UIPasteboard.general.string = text }
-    }
-
-    private func paste(_ fill: () -> Void) throws -> ChatInputContent {
         let root = try HarnessEngine.root()
         let host = try XCTUnwrap(root.panelHost)
         let node = try HarnessEngine.node(host)
@@ -28,7 +24,7 @@ final class HarnessChatGPTPasteTests: XCTestCase {
         _ = node.makeInputFirstResponder()
         defer { _ = node.resignInputFirstResponder() }
 
-        fill()
+        UIPasteboard.general.string = text
         let textView = try HarnessEngine.textView(in: root)
         _ = textView.perform(#selector(UIResponderStandardEditActions.paste(_:)), with: nil)
         HarnessEngine.settle(root)
@@ -57,15 +53,21 @@ final class HarnessChatGPTPasteTests: XCTestCase {
         XCTAssertFalse(content.isEntityExpressible())
     }
 
-    /// The same reply copied as rich text (a web page, `public.rtf`): WebKit writes its gaps as paragraph spacing, and
-    /// drops a list's own margin, so the paragraph after the list has only its own space after. The legacy field
-    /// pastes the list markers as text and every gap as a blank line.
-    func testRichTextCopyKeepsItsParagraphGapsAsBlankLines() throws {
+    /// The same reply copied as rich text (a web page, `public.rtf`) into the legacy composer: WebKit writes its gaps
+    /// as paragraph spacing and drops a list's own margin, so the paragraph after the list has only its own space
+    /// after. The list markers paste as text and every gap as a blank line.
+    func testRichTextCopyKeepsItsParagraphGapsAsBlankLinesInTheLegacyComposer() throws {
         let rtf = "{\\rtf1\\ansi\\pard\\sa320 Intro\\\n\\b Kit:\\b0\\\n\\pard\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Mold\\\n\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Lid\\\n\\pard\\sa320 \\b Steps:\\b0\\\n\\pard\\ls2\\ilvl0 {\\listtext\t1\t}Pour\\\n\\pard\\sa320 Done\\\n}"
-        let content = try self.paste {
-            UIPasteboard.general.setItems([["public.rtf": Data(rtf.utf8), "public.utf8-plain-text": "Intro\nKit:\nMold\nLid\nSteps:\nPour\nDone"]])
-        }
-        XCTAssertEqual(content.plainText, "Intro\n\nKit:\n\n• Mold\n• Lid\n\nSteps:\n\n1. Pour\n\nDone", "\(content.blocks)")
+        var arranged: HarnessLegacy.Arranged?
+        defer { HarnessLegacy.restore(arranged) }
+        arranged = try HarnessLegacy.arrange(ChatInputContent())
+        let legacy = try XCTUnwrap(arranged)
+
+        UIPasteboard.general.setItems([["public.rtf": Data(rtf.utf8), "public.utf8-plain-text": "Intro\nKit:\nMold\nLid\nSteps:\nPour\nDone"]])
+        _ = legacy.textView.perform(#selector(UIResponderStandardEditActions.paste(_:)), with: nil)
+        HarnessEngine.settle(legacy.root)
+
+        XCTAssertEqual(legacy.node.currentInputContent().content.plainText, "Intro\n\nKit:\n\n• Mold\n• Lid\n\nSteps:\n\n1. Pour\n\nDone")
     }
 
     /// A `---` between sections has no source position and no form in the composer: it is the blank line.
