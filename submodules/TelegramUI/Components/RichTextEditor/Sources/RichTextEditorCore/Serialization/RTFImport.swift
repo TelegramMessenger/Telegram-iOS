@@ -70,8 +70,11 @@ final class RTFDocumentParser {
     private var previousBlockGap: (spaceAfter: Int, isListItem: Bool)? = nil
     // The blank lines `paragraphSpacing` inserted, by block index.
     private var gapBlankLineIndices: [Int] = []
-    // Each top-level text paragraph's point size and text length, by block index (`readHeadingsAgainstBodySize`).
-    private var paragraphPointSizes: [Int: (pt: Int, length: Int)] = [:]
+    // Each top-level text paragraph's point size (at its end, which its style is read from) and how much of its
+    // text is set in each size, by block index (`readHeadingsAgainstBodySize`).
+    private var paragraphPointSizes: [Int: (pt: Int, lengthBySize: [Int: Int])] = [:]
+    // How much of the current paragraph's text is set in each point size; cleared with the paragraph's runs.
+    private var curLengthBySize: [Int: Int] = [:]
 
     // Field handling state (parser-level, not group-scoped).
     private var fldInstText = ""             // accumulates \fldinst text
@@ -84,7 +87,11 @@ final class RTFDocumentParser {
     private static let emojiPrefix = "tg://emoji?id="
 
     // Current paragraph being built.
-    private var runs: [TextRun] = []
+    private var runs: [TextRun] = [] {
+        didSet {
+            if runs.isEmpty { curLengthBySize = [:] }
+        }
+    }
     private var curText = ""
     private var curAttrs = CharacterAttributes()
     var blocks: [Block] = []
@@ -116,16 +123,22 @@ final class RTFDocumentParser {
 
     /// RTF sizes are absolute, and a paragraph of 18pt or more reads as a heading (against RTF's 12pt default). A page
     /// whose body is itself that large (iOS Safari writes a copied page's body at 20–23pt, its `<h3>` smaller) would
-    /// read as headings throughout, so a paragraph no larger than the document's body size, the size most of its
-    /// text is set in, is body text. A lone paragraph keeps its absolute reading.
+    /// read as headings throughout, so a paragraph no larger than the document's body size is body text. The body
+    /// size is the size most of the text is set in (run by run: WebKit ends a list item at a smaller size than its
+    /// text), and only counts when it holds at least half the text in two paragraphs or more, so a copy that is
+    /// mostly headings keeps them, and so does a lone paragraph.
     private func readHeadingsAgainstBodySize() {
-        guard paragraphPointSizes.count >= 2 else { return }
+        func largestShare(_ lengthBySize: [Int: Int]) -> Int? {
+            // The most text; on a tie, the smaller size.
+            return lengthBySize.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) })?.key
+        }
         var lengthBySize: [Int: Int] = [:]
         for entry in paragraphPointSizes.values {
-            lengthBySize[entry.pt, default: 0] += entry.length
+            lengthBySize.merge(entry.lengthBySize, uniquingKeysWith: +)
         }
-        // The most text; on a tie, the smaller size.
-        guard let bodySize = lengthBySize.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) })?.key, bodySize >= 18 else { return }
+        guard let bodySize = largestShare(lengthBySize), bodySize >= 18 else { return }
+        guard (lengthBySize[bodySize] ?? 0) * 2 >= lengthBySize.values.reduce(0, +) else { return }
+        guard paragraphPointSizes.values.filter({ largestShare($0.lengthBySize) == bodySize }).count >= 2 else { return }
         for (index, entry) in paragraphPointSizes where entry.pt <= bodySize {
             if case .paragraph(var paragraph) = blocks[index], paragraph.style != .body {
                 paragraph.style = .body
@@ -167,6 +180,7 @@ final class RTFDocumentParser {
     }
 
     private func appendText(_ s: String) {
+        curLengthBySize[state.fontSizeHalfPoints / 2, default: 0] += s.count
         let a = attrsForState()
         if a != curAttrs { flushRun(); curAttrs = a }
         curText += s
@@ -229,7 +243,7 @@ final class RTFDocumentParser {
         }
         if !isBlankLine {
             appendBlankLineForParagraphGap(isListItem: list != nil)
-            paragraphPointSizes[blocks.count] = (pt, runs.reduce(0) { $0 + $1.text.count })
+            paragraphPointSizes[blocks.count] = (pt, curLengthBySize)
         }
         blocks.append(.paragraph(ParagraphBlock(id: .generate(), style: style, list: list, runs: runs)))
         previousBlockGap = isBlankLine ? nil : (curSpaceAfter, list != nil)

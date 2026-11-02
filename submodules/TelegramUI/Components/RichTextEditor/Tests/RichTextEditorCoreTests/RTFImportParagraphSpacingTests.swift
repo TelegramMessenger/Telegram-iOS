@@ -191,4 +191,42 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
         ])
         XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\fs48 Title\\\n}"), ["# Title"])
     }
+
+    /// Mostly a list: WebKit ends each `<li>` at 15pt (`\fs30 \`), though its text is at the 23pt body size. The body
+    /// size is read from the text, so the paragraphs around the list are body text and the gaps stay.
+    func test_richDocument_safariReplyThatIsMostlyAList_bodyIsNotAHeading() {
+        let rtf = """
+        {\\rtf1\\ansi\\cocoatextscaling1\\cocoaplatform1{\\fonttbl\\f0\\fnil .SFUI-Bold;\\f1\\fnil .SFUI-Regular;}
+        \\pard\\pardeftab720\\sa300\\f1\\fs46 They should know:\\
+        \\pard\\tx220\\tx720\\pardeftab720\\li720\\fi-720\\sa300
+        \\ls1\\ilvl0 {\\listtext\t\\uc0\\u8226 \t}Formal table setting and dining etiquette for every course.
+        \\fs30 \\
+        \\ls1\\ilvl0\\fs46 {\\listtext\t\\uc0\\u8226 \t}Silver Service techniques at a formal dinner party.
+        \\fs30 \\
+        \\ls1\\ilvl0\\fs46 {\\listtext\t\\uc0\\u8226 \t}Handling and care of silverware, china, crystal.
+        \\fs30 \\
+        \\pard\\pardeftab720\\sa300\\f0\\fs46 Instruction:\\
+        \\f1 We are looking for a candidate.\\
+        }
+        """
+        XCTAssertEqual(blocks(rtf), [
+            "They should know:",
+            "",
+            "• Formal table setting and dining etiquette for every course.",
+            "• Silver Service techniques at a formal dinner party.",
+            "• Handling and care of silverware, china, crystal.",
+            "",
+            "Instruction:",
+            "",
+            "We are looking for a candidate."
+        ])
+    }
+
+    /// A copy that is mostly headings keeps them: the body size must hold most of the text, in two paragraphs or more.
+    func test_headingDominatedCopies_keepTheirHeadings() {
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\fs48 A fairly long article title here\\\n\\fs34 Intro\\\n}"), ["# A fairly long article title here", "Intro"])
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\fs42 Getting started\\\n\\fs38 Installation\\\n}"), ["# Getting started", "# Installation"])
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\fs48 Title\\\n\\fs42 Section\\\n\\fs34 Body\\\n}"), ["# Title", "# Section", "Body"])
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\sa300\\fs48 Why it works\\\n\\fs32 It does.\\\n}"), ["# Why it works", "It does."])
+    }
 }
