@@ -29,31 +29,41 @@ public func pastedMarkdownContentIsRicherThanPlain(_ content: ChatInputContent) 
 /// empty body paragraph, and they stay the blank lines they were (#70). Content sent as text + entities keeps every
 /// one: an empty paragraph is one more "\n". Content that needs a rich message (a heading, a list, a table, …) keeps
 /// those between two body paragraphs, list items included, where the renderer leaves almost no gap (1pt between
-/// paragraphs, a list's item spacing next to a list). Beside a heading, a code block, a quote or any other block the
-/// renderer already sets apart, a blank line would double the gap and is dropped; so is one between two items of one
-/// list, which would split it (an ordered one numbering from 1 again).
-public func pastedMarkdownContentResolvingBlankLines(_ content: ChatInputContent) -> ChatInputContent {
+/// paragraphs, a list's item spacing next to a list). Beside a heading, a code block, a quote, a display formula or
+/// any other block the renderer already sets apart, a blank line would double the gap and is dropped; so is one
+/// between two items of one list, which would split it (an ordered one numbering from 1 again).
+///
+/// `entityExpressibleOptions` are the host's reading of "sent as text + entities": the attachment menu's editor
+/// sends a quote as a rich message (`.quotesRequireRichContent`), the chat composer as an entity.
+public func pastedMarkdownContentResolvingBlankLines(_ content: ChatInputContent, entityExpressibleOptions: ChatInputContent.EntityExpressibleOptions = []) -> ChatInputContent {
     func isBlankLine(_ block: ChatInputBlock) -> Bool {
         if case let .paragraph(paragraph) = block, paragraph.style == .body, paragraph.list == nil, paragraph.runs.allSatisfy({ $0.text.isEmpty }) {
             return true
         }
         return false
     }
+    /// A paragraph the renderer lays out as text: a body paragraph or list item, not a heading or a display formula.
+    func textParagraph(_ block: ChatInputBlock?) -> ChatInputParagraph? {
+        guard case let .paragraph(paragraph)? = block, paragraph.style == .body, standaloneFormulaLatex(from: paragraph) == nil else {
+            return nil
+        }
+        return paragraph
+    }
     let withoutBlankLines = ChatInputContent(schemaVersion: content.schemaVersion, blocks: content.blocks.filter { !isBlankLine($0) })
-    if withoutBlankLines.isEntityExpressible() {
+    if withoutBlankLines.isEntityExpressible(options: entityExpressibleOptions) {
         return content
     }
 
     var blocks: [ChatInputBlock] = []
     for (index, block) in content.blocks.enumerated() {
         if isBlankLine(block) {
-            guard case let .paragraph(previous)? = blocks.last, previous.style == .body, !isBlankLine(.paragraph(previous)) else {
+            guard let previous = blocks.last, !isBlankLine(previous), let previousParagraph = textParagraph(previous) else {
                 continue
             }
-            guard let next = content.blocks[(index + 1)...].first(where: { !isBlankLine($0) }), case let .paragraph(nextParagraph) = next, nextParagraph.style == .body else {
+            guard let nextParagraph = textParagraph(content.blocks[(index + 1)...].first(where: { !isBlankLine($0) })) else {
                 continue
             }
-            if let previousList = previous.list, let nextList = nextParagraph.list, previousList.marker == nextList.marker {
+            if let previousList = previousParagraph.list, let nextList = nextParagraph.list, previousList.marker == nextList.marker {
                 continue
             }
         }

@@ -560,7 +560,7 @@ Pasting **plain text that parses as CommonMark markdown** inserts it as rich con
 string — `**bold**` becomes bold, `# Heading` / `- list` / a `|`-table become real blocks. Clipboard paste
 only (no drag-&-drop, programmatic insert, or share-extension prefill). Always-on; undo is the escape hatch.
 
-**Pipeline (reuses the send-path parser).** `chatInputContentFromPastedMarkdown(context:plainText:keepsBlankLines:)`
+**Pipeline (reuses the send-path parser).** `chatInputContentFromPastedMarkdown(context:plainText:entityExpressibleOptions:)`
 (`BrowserUI/Sources/PastedMarkdownConversion.swift`) runs the same CommonMark parser the rich-message *send*
 path uses — `inputRichTextAttributeFromText` (`BrowserUI/BrowserMarkdown.swift`, Apple `NSAttributedString(markdown:)`,
 read with `lineBreaks: .keep`, below) → `InstantPage` → `chatInputContent(fromInstantPage:)` → `ChatInputContent`. A pure gate
@@ -576,9 +576,11 @@ has no divider). `pastedMarkdownContentResolvingBlankLines` keeps them in every 
 sent message shows the source's gaps, as WhatsApp does). Content sent as text + entities keeps every one. Content that
 needs a rich message (heading, list, table, …) keeps those between two body paragraphs, list items included, where the
 V2 renderer leaves almost no gap (1pt between paragraphs, the item spacing next to a list); it drops one beside a
-heading, code block, quote or other block the renderer already sets apart (it would double the gap), and one between
-two items of one list (it would split the list). The decision looks at the pasted fragment, not the message it lands
-in. The send path and `.md` documents keep CommonMark (`.commonMark`). Tests:
+heading, code block, quote, display formula or other block the renderer already sets apart (it would double the gap),
+and one between two items of one list (it would split the list). "Sent as text + entities" is the host's reading: the
+attachment menu's editor passes `.quotesRequireRichContent`, as it sends a quote as a rich message. The decision looks
+at the pasted fragment, not the message it lands in: pasted into a native field that already holds rich content, an
+entity-expressible fragment's blank lines beside a code block or quote stay and add to the renderer's spacing. The send path and `.md` documents keep CommonMark (`.commonMark`). Tests:
 `TextFormat/Tests/PastedMarkdownSourceLinesTests.swift`, `TextFormat/Tests/PastedMarkdownGateTests.swift`,
 `Tests/ComposerHarness/Tests/HarnessChatGPTPasteTests.swift`.
 

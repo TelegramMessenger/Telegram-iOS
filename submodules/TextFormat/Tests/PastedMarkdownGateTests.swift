@@ -109,6 +109,34 @@ final class PastedMarkdownGateTests: XCTestCase {
         ]))
     }
 
+    /// A display formula (`$$…$$`) is a body paragraph of one formula run in the model, but it is sent as a formula
+    /// block, which the renderer sets apart like a code block.
+    func test_blankLines_besideADisplayFormulaOfRichContent_dropped() {
+        var formula = ChatInputInlineAttributes(); formula.formula = "E=mc^2"
+        let item = para([ChatInputRun(text: "item")], list: ChatInputListMembership(marker: .bullet, level: 0))
+        let display = para([ChatInputRun(text: "E=mc^2", attributes: formula)])
+        let content = ChatInputContent(blocks: [para([ChatInputRun(text: "Text")]), blankLine, display, blankLine, item])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), ChatInputContent(blocks: [para([ChatInputRun(text: "Text")]), display, item]))
+    }
+
+    /// Several blank lines in a row are one gap in a rich message; none is kept at either end.
+    func test_blankLines_ofRichContent_collapseAndAreNotKeptAtTheEdges() {
+        let item = para([ChatInputRun(text: "item")], list: ChatInputListMembership(marker: .bullet, level: 0))
+        let content = ChatInputContent(blocks: [blankLine, item, blankLine, blankLine, para([ChatInputRun(text: "Body")]), blankLine])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), ChatInputContent(blocks: [item, blankLine, para([ChatInputRun(text: "Body")])]))
+    }
+
+    /// A host that sends a quote as a rich message (the attachment menu's editor) reads quote-bearing content as rich:
+    /// no blank line beside the quote, which the renderer already sets apart.
+    func test_blankLines_besideAQuote_inAHostWhereQuotesNeedARichMessage_dropped() {
+        let quote = ChatInputBlock.blockQuote(ChatInputBlockQuote(content: ChatInputContent(blocks: [para([ChatInputRun(text: "quoted")])]), collapsed: false))
+        let content = ChatInputContent(blocks: [para([ChatInputRun(text: "Intro")]), blankLine, quote, blankLine, para([ChatInputRun(text: "Outro")])])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), content)
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content, entityExpressibleOptions: [.quotesRequireRichContent]), ChatInputContent(blocks: [
+            para([ChatInputRun(text: "Intro")]), quote, para([ChatInputRun(text: "Outro")])
+        ]))
+    }
+
     func test_blankLines_doNotMakePlainTextRicher() {
         let content = ChatInputContent(blocks: [para([ChatInputRun(text: "one")]), blankLine, para([ChatInputRun(text: "two")])])
         XCTAssertFalse(pastedMarkdownContentIsRicherThanPlain(pastedMarkdownContentResolvingBlankLines(content)))
