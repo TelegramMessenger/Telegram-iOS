@@ -128,8 +128,9 @@ public func chatListFilterPredicate(filter: ChatListFilterData, accountPeerId: E
         messageTagSummary = ChatListMessageTagSummaryResultCalculation(addCount: ChatListMessageTagSummaryResultComponent(tag: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud), subtractCount: ChatListMessageTagActionsSummaryResultComponent(type: PendingMessageActionType.consumeUnseenPersonalMessage, namespace: Namespaces.Message.Cloud))
     }
     return ChatListFilterPredicate(includePeerIds: includePeers, excludePeerIds: excludePeers, pinnedPeerIds: filter.includePeers.pinnedPeers, messageTagSummary: messageTagSummary, includeAdditionalPeerGroupIds: includeAdditionalPeerGroupIds, include: { peer, isMuted, isUnread, isContact, messageTagSummaryResult in
-        // Saved Messages is a contact in a folder's chat types, as on the server and in TDLib, whether or not the
-        // contact list holds the account itself.
+        // Saved Messages is a contact in a folder's chat types, as in TDLib (`DialogFilter::need_dialog`), whether or
+        // not the contact list holds the account itself: it enters and leaves that list with each user object the
+        // server sends for the account (`updateContacts`), so going by it made the folder's list change with it.
         let isContact = isContact || peer.id == accountPeerId
         if filter.excludeRead {
             var effectiveUnread = isUnread

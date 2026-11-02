@@ -2,9 +2,10 @@ import XCTest
 import TelegramCore
 @testable import ChatListUI
 
-// Saved Messages (the account's own chat) counts as a contact in a folder's chat types, as it does on the server and
-// in TDLib (`DialogFilter::need_dialog`), whether or not the contact list holds the account itself: a folder shows it
-// when it includes Contacts, names it, or pins it, and no other folder does (issue #131).
+// Saved Messages (the account's own chat) counts as a contact in a folder's chat types, as it does in TDLib
+// (`DialogFilter::need_dialog`), whether or not the contact list holds the account itself (it comes and goes with the
+// user objects the server sends for the account): a folder shows it when it includes Contacts, names it, or pins it,
+// and no other folder does (issue #131).
 final class ChatListFilterPredicateTests: XCTestCase {
     private let accountPeerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(1))
 
