@@ -38,13 +38,22 @@ final class ShareItemGroupingKeysTests: XCTestCase {
         XCTAssertEqual(self.keys([.music, .file]), [nil, nil])
     }
 
-    func testAGifStickerOrVoiceMessageLeavesEverythingUngrouped() {
-        XCTAssertEqual(self.keys([.visualMedia, .standalone, .visualMedia]), [nil, nil, nil])
+    /// A GIF, sticker or voice message among the photos is sent alone; the photos around it still form albums.
+    func testAStandaloneItemIsSentAloneAndTheRestStillGroup() {
+        XCTAssertEqual(self.keys([.visualMedia, .visualMedia, .standalone]), [1, 1, nil])
+        XCTAssertEqual(self.keys([.visualMedia, .visualMedia, .standalone, .visualMedia, .visualMedia]), [1, 1, nil, 2, 2])
+        XCTAssertEqual(self.keys([.visualMedia, .standalone]), [nil, nil])
         XCTAssertEqual(self.keys([.standalone, .standalone]), [nil, nil])
     }
 
+    /// An album ends at a standalone item; the photos after it start a new one, not the 10th place of the old one.
+    func testAStandaloneItemEndsAnAlbum() {
+        let kinds: [ShareItemGroupingKind] = Array(repeating: .visualMedia, count: 9) + [.standalone] + Array(repeating: .visualMedia, count: 2)
+        XCTAssertEqual(self.keys(kinds), Array(repeating: 1, count: 9) + [nil, 2, 2])
+    }
+
     func testTextItemsHaveNoKey() {
-        XCTAssertEqual(self.keys([.visualMedia, .text, .visualMedia]), [1, nil, 1])
+        XCTAssertEqual(self.keys([.visualMedia, .text, .visualMedia]), [1, nil, 2])
         XCTAssertEqual(self.keys([.text, .text]), [nil, nil])
     }
 

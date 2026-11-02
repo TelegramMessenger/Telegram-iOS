@@ -446,8 +446,7 @@ enum ShareItemGroupingKind: Equatable {
     case visualMedia
     case music
     case file
-    /// A round video message, voice message, GIF, sticker or non-file media (a location): sent alone, and the other
-    /// items are not grouped either.
+    /// A round video message, voice message, GIF, sticker or non-file media (a location): never part of an album.
     case standalone
     case text
 }
@@ -479,28 +478,23 @@ func shareItemGroupingKind(_ item: PreparedShareItemContent) -> ShareItemGroupin
 }
 
 /// The grouping key of each item: several photos and videos (no music or files among them), several music files, or
-/// several other files go out as albums of up to 10, in order; any other mix has no keys, and text items never do.
+/// several other files go out as albums of up to 10, in order; any other mix has no keys. Text and standalone items
+/// (a GIF, sticker, round video…) never have one and are sent alone; an album does not span them, the items after one
+/// start a new album.
 func shareItemGroupingKeys(kinds: [ShareItemGroupingKind], makeKey: () -> Int64) -> [Int64?] {
     var visualMediaCount = 0
     var musicCount = 0
     var fileCount = 0
-    if kinds.count > 1 {
-        loop: for kind in kinds {
-            switch kind {
-            case .visualMedia:
-                visualMediaCount += 1
-            case .music:
-                musicCount += 1
-            case .file:
-                fileCount += 1
-            case .standalone:
-                visualMediaCount = 0
-                musicCount = 0
-                fileCount = 0
-                break loop
-            case .text:
-                break
-            }
+    for kind in kinds {
+        switch kind {
+        case .visualMedia:
+            visualMediaCount += 1
+        case .music:
+            musicCount += 1
+        case .file:
+            fileCount += 1
+        case .standalone, .text:
+            break
         }
     }
     
@@ -514,17 +508,26 @@ func shareItemGroupingKeys(kinds: [ShareItemGroupingKind], makeKey: () -> Int64)
     }
     
     var result: [Int64?] = []
-    var groupingKey: Int64? = isGrouped ? makeKey() : nil
-    var mediaCount = 0
+    guard isGrouped else {
+        return kinds.map { _ in nil }
+    }
+    var groupingKey = makeKey()
+    var albumCount = 0
     for kind in kinds {
-        if kind == .text {
+        switch kind {
+        case .text, .standalone:
             result.append(nil)
-            continue
-        }
-        result.append(groupingKey)
-        mediaCount += 1
-        if groupingKey != nil && mediaCount % 10 == 0 {
-            groupingKey = makeKey()
+            if albumCount != 0 {
+                groupingKey = makeKey()
+                albumCount = 0
+            }
+        case .visualMedia, .music, .file:
+            if albumCount == 10 {
+                groupingKey = makeKey()
+                albumCount = 0
+            }
+            result.append(groupingKey)
+            albumCount += 1
         }
     }
     return result
