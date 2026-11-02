@@ -128,6 +128,9 @@ public func chatListFilterPredicate(filter: ChatListFilterData, accountPeerId: E
         messageTagSummary = ChatListMessageTagSummaryResultCalculation(addCount: ChatListMessageTagSummaryResultComponent(tag: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud), subtractCount: ChatListMessageTagActionsSummaryResultComponent(type: PendingMessageActionType.consumeUnseenPersonalMessage, namespace: Namespaces.Message.Cloud))
     }
     return ChatListFilterPredicate(includePeerIds: includePeers, excludePeerIds: excludePeers, pinnedPeerIds: filter.includePeers.pinnedPeers, messageTagSummary: messageTagSummary, includeAdditionalPeerGroupIds: includeAdditionalPeerGroupIds, include: { peer, isMuted, isUnread, isContact, messageTagSummaryResult in
+        // Saved Messages is a contact in a folder's chat types, as on the server and in TDLib, whether or not the
+        // contact list holds the account itself.
+        let isContact = isContact || peer.id == accountPeerId
         if filter.excludeRead {
             var effectiveUnread = isUnread
             if let messageTagSummaryResult = messageTagSummaryResult, messageTagSummaryResult {
@@ -154,7 +157,7 @@ public func chatListFilterPredicate(filter: ChatListFilterData, accountPeerId: E
                 return false
             }
         }
-        if !filter.categories.contains(.nonContacts) && (!isContact && peer.id != accountPeerId) {
+        if !filter.categories.contains(.nonContacts) && !isContact {
             if let user = peer as? TelegramUser {
                 if user.botInfo == nil {
                     return false
@@ -162,9 +165,6 @@ public func chatListFilterPredicate(filter: ChatListFilterData, accountPeerId: E
             } else if let _ = peer as? TelegramSecretChat {
                 return false
             }
-        }
-        if filter.categories.contains(.nonContacts) && peer.id == accountPeerId {
-            return false
         }
         if !filter.categories.contains(.bots) {
             if let user = peer as? TelegramUser {
