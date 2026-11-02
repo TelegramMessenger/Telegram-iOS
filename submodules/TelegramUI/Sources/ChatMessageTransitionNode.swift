@@ -639,6 +639,7 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
         private let clippingNode: ASDisplayNode
         private var portalTargetView: PortalView?
         private let portalClippingView: UIView
+        private var clippingTopInScreenSpace: CGFloat = 0.0
 
         weak var overlayController: OverlayTransitionContainerController?
 
@@ -715,6 +716,7 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
             // In the global overlay (media, round videos) the clipping node is in screen space and does it; inside the
             // item node (text, stickers, voice) the message is under those panels already, but the portal showing it
             // above the input panel at the start is above them and is clipped instead.
+            self.clippingTopInScreenSpace = updatedContentAreaInScreenSpace.minY
             self.clippingNode.clipsToBounds = self.overlayController != nil
             if let portalClippingSuperview = self.portalClippingView.superview {
                 let portalClippingRect = CGRect(origin: CGPoint(x: 0.0, y: updatedContentAreaInScreenSpace.minY), size: CGSize(width: updatedContentAreaInScreenSpace.size.width, height: self.clippingNode.bounds.height))
@@ -1084,6 +1086,7 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
                     self.containerNode.addSubnode(self.contextSourceNode.contentNode)
 
                     let sourceAbsoluteRect = videoMessage.view.frame
+                    self.animateClipping(fromSourceMinY: sourceAbsoluteRect.minY, duration: horizontalDuration, curve: self.parameters.horizontalCurve)
                     let targetAbsoluteRect = self.contextSourceNode.view.convertAcrossWindows(self.contextSourceNode.contentRect, to: self.view)
 
                     videoMessage.view.frame = videoMessage.view.frame.offsetBy(dx: targetAbsoluteRect.midX - sourceAbsoluteRect.midX, dy: targetAbsoluteRect.midY - sourceAbsoluteRect.midY)
@@ -1118,6 +1121,7 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
 
                             let targetAbsoluteRect = self.contextSourceNode.view.convertAcrossWindows(self.contextSourceNode.contentRect, to: self.view)
                             let sourceBackgroundAbsoluteRect = snapshotView.frame
+                            self.animateClipping(fromSourceMinY: sourceBackgroundAbsoluteRect.minY, duration: horizontalDuration, curve: self.parameters.horizontalCurve)
                             let sourceAbsoluteRect = CGRect(origin: CGPoint(x: sourceBackgroundAbsoluteRect.midX - self.contextSourceNode.contentRect.size.width / 2.0, y: sourceBackgroundAbsoluteRect.midY - self.contextSourceNode.contentRect.size.height / 2.0), size: self.contextSourceNode.contentRect.size)
 
                             let combinedTransition = CombinedTransition(horizontal: .animated(duration: horizontalDuration, curve: self.parameters.horizontalCurve), vertical: .animated(duration: verticalDuration, curve: self.parameters.verticalCurve))
@@ -1207,6 +1211,7 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
                         }
 
                         let sourceBackgroundAbsoluteRect = boundingRect(for: snapshotViews)
+                        self.animateClipping(fromSourceMinY: sourceBackgroundAbsoluteRect.minY, duration: horizontalDuration, curve: self.parameters.horizontalCurve)
                         let sourceAbsoluteRect = CGRect(origin: CGPoint(x: sourceBackgroundAbsoluteRect.midX - self.contextSourceNode.contentRect.size.width / 2.0, y: sourceBackgroundAbsoluteRect.midY - self.contextSourceNode.contentRect.size.height / 2.0), size: self.contextSourceNode.contentRect.size)
 
                         self.containerNode.frame = targetAbsoluteRect.offsetBy(dx: -self.contextSourceNode.contentRect.minX, dy: -self.contextSourceNode.contentRect.minY)
@@ -1242,6 +1247,29 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
                         
                     }
                 }
+            }
+        }
+
+        /// A source above the clipping line (a round video's camera, a photo high in the attachment screen) is still
+        /// covered by the screen it is leaving when the message takes off, not by the chat's header. The line then
+        /// starts at the source's top and moves down to its place on the message's own vertical curve, so the first
+        /// frame is not cut and the message is under the panels again by the time it lands.
+        ///
+        /// Only in the global overlay (media, round videos), where `self.view` is in screen space. Inside the item node
+        /// a source rect is where it renders while the list scrolls, which model geometry cannot convert back to the
+        /// screen; those sources (the input panel, the mic button) are below the line anyway.
+        private func animateClipping(fromSourceMinY sourceMinY: CGFloat, duration: Double, curve: ContainedViewLayoutTransitionCurve) {
+            guard self.overlayController != nil else {
+                return
+            }
+            let offset = sourceMinY - self.clippingTopInScreenSpace
+            if offset >= 0.0 {
+                return
+            }
+            for layer in [self.clippingNode.layer, self.portalClippingView.layer] {
+                // Moving the frame and the bounds origin together moves the clipping edge, not the content.
+                layer.animatePosition(from: CGPoint(x: 0.0, y: offset), to: CGPoint(), duration: duration, timingFunction: curve.timingFunction, mediaTimingFunction: curve.mediaTimingFunction, additive: true)
+                layer.animateBoundsOriginYAdditive(from: offset, to: 0.0, duration: duration, timingFunction: curve.timingFunction, mediaTimingFunction: curve.mediaTimingFunction)
             }
         }
 

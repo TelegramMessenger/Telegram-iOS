@@ -94,11 +94,16 @@ Under `.spring` the vertical axis, the horizontal axis and the bubble scale each
   button's sent-message decoration is one such consumer). For a bezier the non-nil `mediaTimingFunction` wins, so the
   same call serves both presets.
 
-**The flying message never draws over the navigation bar or the panels under it** (pinned message, translation, a
-topics bar at the top): its top is clipped at the top of `getContentAreaInScreenSpace`, which `ChatControllerNode` puts
-below those panels. Media and round videos fly in a global overlay above everything, so their clipping node clips;
-text, stickers and voice fly inside their item node, under the panels, and only the portal that mirrors them above
-the input panel for the first 0.28 s is clipped (`portalClippingView`, in `overlayContainerNode`).
+**The flying message never draws over the navigation bar or the header panels under it** (pinned message,
+translation, the topics strip): its top is clipped at the top of `getContentAreaInScreenSpace`, which
+`ChatControllerNode.sendTransitionContentAreaInScreenSpace()` puts below those panels (both transition nodes it makes,
+the first and the one an in-place topic switch makes, use it). Media and round videos fly in a global overlay above
+everything, so their clipping node clips; text, stickers and voice fly inside their item node, under the panels, and
+only the portal that mirrors them above the input panel at the start is clipped (`portalClippingView`, in
+`overlayContainerNode`). In the overlay, a source above that line (a round video's camera) starts the line at its own
+top, and the line moves down on the message's vertical curve (`animateClipping(fromSourceMinY:)`), so the first frame
+is not cut. Not inside the item node: a source rect there is where it renders while the list scrolls, which model
+geometry (`convert(_:to: nil)`) cannot map back to the screen.
 
 **Invariant: the history list scrolls on the bubble's vertical curve**, or the new bubble drifts against its neighbours.
 - `ChatControllerLoadDisplayNode` passes the preset's `verticalListCurve` to `ListViewScrollToItem` (`.Custom` with the

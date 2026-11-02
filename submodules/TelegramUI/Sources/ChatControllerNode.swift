@@ -864,14 +864,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 return CGRect()
             }
 
-            var contentArea = strongSelf.view.convert(strongSelf.frameForVisibleArea(), to: nil)
-            // The send transition clips the flying message at this area's top edge, so it starts below the panels
-            // floating under the navigation bar as well (pinned message, translation, the topics bar).
-            if let topPanelsMaxY = strongSelf.floatingTopPanelsMaxYInScreenSpace(), topPanelsMaxY > contentArea.minY {
-                contentArea.size.height = max(0.0, contentArea.maxY - topPanelsMaxY)
-                contentArea.origin.y = topPanelsMaxY
-            }
-            return contentArea
+            return strongSelf.sendTransitionContentAreaInScreenSpace()
         }
 
         onTransitionEventImpl = { [weak self] transition in
@@ -2261,7 +2254,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 guard let self else {
                     return CGRect()
                 }
-                return self.view.convert(self.frameForVisibleArea(), to: nil)
+                return self.sendTransitionContentAreaInScreenSpace()
             }, onTransitionEvent: { [weak self] transition in
                 guard let self else {
                     return
@@ -4321,20 +4314,21 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
     
-    /// The bottom edge, in window coordinates, of the panels floating over the top of the history: the header panels
-    /// (pinned message, translation, …) and a topics bar at the top. Nil while there are none.
-    private func floatingTopPanelsMaxYInScreenSpace() -> CGFloat? {
-        var maxY: CGFloat?
+    /// The area a message sent in this chat flies into, in window coordinates. The send transition clips the message
+    /// at its top edge, which is below the header panels floating under the navigation bar (pinned message,
+    /// translation, the topics strip, …) while there are any.
+    private func sendTransitionContentAreaInScreenSpace() -> CGRect {
+        var contentArea = self.view.convert(self.frameForVisibleArea(), to: nil)
         if let headerPanelsComponentView = self.headerPanelsView?.view, headerPanelsComponentView.superview != nil {
-            maxY = headerPanelsComponentView.convert(headerPanelsComponentView.bounds, to: nil).maxY
+            let headerPanelsMaxY = headerPanelsComponentView.convert(headerPanelsComponentView.bounds, to: nil).maxY
+            if headerPanelsMaxY > contentArea.minY {
+                contentArea.size.height = max(0.0, contentArea.maxY - headerPanelsMaxY)
+                contentArea.origin.y = headerPanelsMaxY
+            }
         }
-        if let floatingTopicsPanel = self.floatingTopicsPanel, case .top = floatingTopicsPanel.component.location, let floatingTopicsPanelView = floatingTopicsPanel.view.view, floatingTopicsPanelView.superview != nil {
-            let floatingTopicsPanelMaxY = floatingTopicsPanelView.convert(floatingTopicsPanelView.bounds, to: nil).maxY
-            maxY = max(maxY ?? floatingTopicsPanelMaxY, floatingTopicsPanelMaxY)
-        }
-        return maxY
+        return contentArea
     }
-
+    
     func frameForInputPanelAccessoryButton(_ item: ChatTextInputAccessoryItem) -> CGRect? {
         if let textInputPanelNode = self.textInputPanelNode, self.inputPanelNode === textInputPanelNode {
             return textInputPanelNode.frameForAccessoryButton(item).flatMap {
