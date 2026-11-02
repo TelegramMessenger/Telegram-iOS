@@ -21,8 +21,9 @@ import TextFormat
 /// The text is read as it was written, not as CommonMark (`MarkdownSourceLineBreaks.keep`): a reply copied from
 /// ChatGPT puts one "Key: value" per line, which CommonMark joins into one line. Its blank lines stay blank lines,
 /// in a rich message too, except where the renderer already spaces the blocks; see
-/// `pastedMarkdownContentResolvingBlankLines`, which `entityExpressibleOptions` (how the host sends) is passed to.
-public func chatInputContentFromPastedMarkdown(context: AccountContext, plainText: String, entityExpressibleOptions: ChatInputContent.EntityExpressibleOptions = []) -> ChatInputContent? {
+/// `pastedMarkdownContentResolvingBlankLines`, which `entityExpressibleOptions` is passed to: how the host sends, with no
+/// default, so a host that sends a quote as a rich message cannot forget to say so.
+public func chatInputContentFromPastedMarkdown(context: AccountContext, plainText: String, entityExpressibleOptions: ChatInputContent.EntityExpressibleOptions) -> ChatInputContent? {
     guard let attribute = inputRichTextAttributeFromText(context: context, text: plainText, lineBreaks: .keep) else {
         return nil
     }

@@ -157,8 +157,38 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
     /// A heading or a code block is already set apart by the renderer's block spacing: a blank line beside it would
     /// double the gap.
     func test_richDocument_noBlankLineBesideAHeadingOrACodeBlock() {
-        let rtf = "{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;\\f1\\fmodern Courier;}\\pard\\sa300\\f0\\fs24 a\\\n\\fs40 Title\\\n\\fs24 b\\\n\\f1 code\\\n\\f0 c\\\n}"
-        XCTAssertEqual(blocks(rtf), ["a", "# Title", "b", "```code", "c"])
-        XCTAssertEqual(lines(rtf), ["a", "", "Title", "", "b", "", "", "c"])
+        let rtf = "{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;\\f1\\fmodern Courier;}\\pard\\sa300\\f0\\fs24 Body text\\\n\\fs40 Title\\\n\\fs24 More body\\\n\\f1 code\\\n\\f0 Last line\\\n}"
+        XCTAssertEqual(blocks(rtf), ["Body text", "# Title", "More body", "```code", "Last line"])
+        XCTAssertEqual(lines(rtf), ["Body text", "", "Title", "", "More body", "", "", "Last line"])
+    }
+
+    /// The captured Safari copy writes its body at 23pt (`\fs46`) and its `<h3>` at 21pt: sizes that read as headings
+    /// against RTF's 12pt default, but not against the page's own body. Nothing is a heading, and every gap between
+    /// text paragraphs is a blank line, as in the legacy composer's paste.
+    func test_richDocument_safariReply_bodyIsNotAHeading_gapsAreBlankLines() {
+        XCTAssertEqual(blocks(webKitReply), [
+            "Silver Service Training & Experience",
+            "",
+            "Candidates should have formal Silver Service training.",
+            "",
+            "They should have a good understanding of:",
+            "",
+            "• Formal table setting and dining etiquette.",
+            "• Silver Service techniques.",
+            "",
+            "Position Summary",
+            "",
+            "Position: Private Household Butler\u{2028}Employment: Full-time",
+            "",
+            "We are looking for a candidate."
+        ])
+    }
+
+    /// A larger paragraph than the body is still a heading; so is a lone large paragraph.
+    func test_headingsAreReadAgainstTheBodySize() {
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\sa300\\fs46 Body text that is long\\\n\\fs56 Title\\\n\\fs46 More body text here\\\n}"), [
+            "Body text that is long", "# Title", "More body text here"
+        ])
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\fs48 Title\\\n}"), ["# Title"])
     }
 }

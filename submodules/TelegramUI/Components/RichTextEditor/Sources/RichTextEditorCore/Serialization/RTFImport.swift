@@ -65,9 +65,13 @@ final class RTFDocumentParser {
     // Paragraph spacing in twips (paragraph formatting: kept across \par, reset by \pard).
     private var curSpaceBefore = 0           // \sbN
     private var curSpaceAfter = 0            // \saN
-    // The last top-level text block's spacing after it, whether it was a list item and whether a body paragraph;
-    // nil after an empty paragraph or a table, or before the first block (no blank line goes there).
-    private var previousBlockGap: (spaceAfter: Int, isListItem: Bool, isBody: Bool)? = nil
+    // The last top-level text block's spacing after it and whether it was a list item; nil after an empty
+    // paragraph or a table, or before the first block (no blank line goes there).
+    private var previousBlockGap: (spaceAfter: Int, isListItem: Bool)? = nil
+    // The blank lines `paragraphSpacing` inserted, by block index.
+    private var gapBlankLineIndices: [Int] = []
+    // Each top-level text paragraph's point size and text length, by block index (`readHeadingsAgainstBodySize`).
+    private var paragraphPointSizes: [Int: (pt: Int, length: Int)] = [:]
 
     // Field handling state (parser-level, not group-scoped).
     private var fldInstText = ""             // accumulates \fldinst text
@@ -103,7 +107,43 @@ final class RTFDocumentParser {
         for tok in tokens { handle(tok) }
         flushTableIfAny()
         flushParagraph()
+        readHeadingsAgainstBodySize()
+        if paragraphSpacing == .blankLinesBetweenBodyParagraphs {
+            dropGapBlankLinesBesideNonBodyBlocks()
+        }
         return blocks
+    }
+
+    /// RTF sizes are absolute, and a paragraph of 18pt or more reads as a heading (against RTF's 12pt default). A page
+    /// whose body is itself that large (iOS Safari writes a copied page's body at 20–23pt, its `<h3>` smaller) would
+    /// read as headings throughout, so a paragraph no larger than the document's body size, the size most of its
+    /// text is set in, is body text. A lone paragraph keeps its absolute reading.
+    private func readHeadingsAgainstBodySize() {
+        guard paragraphPointSizes.count >= 2 else { return }
+        var lengthBySize: [Int: Int] = [:]
+        for entry in paragraphPointSizes.values {
+            lengthBySize[entry.pt, default: 0] += entry.length
+        }
+        // The most text; on a tie, the smaller size.
+        guard let bodySize = lengthBySize.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) })?.key, bodySize >= 18 else { return }
+        for (index, entry) in paragraphPointSizes where entry.pt <= bodySize {
+            if case .paragraph(var paragraph) = blocks[index], paragraph.style != .body {
+                paragraph.style = .body
+                blocks[index] = .paragraph(paragraph)
+            }
+        }
+    }
+
+    /// `.blankLinesBetweenBodyParagraphs`: an inserted blank line stays only between two body paragraphs (list items
+    /// included), once headings are known.
+    private func dropGapBlankLinesBesideNonBodyBlocks() {
+        func isBodyParagraph(_ index: Int) -> Bool {
+            guard index >= 0, index < blocks.count, case .paragraph(let paragraph) = blocks[index] else { return false }
+            return paragraph.style == .body
+        }
+        for index in gapBlankLineIndices.reversed() where !(isBodyParagraph(index - 1) && isBodyParagraph(index + 1)) {
+            blocks.remove(at: index)
+        }
     }
 
     private func attrsForState() -> CharacterAttributes {
@@ -160,10 +200,10 @@ final class RTFDocumentParser {
                 last.runs.append(TextRun(text: "\n")); last.runs.append(contentsOf: stripped)
                 blocks[blocks.count - 1] = .code(last)
             } else {
-                if !isBlankLine { appendBlankLineForParagraphGap(isListItem: false, isBody: false) }
+                if !isBlankLine { appendBlankLineForParagraphGap(isListItem: false) }
                 blocks.append(.code(CodeBlock(id: .generate(), runs: stripped)))
             }
-            previousBlockGap = isBlankLine ? nil : (curSpaceAfter, false, false)
+            previousBlockGap = isBlankLine ? nil : (curSpaceAfter, false)
             runs = []; return
         }
         let pt = state.fontSizeHalfPoints / 2
@@ -187,9 +227,12 @@ final class RTFDocumentParser {
                 runs[0] = TextRun(text: det.remainder, attributes: first.attributes)
             }
         }
-        if !isBlankLine { appendBlankLineForParagraphGap(isListItem: list != nil, isBody: style == .body) }
+        if !isBlankLine {
+            appendBlankLineForParagraphGap(isListItem: list != nil)
+            paragraphPointSizes[blocks.count] = (pt, runs.reduce(0) { $0 + $1.text.count })
+        }
         blocks.append(.paragraph(ParagraphBlock(id: .generate(), style: style, list: list, runs: runs)))
-        previousBlockGap = isBlankLine ? nil : (curSpaceAfter, list != nil, style == .body)
+        previousBlockGap = isBlankLine ? nil : (curSpaceAfter, list != nil)
         runs = []
         curListLevel = nil
         curListMarkerText = ""
@@ -200,13 +243,13 @@ final class RTFDocumentParser {
     /// previous one reads as a blank line (see `RTFImport.ParagraphSpacing`). After a list the paragraph's own space
     /// after counts too: WebKit keeps an `<li>`'s margins but drops the list's, so the paragraph after a list of plain
     /// items has no space before it, only the spacing every paragraph of the page has after it.
-    private func appendBlankLineForParagraphGap(isListItem: Bool, isBody: Bool) {
+    private func appendBlankLineForParagraphGap(isListItem: Bool) {
         guard paragraphSpacing != .ignored, let previous = previousBlockGap else { return }
         if previous.isListItem && isListItem { return }
-        if paragraphSpacing == .blankLinesBetweenBodyParagraphs && !(previous.isBody && isBody) { return }
         var spacing = max(previous.spaceAfter, curSpaceBefore)
         if previous.isListItem { spacing = max(spacing, curSpaceAfter) }
         guard spacing >= RTFDocumentParser.blankLineSpacingTwips else { return }
+        gapBlankLineIndices.append(blocks.count)
         blocks.append(.paragraph(ParagraphBlock(id: .generate(), style: .body, runs: [])))
     }
 

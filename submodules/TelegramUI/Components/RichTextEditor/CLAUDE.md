@@ -197,7 +197,11 @@ opaque action becomes `.disabled` (`Document.convertingUnsupportedButtonActions(
   - `paragraphSpacing` (#70): a gap of ≥ 8pt of `\sa`/`\sb` between two top-level paragraphs, not two list items,
     becomes an empty paragraph; after a list the paragraph's own `\sa` counts too (WebKit drops a list's margin).
     `.blankLines` for the legacy composer's flattening paste, `.blankLinesBetweenBodyParagraphs` (none beside a heading
-    or code block) for `RTFConversion.fragment(fromRTF:)` (`RTFImportParagraphSpacingTests`).
+    or code block, decided once headings are known) for `RTFConversion.fragment(fromRTF:)`
+    (`RTFImportParagraphSpacingTests`).
+  - Headings are read against the body size too: when most of a document's text is itself ≥ 18pt (iOS Safari writes
+    a copied page's body at 20–23pt), a paragraph no larger than that is body text (`readHeadingsAgainstBodySize`);
+    a lone paragraph keeps the absolute reading.
   - `Document.strippingSelfReferentialLinks()` (both results of `fragment(fromRTF:)`; never the private fragment UTI)
     turns a link whose text is its own URL into plain text; the composer's markdown-on-paste applies the same rule
     host-side. `linkIsSelfReferential(text:url:)` duplicates `TextFormat`'s `chatInputLinkIsSelfReferential` on

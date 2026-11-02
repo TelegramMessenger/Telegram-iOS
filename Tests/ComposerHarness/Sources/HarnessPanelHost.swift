@@ -118,7 +118,7 @@ public final class HarnessPanelHost {
         // The app's own wiring (`ChatInterfaceStateInputPanels.swift`, `pastedMarkdownParser`): the same
         // BrowserUI decision.
         self.panel.pastedMarkdownParser = { context, text in
-            return chatInputContentFromPastedMarkdown(context: context, plainText: text)
+            return chatInputContentFromPastedMarkdown(context: context, plainText: text, entityExpressibleOptions: [])
         }
 
         // The chat builds the input node lazily, on first use. The harness has no "first use" to

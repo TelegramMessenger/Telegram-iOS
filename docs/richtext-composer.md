@@ -592,7 +592,8 @@ takes every gap: `legacyChatInputAttributedString(fromRTF:)` through `RTFImport.
 .blankLines)`, `chatInputStateStringFromRTF(_:type:paragraphSpacingAsBlankLines: true)` through
 `attributedStringWithParagraphSpacingAsBlankLines` (`TextFormat/PastedRichTextParagraphGaps.swift`). The native
 editors' RTF paste (`RTFConversion.fragment(fromRTF:)`) takes `.blankLinesBetweenBodyParagraphs`, the markdown rule
-above: none beside a heading or code block. Media captions and `TextFieldComponent` fields keep pasted paragraphs one
+above: none beside a heading or code block. (RTFImport reads headings against the page's body size, so a Safari copy,
+whose body is 20–23pt, is not read as headings throughout.) Media captions and `TextFieldComponent` fields keep pasted paragraphs one
 line apart, so a Word document (8pt after each paragraph) does not gain blank lines there. The engine editor ("Input
 V3") reads RTF through its own engine and is not covered.
 
