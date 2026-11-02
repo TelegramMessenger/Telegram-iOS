@@ -34,8 +34,8 @@ private enum ChatListForumApi {
     }
 
     /// `forumTopic#fcdad815` with no optional field set (`icon_emoji_id` flags.0, `draft` flags.4 clear).
-    static func forumTopic(id: Int32, peer: Api.Peer, title: String, topMessage: Int32) -> Api.ForumTopic {
-        return .forumTopic(.init(flags: 0, id: id, date: 1, peer: peer, title: title, iconColor: 0, iconEmojiId: nil, topMessage: topMessage, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 0, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, fromId: peer, notifySettings: StateSyncApi.emptyNotifySettings(), draft: nil))
+    static func forumTopic(id: Int32, peer: Api.Peer, title: String, topMessage: Int32, unreadCount: Int32 = 0) -> Api.ForumTopic {
+        return .forumTopic(.init(flags: 0, id: id, date: 1, peer: peer, title: title, iconColor: 0, iconEmojiId: nil, topMessage: topMessage, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: unreadCount, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, fromId: peer, notifySettings: StateSyncApi.emptyNotifySettings(), draft: nil))
     }
 
     /// Answer to `messages.getForumTopicsByID`.
@@ -49,6 +49,52 @@ private enum ChatListForumApi {
 /// returned in `threadInfos`. The page's peers are what `parseDialogs` builds,
 /// `AccumulatedPeers(chats:users:)`: groups and channels in `peers`, users (bots too) in `users`.
 final class ChatListForumThreadsTests: StateSyncTestCase {
+    func testShortTopicSnapshotKeepsUnreadStateAndDeletedTopicClearsInfo() {
+        let botPeer = StateSyncApi.peerUser(600)
+        let botId = StateSyncFixture.userPeerId(600)
+        guard let message = StoreMessage(apiMessage: ChatListForumApi.botTopicMessage(id: 20, botId: 600, topicId: 7, date: self.baseDate), accountPeerId: StateSyncFixture.accountPeerId, peerIsForum: true) else {
+            XCTFail("the message does not parse")
+            return
+        }
+        let full = ChatListForumApi.forumTopic(id: 7, peer: botPeer, title: "Old", topMessage: 20, unreadCount: 9)
+        let short: Api.ForumTopic = .forumTopic(.init(flags: (1 << 5) | (1 << 2), id: 7, date: 2, peer: botPeer, title: "Fresh", iconColor: 42, iconEmojiId: nil, topMessage: 0, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 0, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, fromId: botPeer, notifySettings: StateSyncApi.emptyNotifySettings(), draft: nil))
+        self.fixture.transaction { transaction in
+            let _ = transaction.addMessages([message], location: .UpperHistoryBlock)
+            storeFetchedForumTopics(transaction: transaction, topics: [full], messages: [message])
+        }
+        self.fixture.transaction { transaction in
+            storeFetchedForumTopics(transaction: transaction, topics: [short], messages: [message])
+        }
+        let refreshed = self.fixture.transaction { transaction in
+            transaction.getMessageHistoryThreadInfo(peerId: botId, threadId: 7)?.data.get(MessageHistoryThreadData.self)
+        } ?? nil
+        XCTAssertEqual(refreshed?.info.title, "Fresh")
+        XCTAssertEqual(refreshed?.info.iconColor, 42)
+        XCTAssertEqual(refreshed?.isClosed, true)
+        XCTAssertEqual(refreshed?.incomingUnreadCount, 9)
+        XCTAssertEqual(refreshed?.maxKnownMessageId, 20)
+        self.fixture.transaction { transaction in
+            storeFetchedForumTopics(transaction: transaction, topics: [.forumTopicDeleted(.init(id: 7))], messages: [message])
+        }
+        let deleted = self.fixture.transaction { transaction in
+            transaction.getMessageHistoryThreadInfo(peerId: botId, threadId: 7)
+        } ?? nil
+        XCTAssertNotEqual(deleted?.data.get(MessageHistoryThreadData.self)?.info.title, "Fresh")
+    }
+
+    func testSuppliedTopicSkipsExtraForumFetch() {
+        let botId = StateSyncFixture.userPeerId(600)
+        let peers = AccumulatedPeers(chats: [], users: [ChatListForumApi.bot(id: 600, hasForum: true)])
+        guard let message = StoreMessage(apiMessage: ChatListForumApi.botTopicMessage(id: 20, botId: 600, topicId: 7, date: self.baseDate), accountPeerId: StateSyncFixture.accountPeerId, peerIsForum: true) else {
+            XCTFail("the message does not parse")
+            return
+        }
+        let topic = ChatListForumApi.forumTopic(id: 7, peer: StateSyncApi.peerUser(600), title: "Current", topMessage: 20)
+        let resolved = self.resolve(self.chatList(peers: peers, messages: [message], topics: [topic]))
+        XCTAssertNotNil(resolved)
+        XCTAssertTrue(self.server.requestNames.isEmpty)
+    }
+
     func testBotForumSidebarRequiresForumView() {
         let sidebarBot = TelegramUser(user: ChatListForumApi.bot(id: 700, hasForum: true, hasSidebar: true))
         XCTAssertTrue(sidebarBot.botInfo?.flags.contains(.forumSidebar) == true)
@@ -60,7 +106,7 @@ final class ChatListForumThreadsTests: StateSyncTestCase {
         XCTAssertFalse(invalidSidebarBot.botInfo?.flags.contains(.forumSidebar) == true)
     }
 
-    private func chatList(peers: AccumulatedPeers, messages: [StoreMessage]) -> FetchedChatList {
+    private func chatList(peers: AccumulatedPeers, messages: [StoreMessage], topics: [Api.ForumTopic] = []) -> FetchedChatList {
         return FetchedChatList(
             chatPeerIds: messages.compactMap { message -> PeerId? in
                 if case let .Id(id) = message.id {
@@ -79,6 +125,7 @@ final class ChatListForumThreadsTests: StateSyncTestCase {
             pollVoteTagSummaries: [:],
             channelStates: [:],
             storeMessages: messages,
+            forumTopics: topics,
             topMessageIds: [:],
             lowerNonPinnedIndex: nil,
             pinnedItemIds: nil,

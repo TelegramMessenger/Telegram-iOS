@@ -13,11 +13,14 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
     var updates: [Api.Update] = []
     var chats: [Api.Chat] = []
     var users: [Api.User] = []
+    var topics: [Api.ForumTopic] = []
+    var topicMessages: [StoreMessage] = []
     
     switch difference {
         case let .difference(differenceData):
             let (newMessages, newEncryptedMessages, otherUpdates, apiChats, apiUsers, apiState) = (differenceData.newMessages, differenceData.newEncryptedMessages, differenceData.otherUpdates, differenceData.chats, differenceData.users, differenceData.state)
             messages = newMessages
+            topics = differenceData.topics ?? []
             encryptedMessages = newEncryptedMessages
             updates = otherUpdates
             chats = apiChats
@@ -33,6 +36,7 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
         case let .differenceSlice(differenceSliceData):
             let (newMessages, newEncryptedMessages, otherUpdates, apiChats, apiUsers, apiState) = (differenceSliceData.newMessages, differenceSliceData.newEncryptedMessages, differenceSliceData.otherUpdates, differenceSliceData.chats, differenceSliceData.users, differenceSliceData.intermediateState)
             messages = newMessages
+            topics = differenceSliceData.topics ?? []
             encryptedMessages = newEncryptedMessages
             updates = otherUpdates
             chats = apiChats
@@ -68,6 +72,7 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
         }
         if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peerIsForum) {
             updatedState.addMessages([message], location: .UpperHistoryBlock)
+            topicMessages.append(message)
             
             if let reportDeliveryAttribute = message.attributes.first(where: { $0 is ReportDeliveryMessageAttribute }) as? ReportDeliveryMessageAttribute, case let .Id(id) = message.id, reportDeliveryAttribute.untilDate > currentTime {
                 updatedState.addReportMessageDelivery(messageIds: [id])
@@ -75,6 +80,10 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
         }
     }
     
+    if !topics.isEmpty {
+        updatedState.operations.append(.StoreForumTopics(topics, topicMessages))
+    }
+
     if !encryptedMessages.isEmpty {
         updatedState.addSecretMessages(encryptedMessages)
     }

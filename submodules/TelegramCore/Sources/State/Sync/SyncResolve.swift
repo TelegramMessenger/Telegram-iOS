@@ -54,6 +54,7 @@ final class FetchedForumThreads {
 
 func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchMessageHistoryHoleSource, state: AccountMutableState) -> Signal<AccountMutableState, NoError> {
     var forumThreadIds = Set<PeerAndBoundThreadId>()
+    var suppliedForumThreadIds = Set<PeerAndBoundThreadId>()
     
     for operation in state.operations {
         switch operation {
@@ -71,6 +72,12 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
             }
         case let .UpdateForumTopic(peerId, threadId, _):
             forumThreadIds.insert(PeerAndBoundThreadId(peerId: peerId, threadId: threadId))
+        case let .StoreForumTopics(topics, _):
+            for topic in topics {
+                if case let .forumTopic(data) = topic {
+                    suppliedForumThreadIds.insert(PeerAndBoundThreadId(peerId: data.peer.peerId, threadId: Int64(data.id)))
+                }
+            }
         default:
             break
         }
@@ -82,10 +89,10 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
         return postbox.transaction { transaction -> Signal<AccountMutableState, NoError> in
             var missingForumThreadIds: [PeerId: [Int64]] = [:]
             for threadId in forumThreadIds {
-                if let _ = transaction.getMessageHistoryThreadInfo(peerId: threadId.peerId, threadId: threadId.threadId) {
-                } else {
-                    missingForumThreadIds[threadId.peerId, default: []].append(threadId.threadId)
+                if suppliedForumThreadIds.contains(threadId) || transaction.getMessageHistoryThreadInfo(peerId: threadId.peerId, threadId: threadId.threadId) != nil {
+                    continue
                 }
+                missingForumThreadIds[threadId.peerId, default: []].append(threadId.threadId)
             }
             
             if missingForumThreadIds.isEmpty {
@@ -395,11 +402,17 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
     } else {
         return postbox.transaction { transaction -> Signal<FetchedChatList, NoError> in
             var missingForumThreadIds: [PeerId: [Int64]] = [:]
-            for threadId in forumThreadIds {
-                if let _ = transaction.getMessageHistoryThreadInfo(peerId: threadId.peerId, threadId: threadId.threadId) {
-                } else {
-                    missingForumThreadIds[threadId.peerId, default: []].append(threadId.threadId)
+            let suppliedThreadIds = Set(fetchedChatList.forumTopics.compactMap { topic -> PeerAndBoundThreadId? in
+                if case let .forumTopic(data) = topic {
+                    return PeerAndBoundThreadId(peerId: data.peer.peerId, threadId: Int64(data.id))
                 }
+                return nil
+            })
+            for threadId in forumThreadIds {
+                if suppliedThreadIds.contains(threadId) || transaction.getMessageHistoryThreadInfo(peerId: threadId.peerId, threadId: threadId.threadId) != nil {
+                    continue
+                }
+                missingForumThreadIds[threadId.peerId, default: []].append(threadId.threadId)
             }
             
             if missingForumThreadIds.isEmpty {
@@ -993,6 +1006,9 @@ func resolveMissingPeerChatInfos(accountPeerId: PeerId, network: Network, state:
                             updatedState.addMessages([message], location: topMessageIds.contains(id) ? .UpperHistoryBlock : .Random)
                         }
                     }
+                    if let topics = peerDialogsData.topics, !topics.isEmpty {
+                        updatedState.operations.append(.StoreForumTopics(topics, storeMessages))
+                    }
             }
             return (updatedState, hadError)
         }
@@ -1036,5 +1052,62 @@ func storeFetchedForumTopic(transaction: Transaction, peerId: PeerId, topic: Api
         transaction.replaceMessageTagSummary(peerId: peerId, threadId: Int64(id), tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: unreadPollVoteCount, maxId: topMessage)
     case .forumTopicDeleted:
         break
+    }
+}
+
+func storeFetchedForumTopics(transaction: Transaction, topics: [Api.ForumTopic], messages: [StoreMessage]) {
+    var messagePeersByThreadId: [Int32: Set<PeerId>] = [:]
+    for message in messages {
+        if let threadId = message.threadId, let id = Int32(exactly: threadId) {
+            messagePeersByThreadId[id, default: []].insert(message.id.peerId)
+        }
+    }
+    for topic in topics {
+        switch topic {
+        case let .forumTopic(data):
+            let peerId = data.peer.peerId
+            let threadId = Int64(data.id)
+            if (data.flags & (1 << 5)) == 0 {
+                storeFetchedForumTopic(transaction: transaction, peerId: peerId, topic: topic)
+                continue
+            }
+            var current = transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self)
+            if current == nil {
+                current = MessageHistoryThreadData(
+                    creationDate: data.date,
+                    isOwnedByMe: (data.flags & (1 << 1)) != 0,
+                    author: data.fromId.peerId,
+                    info: EngineMessageHistoryThread.Info(title: data.title, icon: data.iconEmojiId, iconColor: data.iconColor),
+                    incomingUnreadCount: 0,
+                    isMarkedUnread: false,
+                    maxIncomingReadId: 0,
+                    maxKnownMessageId: 0,
+                    maxOutgoingReadId: 0,
+                    isClosed: (data.flags & (1 << 2)) != 0,
+                    isHidden: (data.flags & (1 << 6)) != 0,
+                    notificationSettings: TelegramPeerNotificationSettings.defaultSettings,
+                    isMessageFeeRemoved: false
+                )
+            }
+            if var current {
+                current.creationDate = data.date
+                current.isOwnedByMe = (data.flags & (1 << 1)) != 0
+                current.author = data.fromId.peerId
+                current.info = EngineMessageHistoryThread.Info(
+                    title: (data.flags & (1 << 7)) != 0 ? current.info.title : data.title,
+                    icon: data.iconEmojiId,
+                    iconColor: data.iconColor
+                )
+                current.isClosed = (data.flags & (1 << 2)) != 0
+                current.isHidden = (data.flags & (1 << 6)) != 0
+                if let entry = StoredMessageHistoryThreadInfo(current) {
+                    transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: threadId, info: entry)
+                }
+            }
+        case let .forumTopicDeleted(data):
+            if let peerIds = messagePeersByThreadId[data.id], peerIds.count == 1, let peerId = peerIds.first {
+                transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: Int64(data.id), info: nil)
+            }
+        }
     }
 }

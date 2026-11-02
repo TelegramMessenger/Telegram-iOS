@@ -484,9 +484,12 @@ A `differenceSlice` is replayed (its intermediate state stored) and the chain go
 the head that reads that state; all slices' events are unioned and delivered once at the chain's end
 (`testSliceChainContinuesFromIntermediateState`). `finalStateWithDifference` takes the state from `difference.state` or
 `differenceSlice.intermediateState` (`differenceEmpty` keeps pts and qts, takes date and seq), merges chats and users,
-adds every `new_message` as `.AddMessages` at `.UpperHistoryBlock` with no sequence check, adds `new_encrypted_messages`
-as one `.AddSecretMessages`, and passes `other_updates` to `finalStateWithUpdates` with `shouldResetChannels: true` and
-`updatesDate: nil`. Its snapshot goes through `initialStateWithPeerIds`, which force-unwraps the stored state (G9).
+adds every `new_message` as `.AddMessages` at `.UpperHistoryBlock` with no sequence check, stores the optional
+layer-234 `topics` snapshot for the messages' forum threads, adds `new_encrypted_messages` as one `.AddSecretMessages`,
+and passes `other_updates` to `finalStateWithUpdates` with `shouldResetChannels: true` and `updatesDate: nil`. A short
+topic updates its current title, icon, ownership, date, author, closed and hidden fields while keeping stored counters
+and notification settings. A deleted topic removes the matching message thread's cached info when its id identifies one peer in the answer. Its snapshot goes through
+`initialStateWithPeerIds`, which force-unwraps the stored state (G9).
 
 ### `differenceTooLong` and the account reset
 
@@ -617,13 +620,15 @@ request, no error (`testChannelGapForAChannelWithoutAccessHashAppliesTheBatchWit
 (`testChannelPollAnsweredChannelPrivateAppliesTheBatchThenPolls`).
 
 - `channelDifference`: channel pts := the answer's; new messages stamped with it, added at `.UpperHistoryBlock`,
-  advancing `synchronizedUntilMessageId`; `other_updates` through `pollChannel`'s own 7-case switch, not
+  advancing `synchronizedUntilMessageId`; optional `topics` refresh the referenced thread infos; `other_updates`
+  through `pollChannel`'s own 7-case switch, not
   `UpdateInterpreter` (D4); then `resolveForumThreads(state:)` and `resolveAssociatedStories`. The flags are bound to
   `_` in all three arms: `final` is never read and a partial difference is not continued (C4).
 - `channelDifferenceEmpty`: the pts only; the state is still replayed.
 - `channelDifferenceTooLong` with a `.dialog` pts: pts and `invalidatedPts` := the dialog pts; previous-state hole; a
   topic-list reset; the top message at `.UpperHistoryBlock` (advancing `synchronizedUntilMessageId`), the rest at
-  `.Random`; read state and three tag summaries reset. Without a pts: `assertionFailure()` and `.applied` with nothing
+  `.Random`; optional `topics` refresh the referenced thread infos; read state and three tag summaries reset.
+  Without a pts: `assertionFailure()` and `.applied` with nothing
   applied (C8). No harness test answers `channelDifferenceTooLong`.
 
 `resetChannels` sends one `messages.getPeerDialogs`; any error gives nil, no retry, two identical catch arms (C6). Per

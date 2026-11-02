@@ -249,12 +249,12 @@ enum StateSyncApi {
         return .differenceEmpty(.init(date: date, seq: seq))
     }
 
-    static func difference(newMessages: [Api.Message] = [], newEncryptedMessages: [Api.EncryptedMessage] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = [], state: Api.updates.State) -> Api.updates.Difference {
-        return .difference(.init(newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, state: state))
+    static func difference(newMessages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, newEncryptedMessages: [Api.EncryptedMessage] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = [], state: Api.updates.State) -> Api.updates.Difference {
+        return .difference(.init(flags: topics == nil ? 0 : 1, topics: topics, newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, state: state))
     }
 
-    static func differenceSlice(newMessages: [Api.Message] = [], newEncryptedMessages: [Api.EncryptedMessage] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = [], intermediateState: Api.updates.State) -> Api.updates.Difference {
-        return .differenceSlice(.init(newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, intermediateState: intermediateState))
+    static func differenceSlice(newMessages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, newEncryptedMessages: [Api.EncryptedMessage] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = [], intermediateState: Api.updates.State) -> Api.updates.Difference {
+        return .differenceSlice(.init(flags: topics == nil ? 0 : 1, topics: topics, newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, intermediateState: intermediateState))
     }
 
     static func differenceTooLong(pts: Int32) -> Api.updates.Difference {
@@ -278,13 +278,13 @@ enum StateSyncApi {
         return .channelDifferenceEmpty(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout), pts: pts, timeout: timeout))
     }
 
-    static func channelDifference(pts: Int32, timeout: Int32? = nil, isFinal: Bool = true, newMessages: [Api.Message] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.updates.ChannelDifference {
-        return .channelDifference(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout), pts: pts, timeout: timeout, newMessages: newMessages, otherUpdates: otherUpdates, chats: chats, users: users))
+    static func channelDifference(pts: Int32, timeout: Int32? = nil, isFinal: Bool = true, newMessages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.updates.ChannelDifference {
+        return .channelDifference(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout) | (topics == nil ? 0 : (1 << 2)), pts: pts, timeout: timeout, topics: topics, newMessages: newMessages, otherUpdates: otherUpdates, chats: chats, users: users))
     }
 
     /// The new channel pts travels in `dialog`'s `pts`: `pollChannel` asserts when it is nil.
-    static func channelDifferenceTooLong(dialog: Api.Dialog, messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = [], timeout: Int32? = nil, isFinal: Bool = true) -> Api.updates.ChannelDifference {
-        return .channelDifferenceTooLong(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout), timeout: timeout, dialog: dialog, messages: messages, chats: chats, users: users))
+    static func channelDifferenceTooLong(dialog: Api.Dialog, messages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, chats: [Api.Chat] = [], users: [Api.User] = [], timeout: Int32? = nil, isFinal: Bool = true) -> Api.updates.ChannelDifference {
+        return .channelDifferenceTooLong(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout) | (topics == nil ? 0 : (1 << 2)), timeout: timeout, topics: topics, dialog: dialog, messages: messages, chats: chats, users: users))
     }
 
     // MARK: - Dialogs
@@ -306,18 +306,18 @@ enum StateSyncApi {
     }
 
     /// Answer to `messages.getPeerDialogs` and `messages.getPinnedDialogs`.
-    static func peerDialogs(dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = [], state: Api.updates.State) -> Api.messages.PeerDialogs {
-        return .peerDialogs(.init(dialogs: dialogs, messages: messages, chats: chats, users: users, state: state))
+    static func peerDialogs(dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, chats: [Api.Chat] = [], users: [Api.User] = [], state: Api.updates.State) -> Api.messages.PeerDialogs {
+        return .peerDialogs(.init(flags: topics == nil ? 0 : 1, topics: topics, dialogs: dialogs, messages: messages, chats: chats, users: users, state: state))
     }
 
     /// Answer to `messages.getDialogs`: the complete list (`apiIsAtLowestBoundary == true`).
-    static func dialogs(dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.messages.Dialogs {
-        return .dialogs(.init(dialogs: dialogs, messages: messages, chats: chats, users: users))
+    static func dialogs(dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.messages.Dialogs {
+        return .dialogs(.init(flags: topics == nil ? 0 : 1, topics: topics, dialogs: dialogs, messages: messages, chats: chats, users: users))
     }
 
     /// Answer to `messages.getDialogs`: a page of a longer list (`apiIsAtLowestBoundary == false`).
-    static func dialogsSlice(count: Int32, dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.messages.Dialogs {
-        return .dialogsSlice(.init(count: count, dialogs: dialogs, messages: messages, chats: chats, users: users))
+    static func dialogsSlice(count: Int32, dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.messages.Dialogs {
+        return .dialogsSlice(.init(flags: topics == nil ? 0 : 1, count: count, topics: topics, dialogs: dialogs, messages: messages, chats: chats, users: users))
     }
 
     /// Answer to `messages.getDialogs` when the list did not change since the request's `hash`
