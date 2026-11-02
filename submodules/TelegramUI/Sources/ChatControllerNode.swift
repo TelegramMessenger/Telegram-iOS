@@ -864,7 +864,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 return CGRect()
             }
 
-            return strongSelf.view.convert(strongSelf.frameForVisibleArea(), to: nil)
+            var contentArea = strongSelf.view.convert(strongSelf.frameForVisibleArea(), to: nil)
+            // The send transition clips the flying message at this area's top edge, so it starts below the panels
+            // floating under the navigation bar as well (pinned message, translation, the topics bar).
+            if let topPanelsMaxY = strongSelf.floatingTopPanelsMaxYInScreenSpace(), topPanelsMaxY > contentArea.minY {
+                contentArea.size.height = max(0.0, contentArea.maxY - topPanelsMaxY)
+                contentArea.origin.y = topPanelsMaxY
+            }
+            return contentArea
         }
 
         onTransitionEventImpl = { [weak self] transition in
@@ -4314,6 +4321,20 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
     
+    /// The bottom edge, in window coordinates, of the panels floating over the top of the history: the header panels
+    /// (pinned message, translation, …) and a topics bar at the top. Nil while there are none.
+    private func floatingTopPanelsMaxYInScreenSpace() -> CGFloat? {
+        var maxY: CGFloat?
+        if let headerPanelsComponentView = self.headerPanelsView?.view, headerPanelsComponentView.superview != nil {
+            maxY = headerPanelsComponentView.convert(headerPanelsComponentView.bounds, to: nil).maxY
+        }
+        if let floatingTopicsPanel = self.floatingTopicsPanel, case .top = floatingTopicsPanel.component.location, let floatingTopicsPanelView = floatingTopicsPanel.view.view, floatingTopicsPanelView.superview != nil {
+            let floatingTopicsPanelMaxY = floatingTopicsPanelView.convert(floatingTopicsPanelView.bounds, to: nil).maxY
+            maxY = max(maxY ?? floatingTopicsPanelMaxY, floatingTopicsPanelMaxY)
+        }
+        return maxY
+    }
+
     func frameForInputPanelAccessoryButton(_ item: ChatTextInputAccessoryItem) -> CGRect? {
         if let textInputPanelNode = self.textInputPanelNode, self.inputPanelNode === textInputPanelNode {
             return textInputPanelNode.frameForAccessoryButton(item).flatMap {

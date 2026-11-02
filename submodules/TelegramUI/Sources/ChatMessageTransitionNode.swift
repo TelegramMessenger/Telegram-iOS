@@ -638,6 +638,7 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
         private let containerNode: ASDisplayNode
         private let clippingNode: ASDisplayNode
         private var portalTargetView: PortalView?
+        private let portalClippingView: UIView
 
         weak var overlayController: OverlayTransitionContainerController?
 
@@ -652,6 +653,10 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
 
             self.clippingNode = ASDisplayNode()
             self.clippingNode.clipsToBounds = false
+
+            self.portalClippingView = UIView()
+            self.portalClippingView.clipsToBounds = true
+            self.portalClippingView.isUserInteractionEnabled = false
 
             self.scrollingContainer = ASDisplayNode()
             self.containerNode = ASDisplayNode()
@@ -670,7 +675,8 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
             if let portalTargetView = PortalView(matchPosition: true) {
                 self.portalTargetView = portalTargetView
                 self.portalSourceView.addPortal(view: portalTargetView)
-                overlayContainerNode.view.addSubview(portalTargetView.view)
+                self.portalClippingView.addSubview(portalTargetView.view)
+                overlayContainerNode.view.addSubview(self.portalClippingView)
             }
         }
 
@@ -703,6 +709,17 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
             let clippingOffset = updatedContentAreaInScreenSpace.minY - self.clippingNode.frame.minY
             self.clippingNode.frame = CGRect(origin: CGPoint(x: 0.0, y: updatedContentAreaInScreenSpace.minY), size: CGSize(width: updatedContentAreaInScreenSpace.size.width, height: self.clippingNode.bounds.height))
             self.clippingNode.bounds = CGRect(origin: CGPoint(x: 0.0, y: clippingOffset), size: self.clippingNode.bounds.size)
+
+            // The flying message never draws over the navigation bar and the panels under it: its top is clipped at
+            // the content area's, and its bottom left free (it starts in the input panel or the attachment screen).
+            // In the global overlay (media, round videos) the clipping node is in screen space and does it; inside the
+            // item node (text, stickers, voice) the message is under those panels already, but the portal showing it
+            // above the input panel at the start is above them and is clipped instead.
+            self.clippingNode.clipsToBounds = self.overlayController != nil
+            if let portalClippingSuperview = self.portalClippingView.superview {
+                let portalClippingRect = CGRect(origin: CGPoint(x: 0.0, y: updatedContentAreaInScreenSpace.minY), size: CGSize(width: updatedContentAreaInScreenSpace.size.width, height: self.clippingNode.bounds.height))
+                self.portalClippingView.frame = portalClippingSuperview.convert(portalClippingRect, from: nil)
+            }
 
             switch self.source {
             case let .textInput(initialTextInput, replyPanel):
@@ -1229,6 +1246,8 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
         }
 
         private func endAnimation() {
+            self.portalClippingView.removeFromSuperview()
+
             self.contextSourceNode.isExtractedToContextPreview = false
             self.contextSourceNode.isExtractedToContextPreviewUpdated?(false)
             
