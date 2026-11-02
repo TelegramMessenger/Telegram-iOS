@@ -1241,7 +1241,7 @@ extension ChatControllerImpl {
                                 self.presentFormulaEditor(initialValue: initialValue, completion: completion)
                             },
                             pastedMarkdownParser: { context, text in
-                                return chatInputContentFromPastedMarkdown(context: context, plainText: text, keepsBlankLines: false)
+                                return chatInputContentFromPastedMarkdown(context: context, plainText: text)
                             }
                         )
                         completion(controller, controller.mediaPickerContext)

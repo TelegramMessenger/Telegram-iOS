@@ -158,8 +158,10 @@ enum RTFConversion {
     /// IMPORT of external RTF. A link whose anchor text is its own URL — the shape a copied web link takes —
     /// is stripped to plain text (`strippingSelfReferentialLinks`): it pins a destination the plain URL
     /// already carries, and the recipient's client detects the URL anyway. A genuine text link is kept.
+    /// A gap that is only paragraph spacing (a copied web page's margins) between two text paragraphs is a blank line,
+    /// as in the legacy composer's paste; beside a heading or code block the renderer's own spacing is the gap (#70).
     static func fragment(fromRTF data: Data) -> Document? {
-        if let parsed = RTFImport.document(fromRTF: data) {                   // custom parser first
+        if let parsed = RTFImport.document(fromRTF: data, paragraphSpacing: .blankLinesBetweenBodyParagraphs) {   // custom parser first
             return parsed.strippingSelfReferentialLinks()
         }
         guard let attr = try? NSAttributedString(data: data,

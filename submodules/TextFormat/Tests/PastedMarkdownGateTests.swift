@@ -52,36 +52,65 @@ final class PastedMarkdownGateTests: XCTestCase {
         let content = ChatInputContent(blocks: [
             para([ChatInputRun(text: "Position:", attributes: bold), ChatInputRun(text: " Butler\nEmployment: Full-time")]),
             blankLine,
-            para([ChatInputRun(text: "Second paragraph")])
+            para([ChatInputRun(text: "Second paragraph")]),
+            blankLine,
+            .code(ChatInputCode(language: nil, runs: [ChatInputRun(text: "print(1)")]))
         ])
-        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content, keepsBlankLines: true), content)
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), content)
     }
 
-    func test_blankLines_droppedWhenContentNeedsRichMessage() {
+    /// #70, Dmitry's Claude reply: a paragraph, a bold "Key:" line with its list, the next one with a numbered list.
+    /// A rich message keeps the blank lines between its text paragraphs and lists, as the source and WhatsApp show.
+    func test_blankLines_keptBetweenParagraphsAndListsOfRichContent() {
+        var bold = ChatInputInlineAttributes(); bold.bold = true
+        let bullet = ChatInputListMembership(marker: .bullet, level: 0)
+        let ordered = ChatInputListMembership(marker: .ordered, level: 0)
         let content = ChatInputContent(blocks: [
-            para([ChatInputRun(text: "Title")], style: .heading2),
+            para([ChatInputRun(text: "Intro")]),
             blankLine,
-            para([ChatInputRun(text: "Body")]),
+            para([ChatInputRun(text: "Kit:", attributes: bold)]),
+            para([ChatInputRun(text: "Mold")], list: bullet),
+            para([ChatInputRun(text: "Lid")], list: bullet),
             blankLine,
-            para([ChatInputRun(text: "item")], list: ChatInputListMembership(marker: .bullet, level: 0))
+            para([ChatInputRun(text: "Steps:", attributes: bold)]),
+            para([ChatInputRun(text: "Pour")], list: ordered),
+            blankLine,
+            para([ChatInputRun(text: "Done")])
         ])
-        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content, keepsBlankLines: true), ChatInputContent(blocks: [
-            para([ChatInputRun(text: "Title")], style: .heading2),
-            para([ChatInputRun(text: "Body")]),
-            para([ChatInputRun(text: "item")], list: ChatInputListMembership(marker: .bullet, level: 0))
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), content)
+    }
+
+    /// A heading, a code block or a quote is already set apart by the rich renderer's block spacing: a blank line
+    /// beside it would double the gap.
+    func test_blankLines_besideAHeadingCodeOrQuoteOfRichContent_dropped() {
+        let item = para([ChatInputRun(text: "item")], list: ChatInputListMembership(marker: .bullet, level: 0))
+        let code = ChatInputBlock.code(ChatInputCode(language: nil, runs: [ChatInputRun(text: "x = 1")]))
+        let quote = ChatInputBlock.blockQuote(ChatInputBlockQuote(content: ChatInputContent(blocks: [para([ChatInputRun(text: "quoted")])]), collapsed: false))
+        let content = ChatInputContent(blocks: [
+            item, blankLine, para([ChatInputRun(text: "Title")], style: .heading2), blankLine,
+            para([ChatInputRun(text: "Body")]), blankLine, code, blankLine, quote, blankLine, item
+        ])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), ChatInputContent(blocks: [
+            item, para([ChatInputRun(text: "Title")], style: .heading2), para([ChatInputRun(text: "Body")]), code, quote, item
         ]))
     }
 
-    func test_blankLines_droppedWhenHostDoesNotKeepThem() {
-        let content = ChatInputContent(blocks: [para([ChatInputRun(text: "one")]), blankLine, para([ChatInputRun(text: "two")])])
-        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content, keepsBlankLines: false), ChatInputContent(blocks: [
-            para([ChatInputRun(text: "one")]),
-            para([ChatInputRun(text: "two")])
+    /// A blank line between two items of one list would split it in two (an ordered one numbering from 1 again).
+    func test_blankLine_betweenItemsOfOneListOfRichContent_dropped() {
+        let ordered = ChatInputListMembership(marker: .ordered, level: 0)
+        let bullet = ChatInputListMembership(marker: .bullet, level: 0)
+        let content = ChatInputContent(blocks: [
+            para([ChatInputRun(text: "one")], list: ordered), blankLine, para([ChatInputRun(text: "two")], list: ordered),
+            blankLine, para([ChatInputRun(text: "dot")], list: bullet)
+        ])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), ChatInputContent(blocks: [
+            para([ChatInputRun(text: "one")], list: ordered), para([ChatInputRun(text: "two")], list: ordered),
+            blankLine, para([ChatInputRun(text: "dot")], list: bullet)
         ]))
     }
 
     func test_blankLines_doNotMakePlainTextRicher() {
         let content = ChatInputContent(blocks: [para([ChatInputRun(text: "one")]), blankLine, para([ChatInputRun(text: "two")])])
-        XCTAssertFalse(pastedMarkdownContentIsRicherThanPlain(pastedMarkdownContentResolvingBlankLines(content, keepsBlankLines: true)))
+        XCTAssertFalse(pastedMarkdownContentIsRicherThanPlain(pastedMarkdownContentResolvingBlankLines(content)))
     }
 }
