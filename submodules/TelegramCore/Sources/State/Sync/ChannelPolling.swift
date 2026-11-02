@@ -140,6 +140,9 @@ func resetChannels(accountPeerId: PeerId, postbox: Postbox, network: Network, pe
     }
     |> mapToSignal { result -> Signal<AccountMutableState, NoError> in
         var updatedState = state
+        for peer in peers {
+            updatedState.restoreChatListMinTimestamp(peerId: peer.id)
+        }
         
         var dialogsChats: [Api.Chat] = []
         var dialogsUsers: [Api.User] = []
@@ -403,6 +406,7 @@ func pollChannel(accountPeerId: PeerId, postbox: Postbox, network: Network, peer
                 
                 apiTimeout = timeout
                 updatedState.updateChannelState(peer.id, pts: pts)
+                updatedState.restoreChatListMinTimestamp(peerId: peer.id)
                 
                 updatedState.mergeChats(chats)
                 updatedState.mergeUsers(users)
@@ -547,11 +551,13 @@ func pollChannel(accountPeerId: PeerId, postbox: Postbox, network: Network, peer
                 apiTimeout = timeout
 
                 updatedState.updateChannelState(peer.id, pts: pts)
+                updatedState.restoreChatListMinTimestamp(peerId: peer.id)
 
                 return .single(.applied(updatedState, timeout: apiTimeout))
             case let .channelDifferenceTooLong(channelDifferenceTooLongData):
                 let (_, timeout, dialog, messages, chats, users) = (channelDifferenceTooLongData.flags, channelDifferenceTooLongData.timeout, channelDifferenceTooLongData.dialog, channelDifferenceTooLongData.messages, channelDifferenceTooLongData.chats, channelDifferenceTooLongData.users)
                 var updatedState = state
+                updatedState.restoreChatListMinTimestamp(peerId: peer.id)
                 var apiTimeout: Int32?
                 
                 apiTimeout = timeout
