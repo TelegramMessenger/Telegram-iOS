@@ -199,11 +199,11 @@ opaque action becomes `.disabled` (`Document.convertingUnsupportedButtonActions(
     `.blankLines` for the legacy composer's flattening paste, `.blankLinesBetweenBodyParagraphs` (none beside a heading
     or code block, decided once headings are known) for `RTFConversion.fragment(fromRTF:)`
     (`RTFImportParagraphSpacingTests`).
-  - Headings are read against the body size too: when the size most of the text is set in (counted run by run) is
-    ≥ 18pt, holds at least half the text and two paragraphs (iOS Safari writes a copied page's body at 20–23pt), a
-    paragraph no larger than it is body text (`readHeadingsAgainstBodySize`). So a Safari `<h3>`, smaller than its
-    body there, pastes as a bold body line; a copy that is mostly headings, or a lone paragraph, keeps the absolute
-    reading.
+  - In iOS-scaled RTF (`\cocoatextscaling1`; Safari writes a copied page's body at 20–23pt) headings are read
+    against the body size: when the size most of the text is set in (counted run by run) is ≥ 18pt and either holds
+    half the text in two paragraphs or sits under a smaller paragraph of ≥ 18pt, a paragraph no larger than it is
+    body text (`readHeadingsAgainstBodySize`). So a Safari `<h3>`, smaller than its body there, pastes as a bold body
+    line; a copy that is mostly headings, a lone paragraph, and all unscaled RTF keep the absolute reading.
   - `Document.strippingSelfReferentialLinks()` (both results of `fragment(fromRTF:)`; never the private fragment UTI)
     turns a link whose text is its own URL into plain text; the composer's markdown-on-paste applies the same rule
     host-side. `linkIsSelfReferential(text:url:)` duplicates `TextFormat`'s `chatInputLinkIsSelfReferential` on

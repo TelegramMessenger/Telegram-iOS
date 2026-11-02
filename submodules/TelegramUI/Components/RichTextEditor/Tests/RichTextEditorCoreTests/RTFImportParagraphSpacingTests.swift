@@ -184,12 +184,23 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
         ])
     }
 
-    /// A larger paragraph than the body is still a heading; so is a lone large paragraph.
+    /// In iOS-scaled text (`\cocoatextscaling1`) a paragraph larger than the body is still a heading; so is a lone large
+    /// paragraph. Unscaled RTF keeps the absolute reading.
     func test_headingsAreReadAgainstTheBodySize() {
-        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\sa300\\fs46 Body text that is long\\\n\\fs56 Title\\\n\\fs46 More body text here\\\n}"), [
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\cocoatextscaling1\\pard\\sa300\\fs46 Body text that is long\\\n\\fs56 Title\\\n\\fs46 More body text here\\\n}"), [
             "Body text that is long", "# Title", "More body text here"
         ])
-        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\fs48 Title\\\n}"), ["# Title"])
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\cocoatextscaling1\\pard\\fs48 Title\\\n}"), ["# Title"])
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\fs46 Body text that is long\\\n\\fs46 More body text here\\\n}"), [
+            "# Body text that is long", "# More body text here"
+        ])
+    }
+
+    /// One section of a Safari reply: its `<h3>` (21pt) over one paragraph (23pt). A heading smaller than the text
+    /// under it only happens on a scaled-up page: both are body text, a blank line apart.
+    func test_richDocument_safariSectionOfOneParagraph_bodyIsNotAHeading() {
+        let rtf = "{\\rtf1\\ansi\\cocoatextscaling1\\cocoaplatform1\\pard\\pardeftab720\\sa280\\f0\\b\\fs42 Silver Service Training\\\n\\pard\\pardeftab720\\sa300\\f1\\b0\\fs46 Candidates should have formal Silver Service training.\\\n}"
+        XCTAssertEqual(blocks(rtf), ["Silver Service Training", "", "Candidates should have formal Silver Service training."])
     }
 
     /// Mostly a list: WebKit ends each `<li>` at 15pt (`\fs30 \`), though its text is at the 23pt body size. The body
@@ -222,11 +233,12 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
         ])
     }
 
-    /// A copy that is mostly headings keeps them: the body size must hold most of the text, in two paragraphs or more.
+    /// A copy that is mostly headings keeps them, scaled or not: the body size must hold most of the text in two
+    /// paragraphs or more, or sit under a smaller heading. The editor's own export (unscaled) keeps its headings.
     func test_headingDominatedCopies_keepTheirHeadings() {
-        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\fs48 A fairly long article title here\\\n\\fs34 Intro\\\n}"), ["# A fairly long article title here", "Intro"])
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\cocoatextscaling1\\pard\\fs48 A fairly long article title here\\\n\\fs34 Intro\\\n}"), ["# A fairly long article title here", "Intro"])
         XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\fs42 Getting started\\\n\\fs38 Installation\\\n}"), ["# Getting started", "# Installation"])
-        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\fs48 Title\\\n\\fs42 Section\\\n\\fs34 Body\\\n}"), ["# Title", "# Section", "Body"])
-        XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\sa300\\fs48 Why it works\\\n\\fs32 It does.\\\n}"), ["# Why it works", "It does."])
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\cocoatextscaling1\\pard\\fs48 Title\\\n\\fs42 Section\\\n\\fs34 Body\\\n}"), ["# Title", "# Section", "Body"])
+        XCTAssertEqual(blocks("{\\rtf1\\ansi\\cocoatextscaling1\\pard\\sa300\\fs48 Why it works\\\n\\fs32 It does.\\\n}"), ["# Why it works", "It does."])
     }
 }

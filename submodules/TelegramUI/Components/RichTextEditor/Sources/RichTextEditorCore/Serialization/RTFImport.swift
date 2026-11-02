@@ -73,8 +73,10 @@ final class RTFDocumentParser {
     // Each top-level text paragraph's point size (at its end, which its style is read from) and how much of its
     // text is set in each size, by block index (`readHeadingsAgainstBodySize`).
     private var paragraphPointSizes: [Int: (pt: Int, lengthBySize: [Int: Int])] = [:]
-    // How much of the current paragraph's text is set in each point size; cleared with the paragraph's runs.
+    // How much of the current paragraph's text is set in each point size; cleared whenever `runs` is emptied.
     private var curLengthBySize: [Int: Int] = [:]
+    // `\cocoatextscaling1`: the sizes are iOS-scaled (UIKit's and WebKit's RTF on iOS).
+    private var textIsScaled = false
 
     // Field handling state (parser-level, not group-scoped).
     private var fldInstText = ""             // accumulates \fldinst text
@@ -121,13 +123,15 @@ final class RTFDocumentParser {
         return blocks
     }
 
-    /// RTF sizes are absolute, and a paragraph of 18pt or more reads as a heading (against RTF's 12pt default). A page
-    /// whose body is itself that large (iOS Safari writes a copied page's body at 20–23pt, its `<h3>` smaller) would
-    /// read as headings throughout, so a paragraph no larger than the document's body size is body text. The body
-    /// size is the size most of the text is set in (run by run: WebKit ends a list item at a smaller size than its
-    /// text), and only counts when it holds at least half the text in two paragraphs or more, so a copy that is
-    /// mostly headings keeps them, and so does a lone paragraph.
+    /// RTF sizes are absolute, and a paragraph of 18pt or more reads as a heading (against RTF's 12pt default). iOS
+    /// scales them (`\cocoatextscaling1`): Safari writes a copied page's body at 20–23pt and its `<h3>` smaller, which
+    /// would read as headings throughout. In scaled text, a paragraph no larger than the body size is body text. The
+    /// body size is the size most of the text is set in, run by run (WebKit ends a list item at a smaller size than
+    /// its text), and must be at least 18pt and either hold half the text in two paragraphs or more, or sit under a
+    /// smaller paragraph of 18pt or more (a heading smaller than its body only happens on a scaled-up page). So a copy
+    /// that is mostly headings keeps them, and so does a lone paragraph; unscaled RTF keeps the absolute reading.
     private func readHeadingsAgainstBodySize() {
+        guard textIsScaled, paragraphPointSizes.count >= 2 else { return }
         func largestShare(_ lengthBySize: [Int: Int]) -> Int? {
             // The most text; on a tie, the smaller size.
             return lengthBySize.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) })?.key
@@ -137,8 +141,10 @@ final class RTFDocumentParser {
             lengthBySize.merge(entry.lengthBySize, uniquingKeysWith: +)
         }
         guard let bodySize = largestShare(lengthBySize), bodySize >= 18 else { return }
-        guard (lengthBySize[bodySize] ?? 0) * 2 >= lengthBySize.values.reduce(0, +) else { return }
-        guard paragraphPointSizes.values.filter({ largestShare($0.lengthBySize) == bodySize }).count >= 2 else { return }
+        let paragraphSizes = paragraphPointSizes.values.compactMap { largestShare($0.lengthBySize) }
+        let holdsTheBody = (lengthBySize[bodySize] ?? 0) * 2 >= lengthBySize.values.reduce(0, +) && paragraphSizes.filter({ $0 == bodySize }).count >= 2
+        let hasASmallerHeading = paragraphSizes.contains(where: { $0 >= 18 && $0 < bodySize })
+        guard holdsTheBody || hasASmallerHeading else { return }
         for (index, entry) in paragraphPointSizes where entry.pt <= bodySize {
             if case .paragraph(var paragraph) = blocks[index], paragraph.style != .body {
                 paragraph.style = .body
@@ -435,6 +441,8 @@ final class RTFDocumentParser {
             if !state.inListText { appendText("\t") }
         case "line":
             appendText("\n")
+        case "cocoatextscaling":
+            textIsScaled = (param ?? 0) == 1
         case "sa":
             // Not a stylesheet entry's or another skipped destination's spacing: only the body's.
             if !state.skipDestination { curSpaceAfter = max(0, param ?? 0) }
