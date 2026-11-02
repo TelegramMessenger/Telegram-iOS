@@ -488,7 +488,7 @@ adds every `new_message` as `.AddMessages` at `.UpperHistoryBlock` with no seque
 layer-234 `topics` snapshot for the messages' forum threads, adds `new_encrypted_messages` as one `.AddSecretMessages`,
 and passes `other_updates` to `finalStateWithUpdates` with `shouldResetChannels: true` and `updatesDate: nil`. A short
 topic updates its current title, icon, ownership, date, author, closed and hidden fields while keeping stored counters
-and notification settings. A deleted topic removes the matching message thread's cached info when its id identifies one peer in the answer. Its snapshot goes through
+and notification settings. A deleted topic removes the matching message thread's cached info when its id identifies one peer in the answer. Channel differences also carry the channel peer, so a deletion can be applied without a message in the answer. Its snapshot goes through
 `initialStateWithPeerIds`, which force-unwraps the stored state (G9).
 
 ### `differenceTooLong` and the account reset

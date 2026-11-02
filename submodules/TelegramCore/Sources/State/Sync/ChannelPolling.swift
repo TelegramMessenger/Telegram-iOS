@@ -263,7 +263,7 @@ func resetChannels(accountPeerId: PeerId, postbox: Postbox, network: Network, pe
         
         updatedState.addMessages(storeMessages, location: .UpperHistoryBlock)
         if !dialogTopics.isEmpty {
-            updatedState.operations.append(.StoreForumTopics(dialogTopics, storeMessages))
+            updatedState.operations.append(.StoreForumTopics(dialogTopics, storeMessages, peers.count == 1 ? peers.first?.id : nil))
         }
         
         for (peerId, peerReadStates) in readStates {
@@ -408,7 +408,7 @@ func pollChannel(accountPeerId: PeerId, postbox: Postbox, network: Network, peer
                 updatedState.mergeUsers(users)
                 if let topics = channelDifferenceData.topics, !topics.isEmpty {
                     let topicMessages = newMessages.compactMap { StoreMessage(apiMessage: $0, accountPeerId: accountPeerId, peerIsForum: peer.isForum) }
-                    updatedState.operations.append(.StoreForumTopics(topics, topicMessages))
+                    updatedState.operations.append(.StoreForumTopics(topics, topicMessages, peer.id))
                 }
                 
                 var forumThreadIds = Set<MessageId>()
@@ -628,7 +628,7 @@ func pollChannel(accountPeerId: PeerId, postbox: Postbox, network: Network, peer
                 
                 if let topics = channelDifferenceTooLongData.topics, !topics.isEmpty {
                     let topicMessages = messages.compactMap { StoreMessage(apiMessage: $0, accountPeerId: accountPeerId, peerIsForum: peerIsForum) }
-                    updatedState.operations.append(.StoreForumTopics(topics, topicMessages))
+                    updatedState.operations.append(.StoreForumTopics(topics, topicMessages, peer.id))
                 }
                 var resetTopicsSignals: [Signal<StateResetForumTopics, NoError>] = []
                 for resetForumTopicPeerId in resetForumTopics {

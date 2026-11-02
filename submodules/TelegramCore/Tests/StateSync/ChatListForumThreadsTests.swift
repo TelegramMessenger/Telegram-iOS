@@ -82,6 +82,31 @@ final class ChatListForumThreadsTests: StateSyncTestCase {
         XCTAssertNotEqual(deleted?.data.get(MessageHistoryThreadData.self)?.info.title, "Fresh")
     }
 
+    func testDeletedTopicWithoutMessageUsesKnownPeer() {
+        let firstPeerId = StateSyncFixture.userPeerId(600)
+        let otherPeerId = StateSyncFixture.userPeerId(601)
+        let first = ChatListForumApi.forumTopic(id: 7, peer: StateSyncApi.peerUser(600), title: "First", topMessage: 20)
+        let other = ChatListForumApi.forumTopic(id: 7, peer: StateSyncApi.peerUser(601), title: "Other", topMessage: 20)
+        let messages = [
+            ChatListForumApi.botTopicMessage(id: 20, botId: 600, topicId: 7, date: self.baseDate),
+            ChatListForumApi.botTopicMessage(id: 20, botId: 601, topicId: 7, date: self.baseDate)
+        ].compactMap { StoreMessage(apiMessage: $0, accountPeerId: StateSyncFixture.accountPeerId, peerIsForum: true) }
+        XCTAssertEqual(messages.count, 2)
+        self.fixture.transaction { transaction in
+            let _ = transaction.addMessages(messages, location: .UpperHistoryBlock)
+            storeFetchedForumTopics(transaction: transaction, topics: [first, other], messages: messages)
+            storeFetchedForumTopics(transaction: transaction, topics: [.forumTopicDeleted(.init(id: 7))], messages: [], peerId: firstPeerId)
+        }
+        let titles = self.fixture.transaction { transaction in
+            (
+                transaction.getMessageHistoryThreadInfo(peerId: firstPeerId, threadId: 7)?.data.get(MessageHistoryThreadData.self)?.info.title,
+                transaction.getMessageHistoryThreadInfo(peerId: otherPeerId, threadId: 7)?.data.get(MessageHistoryThreadData.self)?.info.title
+            )
+        }
+        XCTAssertNil(titles?.0)
+        XCTAssertEqual(titles?.1, "Other")
+    }
+
     func testSuppliedTopicSkipsExtraForumFetch() {
         let botId = StateSyncFixture.userPeerId(600)
         let peers = AccumulatedPeers(chats: [], users: [ChatListForumApi.bot(id: 600, hasForum: true)])

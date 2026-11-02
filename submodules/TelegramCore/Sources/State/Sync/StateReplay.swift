@@ -479,8 +479,8 @@ final class ReplayContext {
                     self.applyUpdatePinnedSavedItemIds(pinnedOperation)
                 case let .UpdateForumTopic(peerId, threadId, components):
                     self.applyUpdateForumTopic(peerId, threadId, components)
-                case let .StoreForumTopics(topics, messages):
-                    storeFetchedForumTopics(transaction: transaction, topics: topics, messages: messages)
+                case let .StoreForumTopics(topics, messages, peerId):
+                    storeFetchedForumTopics(transaction: transaction, topics: topics, messages: messages, peerId: peerId)
                 case let .UpdatePinnedTopic(peerId, threadId, isPinned):
                     self.applyUpdatePinnedTopic(peerId, threadId, isPinned)
                 case let .UpdatePinnedTopicOrder(peerId, threadIds):

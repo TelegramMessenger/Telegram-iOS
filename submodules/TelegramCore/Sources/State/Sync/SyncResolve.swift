@@ -72,7 +72,7 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
             }
         case let .UpdateForumTopic(peerId, threadId, _):
             forumThreadIds.insert(PeerAndBoundThreadId(peerId: peerId, threadId: threadId))
-        case let .StoreForumTopics(topics, _):
+        case let .StoreForumTopics(topics, _, _):
             for topic in topics {
                 if case let .forumTopic(data) = topic {
                     suppliedForumThreadIds.insert(PeerAndBoundThreadId(peerId: data.peer.peerId, threadId: Int64(data.id)))
@@ -1007,7 +1007,7 @@ func resolveMissingPeerChatInfos(accountPeerId: PeerId, network: Network, state:
                         }
                     }
                     if let topics = peerDialogsData.topics, !topics.isEmpty {
-                        updatedState.operations.append(.StoreForumTopics(topics, storeMessages))
+                        updatedState.operations.append(.StoreForumTopics(topics, storeMessages, nil))
                     }
             }
             return (updatedState, hadError)
@@ -1055,11 +1055,16 @@ func storeFetchedForumTopic(transaction: Transaction, peerId: PeerId, topic: Api
     }
 }
 
-func storeFetchedForumTopics(transaction: Transaction, topics: [Api.ForumTopic], messages: [StoreMessage]) {
+func storeFetchedForumTopics(transaction: Transaction, topics: [Api.ForumTopic], messages: [StoreMessage], peerId: PeerId? = nil) {
     var messagePeersByThreadId: [Int32: Set<PeerId>] = [:]
     for message in messages {
         if let threadId = message.threadId, let id = Int32(exactly: threadId) {
             messagePeersByThreadId[id, default: []].insert(message.id.peerId)
+        }
+    }
+    for topic in topics {
+        if case let .forumTopic(data) = topic {
+            messagePeersByThreadId[data.id, default: []].insert(data.peer.peerId)
         }
     }
     for topic in topics {
@@ -1105,7 +1110,7 @@ func storeFetchedForumTopics(transaction: Transaction, topics: [Api.ForumTopic],
                 }
             }
         case let .forumTopicDeleted(data):
-            if let peerIds = messagePeersByThreadId[data.id], peerIds.count == 1, let peerId = peerIds.first {
+            if let peerId = peerId ?? (messagePeersByThreadId[data.id]?.count == 1 ? messagePeersByThreadId[data.id]?.first : nil) {
                 transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: Int64(data.id), info: nil)
             }
         }

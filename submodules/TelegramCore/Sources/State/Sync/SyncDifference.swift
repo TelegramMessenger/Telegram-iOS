@@ -81,7 +81,7 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
     }
     
     if !topics.isEmpty {
-        updatedState.operations.append(.StoreForumTopics(topics, topicMessages))
+        updatedState.operations.append(.StoreForumTopics(topics, topicMessages, nil))
     }
 
     if !encryptedMessages.isEmpty {
