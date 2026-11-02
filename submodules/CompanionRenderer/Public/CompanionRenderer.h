@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <Metal/Metal.h>
 NS_ASSUME_NONNULL_BEGIN
 typedef NS_ENUM(NSInteger, CompanionComponentKind) {
@@ -8,6 +9,7 @@ typedef NS_ENUM(NSInteger, CompanionComponentKind) {
 @interface CompanionRenderer : NSObject
 - (nullable instancetype)initWithDevice:(id<MTLDevice>)device resourceDirectory:(NSString *)directory error:(NSError **)error;
 - (BOOL)setComponentAtURL:(nullable NSURL *)url kind:(CompanionComponentKind)kind socket:(nullable NSString *)socket error:(NSError **)error;
+// Utyan in the neutral pose with the tuft, looping `utyan_idle`.
 - (BOOL)loadDefault:(NSError **)error;
 + (NSArray<NSDictionary *> *)presets;
 - (BOOL)applyPreset:(NSString *)identifier files:(NSDictionary<NSString *, NSURL *> *)files error:(NSError **)error NS_SWIFT_NAME(applyPreset(_:files:));
@@ -17,6 +19,25 @@ typedef NS_ENUM(NSInteger, CompanionComponentKind) {
 - (void)returnToInitialOrbit;
 - (void)zoomBy:(float)factor;
 - (void)resetCamera;
+
+// Behavior. Clip and item names are bundled resources without their suffix ("utyan_kiss").
+// Plays a clip once and returns to the loop; the result is the clip's duration in seconds, 0 if it could not play.
+- (float)playOnce:(NSString *)clip NS_SWIFT_NAME(playOnce(_:));
+// Attaches an item to the `effect` socket for one run of its clip, then removes it.
+- (BOOL)playEffect:(NSString *)item clip:(NSString *)clip error:(NSError **)error NS_SWIFT_NAME(playEffect(_:clip:));
+@property(nonatomic, readonly) BOOL isPlayingOnce;
+// A morph eased toward `weight` at `speed` (1/s) on top of the clip; `node` is a model node ("mesh/eye.L").
+- (void)setExpression:(NSString *)morph node:(NSString *)node weight:(float)weight speed:(float)speed;
+// A morph that rises to `peak` and falls back within `duration` seconds (a blink).
+- (void)pulseExpression:(NSString *)morph node:(NSString *)node peak:(float)peak duration:(float)duration;
+- (void)clearExpressions;
+// Head turn in radians (yaw: positive to the viewer's right; pitch: positive up), weighted 0...1.
+- (void)setLookYaw:(float)yaw pitch:(float)pitch weight:(float)weight;
+// Breathing and sway, 0...1.
+- (void)setIdleMotion:(float)amount;
+// The part under a point of the last rendered frame ("head", "body"), in a view of `size`.
+- (nullable NSString *)partAtPoint:(CGPoint)point size:(CGSize)size;
+
 // Encodes into MetalEngine's command buffer. Never commits or waits on the GPU.
 - (nullable id<MTLTexture>)encodeFrame:(id<MTLCommandBuffer>)commandBuffer width:(NSUInteger)width height:(NSUInteger)height deltaTime:(float)deltaTime;
 @end

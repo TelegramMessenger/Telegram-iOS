@@ -78,6 +78,7 @@ import InstantPageUI
 import ChatRichTextEditorComposer
 import ChatHistoryListViewBackend
 import MessageWidget
+import ChatCompanion
 import TabBarLayout
 
 final class VideoNavigationControllerDropContentItem: NavigationControllerDropContentItem {
@@ -308,6 +309,26 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var inputMediaNodeStateContext = ChatEntityKeyboardInputNode.StateContext()
         
     let navigateButtons: ChatHistoryNavigationButtons
+    /// The chat companion, created on the first layout of an eligible chat (`isCompanionEligible`).
+    private(set) var companionView: ChatCompanionView?
+    var companionIsVisible = false {
+        didSet {
+            self.companionView?.setIsVisible(self.companionIsVisible)
+        }
+    }
+
+    /// The companion lives in private chats with people: no bots, Saved Messages or secret chats.
+    private var isCompanionEligible: Bool {
+        guard self.context.sharedContext.immediateExperimentalUISettings.chatCompanion else { return false }
+        guard case .standard(.default) = self.chatPresentationInterfaceState.mode else { return false }
+        guard case let .peer(peerId) = self.chatLocation, peerId.namespace == Namespaces.Peer.CloudUser, peerId != self.context.account.peerId else { return false }
+        guard let user = self.chatPresentationInterfaceState.renderedPeer?.peer as? TelegramUser, user.botInfo == nil else { return false }
+        return true
+    }
+
+    func companionHandle(_ event: CompanionEvent) {
+        self.companionView?.handle(event)
+    }
     
     private var ignoreUpdateHeight = false
     private var overrideUpdateTextInputHeightTransition: ContainedViewLayoutTransition?
@@ -2934,6 +2955,29 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         transition.updateFrame(node: self.navigateButtons, frame: apparentNavigateButtonsFrame)
         self.navigateButtons.update(rect: apparentNavigateButtonsFrame, within: layout.size, transition: transition)
+
+        if self.isCompanionEligible && self.historyNode.rotated {
+            let companionSize = CGSize(width: 92.0, height: 92.0)
+            // Bottom-left above the input panels, where the navigate buttons sit on the right; it follows them.
+            let companionMaxY = apparentNavigateButtonsFrame.maxY + 8.0
+            let companionLeftInset = sideColumnBandInsets(layout: layout, bandMinY: companionMaxY - companionSize.height, bandMaxY: companionMaxY, column: sideColumnExtent).left + chatBottomControlsCompactSideInset(bottomInset: containerInsets.bottom, deviceMetrics: layout.deviceMetrics)
+            let companionFrame = CGRect(origin: CGPoint(x: companionLeftInset + 10.0, y: companionMaxY - companionSize.height), size: companionSize)
+            let companionView: ChatCompanionView
+            if let current = self.companionView {
+                companionView = current
+                transition.updateFrame(view: companionView, frame: companionFrame)
+            } else {
+                companionView = ChatCompanionView(frame: companionFrame)
+                companionView.edge = .left
+                self.companionView = companionView
+                self.contentContainerNode.contentNode.view.insertSubview(companionView, belowSubview: self.navigateButtons.view)
+                companionView.setIsVisible(self.companionIsVisible)
+            }
+        } else if let companionView = self.companionView {
+            self.companionView = nil
+            companionView.setIsVisible(false)
+            companionView.removeFromSuperview()
+        }
         
         if let secondaryInputPanelNode = self.secondaryInputPanelNode, let apparentSecondaryInputPanelFrame = apparentSecondaryInputPanelFrame, !secondaryInputPanelNode.frame.equalTo(apparentSecondaryInputPanelFrame) {
             if immediatelyLayoutSecondaryInputPanelAndAnimateAppearance {

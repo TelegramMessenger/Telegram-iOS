@@ -34,17 +34,18 @@ private final class CompanionBlitState: RenderToLayerState {
     }
 }
 
-final class CompanionLayer: MetalEngineSubjectLayer, MetalEngineSubject {
-    var internalData: MetalEngineSubjectInternalData?
-    var renderer: CompanionRenderer?
-    var deltaTime: Float = 0
-    var active = false
+/// Draws a `CompanionRenderer` frame through MetalEngine whenever it is marked as needing an update.
+public final class CompanionLayer: MetalEngineSubjectLayer, MetalEngineSubject {
+    public var internalData: MetalEngineSubjectInternalData?
+    public var renderer: CompanionRenderer?
+    public var deltaTime: Float = 0
+    public var active = false
 
-    override init() { super.init(); self.isOpaque = false }
-    override init(layer: Any) { super.init(layer: layer) }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override public init() { super.init(); self.isOpaque = false }
+    override public init(layer: Any) { super.init(layer: layer) }
+    required public init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func update(context: MetalEngineSubjectContext) {
+    public func update(context: MetalEngineSubjectContext) {
         guard self.active, let renderer = self.renderer, self.bounds.width > 0, self.bounds.height > 0 else { return }
         let scale = min(UIScreen.main.scale, 2.0)
         let width = min(2048, Int(self.bounds.width * scale))

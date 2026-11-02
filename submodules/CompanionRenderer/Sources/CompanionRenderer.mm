@@ -47,6 +47,7 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
     float _yaw,_pitch,_zoom;
     bool _returningOrbit;
     float _returnYaw,_returnPitch,_returnElapsed;
+    Mat4 _viewProjection;bool _hasViewProjection;
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)device resourceDirectory:(NSString *)directory error:(NSError **)error {
     self=[super init];if(!self)return nil; _device=device;_resources=directory;
@@ -153,11 +154,60 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
         auto path=[&](const char *name){return std::string([_resources stringByAppendingPathComponent:[NSString stringWithUTF8String:name]].UTF8String);};
         // Exported from the animator's file by Tools/export_utyan.py.
         CharacterInstance next;next.setModel(_library.model(path("utyan.model.glb"),true));
-        next.applyMaterials(_library.materials(path("utyan.materials.glb")));next.play(_library.animation(path("utyan_hey.animation.glb")),false);
+        next.applyMaterials(_library.materials(path("utyan.materials.glb")));next.play(_library.animation(path("utyan_idle.animation.glb")),false);
         next.attach("hair",_library.item(path("utyan_tuft.item.glb"),true));next.applyItemMaterials("hair",_library.materials(path("utyan_tuft_item.materials.glb")));
         next.playItem("hair",_library.animation(path("utyan_tuft_hey.animation.glb")),false);next.setEnvironment(_library.scene(path("utyan.scene.glb")));
         GPUScene gpu;[self prepareScene:gpu character:next];[self commitCharacter:next scene:gpu];[self resetCamera];return YES;
     }catch(const std::exception &e){if(error)*error=errorFor(e.what());return NO;}
+}
+- (std::string)resource:(NSString *)name suffix:(const char *)suffix {
+    return std::string([_resources stringByAppendingPathComponent:[name stringByAppendingString:[NSString stringWithUTF8String:suffix]]].UTF8String);
+}
+- (float)playOnce:(NSString *)clip {
+    try {
+        check(_model!=nullptr,"Load a character first");auto value=_library.animation([self resource:clip suffix:".animation.glb"]);
+        float duration=value->data->duration;_character.playOnce(std::move(value),.2f,.35f);return duration;
+    }catch(const std::exception &e){NSLog(@"Companion: %s",e.what());return 0;}
+}
+- (BOOL)playEffect:(NSString *)item clip:(NSString *)clip error:(NSError **)error {
+    try {
+        check(_model!=nullptr,"Load a character first");CharacterInstance next=_character;
+        next.attach("effect",_library.item([self resource:item suffix:".item.glb"],true));
+        next.applyItemMaterials("effect",_library.materials([self resource:[item stringByAppendingString:@"_item"] suffix:".materials.glb"]));
+        next.playItemOnce("effect",_library.animation([self resource:clip suffix:".animation.glb"]));
+        GPUScene gpu;[self prepareScene:gpu character:next];[self commitCharacter:next scene:gpu];return YES;
+    }catch(const std::exception &e){if(error)*error=errorFor(e.what());return NO;}
+}
+- (BOOL)isPlayingOnce {return _character.body.once;}
+- (void)setExpression:(NSString *)morph node:(NSString *)node weight:(float)weight speed:(float)speed {
+    try{_character.setExpression(node.UTF8String,morph.UTF8String,weight,speed);}catch(const std::exception &e){NSLog(@"Companion: %s",e.what());}
+}
+- (void)pulseExpression:(NSString *)morph node:(NSString *)node peak:(float)peak duration:(float)duration {
+    try{_character.pulseExpression(node.UTF8String,morph.UTF8String,peak,duration);}catch(const std::exception &e){NSLog(@"Companion: %s",e.what());}
+}
+- (void)clearExpressions {_character.clearExpressions();}
+- (void)setLookYaw:(float)yaw pitch:(float)pitch weight:(float)weight {
+    auto& l=_character.liveliness;l.targetYaw=std::clamp(yaw,-.7f,.7f);l.targetPitch=std::clamp(pitch,-.45f,.45f);l.targetLook=std::clamp(weight,0.f,1.f);
+}
+- (void)setIdleMotion:(float)amount {_character.liveliness.targetIdle=std::clamp(amount,0.f,1.f);}
+- (NSString *)partAtPoint:(CGPoint)point size:(CGSize)size {
+    if(!_model || !_hasViewProjection || size.width<=0 || size.height<=0)return nil;
+    // Normalized device coordinates of the point, y up.
+    float x=float(point.x/size.width)*2-1,y=1-float(point.y/size.height)*2;
+    auto project=[&](const char *id,Vec3 offset)->Vec3 {
+        int node=_character.nodeIndex(id);if(node<0)return {1e9f,1e9f,0};
+        Vec3 p=gift::point(_character.body.pose.world[node],offset);const auto& m=_viewProjection.m;
+        float w=m[3]*p.x+m[7]*p.y+m[11]*p.z+m[15];
+        return {(m[0]*p.x+m[4]*p.y+m[8]*p.z+m[12])/w,(m[1]*p.x+m[5]*p.y+m[9]*p.z+m[13])/w,w};
+    };
+    // Radii are fractions of the framed character's size; the beak bone sits at the centre of the head.
+    float radius=_character.bounds.radius();Vec3 head=project("bone/beak",{}),chest=project("bone/body2",{});
+    auto ndc=[&](float r,float w){return r/std::max(w,1e-4f)*_viewProjection.m[5];};
+    float aspect=float(size.width/size.height);
+    auto distance=[&](Vec3 c){float dx=(x-c.x)*aspect,dy=y-c.y;return std::sqrt(dx*dx+dy*dy);};
+    if(distance(head)<ndc(radius*.42f,head.z))return @"head";
+    if(distance(chest)<ndc(radius*.5f,chest.z))return @"body";
+    return nil;
 }
 - (BOOL)setComponentAtURL:(NSURL *)url kind:(CompanionComponentKind)kind socket:(NSString *)socket error:(NSError **)error {
     try {
@@ -256,7 +306,13 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
         _pitch=initialPitch+(_returnPitch-initialPitch)*remaining;
         if(t>=1.f)_returningOrbit=false;
     }
-    _character.advance(dt);_character.evaluate();
+    _character.advance(dt);
+    // An effect item leaves once its clip has run.
+    if(std::any_of(_character.items.begin(),_character.items.end(),[](const ItemInstance& i){return i.socket=="effect" && i.rig.finished;})) {
+        try{CharacterInstance next=_character;next.detach("effect");GPUScene gpu;[self prepareScene:gpu character:next];[self commitCharacter:next scene:gpu];}
+        catch(const std::exception& e){NSLog(@"Companion: %s",e.what());}
+    }
+    _character.evaluate();
     if(_output.width!=width || _output.height!=height) {
         auto target=[&](MTLPixelFormat format,NSUInteger samples){
             MTLTextureDescriptor *d=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:width height:height mipmapped:NO];
@@ -291,6 +347,7 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
         eye=center+Vec3{std::sin(_yaw)*std::cos(_pitch),std::sin(_pitch),std::cos(_yaw)*std::cos(_pitch)}*distance;
         viewDirection=normalize(eye-center);vp=perspective(.65f,aspect,std::max(radius*.01f,.0001f),radius*100)*lookAt(eye,center);
     }
+    _viewProjection=vp;_hasViewProjection=true;
 
     const auto &profile=_character.profile;
     MTLRenderPassDescriptor *pass=[MTLRenderPassDescriptor renderPassDescriptor];

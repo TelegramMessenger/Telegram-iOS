@@ -12,6 +12,7 @@ swift_library(
     deps = [
         "//submodules/AccountContext",
         "//submodules/CompanionRenderer",
+        "//submodules/TelegramUI/Components/Chat/ChatCompanion",
         "//submodules/ComponentFlow",
         "//submodules/Components/BundleIconComponent",
         "//submodules/Components/ComponentDisplayAdapters",

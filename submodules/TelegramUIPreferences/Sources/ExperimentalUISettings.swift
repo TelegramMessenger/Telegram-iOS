@@ -94,6 +94,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var inputDecTextBackend: Bool
     public var respectSystemMicrophone: Bool
     public var springSendAnimation: Bool
+    public var chatCompanion: Bool
     /// Debug Settings ▸ "Wallet: fake transfers", offered to dev accounts only (and only honoured for them): a send
     /// from the transfer form sends nothing and closes as a registered transfer would, against a fixed balance.
     public var fakeWalletTransfers: Bool
@@ -162,6 +163,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
             inputDecTextBackend: false,
             respectSystemMicrophone: false,
             springSendAnimation: false,
+            chatCompanion: false,
             fakeWalletTransfers: false,
             useModernVideoMessagePipeline: nil,
             showCrashReportAlerts: nil
@@ -228,6 +230,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         inputDecTextBackend: Bool,
         respectSystemMicrophone: Bool,
         springSendAnimation: Bool,
+        chatCompanion: Bool,
         fakeWalletTransfers: Bool,
         useModernVideoMessagePipeline: Bool? = nil,
         videoMessageCameraMode: VideoMessageCameraMode = .hdBilinear,
@@ -292,6 +295,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.inputDecTextBackend = inputDecTextBackend
         self.respectSystemMicrophone = respectSystemMicrophone
         self.springSendAnimation = springSendAnimation
+        self.chatCompanion = chatCompanion
         self.fakeWalletTransfers = fakeWalletTransfers
         self.showCrashReportAlerts = showCrashReportAlerts
         self.useModernVideoMessagePipeline = useModernVideoMessagePipeline
@@ -362,6 +366,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.inputDecTextBackend = try container.decodeIfPresent(Bool.self, forKey: "inputDecTextBackend") ?? false
         self.respectSystemMicrophone = try container.decodeIfPresent(Bool.self, forKey: "respectSystemMicrophone") ?? false
         self.springSendAnimation = try container.decodeIfPresent(Bool.self, forKey: "springSendAnimation") ?? false
+        self.chatCompanion = try container.decodeIfPresent(Bool.self, forKey: "chatCompanion") ?? false
         self.fakeWalletTransfers = try container.decodeIfPresent(Bool.self, forKey: "fakeWalletTransfers") ?? false
         self.showCrashReportAlerts = try container.decodeIfPresent(Bool.self, forKey: "showCrashReportAlerts")
         self.useModernVideoMessagePipeline = try container.decodeIfPresent(Bool.self, forKey: "useModernVideoMessagePipeline")
@@ -430,6 +435,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.inputDecTextBackend, forKey: "inputDecTextBackend")
         try container.encodeIfPresent(self.respectSystemMicrophone, forKey: "respectSystemMicrophone")
         try container.encodeIfPresent(self.springSendAnimation, forKey: "springSendAnimation")
+        try container.encodeIfPresent(self.chatCompanion, forKey: "chatCompanion")
         try container.encodeIfPresent(self.fakeWalletTransfers, forKey: "fakeWalletTransfers")
         try container.encodeIfPresent(self.showCrashReportAlerts, forKey: "showCrashReportAlerts")
         try container.encodeIfPresent(self.useModernVideoMessagePipeline, forKey: "useModernVideoMessagePipeline")

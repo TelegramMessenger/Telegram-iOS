@@ -4,19 +4,26 @@ Run headless; the source document is never saved:
 
     Blender -b --disable-autoexec utyan_animations8.blend --python export_utyan.py -- OUTPUT_DIR
 
-The file holds several copies of the duck, each with its own rig and a baked timeline. This takes the
-`DUCK_HEY` copy and writes, into OUTPUT_DIR:
+The file holds several copies of the duck, each with its own rig and a baked timeline. The model is the
+`DUCK_HEY` copy; clips from other copies are retargeted onto it by bone and shape-key name (their rigs
+share HEY's rest pose). Written into OUTPUT_DIR:
 
-    utyan.model.glb             body, wings, beak (one slot per authored material), eyes; sockets on bone/beak
-    utyan.materials.glb         materials for every model slot
-    utyan_hey.animation.glb     the "hey" loop (frames CLIP_START...CLIP_END)
-    utyan_tuft.item.glb         the default tuft, for the `hair` socket, and its materials
-    utyan_tuft_hey.animation.glb  the tuft's bounce during "hey" (an item clip)
-    utyan.scene.glb             camera and render profile (area lights, world, compositor)
+    utyan.model.glb                body, wings, beak (one slot per authored material), eyes; sockets on
+                                   bone/beak (headwear, ears, brows, face, hair) and on root (effect)
+    utyan.materials.glb            materials for every model slot
+    utyan_idle.animation.glb       the neutral pose (HEY before it waves), facing forward
+    utyan_hey.animation.glb        "hey": a wave (HEY frames 160...250)
+    utyan_kiss.animation.glb       "kiss": an air kiss (DUCK_CHMOKE frames 160...250)
+    utyan_tuft.item.glb            the default tuft, for the `hair` socket, and its materials
+    utyan_tuft_hey.animation.glb   the tuft's bounce during "hey" (an item clip)
+    utyan_hearts.item.glb          the kiss's hearts, for the `effect` socket, and their materials
+    utyan_hearts_kiss.animation.glb  the hearts' flight during "kiss"
+    utyan.scene.glb                camera and render profile (area lights, world, compositor)
 
-Shape keys that stay constant during the clip (the aging demo of frames 20...140) are baked into the
-mesh at their clip value. Shader graphs are baked to one 256 px texture per material, ambient occlusion
-taken as 1. Meshes keep their control cage behind the private GIFT_subdivision extension.
+The aging shape keys (the demo of frames 20...140) are baked into the mesh at their value in the "hey"
+clip; expression keys stay as morph targets, which the renderer can drive on top of any clip. Shader
+graphs are baked to one 256 px texture per material, ambient occlusion taken as 1. Meshes keep their
+control cage behind the private GIFT_subdivision extension.
 """
 from copy import deepcopy
 from pathlib import Path
@@ -25,9 +32,13 @@ import numpy as np
 from mathutils import Matrix
 
 SCENE = 'duck_emotions'
-COLLECTION = 'DUCK_HEY'
 LIGHTS = 'lights_3d.001'
-CLIP_START, CLIP_END = 160, 250
+TEXTURE_SIZE = 256
+FPS = 30
+
+HEY = 'DUCK_HEY'
+HEY_FRAMES = (160, 250)
+IDLE_FRAME = 60
 # Authored object -> stable slot. Blender suffixes never reach the runtime.
 SLOTS = {'body.006': 'body', 'wing.L.001': 'wings.L', 'wing.R.002': 'wings.R',
          'beak_hey_3d.017': 'beak', 'eye.L.014': 'eye.L', 'eye.R.021': 'eye.R'}
@@ -35,9 +46,20 @@ SLOTS = {'body.006': 'body', 'wing.L.001': 'wings.L', 'wing.R.002': 'wings.R',
 PART_SLOTS = {('beak_hey_3d.017', 'darkred'): 'beak.mouth', ('beak_hey_3d.017', 'white'): 'beak.teeth'}
 ROOT_OBJECT, RIG_OBJECT = 'NULL.001', 'hand.IK.L.002'
 TUFT = ['hair2.006', 'hair3.003']
-SOCKETS = ('headwear', 'ears', 'brows', 'face', 'hair')
+# Shape keys that pick an age or a hairstyle; everything else on the model is an expression.
+AGE_KEYS = {'bebe', 'mid', 'teen', 'adult', 'old', 'smol', 'big', 'child', 'chopchop', 'baby', 'Key 1'}
+
+KISS = 'DUCK_CHMOKE'
+KISS_FRAMES = (160, 250)
+KISS_FRAME_VISIBLE = 215  # hearts have zero scale before 188; their cage is written where they are visible
+# Retargeting: authored object in the kiss copy -> model node id.
+KISS_TARGETS = {'NULL.009': 'root', 'hand.IK.L.017': 'rig', 'beak_hey_3d.029': ['mesh/beak', 'mesh/beak.mouth'],
+                'eye.L.024': 'mesh/eye.L', 'eye.R.035': 'mesh/eye.R', 'wing.L.006': 'mesh/wings.L',
+                'wing.R.007': 'mesh/wings.R'}
+HEARTS = ['heart.009', 'heart.010']
+
+SOCKETS = [(s, 'bone/beak') for s in ('headwear', 'ears', 'brows', 'face', 'hair')] + [('effect', 'root')]
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
-TEXTURE_SIZE = 256
 
 OUTPUT = Path(sys.argv[sys.argv.index('--') + 1]).resolve()
 OUTPUT.mkdir(parents=True, exist_ok=True)
@@ -46,52 +68,42 @@ WORK = Path(tempfile.mkdtemp(prefix='utyan-export-'))
 SOURCE = Path(bpy.data.filepath)
 source_digest = hashlib.sha256(SOURCE.read_bytes()).hexdigest()
 notes = []
-
-# ---------------------------------------------------------------- scene
+written = {}
 
 scene = bpy.data.scenes[SCENE]
 bpy.context.window.scene = scene
+assert scene.render.fps == FPS
+
+C = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1)))
 
 
-def enable(layer, on):
-    layer.exclude = not on
-    layer.hide_viewport = False
-    for child in layer.children:
-        enable(child, on)
+def xyz(v):
+    return list(C.to_3x3() @ v)
 
 
-for layer in bpy.context.view_layer.layer_collection.children:
-    enable(layer, layer.name in (COLLECTION, LIGHTS))
-scene.frame_start, scene.frame_end = CLIP_START, CLIP_END
-scene.frame_set(CLIP_START)
-bpy.context.view_layer.update()
-
-members = list(bpy.data.collections[COLLECTION].all_objects)
-meshes = [bpy.data.objects[name] for name in list(SLOTS) + TUFT]
-assert all(o in members for o in meshes), 'Authored object names changed'
-
-# ---------------------------------------------------------------- shape keys
+def isolate(*collections):
+    def enable(layer, on):
+        layer.exclude = not on
+        layer.hide_viewport = False
+        for child in layer.children:
+            enable(child, on)
+    for layer in bpy.context.view_layer.layer_collection.children:
+        enable(layer, layer.name in collections + (LIGHTS,))
+    bpy.context.view_layer.update()
 
 
-def key_ranges(obj):
-    """Min/max of every shape key value over the clip, as the animation system evaluates it."""
-    keys = obj.data.shape_keys.key_blocks
-    ranges = {k.name: [math.inf, -math.inf] for k in keys[1:]}
-    for frame in range(CLIP_START, CLIP_END + 1):
-        scene.frame_set(frame)
-        for k in keys[1:]:
-            r = ranges[k.name]
-            r[0] = min(r[0], k.value)
-            r[1] = max(r[1], k.value)
-    scene.frame_set(CLIP_START)
-    return ranges
+def objects(names):
+    return [bpy.data.objects[name] for name in names]
+
+# ================================================================ mesh preparation
 
 
-for obj in meshes:
+def bake_age_keys(obj, frame):
+    """Bakes the age keys at their value on `frame` into the Basis and every remaining key."""
     if not obj.data.shape_keys:
-        continue
+        return
     obj.data = obj.data.copy()
-    ranges = key_ranges(obj)
+    scene.frame_set(frame)
     keys = obj.data.shape_keys.key_blocks
     basis = keys[0]
     count = len(obj.data.vertices)
@@ -105,11 +117,10 @@ for obj in meshes:
     delta = np.zeros(count * 3)
     baked = []
     for k in keys[1:]:
-        low, high = ranges[k.name]
-        if high - low < 1e-4:
-            if abs(low) > 1e-6:
-                delta += low * (coords(k) - coords(k.relative_key))
-            baked.append((k.name, round(low, 4)))
+        if k.name in AGE_KEYS:
+            if abs(k.value) > 1e-6:
+                delta += k.value * (coords(k) - coords(k.relative_key))
+            baked.append((k.name, round(k.value, 4)))
     for k in keys:
         k.data.foreach_set('co', coords(k) + delta)
     # Removing the last key does not copy the Basis into the mesh, so the vertices take it here.
@@ -119,9 +130,7 @@ for obj in meshes:
     if len(obj.data.shape_keys.key_blocks) == 1:
         obj.shape_key_remove(obj.data.shape_keys.key_blocks[0])
     left = [k.name for k in obj.data.shape_keys.key_blocks[1:]] if obj.data.shape_keys else []
-    notes.append(f'{obj.name}: baked {baked}; animated {left}')
-
-# ---------------------------------------------------------------- mirror
+    notes.append(f'{obj.name}: baked {baked}; expressions {left}')
 
 
 def evaluated_coords(obj, only):
@@ -139,11 +148,21 @@ def evaluated_coords(obj, only):
     return out
 
 
-for obj in meshes:
+def copy_key_animation(source, target):
+    animation = source.shape_keys.animation_data if source and source.shape_keys else None
+    if animation and animation.action and target.shape_keys:
+        target.shape_keys.animation_data_create()
+        target.shape_keys.animation_data.action = animation.action
+        target.shape_keys.animation_data.action_slot = animation.action_slot
+
+
+def apply_mirror(obj):
     mirrors = [m for m in obj.modifiers if m.type == 'MIRROR']
     if not mirrors:
-        continue
+        return
     assert obj.modifiers[0] in mirrors, 'Mirror must come first'
+    if obj.data.users > 1:
+        obj.data = obj.data.copy()
     keys = obj.data.shape_keys.key_blocks if obj.data.shape_keys else []
     obj.show_only_shape_key = True
     shapes = []
@@ -154,37 +173,17 @@ for obj in meshes:
     obj.active_shape_key_index = 0
     for m in obj.modifiers:
         m.show_viewport = m in mirrors
-    depsgraph = bpy.context.evaluated_depsgraph_get()
-    mirrored = bpy.data.meshes.new_from_object(obj.evaluated_get(depsgraph))
+    mirrored = bpy.data.meshes.new_from_object(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()))
     for m in obj.modifiers:
         m.show_viewport = True
     old = obj.data
-    animation = old.shape_keys.animation_data if old.shape_keys else None
-    action = animation.action if animation else None
-    slot = animation.action_slot if animation else None
     obj.data = mirrored
     for m in mirrors:
         obj.modifiers.remove(m)
     for name, positions in shapes:
         assert len(positions) == len(mirrored.vertices) * 3, f'{obj.name}: mirror merges differently in {name}'
-        block = obj.shape_key_add(name=name, from_mix=False)
-        block.data.foreach_set('co', positions)
-    if shapes:
-        mirrored.shape_keys.key_blocks[0].data.foreach_set('co', shapes[0][1])
-        if action:
-            mirrored.shape_keys.animation_data_create()
-            mirrored.shape_keys.animation_data.action = action
-            mirrored.shape_keys.animation_data.action_slot = slot
-
-# ---------------------------------------------------------------- one material per mesh
-
-
-def copy_key_animation(source, target):
-    animation = source.shape_keys.animation_data if source.shape_keys else None
-    if animation and animation.action and target.shape_keys:
-        target.shape_keys.animation_data_create()
-        target.shape_keys.animation_data.action = animation.action
-        target.shape_keys.animation_data.action_slot = animation.action_slot
+        obj.shape_key_add(name=name, from_mix=False).data.foreach_set('co', positions)
+    copy_key_animation(old, mirrored)
 
 
 def keep_material(mesh, index):
@@ -199,44 +198,40 @@ def keep_material(mesh, index):
     mesh.update()
 
 
-slot_of = {bpy.data.objects[name]: slot for name, slot in SLOTS.items()}
-for obj in list(meshes):
+def split_materials(obj, collection, part_slots):
+    """One material per mesh: the first used material stays on `obj`, each other becomes a new object."""
     used = sorted({p.material_index for p in obj.data.polygons})
     materials = [s.material for s in obj.material_slots]
-    if len(used) <= 1:
-        continue
+    parts = []
     for index in used[1:]:
-        slot = PART_SLOTS[(obj.name, materials[index].name)]
+        slot = part_slots[(obj.name, materials[index].name)]
         part = obj.copy()
         part.data = obj.data.copy()
         part.name = f'{obj.name}.{slot}'
         copy_key_animation(obj.data, part.data)
         keep_material(part.data, index)
-        bpy.data.collections[COLLECTION].objects.link(part)
+        bpy.data.collections[collection].objects.link(part)
         part.parent = obj.parent
         part.parent_type, part.parent_bone = obj.parent_type, obj.parent_bone
         part.matrix_parent_inverse = obj.matrix_parent_inverse.copy()
         part.matrix_basis = obj.matrix_basis.copy()
         part.data.materials.clear()
         part.data.materials.append(materials[index])
-        slot_of[part] = slot
-        meshes.append(part)
-    shared = obj.data.shape_keys
-    keep_material(obj.data, used[0])
-    keep = materials[used[0]]
+        parts.append((part, slot))
+    if len(used) > 1:
+        keep_material(obj.data, used[0])
+    keep = materials[used[0]] if used else next(m for m in materials if m)
     obj.data.materials.clear()
     obj.data.materials.append(keep)
-for obj in meshes:
-    if len(obj.data.materials) > 1:
-        keep = next(m for m in obj.data.materials if m)
-        obj.data.materials.clear()
-        obj.data.materials.append(keep)
     for p in obj.data.polygons:
         p.material_index = 0
+    return parts
 
-# ---------------------------------------------------------------- rig hygiene
 
-for obj in meshes:
+subdivision_levels = {}
+
+
+def rig_hygiene(obj):
     for m in list(obj.modifiers):
         if m.type == 'ARMATURE' and (not m.object or not obj.vertex_groups):
             obj.modifiers.remove(m)
@@ -253,16 +248,13 @@ for obj in meshes:
             child.matrix_parent_inverse = local @ child.matrix_parent_inverse
         obj.matrix_parent_inverse = Matrix.Identity(4)
         obj.matrix_basis = Matrix.Identity(4)
-
-subdivision_levels = {}
-for obj in meshes:
     sub = next((m for m in obj.modifiers if m.type == 'SUBSURF'), None)
     if sub:
         assert sub.subdivision_type == 'CATMULL_CLARK'
         subdivision_levels[obj.name] = min(sub.render_levels, 3)
         sub.show_viewport = sub.show_render = False
 
-# ---------------------------------------------------------------- materials
+# ================================================================ materials
 
 
 def srgb_to_linear(c):
@@ -278,6 +270,7 @@ def write_png(path, rgb, size):
     """Linear RGB (N, 3) in Blender's bottom-up pixel order -> 8-bit sRGB PNG."""
     pixels = (linear_to_srgb(rgb) * 255 + 0.5).astype(np.uint8).reshape(size, size, 3)[::-1]
     raw = b''.join(b'\0' + row.tobytes() for row in pixels)
+
     def chunk(kind, data):
         return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
     path.write_bytes(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, 2, 0, 0, 0))
@@ -290,7 +283,6 @@ class Graph:
     def __init__(self, material):
         self.material = material
         self.cache = {}
-        self.textured = False
 
     def socket(self, socket):
         if socket.is_linked:
@@ -317,7 +309,6 @@ class Graph:
             pixels = np.array(image.pixels[:], dtype=np.float64).reshape(-1, 4)
             if not image.is_float and image.colorspace_settings.name == 'sRGB':
                 pixels[:, :3] = srgb_to_linear(pixels[:, :3])
-            self.textured = True
             return pixels[:, 3] if socket.identifier == 'Alpha' else pixels
         if node.type == 'MATH':
             a, b = self.input(node, 'Value'), self.input(node, 'Value_001')
@@ -348,14 +339,8 @@ def principled(material):
     return shader
 
 
-def texel_rgb(value):
-    value = np.asarray(value, dtype=np.float64)
-    if value.ndim == 1:
-        value = np.tile(value, (TEXTURE_SIZE * TEXTURE_SIZE, 1))
-    return value[:, :3]
-
-
 baked_materials = {}
+iors = {}
 
 
 def bake_material(material):
@@ -363,8 +348,8 @@ def bake_material(material):
         return baked_materials[material.name]
     shader = principled(material)
     graph = Graph(material)
-    base = graph.socket(shader.inputs['Base Color'])
-    emission = graph.socket(shader.inputs['Emission Color'])
+    base = np.asarray(graph.socket(shader.inputs['Base Color']), dtype=np.float64)
+    emission = np.asarray(graph.socket(shader.inputs['Emission Color']), dtype=np.float64)
     strength = float(shader.inputs['Emission Strength'].default_value)
     result = bpy.data.materials.new('utyan_' + material.name)
     result.use_nodes = True
@@ -373,118 +358,91 @@ def bake_material(material):
     for name in ('Metallic', 'Roughness', 'IOR'):
         bsdf.inputs[name].default_value = shader.inputs[name].default_value
     bsdf.inputs['Emission Strength'].default_value = strength
+    stem = 'utyan_' + material.name.replace('.', '_')
+    textures = {}
 
-    def assign(value, socket, stem):
-        value = np.asarray(value, dtype=np.float64)
+    def assign(value, socket, name):
         if value.ndim == 1:
             bsdf.inputs[socket].default_value = (*value[:3], 1)
             return
-        path = WORK / f'{stem}.png'
-        write_png(path, texel_rgb(value), TEXTURE_SIZE)
-        image = bpy.data.images.load(str(path), check_existing=False)
-        image.colorspace_settings.name = 'sRGB'
-        image.pack()
-        texture = nodes.new('ShaderNodeTexImage')
-        texture.image = image
-        texture.interpolation = 'Linear'
-        links.new(texture.outputs['Color'], bsdf.inputs[socket])
+        key = value.tobytes()
+        if key not in textures:
+            path = WORK / f'{name}.png'
+            write_png(path, value[:, :3], TEXTURE_SIZE)
+            image = bpy.data.images.load(str(path), check_existing=False)
+            image.colorspace_settings.name = 'sRGB'
+            image.pack()
+            texture = nodes.new('ShaderNodeTexImage')
+            texture.image = image
+            texture.interpolation = 'Linear'
+            textures[key] = texture
+        links.new(textures[key].outputs['Color'], bsdf.inputs[socket])
 
-    stem = 'utyan_' + material.name.replace('.', '_')
     assign(base, 'Base Color', stem)
     if strength > 0:
-        same = np.asarray(emission).shape == np.asarray(base).shape and np.allclose(emission, base)
-        if same and np.asarray(base).ndim > 1:
-            image_node = next(n for n in nodes if n.type == 'TEX_IMAGE')
-            links.new(image_node.outputs['Color'], bsdf.inputs['Emission Color'])
-        else:
-            assign(emission, 'Emission Color', stem + '_emission')
-    baked_materials[material.name] = (result, shader.inputs['IOR'].default_value)
-    return baked_materials[material.name]
+        assign(emission, 'Emission Color', stem + '_emission')
+    baked_materials[material.name] = result
+    iors[result.name] = shader.inputs['IOR'].default_value
+    return result
 
 
-iors = {}
-for obj in meshes:
-    material, ior = bake_material(obj.data.materials[0])
-    obj.data.materials[0] = material
-    iors[material.name] = ior
+def prepare(meshes, collection, slots, part_slots, frame):
+    """Readies meshes for export; returns {object: slot} including split material parts."""
+    slot_of = {obj: slots.get(obj.name) for obj in meshes}
+    for obj in list(meshes):
+        bake_age_keys(obj, frame)
+        apply_mirror(obj)
+        for part, slot in split_materials(obj, collection, part_slots):
+            slot_of[part] = slot
+    for obj in slot_of:
+        rig_hygiene(obj)
+        obj.data.materials[0] = bake_material(obj.data.materials[0])
+    return slot_of
 
-# ---------------------------------------------------------------- lights and render profile
-
-C = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1)))
-
-
-def xyz(v):
-    return list(C.to_3x3() @ v)
-
-
-lights = [o for o in bpy.data.collections[LIGHTS].all_objects if o.type == 'LIGHT']
-omitted = [o.name for o in lights if o.data.type != 'AREA']
-if omitted:
-    notes.append('Unsupported non-area lights omitted: ' + ', '.join(omitted))
-lights = [o for o in lights if o.data.type == 'AREA']
-area = []
-for o in lights:
-    assert o.data.shape == 'DISK'
-    m = o.matrix_world
-    area.append(dict(position=xyz(m.translation), axisU=xyz(m.to_3x3().col[0] * o.data.size / 2),
-                     axisV=xyz(m.to_3x3().col[1] * o.data.size / 2), color=list(o.data.color), power=o.data.energy))
+# ================================================================ render profile
 
 
-def background(name):
-    n = scene.world.node_tree.nodes[name]
-    return [float(c * n.inputs['Strength'].default_value) for c in n.inputs['Color'].default_value[:3]]
+def render_profile():
+    lights = [o for o in bpy.data.collections[LIGHTS].all_objects if o.type == 'LIGHT']
+    omitted = [o.name for o in lights if o.data.type != 'AREA']
+    if omitted:
+        notes.append('Unsupported non-area lights omitted: ' + ', '.join(omitted))
+    lights = [o for o in lights if o.data.type == 'AREA']
+    area = []
+    for o in lights:
+        assert o.data.shape == 'DISK'
+        m = o.matrix_world
+        area.append(dict(position=xyz(m.translation), axisU=xyz(m.to_3x3().col[0] * o.data.size / 2),
+                         axisV=xyz(m.to_3x3().col[1] * o.data.size / 2), color=list(o.data.color), power=o.data.energy))
+
+    def background(name):
+        n = scene.world.node_tree.nodes[name]
+        return [float(c * n.inputs['Strength'].default_value) for c in n.inputs['Color'].default_value[:3]]
+
+    compositor = scene.compositing_node_group.nodes
+    mask, ramp, mix = compositor['Box Mask'], compositor['Color Ramp'], compositor['Mix']
+    profile = dict(version=1, areaLights=area, worldDiffuse=background('Background'),
+                   worldSpecular=background('Background.001'), background=background('Background'),
+                   exposure=scene.view_settings.exposure, gamma=scene.view_settings.gamma,
+                   viewTransform=scene.view_settings.view_transform,
+                   compositor=dict(enabled=True, ramp=[e.position for e in ramp.color_ramp.elements],
+                                   tint=list(mix.inputs[7].default_value[:3]),
+                                   position=list(mask.inputs['Position'].default_value),
+                                   size=list(mask.inputs['Size'].default_value),
+                                   rotation=mask.inputs['Rotation'].default_value))
+    return profile, lights
 
 
-compositor = scene.compositing_node_group.nodes
-mask, ramp, mix = compositor['Box Mask'], compositor['Color Ramp'], compositor['Mix']
-profile = dict(version=1, areaLights=area, worldDiffuse=background('Background'),
-               worldSpecular=background('Background.001'), background=background('Background'),
-               exposure=scene.view_settings.exposure, gamma=scene.view_settings.gamma,
-               viewTransform=scene.view_settings.view_transform,
-               compositor=dict(enabled=True, ramp=[e.position for e in ramp.color_ramp.elements],
-                               tint=list(mix.inputs[7].default_value[:3]),
-                               position=list(mask.inputs['Position'].default_value),
-                               size=list(mask.inputs['Size'].default_value),
-                               rotation=mask.inputs['Rotation'].default_value))
-
-material_profiles = {}
-for obj in meshes:
-    material = obj.data.materials[0]
-    mask_bits = 0
+def material_profile(obj, lights):
+    bits = 0
     for i, light in enumerate(lights):
         receivers = light.light_linking.receiver_collection
         assert not receivers or all(x.light_linking.link_state == 'EXCLUDE' for x in receivers.collection_objects)
         if not receivers or obj.name not in receivers.all_objects:
-            mask_bits |= 1 << i
-    material_profiles[material.name] = dict(version=1, lightMask=mask_bits, outlineColor=[0, 0, 0], outlineWidth=0)
+            bits |= 1 << i
+    return dict(version=1, lightMask=bits, outlineColor=[0, 0, 0], outlineWidth=0)
 
-# ---------------------------------------------------------------- glTF export
-
-selected = set(meshes + [scene.camera])
-for obj in list(selected):
-    parent = obj.parent
-    while parent:
-        selected.add(parent)
-        parent = parent.parent
-    for m in obj.modifiers:
-        if m.type == 'ARMATURE' and m.object:
-            selected.add(m.object)
-bpy.ops.object.select_all(action='DESELECT')
-for obj in selected:
-    obj.select_set(True)
-bpy.context.view_layer.objects.active = meshes[0]
-scene.frame_set(CLIP_START)
-raw_path = WORK / 'utyan.raw.glb'
-bpy.ops.export_scene.gltf(
-    filepath=str(raw_path), export_format='GLB', use_selection=True, use_active_scene=True, export_apply=False,
-    export_animations=True, export_animation_mode='ACTIVE_ACTIONS', export_frame_range=True,
-    export_force_sampling=True, export_anim_slide_to_zero=True, export_optimize_animation_size=False,
-    export_skins=True, export_all_influences=True, export_morph=True, export_morph_normal=False,
-    export_morph_animation=True, export_cameras=True, export_lights=False, export_image_format='AUTO')
-scene.frame_set(CLIP_START)
-bpy.context.view_layer.update()
-
-# ---------------------------------------------------------------- GIFT_subdivision rewrite
+# ================================================================ glTF
 
 
 def read_glb(path):
@@ -496,192 +454,261 @@ def read_glb(path):
     return doc, binary
 
 
-doc, binary = read_glb(raw_path)
-old = deepcopy(doc)
-data = bytearray()
-views, accessors, copied = [], [], {}
+def export_raw(name, meshes, frames):
+    selected = set(meshes + [scene.camera])
+    for obj in list(selected):
+        parent = obj.parent
+        while parent:
+            selected.add(parent)
+            parent = parent.parent
+        for m in obj.modifiers:
+            if m.type == 'ARMATURE' and m.object:
+                selected.add(m.object)
+    bpy.ops.object.select_all(action='DESELECT')
+    for obj in selected:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    scene.frame_start, scene.frame_end = frames
+    scene.frame_set(frames[0])
+    path = WORK / f'{name}.raw.glb'
+    bpy.ops.export_scene.gltf(
+        filepath=str(path), export_format='GLB', use_selection=True, use_active_scene=True, export_apply=False,
+        export_animations=True, export_animation_mode='ACTIVE_ACTIONS', export_frame_range=True,
+        export_force_sampling=True, export_anim_slide_to_zero=True, export_optimize_animation_size=False,
+        export_skins=True, export_all_influences=True, export_morph=True, export_morph_normal=False,
+        export_morph_animation=True, export_cameras=True, export_lights=False, export_image_format='AUTO')
+    return read_glb(path)
 
 
-def view(blob):
-    data.extend(b'\0' * (-len(data) % 4))
-    views.append(dict(buffer=0, byteOffset=len(data), byteLength=len(blob)))
-    data.extend(blob)
-    return len(views) - 1
+class Document:
+    """A raw export whose listed meshes are rewritten as GIFT_subdivision control cages."""
+
+    def __init__(self, doc, binary, cage_meshes, frame, sample):
+        self.doc, self.raw = doc, binary
+        old = deepcopy(doc)
+        self.data = bytearray()
+        views, accessors, copied = [], [], {}
+
+        def view(blob):
+            self.data.extend(b'\0' * (-len(self.data) % 4))
+            views.append(dict(buffer=0, byteOffset=len(self.data), byteLength=len(blob)))
+            self.data.extend(blob)
+            return len(views) - 1
+
+        def accessor(values, kind, component=5126):
+            width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[kind]
+            flat = [x for v in values for x in v] if width > 1 else values
+            blob = struct.pack('<' + {5126: 'f', 5123: 'H', 5121: 'B'}[component] * len(flat), *flat)
+            a = dict(bufferView=view(blob), componentType=component, count=len(values), type=kind)
+            if kind == 'VEC3':
+                a.update(min=[min(v[k] for v in values) for k in range(3)], max=[max(v[k] for v in values) for k in range(3)])
+            accessors.append(a)
+            return len(accessors) - 1
+
+        def copy_accessor(i):
+            if i not in copied:
+                a = deepcopy(old['accessors'][i])
+                v = old['bufferViews'][a['bufferView']]
+                start = v.get('byteOffset', 0)
+                a['bufferView'] = view(binary[start:start + v['byteLength']])
+                accessors.append(a)
+                copied[i] = len(accessors) - 1
+            return copied[i]
+
+        for animation in doc.get('animations', []):
+            for sampler in animation['samplers']:
+                sampler['input'] = copy_accessor(sampler['input'])
+                sampler['output'] = copy_accessor(sampler['output'])
+        for skin in doc.get('skins', []):
+            skin['inverseBindMatrices'] = copy_accessor(skin['inverseBindMatrices'])
+        for image in doc.get('images', []):
+            v = old['bufferViews'][image['bufferView']]
+            start = v.get('byteOffset', 0)
+            image['bufferView'] = view(binary[start:start + v['byteLength']])
+
+        worlds = self.node_worlds(old, binary, sample)
+        scene.frame_set(frame)
+        bpy.context.view_layer.update()
+        self.geometry = []
+        names = {o.name for o in cage_meshes}
+        for index, node in enumerate(doc['nodes']):
+            if 'mesh' not in node:
+                continue
+            target = doc['meshes'][node['mesh']]
+            if node['name'] not in names:
+                target['primitives'] = []  # only its animation is used
+                continue
+            obj = bpy.data.objects[node['name']]
+            mesh = obj.data
+            if 'skin' in node:
+                # Blender's inverse-bind matrices include the armature's world transform at export time, so
+                # skinned positions are in bind-world space.
+                local = obj.matrix_world
+            else:
+                # A rigid mesh is written in the space of its node as glTF evaluates it. A parent chain with
+                # non-uniform scale (the tuft's squash and stretch) has shear that the exporter's TRS cannot
+                # hold, so its node transform differs from the object's; the cage absorbs the difference.
+                world = Matrix([list(row) for row in worlds[index]])
+                local = C.inverted() @ world.inverted() @ C @ obj.matrix_world
+            keys = list(mesh.shape_keys.key_blocks) if mesh.shape_keys else []
+            basis = keys[0].data if keys else mesh.vertices
+            normal = local.to_3x3().inverted().transposed()
+            attributes = dict(POSITION=accessor([xyz(local @ v.co) for v in basis], 'VEC3'),
+                              NORMAL=accessor([xyz((normal @ v.normal).normalized()) for v in mesh.vertices], 'VEC3'))
+            targets = [dict(POSITION=accessor([xyz(local.to_3x3() @ (v.co - basis[i].co)) for i, v in enumerate(k.data)], 'VEC3'))
+                       for k in keys[1:]]
+            level = subdivision_levels.get(obj.name, 0)
+            ext = dict(version=1, level=level, scheme='catmullClark', boundary='edgeAndCorner',
+                       uvInterpolation='boundaries', weights='varying')
+            if 'skin' in node:
+                joints = {doc['nodes'][ni]['name']: k for k, ni in enumerate(doc['skins'][node['skin']]['joints'])}
+                weights = [[(joints[obj.vertex_groups[g.group].name], g.weight) for g in v.groups
+                            if obj.vertex_groups[g.group].name in joints and g.weight > 0] for v in mesh.vertices]
+                assert all(weights), f'{obj.name}: vertex without deform weights'
+                sums = [sum(w for _, w in row) for row in weights]
+                ext['weightSums'] = accessor(sums, 'SCALAR')
+                weights = [[(k, w / sums[i]) for k, w in row] for i, row in enumerate(weights)]
+                count = (max(map(len, weights)) + 3) // 4 * 4
+                for row in weights:
+                    row.extend([(0, 0)] * (count - len(row)))
+                for k in range(0, count, 4):
+                    attributes[f'JOINTS_{k // 4}'] = accessor([[i for i, w in row[k:k + 4]] for row in weights], 'VEC4', 5121)
+                    attributes[f'WEIGHTS_{k // 4}'] = accessor([[w for i, w in row[k:k + 4]] for row in weights], 'VEC4')
+            uv_values, uv_indices, uv_map = [], [], {}
+            coarse = [(0, 0)] * len(mesh.vertices)
+            for li, loop in enumerate(mesh.loops):
+                uv = mesh.uv_layers.active.data[li].uv if mesh.uv_layers.active else (0, 0)
+                key = (loop.vertex_index, float(uv[0]), float(1 - uv[1]))
+                if key not in uv_map:
+                    uv_map[key] = len(uv_values)
+                    uv_values.append(key[1:])
+                uv_indices.append(uv_map[key])
+                coarse[loop.vertex_index] = key[1:]
+            attributes['TEXCOORD_0'] = accessor(coarse, 'VEC2')
+            ext.update(faceSizes=accessor([len(p.vertices) for p in mesh.polygons], 'SCALAR', 5123),
+                       faceIndices=accessor([i for p in mesh.polygons for i in p.vertices], 'SCALAR', 5123),
+                       uvValues=accessor(uv_values, 'VEC2'), uvIndices=accessor(uv_indices, 'SCALAR', 5123))
+            triangles = [v for p in mesh.polygons for k in range(1, len(p.vertices) - 1)
+                         for v in (p.vertices[0], p.vertices[k], p.vertices[k + 1])]
+            assert len({p.get('material') for p in target['primitives']}) == 1, f'{obj.name}: one material per mesh'
+            primitive = dict(attributes=attributes, indices=accessor(triangles, 'SCALAR', 5123),
+                             material=target['primitives'][0]['material'])
+            if level:
+                primitive['extensions'] = {'GIFT_subdivision': ext}
+            if targets:
+                primitive['targets'] = targets
+            target['primitives'] = [primitive]
+            target.setdefault('extras', {})['targetNames'] = [k.name for k in keys[1:]]
+            self.geometry.append(dict(name=obj.name, controlVertices=len(mesh.vertices), faces=len(mesh.polygons),
+                                      level=level, morphs=[k.name for k in keys[1:]]))
+
+        for material in doc.get('materials', []):
+            ior = iors.get(material['name'], 1.5)
+            if abs(ior - 1.5) > 1e-6:
+                material.setdefault('extensions', {})['KHR_materials_ior'] = {'ior': ior}
+        doc['accessors'], doc['bufferViews'], doc['buffers'] = accessors, views, [dict(byteLength=len(self.data))]
+        self.binary = bytes(self.data)
+        self.nodes = doc['nodes']
+        self.by_name = {n['name']: i for i, n in enumerate(self.nodes)}
+        self.parents = {c: i for i, n in enumerate(self.nodes) for c in n.get('children', [])}
+
+    @staticmethod
+    def node_worlds(doc, binary, sample):
+        """World matrices of every node at animation sample `sample`, as a TRS renderer composes them."""
+        trs = [{k: n.get(k, d) for k, d in (('translation', [0, 0, 0]), ('rotation', [0, 0, 0, 1]), ('scale', [1, 1, 1]))}
+               for n in doc['nodes']]
+        for a in doc.get('animations', []):
+            for c in a['channels']:
+                if c['target']['path'] in ('translation', 'rotation', 'scale'):
+                    output = raw_accessor(doc, binary, a['samplers'][c['sampler']]['output'])
+                    trs[c['target']['node']][c['target']['path']] = list(output[min(sample, len(output) - 1)])
+
+        def local(i):
+            x, y, z, w = trs[i]['rotation']
+            r = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                          [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                          [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+            m = np.eye(4)
+            m[:3, :3] = r * np.array(trs[i]['scale'])
+            m[:3, 3] = trs[i]['translation']
+            return m
+
+        parent = {c: i for i, n in enumerate(doc['nodes']) for c in n.get('children', [])}
+        worlds = {}
+
+        def world(i):
+            if i not in worlds:
+                worlds[i] = (world(parent[i]) if i in parent else np.eye(4)) @ local(i)
+            return worlds[i]
+
+        return [world(i) for i in range(len(doc['nodes']))]
+
+    def values(self, index):
+        return raw_accessor(self.doc, self.binary, index).tolist()
+
+    def chain(self, start, stop=None):
+        out = set()
+        i = start
+        while i is not None and i != stop:
+            out.add(i)
+            i = self.parents.get(i)
+        return out
+
+    def tracks(self, targets, morphs):
+        """Animation of the nodes in `targets` ({node index: [ids]}), as clip tracks.
+
+        Weight tracks keep only the morphs the target node has, by name, in its order.
+        """
+        out = []
+        for a in self.doc.get('animations', []):
+            for c in a['channels']:
+                node, path = c['target']['node'], c['target']['path']
+                if node not in targets:
+                    continue
+                sampler = a['samplers'][c['sampler']]
+                assert sampler.get('interpolation', 'LINEAR') == 'LINEAR'
+                times = [t[0] for t in self.values(sampler['input'])]
+                rows = self.values(sampler['output'])
+                if path == 'weights':
+                    names = self.doc['meshes'][self.nodes[node]['mesh']]['extras']['targetNames']
+                    rows = [x[0] for x in rows]
+                    width = len(names)
+                    rows = [rows[i * width:(i + 1) * width] for i in range(len(times))]
+                for target in targets[node]:
+                    if path == 'weights':
+                        wanted = [m for m in morphs.get(target, []) if m in names]
+                        if not wanted:
+                            continue
+                        out.append(dict(node=target, path=path, morphs=wanted, times=times,
+                                        values=[[row[names.index(m)] for m in wanted] for row in rows]))
+                    else:
+                        out.append(dict(node=target, path=path, times=times, values=rows))
+        return out
 
 
-def accessor(values, kind, component=5126):
-    width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[kind]
-    flat = [x for v in values for x in v] if width > 1 else values
-    blob = struct.pack('<' + {5126: 'f', 5123: 'H', 5121: 'B'}[component] * len(flat), *flat)
-    a = dict(bufferView=view(blob), componentType=component, count=len(values), type=kind)
-    if kind == 'VEC3':
-        a.update(min=[min(v[k] for v in values) for k in range(3)], max=[max(v[k] for v in values) for k in range(3)])
-    accessors.append(a)
-    return len(accessors) - 1
-
-
-def copy_accessor(i):
-    if i not in copied:
-        a = deepcopy(old['accessors'][i])
-        v = old['bufferViews'][a['bufferView']]
-        start = v.get('byteOffset', 0)
-        a['bufferView'] = view(binary[start:start + v['byteLength']])
-        accessors.append(a)
-        copied[i] = len(accessors) - 1
-    return copied[i]
-
-
-for animation in doc.get('animations', []):
-    for sampler in animation['samplers']:
-        sampler['input'] = copy_accessor(sampler['input'])
-        sampler['output'] = copy_accessor(sampler['output'])
-for skin in doc.get('skins', []):
-    skin['inverseBindMatrices'] = copy_accessor(skin['inverseBindMatrices'])
-for image in doc.get('images', []):
-    v = old['bufferViews'][image['bufferView']]
-    start = v.get('byteOffset', 0)
-    image['bufferView'] = view(binary[start:start + v['byteLength']])
-
-def raw_values(index):
-    a = old['accessors'][index]
-    v = old['bufferViews'][a['bufferView']]
-    width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}[a['type']]
-    start = v.get('byteOffset', 0) + a.get('byteOffset', 0)
-    return np.frombuffer(binary, dtype='<f4', count=a['count'] * width, offset=start).reshape(a['count'], width)
-
-
-def node_worlds():
-    """World matrices of every glTF node at the clip's first sample, as a TRS renderer composes them."""
-    trs = [{k: n.get(k, d) for k, d in (('translation', [0, 0, 0]), ('rotation', [0, 0, 0, 1]), ('scale', [1, 1, 1]))}
-           for n in doc['nodes']]
-    for a in old.get('animations', []):
-        for c in a['channels']:
-            sampler = a['samplers'][c['sampler']]
-            if c['target']['path'] in ('translation', 'rotation', 'scale'):
-                trs[c['target']['node']][c['target']['path']] = list(raw_values(sampler['output'])[0])
-
-    def local(i):
-        x, y, z, w = trs[i]['rotation']
-        r = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-                      [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-                      [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
-        m = np.eye(4)
-        m[:3, :3] = r * np.array(trs[i]['scale'])
-        m[:3, 3] = trs[i]['translation']
-        return m
-
-    parent = {c: i for i, n in enumerate(doc['nodes']) for c in n.get('children', [])}
-    worlds = {}
-
-    def world(i):
-        if i not in worlds:
-            worlds[i] = (world(parent[i]) if i in parent else np.eye(4)) @ local(i)
-        return worlds[i]
-
-    return [world(i) for i in range(len(doc['nodes']))]
-
-
-worlds = node_worlds()
-geometry = []
-for index, node in enumerate(doc['nodes']):
-    if 'mesh' not in node:
-        continue
-    obj = bpy.data.objects[node['name']]
-    mesh = obj.data
-    if 'skin' in node:
-        # Blender's inverse-bind matrices include the armature's world transform at export time, so skinned
-        # positions are in bind-world space.
-        local = obj.matrix_world
-    else:
-        # A rigid mesh is written in the space of its node as glTF evaluates it. A parent chain with
-        # non-uniform scale (the tuft's squash and stretch) has shear that the exporter's TRS cannot hold,
-        # so its node transform differs from the object's; the cage absorbs the difference.
-        world = Matrix([list(row) for row in worlds[index]])
-        local = C.inverted() @ world.inverted() @ C @ obj.matrix_world
-    keys = list(mesh.shape_keys.key_blocks) if mesh.shape_keys else []
-    basis = keys[0].data if keys else mesh.vertices
-    normal = local.to_3x3().inverted().transposed()
-    attributes = dict(POSITION=accessor([xyz(local @ v.co) for v in basis], 'VEC3'),
-                      NORMAL=accessor([xyz((normal @ v.normal).normalized()) for v in mesh.vertices], 'VEC3'))
-    targets = [dict(POSITION=accessor([xyz(local.to_3x3() @ (v.co - basis[i].co)) for i, v in enumerate(k.data)], 'VEC3'))
-               for k in keys[1:]]
-    level = subdivision_levels.get(obj.name, 0)
-    ext = dict(version=1, level=level, scheme='catmullClark', boundary='edgeAndCorner', uvInterpolation='boundaries',
-               weights='varying')
-    if 'skin' in node:
-        names = {doc['nodes'][ni]['name']: k for k, ni in enumerate(doc['skins'][node['skin']]['joints'])}
-        weights = [[(names[obj.vertex_groups[g.group].name], g.weight) for g in v.groups
-                    if obj.vertex_groups[g.group].name in names and g.weight > 0] for v in mesh.vertices]
-        assert all(weights), f'{obj.name}: vertex without deform weights'
-        sums = [sum(w for _, w in row) for row in weights]
-        ext['weightSums'] = accessor(sums, 'SCALAR')
-        weights = [[(k, w / sums[i]) for k, w in row] for i, row in enumerate(weights)]
-        count = (max(map(len, weights)) + 3) // 4 * 4
-        for row in weights:
-            row.extend([(0, 0)] * (count - len(row)))
-        for k in range(0, count, 4):
-            attributes[f'JOINTS_{k // 4}'] = accessor([[i for i, w in row[k:k + 4]] for row in weights], 'VEC4', 5121)
-            attributes[f'WEIGHTS_{k // 4}'] = accessor([[w for i, w in row[k:k + 4]] for row in weights], 'VEC4')
-    uv_values, uv_indices, uv_map = [], [], {}
-    coarse = [(0, 0)] * len(mesh.vertices)
-    for li, loop in enumerate(mesh.loops):
-        uv = mesh.uv_layers.active.data[li].uv if mesh.uv_layers.active else (0, 0)
-        key = (loop.vertex_index, float(uv[0]), float(1 - uv[1]))
-        if key not in uv_map:
-            uv_map[key] = len(uv_values)
-            uv_values.append(key[1:])
-        uv_indices.append(uv_map[key])
-        coarse[loop.vertex_index] = key[1:]
-    attributes['TEXCOORD_0'] = accessor(coarse, 'VEC2')
-    ext.update(faceSizes=accessor([len(p.vertices) for p in mesh.polygons], 'SCALAR', 5123),
-               faceIndices=accessor([i for p in mesh.polygons for i in p.vertices], 'SCALAR', 5123),
-               uvValues=accessor(uv_values, 'VEC2'), uvIndices=accessor(uv_indices, 'SCALAR', 5123))
-    triangles = [v for p in mesh.polygons for k in range(1, len(p.vertices) - 1)
-                 for v in (p.vertices[0], p.vertices[k], p.vertices[k + 1])]
-    target = doc['meshes'][node['mesh']]
-    assert len({p.get('material') for p in target['primitives']}) == 1, f'{obj.name}: one material per mesh'
-    primitive = dict(attributes=attributes, indices=accessor(triangles, 'SCALAR', 5123),
-                     material=target['primitives'][0]['material'])
-    if level:
-        primitive['extensions'] = {'GIFT_subdivision': ext}
-    if targets:
-        primitive['targets'] = targets
-    target['primitives'] = [primitive]
-    target.setdefault('extras', {})['targetNames'] = [k.name for k in keys[1:]]
-    geometry.append(dict(name=obj.name, controlVertices=len(mesh.vertices), faces=len(mesh.polygons), level=level,
-                         morphs=[k.name for k in keys[1:]]))
-
-for material in doc['materials']:
-    material.setdefault('extras', {})['giftMaterialProfile'] = material_profiles[material['name']]
-    ior = iors[material['name']]
-    if abs(ior - 1.5) > 1e-6:
-        material.setdefault('extensions', {})['KHR_materials_ior'] = {'ior': ior}
-        if 'KHR_materials_ior' not in doc.setdefault('extensionsUsed', []):
-            doc['extensionsUsed'].append('KHR_materials_ior')
-for field in ('extensionsUsed', 'extensionsRequired'):
-    doc.setdefault(field, []).append('GIFT_subdivision')
-doc['accessors'], doc['bufferViews'], doc['buffers'] = accessors, views, [dict(byteLength=len(data))]
-binary = bytes(data)
-
-# ---------------------------------------------------------------- components
-
-
-def values(index):
+def raw_accessor(doc, binary, index):
     a = doc['accessors'][index]
     v = doc['bufferViews'][a['bufferView']]
     width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4, 'MAT4': 16}[a['type']]
-    fmt = '<' + {5121: 'B', 5123: 'H', 5125: 'I', 5126: 'f'}[a['componentType']] * width
-    size = struct.calcsize(fmt)
+    dtype = {5121: '<u1', 5123: '<u2', 5125: '<u4', 5126: '<f4'}[a['componentType']]
     start = v.get('byteOffset', 0) + a.get('byteOffset', 0)
-    return [list(struct.unpack_from(fmt, binary, start + i * v.get('byteStride', size))) for i in range(a['count'])]
+    stride = v.get('byteStride')
+    if stride:
+        size = np.dtype(dtype).itemsize * width
+        rows = [np.frombuffer(binary, dtype=dtype, count=width, offset=start + i * stride) for i in range(a['count'])]
+        return np.array(rows).reshape(a['count'], width)
+    return np.frombuffer(binary, dtype=dtype, count=a['count'] * width, offset=start).reshape(a['count'], width)
 
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
+# ================================================================ components
+
 
 class Package:
-    def __init__(self, kind, asset_id, **metadata):
+    def __init__(self, source, kind, asset_id, **metadata):
+        self.source = source
         self.data = {'asset': {'version': '2.0', 'generator': 'Utyan component exporter v1'},
                      'extras': {'giftAsset': {'version': 1, 'kind': kind, 'id': asset_id, **metadata}}}
         self.blob = bytearray()
@@ -689,26 +716,39 @@ class Package:
 
     def view(self, index):
         if index not in self.views:
-            source = doc['bufferViews'][index]
+            source = self.source.doc['bufferViews'][index]
             self.blob.extend(b'\0' * (-len(self.blob) % 4))
             copy = deepcopy(source)
             copy.update(buffer=0, byteOffset=len(self.blob))
             start = source.get('byteOffset', 0)
-            self.blob.extend(binary[start:start + source['byteLength']])
+            self.blob.extend(self.source.binary[start:start + source['byteLength']])
             self.views[index] = len(self.data.setdefault('bufferViews', []))
             self.data['bufferViews'].append(copy)
         return self.views[index]
 
     def accessor(self, index):
         if index not in self.accessors:
-            a = deepcopy(doc['accessors'][index])
+            a = deepcopy(self.source.doc['accessors'][index])
             a['bufferView'] = self.view(a['bufferView'])
             self.accessors[index] = len(self.data.setdefault('accessors', []))
             self.data['accessors'].append(a)
         return self.accessors[index]
 
+    def floats(self, rows, kind):
+        flat = [float(x) for row in rows for x in row]
+        self.blob.extend(b'\0' * (-len(self.blob) % 4))
+        views = self.data.setdefault('bufferViews', [])
+        views.append({'buffer': 0, 'byteOffset': len(self.blob), 'byteLength': len(flat) * 4})
+        self.blob.extend(struct.pack('<' + 'f' * len(flat), *flat))
+        a = {'bufferView': len(views) - 1, 'componentType': 5126, 'count': len(rows), 'type': kind}
+        if kind == 'SCALAR':
+            a.update(min=[min(flat)], max=[max(flat)])
+        accessors = self.data.setdefault('accessors', [])
+        accessors.append(a)
+        return len(accessors) - 1
+
     def mesh(self, index, slot):
-        m = deepcopy(doc['meshes'][index])
+        m = deepcopy(self.source.doc['meshes'][index])
         for p in m['primitives']:
             p.pop('material', None)
             p['extras'] = {'giftSlot': slot}
@@ -739,52 +779,21 @@ class Package:
         written[name] = path.stat().st_size
 
 
-written = {}
-nodes = doc['nodes']
-by_name = {n['name']: i for i, n in enumerate(nodes)}
-parents = {c: i for i, n in enumerate(nodes) for c in n.get('children', [])}
-slot_nodes = {by_name[obj.name]: slot for obj, slot in slot_of.items()}
-morphs = {i: doc['meshes'][nodes[i]['mesh']]['extras']['targetNames']
-          for i in slot_nodes if doc['meshes'][nodes[i]['mesh']]['extras']['targetNames']}
-
-
-def chain(start, stop=None):
-    out = set()
-    i = start
-    while i is not None and i != stop:
-        out.add(i)
-        i = parents.get(i)
-    return out
-
-
-body = by_name['body.006']
-skin = nodes[body]['skin']
-joints = doc['skins'][skin]['joints']
-model_nodes = set(slot_nodes) | set(joints)
-for i in list(model_nodes):
-    model_nodes |= chain(i)
-ids = {i: 'bone/' + nodes[i]['name'] for i in joints}
-ids[by_name[RIG_OBJECT]] = 'rig'
-ids[by_name[ROOT_OBJECT]] = 'root'
-ids.update({i: 'mesh/' + slot for i, slot in slot_nodes.items()})
-assert model_nodes == ids.keys(), f'Unnamed model nodes: {[nodes[i]["name"] for i in model_nodes - ids.keys()]}'
-beak_bone = next(i for i in joints if nodes[i]['name'] == 'beak')
-
-
-def uv_contract(slots):
+def uv_contract(source, slots):
     layout = []
     for i, slot in slots.items():
-        p = doc['meshes'][nodes[i]['mesh']]['primitives'][0]
+        p = source.doc['meshes'][source.nodes[i]['mesh']]['primitives'][0]
         sub = p.get('extensions', {}).get('GIFT_subdivision')
         if sub:
-            layout.append((slot, {k: values(sub[k]) for k in ('faceSizes', 'faceIndices', 'uvValues', 'uvIndices')}))
+            layout.append((slot, {k: source.values(sub[k]) for k in ('faceSizes', 'faceIndices', 'uvValues', 'uvIndices')}))
         else:
-            layout.append((slot, {'uv': values(p['attributes']['TEXCOORD_0']), 'indices': values(p['indices'])}))
+            layout.append((slot, {'uv': source.values(p['attributes']['TEXCOORD_0']), 'indices': source.values(p['indices'])}))
     return 'utyan.uv:' + digest(sorted(layout, key=lambda x: x[0]))
 
 
-def material_set(slots, stem, uv):
-    package = Package('materials', stem + '.v1')
+def material_set(source, slots, stem, uv, profiles):
+    package = Package(source, 'materials', stem + '.v1')
+    doc = source.doc
     images, textures, samplers = {}, {}, {}
 
     def texture(index):
@@ -815,9 +824,10 @@ def material_set(slots, stem, uv):
 
     used, textured = set(), False
     for i, slot in slots.items():
-        material = deepcopy(doc['materials'][doc['meshes'][nodes[i]['mesh']]['primitives'][0]['material']])
+        material = deepcopy(doc['materials'][doc['meshes'][source.nodes[i]['mesh']]['primitives'][0]['material']])
         remap(material)
         material.setdefault('extras', {})['giftSlot'] = slot
+        material['extras']['giftMaterialProfile'] = profiles[source.nodes[i]['name']]
         textured |= bool(material.get('emissiveTexture') or material.get('pbrMetallicRoughness', {}).get('baseColorTexture'))
         used.update(material.get('extensions', {}))
         package.data.setdefault('materials', []).append(material)
@@ -828,12 +838,12 @@ def material_set(slots, stem, uv):
     package.write(stem + '.materials.glb')
 
 
-def write_nodes(package, selected, names, slots, morph_ids):
+def write_nodes(package, source, selected, names, slots, morph_ids):
     order = sorted(selected)
     mapping = {old: i for i, old in enumerate(order)}
     out = []
     for old in order:
-        n = deepcopy(nodes[old])
+        n = deepcopy(source.nodes[old])
         n['name'] = names[old]
         n['extras'] = {'giftNode': {'id': names[old], 'morphs': morph_ids.get(old, [])}}
         n['children'] = [mapping[c] for c in n.pop('children', []) if c in mapping]
@@ -846,108 +856,171 @@ def write_nodes(package, selected, names, slots, morph_ids):
             n.pop('weights', None)
         n.pop('camera', None)
         out.append(n)
-    package.data.update(nodes=out, scenes=[{'nodes': [mapping[i] for i in order if parents.get(i) not in mapping]}],
+    package.data.update(nodes=out, scenes=[{'nodes': [mapping[i] for i in order if source.parents.get(i) not in mapping]}],
                         scene=0)
     return mapping
 
 
-animation = {'samplers': [], 'channels': []}
-for a in doc.get('animations', []):
-    offset = len(animation['samplers'])
-    animation['samplers'].extend(deepcopy(a['samplers']))
-    for c in a['channels']:
-        c = deepcopy(c)
-        c['sampler'] += offset
-        animation['channels'].append(c)
-
-
-def export_clip(channels, names, morph_ids, rig, stem):
-    package = Package('animation', stem + '.v1', rig=rig)
+def write_clip(stem, rig, tracks):
+    assert tracks, stem
+    package = Package(None, 'animation', stem + '.v1', rig=rig)
     result = {'name': stem, 'samplers': [], 'channels': []}
-    mapping = {}
-    for c in channels:
-        if c['sampler'] not in mapping:
-            sampler = deepcopy(animation['samplers'][c['sampler']])
-            sampler['input'] = package.accessor(sampler['input'])
-            sampler['output'] = package.accessor(sampler['output'])
-            mapping[c['sampler']] = len(result['samplers'])
-            result['samplers'].append(sampler)
-        c = deepcopy(c)
-        c['sampler'] = mapping[c['sampler']]
-        target = c['target'].pop('node')
-        binding = {'version': 1, 'node': names[target]}
-        if c['target']['path'] == 'weights':
-            binding['morphs'] = morph_ids[target]
-        c['extensions'] = {'GIFT_animation_binding': binding}
-        result['channels'].append(c)
-    assert result['channels'], stem
+    keys = set()
+    for t in tracks:
+        assert (t['node'], t['path']) not in keys, f'{stem}: duplicate {t["node"]} {t["path"]}'
+        keys.add((t['node'], t['path']))
+        kind = {'translation': 'VEC3', 'scale': 'VEC3', 'rotation': 'VEC4'}.get(t['path'], 'SCALAR')
+        times = package.floats([[x] for x in t['times']], 'SCALAR')
+        rows = [[x] for row in t['values'] for x in row] if kind == 'SCALAR' else t['values']
+        output = package.floats(rows, kind)
+        result['samplers'].append({'input': times, 'output': output, 'interpolation': 'LINEAR'})
+        binding = {'version': 1, 'node': t['node']}
+        if t['path'] == 'weights':
+            binding['morphs'] = t['morphs']
+        result['channels'].append({'sampler': len(result['samplers']) - 1, 'target': {'path': t['path']},
+                                   'extensions': {'GIFT_animation_binding': binding}})
     package.data.update(animations=[result], extensionsUsed=['GIFT_animation_binding'],
                         extensionsRequired=['GIFT_animation_binding'])
     package.write(stem + '.animation.glb')
-    return len(result['channels'])
+    clips[stem] = dict(duration=round(max(t['times'][-1] for t in tracks), 3), tracks=len(tracks))
 
 
-# Model: the rig contract names the skeleton and morph layout an animation must match.
-contract = {ids[i]: {'parent': ids.get(parents.get(i)), 'translation': nodes[i].get('translation', [0, 0, 0]),
-                     'rotation': nodes[i].get('rotation', [0, 0, 0, 1]), 'scale': nodes[i].get('scale', [1, 1, 1]),
+def export_item(source, stem, socket, meshes, stop, local_rig, profiles):
+    slots = {source.by_name[name]: (socket if k == 0 else f'{socket}.detail{k}') for k, name in enumerate(meshes)}
+    selected = set()
+    for i in slots:
+        selected |= source.chain(i, stop)
+    assert stop in {source.parents.get(i) for i in selected}, f'{stem} must hang off its socket node'
+    names = {old: f'item/{stem}/{k}' for k, old in enumerate(sorted(selected))}
+    uv = uv_contract(source, slots)
+    item = Package(source, 'item', stem + '.v1', attachment=socket, uv=uv, localRig=local_rig)
+    write_nodes(item, source, selected, names, slots, {})
+    item.write(stem + '.item.glb')
+    material_set(source, slots, stem + '_item', uv, profiles)
+    return names
+
+
+clips = {}
+
+# ================================================================ model and "hey" (DUCK_HEY)
+
+isolate(HEY)
+profile, lights = render_profile()
+hey_meshes = objects(list(SLOTS) + TUFT)
+slot_of = prepare(hey_meshes, HEY, SLOTS, PART_SLOTS, HEY_FRAMES[0])
+profiles = {obj.name: material_profile(obj, lights) for obj in slot_of}
+raw = export_raw('hey', list(slot_of), HEY_FRAMES)
+hey = Document(*raw, cage_meshes=list(slot_of), frame=HEY_FRAMES[0], sample=0)
+
+slot_nodes = {hey.by_name[obj.name]: slot for obj, slot in slot_of.items() if slot}
+morphs = {i: hey.doc['meshes'][hey.nodes[i]['mesh']]['extras']['targetNames'] for i in slot_nodes
+          if hey.doc['meshes'][hey.nodes[i]['mesh']]['extras']['targetNames']}
+body = hey.by_name['body.006']
+skin = hey.nodes[body]['skin']
+joints = hey.doc['skins'][skin]['joints']
+model_nodes = set(slot_nodes) | set(joints)
+for i in list(model_nodes):
+    model_nodes |= hey.chain(i)
+ids = {i: 'bone/' + hey.nodes[i]['name'] for i in joints}
+ids[hey.by_name[RIG_OBJECT]] = 'rig'
+ids[hey.by_name[ROOT_OBJECT]] = 'root'
+ids.update({i: 'mesh/' + slot for i, slot in slot_nodes.items()})
+assert model_nodes == ids.keys(), f'Unnamed model nodes: {[hey.nodes[i]["name"] for i in model_nodes - ids.keys()]}'
+morph_ids = {ids[i]: m for i, m in morphs.items()}
+beak_bone = next(i for i in joints if hey.nodes[i]['name'] == 'beak')
+
+# The rig contract names the skeleton and morph layout an animation must match.
+contract = {ids[i]: {'parent': ids.get(hey.parents.get(i)), 'translation': hey.nodes[i].get('translation', [0, 0, 0]),
+                     'rotation': hey.nodes[i].get('rotation', [0, 0, 0, 1]), 'scale': hey.nodes[i].get('scale', [1, 1, 1]),
                      'morphs': morphs.get(i, [])}
             for i in model_nodes if ids[i] in ('root', 'rig') or ids[i].startswith('bone/') or i in morphs}
 rig = 'utyan.rig:' + digest(contract)
-model_slots = {i: s for i, s in slot_nodes.items()}
-uv = uv_contract(model_slots)
-model = Package('model', 'utyan.v1', rig=rig, uv=uv,
-                sockets=[{'id': s, 'node': 'bone/beak', 'offset': IDENTITY} for s in SOCKETS])
-mapping = write_nodes(model, model_nodes, ids, model_slots, morphs)
-s = deepcopy(doc['skins'][skin])
+uv = uv_contract(hey, slot_nodes)
+model = Package(hey, 'model', 'utyan.v1', rig=rig, uv=uv,
+                sockets=[{'id': s, 'node': node, 'offset': IDENTITY} for s, node in SOCKETS])
+mapping = write_nodes(model, hey, model_nodes, ids, slot_nodes, morphs)
+s = deepcopy(hey.doc['skins'][skin])
 s['joints'] = [mapping[j] for j in s['joints']]
 s['inverseBindMatrices'] = model.accessor(s['inverseBindMatrices'])
-if 'skeleton' in s:
-    s['skeleton'] = mapping[s['skeleton']]
+s.pop('skeleton', None)
 model.data['skins'] = [s]
 for n in model.data['nodes']:
     if 'skin' in n:
-        assert n['skin'] == skin
         n['skin'] = 0
 model.write('utyan.model.glb')
-material_set(model_slots, 'utyan', uv)
+material_set(hey, slot_nodes, 'utyan', uv, profiles)
 
-body_channels = [c for c in animation['channels'] if c['target']['node'] in ids]
-clip_channels = export_clip(body_channels, ids, morphs, rig, 'utyan_hey')
+hey_targets = {i: [ids[i]] for i in model_nodes}
+write_clip('utyan_hey', rig, hey.tracks(hey_targets, morph_ids))
 
-# Tuft item: from its meshes up to (not including) the beak bone, which is the socket.
-tuft_slots = {by_name[name]: ('hair' if k == 0 else f'hair.detail{k}') for k, name in enumerate(TUFT)}
-tuft_nodes = set()
-for i in tuft_slots:
-    tuft_nodes |= chain(i, beak_bone)
-assert beak_bone in {parents.get(i) for i in tuft_nodes}, 'The tuft must hang off the beak bone'
-tuft_names = {old: f'item/utyan_tuft/{k}' for k, old in enumerate(sorted(tuft_nodes))}
-tuft_uv = uv_contract(tuft_slots)
-tuft_rig = 'utyan.tuft.rig:v1'
-item = Package('item', 'utyan_tuft.v1', attachment='hair', uv=tuft_uv, localRig=tuft_rig)
-write_nodes(item, tuft_nodes, tuft_names, tuft_slots, {})
-item.write('utyan_tuft.item.glb')
-material_set(tuft_slots, 'utyan_tuft_item', tuft_uv)
-tuft_channels = [c for c in animation['channels'] if c['target']['node'] in tuft_names and c['target']['path'] != 'weights']
-tuft_clip_channels = export_clip(tuft_channels, tuft_names, {}, tuft_rig, 'utyan_tuft_hey') if tuft_channels else 0
-leftover = [nodes[c['target']['node']]['name'] for c in animation['channels']
-            if c['target']['node'] not in ids and c['target']['node'] not in tuft_names]
-if leftover:
-    notes.append(f'Animation channels on nodes outside the model and tuft dropped: {sorted(set(leftover))}')
+tuft_names = export_item(hey, 'utyan_tuft', 'hair', TUFT, beak_bone, 'utyan.tuft.rig:v1', profiles)
+tuft_tracks = [t for t in hey.tracks({i: [n] for i, n in tuft_names.items()}, {}) if t['path'] != 'weights']
+write_clip('utyan_tuft_hey', 'utyan.tuft.rig:v1', tuft_tracks)
 
-# Scene: camera and render profile.
-camera_node = deepcopy(next(n for n in nodes if 'camera' in n))
-camera = deepcopy(doc['cameras'][camera_node['camera']])
+camera_node = deepcopy(next(n for n in hey.nodes if 'camera' in n))
+camera = deepcopy(hey.doc['cameras'][camera_node['camera']])
 camera_node['camera'] = 0
 camera_node.pop('name', None)
 camera.pop('name', None)
-scene_package = Package('scene', 'utyan_scene.v1')
+scene_package = Package(hey, 'scene', 'utyan_scene.v1')
 scene_package.data.update(cameras=[camera], nodes=[camera_node], scenes=[{'nodes': [0]}], scene=0)
 scene_package.data['extras']['giftRenderProfile'] = profile
 scene_package.write('utyan.scene.glb')
 
+# ================================================================ "idle": HEY before it waves
+
+# The exporter skips actions whose keys lie outside the range, so the range runs to the end of the wave
+# and only its first sample is kept.
+raw = export_raw('idle', list(slot_of), (IDLE_FRAME, HEY_FRAMES[1]))
+idle = Document(*raw, cage_meshes=[], frame=IDLE_FRAME, sample=0)
+idle_targets = {idle.by_name[hey.nodes[i]['name']]: [ids[i]] for i in model_nodes if hey.nodes[i]['name'] in idle.by_name}
+idle_tracks = []
+for t in idle.tracks(idle_targets, morph_ids):
+    value = t['values'][0]
+    if t['node'] in ('root', 'rig') and t['path'] == 'rotation':
+        value = [0, 0, 0, 1]  # before their first key these hold the wave's -10° sway; neutral faces the camera
+    if t['path'] == 'weights':
+        value = [0] * len(t['morphs'])
+    idle_tracks.append(dict(t, times=[0, 1 / FPS], values=[value, value]))
+assert {('root', 'rotation'), ('bone/head', 'rotation')} <= {(t['node'], t['path']) for t in idle_tracks}
+write_clip('utyan_idle', rig, idle_tracks)
+
+# ================================================================ "kiss" (DUCK_CHMOKE), retargeted
+
+isolate(KISS)
+hearts = objects(HEARTS)
+heart_slots = prepare(hearts, KISS, {}, {}, KISS_FRAMES[0])
+profiles.update({obj.name: material_profile(obj, lights) for obj in heart_slots})
+kiss_rig = bpy.data.objects['hand.IK.L.017']
+kiss_meshes = [o for o in bpy.data.collections[KISS].all_objects if o.type == 'MESH' and o.name in KISS_TARGETS] + hearts
+raw = export_raw('kiss', kiss_meshes, KISS_FRAMES)
+kiss = Document(*raw, cage_meshes=hearts, frame=KISS_FRAME_VISIBLE, sample=KISS_FRAME_VISIBLE - KISS_FRAMES[0])
+kiss_targets = {}
+for name, target in KISS_TARGETS.items():
+    kiss_targets[kiss.by_name[name]] = target if isinstance(target, list) else [target]
+for bone in kiss_rig.data.bones:
+    if 'bone/' + bone.name in ids.values():
+        kiss_targets[kiss.by_name[bone.name]] = ['bone/' + bone.name]
+kiss_tracks = kiss.tracks(kiss_targets, morph_ids)
+# The copy stands elsewhere in the scene: its root and rig keep HEY's placement, only their rotation moves.
+# Its meshes keep their authored local transforms, which HEY bakes into the cage; only their morphs carry over.
+kiss_tracks = [t for t in kiss_tracks if not (t['node'] in ('root', 'rig') and t['path'] in ('translation', 'scale'))
+               and not (t['node'].startswith('mesh/') and t['path'] != 'weights')]
+# Morphs and bones the kiss does not animate hold the neutral pose, so a cross-fade never keeps another clip's.
+covered = {(t['node'], t['path']) for t in kiss_tracks}
+duration = max(t['times'][-1] for t in kiss_tracks)
+for t in idle_tracks:
+    if (t['node'], t['path']) not in covered:
+        kiss_tracks.append(dict(t, times=[0, duration], values=[t['values'][0]] * 2))
+write_clip('utyan_kiss', rig, kiss_tracks)
+
+root_node = kiss.by_name['NULL.009']
+hearts_names = export_item(kiss, 'utyan_hearts', 'effect', HEARTS, root_node, 'utyan.hearts.rig:v1', profiles)
+write_clip('utyan_hearts_kiss', 'utyan.hearts.rig:v1',
+           [t for t in kiss.tracks({i: [n] for i, n in hearts_names.items()}, {}) if t['path'] != 'weights'])
+
 assert hashlib.sha256(SOURCE.read_bytes()).hexdigest() == source_digest, 'The source document changed'
-report = dict(source=SOURCE.name, sourceSha256=source_digest, collection=COLLECTION,
-              clipFrames=[CLIP_START, CLIP_END], fps=scene.render.fps, rig=rig, files=written,
-              bodyChannels=clip_channels, tuftChannels=tuft_clip_channels, geometry=geometry, notes=notes)
+report = dict(source=SOURCE.name, sourceSha256=source_digest, rig=rig, files=written, clips=clips,
+              morphs=morph_ids, geometry=hey.geometry + kiss.geometry, notes=notes)
 (WORK / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
 print('UTYAN_EXPORT ' + json.dumps(report, indent=2))

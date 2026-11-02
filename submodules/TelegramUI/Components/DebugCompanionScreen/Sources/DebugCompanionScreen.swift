@@ -7,6 +7,7 @@ import TelegramCore
 import TelegramPresentationData
 import AccountContext
 import CompanionRenderer
+import ChatCompanion
 import MetalEngine
 import ComponentFlow
 import ViewControllerComponent
@@ -163,7 +164,7 @@ private final class DebugCompanionScreenComponent: Component {
                 let renderer = try CompanionRenderer(device: MetalEngine.shared.device, resourceDirectory: directory)
                 try renderer.loadDefault()
                 self.character.renderer = renderer
-                self.selectedPreset = "classic"
+                self.selectedPreset = nil
                 self.refreshRows()
             } catch { self.showError(error.localizedDescription) }
         }
@@ -226,7 +227,7 @@ private final class DebugCompanionScreenComponent: Component {
             do {
                 if self.character.renderer == nil { self.initializeRenderer() }
                 else { try self.character.renderer?.loadDefault() }
-                self.selectedPreset = "classic"
+                self.selectedPreset = nil
                 self.refreshRows()
             } catch { self.showError(error.localizedDescription) }
         }

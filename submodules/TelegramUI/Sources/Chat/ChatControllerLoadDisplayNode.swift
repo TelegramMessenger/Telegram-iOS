@@ -999,6 +999,7 @@ extension ChatControllerImpl {
             guard let strongSelf = self else {
                 return
             }
+            strongSelf.companionNoteOutgoing(messages)
 
             var correlationIds: [Int64] = []
             for message in messages {

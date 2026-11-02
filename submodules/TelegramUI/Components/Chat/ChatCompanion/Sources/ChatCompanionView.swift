@@ -1,0 +1,308 @@
+import Foundation
+import UIKit
+import MetalEngine
+import CompanionRenderer
+
+extension CompanionRenderer: CompanionPuppet {
+    public func companionPlayOnce(_ clip: String) -> Double {
+        return Double(self.playOnce(clip))
+    }
+
+    public func companionPlayEffect(_ item: String, clip: String) {
+        try? self.playEffect(item, clip: clip)
+    }
+
+    public var companionIsPlayingOnce: Bool {
+        return self.isPlayingOnce
+    }
+
+    public func companionSetExpression(_ morph: String, node: String, weight: Float, speed: Float) {
+        self.setExpression(morph, node: node, weight: weight, speed: speed)
+    }
+
+    public func companionPulseExpression(_ morph: String, node: String, peak: Float, duration: Float) {
+        self.pulseExpression(morph, node: node, peak: peak, duration: duration)
+    }
+
+    public func companionSetLook(yaw: Float, pitch: Float, weight: Float) {
+        self.setLookYaw(yaw, pitch: pitch, weight: weight)
+    }
+
+    public func companionSetIdleMotion(_ amount: Float) {
+        self.setIdleMotion(amount)
+    }
+}
+
+private final class CompanionDisplayLinkTarget: NSObject {
+    weak var view: ChatCompanionView?
+
+    @objc func tick(_ link: CADisplayLink) {
+        self.view?.tick(link)
+    }
+}
+
+/// The chat companion: Utyan, alive in a corner of the chat.
+///
+/// The parent sets the frame (the touch area). The character renders into a larger layer around it, so a
+/// reaction's effects (the kiss's hearts) are not cut at the frame. Swiping it off its edge tucks it away
+/// with a part still showing; a tap brings it back.
+public final class ChatCompanionView: UIView {
+    /// How much wider the render layer is than the frame.
+    private static let overflow: CGFloat = 1.6
+    /// The share of the width that stays on screen while tucked away.
+    private static let tuckedVisibleFraction: CGFloat = 0.3
+
+    public enum Edge {
+        case left
+        case right
+    }
+
+    private let characterView = UIView()
+    private let character = CompanionLayer()
+    private var renderer: CompanionRenderer?
+    private var behavior: CompanionBehavior?
+    private var displayLink: CADisplayLink?
+    private var previousTimestamp: CFTimeInterval = 0
+    private var isVisible = false
+    private var hasAppeared = false
+
+    public var edge: Edge = .right
+    public private(set) var isTucked = false
+
+    private var pettingDistance: CGFloat = 0
+    private var pettingDirection: CGFloat = 0
+    private var pettingReversals = 0
+    private var isPetting = false
+
+    public override init(frame: CGRect) {
+        super.init(frame: frame)
+
+        self.characterView.isUserInteractionEnabled = false
+        self.characterView.layer.addSublayer(self.character)
+        self.addSubview(self.characterView)
+
+        self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
+        pan.maximumNumberOfTouches = 1
+        self.addGestureRecognizer(pan)
+
+        NotificationCenter.default.addObserver(self, selector: #selector(self.applicationStateChanged), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(self.applicationStateChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        self.displayLink?.invalidate()
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    // MARK: Lifecycle
+
+    /// Starts rendering while the chat is on screen; stops and frees the surface otherwise.
+    public func setIsVisible(_ isVisible: Bool) {
+        guard isVisible != self.isVisible else { return }
+        self.isVisible = isVisible
+        if isVisible {
+            self.loadIfNeeded()
+            self.character.active = self.renderer != nil
+            if self.displayLink == nil {
+                let target = CompanionDisplayLinkTarget()
+                target.view = self
+                let link = CADisplayLink(target: target, selector: #selector(CompanionDisplayLinkTarget.tick(_:)))
+                // The character moves slowly; 30 fps is smooth for it and halves the work.
+                link.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
+                link.add(to: .main, forMode: .common)
+                self.displayLink = link
+            }
+            self.applicationStateChanged()
+            self.character.setNeedsUpdate()
+            if !self.hasAppeared {
+                self.hasAppeared = true
+                self.behavior?.handle(.appeared)
+            }
+        } else {
+            self.character.active = false
+            self.displayLink?.invalidate()
+            self.displayLink = nil
+            self.character.releaseSurface()
+        }
+    }
+
+    private func loadIfNeeded() {
+        guard self.renderer == nil else { return }
+        let bundle = Bundle(for: CompanionRenderer.self)
+        guard let path = bundle.path(forResource: "CompanionResources", ofType: "bundle"), let directory = Bundle(path: path)?.resourcePath else {
+            return
+        }
+        do {
+            let renderer = try CompanionRenderer(device: MetalEngine.shared.device, resourceDirectory: directory)
+            try renderer.loadDefault()
+            // The camera frames the character, effects excluded, to the whole layer; zooming in brings it back
+            // to about the frame's size, a little smaller so the wings stay inside it.
+            renderer.zoom(by: Float(ChatCompanionView.overflow * 0.78))
+            self.renderer = renderer
+            self.character.renderer = renderer
+            self.behavior = CompanionBehavior(puppet: renderer)
+        } catch {
+            self.renderer = nil
+        }
+    }
+
+    @objc private func applicationStateChanged() {
+        self.displayLink?.isPaused = UIApplication.shared.applicationState == .background
+        self.previousTimestamp = 0
+    }
+
+    fileprivate func tick(_ link: CADisplayLink) {
+        let delta = self.previousTimestamp == 0 ? 0 : min(0.1, link.timestamp - self.previousTimestamp)
+        self.previousTimestamp = link.timestamp
+        self.behavior?.tick(delta)
+        self.character.deltaTime = Float(delta)
+        self.character.setNeedsUpdate()
+    }
+
+    // MARK: Events
+
+    public func handle(_ event: CompanionEvent) {
+        if self.isTucked {
+            // Tucked away it only follows what the user does to it.
+            switch event {
+            case .peerTyping, .userTyping:
+                break
+            default:
+                return
+            }
+        }
+        self.behavior?.handle(event)
+    }
+
+    // MARK: Layout
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        let size = self.bounds.size
+        let renderSize = CGSize(width: size.width * ChatCompanionView.overflow, height: size.height * ChatCompanionView.overflow)
+        let renderFrame = CGRect(origin: CGPoint(x: (size.width - renderSize.width) / 2.0, y: (size.height - renderSize.height) / 2.0), size: renderSize)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        self.characterView.bounds = CGRect(origin: .zero, size: renderFrame.size)
+        self.characterView.center = CGPoint(x: renderFrame.midX + self.tuckOffset, y: renderFrame.midY)
+        self.character.frame = CGRect(origin: .zero, size: renderFrame.size)
+        CATransaction.commit()
+    }
+
+    private var tuckOffset: CGFloat {
+        guard self.isTucked else { return 0 }
+        let hidden = self.bounds.width * (1.0 - ChatCompanionView.tuckedVisibleFraction)
+        return self.edge == .right ? hidden : -hidden
+    }
+
+    private func setTucked(_ tucked: Bool) {
+        guard tucked != self.isTucked else { return }
+        self.isTucked = tucked
+        let from = self.characterView.center
+        self.setNeedsLayout()
+        self.layoutIfNeeded()
+        let to = self.characterView.center
+        let animation = CASpringAnimation(keyPath: "position")
+        animation.fromValue = NSValue(cgPoint: from)
+        animation.toValue = NSValue(cgPoint: to)
+        animation.damping = 18
+        animation.stiffness = 220
+        animation.mass = 1
+        animation.duration = animation.settlingDuration
+        self.characterView.layer.add(animation, forKey: "tuck")
+        if !tucked {
+            self.behavior?.handle(.tap(.head))
+        }
+    }
+
+    // MARK: Touch
+
+    public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if self.isTucked {
+            let visibleWidth = self.bounds.width * ChatCompanionView.tuckedVisibleFraction
+            let visible = self.edge == .right
+                ? CGRect(x: self.bounds.width - visibleWidth, y: 0, width: visibleWidth, height: self.bounds.height)
+                : CGRect(x: 0, y: 0, width: visibleWidth, height: self.bounds.height)
+            return visible.contains(point)
+        }
+        // Only the character itself takes touches; the rest of the frame passes them to the chat.
+        return self.part(at: point) != nil
+    }
+
+    private func part(at point: CGPoint) -> CompanionPart? {
+        guard let renderer = self.renderer else { return nil }
+        let inRender = self.convert(point, to: self.characterView)
+        switch renderer.part(at: inRender, size: self.characterView.bounds.size) {
+        case "head":
+            return .head
+        case "body":
+            return .body
+        default:
+            return nil
+        }
+    }
+
+    @objc private func tapGesture(_ gesture: UITapGestureRecognizer) {
+        if self.isTucked {
+            self.setTucked(false)
+            return
+        }
+        if let part = self.part(at: gesture.location(in: self)) {
+            self.behavior?.handle(.tap(part))
+        }
+    }
+
+    /// A look toward a point of this view, from the character's head.
+    private func look(toward point: CGPoint) {
+        let size = max(self.bounds.width, 1)
+        let dx = point.x - self.bounds.midX
+        let dy = point.y - self.bounds.height * 0.35
+        self.behavior?.setTouchLook(yaw: Float(atan(dx / (size * 0.9))), pitch: Float(atan(-dy / (size * 0.9))))
+    }
+
+    @objc private func panGesture(_ gesture: UIPanGestureRecognizer) {
+        let location = gesture.location(in: self)
+        switch gesture.state {
+        case .began:
+            self.pettingDistance = 0
+            self.pettingDirection = 0
+            self.pettingReversals = 0
+            self.look(toward: location)
+        case .changed:
+            let delta = gesture.translation(in: self)
+            gesture.setTranslation(.zero, in: self)
+            self.look(toward: location)
+            // Petting is a back-and-forth stroke over the character.
+            if abs(delta.x) + abs(delta.y) > 0.5 {
+                let direction: CGFloat = abs(delta.x) >= abs(delta.y) ? (delta.x > 0 ? 1 : -1) : (delta.y > 0 ? 2 : -2)
+                if self.pettingDirection != 0 && direction == -self.pettingDirection {
+                    self.pettingReversals += 1
+                }
+                self.pettingDirection = direction
+                self.pettingDistance += abs(delta.x) + abs(delta.y)
+            }
+            if !self.isPetting && (self.pettingReversals >= 2 || self.pettingDistance > self.bounds.width * 1.5) {
+                self.isPetting = true
+                self.behavior?.handle(.petting(true))
+            }
+        case .ended, .cancelled, .failed:
+            let velocity = gesture.velocity(in: self)
+            let towardEdge = self.edge == .right ? velocity.x > 900 : velocity.x < -900
+            if gesture.state == .ended && !self.isPetting && towardEdge && abs(velocity.x) > abs(velocity.y) {
+                self.setTucked(true)
+            }
+            if self.isPetting {
+                self.isPetting = false
+                self.behavior?.handle(.petting(false))
+            }
+            self.behavior?.clearTouchLook()
+        default:
+            break
+        }
+    }
+}

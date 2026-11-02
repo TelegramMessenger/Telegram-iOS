@@ -440,6 +440,7 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/ChatNavigationButton",
         "//submodules/TelegramUI/Components/Chat/ChatLoadingNode",
         "//submodules/TelegramUI/Components/DebugCompanionScreen",
+        "//submodules/TelegramUI/Components/Chat/ChatCompanion",
         "//submodules/TelegramUI/Components/Settings/PeerNameColorScreen",
         "//submodules/TelegramUI/Components/ContextMenuScreen",
         "//submodules/TelegramUI/Components/PeerAllowedReactionsScreen",

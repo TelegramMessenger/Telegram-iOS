@@ -484,6 +484,11 @@ private struct ChatHistoryAnimatedEmojiConfiguration {
 private var nextClientId: Int32 = 1
 
 public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, ChatHistoryListNode {
+    /// Incoming messages arrived while the chat was open (not ones loaded with another window); true if one
+    /// of them is a sticker.
+    var onFreshIncomingMessages: ((_ hasSticker: Bool) -> Void)?
+    /// Reactions the peer has just put on the account's messages.
+    var onFreshIncomingReactions: (([MessageReaction.Reaction]) -> Void)?
     static let fixedAdMessageStableId: UInt32 = UInt32.max - 5000
 
     private let listView: ChatHistoryListViewBackend
@@ -4210,16 +4215,23 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
            transition.historyView.originalView.laterId == nil {
             let previousIds = Set(previous.originalView.entries.map { $0.message.id })
             let previousLastIndex = previous.originalView.entries.map { $0.message.index }.max()
+            var freshIncoming: [Message] = []
             for entry in transition.historyView.originalView.entries {
                 let message = entry.message
                 guard message.flags.contains(.Incoming), !previousIds.contains(message.id),
-                      previousLastIndex.map({ message.index > $0 }) ?? true,
-                      message.media.contains(where: { media in
+                      previousLastIndex.map({ message.index > $0 }) ?? true else { continue }
+                freshIncoming.append(message)
+                guard message.media.contains(where: { media in
                           guard let action = media as? TelegramMediaAction else { return false }
                           if case .gramTransfer = action.action { return true }
                           return false
                       }) else { continue }
                 self.controllerInteraction.freshWalletTransferMessageIds.insert(message.id)
+            }
+            if !freshIncoming.isEmpty {
+                self.onFreshIncomingMessages?(freshIncoming.contains(where: { message in
+                    message.media.contains(where: { ($0 as? TelegramMediaFile).flatMap { $0.isSticker || $0.isAnimatedSticker || $0.isVideoSticker } ?? false })
+                }))
             }
         }
         
@@ -4776,6 +4788,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     }
                 }
                 
+                if !newIncomingReactions.isEmpty {
+                    strongSelf.onFreshIncomingReactions?(newIncomingReactions.values.map { $0.value })
+                }
                 if !newIncomingReactions.isEmpty {
                     let messageIds = Array(newIncomingReactions.keys)
                     

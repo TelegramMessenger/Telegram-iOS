@@ -5,6 +5,7 @@ import SwiftSignalKit
 import Display
 import AsyncDisplayKit
 import TelegramCore
+import ChatCompanion
 import SafariServices
 import UniformTypeIdentifiers
 import Intents
@@ -429,6 +430,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var unpinMessageDisposable: MetaDisposable?
         
     let typingActivityPromise = Promise<Bool>(false)
+    var companionEventsDisposable: Disposable?
     var inputActivityDisposable: Disposable?
     var recordingActivityValue: ChatRecordingActivity = .none
     let recordingActivityPromise = ValuePromise<ChatRecordingActivity>(.none, ignoreRepeated: true)
@@ -2347,6 +2349,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                             })
                         }
                         
+                        if case let .builtin(value) = chosenReaction, mappedUpdatedReactions.contains(where: { if case .builtin(value) = $0 { return true } else { return false } }) {
+                            strongSelf.chatDisplayNode.companionHandle(.reaction(value))
+                        }
                         let _ = updateMessageReactionsInteractively(account: strongSelf.context.account, messageIds: [message.id], reactions: mappedUpdatedReactions, isLarge: false, storeAsRecentlyUsed: false).startStandalone()
                     }
                 }
@@ -7240,6 +7245,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.buttonUnreadCountDisposable?.dispose()
         self.chatUnreadMentionCountDisposable?.dispose()
         self.peerInputActivitiesDisposable?.dispose()
+        self.companionEventsDisposable?.dispose()
         self.interactiveEmojiSyncDisposable.dispose()
         self.recentlyUsedInlineBotsDisposable?.dispose()
         self.unpinMessageDisposable?.dispose()
@@ -7988,6 +7994,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         self.didAppear = true
         
+        if self.companionEventsDisposable == nil {
+            self.startCompanionEvents()
+        }
+        self.chatDisplayNode.companionIsVisible = true
+        
         self.chatDisplayNode.historyNode.experimentalSnapScrollToItem = false
         self.chatDisplayNode.historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
         self.chatDisplayNode.historyNode.areContentAnimationsEnabled = true
@@ -8437,6 +8448,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         self.forwardSideListAppearance(.willDisappear, animated: animated)
+        self.chatDisplayNode.companionIsVisible = false
 
         self.walletTransferAnimationsVisible = false
         
@@ -9344,6 +9356,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             customChatContents.enqueueMessages(messages: messages)
             return
         }
+        self.companionNoteOutgoing(messages)
         
         guard let peerId = self.chatLocation.peerId else {
             return

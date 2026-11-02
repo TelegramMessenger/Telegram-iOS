@@ -22,6 +22,10 @@ inline Vec4 slerp(Vec4 a,Vec4 b,float t) {
     if(d<0.9995f) { float angle=std::acos(std::clamp(d,-1.f,1.f)); x=std::sin((1-t)*angle)/std::sin(angle); y=std::sin(t*angle)/std::sin(angle); }
     return normalize(Vec4{a.x*x+b.x*y,a.y*x+b.y*y,a.z*x+b.z*y,a.w*x+b.w*y});
 }
+inline Vec4 operator*(Vec4 a,Vec4 b) {
+    return {a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w,a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z};
+}
+inline Vec4 axisAngle(Vec3 axis,float angle) { axis=normalize(axis);float s=std::sin(angle*.5f);return {axis.x*s,axis.y*s,axis.z*s,std::cos(angle*.5f)}; }
 struct Mat4 {
     float m[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
     float& at(int r,int c) { return m[c*4+r]; }
