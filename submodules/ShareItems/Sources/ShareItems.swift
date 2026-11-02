@@ -440,46 +440,104 @@ public func preparedShareItems(postbox: Postbox, network: Network, to peerId: Pe
     })
 }
 
-public func sentShareItems(accountPeerId: PeerId, postbox: Postbox, network: Network, stateManager: AccountStateManager, auxiliaryMethods: AccountAuxiliaryMethods, to peerIds: [PeerId], threadIds: [PeerId: Int64], requireStars: [PeerId: StarsAmount], items: [PreparedShareItemContent], silently: Bool, additionalText: String) -> Signal<Float, Void> {
-    var messages: [StandaloneSendEnqueueMessage] = []
-    var groupingKey: Int64?
-    var mediaTypes: (photo: Int, video: Int, music: Int, other: Int) = (0, 0, 0, 0)
-    if items.count > 1 {
-        for item in items {
-            if case let .media(result) = item, case let .media(media) = result {
-                if media.media is TelegramMediaImage {
-                    mediaTypes.photo += 1
-                } else if let media = media.media as? TelegramMediaFile {
-                    if media.isVideo {
-                        mediaTypes.video += 1
-                    } else if media.isVoice || media.isAnimated || media.isSticker {
-                        mediaTypes = (0, 0, 0, 0)
-                        break
-                    } else if media.isMusic {
-                        mediaTypes.music += 1
-                    } else if let fileName = media.fileName?.lowercased(), fileName.hasPrefix(".mp3") || fileName.hasPrefix("m4a") {
-                        mediaTypes.music += 1
-                    } else {
-                        mediaTypes.other += 1
-                    }
-                } else {
-                    mediaTypes = (0, 0, 0, 0)
-                    break
-                }
+/// What a shared item counts as when deciding whether the items go out as albums.
+enum ShareItemGroupingKind: Equatable {
+    /// A photo or a video.
+    case visualMedia
+    case music
+    case file
+    /// A voice message, GIF, sticker or non-file media (a location): sent alone, and the other items are not
+    /// grouped either.
+    case standalone
+    case text
+}
+
+func shareItemGroupingKind(_ item: PreparedShareItemContent) -> ShareItemGroupingKind {
+    switch item {
+    case .text:
+        return .text
+    case let .media(.media(reference)):
+        if reference.media is TelegramMediaImage {
+            return .visualMedia
+        } else if let file = reference.media as? TelegramMediaFile {
+            if file.isVideo {
+                return .visualMedia
+            } else if file.isVoice || file.isAnimated || file.isSticker {
+                return .standalone
+            } else if file.isMusic {
+                return .music
+            } else if let fileName = file.fileName?.lowercased(), fileName.hasPrefix(".mp3") || fileName.hasPrefix("m4a") {
+                return .music
+            } else {
+                return .file
+            }
+        } else {
+            return .standalone
+        }
+    }
+}
+
+/// The grouping key of each item: several photos and videos (no music or files among them), several music files, or
+/// several other files go out as albums of up to 10, in order; any other mix has no keys, and text items never do.
+func shareItemGroupingKeys(kinds: [ShareItemGroupingKind], makeKey: () -> Int64) -> [Int64?] {
+    var visualMediaCount = 0
+    var musicCount = 0
+    var fileCount = 0
+    if kinds.count > 1 {
+        loop: for kind in kinds {
+            switch kind {
+            case .visualMedia:
+                visualMediaCount += 1
+            case .music:
+                musicCount += 1
+            case .file:
+                fileCount += 1
+            case .standalone:
+                visualMediaCount = 0
+                musicCount = 0
+                fileCount = 0
+                break loop
+            case .text:
+                break
             }
         }
     }
     
-    if ((mediaTypes.photo + mediaTypes.video) > 1) && (mediaTypes.music == 0 && mediaTypes.other == 0) {
-        groupingKey = Int64.random(in: Int64.min ... Int64.max)
-    } else if ((mediaTypes.photo + mediaTypes.video) == 0) && ((mediaTypes.music > 1 && mediaTypes.other == 0) || (mediaTypes.music == 0 && mediaTypes.other > 1)) {
-        groupingKey = Int64.random(in: Int64.min ... Int64.max)
+    let isGrouped: Bool
+    if visualMediaCount > 1 && musicCount == 0 && fileCount == 0 {
+        isGrouped = true
+    } else if visualMediaCount == 0 && ((musicCount > 1 && fileCount == 0) || (musicCount == 0 && fileCount > 1)) {
+        isGrouped = true
+    } else {
+        isGrouped = false
     }
     
-    var mediaMessageCount = 0
+    var result: [Int64?] = []
+    var groupingKey: Int64? = isGrouped ? makeKey() : nil
+    var mediaCount = 0
+    for kind in kinds {
+        if kind == .text {
+            result.append(nil)
+            continue
+        }
+        result.append(groupingKey)
+        mediaCount += 1
+        if groupingKey != nil && mediaCount % 10 == 0 {
+            groupingKey = makeKey()
+        }
+    }
+    return result
+}
+
+public func sentShareItems(accountPeerId: PeerId, postbox: Postbox, network: Network, stateManager: AccountStateManager, auxiliaryMethods: AccountAuxiliaryMethods, to peerIds: [PeerId], threadIds: [PeerId: Int64], requireStars: [PeerId: StarsAmount], items: [PreparedShareItemContent], silently: Bool, additionalText: String) -> Signal<Float, Void> {
+    var messages: [StandaloneSendEnqueueMessage] = []
+    let groupingKeys = shareItemGroupingKeys(kinds: items.map(shareItemGroupingKind), makeKey: {
+        return Int64.random(in: Int64.min ... Int64.max)
+    })
+    
     var consumedText = false
     var captionAssigned = false
-    for item in items {
+    for (item, groupingKey) in zip(items, groupingKeys) {
         switch item {
         case let .text(text):
             var message = StandaloneSendEnqueueMessage(
@@ -519,10 +577,6 @@ public func sentShareItems(accountPeerId: PeerId, postbox: Postbox, network: Net
                 message.isSilent = silently
                 message.groupingKey = groupingKey
                 messages.append(message)
-                mediaMessageCount += 1
-            }
-            if let _ = groupingKey, mediaMessageCount % 10 == 0 {
-                groupingKey = Int64.random(in: Int64.min ... Int64.max)
             }
         }
     }
