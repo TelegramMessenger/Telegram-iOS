@@ -400,7 +400,10 @@ public final class ChatLoadingPlaceholderNode: ASDisplayNode {
 
             // More rows than placeholder bubbles: the rest fade in rather than appear at once.
             guard index < self.messageContainers.count else {
-                listItemNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2, delay: delay)
+                listItemNode.allowsGroupOpacity = true
+                listItemNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2, delay: delay, completion: { _ in
+                    listItemNode.allowsGroupOpacity = false
+                })
                 return
             }
 

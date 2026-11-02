@@ -410,6 +410,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             useLoadingPlaceholder = true
         }
         
+        // A placeholder still waiting for rows that will not come now (the chat turned out empty).
+        if !isLoading, !awaitsRows, let pendingHandOff = self.pendingLoadingPlaceholderHandOff {
+            let _ = self.tryHandOffLoadingPlaceholder(pendingHandOff.node, awaitsRows: false, waitedSeconds: 0.0)
+        }
+        
         let updated = isLoading != self.isLoadingValue || (isLoading && earlier && !self.isLoadingEarlier)
         
         if updated {
