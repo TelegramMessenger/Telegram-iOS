@@ -68,6 +68,28 @@ final class LinkHighlightRectsImageTests: XCTestCase {
         XCTAssertEqual(self.alpha(at: CGPoint(x: 100.0, y: rects[0].maxY + gap * 0.5), rects: rects), 0)
     }
 
+    func testLinesTheInsetDoesNotCloseStaySeparate() {
+        // Joined, a gap left open after the inset would draw a notch in the edge rather than a straight one.
+        let gap = self.inset * 2.0 + 0.9
+        let rects = self.lineRects(widths: [200.0, 200.0], gap: gap)
+        // Joined, the gap left open after the inset is filled solid; apart, it is not (the gap is under a pixel at
+        // scale 1, so it shows only as antialiasing there).
+        let rowAlphas = stride(from: rects[0].maxY + self.inset, through: rects[1].minY - self.inset, by: 0.1).map { y in
+            self.alpha(at: CGPoint(x: 100.0, y: y), rects: rects)
+        }
+        XCTAssertLessThan(rowAlphas.min() ?? 255, 255)
+    }
+
+    func testLinkWrappingToTheNextLineStaysSeparate() {
+        // The end of one line and the start of the next do not overlap horizontally: no bridge between them.
+        let rects = [
+            CGRect(x: 150.0, y: 0.0, width: 50.0, height: self.lineHeight),
+            CGRect(x: 0.0, y: self.lineHeight + self.lineGap, width: 50.0, height: self.lineHeight)
+        ]
+        XCTAssertEqual(self.alpha(at: CGPoint(x: 100.0, y: self.lineHeight + self.lineGap * 0.5), rects: rects), 0)
+        XCTAssertEqual(self.alpha(at: CGPoint(x: 100.0, y: self.lineHeight * 0.5), rects: rects), 0)
+    }
+
     func testDisjointRectsOnOneLineStaySeparate() {
         let rects = [
             CGRect(x: 0.0, y: 0.0, width: 50.0, height: self.lineHeight),

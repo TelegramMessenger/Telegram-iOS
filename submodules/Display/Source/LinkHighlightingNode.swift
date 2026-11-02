@@ -32,7 +32,7 @@ private func drawFullCorner(context: CGContext, color: UIColor, at point: CGPoin
 
 private func isNextLineClosedByInset(last: CGRect, rect: CGRect, inset: CGFloat) -> Bool {
     let gap = rect.minY - last.maxY
-    if gap < 0.0 || gap > inset * 2.0 + 1.0 {
+    if gap < 0.0 || gap > inset * 2.0 {
         return false
     }
     return rect.minX <= last.maxX + 1.0 && rect.maxX >= last.minX - 1.0
