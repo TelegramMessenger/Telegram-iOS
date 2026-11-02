@@ -110,8 +110,8 @@ previous ones.
 
 `//submodules/ShareItems:ShareItemsTests` covers `shareItemGroupingKeys`, which items the share extension sends as
 albums: several photos and videos, several music files or several other files get one key per 10, in order; a GIF
-(converted to an animated mp4, so checked before videos), sticker, round video, voice message or location is sent
-alone and ends the album before it. `standaloneSendEnqueueMessages` sends each run of
+(converted to an animated mp4, so checked before videos), sticker, round video, voice message, location or text item is
+sent alone and ends the album before it. `standaloneSendEnqueueMessages` sends each run of
 one key as one `messages.sendMultiMedia` (`StandaloneSendGroupingTests` in `//submodules/TelegramCore:TelegramCoreTests`
 pins that with a scripted server).
 
