@@ -36,6 +36,7 @@ import TextSelectionNode
 import ReplyAccessoryPanelNode
 import SuggestPostAccessoryPanelNode
 import ChatMessageItemView
+import ChatMessageItemCommon
 import ChatMessageBubbleItemNode
 import ChatMessageSelectionNode
 import ManagedDiceAnimationNode
@@ -112,6 +113,18 @@ private final class ChatControllerNodeView: UITracingLayerView, WindowInputAcces
             }
         }
         return result
+    }
+}
+
+/// A loading placeholder waiting for the loaded rows to be shown (`ChatControllerNode.handOffLoadingPlaceholder`).
+private final class PendingLoadingPlaceholderHandOff {
+    let node: ChatLoadingPlaceholderNode
+    let startTime: Double
+    var link: SharedDisplayLinkDriver.Link?
+    
+    init(node: ChatLoadingPlaceholderNode, startTime: Double) {
+        self.node = node
+        self.startTime = startTime
     }
 }
 
@@ -227,6 +240,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var isLoadingValue: Bool = false
     private var isLoadingEarlier: Bool = false
     private(set) var loadingPlaceholderNode: ChatLoadingPlaceholderNode?
+    private var pendingLoadingPlaceholderHandOff: PendingLoadingPlaceholderHandOff?
     
     var alwaysShowSearchResultsAsList: Bool = false
     var includeSavedPeersInSearchResults: Bool = false
@@ -390,7 +404,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     
     private var pendingSwitchToChatLocation: PendingSwitchToChatLocation?
     
-    private func updateIsLoading(isLoading: Bool, earlier: Bool, animated: Bool) {
+    private func updateIsLoading(isLoading: Bool, earlier: Bool, animated: Bool, awaitsRows: Bool = false) {
         var useLoadingPlaceholder = self.chatLocation.peerId?.namespace != Namespaces.Peer.CloudUser && self.chatLocation.peerId?.namespace != Namespaces.Peer.SecretChat
         if case let .replyThread(message) = self.chatLocation, message.peerId == self.context.account.peerId {
             useLoadingPlaceholder = true
@@ -406,6 +420,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.isLoadingEarlier = earlier
             
             if isLoading {
+                self.cancelLoadingPlaceholderHandOff()
                 if useLoadingPlaceholder {
                     let loadingPlaceholderNode: ChatLoadingPlaceholderNode
                     if let current = self.loadingPlaceholderNode {
@@ -449,13 +464,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 if useLoadingPlaceholder {
                     if let loadingPlaceholderNode = self.loadingPlaceholderNode {
                         if animated {
-                            loadingPlaceholderNode.animateOut(self.historyNode, completion: { [weak self] in
-                                if let strongSelf = self {
-                                    strongSelf.loadingPlaceholderNode?.removeFromSupernode()
-                                    strongSelf.loadingPlaceholderNode = nil
-                                }
-                            })
+                            self.handOffLoadingPlaceholder(loadingPlaceholderNode, awaitsRows: awaitsRows)
                         } else {
+                            self.cancelLoadingPlaceholderHandOff()
                             self.loadingPlaceholderNode = nil
                             loadingPlaceholderNode.removeFromSupernode()
                             self.backgroundNode.updateIsLooping(false)
@@ -479,6 +490,92 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 }
             }
         }
+    }
+    
+    /// Hands the loading placeholder over to the history: it morphs into the rows on screen and fades out
+    /// (`ChatLoadingPlaceholderNode.animateOut`). Loaded messages can be reported before the list shows their rows; the
+    /// placeholder then stays until they are shown (`chatLoadingPlaceholderMayHandOff`), so it is never gone with
+    /// nothing in its place (issue #113). Meanwhile the history is held transparent: rows shown before the hand-off
+    /// starts would otherwise stand over the placeholder for a frame and then drop to the morph's start.
+    private func handOffLoadingPlaceholder(_ loadingPlaceholderNode: ChatLoadingPlaceholderNode, awaitsRows: Bool) {
+        self.cancelLoadingPlaceholderHandOff()
+        if self.tryHandOffLoadingPlaceholder(loadingPlaceholderNode, awaitsRows: awaitsRows, waitedSeconds: 0.0) {
+            return
+        }
+        let pendingHandOff = PendingLoadingPlaceholderHandOff(node: loadingPlaceholderNode, startTime: CACurrentMediaTime())
+        pendingHandOff.link = SharedDisplayLinkDriver.shared.add { [weak self] _ in
+            guard let self, let pendingHandOff = self.pendingLoadingPlaceholderHandOff else {
+                return
+            }
+            let _ = self.tryHandOffLoadingPlaceholder(pendingHandOff.node, awaitsRows: true, waitedSeconds: CACurrentMediaTime() - pendingHandOff.startTime)
+        }
+        self.pendingLoadingPlaceholderHandOff = pendingHandOff
+        self.historyNodeContainer.alpha = 0.0
+    }
+    
+    private func cancelLoadingPlaceholderHandOff() {
+        if let pendingHandOff = self.pendingLoadingPlaceholderHandOff {
+            self.pendingLoadingPlaceholderHandOff = nil
+            pendingHandOff.link?.invalidate()
+            pendingHandOff.link = nil
+            self.historyNodeContainer.alpha = 1.0
+        }
+    }
+    
+    /// Returns false while the placeholder has to wait for the rows.
+    private func tryHandOffLoadingPlaceholder(_ loadingPlaceholderNode: ChatLoadingPlaceholderNode, awaitsRows: Bool, waitedSeconds: Double) -> Bool {
+        guard self.loadingPlaceholderNode === loadingPlaceholderNode else {
+            self.cancelLoadingPlaceholderHandOff()
+            return true
+        }
+        if !chatLoadingPlaceholderMayHandOff(awaitsRows: awaitsRows, displayedRowFrames: self.displayedHistoryRowFrames(), historyBounds: self.historyNode.bounds, waitedSeconds: waitedSeconds) {
+            return false
+        }
+        // In the same pass as the morph, which starts the rows from transparent.
+        self.cancelLoadingPlaceholderHandOff()
+        // The rows draw their content asynchronously; drawn now, the placeholder fades into text rather than blank
+        // bubbles.
+        self.historyNode.forEachVisibleItemNode { itemNode in
+            itemNode.recursivelyEnsureDisplaySynchronously(true)
+        }
+        self.historyNode.forEachItemHeaderNode { headerNode in
+            headerNode.recursivelyEnsureDisplaySynchronously(true)
+        }
+        loadingPlaceholderNode.animateOut(self.historyNode, completion: { [weak self] in
+            if let strongSelf = self {
+                strongSelf.loadingPlaceholderNode?.removeFromSupernode()
+                strongSelf.loadingPlaceholderNode = nil
+            }
+        })
+        return true
+    }
+    
+    /// The frames, in the history's coordinates, of the history rows that are shown: none while the history or any
+    /// node between it and this one is hidden. The hand-off's own hold on the history's transparency does not count.
+    private func displayedHistoryRowFrames() -> [CGRect] {
+        let heldLayer: CALayer? = self.pendingLoadingPlaceholderHandOff != nil ? self.historyNodeContainer.layer : nil
+        func isShown(_ layer: CALayer) -> Bool {
+            var current: CALayer? = layer
+            while let currentLayer = current {
+                if currentLayer.isHidden || (currentLayer !== heldLayer && currentLayer.opacity <= 0.0) {
+                    return false
+                }
+                if currentLayer === self.layer {
+                    return true
+                }
+                current = currentLayer.superlayer
+            }
+            return false
+        }
+        
+        var frames: [CGRect] = []
+        let historyView = self.historyNode.view
+        self.historyNode.forEachVisibleItemNode { itemNode in
+            if isShown(itemNode.layer) {
+                frames.append(itemNode.view.convert(itemNode.bounds, to: historyView))
+            }
+        }
+        return frames
     }
     
     private var lastSendTimestamp = 0.0
@@ -2290,6 +2387,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             previousLoadingNode.supernode?.insertSubnode(self.loadingNode, aboveSubnode: previousLoadingNode)
             
             let previousLoadingPlaceholderNode = self.loadingPlaceholderNode
+            self.cancelLoadingPlaceholderHandOff()
             self.loadingPlaceholderNode = nil
             
             let previousEmptyNode = self.emptyNode
@@ -5923,6 +6021,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             let wasLoading = strongSelf.isLoadingValue
             if case let .loading(earlier) = loadState {
                 strongSelf.updateIsLoading(isLoading: true, earlier: earlier, animated: animated)
+            } else if case .messages = loadState {
+                strongSelf.updateIsLoading(isLoading: false, earlier: false, animated: animated, awaitsRows: true)
             } else {
                 strongSelf.updateIsLoading(isLoading: false, earlier: false, animated: animated)
             }

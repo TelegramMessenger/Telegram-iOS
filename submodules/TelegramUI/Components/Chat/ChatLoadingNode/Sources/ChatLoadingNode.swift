@@ -377,18 +377,18 @@ public final class ChatLoadingPlaceholderNode: ASDisplayNode {
         var index = 0
         var skipCount = self.bottomInset?.0 ?? 0
         listNode.forEachVisibleItemNode { itemNode in
-            guard index < self.messageContainers.count, let listItemNode = itemNode as? ListViewItemNode else {
+            guard let listItemNode = itemNode as? ListViewItemNode else {
                 return
             }
-        
+
             let delayFactor = (listNode.itemNodeFrame(listItemNode)?.minY ?? 0.0) / heightNorm
             let delay = Double(delayFactor * 0.1)
-            
+
             if skipCount > 0 {
                 skipCount -= 1
                 return
             }
-            
+
             if let itemNode = itemNode as? ChatUnreadItemNode {
                 itemNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.15, delay: 0.0)
                 return
@@ -397,7 +397,13 @@ public final class ChatLoadingPlaceholderNode: ASDisplayNode {
                 itemNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.15, delay: 0.0)
                 return
             }
-            
+
+            // More rows than placeholder bubbles: the rest fade in rather than appear at once.
+            guard index < self.messageContainers.count else {
+                listItemNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2, delay: delay)
+                return
+            }
+
             let messageContainer = self.messageContainers[index]
             messageContainer.animateWith(listItemNode, delay: delay, transition: transition)
             
