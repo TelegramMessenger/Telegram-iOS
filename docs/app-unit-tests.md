@@ -109,8 +109,9 @@ context's left inset widens the toast's margin less the Duo's side strip; with e
 previous ones.
 
 `//submodules/ShareItems:ShareItemsTests` covers `shareItemGroupingKeys`, which items the share extension sends as
-albums: several photos and videos, several music files or several other files get one key per 10, in order; a GIF,
-sticker, voice message or location among them leaves all ungrouped. `standaloneSendEnqueueMessages` sends each run of
+albums: several photos and videos, several music files or several other files get one key per 10, in order; a GIF
+(converted to an animated mp4, so checked before videos), sticker, round video, voice message or location among them
+leaves all ungrouped. `standaloneSendEnqueueMessages` sends each run of
 one key as one `messages.sendMultiMedia` (`StandaloneSendGroupingTests` in `//submodules/TelegramCore:TelegramCoreTests`
 pins that with a scripted server).
 

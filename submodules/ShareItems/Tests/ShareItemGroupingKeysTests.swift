@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import TelegramCore
 @testable import ShareItems
 
 /// `shareItemGroupingKeys`: which shared items the share extension sends as albums (`standaloneSendEnqueueMessages`
@@ -45,5 +46,42 @@ final class ShareItemGroupingKeysTests: XCTestCase {
     func testTextItemsHaveNoKey() {
         XCTAssertEqual(self.keys([.visualMedia, .text, .visualMedia]), [1, nil, 1])
         XCTAssertEqual(self.keys([.text, .text]), [nil, nil])
+    }
+
+    private func item(_ media: EngineRawMedia) -> PreparedShareItemContent {
+        return .media(.media(.standalone(media: media)))
+    }
+
+    private func file(mimeType: String, attributes: [TelegramMediaFileAttribute]) -> TelegramMediaFile {
+        return TelegramMediaFile(fileId: EngineMedia.Id(namespace: Namespaces.Media.CloudFile, id: 1), partialReference: nil, resource: LocalFileMediaResource(fileId: 1), previewRepresentations: [], videoThumbnails: [], immediateThumbnailData: nil, mimeType: mimeType, size: nil, attributes: attributes, alternativeRepresentations: [])
+    }
+
+    private func video(flags: TelegramMediaVideoFlags) -> TelegramMediaFile {
+        return self.file(mimeType: "video/mp4", attributes: [.Video(duration: 1.0, size: PixelDimensions(width: 100, height: 100), flags: flags, preloadSize: nil, coverTime: nil, videoCodec: nil)])
+    }
+
+    func testPhotosAndVideosAreVisualMedia() {
+        let image = TelegramMediaImage(imageId: EngineMedia.Id(namespace: Namespaces.Media.CloudImage, id: 1), representations: [], immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [])
+        XCTAssertEqual(shareItemGroupingKind(self.item(image)), .visualMedia)
+        XCTAssertEqual(shareItemGroupingKind(self.item(self.video(flags: [.supportsStreaming]))), .visualMedia)
+    }
+
+    /// A square video shared from a Telegram video message is sent as a round video, which is never part of an album.
+    func testARoundVideoIsStandalone() {
+        XCTAssertEqual(shareItemGroupingKind(self.item(self.video(flags: [.supportsStreaming, .instantRoundVideo]))), .standalone)
+    }
+
+    func testGifsAndStickersAreStandalone() {
+        XCTAssertEqual(shareItemGroupingKind(self.item(self.file(mimeType: "video/mp4", attributes: [.Animated]))), .standalone)
+        // A shared GIF converted to mp4 (`preparedShareItem`) carries a video attribute too.
+        let convertedGif = self.file(mimeType: "video/mp4", attributes: [.Video(duration: 1.0, size: PixelDimensions(width: 100, height: 100), flags: [.supportsStreaming], preloadSize: nil, coverTime: nil, videoCodec: nil), .Animated, .FileName(fileName: "animation.mp4")])
+        XCTAssertEqual(shareItemGroupingKind(self.item(convertedGif)), .standalone)
+        XCTAssertEqual(shareItemGroupingKind(self.item(self.file(mimeType: "image/webp", attributes: [.Sticker(displayText: "", packReference: nil, maskData: nil)]))), .standalone)
+    }
+
+    func testDocumentsAndMusicAndText() {
+        XCTAssertEqual(shareItemGroupingKind(self.item(self.file(mimeType: "application/pdf", attributes: [.FileName(fileName: "a.pdf")]))), .file)
+        XCTAssertEqual(shareItemGroupingKind(self.item(self.file(mimeType: "audio/mpeg", attributes: [.Audio(isVoice: false, duration: 1, title: "t", performer: "p", waveform: nil)]))), .music)
+        XCTAssertEqual(shareItemGroupingKind(.text("hello")), .text)
     }
 }

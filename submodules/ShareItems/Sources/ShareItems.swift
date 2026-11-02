@@ -446,8 +446,8 @@ enum ShareItemGroupingKind: Equatable {
     case visualMedia
     case music
     case file
-    /// A voice message, GIF, sticker or non-file media (a location): sent alone, and the other items are not
-    /// grouped either.
+    /// A round video message, voice message, GIF, sticker or non-file media (a location): sent alone, and the other
+    /// items are not grouped either.
     case standalone
     case text
 }
@@ -460,10 +460,11 @@ func shareItemGroupingKind(_ item: PreparedShareItemContent) -> ShareItemGroupin
         if reference.media is TelegramMediaImage {
             return .visualMedia
         } else if let file = reference.media as? TelegramMediaFile {
-            if file.isVideo {
-                return .visualMedia
-            } else if file.isVoice || file.isAnimated || file.isSticker {
+            // A GIF is converted to an animated mp4, which is a video as well: check for it first.
+            if file.isInstantVideo || file.isVoice || file.isAnimated || file.isSticker {
                 return .standalone
+            } else if file.isVideo {
+                return .visualMedia
             } else if file.isMusic {
                 return .music
             } else if let fileName = file.fileName?.lowercased(), fileName.hasPrefix(".mp3") || fileName.hasPrefix("m4a") {

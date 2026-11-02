@@ -127,9 +127,41 @@ final class StandaloneSendGroupingTests: StateSyncTestCase {
         let allIds = (Int64(1) ... 12).map { 0x5000 + $0 }
         XCTAssertEqual(self.offsets(of: Self.inputSingleMediaConstructor, in: sends[0].payload).count, 10)
         XCTAssertEqual(self.photoIds(allIds, in: sends[0].payload), Array(allIds[0 ..< 10]))
-        XCTAssertEqual(self.offsets(of: Data("album caption".utf8), in: sends[0].payload).count, 1)
+        let captionOffsets = self.offsets(of: Data("album caption".utf8), in: sends[0].payload)
+        let singleMediaOffsets = self.offsets(of: Self.inputSingleMediaConstructor, in: sends[0].payload)
+        XCTAssertEqual(captionOffsets.count, 1)
+        if let captionOffset = captionOffsets.first, singleMediaOffsets.count > 1 {
+            XCTAssertTrue(singleMediaOffsets[0] < captionOffset && captionOffset < singleMediaOffsets[1], "the caption is on the album's first item")
+        }
         XCTAssertEqual(self.offsets(of: Self.inputSingleMediaConstructor, in: sends[1].payload).count, 2)
         XCTAssertEqual(self.photoIds(allIds, in: sends[1].payload), Array(allIds[10 ..< 12]))
+    }
+
+    /// An album of silent paid messages: the album is silent and pays the price of every message in it.
+    func testAGroupedPaidSilentAlbum() {
+        self.launchIdle()
+        let peerId = self.seedUserChat(502)
+
+        let messages = [Int64(0x7001), 0x7002, 0x7003].map { id -> StandaloneSendEnqueueMessage in
+            var message = self.mediaMessage(id, groupingKey: 77)
+            message.isSilent = true
+            message.sendPaidMessageStars = StarsAmount(value: 5, nanos: 0)
+            return message
+        }
+        self.send(messages, to: peerId)
+
+        let sends = self.server.requests.filter { $0.name == Self.sendMedia || $0.name == Self.sendMultiMedia }
+        XCTAssertEqual(sends.map(\.name), [Self.sendMultiMedia])
+        guard let payload = sends.first?.payload, payload.count > 16 else {
+            return
+        }
+        // `messages.sendMultiMedia#1bf89d74 flags:# …`: the flags follow the constructor; `allow_paid_stars:flags.21?long`
+        // is the last field.
+        let flags = payload.subdata(in: payload.startIndex + 4 ..< payload.startIndex + 8).withUnsafeBytes { $0.loadUnaligned(as: Int32.self) }
+        let allowPaidStars = payload.subdata(in: payload.endIndex - 8 ..< payload.endIndex).withUnsafeBytes { $0.loadUnaligned(as: Int64.self) }
+        XCTAssertNotEqual(flags & (1 << 5), 0, "silent")
+        XCTAssertNotEqual(flags & (1 << 21), 0, "allow_paid_stars")
+        XCTAssertEqual(allowPaidStars, 15)
     }
 
     /// Messages without a key are sent one by one, in order.
