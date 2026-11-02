@@ -151,8 +151,11 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
 - (BOOL)loadDefault:(NSError **)error {
     try {
         auto path=[&](const char *name){return std::string([_resources stringByAppendingPathComponent:[NSString stringWithUTF8String:name]].UTF8String);};
-        CharacterInstance next;next.setModel(_library.model(path("catalog_classic.model.glb"),true));
-        next.applyMaterials(_library.materials(path("catalog_classic.materials.glb")));next.play(_library.animation(path("catalog_classic_wave.animation.glb")),false);next.setEnvironment(_library.scene(path("catalog_classic.scene.glb")));
+        // Exported from the animator's file by Tools/export_utyan.py.
+        CharacterInstance next;next.setModel(_library.model(path("utyan.model.glb"),true));
+        next.applyMaterials(_library.materials(path("utyan.materials.glb")));next.play(_library.animation(path("utyan_hey.animation.glb")),false);
+        next.attach("hair",_library.item(path("utyan_tuft.item.glb"),true));next.applyItemMaterials("hair",_library.materials(path("utyan_tuft_item.materials.glb")));
+        next.playItem("hair",_library.animation(path("utyan_tuft_hey.animation.glb")),false);next.setEnvironment(_library.scene(path("utyan.scene.glb")));
         GPUScene gpu;[self prepareScene:gpu character:next];[self commitCharacter:next scene:gpu];[self resetCamera];return YES;
     }catch(const std::exception &e){if(error)*error=errorFor(e.what());return NO;}
 }
