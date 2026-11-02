@@ -982,6 +982,9 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                             
                                             let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
                                             updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+                                            if let notifySettings = communityFullData.notifySettings {
+                                                transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: notifySettings)])
+                                            }
                                             
                                             let linkedPeers = apiLinkedPeers.map { apiPeer -> CachedCommunityData.CommunityLinkedPeer in
                                                 func boolValue(_ value: Api.Bool?) -> Bool? {

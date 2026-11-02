@@ -7,6 +7,21 @@ import EncryptionProvider
 
 /// The chat list: chat inclusion, pinned chats and pinned saved chats, chat folders.
 extension ReplayContext {
+    /// `updatePeerChatInclusionWithMinTimestamp` only raises the stored minimum and never includes a peer that isn't, so
+    /// a left channel stays out and a dialog whose message is already stored keeps its index.
+    func applyRaiseChatListMinTimestamp(_ peerId: PeerId, _ timestamp: Int32) {
+        updatePeerChatInclusionWithMinTimestamp(transaction: transaction, id: peerId, minTimestamp: timestamp, forceRootGroupIfNotExists: false)
+    }
+
+    /// Lowers a channel's minimum timestamp back to its join date, the value `updatePeers` keeps for it, once the
+    /// channel's poll or reset is replayed. A minimum at or below the join date is left alone.
+    func applyRestoreChatListMinTimestamp(_ peerId: PeerId) {
+        guard let channel = transaction.getPeer(peerId) as? TelegramChannel, case let .ifHasMessagesOrOneOf(groupId, pinningIndex, minTimestamp?) = transaction.getPeerChatListInclusion(peerId), minTimestamp > channel.creationDate else {
+            return
+        }
+        transaction.updatePeerChatListInclusion(peerId, inclusion: .ifHasMessagesOrOneOf(groupId: groupId, pinningIndex: pinningIndex, minTimestamp: channel.creationDate))
+    }
+
     func applyUpdatePeerChatInclusion(_ peerId: PeerId, _ groupId: PeerGroupId, _ changedGroup: Bool) {
         if shouldExcludePeerFromChatList(transaction: transaction, peerId: peerId) {
             transaction.updatePeerChatListInclusion(peerId, inclusion: .notIncluded)

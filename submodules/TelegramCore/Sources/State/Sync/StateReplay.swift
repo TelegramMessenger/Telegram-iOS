@@ -415,6 +415,10 @@ final class ReplayContext {
                     self.applyUpdateMinAvailableMessage(id)
                 case let .UpdatePeerChatInclusion(peerId, groupId, changedGroup):
                     self.applyUpdatePeerChatInclusion(peerId, groupId, changedGroup)
+                case let .RaiseChatListMinTimestamp(peerId, timestamp):
+                    self.applyRaiseChatListMinTimestamp(peerId, timestamp)
+                case let .RestoreChatListMinTimestamp(peerId):
+                    self.applyRestoreChatListMinTimestamp(peerId)
                 case let .EditMessage(id, message):
                     self.applyEditMessage(id, message)
                 case let .UpdateMessagePoll(pollId, apiPoll, results):

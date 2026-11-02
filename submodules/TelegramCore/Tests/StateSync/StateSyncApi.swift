@@ -145,9 +145,13 @@ enum StateSyncApi {
         return .updateDeleteChannelMessages(.init(channelId: channelId, messages: messages, pts: pts, ptsCount: ptsCount))
     }
 
-    /// `updateChannelTooLong#108d941f`: `pts` flags.0.
-    static func updateChannelTooLong(channelId: Int64, pts: Int32?) -> Api.Update {
-        return .updateChannelTooLong(.init(flags: pts != nil ? (1 << 0) : 0, channelId: channelId, pts: pts))
+    /// `updateChannelTooLong#0f4e4e5a`: `pts` flags.0, the last message's id and date flags.1 (layer 234).
+    static func updateChannelTooLong(channelId: Int64, pts: Int32?, lastMessage: (id: Int32, date: Int32)? = nil) -> Api.Update {
+        var flags: Int32 = pts != nil ? (1 << 0) : 0
+        if lastMessage != nil {
+            flags |= 1 << 1
+        }
+        return .updateChannelTooLong(.init(flags: flags, channelId: channelId, pts: pts, lastMsgId: lastMessage?.id, lastMsgDate: lastMessage?.date))
     }
 
     /// `updatePinnedForumTopics#def143d0`: without `order` (flags.0) the update only says the pinned topics changed;
