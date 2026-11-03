@@ -436,6 +436,20 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             if isLoading {
                 self.cancelLoadingPlaceholderHandOff()
                 if useLoadingPlaceholder {
+                    let placeholderState: ChatLoadingPlaceholderState
+                    if let current = self.loadingPlaceholderNode {
+                        placeholderState = current.isHandingOver ? .handingOver : .shown
+                    } else {
+                        placeholderState = .none
+                    }
+                    // Shown again from the opacity the replaced one had reached.
+                    var replacedPlaceholderOpacity: CGFloat?
+                    if case .replace = chatLoadingPlaceholderActionOnLoading(placeholderState), let current = self.loadingPlaceholderNode {
+                        replacedPlaceholderOpacity = CGFloat(current.layer.presentation()?.opacity ?? 0.0)
+                        self.loadingPlaceholderNode = nil
+                        current.removeFromSupernode()
+                    }
+                    
                     let loadingPlaceholderNode: ChatLoadingPlaceholderNode
                     if let current = self.loadingPlaceholderNode {
                         loadingPlaceholderNode = current
@@ -465,6 +479,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     }
                     loadingPlaceholderNode.alpha = 1.0
                     loadingPlaceholderNode.isHidden = false
+                    if let replacedPlaceholderOpacity {
+                        loadingPlaceholderNode.layer.animateAlpha(from: replacedPlaceholderOpacity, to: 1.0, duration: 0.15)
+                    }
                 } else {
                     self.historyNodeContainer.supernode?.insertSubnode(self.loadingNode, belowSubnode: self.historyNodeContainer)
                     self.loadingNode.isHidden = false
@@ -555,10 +572,14 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.historyNode.forEachItemHeaderNode { headerNode in
             headerNode.recursivelyEnsureDisplaySynchronously(true)
         }
-        loadingPlaceholderNode.animateOut(self.historyNode, completion: { [weak self] in
-            if let strongSelf = self {
-                strongSelf.loadingPlaceholderNode?.removeFromSupernode()
-                strongSelf.loadingPlaceholderNode = nil
+        loadingPlaceholderNode.animateOut(self.historyNode, completion: { [weak self, weak loadingPlaceholderNode] in
+            guard let self, let loadingPlaceholderNode else {
+                return
+            }
+            // Only this placeholder: loading again meanwhile replaced it with a new one.
+            loadingPlaceholderNode.removeFromSupernode()
+            if self.loadingPlaceholderNode === loadingPlaceholderNode {
+                self.loadingPlaceholderNode = nil
             }
         })
         return true

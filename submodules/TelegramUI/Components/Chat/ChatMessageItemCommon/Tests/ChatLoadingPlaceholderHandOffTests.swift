@@ -32,3 +32,19 @@ final class ChatLoadingPlaceholderHandOffTests: XCTestCase {
         XCTAssertTrue(chatLoadingPlaceholderMayHandOff(awaitsRows: false, displayedRowFrames: [], historyBounds: self.bounds, waitedSeconds: 0.0))
     }
 }
+
+/// Loading again keeps a placeholder that is shown, but replaces one that is already handing over: that one is fading
+/// out and is removed when its fade ends, so kept, the history would reload with no placeholder (issue #113).
+final class ChatLoadingPlaceholderOnLoadingTests: XCTestCase {
+    func testNoPlaceholderIsCreated() {
+        XCTAssertEqual(chatLoadingPlaceholderActionOnLoading(.none), .create)
+    }
+
+    func testAShownPlaceholderIsKept() {
+        XCTAssertEqual(chatLoadingPlaceholderActionOnLoading(.shown), .keep)
+    }
+
+    func testAPlaceholderHandingOverIsReplaced() {
+        XCTAssertEqual(chatLoadingPlaceholderActionOnLoading(.handingOver), .replace)
+    }
+}

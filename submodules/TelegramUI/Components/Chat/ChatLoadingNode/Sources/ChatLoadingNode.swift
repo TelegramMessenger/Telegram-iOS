@@ -360,6 +360,10 @@ public final class ChatLoadingPlaceholderNode: ASDisplayNode {
     }
         
     private var didAnimateOut = false
+    /// Whether it has started fading out into the history (`animateOut`); it is not shown again after that.
+    public var isHandingOver: Bool {
+        return self.didAnimateOut
+    }
     public func animateOut(_ historyNode: ChatHistoryListNode, completion: @escaping () -> Void = {}) {
         guard let (size, isSidebarOpen, insets, _) = self.validLayout else {
             return

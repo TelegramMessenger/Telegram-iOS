@@ -19,3 +19,31 @@ public func chatLoadingPlaceholderMayHandOff(awaitsRows: Bool, displayedRowFrame
         return !frame.isEmpty && frame.intersects(historyBounds)
     })
 }
+
+/// The chat's loading placeholder when loading starts (again).
+public enum ChatLoadingPlaceholderState {
+    case none
+    case shown
+    /// Fading out into the rows (`ChatLoadingPlaceholderNode.animateOut`); it is removed when the fade ends.
+    case handingOver
+}
+
+public enum ChatLoadingPlaceholderLoadingAction {
+    case create
+    case keep
+    case replace
+}
+
+/// What loading does to the placeholder. A placeholder that is handing over cannot be kept: its fade-out stays applied
+/// and its end removes it, so the history would reload behind no placeholder and its rows pop in after an empty gap
+/// (a forum topic whose history reloads right after its first messages, issue #113). It is replaced by a fresh one.
+public func chatLoadingPlaceholderActionOnLoading(_ state: ChatLoadingPlaceholderState) -> ChatLoadingPlaceholderLoadingAction {
+    switch state {
+    case .none:
+        return .create
+    case .shown:
+        return .keep
+    case .handingOver:
+        return .replace
+    }
+}
