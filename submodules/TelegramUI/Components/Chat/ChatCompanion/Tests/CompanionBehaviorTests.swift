@@ -107,6 +107,22 @@ final class CompanionBehaviorTests: XCTestCase {
         XCTAssertEqual(self.puppet.look.weight, 0)
     }
 
+    func testTypingFollowsTheCaretAndThePeersStatus() {
+        self.behavior.setUserTypingLook(yaw: -0.6, pitch: -0.4)
+        self.behavior.setPeerTypingLook(yaw: -0.3, pitch: 0.3)
+        XCTAssertEqual(self.puppet.look.weight, 0, "a target alone draws no look")
+        self.behavior.handle(.peerTyping(true))
+        XCTAssertEqual(self.puppet.look.yaw, -0.3, "the peer typing: toward the header")
+        self.behavior.handle(.userTyping(true))
+        XCTAssertEqual(self.puppet.look.yaw, -0.6, "the user typing wins: toward the caret")
+        self.behavior.setUserTypingLook(yaw: -0.2, pitch: -0.4)
+        XCTAssertEqual(self.puppet.look.yaw, -0.2, "and follows it as it moves")
+        self.behavior.clearUserTypingLook()
+        XCTAssertEqual(self.puppet.look.yaw, -0.25, "without a caret, the default look down")
+        self.behavior.handle(.userTyping(false))
+        XCTAssertEqual(self.puppet.look.pitch, 0.3)
+    }
+
     func testFallsAsleepAndWakes() {
         self.run(CompanionBehavior.sleepDelay + 1)
         XCTAssertEqual(self.behavior.mood, .asleep)

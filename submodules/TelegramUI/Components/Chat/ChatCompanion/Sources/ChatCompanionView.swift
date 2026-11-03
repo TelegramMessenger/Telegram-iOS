@@ -77,6 +77,8 @@ public final class ChatCompanionView: UIView {
     private var pettingDirection: CGFloat = 0
     private var pettingReversals = 0
     private var isPetting = false
+    private var userTypingTarget: CGPoint?
+    private var peerTypingTarget: CGPoint?
 
     public override init(frame: CGRect) {
         super.init(frame: frame)
@@ -164,6 +166,7 @@ public final class ChatCompanionView: UIView {
     private func attach(_ renderer: CompanionRenderer) {
         self.renderer = renderer
         self.behavior = CompanionBehavior(puppet: renderer)
+        self.applyTypingTargets()
         self.updateRendering()
     }
 
@@ -311,6 +314,46 @@ public final class ChatCompanionView: UIView {
         }
         if let part = self.part(at: gesture.location(in: self)) {
             self.behavior?.handle(.tap(part))
+        }
+    }
+
+    /// The depth a target on the screen is looked at from: about a screen's width, so a caret crossing the composer
+    /// turns the head gradually rather than to its limit at once.
+    private static let screenTargetDepth: CGFloat = 350.0
+
+    /// The look toward a point of this view (the caret, the header's status), from the character's head.
+    private func screenLook(toward point: CGPoint) -> (yaw: Float, pitch: Float) {
+        let dx = point.x - self.bounds.midX
+        let dy = point.y - self.bounds.height * 0.35
+        let depth = ChatCompanionView.screenTargetDepth
+        return (Float(atan(dx / depth)), Float(atan(-dy / depth)))
+    }
+
+    /// Where the composer's caret is, in this view's coordinates, looked at while the user types; nil when unknown.
+    public func setUserTypingTarget(_ point: CGPoint?) {
+        self.userTypingTarget = point
+        self.applyTypingTargets()
+    }
+
+    /// Where the header shows the peer typing, in this view's coordinates; nil when unknown.
+    public func setPeerTypingTarget(_ point: CGPoint?) {
+        self.peerTypingTarget = point
+        self.applyTypingTargets()
+    }
+
+    private func applyTypingTargets() {
+        guard let behavior = self.behavior else { return }
+        if let point = self.userTypingTarget {
+            let look = self.screenLook(toward: point)
+            behavior.setUserTypingLook(yaw: look.yaw, pitch: look.pitch)
+        } else {
+            behavior.clearUserTypingLook()
+        }
+        if let point = self.peerTypingTarget {
+            let look = self.screenLook(toward: point)
+            behavior.setPeerTypingLook(yaw: look.yaw, pitch: look.pitch)
+        } else {
+            behavior.clearPeerTypingLook()
         }
     }
 

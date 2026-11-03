@@ -329,6 +329,20 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     func companionHandle(_ event: CompanionEvent) {
         self.companionView?.handle(event)
     }
+
+    /// Points the companion's typing looks at the composer's caret and at the header's status line.
+    func updateCompanionTypingTargets() {
+        guard let companionView = self.companionView else { return }
+        let caret = self.textInputPanelNode?.currentCaretRect(in: companionView)
+        companionView.setUserTypingTarget(caret.map { CGPoint(x: $0.midX, y: $0.midY) })
+        // The status line is centred under the title, in the lower part of the title's pill.
+        if let titleView = self.controller?.chatTitleView, let pill = titleView.glassPillFrame {
+            let status = titleView.convert(pill, to: companionView)
+            companionView.setPeerTypingTarget(CGPoint(x: status.midX, y: status.minY + status.height * 0.7))
+        } else {
+            companionView.setPeerTypingTarget(nil)
+        }
+    }
     
     private var ignoreUpdateHeight = false
     private var overrideUpdateTextInputHeightTransition: ContainedViewLayoutTransition?
@@ -2975,6 +2989,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 self.contentContainerNode.contentNode.view.insertSubview(companionView, belowSubview: self.navigateButtons.view)
                 companionView.setIsVisible(self.companionIsVisible)
             }
+            self.updateCompanionTypingTargets()
         } else if let companionView = self.companionView {
             self.companionView = nil
             companionView.setIsVisible(false)
@@ -3958,6 +3973,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 self.overrideUpdateTextInputHeightTransition = transition
                 textInputPanelNode.updateInputTextState(chatPresentationInterfaceState.interfaceState.effectiveInputState, keepSendButtonEnabled: keepSendButtonEnabled, extendedSearchLayout: extendedSearchLayout, accessoryItems: chatPresentationInterfaceState.inputTextPanelState.accessoryItems, animated: transition.isAnimated)
                 self.overrideUpdateTextInputHeightTransition = previous
+                // The caret moved: the companion follows it while the user types.
+                self.updateCompanionTypingTargets()
             } else {
                 self.textInputPanelNode?.updateKeepSendButtonEnabled(keepSendButtonEnabled: keepSendButtonEnabled, extendedSearchLayout: extendedSearchLayout, animated: transition.isAnimated)
             }

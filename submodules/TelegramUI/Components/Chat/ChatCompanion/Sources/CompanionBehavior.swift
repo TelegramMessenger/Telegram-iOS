@@ -115,6 +115,9 @@ public final class CompanionBehavior {
     private var glance: (look: Look, remaining: Double)?
     private var peerTyping = false
     private var userTyping = false
+    /// Where the caret is and where the header shows the peer typing, as looks; the defaults when unknown.
+    private var userTypingLook: Look?
+    private var peerTypingLook: Look?
     private var petting = false
     private var appliedLook: Look?
     private var recentTaps: [Double] = []
@@ -188,6 +191,28 @@ public final class CompanionBehavior {
 
     public func clearTouchLook() {
         self.touchLook = nil
+        self.updateLook()
+    }
+
+    /// The look toward the composer's caret, followed while the user types; nil when it is not known.
+    public func setUserTypingLook(yaw: Float, pitch: Float) {
+        self.userTypingLook = Look(yaw: yaw, pitch: pitch, weight: 0.8)
+        self.updateLook()
+    }
+
+    public func clearUserTypingLook() {
+        self.userTypingLook = nil
+        self.updateLook()
+    }
+
+    /// The look toward the header's typing status, while the peer types and the user does not.
+    public func setPeerTypingLook(yaw: Float, pitch: Float) {
+        self.peerTypingLook = Look(yaw: yaw, pitch: pitch, weight: 0.8)
+        self.updateLook()
+    }
+
+    public func clearPeerTypingLook() {
+        self.peerTypingLook = nil
         self.updateLook()
     }
 
@@ -397,8 +422,8 @@ public final class CompanionBehavior {
         if let transient = self.transientLook { return transient.look }
         if let touch = self.touchLook { return touch }
         if self.petting { return Look(yaw: 0.0, pitch: 0.12, weight: 0.8) }
-        if self.userTyping { return Look(yaw: -0.25, pitch: -0.35, weight: 0.8) }
-        if self.peerTyping { return Look(yaw: -0.2, pitch: 0.4, weight: 0.8) }
+        if self.userTyping { return self.userTypingLook ?? Look(yaw: -0.25, pitch: -0.35, weight: 0.8) }
+        if self.peerTyping { return self.peerTypingLook ?? Look(yaw: -0.2, pitch: 0.4, weight: 0.8) }
         if self.mood == .asleep { return Look(yaw: 0.0, pitch: -0.3, weight: 0.6) }
         if let glance = self.glance { return glance.look }
         return nil
