@@ -315,7 +315,23 @@ public final class MediaBoxFileContextV2Impl: MediaBoxFileContext {
             }
         }
         
+        private var isUpdatingRequests = false
+        private var needsRequestsUpdate = false
+
         private func updateRequests() {
+            if self.isUpdatingRequests {
+                self.needsRequestsUpdate = true
+                return
+            }
+            self.isUpdatingRequests = true
+            repeat {
+                self.needsRequestsUpdate = false
+                self.performUpdateRequests()
+            } while self.needsRequestsUpdate
+            self.isUpdatingRequests = false
+        }
+
+        private func performUpdateRequests() {
             var rangesByPriority: [MediaBoxFetchPriority: RangeSet<Int64>] = [:]
             for (index, rangeRequest) in self.rangeRequests.copyItemsWithIndices() {
                 if self.updateRangeRequest(request: rangeRequest) {
