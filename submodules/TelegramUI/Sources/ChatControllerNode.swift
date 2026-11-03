@@ -330,11 +330,16 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.companionView?.handle(event)
     }
 
+    /// Where the composer's caret is, in the companion's coordinates, while the composer is focused.
+    private func companionCaretTarget() -> CGPoint? {
+        guard let companionView = self.companionView, let textInputPanelNode = self.textInputPanelNode, textInputPanelNode.isFocused else { return nil }
+        return textInputPanelNode.currentCaretRect(in: companionView).map { CGPoint(x: $0.midX, y: $0.midY) }
+    }
+
     /// Points the companion's typing looks at the composer's caret and at the header's status line.
     func updateCompanionTypingTargets() {
         guard let companionView = self.companionView else { return }
-        let caret = self.textInputPanelNode?.currentCaretRect(in: companionView)
-        companionView.setUserTypingTarget(caret.map { CGPoint(x: $0.midX, y: $0.midY) })
+        companionView.setUserTypingTarget(self.companionCaretTarget())
         // The status line is centred under the title, in the lower part of the title's pill.
         if let titleView = self.controller?.chatTitleView, let pill = titleView.glassPillFrame {
             let status = titleView.convert(pill, to: companionView)
@@ -2985,6 +2990,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             } else {
                 companionView = ChatCompanionView(frame: companionFrame)
                 companionView.edge = .right
+                companionView.userTypingTargetProvider = { [weak self] in
+                    return self?.companionCaretTarget()
+                }
                 self.companionView = companionView
                 self.contentContainerNode.contentNode.view.insertSubview(companionView, belowSubview: self.navigateButtons.view)
                 companionView.setIsVisible(self.companionIsVisible)
@@ -3973,8 +3981,6 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 self.overrideUpdateTextInputHeightTransition = transition
                 textInputPanelNode.updateInputTextState(chatPresentationInterfaceState.interfaceState.effectiveInputState, keepSendButtonEnabled: keepSendButtonEnabled, extendedSearchLayout: extendedSearchLayout, accessoryItems: chatPresentationInterfaceState.inputTextPanelState.accessoryItems, animated: transition.isAnimated)
                 self.overrideUpdateTextInputHeightTransition = previous
-                // The caret moved: the companion follows it while the user types.
-                self.updateCompanionTypingTargets()
             } else {
                 self.textInputPanelNode?.updateKeepSendButtonEnabled(keepSendButtonEnabled: keepSendButtonEnabled, extendedSearchLayout: extendedSearchLayout, animated: transition.isAnimated)
             }

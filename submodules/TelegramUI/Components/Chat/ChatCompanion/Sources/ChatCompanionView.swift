@@ -78,6 +78,9 @@ public final class ChatCompanionView: UIView {
     private var pettingReversals = 0
     private var isPetting = false
     private var userTypingTarget: CGPoint?
+    /// Where the composer's caret is now, in this view's coordinates; nil while the composer is not focused. Read on
+    /// every frame, as an editor lays out a typed character after the change that reports it.
+    public var userTypingTargetProvider: (() -> CGPoint?)?
     private var peerTypingTarget: CGPoint?
 
     public override init(frame: CGRect) {
@@ -219,6 +222,12 @@ public final class ChatCompanionView: UIView {
     fileprivate func tick(_ link: CADisplayLink) {
         let delta = self.previousTimestamp == 0 ? 0 : min(0.1, link.timestamp - self.previousTimestamp)
         self.previousTimestamp = link.timestamp
+        if let provider = self.userTypingTargetProvider {
+            let target = provider()
+            if target != self.userTypingTarget {
+                self.setUserTypingTarget(target)
+            }
+        }
         self.behavior?.tick(delta)
         self.character.deltaTime = Float(delta)
         self.character.setNeedsUpdate()
@@ -320,10 +329,11 @@ public final class ChatCompanionView: UIView {
     /// Depths a target on the screen is looked at from, per axis: a caret crossing the composer turns the head by
     /// about 0.3 rad, gradually along a line of text.
     private static let screenTargetYawDepth: CGFloat = 750.0
-    private static let screenTargetPitchDepth: CGFloat = 450.0
-    /// The renderer's own limit. A head turned to the side tilts less (`screenTargetTiltPerTurn` of it per radian of
-    /// turn), as at a farther target: looking straight down at the caret is the deepest look.
-    private static let screenTargetMaxPitch: Float = 0.45
+    private static let screenTargetPitchDepth: CGFloat = 300.0
+    /// The renderer's own limits: nearly straight down at the caret, less far up. A head turned to the side tilts less
+    /// (`screenTargetTiltPerTurn` of it per radian of turn), as at a farther target.
+    private static let screenTargetMaxPitchDown: Float = 1.0
+    private static let screenTargetMaxPitchUp: Float = 0.45
     private static let screenTargetTiltPerTurn: Float = 0.6
 
     /// The look toward a point of this view (the caret, the header's status), from the character's head.
@@ -331,8 +341,8 @@ public final class ChatCompanionView: UIView {
         let dx = point.x - self.bounds.midX
         let dy = point.y - self.bounds.height * 0.35
         let yaw = Float(atan(dx / ChatCompanionView.screenTargetYawDepth))
-        let maxPitch = ChatCompanionView.screenTargetMaxPitch
-        var pitch = max(-maxPitch, min(maxPitch, Float(atan(-dy / ChatCompanionView.screenTargetPitchDepth))))
+        var pitch = Float(atan(-dy / ChatCompanionView.screenTargetPitchDepth))
+        pitch = max(-ChatCompanionView.screenTargetMaxPitchDown, min(ChatCompanionView.screenTargetMaxPitchUp, pitch))
         pitch *= max(0, 1 - ChatCompanionView.screenTargetTiltPerTurn * abs(yaw))
         return (yaw, pitch)
     }

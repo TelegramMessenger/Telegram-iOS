@@ -14,9 +14,11 @@ secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISetti
   on a background queue and the character fades in when ready; a closed chat leaves its renderer for the next one,
   which then shows it from the first frame.
   A fast swipe toward its edge tucks it away, a tap brings it back.
-- Typing looks follow screen points: the composer's caret while the user types, the title pill's status line while the
-  peer does (`ChatControllerNode.updateCompanionTypingTargets`, on every input-state change, layout and title
-  activity update). `ChatCompanionView` turns a point into a look from a depth per axis
+- Typing looks follow screen points: the composer's caret while the user types, read on every companion frame while
+  the composer is focused (`userTypingTargetProvider`: an editor lays out a typed character after the change that
+  reports it, so the input-state change still has the old caret), and the title pill's status line while the peer
+  does (`ChatControllerNode.updateCompanionTypingTargets`, on layout and title activity updates). The look down at the
+  caret is nearly vertical (the renderer allows a pitch down to -1). `ChatCompanionView` turns a point into a look from a depth per axis
   (`screenTargetYawDepth`), so the head moves gradually along a line of text. The renderer tilts the head before it
   turns it, so a turned head looks down rather than leaning.
 - Chat wiring: `ChatControllerNode` (`isCompanionEligible`, layout below the header panels, `sidePanelTopInset`),
