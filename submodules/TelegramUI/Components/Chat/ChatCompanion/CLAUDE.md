@@ -9,7 +9,7 @@ secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISetti
   (`currentLook`), and a one-reaction-per-`reactionSpacing` budget. It drives a `CompanionPuppet`.
 - `ChatCompanionView`: the view; `CompanionRenderer` is its puppet. Renders at 30 fps only while the chat is on
   screen (`setIsVisible`: from `viewWillAppear` to `viewDidDisappear`, so it slides in and out with the chat), into a
-  layer 1.6× the frame so effects are not cut; only the character takes touches. **Nothing heavy runs on the main
+  layer 2× the frame so effects (the kiss's hearts) are not cut; only the character takes touches. **Nothing heavy runs on the main
   thread when a chat opens:** the renderer (shader compile, model, the greeting clip, `CompanionLayer.prepare`) loads
   on a background queue and the character fades in when ready; a closed chat leaves its renderer for the next one,
   which then shows it from the first frame.

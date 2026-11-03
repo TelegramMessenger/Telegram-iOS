@@ -47,8 +47,11 @@ private final class CompanionDisplayLinkTarget: NSObject {
 /// reaction's effects (the kiss's hearts) are not cut at the frame. Swiping it off its edge tucks it away
 /// with a part still showing; a tap brings it back.
 public final class ChatCompanionView: UIView {
-    /// How much wider the render layer is than the frame.
-    private static let overflow: CGFloat = 1.6
+    /// How much wider the render layer is than the frame: room for the kiss's hearts, which float out to the left.
+    private static let overflow: CGFloat = 2.0
+    /// The character's size against the frame, as the render camera's zoom factor times `overflow`: the camera frames
+    /// the character, effects excluded, smaller than the layer, so the wings stay inside the frame.
+    private static let characterScale: CGFloat = 2.0
     /// The share of the width that stays on screen while tucked away.
     private static let tuckedVisibleFraction: CGFloat = 0.3
 
@@ -183,9 +186,7 @@ public final class ChatCompanionView: UIView {
         ChatCompanionView.loadQueue.async { [weak self] in
             var loaded: CompanionRenderer?
             if let renderer = try? CompanionRenderer(device: device, resourceDirectory: directory), (try? renderer.loadDefault()) != nil {
-                // The camera frames the character, effects excluded, to the whole layer; zooming in brings it back
-                // to about the frame's size, a little smaller so the wings stay inside it.
-                renderer.zoom(by: Float(ChatCompanionView.overflow * 0.78))
+                renderer.zoom(by: Float(ChatCompanionView.characterScale / ChatCompanionView.overflow))
                 renderer.preloadClip(CompanionBehavior.Rig.wave)
                 CompanionLayer.prepare(device: device)
                 loaded = renderer
