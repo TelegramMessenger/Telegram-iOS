@@ -28,6 +28,18 @@ struct PostUniforms {Vec4 display,ramp,mask,tint;};
 Vec4 v4(Vec3 v,float w=0){return {v.x,v.y,v.z,w};}
 MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressModeClampToEdge:value==33648?MTLSamplerAddressModeMirrorRepeat:MTLSamplerAddressModeRepeat;}
 }
+@interface CompanionPreparedLook () {
+@public
+    CharacterInstance _character;
+    std::map<std::string,std::shared_ptr<const AnimationClip>> _clips;
+}
+@property(nonatomic, readwrite) NSString *figure;
+@property(nonatomic, readwrite) NSString *hair;
+@property(nonatomic, readwrite) NSDictionary<NSString *, NSString *> *clipNames;
+@end
+@implementation CompanionPreparedLook
+@end
+
 @implementation CompanionRenderer {
     id<MTLDevice> _device;
     id<MTLLibrary> _shaders;
@@ -48,6 +60,9 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
     bool _returningOrbit;
     float _returnYaw,_returnPitch,_returnElapsed;
     Mat4 _viewProjection;bool _hasViewProjection;
+    NSString *_figure,*_hair;
+    NSDictionary<NSString *,NSString *> *_clipNames;
+    std::map<std::string,std::shared_ptr<const AnimationClip>> _lookClips;
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)device resourceDirectory:(NSString *)directory error:(NSError **)error {
     self=[super init];if(!self)return nil; _device=device;_resources=directory;
@@ -150,25 +165,60 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
     _character=std::move(character);_gpu=std::move(scene);_model=_character.model->data.get();
 }
 - (BOOL)loadDefault:(NSError **)error {
+    CompanionPreparedLook *look=[CompanionRenderer prepareLookWithFigure:@"regular" hair:@"tuft" resourceDirectory:_resources error:error];
+    if(!look || ![self applyLook:look error:error])return NO;
+    [self resetCamera];return YES;
+}
++ (CompanionPreparedLook *)prepareLookWithFigure:(NSString *)figure hair:(NSString *)hair resourceDirectory:(NSString *)directory error:(NSError **)error {
     try {
-        auto path=[&](const char *name){return std::string([_resources stringByAppendingPathComponent:[NSString stringWithUTF8String:name]].UTF8String);};
-        // Exported from the animator's file by Tools/export_utyan.py.
-        CharacterInstance next;next.setModel(_library.model(path("utyan.model.glb"),true));
-        next.applyMaterials(_library.materials(path("utyan.materials.glb")));next.play(_library.animation(path("utyan_idle.animation.glb")),false);
-        next.attach("hair",_library.item(path("utyan_tuft.item.glb"),true));next.applyItemMaterials("hair",_library.materials(path("utyan_tuft_item.materials.glb")));
-        next.playItem("hair",_library.animation(path("utyan_tuft_hey.animation.glb")),false);next.setEnvironment(_library.scene(path("utyan.scene.glb")));
-        GPUScene gpu;[self prepareScene:gpu character:next];[self commitCharacter:next scene:gpu];[self resetCamera];return YES;
+        NSData *data=[NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:@"utyan_looks.json"]];check(data!=nil,"The looks manifest is missing");
+        NSDictionary *manifest=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];check([manifest isKindOfClass:[NSDictionary class]],"The looks manifest is invalid");
+        auto entry=[&](NSString *list,NSString *identifier)->NSDictionary*{
+            for(NSDictionary *item in manifest[list])if([item[@"id"] isEqual:identifier])return item;
+            throw std::runtime_error(std::string("Unknown look part: ")+identifier.UTF8String);
+        };
+        NSDictionary *f=entry(@"figures",figure),*h=entry(@"hairs",hair);
+        auto path=[&](NSString *name){return std::string([directory stringByAppendingPathComponent:name].UTF8String);};
+        auto clip=[&](NSString *stem){return std::string([directory stringByAppendingPathComponent:[stem stringByAppendingString:@".animation.glb"]].UTF8String);};
+        AssetLibrary library;
+        CompanionPreparedLook *look=[CompanionPreparedLook new];look.figure=figure;look.hair=hair;
+        CharacterInstance& next=look->_character;
+        next.setModel(library.model(path(f[@"model"]),true));next.applyMaterials(library.materials(path(f[@"materials"])));
+        NSDictionary<NSString *,NSString *> *clips=f[@"clips"];
+        for(NSString *key in clips)look->_clips[clips[key].UTF8String]=library.animation(clip(clips[key]));
+        next.play(look->_clips.at([clips[@"utyan_idle"] UTF8String]),false);
+        next.attach("hair",library.item(path(h[@"item"]),true));next.applyItemMaterials("hair",library.materials(path(h[@"materials"])));
+        if(NSString *itemHey=h[@"clips"][@"utyan_hey"])next.playItem("hair",library.animation(clip(itemHey)),false);
+        next.setEnvironment(library.scene(path(@"utyan.scene.glb")));
+        look.clipNames=clips;return look;
+    }catch(const std::exception &e){if(error)*error=errorFor(e.what());return nil;}
+}
+- (BOOL)applyLook:(CompanionPreparedLook *)look error:(NSError **)error {
+    try {
+        CharacterInstance next=look->_character;
+        if(_model)next.adoptLiveState(_character);
+        GPUScene gpu;[self prepareScene:gpu character:next];[self commitCharacter:next scene:gpu];
+        _figure=look.figure;_hair=look.hair;_clipNames=look.clipNames;_lookClips=look->_clips;return YES;
     }catch(const std::exception &e){if(error)*error=errorFor(e.what());return NO;}
+}
+- (NSString *)figure {return _figure;}
+- (NSString *)hair {return _hair;}
+// A clip name of the regular duck stands for the figure's own clip; the clip comes from the look when it has it.
+- (std::shared_ptr<const AnimationClip>)clipNamed:(NSString *)clip {
+    NSString *name=_clipNames[clip]?:clip;
+    auto found=_lookClips.find(name.UTF8String);
+    if(found!=_lookClips.end())return found->second;
+    return _library.animation([self resource:name suffix:".animation.glb"]);
 }
 - (std::string)resource:(NSString *)name suffix:(const char *)suffix {
     return std::string([_resources stringByAppendingPathComponent:[name stringByAppendingString:[NSString stringWithUTF8String:suffix]]].UTF8String);
 }
 - (void)preloadClip:(NSString *)clip {
-    try{_library.animation([self resource:clip suffix:".animation.glb"]);}catch(const std::exception &e){NSLog(@"Companion: %s",e.what());}
+    try{[self clipNamed:clip];}catch(const std::exception &e){NSLog(@"Companion: %s",e.what());}
 }
 - (float)playOnce:(NSString *)clip {
     try {
-        check(_model!=nullptr,"Load a character first");auto value=_library.animation([self resource:clip suffix:".animation.glb"]);
+        check(_model!=nullptr,"Load a character first");auto value=[self clipNamed:clip];
         float duration=value->data->duration;_character.playOnce(std::move(value),.2f,.35f);return duration;
     }catch(const std::exception &e){NSLog(@"Companion: %s",e.what());return 0;}
 }

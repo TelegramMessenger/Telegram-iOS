@@ -261,6 +261,18 @@ void CharacterInstance::pulseExpression(const std::string& node,const std::strin
     e.pulseElapsed=0;e.pulseDuration=std::max(seconds,.01f);e.pulsePeak=std::clamp(peak,0.f,1.f);
 }
 void CharacterInstance::clearExpressions() {for(auto& e:expressions)e.target=0;}
+void CharacterInstance::adoptLiveState(const CharacterInstance& from) {
+    require(bool(model),"Select a model first");
+    liveliness=from.liveliness;expressions.clear();
+    if(!from.model)return;
+    for(const auto& e:from.expressions) {
+        const auto& source=from.model->data->restNodes()[e.node];
+        int node=nodeIndex(source.id);if(node<0)continue;
+        const auto& ids=model->data->restNodes()[node].morphIds;
+        auto it=std::find(ids.begin(),ids.end(),source.morphIds[e.morph]);if(it==ids.end())continue;
+        Expression copy=e;copy.node=node;copy.morph=int(it-ids.begin());expressions.push_back(copy);
+    }
+}
 void CharacterInstance::applyExpressions() {
     std::map<int,float> strongest;
     for(const auto& e:expressions)strongest[e.node]=std::max(strongest[e.node],e.value());

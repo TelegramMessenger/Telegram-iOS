@@ -106,6 +106,9 @@ public:
     void setExpression(const std::string& node,const std::string& morph,float weight,float speed);
     void pulseExpression(const std::string& node,const std::string& morph,float peak,float seconds);
     void clearExpressions();
+    // Takes over another instance's face (by node and morph id), head turn and breathing: a look change keeps what
+    // the duck is doing. Expressions this model cannot show are dropped.
+    void adoptLiveState(const CharacterInstance& from);
     int nodeIndex(const std::string& id)const;
     void setEnvironment(std::shared_ptr<const SceneAsset>);
     void advance(float seconds);

@@ -166,6 +166,34 @@ int main(int argc, char** argv) {
     if (heights.count("regular") && heights.count("muscular")) {
         CHECK_TRUE(heights["muscular"] > heights["regular"] * 1.1f);
     }
+    // A look change keeps what the duck is doing: its face (by node and morph name), head turn and breathing.
+    try {
+        CharacterInstance from, to;
+        from.setModel(library.model(directory + "/utyan.model.glb", false));
+        from.setExpression("mesh/eye.L", "closed_t", 1, 1.2f);
+        from.setExpression("mesh/beak", "closed", 1, 1.2f);
+        from.advance(2.0f);
+        from.liveliness.targetYaw = 0.3f;
+        from.liveliness.targetIdle = 0.45f;
+        to.setModel(library.model(directory + "/utyan_muscular.model.glb", false));
+        to.adoptLiveState(from);
+        CHECK_TRUE(to.expressions.size() == 2);
+        for (const auto& e : to.expressions) {
+            const auto& node = to.model->data->restNodes()[e.node];
+            CHECK_TRUE((node.id == "mesh/eye.L" && node.morphIds[e.morph] == "closed_t") ||
+                       (node.id == "mesh/beak" && node.morphIds[e.morph] == "closed"));
+            CHECK_TRUE(e.target == 1.0f && e.current > 0.9f);
+        }
+        CHECK_TRUE(to.liveliness.targetYaw == 0.3f && to.liveliness.targetIdle == 0.45f);
+        // A morph the new figure lacks is dropped, not an error.
+        CharacterInstance lashes;
+        lashes.setModel(library.model(directory + "/utyan.model.glb", false));
+        lashes.adoptLiveState(to);
+        CHECK_TRUE(lashes.expressions.size() == 2);
+    } catch (const std::exception& e) {
+        std::printf("FAIL adoptLiveState: %s\n", e.what());
+        failures++;
+    }
     std::printf(failures ? "FAILED %d\n" : "ALL OK\n", failures);
     return failures ? 1 : 0;
 }

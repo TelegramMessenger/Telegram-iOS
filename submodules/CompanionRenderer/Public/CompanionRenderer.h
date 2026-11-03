@@ -6,11 +6,23 @@ typedef NS_ENUM(NSInteger, CompanionComponentKind) {
     CompanionComponentModel, CompanionComponentAnimation, CompanionComponentMaterials,
     CompanionComponentItem, CompanionComponentItemMaterials, CompanionComponentScene, CompanionComponentItemAnimation
 };
+// A look (figure and hairstyle, by utyan_looks.json id) loaded and decoded, ready to apply. Made on any thread.
+@interface CompanionPreparedLook : NSObject
+@property(nonatomic, readonly) NSString *figure;
+@property(nonatomic, readonly) NSString *hair;
+@end
+
 @interface CompanionRenderer : NSObject
 - (nullable instancetype)initWithDevice:(id<MTLDevice>)device resourceDirectory:(NSString *)directory error:(NSError **)error;
 - (BOOL)setComponentAtURL:(nullable NSURL *)url kind:(CompanionComponentKind)kind socket:(nullable NSString *)socket error:(NSError **)error;
 // Utyan in the neutral pose with the tuft, looping `utyan_idle`.
 - (BOOL)loadDefault:(NSError **)error;
+// Reads and decodes a look: safe on any thread (it touches no renderer state).
++ (nullable CompanionPreparedLook *)prepareLookWithFigure:(NSString *)figure hair:(NSString *)hair resourceDirectory:(NSString *)directory error:(NSError **)error NS_SWIFT_NAME(prepareLook(figure:hair:resourceDirectory:));
+// Wears a prepared look, keeping the face, head turn and breathing; a clip playing once is dropped. Main thread.
+- (BOOL)applyLook:(CompanionPreparedLook *)look error:(NSError **)error NS_SWIFT_NAME(applyLook(_:));
+@property(nonatomic, readonly, nullable) NSString *figure;
+@property(nonatomic, readonly, nullable) NSString *hair;
 + (NSArray<NSDictionary *> *)presets;
 - (BOOL)applyPreset:(NSString *)identifier files:(NSDictionary<NSString *, NSURL *> *)files error:(NSError **)error NS_SWIFT_NAME(applyPreset(_:files:));
 - (NSArray<NSDictionary *> *)componentRows;
@@ -20,7 +32,8 @@ typedef NS_ENUM(NSInteger, CompanionComponentKind) {
 - (void)zoomBy:(float)factor;
 - (void)resetCamera;
 
-// Behavior. Clip and item names are bundled resources without their suffix ("utyan_kiss").
+// Behavior. Clip and item names are bundled resources without their suffix ("utyan_kiss"); the regular duck's clip
+// names stand for the current figure's own clips.
 // Reads a clip ahead of its first `playOnce`, which then does not parse it (a load may run off the main thread
 // before the renderer is first used).
 - (void)preloadClip:(NSString *)clip NS_SWIFT_NAME(preloadClip(_:));
