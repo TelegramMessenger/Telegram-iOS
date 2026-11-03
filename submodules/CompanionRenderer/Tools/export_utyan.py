@@ -82,10 +82,12 @@ FIGURES = [
     dict(id='chubby', gender='boy', name='Chubby', collection='DUCK_fat', root='NULL.002', rig='hand.IK.L.006',
          body='body.015', slots=figure_slots('body.015', 'wing.L.002', 'wing.R.003', 'beak_hey_3d.018',
                                              {'eye.L.015': 'eye.L', 'eye.R.022': 'eye.R'}),
+         mirrored_wing='wing.R.003',
          parts={('beak_hey_3d.018', 'darkred'): 'beak.mouth', ('beak_hey_3d.018', 'white'): 'beak.teeth'}),
     dict(id='muscular', gender='boy', name='Muscular', collection='DUCK_blv_CHAD', root='NULL.015', rig='hand.IK.L.023',
          body='body.029', slots=figure_slots('body.029', 'wing.L.011', 'wing.R.012', 'beak_hey_3d.035',
                                              {'eye.L.030': 'eye.L', 'eye.R.041': 'eye.R'}),
+         mirrored_wing='wing.R.012',
          parts={('beak_hey_3d.035', 'darkred.002'): 'beak.mouth', ('beak_hey_3d.035', 'white.002'): 'beak.teeth'}),
     dict(id='classic', gender='girl', name='Regular', collection='DUCK_CHMOKE', root='NULL.009', rig='hand.IK.L.017',
          body='body.020', slots=figure_slots('body.020', 'wing.L.006', 'wing.R.007', 'beak_hey_3d.029',
@@ -1224,6 +1226,26 @@ def split_sides(obj, slots, collection, center_object, parents):
     return halves
 
 
+def split_mirrored_wing(obj, collection, body):
+    """Both wings from a wing mirrored across the body (the mirror first, so the copy is skinned by the mirrored
+    vertex groups, as Blender deforms it): cut in two, each half named by the side it is posed on."""
+    halves = split_sides(obj, ('wings.L', 'wings.R'), collection, body, {'wings.L': obj.parent, 'wings.R': obj.parent})
+    center = bpy.data.objects[body].matrix_world.translation.x
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    named = []
+    for part, slot in halves:
+        evaluated = part.evaluated_get(depsgraph)
+        mesh = evaluated.to_mesh()
+        x = sum((evaluated.matrix_world @ v.co).x for v in mesh.vertices) / len(mesh.vertices)
+        evaluated.to_mesh_clear()
+        slot = 'wings.L' if (x > center) == LEFT_IS_PLUS_X else 'wings.R'
+        part.name = f'{obj.name}.{slot}'
+        named.append((part, slot))
+    assert sorted(slot for _, slot in named) == ['wings.L', 'wings.R'], f'{obj.name}: both halves pose on one side'
+    return named
+
+
 def drop_body_mirrors(meshes, body):
     """A wing mirrored across the body doubles the other wing, which the copy has as a mesh of its own."""
     for obj in meshes:
@@ -1303,10 +1325,21 @@ for spec in sorted(FIGURES, key=lambda f: 'reuse' in f):
         for key, tracks in (('utyan_idle', idle_tracks), ('utyan_hey', hey_tracks), ('utyan_kiss', kiss_tracks)):
             write_clip(clip_stems[key], figure['rig'], retarget(tracks, figure))
         continue
-    meshes = objects(list(spec['slots']) + list(spec.get('split', {})))
-    drop_body_mirrors(meshes, spec['body'])
-    figure_slot_of = prepare(meshes, spec['collection'], {**spec['slots'], **{k: None for k in spec.get('split', {})}},
+    slots, wing = spec['slots'], spec.get('mirrored_wing')
+    if wing:
+        # The copy's left wing is its right one mirrored across the body; its own left wing hides inside the body.
+        slots = {name: slot for name, slot in slots.items() if slot not in ('wings.L', 'wings.R')}
+        mirror = bpy.data.objects[wing].modifiers
+        mirror.move(next(i for i, m in enumerate(mirror) if m.type == 'MIRROR'), 0)
+    meshes = objects(list(slots) + list(spec.get('split', {})) + ([wing] if wing else []))
+    drop_body_mirrors([obj for obj in meshes if obj.name != wing], spec['body'])
+    figure_slot_of = prepare(meshes, spec['collection'],
+                             {**slots, **{k: None for k in list(spec.get('split', {})) + ([wing] if wing else [])}},
                              spec['parts'], HEY_FRAMES[0])
+    if wing:
+        del figure_slot_of[bpy.data.objects[wing]]
+        for part, slot in split_mirrored_wing(bpy.data.objects[wing], spec['collection'], spec['body']):
+            figure_slot_of[part] = slot
     split_parts = {}
     for name, sides in spec.get('split', {}).items():
         obj = bpy.data.objects[name]
