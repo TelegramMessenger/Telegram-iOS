@@ -279,7 +279,8 @@ generation exactly as the text bubble does — extract specs, read
   path has always baked and it keeps the editor WYSIWYG against the sent message. **The bubbles recolour it at
   display time** (`MessageSyntaxHighlightPalette`, TextFormat; issue #136): under light text each of the seven
   stored colours names a token kind, which is drawn in libprisma's dark-palette colour for it, lightened (hue
-  kept) until it reads at 4.5:1 on the bubble's gradient under the block's fill. Under dark text the stored
+  kept) until it reads at 4.5:1 on the bubble's gradient under the block's fill (at 0.8 of the text's own contrast
+  where the text reads below 5.6:1, as white does on the Day theme's blue bubble). Under dark text the stored
   colours are shown as they are. The plain bubble passes it to `stringWithAppliedEntities(codeSyntaxPalette:)`,
   the rich one through `InstantPageTheme.codeSyntaxPalette`; the composer and full-page Instant View show the
   stored colours.

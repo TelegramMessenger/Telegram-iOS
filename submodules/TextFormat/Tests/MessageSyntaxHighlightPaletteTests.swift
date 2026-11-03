@@ -49,14 +49,24 @@ final class MessageSyntaxHighlightPaletteTests: XCTestCase {
         }
     }
 
-    /// The token kinds stay apart: no two of them collapse to one colour.
+    /// The token kinds stay apart: every two of them, and each from plain text, at least 24 apart in sRGB (0...255 per
+    /// channel; the closest pair on this bubble, comment and punctuation, is ~35).
     func testTokenKindsStayDistinct() {
         guard let palette = MessageSyntaxHighlightPalette(textColor: .white, bubbleFills: [nightOutgoingBubble], blockFillColor: darkBlockFill) else {
             return XCTFail("white text takes a palette")
         }
-        let colors = Set(storedColors.map { palette.color(forStoredColor: Int32(bitPattern: $0)).rgb })
-        XCTAssertEqual(colors.count, storedColors.count)
-        XCTAssertFalse(colors.contains(0xffffff), "a token must not turn into plain text")
+        func distance(_ lhs: UInt32, _ rhs: UInt32) -> Double {
+            let dr = Double(Int((lhs >> 16) & 0xff) - Int((rhs >> 16) & 0xff))
+            let dg = Double(Int((lhs >> 8) & 0xff) - Int((rhs >> 8) & 0xff))
+            let db = Double(Int(lhs & 0xff) - Int(rhs & 0xff))
+            return (dr * dr + dg * dg + db * db).squareRoot()
+        }
+        let colors = storedColors.map { palette.color(forStoredColor: Int32(bitPattern: $0)).rgb } + [0xffffff]
+        for i in 0 ..< colors.count {
+            for j in i + 1 ..< colors.count {
+                XCTAssertGreaterThanOrEqual(distance(colors[i], colors[j]), 24.0, String(format: "%06x / %06x", colors[i], colors[j]))
+            }
+        }
     }
 
     /// The Night incoming bubble is near-black, where libprisma's own dark palette already reads: it is used as is (the
