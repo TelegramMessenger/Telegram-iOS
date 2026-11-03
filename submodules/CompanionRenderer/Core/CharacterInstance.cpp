@@ -306,6 +306,8 @@ bool CharacterInstance::applyLiveliness() {
         rotateInCharacterSpace(nodeIndex("bone/head"),{1,0,0},.03f*l.idle*std::sin(tau*.31f*l.phase+1));
         body.resolve();
     }
+    const int head=nodeIndex("bone/head");
+    const Vec4 headBefore=head>=0?body.local[head].rotation:Vec4{0,0,0,1};
     // The neck takes a third of a turn, the head the rest; each is re-resolved so the head sees the neck. The tilt
     // goes first so the turn carries it: tilting a turned head about the character's sideways axis would lean it.
     if(l.look>1e-3f) {
@@ -313,6 +315,20 @@ bool CharacterInstance::applyLiveliness() {
             int node=nodeIndex(id);
             rotateInCharacterSpace(node,{1,0,0},-l.pitch*share*l.look);body.resolve();
             rotateInCharacterSpace(node,{0,1,0},l.yaw*share*l.look);body.resolve();
+        }
+    }
+    // The shoulders follow half of what was added to the head here, as the animator's constraint on them does (copy
+    // rotation of the head, local to local, X inverted, influence 0.5): the body is mostly weighted to the head, and the
+    // rigid wings on the shoulders would otherwise cut into it. Clips already hold the constraint's result.
+    if(head>=0) {
+        const Vec4 delta=body.local[head].rotation*Vec4{-headBefore.x,-headBefore.y,-headBefore.z,headBefore.w};
+        const Vec4 half=slerp(Vec4{0,0,0,1},Vec4{-delta.x,delta.y,delta.z,delta.w},.5f);
+        if(std::abs(half.w)<1-1e-7f) {
+            for(const char* id:{"bone/klu.L","bone/klu.R"}) {
+                int node=nodeIndex(id);if(node<0)continue;
+                auto& r=body.local[node].rotation;r=normalize(r*half);
+            }
+            body.resolve();
         }
     }
     return true;

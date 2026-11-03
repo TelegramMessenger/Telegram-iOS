@@ -166,6 +166,32 @@ int main(int argc, char** argv) {
     if (heights.count("regular") && heights.count("muscular")) {
         CHECK_TRUE(heights["muscular"] > heights["regular"] * 1.1f);
     }
+    // The shoulders follow half the head's turn, as the animator's constraint makes them: a procedural look (a glance,
+    // the caret) must not turn the head-weighted body through rigid wings.
+    try {
+        auto shoulder = [&](float yaw, float pitch) {
+            CharacterInstance c;
+            c.setModel(library.model(directory + "/utyan.model.glb", false));
+            c.play(library.animation(directory + "/utyan_idle.animation.glb"), false);
+            c.liveliness.targetYaw = yaw;
+            c.liveliness.targetPitch = pitch;
+            c.liveliness.targetLook = 1.0f;
+            for (int k = 0; k < 120; k++) c.advance(1.0f / 30.0f);
+            c.evaluate();
+            const auto& m = c.body.pose.world[c.nodeIndex("bone/klu.L")].m;
+            return std::make_pair(Vec3{m[0], m[1], m[2]}, Vec3{m[4], m[5], m[6]});
+        };
+        auto moved = [](std::pair<Vec3, Vec3> a, std::pair<Vec3, Vec3> b) {
+            return std::max(length(a.first - b.first), length(a.second - b.second));
+        };
+        auto still = shoulder(0, 0);
+        std::printf("shoulder moves by %.3f turned, %.3f tilted\n", moved(shoulder(0.4f, 0), still), moved(shoulder(0, -0.4f), still));
+        CHECK_TRUE(moved(shoulder(0.4f, 0), still) > 0.05f);
+        CHECK_TRUE(moved(shoulder(0, -0.4f), still) > 0.05f);
+    } catch (const std::exception& e) {
+        std::printf("FAIL shoulders: %s\n", e.what());
+        failures++;
+    }
     // Asset keys name GPU caches across every library in the process (a look is prepared in a library of its own).
     {
         AssetLibrary first, second;
