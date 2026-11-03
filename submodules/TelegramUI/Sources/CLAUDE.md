@@ -94,6 +94,19 @@ Under `.spring` the vertical axis, the horizontal axis and the bubble scale each
   button's sent-message decoration is one such consumer). For a bezier the non-nil `mediaTimingFunction` wins, so the
   same call serves both presets.
 
+**A sent text, sticker or voice message flies under the navigation bar and the header panels below it** (pinned message,
+translation, the topics strip), past its first frames when its source is drawn over them. It flies inside its item node,
+under those panels; the portal that mirrors it above the input panel at the start (`portalClippingView`, in
+`overlayContainerNode`) is clipped at the top of `getContentAreaInScreenSpace`, which
+`ChatControllerNode.sendTransitionContentAreaInScreenSpace()` puts below the panels (both transition nodes it makes, the
+first and the one an in-place topic switch makes, use it). A source above that line (a tall input field under two or
+more panels, a sticker high in the expanded sticker panel) is drawn over the panels where the message takes off: the
+edge starts at the source's top, the reply panel's while one flies too, and moves down to the line on the message's
+vertical curve (`animatePortalClipping(fromSourceMinY:)`), so the first frame is not cut flat. That top is read in
+window space from the source itself: a rect inside the item node is where the message renders while the list scrolls,
+which model geometry (`convert(_:to: nil)`) cannot map back to the screen. Media and round videos fly in a global
+overlay above everything, unclipped, and so does their portal.
+
 **Invariant: the history list scrolls on the bubble's vertical curve**, or the new bubble drifts against its neighbours.
 - `ChatControllerLoadDisplayNode` passes the preset's `verticalListCurve` to `ListViewScrollToItem` (`.Custom` with the
   bubble's control points under `.bezier`, `ListViewAnimationCurve.CustomSpring` under `.spring`);
