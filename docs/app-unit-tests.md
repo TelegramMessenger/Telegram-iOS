@@ -108,6 +108,13 @@ chat's presentation context carries its history list's side insets (the safe ins
 context's left inset widens the toast's margin less the Duo's side strip; with equal side insets the metrics are the
 previous ones.
 
+`//submodules/ShareItems:ShareItemsTests` covers `shareItemGroupingKeys`, which items the share extension sends as
+albums: several photos and videos, several music files or several other files get one key per 10, in order; a GIF
+(converted to an animated mp4, so checked before videos), sticker, round video, voice message, location or text item is
+sent alone and ends the album before it. `standaloneSendEnqueueMessages` sends each run of
+one key as one `messages.sendMultiMedia` (`StandaloneSendGroupingTests` in `//submodules/TelegramCore:TelegramCoreTests`
+pins that with a scripted server).
+
 `//submodules/TelegramUI/Components/ChatControllerInteraction:ChatControllerInteractionTests` covers
 `chatIsOpeningMedia`, the window in which a chat ignores further taps on its media (`isOpeningMedia`) after one opened
 it. A gallery appears only once its first item is ready (up to 2 s), so it stays blocked until the gallery reports it
