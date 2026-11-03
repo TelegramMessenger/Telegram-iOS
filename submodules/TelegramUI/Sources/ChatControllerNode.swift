@@ -2990,6 +2990,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             } else {
                 companionView = ChatCompanionView(frame: companionFrame)
                 companionView.edge = .right
+                // Its swipe tucks it away: the back swipe keeps to the screen's edge when a touch starts on it (only the
+                // character takes touches, so the rest of its frame is not affected).
+                companionView.disablesInteractiveTransitionGestureRecognizer = true
                 companionView.userTypingTargetProvider = { [weak self] in
                     return self?.companionCaretTarget()
                 }

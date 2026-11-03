@@ -13,7 +13,8 @@ secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISetti
   thread when a chat opens:** the renderer (shader compile, model, the greeting clip, `CompanionLayer.prepare`) loads
   on a background queue and the character fades in when ready; a closed chat leaves its renderer for the next one,
   which then shows it from the first frame.
-  A fast swipe toward its edge tucks it away, a tap brings it back.
+  A fast swipe toward its edge tucks it away, a tap brings it back; a touch starting on it keeps the back swipe to the
+  screen's edge (`disablesInteractiveTransitionGestureRecognizer`, set by `ChatControllerNode`).
 - Typing looks follow screen points: the composer's caret while the user types, read on every companion frame while
   the composer is focused (`userTypingTargetProvider`: an editor lays out a typed character after the change that
   reports it, so the input-state change still has the old caret), and the title pill's status line while the peer
