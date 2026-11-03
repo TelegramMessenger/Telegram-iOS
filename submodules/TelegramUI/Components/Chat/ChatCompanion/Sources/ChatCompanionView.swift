@@ -75,6 +75,8 @@ public final class ChatCompanionView: UIView {
     /// The look asked for; the one on screen changes once it is loaded.
     public private(set) var look: CompanionLook?
     private var lookGeneration = 0
+    /// A first load before the stored look is known keeps the character hidden until it is (no default-duck flash).
+    private var isWaitingForLook = false
 
     private let characterView = UIView()
     private let character = CompanionLayer()
@@ -262,16 +264,35 @@ public final class ChatCompanionView: UIView {
                 guard let renderer = loaded else { return }
                 self.attach(renderer)
                 self.updateCharacterWidthScale()
-                self.loadLookIfNeeded()
-                // Shown at once while the chat is not on screen yet; faded in when it is.
-                if self.window != nil && self.isVisible {
-                    UIView.animate(withDuration: 0.2, animations: {
-                        self.characterView.alpha = 1
-                    })
+                if self.look == nil {
+                    self.isWaitingForLook = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        self?.revealIfWaiting()
+                    }
                 } else {
-                    self.characterView.alpha = 1
+                    self.reveal()
                 }
+                self.loadLookIfNeeded()
             }
+        }
+    }
+
+    /// Shown at once while the chat is not on screen yet; faded in when it is.
+    private func reveal() {
+        self.isWaitingForLook = false
+        guard self.characterView.alpha < 1 else { return }
+        if self.window != nil && self.isVisible {
+            UIView.animate(withDuration: 0.2, animations: {
+                self.characterView.alpha = 1
+            })
+        } else {
+            self.characterView.alpha = 1
+        }
+    }
+
+    private func revealIfWaiting() {
+        if self.isWaitingForLook {
+            self.reveal()
         }
     }
 
@@ -295,13 +316,17 @@ public final class ChatCompanionView: UIView {
         guard let renderer = self.renderer, let look = self.look, let directory = ChatCompanionView.resourceDirectory else { return }
         self.lookGeneration += 1
         let generation = self.lookGeneration
-        guard renderer.figure != look.figure || renderer.hair != look.hair else { return }
+        guard renderer.figure != look.figure || renderer.hair != look.hair else {
+            self.revealIfWaiting()
+            return
+        }
         ChatCompanionView.loadQueue.async { [weak self] in
             let prepared = try? CompanionRenderer.prepareLook(figure: look.figure, hair: look.hair, resourceDirectory: directory)
             DispatchQueue.main.async {
                 guard let self, let prepared, generation == self.lookGeneration, let renderer = self.renderer else { return }
                 try? renderer.applyLook(prepared)
                 self.updateCharacterWidthScale()
+                self.revealIfWaiting()
             }
         }
     }
@@ -513,10 +538,10 @@ public final class ChatCompanionView: UIView {
         view.borrowed = (renderer, behavior)
         view.renderer = renderer
         view.behavior = behavior
-        view.lookGeneration += 1
-        view.look = CompanionLook(figure: renderer.figure ?? "regular", hair: renderer.hair ?? "tuft")
+        view.look = CompanionLook.toKeep(borrowerRequested: nil, ownerRequested: self.look, wearing: renderer.wornLook)
         view.characterView.alpha = 1
         view.updateRendering()
+        view.loadLookIfNeeded()
     }
 
     /// Takes back a character lent with `lendCharacter(to:)`, in the look the borrower left it in.
@@ -529,14 +554,12 @@ public final class ChatCompanionView: UIView {
         self.renderer = renderer
         self.behavior = behavior
         behavior.allowsSleep = self.mode != .showcase
-        self.lookGeneration += 1
-        if let figure = renderer.figure, let hair = renderer.hair {
-            self.look = CompanionLook(figure: figure, hair: hair)
-        }
+        self.look = CompanionLook.toKeep(borrowerRequested: view.look, ownerRequested: self.look, wearing: renderer.wornLook)
         self.characterView.alpha = 1
         self.applyTypingTargets()
         self.updateCharacterWidthScale()
         self.updateRendering()
+        self.loadLookIfNeeded()
     }
 
     private var borrowed: (CompanionRenderer, CompanionBehavior)?
@@ -597,5 +620,12 @@ extension CompanionLookCatalog {
         }
         CompanionLookCatalog.bundledCatalog = try? CompanionLookCatalog(manifest: data, resourceDirectory: directory)
         return CompanionLookCatalog.bundledCatalog
+    }
+}
+
+private extension CompanionRenderer {
+    var wornLook: CompanionLook? {
+        guard let figure = self.figure, let hair = self.hair else { return nil }
+        return CompanionLook(figure: figure, hair: hair)
     }
 }

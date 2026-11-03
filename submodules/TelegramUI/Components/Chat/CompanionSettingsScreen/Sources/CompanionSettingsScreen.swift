@@ -315,8 +315,12 @@ public final class CompanionSettingsScreen: ViewControllerComponentContainer {
 
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        // A dismissal the sheet did not announce (the controller removed) still returns the duck.
-        self.returnCharacter()
+        // A dismissal the sheet did not announce (the controller removed) still returns the duck; a flight back
+        // returns it when it lands (the sheet's own slide is shorter).
+        if case .flyingOut = self.flightState {
+        } else {
+            self.returnCharacter()
+        }
         self.hero.setIsVisible(false)
     }
 
@@ -368,8 +372,9 @@ public final class CompanionSettingsScreen: ViewControllerComponentContainer {
         UIView.animate(withDuration: 0.3, delay: 0.0, options: [.curveEaseInOut], animations: {
             self.hero.center = CGPoint(x: target.midX, y: target.midY)
             self.hero.transform = CGAffineTransform(scaleX: scale, y: scale)
-        }, completion: { [weak self] _ in
-            self?.returnCharacter()
+        }, completion: { _ in
+            // Held strongly: the controller is gone by the time the duck lands.
+            self.returnCharacter()
         })
     }
 

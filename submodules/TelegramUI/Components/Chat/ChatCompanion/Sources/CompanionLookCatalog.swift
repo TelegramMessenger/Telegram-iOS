@@ -14,6 +14,12 @@ public struct CompanionLook: Equatable {
         self.figure = figure
         self.hair = hair
     }
+
+    /// The look a character handed back from the look screen should wear: what the screen asked for last (its load
+    /// may not have finished when it closed), else what the owner asked for, else what it is wearing.
+    public static func toKeep(borrowerRequested: CompanionLook?, ownerRequested: CompanionLook?, wearing: CompanionLook?) -> CompanionLook? {
+        return borrowerRequested ?? ownerRequested ?? wearing
+    }
 }
 
 /// The figures and hairstyles the bundle has, read from `utyan_looks.json` (written by the exporter).

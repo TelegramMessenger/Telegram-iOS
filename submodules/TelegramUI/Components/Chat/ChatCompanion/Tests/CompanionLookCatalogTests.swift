@@ -53,6 +53,15 @@ final class CompanionLookCatalogTests: XCTestCase {
         XCTAssertEqual(self.catalog.gender(of: CompanionLook(figure: "baby", hair: "ponytail")), .girl)
     }
 
+    func testAReturnedCharacterKeepsTheLookTheSheetAskedFor() {
+        let old = CompanionLook(figure: "regular", hair: "tuft")
+        let chosen = CompanionLook(figure: "baby", hair: "ponytail")
+        // The sheet asked for a look its prepare had not applied yet when the sheet closed.
+        XCTAssertEqual(CompanionLook.toKeep(borrowerRequested: chosen, ownerRequested: old, wearing: old), chosen)
+        XCTAssertEqual(CompanionLook.toKeep(borrowerRequested: nil, ownerRequested: chosen, wearing: old), chosen)
+        XCTAssertEqual(CompanionLook.toKeep(borrowerRequested: nil, ownerRequested: nil, wearing: old), old)
+    }
+
     func testTheBundledManifestParses() throws {
         let directory = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../CompanionRenderer/Resources").standardized.path
