@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import MetalEngine
+import Display
 import CompanionRenderer
 
 extension CompanionRenderer: CompanionPuppet {
@@ -129,9 +130,11 @@ public final class ChatCompanionView: UIView {
         // A long press held still opens the look screen. A tap waits for it to fail (a lift before it fires); moving
         // the finger fails it, so a stroke or a tuck swipe is unchanged.
         let longPress = UILongPressGestureRecognizer(target: self, action: #selector(self.longPressGesture(_:)))
-        longPress.minimumPressDuration = ChatCompanionView.longPressDuration
-        longPress.allowableMovement = 8.0
+        longPress.minimumPressDuration = ChatCompanionView.holdStartDelay
+        longPress.allowableMovement = ChatCompanionView.holdAllowableMovement
+        longPress.delegate = self
         self.addGestureRecognizer(longPress)
+        self.holdRecognizer = longPress
         tap.require(toFail: longPress)
 
         NotificationCenter.default.addObserver(self, selector: #selector(self.applicationStateChanged), name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -359,7 +362,9 @@ public final class ChatCompanionView: UIView {
     private var petScale: CGFloat = 1.0
 
     private func updatePetScale(_ delta: Double) {
-        let target: CGFloat = (self.behavior?.isBeingPetted ?? false) ? ChatCompanionView.pettedScale : 1.0
+        // As soon as a finger moves over the duck in a chat (not on the look screen), and not while it is angry.
+        let stroking = self.isPanning && self.mode == .chat && !(self.behavior?.isAngry ?? false) && !self.isTucked
+        let target: CGFloat = stroking ? ChatCompanionView.pettedScale : 1.0
         let step = CGFloat(1.0 - exp(-10.0 * delta))
         self.petScale += (target - self.petScale) * step
         if abs(self.petScale - target) < 0.002 {
@@ -391,7 +396,10 @@ public final class ChatCompanionView: UIView {
         // The eased spin's speed is a bump peaking midway; the smear follows it.
         let speed = renderer.isSpinning ? sin(progress * .pi) : 0.0
         let pet = self.petScale
-        let transform = CGAffineTransform(scaleX: pet * (1.0 - 0.28 * speed), y: pet * (1.0 + 0.1 * speed))
+        // The duck grows from near its top right, so it grows left and down and stays on screen in its corner.
+        let anchor = CGPoint(x: self.bounds.width * 0.35, y: -self.bounds.height * 0.3)
+        let transform = CGAffineTransform(translationX: anchor.x * (1.0 - pet), y: anchor.y * (1.0 - pet))
+            .scaledBy(x: pet * (1.0 - 0.28 * speed), y: pet * (1.0 + 0.1 * speed))
         if self.characterView.transform != transform {
             self.characterView.transform = transform
         }
@@ -557,12 +565,23 @@ public final class ChatCompanionView: UIView {
     }
 
     @objc private func tapGesture(_ gesture: UITapGestureRecognizer) {
+        self.tap(at: gesture.location(in: self))
+    }
+
+    private let haptic = HapticFeedback()
+
+    private func tap(at location: CGPoint) {
         if self.isTucked {
             self.setTucked(false)
             return
         }
-        if let part = self.part(at: gesture.location(in: self)) {
-            self.behavior?.handle(.tap(part))
+        guard let part = self.part(at: location), let behavior = self.behavior, !behavior.isAngry else { return }
+        behavior.handle(.tap(part))
+        // A soft touch for a tap; a harder one when it is the tap that makes the duck angry.
+        if behavior.isAngry {
+            self.haptic.impact(.heavy)
+        } else {
+            self.haptic.impact(.soft)
         }
     }
 
@@ -636,12 +655,53 @@ public final class ChatCompanionView: UIView {
         self.behavior?.setTouchLook(yaw: Float(atan(dx / (size * 0.9))), pitch: Float(atan(-dy / (size * 0.9))))
     }
 
-    private static let longPressDuration: Double = 0.5
+    /// A finger held still this long starts the hold; the look screen opens `holdDuration` later, while a haptic
+    /// grows in strength (as a reaction's long press does). Lifting or moving the finger before that cancels it.
+    private static let holdStartDelay: Double = 0.15
+    private static let holdDuration: Double = 0.45
+    private static let holdAllowableMovement: CGFloat = 8.0
+    private weak var holdRecognizer: UILongPressGestureRecognizer?
+    private var holdHaptic: Any?
+    private var holdTimer: Foundation.Timer?
+    private var holdStart: CGPoint?
+
+    private func cancelHold() {
+        self.holdTimer?.invalidate()
+        self.holdTimer = nil
+        self.holdHaptic = nil
+        self.holdStart = nil
+    }
 
     @objc private func longPressGesture(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, !self.isTucked, self.longPressed != nil, !(self.behavior?.isAngry ?? false) else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        self.longPressed?()
+        let location = gesture.location(in: self)
+        switch gesture.state {
+        case .began:
+            guard !self.isTucked, self.longPressed != nil, !(self.behavior?.isAngry ?? false) else { return }
+            self.holdStart = location
+            if #available(iOS 13.0, *) {
+                self.holdHaptic = try? ContinuousHaptic(duration: ChatCompanionView.holdDuration)
+            }
+            self.holdTimer = Foundation.Timer.scheduledTimer(withTimeInterval: ChatCompanionView.holdDuration, repeats: false, block: { [weak self] _ in
+                guard let self else { return }
+                self.cancelHold()
+                self.haptic.impact(.medium)
+                self.longPressed?()
+                self.holdRecognizer?.isEnabled = false
+                self.holdRecognizer?.isEnabled = true
+            })
+        case .changed:
+            if let start = self.holdStart, hypot(location.x - start.x, location.y - start.y) > ChatCompanionView.holdAllowableMovement {
+                self.cancelHold()
+            }
+        case .ended:
+            // Lifted before the look screen opened (or with no hold to make): a tap after all.
+            self.cancelHold()
+            self.tap(at: location)
+        case .cancelled, .failed:
+            self.cancelHold()
+        default:
+            break
+        }
     }
 
     /// Hands this view's character (renderer and behavior, the pose and face it has now) to `view`, which shows it
@@ -774,6 +834,12 @@ private extension CompanionRenderer {
 extension ChatCompanionView: UIGestureRecognizerDelegate {
     /// A finger that lands on the character strokes it: a scroll view it sits in (the look sheet's, which also
     /// drags the sheet down) waits for the stroke to fail first.
+    /// The hold and a stroke both start from a finger on the duck; a stroke that moves cancels the hold.
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        return gestureRecognizer.view === self && otherGestureRecognizer.view === self
+            && (gestureRecognizer is UILongPressGestureRecognizer || otherGestureRecognizer is UILongPressGestureRecognizer)
+    }
+
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer is UIPanGestureRecognizer, let scrollView = otherGestureRecognizer.view as? UIScrollView else {
             return false

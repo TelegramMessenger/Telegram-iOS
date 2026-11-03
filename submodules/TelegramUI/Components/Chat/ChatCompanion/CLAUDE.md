@@ -36,8 +36,10 @@ look off the main thread (`CompanionRenderer.prepareLook`, a library of its own)
 the regular duck's clip names stand for each figure's own retargeted clips, so `CompanionBehavior` is look-agnostic. A
 wider figure moves its frame left (`characterWidthScale`) so it stays on screen.
 
-**Look screen.** `Chat/CompanionSettingsScreen`: a SheetComponent sheet opened by a long press on the duck, held still
-(`longPressed`, 0.5s, 8pt of movement; a tap waits for it to fail). The chat's duck lends its character to the sheet's showcase view
+**Look screen.** `Chat/CompanionSettingsScreen`: a SheetComponent sheet opened by a hold on the duck: held still for 0.15s it
+starts, a `ContinuousHaptic` ramps up for 0.45s, then the sheet opens (`longPressed`); lifting first is a tap, moving
+more than 8pt cancels it. Taps get a soft haptic, the tap that angers the duck a heavy one. In a chat a stroking finger
+grows the duck by 40% from near its top right. The chat's duck lends its character to the sheet's showcase view
 (`lendCharacter(to:)` / `takeCharacterBack(from:)`), which flies up and grows with the sheet's 0.4s spring and flies
 back, in the new look, when the sheet goes; one duck is on screen at a time. On the sheet the duck does not sleep or tuck
 away, but takes taps and strokes as in a chat; a new figure spins it into the look like a cartoon quick change (`setLook(_:animated:)`: two turns

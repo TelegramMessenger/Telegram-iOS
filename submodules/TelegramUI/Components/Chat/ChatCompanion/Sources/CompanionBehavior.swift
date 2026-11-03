@@ -132,10 +132,6 @@ public final class CompanionBehavior {
     public var isAngry: Bool {
         return self.angryRemaining > 0
     }
-    /// The duck is being petted (and not angry): the view shows it larger.
-    public var isBeingPetted: Bool {
-        return self.petting
-    }
     private var sinceActivity: Double = .infinity
 
     private var transientLook: (look: Look, remaining: Double)?

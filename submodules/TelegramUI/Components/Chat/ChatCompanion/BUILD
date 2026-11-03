@@ -14,6 +14,7 @@ swift_library(
     deps = [
         "//submodules/CompanionRenderer",
         "//submodules/MetalEngine",
+        "//submodules/Display",
     ],
     visibility = [
         "//visibility:public",
