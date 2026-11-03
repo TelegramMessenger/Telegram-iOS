@@ -915,6 +915,7 @@ private final class CameraScreenComponent: CombinedComponent {
             }
             controller.node.presentCollageManagementTooltipIfNeeded()
             
+            let captureOrientation = controller.chatOrientationSampler?.orientation
             var unmirrorsResult = false
             if let chatParams = controller.mode.chatParams {
                 unmirrorsResult = chatCameraUnmirrorsResult(isFront: controller.cameraState.position == .front, mirrorsFrontResult: chatParams.mirrorsFrontResult)
@@ -923,6 +924,7 @@ private final class CameraScreenComponent: CombinedComponent {
                 guard let self else {
                     return
                 }
+                camera.setCaptureOrientation(captureOrientation)
                 let takePhoto = camera.takePhoto()
                 |> mapToSignal { value -> Signal<CameraScreenImpl.Result, NoError> in
                     switch value {
@@ -1053,6 +1055,7 @@ private final class CameraScreenComponent: CombinedComponent {
             } else {
                 chatCaptureModes = nil
             }
+            camera.setCaptureOrientation(controller.chatOrientationSampler?.orientation)
             let recordingSignal: Signal<CameraRecordingData, CameraRecordingError>
             if let beforeRecording = chatCaptureModes?.beforeRecording {
                 recordingSignal = camera.startRecording(captureMode: CameraCaptureMode(beforeRecording))
@@ -5341,6 +5344,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
     fileprivate let transitionIn: TransitionIn?
     fileprivate let transitionOut: (Bool) -> TransitionOut?
     public let chatBatch: CameraBatch?
+    let chatOrientationSampler: ChatCameraOrientationSampler?
     public var openChatReview: ((CameraBatch, String?) -> Void)?
 
     public final class ResultTransition {
@@ -5424,6 +5428,8 @@ public class CameraScreenImpl: ViewController, CameraScreen {
         self.transitionOut = transitionOut
         self.completion = completion
         self.chatBatch = mode.chatParams.flatMap { CameraBatch(maxCount: $0.maxCount, isSingleShot: $0.isSingleShot) }
+        self.chatOrientationSampler = mode.chatParams != nil ? ChatCameraOrientationSampler() : nil
+        self.chatOrientationSampler?.start()
 
         super.init(navigationBarPresentationData: nil)
 

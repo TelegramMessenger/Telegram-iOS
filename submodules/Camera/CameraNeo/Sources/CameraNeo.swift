@@ -288,6 +288,9 @@ final class CameraNeo: NSObject, CameraProtocol {
     func endExposureTargetBiasChange() {
     }
 
+    func setCaptureOrientation(_ orientation: CameraVideoOrientation?) {
+    }
+
     func takePhoto() -> Signal<PhotoCaptureResult, NoError> {
         return .complete()
     }
