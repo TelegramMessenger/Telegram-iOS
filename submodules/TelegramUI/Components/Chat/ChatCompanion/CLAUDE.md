@@ -46,7 +46,7 @@ wider figure moves its frame left (`characterWidthScale`) so it stays on screen.
 starts, a `ContinuousHaptic` ramps up over 0.45s, and the sheet opens 0.35s in (`longPressed`); lifting first is a tap, moving
 more than 8pt cancels it. Taps get a soft haptic, the tap that angers the duck a heavy one; on the sheet a pick (an
 option or the gender) clicks. In a chat a stroking finger
-grows the duck by 40% from near its top right. The chat's duck lends its character to the sheet's showcase view
+grows the duck by 61% from near its top right. The chat's duck lends its character to the sheet's showcase view
 (`lendCharacter(to:)` / `takeCharacterBack(from:)`), which flies up and grows with the sheet's 0.4s spring and flies
 back, in the new look, when the sheet goes; one duck is on screen at a time. On the sheet the duck does not sleep or tuck
 away, but takes taps and strokes as in a chat; a new figure spins it into the look like a cartoon quick change (`setLook(_:animated:)`: two turns

@@ -421,7 +421,7 @@ public final class ChatCompanionView: UIView {
     }
 
     /// Petted, the duck grows by this much, easing in and out.
-    private static let pettedScale: CGFloat = 1.4
+    private static let pettedScale: CGFloat = 1.61
     private var petScale: CGFloat = 1.0
 
     private func updatePetScale(_ delta: Double) {
@@ -858,7 +858,7 @@ public final class ChatCompanionView: UIView {
                 self.strokeTickTravel = 0
                 self.lastStrokeTick = now
                 if !self.isTucked && !(self.behavior?.isAngry ?? false) {
-                    self.haptic.impact(.soft, intensity: 0.1)
+                    self.haptic.impact(.soft, intensity: 0.05)
                 }
             }
             if !self.isPetting && (self.pettingReversals >= 2 || self.pettingDistance > self.bounds.width * 1.5) {
