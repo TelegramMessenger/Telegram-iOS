@@ -1,0 +1,70 @@
+{
+  "version": 1,
+  "default": {
+    "figure": "regular",
+    "hair": "tuft"
+  },
+  "figures": [
+    {
+      "id": "regular",
+      "gender": "boy",
+      "name": "Regular",
+      "model": "utyan.model.glb",
+      "materials": "utyan.materials.glb",
+      "clips": {
+        "utyan_idle": "utyan_idle",
+        "utyan_hey": "utyan_hey",
+        "utyan_kiss": "utyan_kiss"
+      }
+    },
+    {
+      "id": "chubby",
+      "gender": "boy",
+      "name": "Chubby",
+      "model": "utyan_chubby.model.glb",
+      "materials": "utyan_chubby.materials.glb",
+      "clips": {
+        "utyan_idle": "utyan_chubby_idle",
+        "utyan_hey": "utyan_chubby_hey",
+        "utyan_kiss": "utyan_chubby_kiss"
+      }
+    },
+    {
+      "id": "muscular",
+      "gender": "boy",
+      "name": "Muscular",
+      "model": "utyan_muscular.model.glb",
+      "materials": "utyan_muscular.materials.glb",
+      "clips": {
+        "utyan_idle": "utyan_muscular_idle",
+        "utyan_hey": "utyan_muscular_hey",
+        "utyan_kiss": "utyan_muscular_kiss"
+      }
+    },
+    {
+      "id": "classic",
+      "gender": "girl",
+      "name": "Classic",
+      "model": "utyan_classic.model.glb",
+      "materials": "utyan_classic.materials.glb",
+      "clips": {
+        "utyan_idle": "utyan_classic_idle",
+        "utyan_hey": "utyan_classic_hey",
+        "utyan_kiss": "utyan_classic_kiss"
+      }
+    },
+    {
+      "id": "baby",
+      "gender": "girl",
+      "name": "Baby",
+      "model": "utyan_baby.model.glb",
+      "materials": "utyan_baby.materials.glb",
+      "clips": {
+        "utyan_idle": "utyan_baby_idle",
+        "utyan_hey": "utyan_baby_hey",
+        "utyan_kiss": "utyan_baby_kiss"
+      }
+    }
+  ],
+  "hairs": []
+}

@@ -29,7 +29,7 @@ from copy import deepcopy
 from pathlib import Path
 import bpy, bmesh, hashlib, json, math, struct, sys, tempfile, zlib
 import numpy as np
-from mathutils import Matrix
+from mathutils import Matrix, Quaternion
 
 SCENE = 'duck_emotions'
 LIGHTS = 'lights_3d.001'
@@ -57,6 +57,33 @@ KISS_TARGETS = {'NULL.009': 'root', 'hand.IK.L.017': 'rig', 'beak_hey_3d.029': [
                 'eye.L.024': 'mesh/eye.L', 'eye.R.035': 'mesh/eye.R', 'wing.L.006': 'mesh/wings.L',
                 'wing.R.007': 'mesh/wings.R'}
 HEARTS = ['heart.009', 'heart.010']
+
+# The other figures: the same duck in other copies, each with its own rig, so each gets its own clips (HEY's wave and
+# CHMOKE's kiss retargeted onto it). Slots map authored objects; a mirrored mesh listed under `split` is cut into its
+# two sides, named by the side (+X is the duck's left, as `eye.L` in HEY).
+def figure_slots(body, wing_l, wing_r, beak, eyes, lashes=()):
+    return {body: 'body', wing_l: 'wings.L', wing_r: 'wings.R', beak: 'beak', **eyes, **dict(lashes)}
+
+FIGURES = [
+    dict(id='regular', gender='boy', name='Regular'),
+    dict(id='chubby', gender='boy', name='Chubby', collection='DUCK_fat', root='NULL.002', rig='hand.IK.L.006',
+         body='body.015', slots=figure_slots('body.015', 'wing.L.002', 'wing.R.003', 'beak_hey_3d.018',
+                                             {'eye.L.015': 'eye.L', 'eye.R.022': 'eye.R'}),
+         parts={('beak_hey_3d.018', 'darkred'): 'beak.mouth', ('beak_hey_3d.018', 'white'): 'beak.teeth'}),
+    dict(id='muscular', gender='boy', name='Muscular', collection='DUCK_blv_CHAD', root='NULL.015', rig='hand.IK.L.023',
+         body='body.029', slots=figure_slots('body.029', 'wing.L.011', 'wing.R.012', 'beak_hey_3d.035',
+                                             {'eye.L.030': 'eye.L', 'eye.R.041': 'eye.R'}),
+         parts={('beak_hey_3d.035', 'darkred.002'): 'beak.mouth', ('beak_hey_3d.035', 'white.002'): 'beak.teeth'}),
+    dict(id='classic', gender='girl', name='Classic', collection='DUCK_CHMOKE', root='NULL.009', rig='hand.IK.L.017',
+         body='body.020', slots=figure_slots('body.020', 'wing.L.006', 'wing.R.007', 'beak_hey_3d.029',
+                                             {'eye.L.024': 'eye.L', 'eye.R.035': 'eye.R'},
+                                             [('lash.L.002', 'lash.L'), ('lash.R.003', 'lash.R')]),
+         parts={('beak_hey_3d.029', 'darkred'): 'beak.mouth', ('beak_hey_3d.029', 'white'): 'beak.teeth'}),
+    dict(id='baby', gender='girl', name='Baby', collection='DUCK_CHMOKE_baby', root='NULL.006', rig='hand.IK.L.007',
+         body='body.016', slots=figure_slots('body.016', 'wing.L.003', 'wing.R.004', 'beak_hey_3d.019', {}),
+         split={'eye.R.025': ('eye.L', 'eye.R'), 'lash.R': ('lash.L', 'lash.R')},
+         parts={('beak_hey_3d.019', 'darkred'): 'beak.mouth', ('beak_hey_3d.019', 'white'): 'beak.teeth'}),
+]
 
 SOCKETS = [(s, 'bone/beak') for s in ('headwear', 'ears', 'brows', 'face', 'hair')] + [('effect', 'root')]
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
@@ -920,46 +947,62 @@ profiles = {obj.name: material_profile(obj, lights) for obj in slot_of}
 raw = export_raw('hey', list(slot_of), HEY_FRAMES)
 hey = Document(*raw, cage_meshes=list(slot_of), frame=HEY_FRAMES[0], sample=0)
 
-slot_nodes = {hey.by_name[obj.name]: slot for obj, slot in slot_of.items() if slot}
-morphs = {i: hey.doc['meshes'][hey.nodes[i]['mesh']]['extras']['targetNames'] for i in slot_nodes
-          if hey.doc['meshes'][hey.nodes[i]['mesh']]['extras']['targetNames']}
-body = hey.by_name['body.006']
-skin = hey.nodes[body]['skin']
-joints = hey.doc['skins'][skin]['joints']
-model_nodes = set(slot_nodes) | set(joints)
-for i in list(model_nodes):
-    model_nodes |= hey.chain(i)
-ids = {i: 'bone/' + hey.nodes[i]['name'] for i in joints}
-ids[hey.by_name[RIG_OBJECT]] = 'rig'
-ids[hey.by_name[ROOT_OBJECT]] = 'root'
-ids.update({i: 'mesh/' + slot for i, slot in slot_nodes.items()})
-assert model_nodes == ids.keys(), f'Unnamed model nodes: {[hey.nodes[i]["name"] for i in model_nodes - ids.keys()]}'
-morph_ids = {ids[i]: m for i, m in morphs.items()}
-beak_bone = next(i for i in joints if hey.nodes[i]['name'] == 'beak')
+def build_model(source, slot_of, root_object, rig_object, body_object, stem, profiles):
+    """Writes `stem`.model.glb and its materials from a prepared duck copy; returns its naming and rig."""
+    slot_nodes = {source.by_name[obj.name]: slot for obj, slot in slot_of.items() if slot}
+    morphs = {i: source.doc['meshes'][source.nodes[i]['mesh']]['extras']['targetNames'] for i in slot_nodes
+              if source.doc['meshes'][source.nodes[i]['mesh']]['extras']['targetNames']}
+    body = source.by_name[body_object]
+    skin = source.nodes[body]['skin']
+    joints = source.doc['skins'][skin]['joints']
+    model_nodes = set(slot_nodes) | set(joints)
+    for i in list(model_nodes):
+        model_nodes |= source.chain(i)
+    ids = {i: 'bone/' + source.nodes[i]['name'] for i in joints}
+    ids[source.by_name[rig_object]] = 'rig'
+    ids[source.by_name[root_object]] = 'root'
+    ids.update({i: 'mesh/' + slot for i, slot in slot_nodes.items()})
+    # Empties a mesh hangs from (an eyelash's pivot) get a stable name of their own.
+    for k, i in enumerate(sorted(model_nodes - ids.keys())):
+        assert 'mesh' not in source.nodes[i] and 'skin' not in source.nodes[i], source.nodes[i]['name']
+        ids[i] = f'pivot/{k}'
+    morph_ids = {ids[i]: m for i, m in morphs.items()}
+    beak_bone = next(i for i in joints if source.nodes[i]['name'] == 'beak')
 
-# The rig contract names the skeleton and morph layout an animation must match.
-contract = {ids[i]: {'parent': ids.get(hey.parents.get(i)), 'translation': hey.nodes[i].get('translation', [0, 0, 0]),
-                     'rotation': hey.nodes[i].get('rotation', [0, 0, 0, 1]), 'scale': hey.nodes[i].get('scale', [1, 1, 1]),
-                     'morphs': morphs.get(i, [])}
-            for i in model_nodes if ids[i] in ('root', 'rig') or ids[i].startswith('bone/') or i in morphs}
-rig = 'utyan.rig:' + digest(contract)
-uv = uv_contract(hey, slot_nodes)
-model = Package(hey, 'model', 'utyan.v1', rig=rig, uv=uv,
-                sockets=[{'id': s, 'node': node, 'offset': IDENTITY} for s, node in SOCKETS])
-mapping = write_nodes(model, hey, model_nodes, ids, slot_nodes, morphs)
-s = deepcopy(hey.doc['skins'][skin])
-s['joints'] = [mapping[j] for j in s['joints']]
-s['inverseBindMatrices'] = model.accessor(s['inverseBindMatrices'])
-s.pop('skeleton', None)
-model.data['skins'] = [s]
-for n in model.data['nodes']:
-    if 'skin' in n:
-        n['skin'] = 0
-model.write('utyan.model.glb')
-material_set(hey, slot_nodes, 'utyan', uv, profiles)
+    # The rig contract names the skeleton and morph layout an animation must match.
+    contract = {ids[i]: {'parent': ids.get(source.parents.get(i)), 'translation': source.nodes[i].get('translation', [0, 0, 0]),
+                         'rotation': source.nodes[i].get('rotation', [0, 0, 0, 1]), 'scale': source.nodes[i].get('scale', [1, 1, 1]),
+                         'morphs': morphs.get(i, [])}
+                for i in model_nodes if ids[i] in ('root', 'rig') or ids[i].startswith('bone/') or i in morphs}
+    rig = 'utyan.rig:' + digest(contract)
+    uv = uv_contract(source, slot_nodes)
+    model = Package(source, 'model', stem + '.v1', rig=rig, uv=uv,
+                    sockets=[{'id': s, 'node': node, 'offset': IDENTITY} for s, node in SOCKETS])
+    mapping = write_nodes(model, source, model_nodes, ids, slot_nodes, morphs)
+    s = deepcopy(source.doc['skins'][skin])
+    s['joints'] = [mapping[j] for j in s['joints']]
+    s['inverseBindMatrices'] = model.accessor(s['inverseBindMatrices'])
+    s.pop('skeleton', None)
+    model.data['skins'] = [s]
+    for n in model.data['nodes']:
+        if 'skin' in n:
+            n['skin'] = 0
+    model.write(stem + '.model.glb')
+    material_set(source, slot_nodes, stem, uv, profiles)
+    rest = {ids[i]: {'translation': source.nodes[i].get('translation', [0, 0, 0]),
+                     'rotation': source.nodes[i].get('rotation', [0, 0, 0, 1]),
+                     'scale': source.nodes[i].get('scale', [1, 1, 1])} for i in model_nodes}
+    return dict(ids=ids, morph_ids=morph_ids, model_nodes=model_nodes, joints=joints, rig=rig, beak_bone=beak_bone,
+                rest=rest)
+
+
+regular = build_model(hey, slot_of, ROOT_OBJECT, RIG_OBJECT, 'body.006', 'utyan', profiles)
+ids, morph_ids, model_nodes, joints, rig, beak_bone = (regular[k] for k in ('ids', 'morph_ids', 'model_nodes', 'joints',
+                                                                            'rig', 'beak_bone'))
 
 hey_targets = {i: [ids[i]] for i in model_nodes}
-write_clip('utyan_hey', rig, hey.tracks(hey_targets, morph_ids))
+hey_tracks = hey.tracks(hey_targets, morph_ids)
+write_clip('utyan_hey', rig, hey_tracks)
 
 tuft_names = export_item(hey, 'utyan_tuft', 'hair', TUFT, beak_bone, 'utyan.tuft.rig:v1', profiles)
 tuft_tracks = [t for t in hey.tracks({i: [n] for i, n in tuft_names.items()}, {}) if t['path'] != 'weights']
@@ -1033,6 +1076,118 @@ root_node = kiss.by_name['NULL.009']
 hearts_names = export_item(kiss, 'utyan_hearts', 'effect', HEARTS, root_node, 'utyan.hearts.rig:v1', profiles)
 write_clip('utyan_hearts_kiss', 'utyan.hearts.rig:v1',
            [t for t in kiss.tracks({i: [n] for i, n in hearts_names.items()}, {}) if t['path'] != 'weights'])
+
+# ================================================================ the other figures
+
+def split_sides(obj, slots, collection, center_object):
+    """A mirrored mesh (with its mirror applied) cut into two objects by the side of its mirror center."""
+    center = bpy.data.objects[center_object].matrix_world.translation.x
+    halves = []
+    for slot, keep_left in zip(slots, (True, False)):
+        part = obj.copy()
+        part.data = obj.data.copy()
+        part.name = f'{obj.name}.{slot}'
+        copy_key_animation(obj.data, part.data)
+        bpy.data.collections[collection].objects.link(part)
+        world = obj.matrix_world.copy()
+        # Both halves hang from the mirror center (the beak), not from the mesh they replace.
+        part.parent = bpy.data.objects[center_object]
+        part.matrix_world = world
+        bm = bmesh.new()
+        bm.from_mesh(part.data)
+        drop = [v for v in bm.verts if ((world @ v.co).x > center) != (keep_left == LEFT_IS_PLUS_X)]
+        bmesh.ops.delete(bm, geom=drop, context='VERTS')
+        bm.to_mesh(part.data)
+        bm.free()
+        part.data.update()
+        halves.append((part, slot))
+    obj.hide_render = True
+    return halves
+
+
+def drop_body_mirrors(meshes, body):
+    """A wing mirrored across the body doubles the other wing, which the copy has as a mesh of its own."""
+    for obj in meshes:
+        for m in [m for m in obj.modifiers if m.type == 'MIRROR' and m.mirror_object and m.mirror_object.name == body]:
+            obj.modifiers.remove(m)
+            notes.append(f'{obj.name}: mirror across {body} dropped, the other wing is its own mesh')
+
+
+def retarget(tracks, figure):
+    """Clips made on the regular rig, for a figure: its nodes and morphs only, translations moved by its rest pose."""
+    out = []
+    for t in tracks:
+        node = t['node']
+        if node not in figure['rest']:
+            continue
+        if t['path'] == 'weights':
+            have = figure['morph_ids'].get(node, [])
+            keep = [k for k, m in enumerate(t['morphs']) if m in have]
+            if keep:
+                out.append(dict(t, morphs=[t['morphs'][k] for k in keep], values=[[row[k] for k in keep] for row in t['values']]))
+            continue
+        source, target = regular['rest'].get(node), figure['rest'][node]
+        if source is None:
+            continue
+        if node in ('root', 'rig'):
+            # The copies stand turned elsewhere in the scene; the regular duck's placement faces the camera.
+            out.append(t)
+        elif t['path'] == 'translation':
+            delta = [b - a for a, b in zip(source['translation'], target['translation'])]
+            out.append(dict(t, values=[[v + d for v, d in zip(row, delta)] for row in t['values']]))
+        elif t['path'] == 'rotation':
+            # The same turn away from the figure's own rest: q' = rest' * rest^-1 * q.
+            quaternion = lambda v: Quaternion((v[3], v[0], v[1], v[2]))
+            offset = quaternion(target['rotation']) @ quaternion(source['rotation']).inverted()
+            rows = []
+            for row in t['values']:
+                q = offset @ quaternion(row)
+                rows.append([q.x, q.y, q.z, q.w])
+            out.append(dict(t, values=rows))
+        elif all(abs(a - b) < 1e-4 for a, b in zip(source[t['path']], target[t['path']])):
+            out.append(t)
+        else:
+            ratio = [b / a for a, b in zip(source['scale'], target['scale'])]
+            out.append(dict(t, values=[[v * r for v, r in zip(row, ratio)] for row in t['values']]))
+    return out
+
+
+def centroid_x(obj):
+    return sum((obj.matrix_world @ v.co).x for v in obj.data.vertices) / len(obj.data.vertices)
+
+
+# Which side `.L` is on, as HEY's eyes say; a split mesh's halves are named the same way.
+LEFT_IS_PLUS_X = centroid_x(bpy.data.objects['eye.L.014']) > centroid_x(bpy.data.objects['eye.R.021'])
+manifest_figures = []
+for spec in FIGURES:
+    stem = 'utyan' if spec['id'] == 'regular' else f'utyan_{spec["id"]}'
+    clip_stems = {'utyan_idle': stem + '_idle', 'utyan_hey': stem + '_hey', 'utyan_kiss': stem + '_kiss'}
+    manifest_figures.append(dict(id=spec['id'], gender=spec['gender'], name=spec['name'], model=stem + '.model.glb',
+                                 materials=stem + '.materials.glb', clips=clip_stems))
+    if spec['id'] == 'regular':
+        continue
+    isolate(spec['collection'])
+    meshes = objects(list(spec['slots']) + list(spec.get('split', {})))
+    drop_body_mirrors(meshes, spec['body'])
+    figure_slot_of = prepare(meshes, spec['collection'], {**spec['slots'], **{k: None for k in spec.get('split', {})}},
+                             spec['parts'], HEY_FRAMES[0])
+    for name, sides in spec.get('split', {}).items():
+        obj = bpy.data.objects[name]
+        del figure_slot_of[obj]
+        beak = next(name for name, slot in spec['slots'].items() if slot == 'beak')
+        for part, slot in split_sides(obj, sides, spec['collection'], beak):
+            figure_slot_of[part] = slot
+    figure_profiles = {obj.name: material_profile(obj, lights) for obj in figure_slot_of}
+    raw = export_raw(spec['id'], list(figure_slot_of), HEY_FRAMES)
+    source = Document(*raw, cage_meshes=list(figure_slot_of), frame=HEY_FRAMES[0], sample=0)
+    figure = build_model(source, figure_slot_of, spec['root'], spec['rig'], spec['body'], stem, figure_profiles)
+    figure['id'] = spec['id']
+    for key, tracks in (('utyan_idle', idle_tracks), ('utyan_hey', hey_tracks), ('utyan_kiss', kiss_tracks)):
+        write_clip(clip_stems[key], figure['rig'], retarget(tracks, figure))
+
+looks = {'version': 1, 'default': {'figure': 'regular', 'hair': 'tuft'}, 'figures': manifest_figures, 'hairs': []}
+(OUTPUT / 'utyan_looks.json').write_text(json.dumps(looks, indent=2) + '\n')
+written['utyan_looks.json'] = (OUTPUT / 'utyan_looks.json').stat().st_size
 
 assert hashlib.sha256(SOURCE.read_bytes()).hexdigest() == source_digest, 'The source document changed'
 report = dict(source=SOURCE.name, sourceSha256=source_digest, rig=rig, files=written, clips=clips,
