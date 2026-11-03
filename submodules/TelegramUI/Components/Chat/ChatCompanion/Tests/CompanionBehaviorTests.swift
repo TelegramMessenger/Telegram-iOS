@@ -142,6 +142,37 @@ final class CompanionBehaviorTests: XCTestCase {
         XCTAssertEqual(self.behavior.mood, .awake, "the interrupted yawn does not end in sleep")
     }
 
+    func testAShowcaseNeverSleeps() {
+        let behavior = CompanionBehavior(puppet: self.puppet, random: { 0.0 }, allowsSleep: false, reactsToTouch: false)
+        var t = 0.0
+        while t < CompanionBehavior.sleepDelay + CompanionBehavior.yawnDuration + 1 {
+            self.puppet.now += 1.0 / 30.0
+            behavior.tick(1.0 / 30.0)
+            t += 1.0 / 30.0
+        }
+        XCTAssertEqual(behavior.mood, .awake)
+        XCTAssertNil(self.puppet.expressions["mesh/beak|shoke"], "no yawn either")
+    }
+
+    func testAShowcaseDoesNotReactToTouch() {
+        let behavior = CompanionBehavior(puppet: self.puppet, random: { 0.0 }, allowsSleep: false, reactsToTouch: false)
+        behavior.handle(.tap(.body))
+        XCTAssertNil(self.puppet.expressions["mesh/beak|loool"])
+        behavior.handle(.petting(true))
+        XCTAssertNil(self.puppet.expressions["mesh/eye.L|closed_h"])
+    }
+
+    func testANewLookWaves() {
+        self.behavior.handle(.lookChanged)
+        self.run(0.6)
+        XCTAssertEqual(self.puppet.clips, ["utyan_hey"])
+        self.run(3.5)
+        self.behavior.handle(.lookChanged)
+        self.behavior.handle(.lookChanged)
+        self.run(0.6)
+        XCTAssertEqual(self.puppet.clips, ["utyan_hey", "utyan_hey"], "one wave per reaction spacing")
+    }
+
     func testFallsAsleepAndWakes() {
         self.run(CompanionBehavior.sleepDelay + CompanionBehavior.yawnDuration + 1)
         XCTAssertEqual(self.behavior.mood, .asleep)

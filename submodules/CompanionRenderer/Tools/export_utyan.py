@@ -452,6 +452,8 @@ def bake_material(material):
 def prepare(meshes, collection, slots, part_slots, frame):
     """Readies meshes for export; returns {object: slot} including split material parts."""
     slot_of = {obj: slots.get(obj.name) for obj in meshes}
+    # Mirrors across another object depend on the pose: they are applied at the frame the export samples.
+    scene.frame_set(frame)
     for obj in list(meshes):
         if not obj.data.uv_layers:
             # A texture needs coordinates: a mesh without them samples its material's color at one point.
@@ -1180,8 +1182,9 @@ write_clip('utyan_hearts_kiss', 'utyan.hearts.rig:v1',
 
 # ================================================================ the other figures
 
-def split_sides(obj, slots, collection, center_object):
-    """A mirrored mesh (with its mirror applied) cut into two objects by the side of its mirror center."""
+def split_sides(obj, slots, collection, center_object, parents):
+    """A mirrored mesh (with its mirror applied) cut into two objects by the side of its mirror center; each half
+    hangs from `parents[slot]` (the eye of its side, for a lash) or from the mirror center."""
     center = bpy.data.objects[center_object].matrix_world.translation.x
     halves = []
     for slot, keep_left in zip(slots, (True, False)):
@@ -1189,10 +1192,14 @@ def split_sides(obj, slots, collection, center_object):
         part.data = obj.data.copy()
         part.name = f'{obj.name}.{slot}'
         copy_key_animation(obj.data, part.data)
+        # The original's object animation moves it in its old parent's space; a half keeps still where it is.
+        part.animation_data_clear()
         bpy.data.collections[collection].objects.link(part)
         world = obj.matrix_world.copy()
-        # Both halves hang from the mirror center (the beak), not from the mesh they replace.
-        reparent(part, bpy.data.objects[center_object])
+        # A half hangs from its side's part (a lash from its eye, as in the other copies) or the mirror center, and
+        # is readied like the meshes `prepare` saw (an eye's local transform baked, its subdivision level noted).
+        reparent(part, parents.get(slot, bpy.data.objects[center_object]))
+        rig_hygiene(part)
         bm = bmesh.new()
         bm.from_mesh(part.data)
         drop = [v for v in bm.verts if ((world @ v.co).x > center) != (keep_left == LEFT_IS_PLUS_X)]
@@ -1271,12 +1278,15 @@ for spec in FIGURES:
     drop_body_mirrors(meshes, spec['body'])
     figure_slot_of = prepare(meshes, spec['collection'], {**spec['slots'], **{k: None for k in spec.get('split', {})}},
                              spec['parts'], HEY_FRAMES[0])
+    split_parts = {}
     for name, sides in spec.get('split', {}).items():
         obj = bpy.data.objects[name]
         del figure_slot_of[obj]
         beak = next(name for name, slot in spec['slots'].items() if slot == 'beak')
-        for part, slot in split_sides(obj, sides, spec['collection'], beak):
+        eyes = {slot.replace('eye', 'lash'): part for slot, part in split_parts.items() if slot.startswith('eye')}
+        for part, slot in split_sides(obj, sides, spec['collection'], beak, eyes):
             figure_slot_of[part] = slot
+            split_parts[slot] = part
     figure_profiles = {obj.name: material_profile(obj, lights) for obj in figure_slot_of}
     raw = export_raw(spec['id'], list(figure_slot_of), HEY_FRAMES)
     source = Document(*raw, cage_meshes=list(figure_slot_of), frame=HEY_FRAMES[0], sample=0)

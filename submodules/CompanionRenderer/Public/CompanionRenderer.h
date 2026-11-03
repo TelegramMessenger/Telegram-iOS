@@ -21,6 +21,8 @@ typedef NS_ENUM(NSInteger, CompanionComponentKind) {
 + (nullable CompanionPreparedLook *)prepareLookWithFigure:(NSString *)figure hair:(NSString *)hair resourceDirectory:(NSString *)directory error:(NSError **)error NS_SWIFT_NAME(prepareLook(figure:hair:resourceDirectory:));
 // Wears a prepared look, keeping the face, head turn and breathing; a clip playing once is dropped. Main thread.
 - (BOOL)applyLook:(CompanionPreparedLook *)look error:(NSError **)error NS_SWIFT_NAME(applyLook(_:));
+// The current figure's size in model units (its animation bounds, effects excluded): figures keep their proportions.
+@property(nonatomic, readonly) CGSize characterSize;
 @property(nonatomic, readonly, nullable) NSString *figure;
 @property(nonatomic, readonly, nullable) NSString *hair;
 + (NSArray<NSDictionary *> *)presets;

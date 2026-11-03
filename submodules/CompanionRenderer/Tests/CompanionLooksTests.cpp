@@ -166,6 +166,13 @@ int main(int argc, char** argv) {
     if (heights.count("regular") && heights.count("muscular")) {
         CHECK_TRUE(heights["muscular"] > heights["regular"] * 1.1f);
     }
+    // Asset keys name GPU caches across every library in the process (a look is prepared in a library of its own).
+    {
+        AssetLibrary first, second;
+        auto a = first.model(directory + "/utyan.model.glb", false);
+        auto b = second.model(directory + "/utyan_muscular.model.glb", false);
+        CHECK_TRUE(a->key != b->key);
+    }
     // A look change keeps what the duck is doing: its face (by node and morph name), head turn and breathing.
     try {
         CharacterInstance from, to;

@@ -60,6 +60,22 @@ public final class ChatCompanionView: UIView {
         case right
     }
 
+    /// `chat`: the companion in a chat. `showcase`: on the look screen, where it only lives (no sleep, no touches).
+    public enum Mode {
+        case chat
+        case showcase
+    }
+
+    public let mode: Mode
+    /// The drawn figure's width against the regular duck's (1 for it): a wider figure needs room beside the frame.
+    public private(set) var characterWidthScale: CGFloat = 1.0
+    /// Called when `characterWidthScale` changes, so the parent can move the frame.
+    public var characterWidthScaleUpdated: (() -> Void)?
+    private static var regularCharacterWidth: CGFloat?
+    /// The look asked for; the one on screen changes once it is loaded.
+    public private(set) var look: CompanionLook?
+    private var lookGeneration = 0
+
     private let characterView = UIView()
     private let character = CompanionLayer()
     private var renderer: CompanionRenderer?
@@ -83,7 +99,13 @@ public final class ChatCompanionView: UIView {
     public var userTypingTargetProvider: (() -> CGPoint?)?
     private var peerTypingTarget: CGPoint?
 
-    public override init(frame: CGRect) {
+    public convenience override init(frame: CGRect) {
+        self.init(frame: frame, mode: .chat, look: nil)
+    }
+
+    public init(frame: CGRect, mode: Mode, look: CompanionLook?) {
+        self.mode = mode
+        self.look = look
         super.init(frame: frame)
 
         self.characterView.isUserInteractionEnabled = false
@@ -166,9 +188,19 @@ public final class ChatCompanionView: UIView {
     /// A loaded renderer left by a closed chat; main thread only.
     private static var spareRenderer: CompanionRenderer?
 
+    private func updateCharacterWidthScale() {
+        guard let renderer = self.renderer, let regular = ChatCompanionView.regularCharacterWidth, regular > 0 else { return }
+        let scale = renderer.characterSize.width / regular
+        if abs(scale - self.characterWidthScale) > 0.001 {
+            self.characterWidthScale = scale
+            self.characterWidthScaleUpdated?()
+        }
+    }
+
     private func attach(_ renderer: CompanionRenderer) {
         self.renderer = renderer
-        self.behavior = CompanionBehavior(puppet: renderer)
+        let isShowcase = self.mode == .showcase
+        self.behavior = CompanionBehavior(puppet: renderer, allowsSleep: !isShowcase, reactsToTouch: !isShowcase)
         self.applyTypingTargets()
         self.updateRendering()
     }
@@ -181,17 +213,31 @@ public final class ChatCompanionView: UIView {
             ChatCompanionView.spareRenderer = nil
             self.attach(renderer)
             self.characterView.alpha = 1
+            // A spare left before the look changed shows the old one until the new one is loaded.
+            self.updateCharacterWidthScale()
+            self.loadLookIfNeeded()
             return
         }
-        let bundle = Bundle(for: CompanionRenderer.self)
-        guard let path = bundle.path(forResource: "CompanionResources", ofType: "bundle"), let directory = Bundle(path: path)?.resourcePath else {
+        guard let directory = ChatCompanionView.resourceDirectory else {
             return
         }
         self.isLoading = true
         let device = MetalEngine.shared.device
+        let look = self.look
         ChatCompanionView.loadQueue.async { [weak self] in
             var loaded: CompanionRenderer?
             if let renderer = try? CompanionRenderer(device: device, resourceDirectory: directory), (try? renderer.loadDefault()) != nil {
+                let regularWidth = renderer.characterSize.width
+                DispatchQueue.main.async {
+                    if ChatCompanionView.regularCharacterWidth == nil {
+                        ChatCompanionView.regularCharacterWidth = regularWidth
+                    }
+                }
+                // Not shared with the main thread yet, so the stored look is put on here.
+                if let look, renderer.figure != look.figure || renderer.hair != look.hair,
+                   let prepared = try? CompanionRenderer.prepareLook(figure: look.figure, hair: look.hair, resourceDirectory: directory) {
+                    try? renderer.applyLook(prepared)
+                }
                 renderer.zoom(by: Float(ChatCompanionView.characterScale / ChatCompanionView.overflow))
                 renderer.preloadClip(CompanionBehavior.Rig.wave)
                 CompanionLayer.prepare(device: device)
@@ -202,6 +248,8 @@ public final class ChatCompanionView: UIView {
                 self.isLoading = false
                 guard let renderer = loaded else { return }
                 self.attach(renderer)
+                self.updateCharacterWidthScale()
+                self.loadLookIfNeeded()
                 // Shown at once while the chat is not on screen yet; faded in when it is.
                 if self.window != nil && self.isVisible {
                     UIView.animate(withDuration: 0.2, animations: {
@@ -210,6 +258,37 @@ public final class ChatCompanionView: UIView {
                 } else {
                     self.characterView.alpha = 1
                 }
+            }
+        }
+    }
+
+    static var resourceDirectory: String? {
+        let bundle = Bundle(for: CompanionRenderer.self)
+        guard let path = bundle.path(forResource: "CompanionResources", ofType: "bundle") else {
+            return nil
+        }
+        return Bundle(path: path)?.resourcePath
+    }
+
+    /// Wears `look` once it is loaded off the main thread; until then the current one stays. Only the latest
+    /// request applies, however the loads finish.
+    public func setLook(_ look: CompanionLook) {
+        guard look != self.look else { return }
+        self.look = look
+        self.loadLookIfNeeded()
+    }
+
+    private func loadLookIfNeeded() {
+        guard let renderer = self.renderer, let look = self.look, let directory = ChatCompanionView.resourceDirectory else { return }
+        self.lookGeneration += 1
+        let generation = self.lookGeneration
+        guard renderer.figure != look.figure || renderer.hair != look.hair else { return }
+        ChatCompanionView.loadQueue.async { [weak self] in
+            let prepared = try? CompanionRenderer.prepareLook(figure: look.figure, hair: look.hair, resourceDirectory: directory)
+            DispatchQueue.main.async {
+                guard let self, let prepared, generation == self.lookGeneration, let renderer = self.renderer else { return }
+                try? renderer.applyLook(prepared)
+                self.updateCharacterWidthScale()
             }
         }
     }
@@ -292,6 +371,9 @@ public final class ChatCompanionView: UIView {
     // MARK: Touch
 
     public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        if self.mode == .showcase {
+            return false
+        }
         if self.isTucked {
             let visibleWidth = self.bounds.width * ChatCompanionView.tuckedVisibleFraction
             let visible = self.edge == .right
@@ -429,5 +511,22 @@ public final class ChatCompanionView: UIView {
         default:
             break
         }
+    }
+}
+
+extension CompanionLookCatalog {
+    private static var bundledCatalog: CompanionLookCatalog?
+
+    /// The catalog of the bundled companion resources; read once, on the main thread.
+    public static func bundled() -> CompanionLookCatalog? {
+        if let catalog = CompanionLookCatalog.bundledCatalog {
+            return catalog
+        }
+        guard let directory = ChatCompanionView.resourceDirectory,
+              let data = FileManager.default.contents(atPath: directory + "/utyan_looks.json") else {
+            return nil
+        }
+        CompanionLookCatalog.bundledCatalog = try? CompanionLookCatalog(manifest: data, resourceDirectory: directory)
+        return CompanionLookCatalog.bundledCatalog
     }
 }

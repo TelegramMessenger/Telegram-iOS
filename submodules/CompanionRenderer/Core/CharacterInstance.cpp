@@ -1,4 +1,5 @@
 #include "CharacterInstance.hpp"
+#include <atomic>
 #include "cgltf.h"
 #include <fstream>
 #include <set>
@@ -81,8 +82,10 @@ AssetResource AssetLibrary::load(const std::string& path,AssetKind kind,bool sub
             if((material.image>=0 && !material.matcap) || material.emissiveImage>=0)require(!data->metadata.uv.empty(),"Textured materials must declare a compatible UV layout");
     }
     if(kind==AssetKind::Scene)require(data->primitives.empty() && data->profile.enabled,"Scene component requires a render profile and no meshes");
-    // A process-local identity for identical content, disambiguated by full bytes.
-    AssetResource result{data,"asset-"+std::to_string(++serial),path,bytes.size()};
+    // A process-wide identity for identical content, disambiguated by full bytes: GPU caches are keyed by it, and a
+    // look is prepared in a library of its own, so a per-library count would give two assets one key.
+    static std::atomic<uint64_t> processSerial{0};
+    AssetResource result{data,"asset-"+std::to_string(++processSerial),path,bytes.size()};
     entries.push_back({std::move(bytes),result.key,subdivide,data});recent.push_back(result);
     size_t cached=0;for(const auto& r:recent)cached+=r.fileBytes;
     while(recent.size()>8 || (cached>64*1024*1024 && recent.size()>1)){cached-=recent.front().fileBytes;recent.pop_front();}

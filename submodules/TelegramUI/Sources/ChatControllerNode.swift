@@ -311,6 +311,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     let navigateButtons: ChatHistoryNavigationButtons
     /// The chat companion, created on the first layout of an eligible chat (`isCompanionEligible`).
     private(set) var companionView: ChatCompanionView?
+    /// The companion's look for every chat (`CompanionSettings`), as the bundle can show it.
+    private(set) var companionLook: CompanionLook?
+    private var companionSettingsDisposable: Disposable?
     var companionIsVisible = false {
         didSet {
             self.companionView?.setIsVisible(self.companionIsVisible)
@@ -1008,6 +1011,19 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.contentContainerNode.contentNode.addSubnode(self.contentDimNode)
         
         self.navigationBar?.additionalContentNode.addSubnode(self.titleAccessoryPanelContainer)
+
+        // The companion's look is one for all chats; a change reaches the chat's duck at once.
+        self.companionSettingsDisposable = (context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.companionSettings])
+            |> map { sharedData -> CompanionSettings in
+                return sharedData.entries[ApplicationSpecificSharedDataKeys.companionSettings]?.get(CompanionSettings.self) ?? .defaultSettings
+            }
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
+                guard let self, let catalog = CompanionLookCatalog.bundled() else { return }
+                let look = catalog.resolve(figure: settings.figure, hair: settings.hair)
+                self.companionLook = look
+                self.companionView?.setLook(look)
+            })
         
         self.textInputPanelNode = ChatTextInputPanelNode(context: context, presentationInterfaceState: chatPresentationInterfaceState, presentationContext: ChatPresentationContext(context: context, backgroundNode: backgroundNode), presentController: { [weak self] controller in
             self?.interfaceInteraction?.presentController(controller, nil)
@@ -1132,6 +1148,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     }
     
     deinit {
+        self.companionSettingsDisposable?.dispose()
         self.interactiveEmojisDisposable?.dispose()
         self.openStickersDisposable?.dispose()
         self.displayVideoUnmuteTipDisposable?.dispose()
@@ -2982,19 +2999,25 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             let companionRightInset = sideColumnBandInsets(layout: layout, bandMinY: companionMinY, bandMaxY: companionMinY + companionSize.height, column: sideColumnExtent).right
             // The character stands left of its frame's centre with margins around it; the frame runs past the edge
             // so the character itself keeps the header panels' right margin.
-            let companionFrame = CGRect(origin: CGPoint(x: layout.size.width - companionRightInset - companionSize.width * 0.88, y: companionMinY), size: companionSize)
+            // A wider figure keeps its right edge where the regular duck's is: its frame moves left by the extra half
+            // width it draws (the regular duck draws about 0.8 of the frame).
+            let companionWiden = max(0.0, (self.companionView?.characterWidthScale ?? 1.0) - 1.0) * companionSize.width * 0.4
+            let companionFrame = CGRect(origin: CGPoint(x: layout.size.width - companionRightInset - companionSize.width * 0.88 - companionWiden, y: companionMinY), size: companionSize)
             let companionView: ChatCompanionView
             if let current = self.companionView {
                 companionView = current
                 transition.updateFrame(view: companionView, frame: companionFrame)
             } else {
-                companionView = ChatCompanionView(frame: companionFrame)
+                companionView = ChatCompanionView(frame: companionFrame, mode: .chat, look: self.companionLook)
                 companionView.edge = .right
                 // Its swipe tucks it away: the back swipe keeps to the screen's edge when a touch starts on it (only the
                 // character takes touches, so the rest of its frame is not affected).
                 companionView.disablesInteractiveTransitionGestureRecognizer = true
                 companionView.userTypingTargetProvider = { [weak self] in
                     return self?.companionCaretTarget()
+                }
+                companionView.characterWidthScaleUpdated = { [weak self] in
+                    self?.requestLayout(.animated(duration: 0.3, curve: .spring))
                 }
                 self.companionView = companionView
                 self.contentContainerNode.contentNode.view.insertSubview(companionView, belowSubview: self.navigateButtons.view)

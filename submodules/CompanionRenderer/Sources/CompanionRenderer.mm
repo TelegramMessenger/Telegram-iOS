@@ -198,8 +198,21 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
         CharacterInstance next=look->_character;
         if(_model)next.adoptLiveState(_character);
         GPUScene gpu;[self prepareScene:gpu character:next];[self commitCharacter:next scene:gpu];
+        _character.evaluate();  // the pose `characterSize` places the hairstyle with
         _figure=look.figure;_hair=look.hair;_clipNames=look.clipNames;_lookClips=look->_clips;return YES;
     }catch(const std::exception &e){if(error)*error=errorFor(e.what());return NO;}
+}
+- (CGSize)characterSize {
+    if(!_model)return CGSizeZero;
+    // The body's bounds and its hairstyle's, placed at the socket in the current pose; effects do not count.
+    Bounds b=_character.bounds;
+    for(const auto& item:_character.items) {
+        if(item.socket=="effect" || item.socketNode<0 || item.socketNode>=int(_character.body.pose.world.size()))continue;
+        Mat4 place=_character.body.pose.world[item.socketNode]*item.socketOffset;
+        const auto& ib=item.asset->data->animationBounds;
+        for(int corner=0;corner<8;corner++)b.add(point(place,{corner&1?ib.max.x:ib.min.x,corner&2?ib.max.y:ib.min.y,corner&4?ib.max.z:ib.min.z}));
+    }
+    return CGSizeMake(b.max.x-b.min.x,b.max.y-b.min.y);
 }
 - (NSString *)figure {return _figure;}
 - (NSString *)hair {return _hair;}

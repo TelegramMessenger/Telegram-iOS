@@ -29,7 +29,6 @@ private:
     struct Entry {std::string bytes,key;bool subdivide;std::weak_ptr<const GiftModel> data;};
     std::vector<Entry> entries;
     std::deque<AssetResource> recent;
-    uint64_t serial=0;
     AssetResource load(const std::string&,AssetKind,bool);
 };
 struct LocalPose {

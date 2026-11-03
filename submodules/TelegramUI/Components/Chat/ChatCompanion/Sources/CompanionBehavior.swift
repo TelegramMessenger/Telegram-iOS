@@ -28,6 +28,8 @@ public enum CompanionEvent: Equatable {
     case reaction(String)
     case tap(CompanionPart)
     case petting(Bool)
+    /// The user picked a new look for the companion.
+    case lookChanged
 }
 
 /// The feeling a reaction emoji maps to.
@@ -100,6 +102,8 @@ public final class CompanionBehavior {
 
     private let puppet: CompanionPuppet
     private let random: () -> Double
+    private let allowsSleep: Bool
+    private let reactsToTouch: Bool
     private var timers: [Timer] = []
     private var nextTimerId = 0
 
@@ -126,9 +130,12 @@ public final class CompanionBehavior {
     private var recentTaps: [Double] = []
     private var clock: Double = 0
 
-    public init(puppet: CompanionPuppet, random: @escaping () -> Double = { Double.random(in: 0 ..< 1) }) {
+    /// `allowsSleep` and `reactsToTouch` are off for a showcase (the look screen), where the duck only lives.
+    public init(puppet: CompanionPuppet, random: @escaping () -> Double = { Double.random(in: 0 ..< 1) }, allowsSleep: Bool = true, reactsToTouch: Bool = true) {
         self.puppet = puppet
         self.random = random
+        self.allowsSleep = allowsSleep
+        self.reactsToTouch = reactsToTouch
         self.nextBlink = self.uniform(2.5, 5.0)
         self.nextGlance = self.uniform(6.0, 12.0)
         self.puppet.companionSetIdleMotion(1.0)
@@ -137,6 +144,14 @@ public final class CompanionBehavior {
     // MARK: Input
 
     public func handle(_ event: CompanionEvent) {
+        if !self.reactsToTouch {
+            switch event {
+            case .tap, .petting:
+                return
+            default:
+                break
+            }
+        }
         self.idleTime = 0
         if self.isYawning {
             // Anything interrupts the yawn; it stays awake and reacts as usual.
@@ -188,6 +203,11 @@ public final class CompanionBehavior {
             self.tap(part)
         case let .petting(value):
             self.setPetting(value)
+        case .lookChanged:
+            if self.sinceReaction >= CompanionBehavior.reactionSpacing {
+                self.sinceReaction = 0
+                self.playClip(Rig.wave)
+            }
         }
         self.updateLook()
     }
@@ -270,7 +290,7 @@ public final class CompanionBehavior {
                     self.glance = (Look(yaw: yaw, pitch: pitch, weight: 0.8), self.uniform(1.2, 2.2))
                 }
             }
-            if self.idleTime >= CompanionBehavior.sleepDelay && !self.isAttending && !self.puppet.companionIsPlayingOnce {
+            if self.allowsSleep && self.idleTime >= CompanionBehavior.sleepDelay && !self.isAttending && !self.puppet.companionIsPlayingOnce {
                 self.yawn()
             }
         }
