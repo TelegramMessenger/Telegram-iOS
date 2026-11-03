@@ -17,8 +17,8 @@ secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISetti
 - Typing looks follow screen points: the composer's caret while the user types, the title pill's status line while the
   peer does (`ChatControllerNode.updateCompanionTypingTargets`, on every input-state change, layout and title
   activity update). `ChatCompanionView` turns a point into a look from a depth per axis
-  (`screenTargetYawDepth`, deep, so a caret anywhere in the composer stays within a small sideways turn; a wide one
-  makes the head's tilt read as a lean), so the head moves gradually along a line of text.
+  (`screenTargetYawDepth`), so the head moves gradually along a line of text. The renderer tilts the head before it
+  turns it, so a turned head looks down rather than leaning.
 - Chat wiring: `ChatControllerNode` (`isCompanionEligible`, layout below the header panels, `sidePanelTopInset`),
   `Chat/ChatControllerCompanion.swift` (typing, sends), `ChatHistoryListNode.onFreshIncomingMessages` /
   `onFreshIncomingReactions`, and both reaction-send sites.

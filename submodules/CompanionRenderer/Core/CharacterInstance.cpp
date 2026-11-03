@@ -291,12 +291,13 @@ bool CharacterInstance::applyLiveliness() {
         rotateInCharacterSpace(nodeIndex("bone/head"),{1,0,0},.03f*l.idle*std::sin(tau*.31f*l.phase+1));
         body.resolve();
     }
-    // The neck takes a third of a turn, the head the rest; each is re-resolved so the head sees the neck.
+    // The neck takes a third of a turn, the head the rest; each is re-resolved so the head sees the neck. The tilt
+    // goes first so the turn carries it: tilting a turned head about the character's sideways axis would lean it.
     if(l.look>1e-3f) {
         for(auto [id,share]:{std::pair<const char*,float>{"bone/neck",.35f},{"bone/head",.65f}}) {
             int node=nodeIndex(id);
-            rotateInCharacterSpace(node,{0,1,0},l.yaw*share*l.look);body.resolve();
             rotateInCharacterSpace(node,{1,0,0},-l.pitch*share*l.look);body.resolve();
+            rotateInCharacterSpace(node,{0,1,0},l.yaw*share*l.look);body.resolve();
         }
     }
     return true;

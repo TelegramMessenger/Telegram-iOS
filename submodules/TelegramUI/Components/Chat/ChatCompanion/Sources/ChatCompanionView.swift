@@ -317,10 +317,9 @@ public final class ChatCompanionView: UIView {
         }
     }
 
-    /// Depths a target on the screen is looked at from, per axis. The head turns sideways first and then tilts, so a
-    /// wide sideways turn makes a tilt read as a lean: a deep sideways axis keeps a caret anywhere in the composer
-    /// within about 0.1...0.35 rad (the old fixed look down was 0.25), turning gradually along a line of text.
-    private static let screenTargetYawDepth: CGFloat = 900.0
+    /// Depths a target on the screen is looked at from, per axis: a caret crossing the composer turns the head by
+    /// about 0.4 rad, gradually along a line of text, and a tilt toward a target far below stays capped.
+    private static let screenTargetYawDepth: CGFloat = 400.0
     private static let screenTargetPitchDepth: CGFloat = 450.0
     private static let screenTargetMaxPitch: Float = 0.35
 
