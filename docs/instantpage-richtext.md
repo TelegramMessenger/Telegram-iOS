@@ -280,10 +280,13 @@ generation exactly as the text bubble does — extract specs, read
   display time** (`MessageSyntaxHighlightPalette`, TextFormat; issue #136): under light text each of the seven
   stored colours names a token kind, which is drawn in libprisma's dark-palette colour for it, lightened (hue
   kept) until it reads at 4.5:1 on the bubble's gradient under the block's fill (at 0.8 of the text's own contrast
-  where the text reads below 5.6:1, as white does on the Day theme's blue bubble). Under dark text the stored
-  colours are shown as they are. The plain bubble passes it to `stringWithAppliedEntities(codeSyntaxPalette:)`,
-  the rich one through `InstantPageTheme.codeSyntaxPalette`; the composer and full-page Instant View show the
-  stored colours.
+  where the text reads below 5.6:1). Under dark text the stored colours are shown as they are, and so they are
+  where that target would fall below 3:1 (`minimumTarget`), as on the Day theme's blue outgoing bubble, where
+  white text itself reads at 2.2:1 and the tokens could only become pastels as faint as the text. The floor goes
+  by contrast, not by theme: a Night accent whose outgoing bubble leaves white text below 3.75:1 keeps the stored
+  colours as well, and a Day theme with a dark custom bubble takes a palette. The plain bubble passes it to
+  `stringWithAppliedEntities(codeSyntaxPalette:)`, the rich one through `InstantPageTheme.codeSyntaxPalette`; the
+  composer, full-page Instant View and gallery and story captions show the stored colours.
 
 The editor half — the authorable language field and the host-provided highlighter seam — is in the
 RichTextEditor's own `CLAUDE.md`.

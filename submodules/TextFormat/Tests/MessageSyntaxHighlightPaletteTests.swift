@@ -92,16 +92,27 @@ final class MessageSyntaxHighlightPaletteTests: XCTestCase {
         XCTAssertNil(MessageSyntaxHighlightPalette(textColor: .black, bubbleFills: [[UIColor(rgb: 0xffffff)]], blockFillColor: nil))
     }
 
-    /// Where white text itself reads below 4.5:1 (the Day theme's blue bubble), tokens keep close to the text's
-    /// contrast instead of all turning white.
-    func testLowContrastBubbleKeepsTokensNearTheText() {
+    /// The Day theme's blue outgoing bubble: white text reads at 2.2:1 there, which leaves no room for a palette. The
+    /// stored colours are kept rather than turned into pastels as faint as the text.
+    func testDayOutgoingBubbleKeepsTheStoredColors() {
         let bubble = [UIColor(rgb: 0x57b2e0), UIColor(rgb: 0x0088ff)]
         let fill = UIColor(white: 1.0, alpha: 0.1)
+        XCTAssertLessThan(minimumContrast(.white, self.backgrounds(bubble, fill: fill)) * MessageSyntaxHighlightPalette.textContrastFraction, MessageSyntaxHighlightPalette.minimumTarget, "precondition")
+        XCTAssertNil(MessageSyntaxHighlightPalette(textColor: .white, bubbleFills: [bubble], blockFillColor: fill))
+    }
+
+    /// Where white text itself reads below 4.5:1 but above the floor (a darker blue bubble), tokens keep close to the
+    /// text's contrast instead of all turning white.
+    func testLowContrastBubbleKeepsTokensNearTheText() {
+        let bubble = [UIColor(rgb: 0x2f6fd0)]
+        let fill = UIColor(white: 1.0, alpha: 0.1)
         let backgrounds = self.backgrounds(bubble, fill: fill)
+        let textContrast = minimumContrast(.white, backgrounds)
+        XCTAssertLessThan(textContrast, MessageSyntaxHighlightPalette.minimumContrast, "precondition")
+        XCTAssertGreaterThanOrEqual(textContrast * MessageSyntaxHighlightPalette.textContrastFraction, MessageSyntaxHighlightPalette.minimumTarget, "precondition")
         guard let palette = MessageSyntaxHighlightPalette(textColor: .white, bubbleFills: [bubble], blockFillColor: fill) else {
             return XCTFail("white text takes a palette")
         }
-        let textContrast = minimumContrast(.white, backgrounds)
         for stored in storedColors {
             let color = palette.color(forStoredColor: Int32(bitPattern: stored))
             XCTAssertGreaterThanOrEqual(minimumContrast(color, backgrounds), textContrast * 0.8 - 0.01, String(format: "%06x", stored))

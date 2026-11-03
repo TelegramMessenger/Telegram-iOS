@@ -19,18 +19,23 @@ import Display
 /// its own colour and white: on the Night theme's gradient that room is why a code block takes a 20% black fill.
 ///
 /// Under dark text the bubble is light, which is what the stored palette was made for, and there is no palette: the
-/// stored colours are shown unchanged.
+/// stored colours are shown unchanged. Nor is there one where the target would fall below `minimumTarget`, the light
+/// text itself reading below 3.75:1, as white does on the Day theme's blue outgoing bubble (2.2:1): there is no room
+/// between that bubble and white, and the tokens would only turn into pastels as faint as the text, so they keep the
+/// stored colours.
 public struct MessageSyntaxHighlightPalette {
     /// WCAG AA for body text.
     public static let minimumContrast: CGFloat = 4.5
     /// Where the text reads below `minimumContrast`, the share of the text's contrast the tokens are kept to.
     static let textContrastFraction: CGFloat = 0.8
+    /// A target below this leaves no room for a palette: the stored colours are shown.
+    static let minimumTarget: CGFloat = 3.0
 
     private let colors: [UInt32: UIColor]
 
     /// `bubbleFills` are the fills the bubble can take (with and without a wallpaper), each a gradient's stops in
     /// order; a translucent fill is taken over black, as light text implies a dark backdrop. `blockFillColor` is the
-    /// code block's own fill drawn over it. Nil under dark text.
+    /// code block's own fill drawn over it. Nil under dark text, and where the target is below `minimumTarget`.
     ///
     /// Hosts build one on every layout pass, so the result is memoized by its inputs.
     public init?(textColor: UIColor, bubbleFills: [[UIColor]], blockFillColor: UIColor?) {
@@ -71,6 +76,9 @@ public struct MessageSyntaxHighlightPalette {
             return backgrounds.map { messageSyntaxHighlightContrast(color, $0) }.min() ?? 0.0
         }
         let target = min(MessageSyntaxHighlightPalette.minimumContrast, minimumContrast(opaqueText) * MessageSyntaxHighlightPalette.textContrastFraction)
+        guard target >= MessageSyntaxHighlightPalette.minimumTarget else {
+            return nil
+        }
 
         var colors: [UInt32: UIColor] = [:]
         for (stored, dark) in messageSyntaxHighlightTokenColors {
