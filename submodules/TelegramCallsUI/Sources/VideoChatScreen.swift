@@ -2221,7 +2221,12 @@ final class VideoChatScreenComponent: Component {
                 } else {
                     containerOffset = verticalPanState.fraction * availableSize.height
                 }
-                self.containerView.layer.cornerRadius = containerOffset.isZero ? 0.0 : environment.deviceMetrics.screenCornerRadius
+                // While it slides (opening, minimizing, swiping down) the screen keeps the display's own corners, which
+                // differ per corner on iPhone Duo's cover screen (8pt on the hinge side, 59pt outside).
+                let screenCornerRadii = environment.screenCornerRadii
+                if !self.containerView.layer.applyCornerRadiiIfNeeded(screenCornerRadii.isUniform ? nil : (containerOffset.isZero ? CornerRadii(uniform: 0.0) : screenCornerRadii)) {
+                    self.containerView.layer.cornerRadius = containerOffset.isZero ? 0.0 : environment.deviceMetrics.screenCornerRadius
+                }
             }
             
             transition.setFrame(view: self.inputDimView, frame: CGRect(origin: .zero, size: availableSize))
@@ -2232,6 +2237,7 @@ final class VideoChatScreenComponent: Component {
                 }
                 if self.verticalPanState == nil {
                     self.containerView.layer.cornerRadius = 0.0
+                    let _ = self.containerView.layer.applyCornerRadiiIfNeeded(nil)
                 }
                 if self.notifyDismissedInteractivelyOnPanGestureApply {
                     self.notifyDismissedInteractivelyOnPanGestureApply = false
