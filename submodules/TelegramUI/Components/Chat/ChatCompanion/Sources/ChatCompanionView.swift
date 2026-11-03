@@ -354,6 +354,19 @@ public final class ChatCompanionView: UIView {
         self.hairChange = change
     }
 
+    /// Petted, the duck grows by this much, easing in and out.
+    private static let pettedScale: CGFloat = 1.4
+    private var petScale: CGFloat = 1.0
+
+    private func updatePetScale(_ delta: Double) {
+        let target: CGFloat = (self.behavior?.isBeingPetted ?? false) ? ChatCompanionView.pettedScale : 1.0
+        let step = CGFloat(1.0 - exp(-10.0 * delta))
+        self.petScale += (target - self.petScale) * step
+        if abs(self.petScale - target) < 0.002 {
+            self.petScale = target
+        }
+    }
+
     private static let spinTurns: Float = 2.0
     private static let spinDuration: Float = 0.55
     private var spinsIntoNextLook = false
@@ -377,7 +390,8 @@ public final class ChatCompanionView: UIView {
         }
         // The eased spin's speed is a bump peaking midway; the smear follows it.
         let speed = renderer.isSpinning ? sin(progress * .pi) : 0.0
-        let transform = speed > 0.001 ? CGAffineTransform(scaleX: 1.0 - 0.28 * speed, y: 1.0 + 0.1 * speed) : .identity
+        let pet = self.petScale
+        let transform = CGAffineTransform(scaleX: pet * (1.0 - 0.28 * speed), y: pet * (1.0 + 0.1 * speed))
         if self.characterView.transform != transform {
             self.characterView.transform = transform
         }
@@ -443,6 +457,7 @@ public final class ChatCompanionView: UIView {
         // A view that handed its character over only redraws it as it is (`takeCharacterBack(from:)`).
         self.character.deltaTime = self.renderer == nil ? 0 : Float(delta)
         self.character.setNeedsUpdate()
+        self.updatePetScale(delta)
         self.updateSpin()
         self.updateHairChange(delta)
         let smooth = self.isPanning
@@ -624,7 +639,7 @@ public final class ChatCompanionView: UIView {
     private static let longPressDuration: Double = 0.5
 
     @objc private func longPressGesture(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, !self.isTucked, self.longPressed != nil else { return }
+        guard gesture.state == .began, !self.isTucked, self.longPressed != nil, !(self.behavior?.isAngry ?? false) else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         self.longPressed?()
     }
@@ -718,7 +733,7 @@ public final class ChatCompanionView: UIView {
             let velocity = gesture.velocity(in: self)
             let towardEdge = self.edge == .right ? velocity.x > 900 : velocity.x < -900
             // The look screen's duck stays where it is.
-            if self.mode == .chat && gesture.state == .ended && !self.isPetting && towardEdge && abs(velocity.x) > abs(velocity.y) {
+            if self.mode == .chat && gesture.state == .ended && !self.isPetting && !(self.behavior?.isAngry ?? false) && towardEdge && abs(velocity.x) > abs(velocity.y) {
                 self.setTucked(true)
             }
             if self.isPetting {

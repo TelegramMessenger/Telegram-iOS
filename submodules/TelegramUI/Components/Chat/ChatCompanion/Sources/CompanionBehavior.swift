@@ -98,6 +98,8 @@ public final class CompanionBehavior {
     public static let sleepDelay: Double = 30.0
     /// How long smooth motion lasts after the last thing that needed it, so a head easing back stays smooth.
     public static let smoothMotionTail: Double = 0.6
+    /// How long the angry reaction (three taps) plays; nothing else starts until it ends.
+    public static let angryDuration: Double = 1.4
     /// A yawn comes before sleep: the beak opens wide with the eyes nearly shut and the head lifted, then closes.
     public static let yawnDuration: Double = 2.4
     static let reactionSpacing: Double = 1.0
@@ -125,6 +127,15 @@ public final class CompanionBehavior {
     private var face: [String: Float] = [:]
     private var faceToken = 0
     private var isYawning = false
+    private var angryRemaining: Double = 0
+    /// The angry reaction is playing: nothing else starts (the view does not tuck the duck away either).
+    public var isAngry: Bool {
+        return self.angryRemaining > 0
+    }
+    /// The duck is being petted (and not angry): the view shows it larger.
+    public var isBeingPetted: Bool {
+        return self.petting
+    }
     private var sinceActivity: Double = .infinity
 
     private var transientLook: (look: Look, remaining: Double)?
@@ -170,6 +181,20 @@ public final class CompanionBehavior {
             break
         default:
             self.noteActivity()
+        }
+        if self.angryRemaining > 0 {
+            // Only what the duck must keep knowing gets through; nothing it would react to.
+            switch event {
+            case let .peerTyping(value):
+                self.peerTyping = value
+            case let .userTyping(value):
+                self.userTyping = value
+            case .petting(false):
+                self.petting = false
+            default:
+                break
+            }
+            return
         }
         if !self.reactsToTouch {
             switch event {
@@ -276,6 +301,7 @@ public final class CompanionBehavior {
         guard dt > 0 else { return }
         self.clock += dt
         self.idleTime += dt
+        self.angryRemaining = max(0, self.angryRemaining - dt)
         if self.puppet.companionIsPlayingOnce || self.isYawning || self.touchLook != nil || self.petting {
             self.sinceActivity = 0
         } else {
@@ -364,7 +390,8 @@ public final class CompanionBehavior {
             self.showFace(["shoke": 1.0], beak: ["shoke": 1.0], for: 1.2)
             self.lookBriefly(Look(yaw: 0.0, pitch: 0.12), for: 1.2)
         case .angry:
-            self.showFace(["closed_t": 0.4], beak: ["oops": 1.0], for: 1.4)
+            self.angryRemaining = CompanionBehavior.angryDuration
+            self.showFace(["closed_t": 0.4], beak: ["oops": 1.0], for: CompanionBehavior.angryDuration)
             for k in 0 ..< 4 {
                 self.after(Double(k) * 0.22) { [weak self] in
                     self?.lookBriefly(Look(yaw: k % 2 == 0 ? 0.3 : -0.3, pitch: -0.05), for: 0.22)

@@ -220,6 +220,27 @@ final class CompanionBehaviorTests: XCTestCase {
         XCTAssertEqual(self.puppet.expressions["mesh/beak|oops"], 1.0)
     }
 
+    func testNothingInterruptsTheAngryReaction() {
+        for _ in 0 ..< 3 {
+            self.behavior.handle(.tap(.head))
+            self.run(0.3)
+        }
+        XCTAssertEqual(self.puppet.expressions["mesh/beak|oops"], 1.0, "angry")
+        self.behavior.handle(.tap(.body))
+        self.behavior.handle(.reaction("❤️"))
+        self.behavior.handle(.incomingMessage(isSticker: true))
+        self.behavior.handle(.petting(true))
+        self.run(0.2)
+        XCTAssertNil(self.puppet.expressions["mesh/beak|loool"], "no laugh while angry")
+        XCTAssertNil(self.puppet.expressions["mesh/beak|shoke"], "no surprise while angry")
+        XCTAssertTrue(self.puppet.clips.isEmpty, "no kiss while angry")
+        XCTAssertEqual(self.puppet.expressions["mesh/beak|oops"], 1.0, "still angry")
+        self.behavior.handle(.petting(false))
+        self.run(CompanionBehavior.angryDuration + 0.5)
+        self.behavior.handle(.tap(.body))
+        XCTAssertEqual(self.puppet.expressions["mesh/beak|loool"], 1.0, "reacts again afterwards")
+    }
+
     func testPettingHoldsAHappyFace() {
         self.behavior.handle(.petting(true))
         self.run(5.0)
