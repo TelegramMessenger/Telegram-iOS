@@ -2970,7 +2970,8 @@ private func layoutCodeBlock(
     // context — and read by nothing — since V2 was written, so V2 code blocks rendered plain while V1's
     // (`attributedStringForPreformattedText`) highlighted. A miss changes nothing.
     applyInstantPageSyntaxHighlight(to: highlightedString, language: language,
-                                    cache: context.cachedMessageSyntaxHighlight)
+                                    cache: context.cachedMessageSyntaxHighlight,
+                                    palette: context.theme.codeSyntaxPalette)
     let attributedString: NSAttributedString = highlightedString
 
     // The code text's x is the PARAGRAPH inset measured from the band's leading edge, which the
