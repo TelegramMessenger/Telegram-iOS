@@ -347,10 +347,18 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         return availableSize
     }
     
-    /// Lays the title out centred in `size` and returns the content's frame: the title with its lock, spinner and
-    /// status. `maxTitleWidth` shortens the title's text further, for a host that keeps it clear of buttons.
-    public func updateLayoutInternal(size: CGSize, maxTitleWidth maxTitleWidthLimit: CGFloat = .greatestFiniteMagnitude, transition: ContainedViewLayoutTransition) -> CGRect {
+    /// Lays the title out centred in `size` and returns the content's frame: the title with its lock or spinner before
+    /// it and its status after it. A host that keeps the content clear of buttons passes the width it may take
+    /// (`maxContentWidth`), and the title's text is shortened to fit it.
+    public func updateLayoutInternal(size: CGSize, maxContentWidth: CGFloat = .greatestFiniteMagnitude, transition: ContainedViewLayoutTransition) -> CGRect {
         self.validLayout = size
+        
+        let lockLeadingWidth: CGFloat = 6.0 + 12.0
+        let activityIndicatorSpacing: CGFloat = 4.0
+        let statusSpacing: CGFloat = 2.0
+        let statusSize = CGSize(width: 22.0, height: 22.0)
+        // The status is hidden while the title shows activity.
+        let hasVisibleStatus = self.title.peerStatus != nil && !self.title.activity
         
         var indicatorPadding: CGFloat = 0.0
         let indicatorSize = self.activityIndicator.bounds.size
@@ -368,7 +376,19 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
             maxTitleWidth -= 10.0
         }
         
-        let titleSize = self.titleNode.updateLayout(CGSize(width: max(1.0, min(maxTitleWidth, maxTitleWidthLimit)), height: size.height))
+        // What the content takes beside the title's text (see `resultFrame`): the lock or spinner before it, the status
+        // after it.
+        var contentLeadingWidth: CGFloat = 0.0
+        if !self.lockView.isHidden {
+            contentLeadingWidth = lockLeadingWidth
+        }
+        if !self.activityIndicator.isHidden {
+            contentLeadingWidth = max(contentLeadingWidth, indicatorSize.width + activityIndicatorSpacing)
+        }
+        let contentTrailingWidth: CGFloat = hasVisibleStatus ? (statusSpacing + statusSize.width) : 0.0
+        maxTitleWidth = min(maxTitleWidth, maxContentWidth - contentLeadingWidth - contentTrailingWidth)
+        
+        let titleSize = self.titleNode.updateLayout(CGSize(width: max(1.0, maxTitleWidth), height: size.height))
         
         let combinedHeight = titleSize.height
         
@@ -393,13 +413,13 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         let buttonX = max(0.0, titleFrame.minX - 10.0)
         self.buttonView.frame = CGRect(origin: CGPoint(x: buttonX, y: 0.0), size: CGSize(width: min(titleFrame.maxX + 28.0, size.width) - buttonX, height: size.height))
         
-        let lockFrame = CGRect(x: titleFrame.minX - 6.0 - 12.0, y: titleFrame.minY + 2.0, width: 2.0, height: 2.0)
+        let lockFrame = CGRect(x: titleFrame.minX - lockLeadingWidth, y: titleFrame.minY + 2.0, width: 2.0, height: 2.0)
         transition.updateFrame(view: self.lockView, frame: lockFrame)
         if let lockSnapshotView = self.lockSnapshotView {
             transition.updateFrame(view: lockSnapshotView, frame: lockFrame)
         }
         
-        let activityIndicatorFrame = CGRect(origin: CGPoint(x: titleFrame.minX - indicatorSize.width - 4.0, y: titleFrame.minY - 1.0), size: indicatorSize)
+        let activityIndicatorFrame = CGRect(origin: CGPoint(x: titleFrame.minX - indicatorSize.width - activityIndicatorSpacing, y: titleFrame.minY - 1.0), size: indicatorSize)
         transition.updateFrame(node: self.activityIndicator, frame: activityIndicatorFrame)
         
         if let peerStatus = self.title.peerStatus {
@@ -438,9 +458,9 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
                     }
                 )),
                 environment: {},
-                containerSize: CGSize(width: 22.0, height: 22.0)
+                containerSize: statusSize
             )
-            titleCredibilityIconTransition.setFrame(view: titleCredibilityIconView, frame: CGRect(origin: CGPoint(x: titleFrame.maxX + 2.0, y: floorToScreenPixels(titleFrame.midY - titleIconSize.height / 2.0)), size: titleIconSize))
+            titleCredibilityIconTransition.setFrame(view: titleCredibilityIconView, frame: CGRect(origin: CGPoint(x: titleFrame.maxX + statusSpacing, y: floorToScreenPixels(titleFrame.midY - titleIconSize.height / 2.0)), size: titleIconSize))
             titleCredibilityIconView.alpha = self.title.activity ? 0.0 : 1.0
         } else {
             if let titleCredibilityIconView = self.titleCredibilityIconView {
@@ -464,7 +484,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         if !self.activityIndicator.isHidden {
             resultFrame = resultFrame.union(activityIndicatorFrame)
         }
-        if let titleCredibilityIconView = self.titleCredibilityIconView {
+        if hasVisibleStatus, let titleCredibilityIconView = self.titleCredibilityIconView {
             resultFrame = resultFrame.union(titleCredibilityIconView.frame)
         }
         

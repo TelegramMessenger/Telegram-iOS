@@ -20,7 +20,8 @@ public enum StoryPeerListTitleLayout {
     }
 
     /// The content's left edge when it would stand at `naturalOrigin` centred: content whose own middle is not the row's
-    /// (a centred title with an emoji status after it) keeps that place while it is clear of both sides.
+    /// (a centred title with an emoji status after it) keeps that place while it is more than `balanceRamp` from either
+    /// side.
     public static func contentOrigin(naturalOrigin: CGFloat, contentWidth: CGFloat, minX: CGFloat, maxX: CGFloat) -> CGFloat {
         let lowerBound = minX + StoryPeerListTitleLayout.leadingMargin
         let upperBound = maxX - StoryPeerListTitleLayout.trailingMargin
@@ -41,12 +42,12 @@ public enum StoryPeerListTitleLayout {
 
     /// Whether the title's text fits, given the content's width with it.
     static func showsTitleText(contentWidth: CGFloat, minX: CGFloat, maxX: CGFloat) -> Bool {
-        return contentWidth <= maxX - StoryPeerListTitleLayout.trailingMargin - (minX + StoryPeerListTitleLayout.leadingMargin)
+        return contentWidth <= StoryPeerListTitleLayout.availableContentWidth(minX: minX, maxX: maxX)
     }
 
-    /// How much narrower the title's text must be for the content to fit the band: what the content overflows it by,
-    /// zero while it fits. A header with nothing but its title shortens the text by this rather than dropping it.
-    public static func titleWidthReduction(contentWidth: CGFloat, minX: CGFloat, maxX: CGFloat) -> CGFloat {
-        return max(0.0, contentWidth - (maxX - StoryPeerListTitleLayout.trailingMargin - (minX + StoryPeerListTitleLayout.leadingMargin)))
+    /// The widest content the band holds, its margins kept. A header with nothing but its title shortens the title's
+    /// text to fit it rather than dropping the text.
+    public static func availableContentWidth(minX: CGFloat, maxX: CGFloat) -> CGFloat {
+        return maxX - StoryPeerListTitleLayout.trailingMargin - (minX + StoryPeerListTitleLayout.leadingMargin)
     }
 }

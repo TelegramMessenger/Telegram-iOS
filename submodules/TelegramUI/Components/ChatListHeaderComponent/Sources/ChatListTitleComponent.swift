@@ -88,11 +88,7 @@ final class ChatListTitleComponent: Component {
             titleView.theme = component.theme
             titleView.strings = component.strings
             titleView.setTitle(component.title, animated: false)
-            var titleContentRect = titleView.updateLayoutInternal(size: availableSize, transition: transition.containedViewLayoutTransition)
-            let titleWidthReduction = StoryPeerListTitleLayout.titleWidthReduction(contentWidth: titleContentRect.width, minX: minTitleX, maxX: maxTitleX)
-            if titleWidthReduction > 0.0 {
-                titleContentRect = titleView.updateLayoutInternal(size: availableSize, maxTitleWidth: titleView.titleNode.frame.width - titleWidthReduction, transition: transition.containedViewLayoutTransition)
-            }
+            let titleContentRect = titleView.updateLayoutInternal(size: availableSize, maxContentWidth: StoryPeerListTitleLayout.availableContentWidth(minX: minTitleX, maxX: maxTitleX), transition: transition.containedViewLayoutTransition)
             let centerContentOffsetX = StoryPeerListTitleLayout.contentOrigin(naturalOrigin: titleContentRect.minX, contentWidth: titleContentRect.width, minX: minTitleX, maxX: maxTitleX) - titleContentRect.minX
 
             titleView.openStatusSetup = { [weak self] sourceView in

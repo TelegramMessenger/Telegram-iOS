@@ -132,7 +132,7 @@ final class StoryPeerListTitleLayoutTests: XCTestCase {
         XCTAssertEqual(origin, 81.5)
         XCTAssertGreaterThanOrEqual(origin, self.contactsMinX + StoryPeerListTitleLayout.leadingMargin)
         XCTAssertLessThanOrEqual(origin + titleWidth, self.contactsMaxX - StoryPeerListTitleLayout.trailingMargin)
-        XCTAssertEqual(StoryPeerListTitleLayout.titleWidthReduction(contentWidth: titleWidth, minX: self.contactsMinX, maxX: self.contactsMaxX), 0.0)
+        XCTAssertLessThanOrEqual(titleWidth, StoryPeerListTitleLayout.availableContentWidth(minX: self.contactsMinX, maxX: self.contactsMaxX))
     }
 
     // Content whose own middle is not where it stands centred (a title with an emoji status after it) keeps that place
@@ -154,11 +154,11 @@ final class StoryPeerListTitleLayoutTests: XCTestCase {
         }
     }
 
-    // Only content wider than the band gives up title text, and exactly what it overflows the band by.
-    func test_titleWidthReduction_onlyWhatTheContentOverflowsTheBandBy() {
-        let available = self.contactsMaxX - self.contactsMinX - StoryPeerListTitleLayout.leadingMargin - StoryPeerListTitleLayout.trailingMargin
-        XCTAssertEqual(available, 109.0)
-        XCTAssertEqual(StoryPeerListTitleLayout.titleWidthReduction(contentWidth: 109.0, minX: self.contactsMinX, maxX: self.contactsMaxX), 0.0)
-        XCTAssertEqual(StoryPeerListTitleLayout.titleWidthReduction(contentWidth: 130.0, minX: self.contactsMinX, maxX: self.contactsMaxX), 21.0)
+    // The widest content the band holds, its margins kept: what a title-only header shortens its text to fit, and the
+    // limit the story list's title text shows up to.
+    func test_availableContentWidth_isTheBandLessItsMargins() {
+        XCTAssertEqual(StoryPeerListTitleLayout.availableContentWidth(minX: self.contactsMinX, maxX: self.contactsMaxX), 109.0)
+        XCTAssertTrue(StoryPeerListTitleLayout.showsTitleText(contentWidth: 109.0, minX: self.contactsMinX, maxX: self.contactsMaxX))
+        XCTAssertFalse(StoryPeerListTitleLayout.showsTitleText(contentWidth: 109.5, minX: self.contactsMinX, maxX: self.contactsMaxX))
     }
 }
