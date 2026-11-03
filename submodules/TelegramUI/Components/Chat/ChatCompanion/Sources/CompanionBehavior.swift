@@ -94,6 +94,8 @@ public final class CompanionBehavior {
     }
 
     public static let sleepDelay: Double = 60.0
+    /// A yawn comes before sleep: the beak opens wide with the eyes nearly shut and the head lifted, then closes.
+    public static let yawnDuration: Double = 2.4
     static let reactionSpacing: Double = 1.0
 
     private let puppet: CompanionPuppet
@@ -109,6 +111,7 @@ public final class CompanionBehavior {
 
     private var face: [String: Float] = [:]
     private var faceToken = 0
+    private var isYawning = false
 
     private var transientLook: (look: Look, remaining: Double)?
     private var touchLook: Look?
@@ -135,6 +138,13 @@ public final class CompanionBehavior {
 
     public func handle(_ event: CompanionEvent) {
         self.idleTime = 0
+        if self.isYawning {
+            // Anything interrupts the yawn; it stays awake and reacts as usual.
+            self.isYawning = false
+            self.faceToken += 1
+            self.transientLook = nil
+            self.setFace([:], beak: [:], speed: 5)
+        }
         if self.mood == .asleep {
             self.wake()
             // Waking is the reaction; only what the user does directly still gets its own.
@@ -242,7 +252,7 @@ public final class CompanionBehavior {
             self.glance = glance.remaining - dt > 0 ? (glance.look, glance.remaining - dt) : nil
         }
 
-        if self.mood == .awake {
+        if self.mood == .awake && !self.isYawning {
             self.nextBlink -= dt
             if self.nextBlink <= 0 {
                 self.blink()
@@ -261,7 +271,7 @@ public final class CompanionBehavior {
                 }
             }
             if self.idleTime >= CompanionBehavior.sleepDelay && !self.isAttending && !self.puppet.companionIsPlayingOnce {
-                self.sleep()
+                self.yawn()
             }
         }
         self.updateLook()
@@ -341,6 +351,24 @@ public final class CompanionBehavior {
         } else {
             self.setFace([:], beak: [:], speed: 4)
             self.after(0.3) { [weak self] in self?.blink() }
+        }
+    }
+
+    private func yawn() {
+        self.isYawning = true
+        self.glance = nil
+        self.faceToken += 1
+        let token = self.faceToken
+        self.lookBriefly(Look(yaw: 0.0, pitch: 0.25, weight: 0.8), for: 1.9)
+        self.setFace(["closed_t": 0.85], beak: ["shoke": 1.0], speed: 2.5)
+        self.after(1.6) { [weak self] in
+            guard let self, self.faceToken == token else { return }
+            self.setFace(["closed_t": 0.7], beak: [:], speed: 3)
+        }
+        self.after(CompanionBehavior.yawnDuration) { [weak self] in
+            guard let self, self.faceToken == token else { return }
+            self.isYawning = false
+            self.sleep()
         }
     }
 

@@ -4,7 +4,7 @@ Utyan, a 3D duck living in the top-right corner of a private chat (below the hea
 secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISettings.chatCompanion`).
 
 - `CompanionBehavior`: all behavior, Foundation-only and driven by `tick(_:)`, so it is deterministic and testable.
-  Idle life (blinks, glances, sleep after `sleepDelay`), reactions to `CompanionEvent`s (messages, typing, reactions
+  Idle life (blinks, glances, a yawn and sleep after `sleepDelay`; any event interrupts the yawn), reactions to `CompanionEvent`s (messages, typing, reactions
   mapped through `CompanionFeeling`), touch (head/body taps, three taps annoy, petting), a look priority
   (`currentLook`), and a one-reaction-per-`reactionSpacing` budget. It drives a `CompanionPuppet`.
 - `ChatCompanionView`: the view; `CompanionRenderer` is its puppet. Renders at 30 fps only while the chat is on
@@ -28,7 +28,8 @@ secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISetti
 
 The renderer and assets are `submodules/CompanionRenderer`: clips play once over a loop (`playOnce`), morph
 expressions layer over any clip (`setExpression`, `pulseExpression`; a node's expression scales its clip morphs
-down), and look-at / breathing are procedural (`setLookYaw`, `setIdleMotion`). Morph names are the animator's
+down), and look-at / breathing are procedural (`setLookYaw`, `setIdleMotion`). The beak rests with `closed` at 1 (the idle clip holds it: the model's
+base is the open Basis, so an expression on top opens the beak fully). Morph names are the animator's
 shape keys (eyes `open`, `shoke`, `closed_t` blink/sleep, `closed_h` happy; beak `closed`, `long`, `loool` laugh,
 `oops`, `shoke` surprise, `u` kiss), on `mesh/eye.L|R` and `mesh/beak` + `mesh/beak.mouth` (always both).
 

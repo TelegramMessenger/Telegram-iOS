@@ -123,8 +123,27 @@ final class CompanionBehaviorTests: XCTestCase {
         XCTAssertEqual(self.puppet.look.pitch, 0.3)
     }
 
+    func testYawnsBeforeSleeping() {
+        self.run(CompanionBehavior.sleepDelay + 0.5)
+        XCTAssertEqual(self.behavior.mood, .awake, "the yawn comes first")
+        XCTAssertEqual(self.puppet.expressions["mesh/beak|shoke"], 1.0, "the beak opens wide")
+        XCTAssertEqual(self.puppet.expressions["mesh/beak.mouth|shoke"], 1.0)
+        XCTAssertGreaterThan(self.puppet.look.pitch, 0, "with the head lifted")
+        self.run(CompanionBehavior.yawnDuration)
+        XCTAssertEqual(self.behavior.mood, .asleep)
+        XCTAssertEqual(self.puppet.expressions["mesh/beak|shoke"], 0.0, "and closes")
+    }
+
+    func testAnEventInterruptsTheYawn() {
+        self.run(CompanionBehavior.sleepDelay + 0.5)
+        self.behavior.handle(.incomingMessage(isSticker: false))
+        XCTAssertEqual(self.puppet.expressions["mesh/beak|shoke"], 0.0)
+        self.run(CompanionBehavior.yawnDuration + 1)
+        XCTAssertEqual(self.behavior.mood, .awake, "the interrupted yawn does not end in sleep")
+    }
+
     func testFallsAsleepAndWakes() {
-        self.run(CompanionBehavior.sleepDelay + 1)
+        self.run(CompanionBehavior.sleepDelay + CompanionBehavior.yawnDuration + 1)
         XCTAssertEqual(self.behavior.mood, .asleep)
         XCTAssertEqual(self.puppet.expressions["mesh/eye.L|closed_t"], 1.0)
         XCTAssertLessThan(self.puppet.idleMotion, 1.0)
