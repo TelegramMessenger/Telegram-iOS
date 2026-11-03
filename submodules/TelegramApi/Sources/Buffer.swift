@@ -294,6 +294,7 @@ public class Buffer: CustomStringConvertible {
         }
         
         memcpy(self.data?.advanced(by: Int(self._size)), buffer.data, Int(buffer._size))
+        self._size += buffer._size
     }
     
     public func appendInt32(_ value: Int32) {
