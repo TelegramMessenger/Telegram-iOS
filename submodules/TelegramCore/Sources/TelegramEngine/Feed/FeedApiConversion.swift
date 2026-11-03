@@ -2,8 +2,8 @@ import Foundation
 import Postbox
 internal import TelegramApi
 
-// The feed API is parked (layer 233 has none): what converts a removed type is behind TELEGRAM_NEWS_FEED_API, the
-// parsed shapes and forYouBatchElements stay compiled.
+// What converts a feed Api type is behind TELEGRAM_NEWS_FEED_API, so the feed can be parked by turning the condition
+// off; the parsed shapes and forYouBatchElements always compile.
 
 #if TELEGRAM_NEWS_FEED_API
 private func apiFeedPeer(_ peerId: PeerId) -> Api.Peer {

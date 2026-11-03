@@ -10,6 +10,8 @@ swift_library(
     ]),
     copts = [
         "-warnings-as-errors",
+        "-DTELEGRAM_NEWS_FEED_API",
+        "-DTELEGRAM_AGENT_API",
     ],
     deps = [
         "//submodules/TelegramApi:TelegramApi",
@@ -42,6 +44,10 @@ swift_library(
     srcs = glob([
         "Tests/**/*.swift",
     ]),
+    copts = [
+        "-DTELEGRAM_NEWS_FEED_API",
+        "-DTELEGRAM_AGENT_API",
+    ],
     deps = [
         ":TelegramCore",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",

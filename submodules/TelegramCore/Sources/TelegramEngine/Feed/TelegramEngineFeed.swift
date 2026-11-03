@@ -2,9 +2,9 @@ import Foundation
 import SwiftSignalKit
 import Postbox
 
-/// Whether this build talks the feed API (`TELEGRAM_NEWS_FEED_API`). Layer 233 as the server serves it has none: while
-/// this is false nothing is sent, and the app hides News (`isNewsFeedEnabled`; `submodules/TelegramApi/CLAUDE.md`,
-/// "Parked APIs").
+/// Whether this build talks the feed API (`TELEGRAM_NEWS_FEED_API`, defined in TelegramCore's `BUILD` and
+/// `Package.swift`). When the condition is off nothing is sent, and the app hides News (`isNewsFeedEnabled`;
+/// `submodules/TelegramApi/CLAUDE.md`, "Parking an API").
 #if TELEGRAM_NEWS_FEED_API
 public let newsFeedApiIsAvailable = true
 #else

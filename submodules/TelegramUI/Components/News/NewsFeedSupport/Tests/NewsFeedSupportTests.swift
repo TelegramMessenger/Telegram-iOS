@@ -226,8 +226,7 @@ final class NewsFeedSupportTests: XCTestCase {
         XCTAssertTrue(self.isServerAvailable(self.configuration(.string("false"), dev: 1.0)))
     }
 
-    // Layer 233 as served has no feed API: News stays off, the device-built Added feed included, whatever the app
-    // config says.
+    // With the feed API parked News stays off, the device-built Added feed included, whatever the app config says.
     func testNewsIsOffWhileTheFeedApiIsParked() {
         XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(nil, dev: 1.0), apiIsAvailable: false))
         XCTAssertFalse(isNewsFeedEnabled(appConfiguration: self.configuration(.bool(true), dev: nil), apiIsAvailable: false))

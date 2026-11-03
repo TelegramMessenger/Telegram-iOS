@@ -145,9 +145,10 @@ enum StateSyncApi {
         return .updateDeleteChannelMessages(.init(channelId: channelId, messages: messages, pts: pts, ptsCount: ptsCount))
     }
 
-    /// `updateChannelTooLong#108d941f`: `pts` flags.0.
+    /// `updateChannelTooLong#f4e4e5a`: `pts` flags.0; never `last_msg_id`/`last_msg_date` (flags.1), which the client
+    /// does not read.
     static func updateChannelTooLong(channelId: Int64, pts: Int32?) -> Api.Update {
-        return .updateChannelTooLong(.init(flags: pts != nil ? (1 << 0) : 0, channelId: channelId, pts: pts))
+        return .updateChannelTooLong(.init(flags: pts != nil ? (1 << 0) : 0, channelId: channelId, pts: pts, lastMsgId: nil, lastMsgDate: nil))
     }
 
     /// `updatePinnedForumTopics#def143d0`: without `order` (flags.0) the update only says the pinned topics changed;
@@ -250,11 +251,11 @@ enum StateSyncApi {
     }
 
     static func difference(newMessages: [Api.Message] = [], newEncryptedMessages: [Api.EncryptedMessage] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = [], state: Api.updates.State) -> Api.updates.Difference {
-        return .difference(.init(newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, state: state))
+        return .difference(.init(flags: 0, topics: nil, newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, state: state))
     }
 
     static func differenceSlice(newMessages: [Api.Message] = [], newEncryptedMessages: [Api.EncryptedMessage] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = [], intermediateState: Api.updates.State) -> Api.updates.Difference {
-        return .differenceSlice(.init(newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, intermediateState: intermediateState))
+        return .differenceSlice(.init(flags: 0, topics: nil, newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, intermediateState: intermediateState))
     }
 
     static func differenceTooLong(pts: Int32) -> Api.updates.Difference {
@@ -279,12 +280,12 @@ enum StateSyncApi {
     }
 
     static func channelDifference(pts: Int32, timeout: Int32? = nil, isFinal: Bool = true, newMessages: [Api.Message] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.updates.ChannelDifference {
-        return .channelDifference(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout), pts: pts, timeout: timeout, newMessages: newMessages, otherUpdates: otherUpdates, chats: chats, users: users))
+        return .channelDifference(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout), pts: pts, timeout: timeout, topics: nil, newMessages: newMessages, otherUpdates: otherUpdates, chats: chats, users: users))
     }
 
     /// The new channel pts travels in `dialog`'s `pts`: `pollChannel` asserts when it is nil.
     static func channelDifferenceTooLong(dialog: Api.Dialog, messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = [], timeout: Int32? = nil, isFinal: Bool = true) -> Api.updates.ChannelDifference {
-        return .channelDifferenceTooLong(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout), timeout: timeout, dialog: dialog, messages: messages, chats: chats, users: users))
+        return .channelDifferenceTooLong(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout), timeout: timeout, topics: nil, dialog: dialog, messages: messages, chats: chats, users: users))
     }
 
     // MARK: - Dialogs
@@ -307,17 +308,17 @@ enum StateSyncApi {
 
     /// Answer to `messages.getPeerDialogs` and `messages.getPinnedDialogs`.
     static func peerDialogs(dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = [], state: Api.updates.State) -> Api.messages.PeerDialogs {
-        return .peerDialogs(.init(dialogs: dialogs, messages: messages, chats: chats, users: users, state: state))
+        return .peerDialogs(.init(flags: 0, topics: nil, dialogs: dialogs, messages: messages, chats: chats, users: users, state: state))
     }
 
     /// Answer to `messages.getDialogs`: the complete list (`apiIsAtLowestBoundary == true`).
     static func dialogs(dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.messages.Dialogs {
-        return .dialogs(.init(dialogs: dialogs, messages: messages, chats: chats, users: users))
+        return .dialogs(.init(flags: 0, topics: nil, dialogs: dialogs, messages: messages, chats: chats, users: users))
     }
 
     /// Answer to `messages.getDialogs`: a page of a longer list (`apiIsAtLowestBoundary == false`).
     static func dialogsSlice(count: Int32, dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.messages.Dialogs {
-        return .dialogsSlice(.init(count: count, dialogs: dialogs, messages: messages, chats: chats, users: users))
+        return .dialogsSlice(.init(flags: 0, count: count, topics: nil, dialogs: dialogs, messages: messages, chats: chats, users: users))
     }
 
     /// Answer to `messages.getDialogs` when the list did not change since the request's `hash`

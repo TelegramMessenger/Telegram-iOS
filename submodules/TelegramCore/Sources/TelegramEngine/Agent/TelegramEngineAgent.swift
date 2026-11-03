@@ -52,10 +52,10 @@ public enum EngineAgentError: Error, Equatable {
     case generic
 }
 
-/// Whether this build talks the agent API (`TELEGRAM_AGENT_API`). Layer 233 as the server serves it has no agent.*:
-/// while this is false nothing is sent, every request fails with `.notAvailable`, `updateAgentSettings` is not decoded,
-/// and the app shows no agent bot's provider rows (`peerInfoScreenData`; `submodules/TelegramApi/CLAUDE.md`, "Parked
-/// APIs").
+/// Whether this build talks the agent API (`TELEGRAM_AGENT_API`, defined in TelegramCore's `BUILD` and
+/// `Package.swift`). When the condition is off nothing is sent, every request fails with `.notAvailable`,
+/// `updateAgentSettings` is not decoded, and the app shows no agent bot's provider rows (`peerInfoScreenData`;
+/// `submodules/TelegramApi/CLAUDE.md`, "Parking an API").
 #if TELEGRAM_AGENT_API
 public let agentApiIsAvailable = true
 #else
@@ -162,7 +162,7 @@ private func agentSettingsRequest(account: Account, _ request: AgentSettingsRequ
         |> castError(EngineAgentError.self)
     }
 #else
-    // The agent API is parked (layer 233 has none): nothing is sent.
+    // Parked (TELEGRAM_AGENT_API off): nothing is sent.
     return .fail(.notAvailable)
 #endif
 }
@@ -198,7 +198,7 @@ private func refreshAgentProviders(account: Account) -> Signal<Never, NoError> {
         }
     }
 #else
-    // The agent API is parked (layer 233 has none): nothing to refresh.
+    // Parked (TELEGRAM_AGENT_API off): nothing to refresh.
     return .complete()
 #endif
 }
@@ -297,7 +297,7 @@ public extension TelegramEngine {
                 }
             }
 #else
-            // The agent API is parked (layer 233 has none): nothing is sent.
+            // Parked (TELEGRAM_AGENT_API off): nothing is sent.
             return .fail(.notAvailable)
 #endif
         }
