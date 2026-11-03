@@ -135,6 +135,11 @@ public final class GlassControlPanelComponent: Component {
         public var rightItemView: GlassControlGroupComponent.View? {
             return self.rightItemComponent?.view as? GlassControlGroupComponent.View
         }
+        
+        /// Glass added here merges with the panel's own while the two touch.
+        public var glassContentView: UIView {
+            return self.glassContainerView.contentView
+        }
 
         override public init(frame: CGRect) {
             self.glassContainerView = GlassBackgroundContainerView()
@@ -146,6 +151,20 @@ public final class GlassControlPanelComponent: Component {
         
         required public init(coder aDecoder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
+        }
+        
+        /// Leading to trailing, as the groups are laid out: they are added to the view as left, right, central.
+        override public var accessibilityElements: [Any]? {
+            get {
+                return [self.leftItemComponent, self.centralItemComponent, self.rightItemComponent].compactMap { item -> UIView? in
+                    guard let view = item?.view, view.superview != nil, !view.isHidden, view.alpha > 0.01 else {
+                        return nil
+                    }
+                    return view
+                }
+            }
+            set {
+            }
         }
         
         func update(component: GlassControlPanelComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {

@@ -1,3 +1,4 @@
+#if os(macOS)
 import XCTest
 import SwiftSignalKit
 import TelegramApi
@@ -96,3 +97,4 @@ final class AudioFileTranscriptionTests: XCTestCase {
         wait(for: [requestDisposed, updatesDisposed], timeout: 3)
     }
 }
+#endif

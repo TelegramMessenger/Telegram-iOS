@@ -46,6 +46,38 @@ public enum BotWidgetQueryType: Equatable, Sendable {
     }
 }
 
+public typealias EngineUserWallet = BotWidgetUserWallet
+
+public extension BotWidgetUserWallet {
+    struct Signing: Equatable, Sendable {
+        public let publicKey: Data
+        public let stateInit: Data
+
+        public init(publicKey: Data, stateInit: Data) {
+            self.publicKey = publicKey
+            self.stateInit = stateInit
+        }
+    }
+
+    init(address: String, balance: Int64, signing: Signing?) {
+        if let signing {
+            self.init(address: address, balance: balance, publicKey: signing.publicKey, stateInit: signing.stateInit)
+        } else {
+            self.init(address: address, balance: balance)
+        }
+    }
+}
+
+public extension BotWidgetQueryType {
+    static func signData(wallet: EngineUserWallet, json: String) -> Self {
+        return .signData(wallet: wallet, data: json)
+    }
+
+    static func sentTransaction(wallet: EngineUserWallet, msgHash: String) -> Self {
+        return .sentTransaction(wallet: wallet, messageHash: msgHash)
+    }
+}
+
 public enum BotWidgetQueryError: Error, Equatable {
     case timeout
     case rateLimited

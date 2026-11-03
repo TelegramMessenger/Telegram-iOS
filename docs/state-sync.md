@@ -75,7 +75,7 @@ are the audit's.
 - A real manager end to end: `DifferenceCharacterizationTests`, `NotificationExtensionPollCharacterizationTests`,
   `PushCharacterizationTests`, `PushOrderingPinTests`, `SeqContainerEdgeTests`, `BranchMergePushTests`,
   `EventDeliveryOrderTests`, `StateBarrierCharacterizationTests`, `PollResultLossCharacterizationTests`,
-  `ChannelSyncCharacterizationTests`, `ChannelPollSiteTests`, `PinnedForumTopicsPeerTests`,
+  `ChannelSyncCharacterizationTests`, `ChannelPollSiteTests`, `PinnedForumTopicsPeerTests`, `EditForumTopicTests`,
   `NotificationExtensionPollOutcomeTests`, `PtsTotalLimit*Tests`, `Reset*Tests`, `ArchivedDialogGhostTailTests`,
   `ChatListRecentDeletionTests`, `RecentEditTests`, `ConfirmationDeletionEventTests`, `StoryUpdateEventTests`,
   `WidgetDataUpdateTests`.
@@ -273,12 +273,17 @@ date; for a difference its `other_updates` order) and hands `updatedState` and `
 handed: on the push path the snapshot with the sequencing's chats, users and state advances applied, on the difference
 path with the difference's state, chats, users and messages added. Its channel states are still the snapshot's, which is
 all `updateChannelTooLong` reads from it. `UpdateInterpreter.init` requests a hint-less poll for every
-`channelsToPollExplicitely`. `apply(_:)` has 115 case labels (one covers two constructors) and `default: break`; each
-calls one method in a family: Bots 5, Calls 7, Channels 7, ChatList 9, Messages 23, Payments 11, Peers 18, ReadStates
-13, Settings 14, Stories 4, Typing 4 (`grep -c 'mutating func apply' Sources/State/Sync/UpdateInterpreter+*`). Typing is
-kept only when `updatesDate != nil` and `updatesDate + 60 > serverTime`; a difference passes nil.
+`channelsToPollExplicitely`. `apply(_:)` has 115 compiled case labels (117 in the source, two parked; one covers two
+constructors) and `default: break`; each
+calls one method in a family: Bots 5, Calls 7, Channels 8, ChatList 9, Messages 23, Payments 11, Peers 18, ReadStates
+12, Settings 14, Stories 4, Typing 4 (`grep -c 'mutating func apply' Sources/State/Sync/UpdateInterpreter+*`, which
+also counts `applyAgentSettings` and `applyReadFeed`: those two and their labels are parked with the agent and feed
+APIs, `submodules/TelegramApi/CLAUDE.md`, "Parked APIs"). Typing is kept only when `updatesDate != nil` and
+`updatesDate + 60 > serverTime`; a difference passes nil. `updateEditForumTopic` (no pts) edits a stored topic's info
+through `.EditForumTopic`, which the replay applies as it applies a `messageActionTopicEdit` service message
+(`applyEditForumTopic`, `EditForumTopicTests`); a topic with no stored info keeps none.
 
-The result is an `AccountMutableState`: an ordered `operations` log of `AccountStateMutationOperation` (87 cases) plus
+The result is an `AccountMutableState`: an ordered `operations` log of `AccountStateMutationOperation` (89 cases) plus
 side tables (`peers`, `channelStates`, `storedMessages`, `namespacesWithHolesFromPreviousState`, `displayAlerts`,
 `preCachedResources`, ...). Every helper that records an operation goes through `addOperation`, whose switch (no
 default) updates the derived tables first (`mergeChats` also writes `apiChats` itself); eight helpers write their side
@@ -345,16 +350,16 @@ the latter. `replayFinalState` runs, in order:
    `applyDeleteMessages` passes `_internal_deleteMessages` an optional, hence escaping, thread-stats callback that
    writes an accumulator through `self`.
 4. `batchContentAndDeferStateOperations`: adjacent `.AddMessages` at one location merge; scheduled and quick-reply adds
-   accumulate; any of the other 85 content operations is a barrier that emits the pending batches in the fixed order
+   accumulate; any of the other 86 content operations is a barrier that emits the pending batches in the fixed order
    AddMessages, AddScheduledMessages, AddQuickReplyMessages, then itself (so their relative order within a run is not
    kept). `.UpdateState`, `.UpdateChannelState`, `.UpdateChannelInvalidationPts` and
    `.UpdateChannelSynchronizedUntilMessage` end no batch and go into `StateAdvance`, last value per kind and channel
    (`ReplayBatchingTests`).
-5. `applyContentOperations`: 92 labels, no default. `walletTonConnectEvents(operation:)` runs first for each operation;
+5. `applyContentOperations`: 93 labels, no default. `walletTonConnectEvents(operation:)` runs first for each operation;
    then a read-state operation for a stored non-member channel (not a monoforum) is skipped (invariant 30);
    `.UpdateAttachMenuBots` and `.UpdateWalletTonConnectEvent` do nothing; the four state labels are unreachable;
-   `.StoreForumTopics` calls `storeFetchedForumTopics`; the other 85 call one family method: Messages 19, Settings 11,
-   Payments 9, ReadStates 8, ChatList 8, Calls 7, Peers 7, Threads 6, Stories 4, SecretChats 3, Typing 3.
+   `.StoreForumTopics` calls `storeFetchedForumTopics`; the other 86 call one family method: Messages 19, Settings 11,
+   Payments 9, ReadStates 8, ChatList 8, Calls 7, Peers 7, Threads 7, Stories 4, SecretChats 3, Typing 3.
 6. `applyStateAdvance`, after all content: the account state (`applyUpdateState` force-casts the stored state and keeps
    the stored date under `keepsStoredDate`), then every channel pts, every `invalidatedPts`, every
    `synchronizedUntilMessageId`. Channel writes create a missing `ChannelState` (pts 0 for the last two) and overwrite
@@ -1136,3 +1141,5 @@ gets a shrunk test before its fix. The comparison with master, and every model r
   `docs/superpowers/specs/2026-10-15-difference-too-long-design.md` (the differenceTooLong rules).
 - `docs/superpowers/plans/`: the stage plans, kept as history.
 - `docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md`: what each stage parked.
+
+The layer 234 integration retains the server-compatible `updateChannelTooLong` last-message recovery and forum-topic snapshots. Master topic edits use `EditForumTopic` and edit only stored info; `UpdateForumTopic` and `StoreForumTopics` retain the layer 234 snapshot path. News and agent updates use their enabled Core API conditions on this branch. Generic request wrappers forward their inner response parser without changing sync ordering.

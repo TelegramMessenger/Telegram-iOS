@@ -121,6 +121,23 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     /// A post row's context menu, lifting the row's content out of the list.
     var openPostMenu: ((ContextExtractedContentContainingView, ContextGesture, NewsPostMenu) -> Void)?
 
+    /// VoiceOver: the header (More, For you / Added, Search) first, then the feed and the search results. The header
+    /// view spans the whole screen from the top as the lists do, so the frame sort would keep subview order and read
+    /// the feed first.
+    override var accessibilityElements: [Any]? {
+        get {
+            guard var elements = super.accessibilityElements else {
+                return nil
+            }
+            if let index = elements.firstIndex(where: { ($0 as AnyObject) === self.headerView }) {
+                elements.insert(elements.remove(at: index), at: 0)
+            }
+            return elements
+        } set(value) {
+            super.accessibilityElements = value
+        }
+    }
+
     init(context: AccountContext, controller: NewsScreen) {
         self.context = context
         self.controller = controller
@@ -557,8 +574,12 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             let progress = newsFeedPinchProgress(ratio: recognizer.scale)
             self.setFeedScale(newsFeedPinchScale(progress: progress), transition: .immediate)
             if self.pinchState.update(progress: progress) {
-                // The rows morph while the feed is still held small: the switch is seen where the fingers are.
-                self.setDisplayMode(self.displayMode == .compact ? .expanded : .compact)
+                // Out expands, in compacts, as Photos zooms its grid; toward the mode on screen the feed only gives.
+                // The rows morph while the feed is still held scaled: the switch is seen where the fingers are.
+                let displayMode: NewsFeedDisplayMode = progress > 0.0 ? .expanded : .compact
+                if displayMode != self.displayMode {
+                    self.setDisplayMode(displayMode)
+                }
             }
         case .ended, .cancelled, .failed:
             self.setFeedScale(1.0, transition: .animated(duration: 0.5, curve: .spring))

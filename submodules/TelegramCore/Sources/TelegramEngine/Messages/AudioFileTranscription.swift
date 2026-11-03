@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import os.log
 import Postbox
@@ -177,3 +178,4 @@ func _internal_getTranscriptionLanguages(account: Account, peerId: EnginePeer.Id
     }
     |> timeout(2, queue: Queue.concurrentDefaultQueue(), alternate: .single([]))
 }
+#endif

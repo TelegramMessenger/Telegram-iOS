@@ -9,6 +9,8 @@ swift_library(
         "Sources/**/*.swift",
     ]),
     copts = [
+        "-DTELEGRAM_NEWS_FEED_API",
+        "-DTELEGRAM_AGENT_API",
         "-warnings-as-errors",
     ],
     deps = [
@@ -38,6 +40,7 @@ swift_library(
 
 swift_library(
     name = "TelegramCoreTestsLib",
+    copts = ["-DTELEGRAM_NEWS_FEED_API", "-DTELEGRAM_AGENT_API"],
     testonly = True,
     srcs = glob([
         "Tests/**/*.swift",

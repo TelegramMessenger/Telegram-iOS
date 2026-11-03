@@ -879,6 +879,7 @@ public extension TelegramEngine {
             return _internal_summarizeMessage(account: self.account, messageId: messageId, translateToLang: translateToLang)
         }
         
+        #if os(macOS)
         public func transcribeAudioFile(data: Data, duration: Double) -> Signal<AudioFileTranscription, AudioFileTranscriptionError> {
             return _internal_transcribeAudioFile(account: self.account, data: data, duration: duration)
         }
@@ -886,6 +887,7 @@ public extension TelegramEngine {
         public func getTranscriptionLanguages(peerId: EnginePeer.Id? = nil) -> Signal<[String], NoError> {
             return _internal_getTranscriptionLanguages(account: self.account, peerId: peerId)
         }
+        #endif
 
         public func transcribeAudio(messageId: MessageId) -> Signal<EngineAudioTranscriptionResult, NoError> {
             return _internal_transcribeAudio(postbox: self.account.postbox, network: self.account.network, messageId: messageId)
@@ -1905,8 +1907,8 @@ public extension TelegramEngine {
             }
         }
         
-        public func searchLocalSavedMessagesPeers(query: String, indexNameMapping: [EnginePeer.Id: [PeerIndexNameRepresentation]]) -> Signal<[EnginePeer], NoError> {
-            return _internal_searchLocalSavedMessagesPeers(account: self.account, query: query, indexNameMapping: indexNameMapping)
+        public func searchLocalSavedMessagesPeers(peerId: EnginePeer.Id, query: String, indexNameMapping: [EnginePeer.Id: [PeerIndexNameRepresentation]]) -> Signal<[EnginePeer], NoError> {
+            return _internal_searchLocalSavedMessagesPeers(account: self.account, peerId: peerId, query: query, indexNameMapping: indexNameMapping)
         }
         
         public func internalReindexSavedMessagesCustomTagsIfNeeded(threadId: Int64?, tag: MemoryBuffer) {

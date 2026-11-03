@@ -131,8 +131,8 @@ halt, no viewport track. Below `scrollTo`, the pin latch and a scroll hold; not 
 from the top inset edge, but never above the edge: a row partly under it lands on it, so a collapsed row stays
 in view. A `.fixed` anchor (the placement needs no new height), projected exactly as `.preserveVisibleContent`'s
 witness (inset compensation, pin slack, `additionalScrollDistance`), with the same end clipping, no halt and no
-viewport track. A row the old window did not load, or one leaving, makes the pass a `.preserveVisibleContent`
-one. `PreservedItemAnchorTests`.
+viewport track. A row the old window did not load, one wholly above the edge, or one leaving makes the pass a
+`.preserveVisibleContent` one. `PreservedItemAnchorTests`.
 
 `reachedLoadedEdges`/`onLoadedEdgeReached` (transitions only): lines at `loadedEdgeMargin` and
 `logicalSize.height - loadedEdgeMargin` (positive loads later), independent of insets and engine limits,
@@ -695,6 +695,11 @@ clock); `TestScrollEngine` has no render server.
   it, not `settled()`), as a `UIScrollView` bounce lands on `-contentInset`. Unclamped, a 3× grid parked
   bounces at −1/3 pt and `ChatHistoryListNodeImpl`'s `visibleContentOffset() < -0.1` check left an invisible
   94pt view eating taps. Anything thresholding an offset is exposed.
+- **The bounce springs toward the edge the deceleration CROSSED** (`Deceleration.spring(dtMs:toward:)`), never one
+  re-derived from the offset. A release on (or within rounding of) the min edge moving past it integrates to the edge
+  in ~zero time and can still be `>= min`, which `offset < min` read as the max edge: at a chat's newest end (open max = the
+  10,000,000 pt sentinel) a short quick flick whose pan began and ended at `tr=0` flew the list ~800,000 pt up its
+  history (issue #99). `test_flickReleasedOnTheNewestEdge_withNoTranslation_staysAtThatEdge`.
 - **Physics flights ignore Slow Animations** (accepted, unverified against `UIScrollView`): real-second
   trajectories at `speed` 1; `.stepped` uses real deltas. To change it, scale playback (`speed`), not sample
   times, and check `KeyframeFlight`'s rebake/splice time comparisons.
@@ -746,6 +751,16 @@ clock); `TestScrollEngine` has no render server.
   - **`delaysTouchesEnded` must stay `false`** (the recognizer default is `true`; match
     `UIScrollView.panGestureRecognizer`; asserted in `PhysicsScrollEngineTests`), or `UIControl`s in rows
     (inline bot keyboards) never see touch-up.
+  - **A scene deactivating cancels a pan that is not idle, and so does its activation if no finger came down
+    since** (`sceneActivationChanged`, an `isEnabled` toggle; the drag ends at rest; a host-disabled pan stays off).
+    Defensive, for #127 (iOS 27.2 devices: after Home and back the chat did not scroll until reopened); the cause is
+    unconfirmed on a device, where a swipe Home starting on the list is suspected of leaving the pan holding a touch
+    the system took. The simulator resets the pan itself and never showed it. `SceneActivationTouchResetTests`.
+    It does not cover a still finger: there the two-finger selection pan and the back swipe stay `.possible` on the
+    touch, so the pan, failed (or cancelled by this), is never reset. The main window lets go of every recognizer
+    holding a touch at the same scene changes (Display's `WindowTouchRelease`, `TOUCH-RELEASE` trace lines), which
+    covers both; reproduced on the simulator by withholding a touch's end from the window. The window runs after
+    this handler (dispatched to the next turn), so a drag still ends here, at rest, and the window lets go of the rest.
 
 ### Attachments
 

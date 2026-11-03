@@ -20,7 +20,7 @@ extension ReplayContext {
                                 case .topicCreated:
                                     transaction.removeHole(peerId: id.peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... id.id)
                                 case let .topicEdited(components):
-                                    self.applyUpdateForumTopic(id.peerId, threadId, components)
+                                    self.applyEditForumTopic(id.peerId, threadId, components)
                                 default:
                                     break
                                 }
