@@ -117,6 +117,15 @@ func telegramMediaActionFromApiAction(_ action: Api.MessageAction) -> TelegramMe
             peerAddress: messageActionGramTransferData.peerAddress,
             transactionId: messageActionGramTransferData.transactionId,
             comment: messageActionGramTransferData.comment,
+            commentEncrypted: (messageActionGramTransferData.flags & (1 << 1)) != 0,
+            onrampProviderName: messageActionGramTransferData.onrampProviderName
+        ))
+    case let .messageActionGramTransferLegacy(messageActionGramTransferData):
+        return TelegramMediaAction(action: .gramTransfer(
+            amount: messageActionGramTransferData.amount,
+            peerAddress: messageActionGramTransferData.peerAddress,
+            transactionId: messageActionGramTransferData.transactionId,
+            comment: messageActionGramTransferData.comment,
             commentEncrypted: (messageActionGramTransferData.flags & (1 << 1)) != 0
         ))
     case let .messageActionGroupCall(messageActionGroupCallData):

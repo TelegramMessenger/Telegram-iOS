@@ -89,7 +89,7 @@ func walletTransferMessageMatches(_ message: StoreMessage, peerId: PeerId, trans
     }
     return message.media.contains(where: { media in
         guard let action = media as? TelegramMediaAction,
-              case let .gramTransfer(_, _, id, _, _) = action.action else {
+              case let .gramTransfer(_, _, id, _, _, _) = action.action else {
             return false
         }
         if id == transactionId {
