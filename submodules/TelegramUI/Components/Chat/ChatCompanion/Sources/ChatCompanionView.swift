@@ -348,7 +348,8 @@ public final class ChatCompanionView: UIView {
             }
         }
         self.behavior?.tick(delta)
-        self.character.deltaTime = Float(delta)
+        // A view that handed its character over only redraws it as it is (`takeCharacterBack(from:)`).
+        self.character.deltaTime = self.renderer == nil ? 0 : Float(delta)
         self.character.setNeedsUpdate()
         let smooth = (self.behavior?.wantsSmoothMotion ?? false) || self.isFlying || self.isTouching
         if smooth != self.isSmooth {
@@ -552,7 +553,8 @@ public final class ChatCompanionView: UIView {
         guard let renderer = self.renderer, let behavior = self.behavior else { return }
         self.renderer = nil
         self.behavior = nil
-        self.updateRendering()
+        // The last frame stays on until the borrower draws its own; the caller hides this view then.
+        self.stopRendering(keepingLastFrame: true)
         behavior.allowsSleep = view.mode != .showcase
         view.borrowed = (renderer, behavior)
         view.renderer = renderer
@@ -569,7 +571,8 @@ public final class ChatCompanionView: UIView {
         view.borrowed = nil
         view.renderer = nil
         view.behavior = nil
-        view.updateRendering()
+        // The borrower goes on drawing the character as it is, without moving it, until `releaseLastFrame()`: this
+        // view draws its first frame a frame or two later, and the duck must not blink out in between.
         self.renderer = renderer
         self.behavior = behavior
         behavior.allowsSleep = self.mode != .showcase
@@ -582,6 +585,25 @@ public final class ChatCompanionView: UIView {
     }
 
     private var borrowed: (CompanionRenderer, CompanionBehavior)?
+
+    /// How long a view handing its character over keeps showing its last frame: until the other view has drawn.
+    public static let handOffOverlap: Double = 0.12
+
+    private func stopRendering(keepingLastFrame: Bool) {
+        self.character.active = false
+        self.displayLink?.invalidate()
+        self.displayLink = nil
+        if !keepingLastFrame {
+            self.character.releaseSurface()
+        }
+    }
+
+    /// Stops a view that handed its character over: it no longer draws, and its surface is freed.
+    public func releaseLastFrame() {
+        guard self.renderer == nil else { return }
+        self.character.renderer = nil
+        self.stopRendering(keepingLastFrame: false)
+    }
 
     @objc private func panGesture(_ gesture: UIPanGestureRecognizer) {
         let location = gesture.location(in: self)

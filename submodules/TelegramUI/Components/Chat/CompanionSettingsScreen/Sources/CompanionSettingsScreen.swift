@@ -329,11 +329,11 @@ public final class CompanionSettingsScreen: ViewControllerComponentContainer {
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         // A dismissal the sheet did not announce (the controller removed) still returns the duck; a flight back
-        // returns it when it lands (the sheet's own slide is shorter).
+        // returns it when it lands (the sheet's own slide is shorter), and the hero draws until then.
         if case .flyingOut = self.flightState {
-        } else {
-            self.returnCharacter()
+            return
         }
+        self.returnCharacter()
         self.hero.setIsVisible(false)
     }
 
@@ -347,6 +347,7 @@ public final class CompanionSettingsScreen: ViewControllerComponentContainer {
         let start = source.convert(source.bounds, to: window)
         source.lendCharacter(to: self.hero)
         source.isHidden = true
+        source.releaseLastFrame()
         self.hero.isFlying = true
         window.addSubview(self.hero)
         self.hero.frame = target
@@ -400,9 +401,15 @@ public final class CompanionSettingsScreen: ViewControllerComponentContainer {
             break
         }
         self.flightState = .waiting
-        source.takeCharacterBack(from: self.hero)
+        // The chat's duck draws its first frame a frame or two after it takes the character back; the hero goes on
+        // drawing it, still, over the chat's duck until then, so the duck never blinks out as it lands.
+        let hero = self.hero
+        source.takeCharacterBack(from: hero)
         source.isHidden = false
-        self.hero.removeFromSuperview()
         self.source = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + ChatCompanionView.handOffOverlap) {
+            hero.removeFromSuperview()
+            hero.releaseLastFrame()
+        }
     }
 }
