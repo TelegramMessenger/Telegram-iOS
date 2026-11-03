@@ -130,4 +130,26 @@ final class PastedRichTextParagraphGapsTests: XCTestCase {
         ])
         XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(string).string, "Safety\nFirst paragraph of the page body.\n\nNever mix bleach with ammonia, it is dangerous.\n\nSecond paragraph of the page body.")
     }
+
+    /// All bold (no regular text to read the body size from): the body size is read from all the text, so the bold
+    /// paragraphs at it are not headings and keep their gaps.
+    func test_allBoldPaste_keepsItsGaps() {
+        func line(_ text: String) -> (text: String, attributes: [NSAttributedString.Key: Any]) {
+            let style = NSMutableParagraphStyle()
+            style.paragraphSpacing = 15.0
+            return (text, [.paragraphStyle: style, .font: UIFont.boldSystemFont(ofSize: 23.0)])
+        }
+        XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(joined([line("Bold one."), line("Bold two."), line("Bold three.")])).string, "Bold one.\n\nBold two.\n\nBold three.")
+    }
+
+    /// A bold heading with more text than the one regular paragraph under it is still a heading.
+    func test_boldHeadingLongerThanItsBody_isAHeading() {
+        func line(_ text: String, font: UIFont) -> (text: String, attributes: [NSAttributedString.Key: Any]) {
+            let style = NSMutableParagraphStyle()
+            style.paragraphSpacing = 15.0
+            return (text, [.paragraphStyle: style, .font: font])
+        }
+        let string = joined([line("Recommended Option", font: UIFont.boldSystemFont(ofSize: 21.0)), line("Option B.", font: UIFont.systemFont(ofSize: 23.0))])
+        XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(string).string, "Recommended Option\nOption B.")
+    }
 }
