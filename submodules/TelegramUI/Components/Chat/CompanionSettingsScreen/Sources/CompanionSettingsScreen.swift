@@ -40,7 +40,7 @@ private final class CompanionSettingsContentComponent: Component {
     }
 
     final class View: UIView {
-        static let heroWidthFraction: CGFloat = 0.44
+        static let heroWidthFraction: CGFloat = 0.484
 
         private let closeButton = ComponentView<Empty>()
         private let genderControl = UISegmentedControl(items: ["👦", "👧"])
