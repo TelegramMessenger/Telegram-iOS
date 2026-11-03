@@ -326,25 +326,28 @@ public final class ChatCompanionView: UIView {
         }
     }
 
-    /// Depths a target on the screen is looked at from, per axis. The sideways turn saturates softly at
-    /// `screenTargetMaxYaw`, so a caret near the composer's right end still turns the head clearly (about 0.32 rad)
-    /// while its left end stays within about 0.4.
-    private static let screenTargetYawDepth: CGFloat = 150.0
-    private static let screenTargetMaxYaw: Float = 0.4
+    /// Depths a target on the screen is looked at from, per axis.
+    private static let screenTargetYawDepth: CGFloat = 350.0
+    private static let screenTargetMaxYaw: Float = 0.45
     private static let screenTargetPitchDepth: CGFloat = 450.0
+    /// Where along the composer the head faces straight down, left of the head: a caret left of it turns the head
+    /// left (about 0.36 rad at the composer's left end), one right of it turns the head right (about 0.19 at its
+    /// right end), so the head follows a line of text from one side to the other.
+    private static let caretFacingOffset: CGFloat = -137.0
     /// How far the head tilts toward a target: a moderate look down at the caret (a deeper one bows the head), less far
     /// up. A head turned to the side tilts less (`screenTargetTiltPerTurn` of it per radian of turn), as at a farther
-    /// target, so the deepest look is at the composer's right end.
+    /// target.
     private static let screenTargetMaxPitchDown: Float = 0.55
     private static let screenTargetMaxPitchUp: Float = 0.45
     private static let screenTargetTiltPerTurn: Float = 0.6
 
-    /// The look toward a point of this view (the caret, the header's status), from the character's head.
-    private func screenLook(toward point: CGPoint) -> (yaw: Float, pitch: Float) {
-        let dx = point.x - self.bounds.midX
+    /// The look toward a point of this view (the caret, the header's status), from the character's head; `facingX`
+    /// is the horizontal offset from the head the head faces straight at.
+    private func screenLook(toward point: CGPoint, facingX: CGFloat = 0.0) -> (yaw: Float, pitch: Float) {
+        let dx = point.x - (self.bounds.midX + facingX)
         let dy = point.y - self.bounds.height * 0.35
         let maxYaw = ChatCompanionView.screenTargetMaxYaw
-        let yaw = maxYaw * tanh(Float(atan(dx / ChatCompanionView.screenTargetYawDepth)) / maxYaw)
+        let yaw = max(-maxYaw, min(maxYaw, Float(atan(dx / ChatCompanionView.screenTargetYawDepth))))
         var pitch = Float(atan(-dy / ChatCompanionView.screenTargetPitchDepth))
         pitch = max(-ChatCompanionView.screenTargetMaxPitchDown, min(ChatCompanionView.screenTargetMaxPitchUp, pitch))
         pitch *= max(0, 1 - ChatCompanionView.screenTargetTiltPerTurn * abs(yaw))
@@ -366,7 +369,7 @@ public final class ChatCompanionView: UIView {
     private func applyTypingTargets() {
         guard let behavior = self.behavior else { return }
         if let point = self.userTypingTarget {
-            let look = self.screenLook(toward: point)
+            let look = self.screenLook(toward: point, facingX: ChatCompanionView.caretFacingOffset)
             behavior.setUserTypingLook(yaw: look.yaw, pitch: look.pitch)
         } else {
             behavior.clearUserTypingLook()
