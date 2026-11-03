@@ -301,4 +301,11 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
         let rtf = "{\\rtf1\\ansi\\cocoatextscaling1\\pard\\sa300\\b\\fs42 Safety\\\n\\b0\\fs46 First paragraph of the page body.\\\n\\b Never mix bleach with ammonia, it is dangerous.\\\n\\b0 Second paragraph of the page body.\\\n}"
         XCTAssertEqual(lines(rtf), ["Safety", "First paragraph of the page body.", "", "Never mix bleach with ammonia, it is dangerous.", "", "Second paragraph of the page body."])
     }
+
+    /// A scaled page's spacer (`<p>&nbsp;</p>` at the 23pt body size) is a blank line like any other: none under a
+    /// heading, none at the end.
+    func test_scaledSpacer_isABlankLine() {
+        let rtf = "{\\rtf1\\ansi\\cocoatextscaling1\\pard\\b\\fs42 Safety\\\n\\b0\\fs46 \\uc0\\u160 \\\nFirst paragraph of the page body.\\\nSecond paragraph of the page body.\\\n\\uc0\\u160 \\\n}"
+        XCTAssertEqual(blocks(rtf), ["Safety", "First paragraph of the page body.", "Second paragraph of the page body."])
+    }
 }

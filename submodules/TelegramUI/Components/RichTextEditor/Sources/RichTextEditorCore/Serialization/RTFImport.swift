@@ -300,7 +300,8 @@ final class RTFDocumentParser {
             runs = []; return
         }
         let pt = state.fontSizeHalfPoints / 2
-        let style: ParagraphStyleName = pt >= 23 ? .heading1 : pt >= 20 ? .heading2 : pt >= 18 ? .heading3 : .body
+        // A whitespace-only spacer is a blank line, whatever size it is set in: never a heading.
+        let style: ParagraphStyleName = isBlankLine ? .body : pt >= 23 ? .heading1 : pt >= 20 ? .heading2 : pt >= 18 ? .heading3 : .body
         var list: ListMembership? = nil
         if curListLevel != nil || curSawListText {
             let lvl = curListLevel ?? 0

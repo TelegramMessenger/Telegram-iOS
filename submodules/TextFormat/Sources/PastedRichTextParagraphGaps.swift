@@ -49,10 +49,11 @@ public func attributedStringWithParagraphSpacingAsBlankLines(_ string: NSAttribu
         return max(previousStyle?.paragraphSpacing ?? 0.0, nextStyle?.paragraphSpacingBefore ?? 0.0) >= pastedParagraphGapBlankLineSpacing
     }
 
-    // The size most of the text is set in: a bold paragraph at that size is a bold sentence, not a heading.
+    // The size most of the regular (not bold) text is set in: a bold paragraph at that size is a bold sentence, not
+    // a heading.
     var lengthByPointSize: [CGFloat: Int] = [:]
     string.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length), options: []) { value, range, _ in
-        if let font = value as? UIFont {
+        if let font = value as? UIFont, !font.fontDescriptor.symbolicTraits.contains(.traitBold) {
             lengthByPointSize[font.pointSize, default: 0] += text.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines).count
         }
     }

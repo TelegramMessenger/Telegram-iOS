@@ -592,7 +592,9 @@ none at either end. A long sentence ending with ":" is not a label. Each module 
 `pastedRichTextParagraphIsHeadingLike` (TextFormat, the legacy field's NSAttributedString RTF route), and
 `RTFDocumentParser.normalizeBlankLines` (RichTextEditorCore, RTF with a list and the native editors). The two RTF
 routes also count a paragraph bold throughout at a heading size (18pt or more) as a heading, unless it is at the page's
-body size: a bold sentence on a large-type Safari page is body text, its smaller `<h3>` a heading.
+body size (RTFImport: in iOS-scaled text whose body size it read; the NSAttributedString route: the size most regular
+text is set in): a bold sentence on a large-type Safari page is body text, its smaller `<h3>` a heading. A
+whitespace-only spacer is a blank line at any size.
 
 **RTF paste keeps paragraph gaps (#70).** A copied web page (a ChatGPT or Claude reply) separates its paragraphs with
 margins only, `\saN`/`\sbN` in the RTF. A gap of ≥ 8pt between two paragraphs with text (never between two list
