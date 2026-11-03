@@ -422,6 +422,8 @@ final class EmojiListInputComponent: Component {
                 guard let self else {
                     return true
                 }
+                // The menu closes itself after this callback; a second dismiss would cut its fade short.
+                self.caretMenu = nil
                 self.isCaretMenuClosingByTouch = true
                 DispatchQueue.main.async { [weak self] in
                     self?.isCaretMenuClosingByTouch = false
@@ -537,6 +539,7 @@ final class EmojiListInputComponent: Component {
             if let previousComponent = self.component, (previousComponent.reactionItems.count != component.reactionItems.count || previousComponent.isInputActive != component.isInputActive) {
                 self.caretIndicator.restartAnimations(delayStart: true)
             }
+            let reactionItemCountChanged = self.component.flatMap({ $0.reactionItems.count != component.reactionItems.count }) ?? false
             // The caret menu belongs to the caret where it opened.
             if let previousComponent = self.component, (previousComponent.reactionItems != component.reactionItems || previousComponent.isInputActive != component.isInputActive || previousComponent.caretPosition != component.caretPosition || previousComponent.selectedRange != component.selectedRange || previousComponent.theme !== component.theme) {
                 self.dismissCaretMenu()
@@ -680,8 +683,8 @@ final class EmojiListInputComponent: Component {
             if let textSelectionNode = self.textSelectionNode {
                 // Ended while the adapter still has the text the selection was made in: `getSelection()` walks its range
                 // over the current text and never returns once the text is shorter than the range (backspace over a
-                // selection).
-                if component.selectedRange == nil, textSelectionNode.getSelection() != nil {
+                // selection). Nor does a selection outlive a change in the number of reactions.
+                if component.selectedRange == nil || reactionItemCountChanged, textSelectionNode.getSelection() != nil {
                     textSelectionNode.cancelSelection()
                 }
                 
