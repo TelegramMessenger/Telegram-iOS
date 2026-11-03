@@ -16,6 +16,15 @@ share HEY's rest pose). Written into OUTPUT_DIR:
     utyan_kiss.animation.glb       "kiss": an air kiss (DUCK_CHMOKE frames 160...250)
     utyan_tuft.item.glb            the default tuft, for the `hair` socket, and its materials
     utyan_tuft_hey.animation.glb   the tuft's bounce during "hey" (an item clip)
+    utyan_<figure>.model.glb, .materials.glb, _idle/_hey/_kiss.animation.glb
+                                   the other figures (chubby, muscular, classic, baby), each with its own rig and
+                                   the regular clips retargeted onto it
+    utyan_hair_<id>.item.glb, _item.materials.glb
+                                   hairstyles on the `hair` socket (spiky, ponytail, sideswept, sideponytail,
+                                   softsweep, doublebuns)
+    utyan_thumb_figure_<id>.png, utyan_thumb_hair_<id>.png
+                                   192 px thumbnails for the look screen
+    utyan_looks.json               the figures and hairstyles, by gender, with their files and names
     utyan_hearts.item.glb          the kiss's hearts, for the `effect` socket, and their materials
     utyan_hearts_kiss.animation.glb  the hearts' flight during "kiss"
     utyan.scene.glb                camera and render profile (area lights, world, compositor)

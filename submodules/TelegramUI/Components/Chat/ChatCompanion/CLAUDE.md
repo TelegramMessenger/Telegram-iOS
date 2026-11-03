@@ -27,6 +27,20 @@ secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISetti
   `Chat/ChatControllerCompanion.swift` (typing, sends), `ChatHistoryListNode.onFreshIncomingMessages` /
   `onFreshIncomingReactions`, and both reaction-send sites.
 
+**Looks.** One look (figure + hairstyle) for all chats, stored as `CompanionSettings` in accountManager shared data
+(`companionSettings`). `CompanionLookCatalog` reads the exporter's `utyan_looks.json` and resolves a stored look to one
+the bundle can show (unknown figure: the default; a hairstyle of the other gender: the gender's first). Boys: Regular,
+Chubby, Muscular with Tuft, Spiky; girls: Classic, Baby with five hairstyles. `ChatCompanionView.setLook` prepares a
+look off the main thread (`CompanionRenderer.prepareLook`, a library of its own) and applies only the latest request;
+the regular duck's clip names stand for each figure's own retargeted clips, so `CompanionBehavior` is look-agnostic. A
+wider figure moves its frame left (`characterWidthScale`) so it stays on screen.
+
+**Look screen.** `Chat/CompanionSettingsScreen`: a SheetComponent sheet opened by a spreading pinch on the duck
+(`pinchOpened`, scale ≥ 1.15). The chat's duck lends its character to the sheet's showcase view
+(`lendCharacter(to:)` / `takeCharacterBack(from:)`), which flies up and grows with the sheet's 0.4s spring and flies
+back, in the new look, when the sheet goes; one duck is on screen at a time. On the sheet the duck does not sleep and
+takes no touches; a choice makes it wave (`.lookChanged`).
+
 The renderer and assets are `submodules/CompanionRenderer`: clips play once over a loop (`playOnce`), morph
 expressions layer over any clip (`setExpression`, `pulseExpression`; a node's expression scales its clip morphs
 down), and look-at / breathing are procedural (`setLookYaw`, `setIdleMotion`). The beak rests with `closed` at 1 (the idle clip holds it: the model's

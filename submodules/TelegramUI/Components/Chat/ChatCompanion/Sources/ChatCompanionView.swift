@@ -90,6 +90,9 @@ public final class ChatCompanionView: UIView {
     public private(set) var isTucked = false
     /// Set while the view flies between the chat and the look screen: its parent leaves its frame alone then.
     public var isFlying = false
+    /// A spreading pinch on the character (the look screen opens from it).
+    public var pinchOpened: (() -> Void)?
+    private var pinchFired = false
 
     private var pettingDistance: CGFloat = 0
     private var pettingDirection: CGFloat = 0
@@ -115,15 +118,23 @@ public final class ChatCompanionView: UIView {
         self.characterView.layer.addSublayer(self.character)
         self.addSubview(self.characterView)
 
-        self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
+        self.addGestureRecognizer(tap)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
         pan.maximumNumberOfTouches = 1
         self.addGestureRecognizer(pan)
+        // A spreading pinch opens the look screen. A tap waits for it to fail; the stroke and the tuck swipe are
+        // one-finger pans, which a second finger ends.
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(self.pinchGesture(_:)))
+        self.addGestureRecognizer(pinch)
+        tap.require(toFail: pinch)
 
         NotificationCenter.default.addObserver(self, selector: #selector(self.applicationStateChanged), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(self.applicationStateChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
 
-        self.load()
+        if mode == .chat {
+            self.load()
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -473,6 +484,62 @@ public final class ChatCompanionView: UIView {
         let dy = point.y - self.bounds.height * 0.35
         self.behavior?.setTouchLook(yaw: Float(atan(dx / (size * 0.9))), pitch: Float(atan(-dy / (size * 0.9))))
     }
+
+    /// How far the two fingers must spread before the look screen opens.
+    private static let pinchOpenScale: CGFloat = 1.15
+
+    @objc private func pinchGesture(_ gesture: UIPinchGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            self.pinchFired = false
+        case .changed:
+            if !self.pinchFired && !self.isTucked && gesture.scale >= ChatCompanionView.pinchOpenScale {
+                self.pinchFired = true
+                self.pinchOpened?()
+            }
+        default:
+            break
+        }
+    }
+
+    /// Hands this view's character (renderer and behavior, the pose and face it has now) to `view`, which shows it
+    /// from its next frame; this view shows nothing until it takes the character back.
+    public func lendCharacter(to view: ChatCompanionView) {
+        guard let renderer = self.renderer, let behavior = self.behavior else { return }
+        self.renderer = nil
+        self.behavior = nil
+        self.updateRendering()
+        behavior.allowsSleep = view.mode != .showcase
+        view.borrowed = (renderer, behavior)
+        view.renderer = renderer
+        view.behavior = behavior
+        view.lookGeneration += 1
+        view.look = CompanionLook(figure: renderer.figure ?? "regular", hair: renderer.hair ?? "tuft")
+        view.characterView.alpha = 1
+        view.updateRendering()
+    }
+
+    /// Takes back a character lent with `lendCharacter(to:)`, in the look the borrower left it in.
+    public func takeCharacterBack(from view: ChatCompanionView) {
+        guard let (renderer, behavior) = view.borrowed else { return }
+        view.borrowed = nil
+        view.renderer = nil
+        view.behavior = nil
+        view.updateRendering()
+        self.renderer = renderer
+        self.behavior = behavior
+        behavior.allowsSleep = self.mode != .showcase
+        self.lookGeneration += 1
+        if let figure = renderer.figure, let hair = renderer.hair {
+            self.look = CompanionLook(figure: figure, hair: hair)
+        }
+        self.characterView.alpha = 1
+        self.applyTypingTargets()
+        self.updateCharacterWidthScale()
+        self.updateRendering()
+    }
+
+    private var borrowed: (CompanionRenderer, CompanionBehavior)?
 
     @objc private func panGesture(_ gesture: UIPanGestureRecognizer) {
         let location = gesture.location(in: self)

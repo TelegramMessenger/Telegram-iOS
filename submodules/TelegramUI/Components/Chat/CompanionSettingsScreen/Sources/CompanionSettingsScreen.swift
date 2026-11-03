@@ -20,13 +20,15 @@ private final class CompanionSettingsContentComponent: Component {
     let initialLook: CompanionLook
     let hero: ChatCompanionView
     let dismiss: () -> Void
+    let heroPlaced: () -> Void
 
-    init(context: AccountContext, catalog: CompanionLookCatalog, initialLook: CompanionLook, hero: ChatCompanionView, dismiss: @escaping () -> Void) {
+    init(context: AccountContext, catalog: CompanionLookCatalog, initialLook: CompanionLook, hero: ChatCompanionView, dismiss: @escaping () -> Void, heroPlaced: @escaping () -> Void) {
         self.context = context
         self.catalog = catalog
         self.initialLook = initialLook
         self.hero = hero
         self.dismiss = dismiss
+        self.heroPlaced = heroPlaced
     }
 
     static func ==(lhs: CompanionSettingsContentComponent, rhs: CompanionSettingsContentComponent) -> Bool {
@@ -150,6 +152,7 @@ private final class CompanionSettingsContentComponent: Component {
             let heroFrame = View.heroFrame(width: width)
             if !component.hero.isFlying {
                 component.hero.frame = heroFrame
+                component.heroPlaced()
             }
             var y = heroFrame.maxY + 12.0
             let gender = component.catalog.gender(of: look)
@@ -186,12 +189,16 @@ private final class CompanionSettingsScreenComponent: Component {
     let catalog: CompanionLookCatalog
     let initialLook: CompanionLook
     let hero: ChatCompanionView
+    let heroPlaced: () -> Void
+    let willDismiss: () -> Void
 
-    init(context: AccountContext, catalog: CompanionLookCatalog, initialLook: CompanionLook, hero: ChatCompanionView) {
+    init(context: AccountContext, catalog: CompanionLookCatalog, initialLook: CompanionLook, hero: ChatCompanionView, heroPlaced: @escaping () -> Void, willDismiss: @escaping () -> Void) {
         self.context = context
         self.catalog = catalog
         self.initialLook = initialLook
         self.hero = hero
+        self.heroPlaced = heroPlaced
+        self.willDismiss = willDismiss
     }
 
     static func ==(lhs: CompanionSettingsScreenComponent, rhs: CompanionSettingsScreenComponent) -> Bool {
@@ -206,8 +213,10 @@ private final class CompanionSettingsScreenComponent: Component {
         func update(component: CompanionSettingsScreenComponent, availableSize: CGSize, environment: Environment<ViewControllerComponentContainer.Environment>, transition: ComponentTransition) -> CGSize {
             let environment = environment[ViewControllerComponentContainer.Environment.self].value
             self.environment = environment
+            let willDismiss = component.willDismiss
             let dismiss: () -> Void = { [weak self] in
                 guard let self, let environment = self.environment else { return }
+                willDismiss()
                 self.sheetAnimateOut.invoke(Action { _ in
                     environment.controller()?.dismiss(completion: nil)
                 })
@@ -224,10 +233,11 @@ private final class CompanionSettingsScreenComponent: Component {
             let _ = self.sheet.update(
                 transition: transition,
                 component: AnyComponent(SheetComponent(
-                    content: AnyComponent(CompanionSettingsContentComponent(context: component.context, catalog: component.catalog, initialLook: component.initialLook, hero: component.hero, dismiss: dismiss)),
+                    content: AnyComponent(CompanionSettingsContentComponent(context: component.context, catalog: component.catalog, initialLook: component.initialLook, hero: component.hero, dismiss: dismiss, heroPlaced: component.heroPlaced)),
                     style: .glass,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
-                    animateOut: self.sheetAnimateOut
+                    animateOut: self.sheetAnimateOut,
+                    willDismiss: willDismiss
                 )),
                 environment: {
                     environment
@@ -255,20 +265,43 @@ private final class CompanionSettingsScreenComponent: Component {
 }
 
 /// Utyan's look screen: a sheet with the duck at the top, large and alive, and the figures and hairstyles below.
+///
+/// Opened from a chat's duck, it borrows that duck's character: the duck flies from its corner to the top of the sheet
+/// as the sheet slides up, and back to its corner, in its new look, as the sheet goes. One duck is on screen at a time.
 public final class CompanionSettingsScreen: ViewControllerComponentContainer {
-    /// The duck the sheet shows; it renders while the sheet is on screen.
+    /// The duck the sheet shows.
     public let hero: ChatCompanionView
+    private weak var source: ChatCompanionView?
+    private var flightState: FlightState = .waiting
 
-    public init?(context: AccountContext, initialLook: CompanionLook) {
+    private enum FlightState {
+        case waiting
+        case flyingIn
+        case shown
+        case flyingOut
+    }
+
+    public init?(context: AccountContext, initialLook: CompanionLook, source: ChatCompanionView) {
         guard let catalog = CompanionLookCatalog.bundled() else {
             return nil
         }
         let hero = ChatCompanionView(frame: CGRect(), mode: .showcase, look: initialLook)
         self.hero = hero
-        super.init(context: context, component: CompanionSettingsScreenComponent(context: context, catalog: catalog, initialLook: initialLook, hero: hero), navigationBarAppearance: .none)
+        self.source = source
+        var heroPlaced: (() -> Void)?
+        var willDismiss: (() -> Void)?
+        super.init(context: context, component: CompanionSettingsScreenComponent(context: context, catalog: catalog, initialLook: initialLook, hero: hero, heroPlaced: { heroPlaced?() }, willDismiss: { willDismiss?() }), navigationBarAppearance: .none)
         self.statusBar.statusBarStyle = .Ignore
         self.navigationPresentation = .flatModal
         self.blocksBackgroundWhenInOverlay = true
+        heroPlaced = { [weak self] in
+            DispatchQueue.main.async {
+                self?.flyIn()
+            }
+        }
+        willDismiss = { [weak self] in
+            self?.flyOut()
+        }
     }
 
     required public init(coder aDecoder: NSCoder) {
@@ -282,6 +315,76 @@ public final class CompanionSettingsScreen: ViewControllerComponentContainer {
 
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        // A dismissal the sheet did not announce (the controller removed) still returns the duck.
+        self.returnCharacter()
         self.hero.setIsVisible(false)
+    }
+
+    /// The sheet slides up over 0.4s on a spring; the duck flies from the chat to its place on the sheet with it.
+    private func flyIn() {
+        guard case .waiting = self.flightState, let window = self.view.window, let source = self.source, let host = self.hero.superview else {
+            return
+        }
+        self.flightState = .flyingIn
+        let target = self.hero.convert(self.hero.bounds, to: window)
+        let start = source.convert(source.bounds, to: window)
+        source.lendCharacter(to: self.hero)
+        source.isHidden = true
+        self.hero.isFlying = true
+        window.addSubview(self.hero)
+        self.hero.frame = target
+        let transition = ContainedViewLayoutTransition.animated(duration: 0.4, curve: .spring)
+        transition.animatePositionAdditive(layer: self.hero.layer, offset: CGPoint(x: start.midX - target.midX, y: start.midY - target.midY), to: CGPoint(), completion: { [weak self] _ in
+            guard let self, case .flyingIn = self.flightState else { return }
+            self.flightState = .shown
+            self.hero.isFlying = false
+            host.addSubview(self.hero)
+            self.hero.frame = host.convert(target, from: window)
+        })
+        transition.animateTransformScale(view: self.hero, from: start.width / max(target.width, 1.0))
+    }
+
+    /// The duck flies back to its corner as the sheet goes, then the chat's duck takes the character back.
+    private func flyOut() {
+        switch self.flightState {
+        case .shown, .flyingIn:
+            break
+        default:
+            return
+        }
+        guard let window = self.view.window, let source = self.source else {
+            self.returnCharacter()
+            return
+        }
+        self.flightState = .flyingOut
+        let start = (self.hero.layer.presentation()?.frame).flatMap { self.hero.superview?.convert($0, to: window) } ?? self.hero.convert(self.hero.bounds, to: window)
+        let target = source.convert(source.bounds, to: window)
+        self.hero.layer.removeAllAnimations()
+        self.hero.isFlying = true
+        window.addSubview(self.hero)
+        self.hero.transform = .identity
+        self.hero.frame = start
+        let scale = target.width / max(start.width, 1.0)
+        UIView.animate(withDuration: 0.3, delay: 0.0, options: [.curveEaseInOut], animations: {
+            self.hero.center = CGPoint(x: target.midX, y: target.midY)
+            self.hero.transform = CGAffineTransform(scaleX: scale, y: scale)
+        }, completion: { [weak self] _ in
+            self?.returnCharacter()
+        })
+    }
+
+    private func returnCharacter() {
+        guard let source = self.source else { return }
+        switch self.flightState {
+        case .waiting:
+            return
+        default:
+            break
+        }
+        self.flightState = .waiting
+        source.takeCharacterBack(from: self.hero)
+        source.isHidden = false
+        self.hero.removeFromSuperview()
+        self.source = nil
     }
 }

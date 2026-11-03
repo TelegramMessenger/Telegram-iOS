@@ -79,6 +79,7 @@ import ChatRichTextEditorComposer
 import ChatHistoryListViewBackend
 import MessageWidget
 import ChatCompanion
+import CompanionSettingsScreen
 import TabBarLayout
 
 final class VideoNavigationControllerDropContentItem: NavigationControllerDropContentItem {
@@ -331,6 +332,16 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
 
     func companionHandle(_ event: CompanionEvent) {
         self.companionView?.handle(event)
+    }
+
+    /// Utyan's look screen, opened by a spreading pinch on him; he flies into it and back.
+    private func openCompanionSettings() {
+        guard let controller = self.controller, let companionView = self.companionView, let look = self.companionLook,
+              let screen = CompanionSettingsScreen(context: self.context, initialLook: look, source: companionView) else {
+            return
+        }
+        self.view.endEditing(true)
+        controller.push(screen)
     }
 
     /// Where the composer's caret is, in the companion's coordinates, while the composer is focused.
@@ -3015,6 +3026,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 companionView.disablesInteractiveTransitionGestureRecognizer = true
                 companionView.userTypingTargetProvider = { [weak self] in
                     return self?.companionCaretTarget()
+                }
+                companionView.pinchOpened = { [weak self] in
+                    self?.openCompanionSettings()
                 }
                 companionView.characterWidthScaleUpdated = { [weak self] in
                     self?.requestLayout(.animated(duration: 0.3, curve: .spring))

@@ -102,7 +102,14 @@ public final class CompanionBehavior {
 
     private let puppet: CompanionPuppet
     private let random: () -> Double
-    private let allowsSleep: Bool
+    /// Off while the duck is shown on the look screen; a sleeping duck wakes when it is turned off.
+    public var allowsSleep: Bool {
+        didSet {
+            if !self.allowsSleep && self.mood == .asleep {
+                self.wake()
+            }
+        }
+    }
     private let reactsToTouch: Bool
     private var timers: [Timer] = []
     private var nextTimerId = 0
