@@ -69,8 +69,8 @@ public final class ChatCompanionView: UIView {
     public let mode: Mode
     /// The drawn figure's width against the regular duck's (1 for it): a wider figure needs room beside the frame.
     public private(set) var characterWidthScale: CGFloat = 1.0
-    /// Called when `characterWidthScale` changes, so the parent can move the frame.
-    public var characterWidthScaleUpdated: (() -> Void)?
+    /// Called when `characterWidthScale` changes, so the parent can move the frame (animated, or at once).
+    public var characterWidthScaleUpdated: ((Bool) -> Void)?
     private static var regularCharacterWidth: CGFloat?
     /// The look asked for; the one on screen changes once it is loaded.
     public private(set) var look: CompanionLook?
@@ -205,13 +205,19 @@ public final class ChatCompanionView: UIView {
     /// A loaded renderer left by a closed chat; main thread only.
     private static var spareRenderer: CompanionRenderer?
 
-    private func updateCharacterWidthScale() {
-        guard let renderer = self.renderer, let regular = ChatCompanionView.regularCharacterWidth, regular > 0 else { return }
+    private func updateCharacterWidthScale(using renderer: CompanionRenderer? = nil, animated: Bool = true) {
+        guard let renderer = renderer ?? self.renderer, let regular = ChatCompanionView.regularCharacterWidth, regular > 0 else { return }
         let scale = renderer.characterSize.width / regular
         if abs(scale - self.characterWidthScale) > 0.001 {
             self.characterWidthScale = scale
-            self.characterWidthScaleUpdated?()
+            self.characterWidthScaleUpdated?(animated)
         }
+    }
+
+    /// Lays this view out, at once, for the figure `view` is drawing now: a character flying back from the look
+    /// screen in a wider or narrower figure lands where this view will stand, not where it stood.
+    public func adoptWidth(of view: ChatCompanionView) {
+        self.updateCharacterWidthScale(using: view.renderer, animated: false)
     }
 
     private func attach(_ renderer: CompanionRenderer) {

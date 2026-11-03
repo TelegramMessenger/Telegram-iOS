@@ -375,6 +375,8 @@ public final class CompanionSettingsScreen: ViewControllerComponentContainer {
             return
         }
         self.flightState = .flyingOut
+        // The chat's duck moves for the new figure's width first, so the flight lands where it will stand.
+        source.adoptWidth(of: self.hero)
         let start = (self.hero.layer.presentation()?.frame).flatMap { self.hero.superview?.convert($0, to: window) } ?? self.hero.convert(self.hero.bounds, to: window)
         let target = source.convert(source.bounds, to: window)
         self.hero.layer.removeAllAnimations()

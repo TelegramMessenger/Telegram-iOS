@@ -3030,8 +3030,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 companionView.longPressed = { [weak self] in
                     self?.openCompanionSettings()
                 }
-                companionView.characterWidthScaleUpdated = { [weak self] in
-                    self?.requestLayout(.animated(duration: 0.3, curve: .spring))
+                companionView.characterWidthScaleUpdated = { [weak self] animated in
+                    self?.requestLayout(animated ? .animated(duration: 0.3, curve: .spring) : .immediate)
                 }
                 self.companionView = companionView
                 self.contentContainerNode.contentNode.view.insertSubview(companionView, belowSubview: self.navigateButtons.view)
