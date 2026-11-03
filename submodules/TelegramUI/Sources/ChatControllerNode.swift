@@ -2957,13 +2957,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.navigateButtons.update(rect: apparentNavigateButtonsFrame, within: layout.size, transition: transition)
 
         if self.isCompanionEligible && self.historyNode.rotated {
-            let companionSize = CGSize(width: 120.0, height: 120.0)
+            let companionSize = CGSize(width: 108.0, height: 108.0)
             // Top-right, below the navigation bar and the header panels (a pinned message); it follows them.
             let companionMinY = sidePanelTopInset + 4.0
             let companionRightInset = sideColumnBandInsets(layout: layout, bandMinY: companionMinY, bandMaxY: companionMinY + companionSize.height, column: sideColumnExtent).right
             // The character stands left of its frame's centre with margins around it; the frame runs past the edge
             // so the character itself keeps the header panels' right margin.
-            let companionFrame = CGRect(origin: CGPoint(x: layout.size.width - companionRightInset - companionSize.width + 30.0, y: companionMinY), size: companionSize)
+            let companionFrame = CGRect(origin: CGPoint(x: layout.size.width - companionRightInset - companionSize.width * 0.88, y: companionMinY), size: companionSize)
             let companionView: ChatCompanionView
             if let current = self.companionView {
                 companionView = current
