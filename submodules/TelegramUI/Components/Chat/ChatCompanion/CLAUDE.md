@@ -40,8 +40,10 @@ wider figure moves its frame left (`characterWidthScale`) so it stays on screen.
 (`longPressed`, 0.5s, 8pt of movement; a tap waits for it to fail). The chat's duck lends its character to the sheet's showcase view
 (`lendCharacter(to:)` / `takeCharacterBack(from:)`), which flies up and grows with the sheet's 0.4s spring and flies
 back, in the new look, when the sheet goes; one duck is on screen at a time. On the sheet the duck does not sleep and
-takes no touches; a choice spins it into the new look like a cartoon quick change (`setLook(_:spin:)`: two turns in
-0.55s about the vertical axis by the renderer's camera, squashed with the speed, the look applied at mid-spin).
+takes no touches; a new figure spins it into the look like a cartoon quick change (`setLook(_:animated:)`: two turns
+in 0.55s by the renderer's camera, motion-blurred by averaging 2–10 renders across each frame's turn, squashed with
+the speed, the look applied at mid-spin); a new hairstyle alone shrinks the old one about its center and pops the
+new one out on a spring (`setItemScale(_:socket:)`).
 
 The renderer and assets are `submodules/CompanionRenderer`: clips play once over a loop (`playOnce`), morph
 expressions layer over any clip (`setExpression`, `pulseExpression`; a node's expression scales its clip morphs

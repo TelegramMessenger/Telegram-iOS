@@ -36,6 +36,8 @@ typedef NS_ENUM(NSInteger, CompanionComponentKind) {
 // A quick spin about the vertical axis, `turns` full turns over `duration` seconds, fastest midway (an ease in-out).
 - (void)spinTurns:(float)turns duration:(float)duration NS_SWIFT_NAME(spin(turns:duration:));
 @property(nonatomic, readonly) BOOL isSpinning;
+// Scales the item on `socket` about its own center (0 hides it); kept across look changes.
+- (void)setItemScale:(float)scale socket:(NSString *)socket NS_SWIFT_NAME(setItemScale(_:socket:));
 // How far the spin is, 0...1 (1 when not spinning).
 @property(nonatomic, readonly) float spinProgress;
 

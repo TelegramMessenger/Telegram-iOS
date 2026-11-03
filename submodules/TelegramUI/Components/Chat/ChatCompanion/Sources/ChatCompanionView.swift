@@ -308,13 +308,42 @@ public final class ChatCompanionView: UIView {
 
     /// Wears `look` once it is loaded off the main thread; until then the current one stays. Only the latest
     /// request applies, however the loads finish.
-    /// With `spin`, the duck changes into the look as a cartoon quick change: once the look is loaded it spins
-    /// twice, fast, squashed at full speed, and wears the new look from the middle of the spin.
-    public func setLook(_ look: CompanionLook, spin: Bool = false) {
+    /// Animated, the duck changes into the look as in a cartoon: a new figure spins in (twice, fast, motion-blurred
+    /// and squashed at full speed, the look worn from the middle of the spin); a new hairstyle alone shrinks the old
+    /// one into the head and pops the new one out with a bounce.
+    public func setLook(_ look: CompanionLook, animated: Bool = false) {
         guard look != self.look else { return }
         self.look = look
-        self.spinsIntoNextLook = spin
+        self.spinsIntoNextLook = animated
         self.loadLookIfNeeded()
+    }
+
+    private static let hairShrinkDuration: Double = 0.14
+    private static let hairPopDuration: Double = 0.5
+    /// A hairstyle change under way: shrinking the old one (waiting to wear `look`), or popping the new one out.
+    private var hairChange: (look: CompanionPreparedLook?, elapsed: Double)?
+
+    private func updateHairChange(_ delta: Double) {
+        guard var change = self.hairChange, let renderer = self.renderer else { return }
+        change.elapsed += delta
+        if let prepared = change.look {
+            let t = min(change.elapsed / ChatCompanionView.hairShrinkDuration, 1.0)
+            renderer.setItemScale(Float(1.0 - t * t), socket: "hair")
+            if t >= 1.0 {
+                self.wear(prepared)
+                change = (nil, 0.0)
+            }
+        } else {
+            // A damped spring from 0 to 1, overshooting once.
+            let t = min(change.elapsed / ChatCompanionView.hairPopDuration, 1.0)
+            let scale = t >= 1.0 ? 1.0 : 1.0 - exp(-7.0 * t) * cos(9.0 * t)
+            renderer.setItemScale(Float(scale), socket: "hair")
+            if t >= 1.0 {
+                self.hairChange = nil
+                return
+            }
+        }
+        self.hairChange = change
     }
 
     private static let spinTurns: Float = 2.0
@@ -358,8 +387,20 @@ public final class ChatCompanionView: UIView {
             let prepared = try? CompanionRenderer.prepareLook(figure: look.figure, hair: look.hair, resourceDirectory: directory)
             DispatchQueue.main.async {
                 guard let self, let prepared, generation == self.lookGeneration, let renderer = self.renderer else { return }
-                if self.spinsIntoNextLook && self.window != nil {
+                if self.spinsIntoNextLook && self.window != nil && prepared.figure == renderer.figure && self.lookAtMidSpin == nil && !renderer.isSpinning {
+                    // Only the hairstyle changes: it pops instead of a spin.
                     self.spinsIntoNextLook = false
+                    if let change = self.hairChange, change.look != nil {
+                        self.hairChange = (prepared, change.elapsed)
+                    } else {
+                        self.hairChange = (prepared, 0.0)
+                    }
+                } else if self.spinsIntoNextLook && self.window != nil {
+                    self.spinsIntoNextLook = false
+                    if self.hairChange != nil {
+                        self.hairChange = nil
+                        renderer.setItemScale(1.0, socket: "hair")
+                    }
                     if self.lookAtMidSpin == nil && !renderer.isSpinning {
                         renderer.spin(turns: ChatCompanionView.spinTurns, duration: ChatCompanionView.spinDuration)
                     }
@@ -395,7 +436,8 @@ public final class ChatCompanionView: UIView {
         self.character.deltaTime = self.renderer == nil ? 0 : Float(delta)
         self.character.setNeedsUpdate()
         self.updateSpin()
-        let smooth = (self.behavior?.wantsSmoothMotion ?? false) || self.isFlying || self.isTouching || (self.renderer?.isSpinning ?? false)
+        self.updateHairChange(delta)
+        let smooth = (self.behavior?.wantsSmoothMotion ?? false) || self.isFlying || self.isTouching || (self.renderer?.isSpinning ?? false) || self.hairChange != nil
         if smooth != self.isSmooth {
             self.isSmooth = smooth
             link.preferredFrameRateRange = smooth ? ChatCompanionView.smoothFrameRate : ChatCompanionView.restFrameRate
