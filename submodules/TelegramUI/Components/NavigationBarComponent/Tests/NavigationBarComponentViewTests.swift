@@ -798,7 +798,7 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
     }
 
-    // An existing circle whose button changes in place to one with its own glass radius morphs into that radius.
+    // An existing circle whose button changes in place to one with its own glass radius settles at that radius.
     func test_inPlaceItemChange_toAButtonWithAGlassCornerRadius_settlesAtThatRadius() {
         let bar = ComponentView<Empty>()
         let before = self.updateBar(bar, back: .back, right: [self.fixedButton("more")], transition: .immediate)
