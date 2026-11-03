@@ -75,9 +75,11 @@ final class RTFDocumentParser {
     // Each top-level text paragraph's point size (at its end, which its style is read from) and how much of its
     // text is set in each size, by block index (`readHeadingsAgainstBodySize`).
     private var paragraphPointSizes: [Int: (pt: Int, lengthBySize: [Int: Int])] = [:]
-    // Paragraphs that read as a heading when their text was set: a label line, or bold text at a heading size (a
-    // Safari `<h3>` stays one after `readHeadingsAgainstBodySize` makes it body text). `normalizeBlankLines`.
-    private var headingLikeParagraphIDs: Set<BlockID> = []
+    // Label lines ("Комплектация:"), and the main size of each paragraph bold throughout (`normalizeBlankLines`).
+    private var labelParagraphIDs: Set<BlockID> = []
+    private var boldParagraphSizes: [BlockID: Int] = [:]
+    // The body size `readHeadingsAgainstBodySize` read headings against, when it did.
+    private var scaledBodySize: Int?
     // How much of the current paragraph's text is set in each point size; cleared whenever `runs` is emptied.
     private var curLengthBySize: [Int: Int] = [:]
     // `\cocoatextscaling1`: the sizes are iOS-scaled (UIKit's and WebKit's RTF on iOS).
@@ -142,7 +144,15 @@ final class RTFDocumentParser {
         }
         func isHeadingLike(_ block: Block) -> Bool {
             guard case .paragraph(let paragraph) = block, paragraph.list == nil else { return false }
-            return paragraph.style != .body || headingLikeParagraphIDs.contains(paragraph.id)
+            if paragraph.style != .body || labelParagraphIDs.contains(paragraph.id) {
+                return true
+            }
+            // A bold paragraph that is body text only because of the body-size reading (a Safari `<h3>`, smaller than
+            // the page's body) is still a heading; one at the body size itself is a bold sentence.
+            if let scaledBodySize, let size = boldParagraphSizes[paragraph.id] {
+                return size >= 18 && size != scaledBodySize
+            }
+            return false
         }
         var result: [Block] = []
         for block in blocks {
@@ -207,6 +217,7 @@ final class RTFDocumentParser {
             return paragraphs[i].isListItem || (i + 1 < paragraphs.count && paragraphs[i + 1].size == bodySize)
         }
         guard holdsTheBody || hasASmallerHeadingOrList else { return }
+        scaledBodySize = bodySize
         for (index, entry) in paragraphPointSizes where entry.pt <= bodySize {
             if case .paragraph(var paragraph) = blocks[index], paragraph.style != .body {
                 paragraph.style = .body
@@ -314,8 +325,14 @@ final class RTFDocumentParser {
             paragraphPointSizes[blocks.count] = (pt, curLengthBySize)
         }
         let paragraph = ParagraphBlock(id: .generate(), style: style, list: list, runs: runs)
-        if list == nil && ((style != .body && RTFDocumentParser.isBoldThroughout(runs)) || RTFDocumentParser.isLabelLine(runs)) {
-            headingLikeParagraphIDs.insert(paragraph.id)
+        if list == nil {
+            if RTFDocumentParser.isLabelLine(runs) {
+                labelParagraphIDs.insert(paragraph.id)
+            }
+            if RTFDocumentParser.isBoldThroughout(runs) {
+                // The size most of its text is set in (on a tie, the smaller), or the size at its end.
+                boldParagraphSizes[paragraph.id] = curLengthBySize.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) })?.key ?? pt
+            }
         }
         blocks.append(.paragraph(paragraph))
         previousBlockGap = isBlankLine ? nil : (curSpaceAfter, list != nil)

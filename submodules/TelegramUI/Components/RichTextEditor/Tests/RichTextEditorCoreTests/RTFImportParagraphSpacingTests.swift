@@ -294,4 +294,11 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
         XCTAssertEqual(lines("{\\rtf1\\ansi\\pard\\sa300\\fs24 Body before.\\\n\\b\\fs40 Title\\\n\\b0\\fs24 Body after.\\\n}"), ["Body before.", "", "Title", "Body after."])
         XCTAssertEqual(lines("{\\rtf1\\ansi\\pard\\\n\\\none\\\n\\\n\\\n\\\ntwo\\\n\\\n\\\n}"), ["one", "", "two"])
     }
+
+    /// A bold sentence at the body size of a scaled Safari copy is body text, not a heading: the gap after it stays.
+    /// The bold `<h3>`, smaller than the body there, is still a heading.
+    func test_scaledCopy_boldSentenceAtTheBodySize_keepsTheGapAfterIt() {
+        let rtf = "{\\rtf1\\ansi\\cocoatextscaling1\\pard\\sa300\\b\\fs42 Safety\\\n\\b0\\fs46 First paragraph of the page body.\\\n\\b Never mix bleach with ammonia, it is dangerous.\\\n\\b0 Second paragraph of the page body.\\\n}"
+        XCTAssertEqual(lines(rtf), ["Safety", "First paragraph of the page body.", "", "Never mix bleach with ammonia, it is dangerous.", "", "Second paragraph of the page body."])
+    }
 }

@@ -49,6 +49,15 @@ public func attributedStringWithParagraphSpacingAsBlankLines(_ string: NSAttribu
         return max(previousStyle?.paragraphSpacing ?? 0.0, nextStyle?.paragraphSpacingBefore ?? 0.0) >= pastedParagraphGapBlankLineSpacing
     }
 
+    // The size most of the text is set in: a bold paragraph at that size is a bold sentence, not a heading.
+    var lengthByPointSize: [CGFloat: Int] = [:]
+    string.enumerateAttribute(.font, in: NSRange(location: 0, length: text.length), options: []) { value, range, _ in
+        if let font = value as? UIFont {
+            lengthByPointSize[font.pointSize, default: 0] += text.substring(with: range).trimmingCharacters(in: .whitespacesAndNewlines).count
+        }
+    }
+    let bodyPointSize = lengthByPointSize.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) })?.key
+
     enum Line {
         case paragraph(NSRange)
         case sourceBlankLine(NSRange)
@@ -64,7 +73,7 @@ public func attributedStringWithParagraphSpacingAsBlankLines(_ string: NSAttribu
             }
             continue
         }
-        let underAHeading = pastedRichTextParagraphIsHeadingLike(string, range: previous)
+        let underAHeading = pastedRichTextParagraphIsHeadingLike(string, range: previous, bodyPointSize: bodyPointSize)
         if blank {
             if !underAHeading {
                 lines.append(.sourceBlankLine(paragraph))
@@ -104,8 +113,9 @@ public func attributedStringWithParagraphSpacingAsBlankLines(_ string: NSAttribu
 
 /// A paragraph a pasted blank line under it is dropped for: one line (no U+2028) that is a label — it ends with ":"
 /// and is bold throughout or short (32 characters) — or bold throughout at a heading size (18pt or more, a page's
-/// `<h1>`–`<h3>`). A list item never is. Keep in step with `pastedParagraphIsLabelLine`.
-func pastedRichTextParagraphIsHeadingLike(_ string: NSAttributedString, range: NSRange) -> Bool {
+/// `<h1>`–`<h3>`) other than the body's (a bold sentence on a large-type page is not a heading). A list item never
+/// is. Keep in step with `pastedParagraphIsLabelLine`.
+func pastedRichTextParagraphIsHeadingLike(_ string: NSAttributedString, range: NSRange, bodyPointSize: CGFloat?) -> Bool {
     guard range.length > 0 else {
         return false
     }
@@ -135,5 +145,5 @@ func pastedRichTextParagraphIsHeadingLike(_ string: NSAttributedString, range: N
     if trimmed.count > 1, trimmed.hasSuffix(":"), isBoldThroughout || trimmed.count <= 32 {
         return true
     }
-    return isBoldThroughout && largestPointSize >= 18.0
+    return isBoldThroughout && largestPointSize >= 18.0 && largestPointSize != bodyPointSize
 }

@@ -61,7 +61,8 @@ final class HarnessChatGPTPasteTests: XCTestCase {
         XCTAssertEqual(content.plainText, "Комплектация:\nФорма для льда\nКрышка для формы\nПодставка из нержавеющей стали (собирает талую воду)\n\nИнструкция:\nНалейте воду в форму, не доливая 1,5 см (1/2 дюйма) до верхнего края.\nНа этом этапе добавьте украшения и накройте крышкой.\nПоставьте в морозилку на 24 часа.", "\(content.blocks)")
     }
 
-    /// A markdown heading and the paragraph under it: no blank line between them; one before the heading.
+    /// A markdown heading and the paragraph under it: no blank line between them. Before the heading there is no empty
+    /// paragraph either: in a rich message the renderer's heading spacing is that gap.
     func testMarkdownHeadingIsFollowedDirectlyByItsParagraph() throws {
         let content = try self.paste("Intro paragraph.\n\n### Position Summary\n\nWe are looking for a candidate.\n\n- one\n- two")
         XCTAssertEqual(content.plainText, "Intro paragraph.\nPosition Summary\nWe are looking for a candidate.\n\none\ntwo", "\(content.blocks)")

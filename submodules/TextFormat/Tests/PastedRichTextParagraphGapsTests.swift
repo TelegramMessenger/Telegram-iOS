@@ -113,4 +113,21 @@ final class PastedRichTextParagraphGapsTests: XCTestCase {
         let imported = try NSAttributedString(data: Data(rtf.utf8), options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil)
         XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(imported).string, "Position Summary\nPosition: Private Household Butler\u{2028}Employment: Full-time\n\nWe are looking for a candidate.")
     }
+
+    /// A page whose body is large (a Safari copy, 23pt): a bold sentence at the body size keeps the gap after it; a
+    /// bold heading at another size does not.
+    func test_boldSentenceAtTheBodySize_isNotAHeading() {
+        func line(_ text: String, font: UIFont) -> (text: String, attributes: [NSAttributedString.Key: Any]) {
+            let style = NSMutableParagraphStyle()
+            style.paragraphSpacing = 15.0
+            return (text, [.paragraphStyle: style, .font: font])
+        }
+        let string = joined([
+            line("Safety", font: UIFont.boldSystemFont(ofSize: 21.0)),
+            line("First paragraph of the page body.", font: UIFont.systemFont(ofSize: 23.0)),
+            line("Never mix bleach with ammonia, it is dangerous.", font: UIFont.boldSystemFont(ofSize: 23.0)),
+            line("Second paragraph of the page body.", font: UIFont.systemFont(ofSize: 23.0))
+        ])
+        XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(string).string, "Safety\nFirst paragraph of the page body.\n\nNever mix bleach with ammonia, it is dangerous.\n\nSecond paragraph of the page body.")
+    }
 }

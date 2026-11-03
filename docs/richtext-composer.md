@@ -573,7 +573,7 @@ plain paste; CommonMark's paired-delimiter rules mean a stray `*`/`-` never trig
 joined a ChatGPT reply's "**Key:** value" lines into one), and a blank line between two top-level blocks comes back
 as an empty paragraph (source positions, iOS 16+; a `---` between sections becomes that paragraph, since the composer
 has no divider). `pastedMarkdownContentResolvingBlankLines` keeps them in every host (#70, reopened 2026-11-02: the
-sent message shows the source's gaps, as WhatsApp does). Content sent as text + entities keeps every one. Content that
+sent message shows the source's gaps, as WhatsApp does). Content sent as text + entities keeps one between any two blocks. Content that
 needs a rich message (heading, list, table, …) keeps those between two body paragraphs, list items included, where the
 V2 renderer leaves almost no gap (1pt between paragraphs, the item spacing next to a list); it drops one beside a
 heading, code block, quote, display formula or other block the renderer already sets apart (it would double the gap),
@@ -587,11 +587,12 @@ entity-expressible fragment's blank lines beside a code block or quote stay and 
 **No blank line under a heading or label (MR !136 review).** Every paste path above and below tidies the pasted blank
 lines the same way: none right under a heading or a label line (one line ending with ":", bold throughout or at most
 32 characters: "**Комплектация:**"), whose content follows it directly as WhatsApp shows a reply; never two in a row;
-none at either end. A sentence ending with ":" is not a label. Three copies keep the rule, one per module boundary:
-`pastedParagraphIsLabelLine` / `pastedMarkdownContentResolvingBlankLines` (TextFormat, markdown),
-`RTFDocumentParser.normalizeBlankLines` (RichTextEditorCore, RTF with a list and the native editors; a bold paragraph
-at a heading size counts as a heading there even when the body-size reading makes it body text),
-`attributedStringWithParagraphSpacingAsBlankLines` (TextFormat, the legacy field's other RTF route).
+none at either end. A long sentence ending with ":" is not a label. Each module keeps its copy of the rule:
+`pastedParagraphIsLabelLine` / `pastedMarkdownContentResolvingBlankLines` (TextFormat, markdown) and
+`pastedRichTextParagraphIsHeadingLike` (TextFormat, the legacy field's NSAttributedString RTF route), and
+`RTFDocumentParser.normalizeBlankLines` (RichTextEditorCore, RTF with a list and the native editors). The two RTF
+routes also count a paragraph bold throughout at a heading size (18pt or more) as a heading, unless it is at the page's
+body size: a bold sentence on a large-type Safari page is body text, its smaller `<h3>` a heading.
 
 **RTF paste keeps paragraph gaps (#70).** A copied web page (a ChatGPT or Claude reply) separates its paragraphs with
 margins only, `\saN`/`\sbN` in the RTF. A gap of ≥ 8pt between two paragraphs with text (never between two list
