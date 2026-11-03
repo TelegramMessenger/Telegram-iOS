@@ -777,6 +777,64 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(requests, 1)
     }
 
+    // A button with its own glass radius (a forum's square avatar in the chat side list's header) that comes in place
+    // keeps its radius while it materializes and at rest, rather than settling as a circle.
+    func test_capsuleAppearingInPlace_keepsItsButtonsGlassCornerRadius() {
+        let bar = ComponentView<Empty>()
+        let _ = self.updateBar(bar, back: .back, right: [], transition: .immediate)
+        let avatar = NavigationBarComponent.Button(id: "avatar", content: .custom(AnyComponent(FixedButtonContentComponent())), glassCornerRadius: 12.0, action: { _ in })
+        let view = self.updateBar(bar, back: .back, right: [avatar], transition: .easeInOut(duration: 0.3))
+        XCTAssertNotNil(view.inPlaceStateForTesting(isLeft: false))
+        guard let pill = view.rightPillBackgroundContainer(at: 0) else {
+            XCTFail("no pill")
+            return
+        }
+        view.inPlaceTickForTesting(dt: 0.05)
+        XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
+        for _ in 0 ..< 240 {
+            view.inPlaceTickForTesting(dt: 1.0 / 120.0)
+        }
+        XCTAssertNil(view.inPlaceStateForTesting(isLeft: false))
+        XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
+    }
+
+    // An existing circle whose button changes in place to one with its own glass radius morphs into that radius.
+    func test_inPlaceItemChange_toAButtonWithAGlassCornerRadius_settlesAtThatRadius() {
+        let bar = ComponentView<Empty>()
+        let before = self.updateBar(bar, back: .back, right: [self.fixedButton("more")], transition: .immediate)
+        guard let pill = before.rightPillBackgroundContainer(at: 0) else {
+            XCTFail("no pill")
+            return
+        }
+        XCTAssertEqual(pill.normalState.cornerRadius, 22.0)
+        let avatar = NavigationBarComponent.Button(id: "avatar", content: .custom(AnyComponent(FixedButtonContentComponent())), glassCornerRadius: 12.0, action: { _ in })
+        let view = self.updateBar(bar, back: .back, right: [avatar], transition: .easeInOut(duration: 0.3))
+        XCTAssertTrue(view.rightPillBackgroundContainer(at: 0) === pill)
+        XCTAssertNotNil(view.inPlaceStateForTesting(isLeft: false))
+        for _ in 0 ..< 240 {
+            view.inPlaceTickForTesting(dt: 1.0 / 120.0)
+        }
+        XCTAssertNil(view.inPlaceStateForTesting(isLeft: false))
+        XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
+    }
+
+    // A pill with its own glass radius that leaves in place keeps that radius while it dematerializes.
+    func test_capsuleLeavingInPlace_keepsItsButtonsGlassCornerRadius() {
+        let bar = ComponentView<Empty>()
+        let avatar = NavigationBarComponent.Button(id: "avatar", content: .custom(AnyComponent(FixedButtonContentComponent())), glassCornerRadius: 12.0, action: { _ in })
+        let before = self.updateBar(bar, back: .back, right: [avatar], transition: .immediate)
+        guard let pill = before.rightPillBackgroundContainer(at: 0) else {
+            XCTFail("no pill")
+            return
+        }
+        XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
+        let view = self.updateBar(bar, back: .back, right: [], transition: .easeInOut(duration: 0.3))
+        XCTAssertNotNil(view.inPlaceStateForTesting(isLeft: false))
+        view.inPlaceTickForTesting(dt: 0.05)
+        XCTAssertTrue(pill.superview === view)
+        XCTAssertEqual(pill.normalState.cornerRadius, 12.0)
+    }
+
     // A capsule the change removes (the back button entering edit mode) dematerializes, then leaves.
     func test_inPlaceCapsuleRemoval_dematerializes() {
         let bar = ComponentView<Empty>()
