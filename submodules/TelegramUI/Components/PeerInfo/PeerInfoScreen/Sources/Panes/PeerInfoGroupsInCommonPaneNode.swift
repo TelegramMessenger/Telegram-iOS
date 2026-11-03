@@ -40,13 +40,15 @@ private struct GroupsInCommonListEntry: Comparable, Identifiable {
     
     func item(context: AccountContext, presentationData: PresentationData, openPeer: @escaping (EnginePeer) -> Void, openPeerContextAction: @escaping (EnginePeer, ASDisplayNode, ContextGesture?) -> Void) -> ListViewItem {
         let peer = self.peer
+        // The rows sit on the pane's rounded listBackgroundView (itemBlocksBackgroundColor). A plain row would paint
+        // plainBackgroundColor over it, which in dark themes is the profile's own background, hiding the panel.
         return ItemListPeerItem(presentationData: ItemListPresentationData(presentationData), dateTimeFormat: presentationData.dateTimeFormat, nameDisplayOrder: presentationData.nameDisplayOrder, context: context, peer: self.peer, presence: nil, text: .none, label: .none, editing: ItemListPeerItemEditing(editable: false, editing: false, revealed: false), switchValue: nil, enabled: true, selectable: true, sectionId: 0, action: {
             openPeer(peer)
         }, setPeerIdWithRevealedOptions: { _, _ in
         }, removePeer: { _ in
         }, contextAction: { node, gesture in
             openPeerContextAction(peer, node, gesture)
-        }, hasTopStripe: false, noInsets: true, noCorners: true, style: .plain)
+        }, hasTopStripe: false, noInsets: true, noCorners: true, style: .plain, displayBackground: false)
     }
 }
 

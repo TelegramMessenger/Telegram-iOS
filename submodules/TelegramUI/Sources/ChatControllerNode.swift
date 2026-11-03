@@ -864,7 +864,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 return CGRect()
             }
 
-            return strongSelf.view.convert(strongSelf.frameForVisibleArea(), to: nil)
+            return strongSelf.sendTransitionContentAreaInScreenSpace()
         }
 
         onTransitionEventImpl = { [weak self] transition in
@@ -2254,7 +2254,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 guard let self else {
                     return CGRect()
                 }
-                return self.view.convert(self.frameForVisibleArea(), to: nil)
+                return self.sendTransitionContentAreaInScreenSpace()
             }, onTransitionEvent: { [weak self] transition in
                 guard let self else {
                     return
@@ -4312,6 +4312,21 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         } else {
             return rect
         }
+    }
+    
+    /// The area a message sent in this chat flies into, in window coordinates. The send transition clips the message
+    /// at its top edge, which is below the header panels floating under the navigation bar (pinned message,
+    /// translation, the topics strip, …) while there are any.
+    private func sendTransitionContentAreaInScreenSpace() -> CGRect {
+        var contentArea = self.view.convert(self.frameForVisibleArea(), to: nil)
+        if let headerPanelsComponentView = self.headerPanelsView?.view, headerPanelsComponentView.superview != nil {
+            let headerPanelsMaxY = headerPanelsComponentView.convert(headerPanelsComponentView.bounds, to: nil).maxY
+            if headerPanelsMaxY > contentArea.minY {
+                contentArea.size.height = max(0.0, contentArea.maxY - headerPanelsMaxY)
+                contentArea.origin.y = headerPanelsMaxY
+            }
+        }
+        return contentArea
     }
     
     func frameForInputPanelAccessoryButton(_ item: ChatTextInputAccessoryItem) -> CGRect? {

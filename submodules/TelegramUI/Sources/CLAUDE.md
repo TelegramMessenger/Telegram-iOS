@@ -94,6 +94,27 @@ Under `.spring` the vertical axis, the horizontal axis and the bubble scale each
   button's sent-message decoration is one such consumer). For a bezier the non-nil `mediaTimingFunction` wins, so the
   same call serves both presets.
 
+**A sent text, sticker or voice message flies under the navigation bar and the header panels below it** (pinned message,
+translation, the topics strip), past its first frames when its source is drawn over them. It flies inside its item node,
+under those panels; the portal that mirrors it above the input panel at the start (`portalClippingView`, in
+`overlayContainerNode`) is clipped at the top of `getContentAreaInScreenSpace`, which
+`ChatControllerNode.sendTransitionContentAreaInScreenSpace()` puts below the panels (both transition nodes it makes, the
+first and the one an in-place topic switch makes, use it). A source above that line (a tall input field under two or
+more panels, a sticker high in the expanded sticker panel) is drawn over the panels where the message takes off: the
+edge starts at the source's top, the reply panel's while one flies too, and moves down to the line on the message's
+vertical curve (`animatePortalClipping(fromSourceMinY:)`), so the first frame is not cut flat. That top is read in
+window space from the source itself: a rect inside the item node is where the message renders while the list scrolls,
+which model geometry (`convert(_:to: nil)`) cannot map back to the screen. Media and round videos fly in a global
+overlay above everything, unclipped, and so does their portal.
+
+**A sent text of more than one line is drawn once, from the first frame of the flight**
+(`ChatMessageTextBubbleContentNode.animateFrom`). The input field and the bubble wrap the text at different widths, so a
+crossfade of the two shows the text over itself: past one line the bubble's text replaces the input field's snapshot
+at once. Its text node draws off the main thread, after the frame it first appears in, so the transition draws it on
+the spot (`InteractiveTextNode.displayContentsImmediately()`), or a tall text flies in an empty bubble. A text of one
+line in the bubble still crossfades from the snapshot as it always has, also when the narrower input field wrapped it.
+The portal mirror above the input panel shows the same bubble at the same place, so it adds no copy of its own.
+
 **Invariant: the history list scrolls on the bubble's vertical curve**, or the new bubble drifts against its neighbours.
 - `ChatControllerLoadDisplayNode` passes the preset's `verticalListCurve` to `ListViewScrollToItem` (`.Custom` with the
   bubble's control points under `.bezier`, `ListViewAnimationCurve.CustomSpring` under `.spring`);
@@ -125,12 +146,7 @@ dismissed or the account sends them a message:
   its label as plain text.
 - Their emoji status is hidden in the chat title, in the panel's "is a mark for Premium" note and in the
   profile header, including the cover and colours of a collectible status.
-- Nothing is marked read (`ChatHistoryListNode.holdsReadsForSender`): not the visible messages, not by the
-  at-bottom read actions (`updateReadHistoryActions`, which read whatever arrives while installed), and no mention or
-  reaction is marked seen (`canMarkReadValue`); they catch up when the hold lifts. Unseen reactions coming into view
-  wait to play until then too, as they play when marked; one arriving live plays at once, and again when the hold lifts. The unseen-reactions jump
-  button still marks the reaction it targets, on screen yet or not: it is the user's own action. Reads also wait while a
-  non-contact's settings are still unknown, as on the first open of a chat they started: a read cannot be taken back.
+- Reads are not held: their messages, mentions and reactions are marked read and seen as in any other chat.
 
 Non-obvious:
 

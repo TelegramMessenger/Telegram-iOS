@@ -547,9 +547,11 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                             codeBlockTitleColor = .white
                             codeBlockAccentColor = UIColor(white: 1.0, alpha: 0.5)
                             codeBlockBackgroundColor = UIColor(white: 0.0, alpha: 0.25)
-                            // Dark themes' outgoing bubbles are coloured (the default's a light blue gradient): the
-                            // white-tinted block made the code hard to read on them.
-                            codeBlockFillColor = UIColor(white: 0.0, alpha: 0.1)
+                            // Dark themes' outgoing bubbles are coloured (the default's a purple-to-blue gradient): the
+                            // white-tinted block made the code hard to read on them. 20%, not 10%: under light text
+                            // the syntax colours are lightened until they read on the block, and on 10% that left
+                            // them all next to white (MessageSyntaxHighlightPalette).
+                            codeBlockFillColor = UIColor(white: 0.0, alpha: 0.2)
                         } else {
                             codeBlockTitleColor = mainColor
                             codeBlockAccentColor = mainColor
@@ -578,6 +580,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     
                     codeHighlightSpecs = extractMessageSyntaxHighlightSpecs(text: rawText, entities: entities)
                     
+                    var codeSyntaxPalette: MessageSyntaxHighlightPalette?
                     if !codeHighlightSpecs.isEmpty {
                         for attribute in message.attributes {
                             if let attribute = attribute as? DerivedDataMessageAttribute {
@@ -586,9 +589,19 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                 }
                             }
                         }
+                        // The cached highlight is libprisma's light palette; under light text (a dark or coloured
+                        // bubble) it is recoloured to read on this bubble, under the block's fill (an explicit fill,
+                        // or the 10% accent tint the block template draws).
+                        if cachedMessageSyntaxHighlight != nil {
+                            codeSyntaxPalette = MessageSyntaxHighlightPalette(
+                                textColor: messageTheme.primaryTextColor,
+                                bubbleFills: [messageTheme.bubble.withWallpaper.fill, messageTheme.bubble.withoutWallpaper.fill],
+                                blockFillColor: codeBlockFillColor ?? codeBlockAccentColor.withMultipliedAlpha(0.1)
+                            )
+                        }
                     }
-                    
-                    attributedText = stringWithAppliedEntities(rawText, entities: entities, strings: item.presentationData.strings, dateTimeFormat: item.presentationData.dateTimeFormat, baseColor: messageTheme.primaryTextColor, linkColor: messageTheme.linkTextColor, baseQuoteTintColor: mainColor, baseQuoteSecondaryTintColor: secondaryColor, baseQuoteTertiaryTintColor: tertiaryColor, codeBlockTitleColor: codeBlockTitleColor, codeBlockAccentColor: codeBlockAccentColor, codeBlockBackgroundColor: codeBlockBackgroundColor, codeBlockFillColor: codeBlockFillColor, baseFont: textFont, linkFont: textFont, boldFont: messageBodyFonts.body.bold, italicFont: messageBodyFonts.body.italic, boldItalicFont: messageBodyFonts.body.boldItalic, fixedFont: item.presentationData.messageFixedFont, blockQuoteFont: item.presentationData.messageBlockQuoteFont, blockFonts: messageBodyFonts.blockFonts, underlineLinks: underlineLinks, message: item.message, adjustQuoteFontSize: true, cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight)
+
+                    attributedText = stringWithAppliedEntities(rawText, entities: entities, strings: item.presentationData.strings, dateTimeFormat: item.presentationData.dateTimeFormat, baseColor: messageTheme.primaryTextColor, linkColor: messageTheme.linkTextColor, baseQuoteTintColor: mainColor, baseQuoteSecondaryTintColor: secondaryColor, baseQuoteTertiaryTintColor: tertiaryColor, codeBlockTitleColor: codeBlockTitleColor, codeBlockAccentColor: codeBlockAccentColor, codeBlockBackgroundColor: codeBlockBackgroundColor, codeBlockFillColor: codeBlockFillColor, baseFont: textFont, linkFont: textFont, boldFont: messageBodyFonts.body.bold, italicFont: messageBodyFonts.body.italic, boldItalicFont: messageBodyFonts.body.boldItalic, fixedFont: item.presentationData.messageFixedFont, blockQuoteFont: item.presentationData.messageBlockQuoteFont, blockFonts: messageBodyFonts.blockFonts, underlineLinks: underlineLinks, message: item.message, adjustQuoteFontSize: true, cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight, codeSyntaxPalette: codeSyntaxPalette)
                 } else if !rawText.isEmpty {
                     attributedText = NSAttributedString(string: rawText, font: textFont, textColor: messageTheme.primaryTextColor)
                 } else {
@@ -1735,12 +1748,24 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
 
     public func animateFrom(sourceView: UIView, scrollOffset: CGFloat, widthDifference: CGFloat, transition: CombinedTransition) {
         self.containerNode.clipsToBounds = false
-        self.containerNode.view.addSubview(sourceView)
 
-        sourceView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.1, removeOnCompletion: false, completion: { [weak sourceView] _ in
-            sourceView?.removeFromSuperview()
-        })
-        self.textNode.textNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.08)
+        // The input field wraps the text at its own width and the bubble at another, so past the first line the two
+        // copies are laid out differently, and crossfading them shows the text drawn over itself. A text of more than
+        // one line in the bubble takes over from the input field's copy at once; a single line crossfades as before
+        // (also when the narrower input field had wrapped it onto a second line).
+        let crossfadesFromSource = (self.textNode.textNode.cachedLayout?.numberOfLines ?? 0) <= 1
+        if crossfadesFromSource {
+            self.containerNode.view.addSubview(sourceView)
+
+            sourceView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.1, removeOnCompletion: false, completion: { [weak sourceView] _ in
+                sourceView?.removeFromSuperview()
+            })
+            self.textNode.textNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.08)
+        } else {
+            // The text is otherwise drawn off the main thread after this frame: with no copy to cover for it, the
+            // bubble would fly with no text in it.
+            self.textNode.textNode.displayContentsImmediately()
+        }
 
         let offset = CGPoint(
             x: sourceView.frame.minX - (self.textNode.textNode.frame.minX - 0.0),
@@ -1753,7 +1778,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
             }
             self.containerNode.clipsToBounds = true
         })
-        transition.updatePosition(layer: sourceView.layer, position: CGPoint(x: sourceView.layer.position.x - offset.x, y: sourceView.layer.position.y - offset.y))
+        if crossfadesFromSource {
+            transition.updatePosition(layer: sourceView.layer, position: CGPoint(x: sourceView.layer.position.x - offset.x, y: sourceView.layer.position.y - offset.y))
+        }
 
         if let statusNode = self.statusNode {
             statusNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.25)
