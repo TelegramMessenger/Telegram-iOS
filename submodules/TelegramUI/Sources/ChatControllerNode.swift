@@ -3033,6 +3033,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 companionView.userTypingTargetProvider = { [weak self] in
                     return self?.companionCaretTarget()
                 }
+                companionView.scrollSwayProvider = { [weak self] time in
+                    return self?.historyNode.scrollSway?(time)
+                }
                 companionView.longPressed = { [weak self] in
                     self?.openCompanionSettings()
                 }

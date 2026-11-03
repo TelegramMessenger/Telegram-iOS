@@ -101,8 +101,8 @@ public final class ChatCompanionView: UIView {
     private var pettingDirection: CGFloat = 0
     private var pettingReversals = 0
     /// A stroke ticks a faint haptic every `strokeTickDistance` of travel, at most every `strokeTickInterval`.
-    private static let strokeTickDistance: CGFloat = 10.0
-    private static let strokeTickInterval: Double = 0.035
+    private static let strokeTickDistance: CGFloat = 5.0
+    private static let strokeTickInterval: Double = 0.02
     private var strokeTickTravel: CGFloat = 0
     private var lastStrokeTick: Double = 0
     private var isPetting = false
@@ -405,6 +405,21 @@ public final class ChatCompanionView: UIView {
         }
     }
 
+    /// The chat's scroll sway at a time (`ChatHistoryListViewBackend.scrollSway`, downward positive): the duck is
+    /// carried a little along with the scrolling content and springs back, as if by inertia.
+    public var scrollSwayProvider: ((CFTimeInterval) -> Float?)?
+    /// Points of shift for a full sway (the sway saturates near 0.5, so at most about 7pt).
+    private static let scrollSwayDistance: CGFloat = 14.0
+    private var scrollSwayOffset: CGFloat = 0
+
+    private func updateScrollSway(_ timestamp: CFTimeInterval) {
+        guard self.mode == .chat, !self.isTucked, let sway = self.scrollSwayProvider?(timestamp) else {
+            self.scrollSwayOffset = 0
+            return
+        }
+        self.scrollSwayOffset = CGFloat(sway) * ChatCompanionView.scrollSwayDistance
+    }
+
     /// Petted, the duck grows by this much, easing in and out.
     private static let pettedScale: CGFloat = 1.4
     private var petScale: CGFloat = 1.0
@@ -446,7 +461,7 @@ public final class ChatCompanionView: UIView {
         let pet = self.petScale
         // The duck grows from near its top right, so it grows left and down and stays on screen in its corner.
         let anchor = CGPoint(x: self.bounds.width * 0.35, y: -self.bounds.height * 0.3)
-        let transform = CGAffineTransform(translationX: anchor.x * (1.0 - pet), y: anchor.y * (1.0 - pet) + self.bumpOffset)
+        let transform = CGAffineTransform(translationX: anchor.x * (1.0 - pet), y: anchor.y * (1.0 - pet) + self.bumpOffset + self.scrollSwayOffset)
             .scaledBy(x: pet * (1.0 - 0.28 * speed), y: pet * (1.0 + 0.1 * speed))
         if self.characterView.transform != transform {
             self.characterView.transform = transform
@@ -515,6 +530,7 @@ public final class ChatCompanionView: UIView {
         self.character.setNeedsUpdate()
         self.updatePetScale(delta)
         self.updateBump(delta)
+        self.updateScrollSway(link.timestamp)
         self.updateSpin()
         self.updateHairChange(delta)
         let smooth = self.isPanning
@@ -842,7 +858,7 @@ public final class ChatCompanionView: UIView {
                 self.strokeTickTravel = 0
                 self.lastStrokeTick = now
                 if !self.isTucked && !(self.behavior?.isAngry ?? false) {
-                    self.haptic.impact(.soft, intensity: 0.2)
+                    self.haptic.impact(.soft, intensity: 0.1)
                 }
             }
             if !self.isPetting && (self.pettingReversals >= 2 || self.pettingDistance > self.bounds.width * 1.5) {

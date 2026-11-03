@@ -494,6 +494,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         get { return self.listView.edgeBumped }
         set { self.listView.edgeBumped = newValue }
     }
+    /// The history's scroll sway (`ChatHistoryListViewBackend.scrollSway`).
+    var scrollSway: ((CFTimeInterval) -> Float)? {
+        return self.listView.scrollSway
+    }
     static let fixedAdMessageStableId: UInt32 = UInt32.max - 5000
 
     private let listView: ChatHistoryListViewBackend

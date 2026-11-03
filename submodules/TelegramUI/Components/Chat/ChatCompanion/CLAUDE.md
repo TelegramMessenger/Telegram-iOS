@@ -27,8 +27,9 @@ service accounts such as Telegram notifications, replies or codes, support, Save
 - A fling of the history into its newest or oldest edge knocks the duck along it and springs it back in place
   (`bump(velocity:)`, a ~3 Hz spring taking 0.18 of the list's speed, at most 420 pt/s), waking it
   (`.bumped`). The edge time comes from the CoreList flight's baked trajectory (`edgeBumped` on the history backend),
-  so the knock lands when the content does; the `ListViewImpl` backend never bumps. A stroke ticks a faint haptic
-  every 10pt of travel.
+  so the knock lands when the content does; the `ListViewImpl` backend never bumps. While the history scrolls the duck
+  is carried a few points along with it and springs back (`scrollSwayProvider`: the backend's `scrollSway`, the
+  spring the chat's diamonds tilt by). A stroke ticks a very faint haptic every 5pt of travel.
 - Chat wiring: `ChatControllerNode` (`isCompanionEligible`, layout below the header panels, `sidePanelTopInset`),
   `Chat/ChatControllerCompanion.swift` (typing, sends), `ChatHistoryListNode.onFreshIncomingMessages` /
   `onFreshIncomingReactions`, and both reaction-send sites.

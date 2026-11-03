@@ -159,6 +159,9 @@ public protocol ChatHistoryListViewBackend: ASDisplayNode {
     /// The list's momentum hit its newest or oldest edge: the content's speed there, in screen points per second,
     /// downward positive. Fired when the content reaches the edge. CoreList only; `ListViewImpl` never fires it.
     var edgeBumped: ((CGFloat) -> Void)? { get set }
+    /// The chat's scroll sway at a time (about -0.5…0.5, a spring driven by the content's speed, downward
+    /// positive), as the chat's diamonds tilt by it. Each frame of a consumer samples it. nil on `ListViewImpl`.
+    var scrollSway: ((CFTimeInterval) -> Float)? { get }
     // Consulted once at each interactive release, with the release velocity, BEFORE the backend decides
     // whether momentum follows; `true` releases the list as if the finger had come to rest, while an
     // overscrolled release still springs back. Pre-existing on `ListViewImpl`
@@ -319,6 +322,9 @@ extension ListViewImpl: ChatHistoryListViewBackend {
     public var edgeBumped: ((CGFloat) -> Void)? {
         get { return nil }
         set {}
+    }
+    public var scrollSway: ((CFTimeInterval) -> Float)? {
+        return nil
     }
 
     // The one backend where the pan and the list share a view: `ListView.swift:526` adds

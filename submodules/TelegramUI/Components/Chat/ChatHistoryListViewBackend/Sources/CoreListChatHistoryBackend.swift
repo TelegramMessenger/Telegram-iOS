@@ -354,6 +354,9 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     var didEndScrolling: ((Bool) -> Void)? = nil
     var didEndScrollingWithOverscroll: (() -> Void)? = nil
     var edgeBumped: ((CGFloat) -> Void)?
+    var scrollSway: ((CFTimeInterval) -> Float)? {
+        return self.scrollTiltProvider
+    }
     private var edgeBumpTimer: Foundation.Timer?
     // Straight through to the scroll engine's own release hook — no state of ours in between, so the
     // predicate is evaluated at the release rather than at some earlier moment we cached.
