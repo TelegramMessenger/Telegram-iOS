@@ -132,6 +132,15 @@ public protocol ChatRichTextInputNode: AnyObject {
     /// `UITextView` backend or reaching into scroll-view geometry.
     func firstSelectionRect(forCharacterRange characterRange: NSRange) -> CGRect?
 
+    /// Paints `runs` over the text without changing it: no layout pass, no text-change callbacks, nothing stored
+    /// in the content. Each call replaces the previous runs; an empty array clears them. Dictation uses it to ink
+    /// recognized words in. A backend that cannot paint transiently ignores it (the default).
+    func setTransientTextColors(_ runs: [(range: NSRange, color: UIColor)])
+    
+    /// The `UITextView` the text is laid out and drawn in, for effects drawn over its glyphs: dictation draws arriving
+    /// words there while they come into focus. Nil for a backend without one (the default).
+    var glyphHostTextView: UITextView? { get }
+
     /// The caret (insertion point) rect for the current selection, in `asNode`'s coordinate
     /// space (nil if there is no caret). Like `firstSelectionRect`, this is a
     /// backend-agnostic geometry query for anchoring UI to the cursor.
@@ -450,6 +459,13 @@ public protocol ChatRichTextInputNode: AnyObject {
 }
 
 public extension ChatRichTextInputNode {
+    func setTransientTextColors(_ runs: [(range: NSRange, color: UIColor)]) {
+    }
+    
+    var glyphHostTextView: UITextView? {
+        return nil
+    }
+
     var inputContentIsEmpty: Bool {
         return (self.attributedText?.length ?? 0) == 0
     }
@@ -764,6 +780,14 @@ final class ChatRichTextInputNodeImpl: ASDisplayNode, ChatRichTextInputNode {
         } else if let dustNode = self.dustNode {
             dustNode.alpha = revealed ? 0.0 : 1.0
         }
+    }
+
+    func setTransientTextColors(_ runs: [(range: NSRange, color: UIColor)]) {
+        self.textInputNodeImpl.textView.setTransientTextColors(runs)
+    }
+    
+    var glyphHostTextView: UITextView? {
+        return self.textInputNodeImpl.textView
     }
 
     func firstSelectionRect(forCharacterRange characterRange: NSRange) -> CGRect? {

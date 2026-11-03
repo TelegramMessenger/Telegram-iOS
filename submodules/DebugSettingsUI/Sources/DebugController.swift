@@ -26,6 +26,7 @@ import ContextUI
 import ImageObjectSeparation
 import ImageInpainting
 import FaceScanScreen
+import ChatInputDictation
 
 @objc private final class DebugControllerMailComposeDelegate: NSObject, MFMailComposeViewControllerDelegate {
     public func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?) {
@@ -1353,6 +1354,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 removeDownloadedCutoutModel()
                 removeDownloadedImageInpaintingModel()
                 removeDownloadedAgeVerificationModels()
+                ChatInputDictationLanguageIdentification.removeDownloadedModel()
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
                 arguments.presentController(OverlayStatusController(theme: presentationData.theme, type: .success), nil)
             })

@@ -175,7 +175,16 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
     
     public var customSendColor: UIColor?
     public var isSendDisabled: Bool = false
-    
+    /// Something else draws the send glyph for now (dictation keeps its wave lines there).
+    public var sendIconHidden: Bool = false {
+        didSet {
+            if self.sendIconHidden != oldValue, self.textNode.isHidden {
+                self.sendButton.imageNode.layer.removeAnimation(forKey: "opacity")
+                self.sendButton.imageNode.alpha = self.sendIconHidden ? 0.0 : (self.isSendDisabled ? 0.4 : 1.0)
+            }
+        }
+    }
+
     private var slowmodeProgressTimestamp: (duration: Int32, timestamp: Int32)?
     private var slowmodeProgressTimer: Foundation.Timer?
     private var slowmodeProgressLayer: SimpleShapeLayer?
@@ -495,7 +504,9 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
         }
         
         if starsAmount == nil {
-            if self.isSendDisabled {
+            if self.sendIconHidden {
+                self.sendButton.imageNode.alpha = 0.0
+            } else if self.isSendDisabled {
                 transition.updateAlpha(layer: self.sendButton.imageNode.layer, alpha: 0.4)
             } else {
                 transition.updateAlpha(layer: self.sendButton.imageNode.layer, alpha: 1.0)

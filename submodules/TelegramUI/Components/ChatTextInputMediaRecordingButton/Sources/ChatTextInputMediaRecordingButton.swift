@@ -198,6 +198,10 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     public var stopRecording: () -> Void = { }
     public var offsetRecordingControls: () -> Void = { }
     public var switchMode: () -> Void = { }
+    /// Set to offer turning a voice recording into dictation: a drag up and to the left, towards the target that
+    /// appears there, calls it. The recording goes on; the caller takes it over.
+    /// Turns the recording into dictation; returns whether it was taken over.
+    public var dictate: (() -> Bool)?
     public var updateLocked: (Bool) -> Void = { _ in }
     public var updateCancelTranslation: () -> Void = { }
     
@@ -355,6 +359,26 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         return decoration
     }
     
+    private var dictationTargetValue: ChatTextInputDictationTargetView?
+    /// The locked recording's round button was tapped, rather than the target reached by a drag.
+    private var dictatesFromTap = false
+    private var dictationTarget: ChatTextInputDictationTargetView {
+        if let current = self.dictationTargetValue {
+            return current
+        }
+        let view = ChatTextInputDictationTargetView(theme: self.theme, strings: self.strings)
+        view.accessibilityLabel = self.strings.Chat_Dictation_ConvertToText
+        view.buttonAction = { [weak self] in
+            guard let self, self.dictate != nil else {
+                return
+            }
+            self.dictatesFromTap = true
+            let _ = self.dictate?()
+        }
+        self.dictationTargetValue = view
+        return view
+    }
+    
     private var micLockValue: (UIView & TGModernConversationInputMicButtonLock)?
     private var micLock: UIView & TGModernConversationInputMicButtonLock {
         if let current = self.micLockValue {
@@ -494,6 +518,7 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         self.micDecorationValue?.setColor(decorationTheme.chat.inputPanel.actionControlFillColor)
         (self.micDecorationValue as? ChatRecordingBlobView)?.isDarkAppearance = decorationTheme.overallDarkAppearance
         (self.micLockValue as? LockView)?.updateTheme(theme)
+        self.dictationTargetValue?.updateTheme(theme)
     }
     
     public override func createLockPanelView() -> (UIView & TGModernConversationInputMicButtonLockPanelView)! {
@@ -562,6 +587,10 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     
     public func micButtonInteractionLocked() {
         self.updateLocked(true)
+        // A locked recording can still turn into dictation: the target stays as a round button.
+        if let target = self.dictationTargetValue, target.window != nil, target.alpha > 0.0, self.dictate != nil {
+            target.turnIntoButton()
+        }
     }
     
     public func micButtonInteractionRequestedLockedAction() {
@@ -588,6 +617,36 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
     
     public func micButtonLock() -> (UIView & TGModernConversationInputMicButtonLock)! {
         return micLock
+    }
+    
+    public func micButtonDictationTarget() -> (UIView & TGModernConversationInputMicButtonLock)! {
+        guard self.dictate != nil, self.mode == .audio, !self.hidesOnLock else {
+            return nil
+        }
+        let target = self.dictationTarget
+        self.dictatesFromTap = false
+        // Both arrows bob together.
+        (self.micLockValue as? LockView)?.restartIdleAnimation()
+        target.reset()
+        return target
+    }
+    
+    public func micButtonInteractionDictate() -> Bool {
+        return self.dictate?() ?? false
+    }
+
+    /// The dictation target's circle where the drag has just closed it up, in `view`, and how fast the finger was going
+    /// then, for the field's stop button to take over (see `ChatTextInputDictationDropIsland`); the target itself goes
+    /// at once. Nil if it is not on screen.
+    public func takeDictationTarget(in view: UIView) -> (frame: CGRect, velocity: CGPoint)? {
+        guard let target = self.dictationTargetValue, target.window != nil, target.alpha > 0.0 else {
+            return nil
+        }
+        let frame = target.convertAcrossWindows(target.closedCircleFrame, to: view)
+        target.layer.removeAllAnimations()
+        target.alpha = 0.0
+        // A tapped button sets off from rest; a drag throws it on.
+        return (frame, self.dictatesFromTap ? CGPoint() : self.dictationCommitVelocity)
     }
     
     @objc private func handleStopTap() {
@@ -627,6 +686,8 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
 
     override public func animateOut(_ toSmallSize: Bool) {
         self.isAnimatingOut = true
+        // Its glass goes the way glass does, with the target fading around it.
+        self.dictationTargetValue?.recordingWillEnd()
         super.animateOut(toSmallSize)
         
         micDecoration.stopAnimating()
@@ -692,6 +753,47 @@ public final class ChatTextInputMediaRecordingButton: TGModernConversationInputM
         // blob fades as one group.
         decoration.layer.allowsGroupOpacity = true
         decoration.layer.animateAlpha(from: 1.0, to: 0.0, duration: fadeDuration, removeOnCompletion: false, completion: { [weak self] _ in
+            self?.finishDecorationFlight(flightId: flightId)
+        })
+        return true
+    }
+    
+    /// Shrinks the recording blob into `targetRect` in `targetView` (the send button that takes the microphone's place
+    /// when a recording turns into dictation) and fades it out as it lands. As with the flight into a sent message,
+    /// `animateOut` then leaves the blob alone and the collapse dismisses the recording UI when it is done.
+    public func animateDecorationCollapse(into targetRect: CGRect, in targetView: UIView) -> Bool {
+        guard !self.isAnimatingOut, !self.isDecorationFlying, let decoration = self.micDecorationValue, let container = decoration.superview, decoration.window != nil else {
+            return false
+        }
+        let target = targetView.convertAcrossWindows(targetRect, to: container)
+        let centreDiameter = decoration.bounds.width * CGFloat(ChatRecordingBlobAppearance.centreScale)
+        guard centreDiameter > 0.0, target.width > 0.0, target.midX.isFinite, target.midY.isFinite else {
+            return false
+        }
+        
+        self.isDecorationFlying = true
+        self.decorationAnimatesOutExternally = true
+        self.decorationFlightId += 1
+        let flightId = self.decorationFlightId
+        
+        // The display link moves the blob with its transform (it leans after the finger), so that offset is part of
+        // where it starts from.
+        let currentTransform = decoration.layer.presentation()?.affineTransform() ?? decoration.transform
+        let basePosition = decoration.layer.presentation()?.position ?? decoration.layer.position
+        let fromPosition = CGPoint(x: basePosition.x + currentTransform.tx, y: basePosition.y + currentTransform.ty)
+        let toPosition = CGPoint(x: target.midX, y: target.midY)
+        let fromScale = sqrt(currentTransform.a * currentTransform.a + currentTransform.c * currentTransform.c)
+        let toScale = target.width / centreDiameter
+        
+        decoration.layer.removeAnimation(forKey: "position")
+        decoration.layer.position = toPosition
+        decoration.layer.animateSpring(from: NSValue(cgPoint: CGPoint(x: fromPosition.x - toPosition.x, y: fromPosition.y - toPosition.y)), to: NSValue(cgPoint: CGPoint()), keyPath: "position", duration: 0.5, damping: 92.0, additive: true)
+        decoration.transform = CGAffineTransform(scaleX: toScale, y: toScale)
+        decoration.layer.animateSpring(from: fromScale as NSNumber, to: toScale as NSNumber, keyPath: "transform.scale", duration: 0.5, damping: 92.0)
+        
+        // The blob's look is several layers composited together, so it fades as one group (see the flight above).
+        decoration.layer.allowsGroupOpacity = true
+        decoration.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.14, delay: 0.16, removeOnCompletion: false, completion: { [weak self] _ in
             self?.finishDecorationFlight(flightId: flightId)
         })
         return true

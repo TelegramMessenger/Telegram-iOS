@@ -186,6 +186,7 @@ final class ManagedAudioRecorderContext {
     private var toneRendererAudioSessionActivated = false
     
     private var processSamples = false
+    private let sampleTaps = Bag<(UnsafeBufferPointer<Int16>, Double) -> Void>()
     
     private var toneTimer: SwiftSignalKit.Timer?
     private var idleTimerExtensionDisposable: Disposable?
@@ -571,6 +572,16 @@ final class ManagedAudioRecorderContext {
         self.trimRange = start..<end
     }
     
+    func addSampleTap(_ tap: @escaping (UnsafeBufferPointer<Int16>, Double) -> Void) -> Int {
+        assert(self.queue.isCurrent())
+        return self.sampleTaps.add(tap)
+    }
+    
+    func removeSampleTap(_ index: Int) {
+        assert(self.queue.isCurrent())
+        self.sampleTaps.remove(index)
+    }
+    
     func processAndDisposeAudioBuffer(_ buffer: AudioBuffer) {
         assert(self.queue.isCurrent())
         
@@ -580,6 +591,14 @@ final class ManagedAudioRecorderContext {
         
         if !self.processSamples {
             return
+        }
+        
+        if !self.sampleTaps.isEmpty, let data = buffer.mData {
+            // The unit delivers the stream format set in setupAudioUnit: 16-bit mono at 48 kHz.
+            let samples = UnsafeBufferPointer(start: data.assumingMemoryBound(to: Int16.self), count: Int(buffer.mDataByteSize) / 2)
+            for tap in self.sampleTaps.copyItems() {
+                tap(samples, 48000.0)
+            }
         }
         
         let millisecondsPerPacket = 60
@@ -871,5 +890,22 @@ final class ManagedAudioRecorderImpl: ManagedAudioRecorder {
                 context.updateTrimRange(start: start, end: end, updatedEnd: updatedEnd, apply: apply)
             }
         }
+    }
+    
+    func addSampleTap(_ tap: @escaping (UnsafeBufferPointer<Int16>, Double) -> Void) -> Disposable {
+        let queue = self.queue
+        let disposable = MetaDisposable()
+        queue.async { [weak self] in
+            guard let context = self?.contextRef?.takeUnretainedValue() else {
+                return
+            }
+            let index = context.addSampleTap(tap)
+            disposable.set(ActionDisposable { [weak self] in
+                queue.async {
+                    self?.contextRef?.takeUnretainedValue().removeSampleTap(index)
+                }
+            })
+        }
+        return disposable
     }
 }

@@ -39,6 +39,7 @@ swift_library(
         "//submodules/TelegramUI/Components/MediaEditor/ImageObjectSeparation",
         "//submodules/TelegramUI/Components/MediaEditor/ImageInpainting",
         "//submodules/TelegramUI/Components/FaceScanScreen",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
     ],
     visibility = [
         "//visibility:public",
