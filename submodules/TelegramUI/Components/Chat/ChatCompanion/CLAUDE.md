@@ -13,7 +13,8 @@ service accounts such as Telegram notifications, replies or codes, support, Save
   layer 2× the frame so effects (the kiss's hearts) are not cut; only the character takes touches. **Nothing heavy runs on the main
   thread when a chat opens:** the renderer (shader compile, model, the greeting clip, `CompanionLayer.prepare`) loads
   on a background queue and the character fades in when ready; a closed chat leaves its renderer for the next one,
-  which then shows it from the first frame.
+  which then shows it from the first frame when it wears that chat's look; in another look it stays hidden until
+  the chat's own is worn, then fades in, so the previous chat's duck never flashes.
   A fast swipe toward its edge tucks it away, a tap brings it back; a touch starting on it keeps the back swipe to the
   screen's edge (`disablesInteractiveTransitionGestureRecognizer`, set by `ChatControllerNode`).
 - Typing looks follow screen points: the composer's caret while the user types, read on every companion frame while
