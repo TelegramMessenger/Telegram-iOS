@@ -10,9 +10,13 @@ private let pastedParagraphGapBlankLineSpacing: CGFloat = 8.0
 /// ChatGPT reply in Safari — separates its paragraphs with margins only, which arrive as `NSParagraphStyle`
 /// spacing and would be lost; this inserts a blank line wherever the spacing between two non-blank paragraphs
 /// reaches `pastedParagraphGapBlankLineSpacing`. Never between two items of a list, never next to a paragraph
-/// of nothing but whitespace (an empty one, a page's `<p>&nbsp;</p>` spacer: no gap becomes two blank lines),
-/// and plain text, which has no paragraph style, is unchanged.
+/// of nothing but whitespace (an empty one, a page's `<p>&nbsp;</p>` spacer: no gap becomes two blank lines).
 /// Paragraphs are split at "\n" only: a U+2028 line break (`<br>`) stays inside its paragraph.
+///
+/// The pasted blank lines are then tidied as every paste path does (#70, MR !136 review): none right under a heading
+/// or a label line (`pastedRichTextParagraphIsHeadingLike`), whose content follows it directly, never two in a row,
+/// none at either end. Keep in step with `pastedMarkdownContentResolvingBlankLines` and RichTextEditorCore's
+/// `RTFDocumentParser.normalizeBlankLines`.
 public func attributedStringWithParagraphSpacingAsBlankLines(_ string: NSAttributedString) -> NSAttributedString {
     let text = string.string as NSString
     var paragraphs: [NSRange] = []
@@ -27,24 +31,109 @@ public func attributedStringWithParagraphSpacingAsBlankLines(_ string: NSAttribu
         location = newline.location + 1
     }
 
-    let result = NSMutableAttributedString(attributedString: string)
-    // Back to front, so an insertion leaves the ranges still to visit where they were.
-    for index in stride(from: paragraphs.count - 1, to: 0, by: -1) {
-        let previous = paragraphs[index - 1]
-        let next = paragraphs[index]
-        guard !text.substring(with: previous).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !text.substring(with: next).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            continue
+    func isBlank(_ paragraph: NSRange) -> Bool {
+        return text.substring(with: paragraph).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+    func paragraphStyle(_ paragraph: NSRange) -> NSParagraphStyle? {
+        guard paragraph.location < text.length else {
+            return nil
         }
-        let previousStyle = string.attribute(.paragraphStyle, at: previous.location, effectiveRange: nil) as? NSParagraphStyle
-        let nextStyle = string.attribute(.paragraphStyle, at: next.location, effectiveRange: nil) as? NSParagraphStyle
+        return string.attribute(.paragraphStyle, at: paragraph.location, effectiveRange: nil) as? NSParagraphStyle
+    }
+    func isGap(_ previous: NSRange, _ next: NSRange) -> Bool {
+        let previousStyle = paragraphStyle(previous)
+        let nextStyle = paragraphStyle(next)
         if let previousStyle, let nextStyle, !previousStyle.textLists.isEmpty, !nextStyle.textLists.isEmpty {
+            return false
+        }
+        return max(previousStyle?.paragraphSpacing ?? 0.0, nextStyle?.paragraphSpacingBefore ?? 0.0) >= pastedParagraphGapBlankLineSpacing
+    }
+
+    enum Line {
+        case paragraph(NSRange)
+        case sourceBlankLine(NSRange)
+        case insertedBlankLine
+    }
+    var lines: [Line] = []
+    for paragraph in paragraphs {
+        let blank = isBlank(paragraph)
+        guard case let .paragraph(previous)? = lines.last else {
+            // At the start, or after a blank line: only text goes on.
+            if !blank {
+                lines.append(.paragraph(paragraph))
+            }
             continue
         }
-        let spacing = max(previousStyle?.paragraphSpacing ?? 0.0, nextStyle?.paragraphSpacingBefore ?? 0.0)
-        guard spacing >= pastedParagraphGapBlankLineSpacing else {
-            continue
+        let underAHeading = pastedRichTextParagraphIsHeadingLike(string, range: previous)
+        if blank {
+            if !underAHeading {
+                lines.append(.sourceBlankLine(paragraph))
+            }
+        } else {
+            if !underAHeading && isGap(previous, paragraph) {
+                lines.append(.insertedBlankLine)
+            }
+            lines.append(.paragraph(paragraph))
         }
-        result.insert(NSAttributedString(string: "\n"), at: next.location)
+    }
+    while let last = lines.last {
+        if case .paragraph = last {
+            break
+        }
+        lines.removeLast()
+    }
+
+    // Each line keeps its source text and the "\n" that ended it in the source; an inserted blank line and the break
+    // after it carry no formatting.
+    let result = NSMutableAttributedString()
+    for (index, line) in lines.enumerated() {
+        let isLast = index == lines.count - 1
+        switch line {
+        case let .paragraph(range), let .sourceBlankLine(range):
+            result.append(string.attributedSubstring(from: range))
+            if !isLast {
+                let terminator = range.location + range.length
+                result.append(terminator < text.length ? string.attributedSubstring(from: NSRange(location: terminator, length: 1)) : NSAttributedString(string: "\n"))
+            }
+        case .insertedBlankLine:
+            result.append(NSAttributedString(string: "\n"))
+        }
     }
     return result
+}
+
+/// A paragraph a pasted blank line under it is dropped for: one line (no U+2028) that is a label — it ends with ":"
+/// and is bold throughout or short (32 characters) — or bold throughout at a heading size (18pt or more, a page's
+/// `<h1>`–`<h3>`). A list item never is. Keep in step with `pastedParagraphIsLabelLine`.
+func pastedRichTextParagraphIsHeadingLike(_ string: NSAttributedString, range: NSRange) -> Bool {
+    guard range.length > 0 else {
+        return false
+    }
+    let paragraphText = (string.string as NSString).substring(with: range)
+    let trimmed = paragraphText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, !paragraphText.contains("\u{2028}") else {
+        return false
+    }
+    if let style = string.attribute(.paragraphStyle, at: range.location, effectiveRange: nil) as? NSParagraphStyle, !style.textLists.isEmpty {
+        return false
+    }
+    var isBoldThroughout = true
+    var largestPointSize: CGFloat = 0.0
+    string.enumerateAttribute(.font, in: range, options: []) { value, subrange, _ in
+        guard !(string.string as NSString).substring(with: subrange).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        if let font = value as? UIFont {
+            largestPointSize = max(largestPointSize, font.pointSize)
+            if !font.fontDescriptor.symbolicTraits.contains(.traitBold) {
+                isBoldThroughout = false
+            }
+        } else {
+            isBoldThroughout = false
+        }
+    }
+    if trimmed.count > 1, trimmed.hasSuffix(":"), isBoldThroughout || trimmed.count <= 32 {
+        return true
+    }
+    return isBoldThroughout && largestPointSize >= 18.0
 }

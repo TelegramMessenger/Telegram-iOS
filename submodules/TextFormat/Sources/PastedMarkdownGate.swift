@@ -26,12 +26,17 @@ public func pastedMarkdownContentIsRicherThanPlain(_ content: ChatInputContent) 
 }
 
 /// Pasted markdown parsed with `MarkdownSourceLineBreaks.keep` carries every blank line of the source as an
-/// empty body paragraph, and they stay the blank lines they were (#70). Content sent as text + entities keeps every
-/// one: an empty paragraph is one more "\n". Content that needs a rich message (a heading, a list, a table, …) keeps
+/// empty body paragraph, and they stay the blank lines they were (#70). Content sent as text + entities keeps one between
+/// any two blocks: an empty paragraph is one more "\n". Content that needs a rich message (a heading, a list, a table, …) keeps
 /// those between two body paragraphs, list items included, where the renderer leaves almost no gap (1pt between
 /// paragraphs, a list's item spacing next to a list). Beside a heading, a code block, a quote, a display formula or
 /// any other block the renderer already sets apart, a blank line would double the gap and is dropped; so is one
 /// between two items of one list, which would split it (an ordered one numbering from 1 again).
+///
+/// Either way, no blank line stays right under a heading or a label line ("**Комплектация:**",
+/// `pastedParagraphIsLabelLine`): its content follows it directly, as WhatsApp shows a reply (MR !136 review). And
+/// never two blank lines in a row, nor one at either end. The RTF paste paths keep the same rules
+/// (`RTFDocumentParser.normalizeBlankLines`, `attributedStringWithParagraphSpacingAsBlankLines`).
 ///
 /// `entityExpressibleOptions` are the host's reading of "sent as text + entities": the attachment menu's editor
 /// sends a quote as a rich message (`.quotesRequireRichContent`), the chat composer as an entity.
@@ -49,18 +54,32 @@ public func pastedMarkdownContentResolvingBlankLines(_ content: ChatInputContent
         }
         return paragraph
     }
-    let withoutBlankLines = ChatInputContent(schemaVersion: content.schemaVersion, blocks: content.blocks.filter { !isBlankLine($0) })
-    if withoutBlankLines.isEntityExpressible(options: entityExpressibleOptions) {
-        return content
+    func isHeadingLike(_ block: ChatInputBlock) -> Bool {
+        guard case let .paragraph(paragraph) = block, paragraph.list == nil else {
+            return false
+        }
+        return paragraph.style != .body || pastedParagraphIsLabelLine(paragraph.runs)
     }
+    let withoutBlankLines = ChatInputContent(schemaVersion: content.schemaVersion, blocks: content.blocks.filter { !isBlankLine($0) })
+    let isTextAndEntities = withoutBlankLines.isEntityExpressible(options: entityExpressibleOptions)
 
     var blocks: [ChatInputBlock] = []
     for (index, block) in content.blocks.enumerated() {
         if isBlankLine(block) {
-            guard let previous = blocks.last, !isBlankLine(previous), let previousParagraph = textParagraph(previous) else {
+            guard let previous = blocks.last, !isBlankLine(previous), !isHeadingLike(previous) else {
                 continue
             }
-            guard let nextParagraph = textParagraph(content.blocks[(index + 1)...].first(where: { !isBlankLine($0) })) else {
+            guard let nextBlock = content.blocks[(index + 1)...].first(where: { !isBlankLine($0) }) else {
+                continue
+            }
+            if isTextAndEntities {
+                blocks.append(block)
+                continue
+            }
+            guard let previousParagraph = textParagraph(previous) else {
+                continue
+            }
+            guard let nextParagraph = textParagraph(nextBlock) else {
                 continue
             }
             if let previousList = previousParagraph.list, let nextList = nextParagraph.list, previousList.marker == nextList.marker {
@@ -70,4 +89,21 @@ public func pastedMarkdownContentResolvingBlankLines(_ content: ChatInputContent
         blocks.append(block)
     }
     return ChatInputContent(schemaVersion: content.schemaVersion, blocks: blocks)
+}
+
+/// One line of text that ends with ":" and is bold throughout or short ("**Комплектация:**", "Ingredients:"): a
+/// label that its content follows directly, so a pasted blank line under it is dropped. A sentence that happens to
+/// end with ":" ("They should have a good understanding of:") is not one. Keep in step with RichTextEditorCore's
+/// `RTFDocumentParser.isLabelLine`.
+public func pastedParagraphIsLabelLine(_ runs: [ChatInputRun]) -> Bool {
+    let text = runs.map(\.text).joined()
+    guard !text.contains("\n"), !text.contains("\u{2028}") else {
+        return false
+    }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.count > 1, trimmed.hasSuffix(":") else {
+        return false
+    }
+    let isBoldThroughout = runs.allSatisfy { $0.attributes.bold || $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    return isBoldThroughout || trimmed.count <= 32
 }

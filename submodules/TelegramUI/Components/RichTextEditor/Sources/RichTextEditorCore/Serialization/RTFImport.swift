@@ -9,6 +9,8 @@ public enum RTFImport {
         /// Paragraphs follow each other.
         case ignored
         /// Every such gap is an empty paragraph: a paste that flattens to text (the legacy composer).
+        /// Both modes then tidy the pasted blank lines: none right under a heading or a label line ("Комплектация:"),
+        /// never two in a row, none at either end (`normalizeBlankLines`).
         case blankLines
         /// As `blankLines`, but only between two body paragraphs, list items included: a heading or a code block is
         /// already set apart by the rich renderer's block spacing, which a blank line beside it would double.
@@ -73,6 +75,9 @@ final class RTFDocumentParser {
     // Each top-level text paragraph's point size (at its end, which its style is read from) and how much of its
     // text is set in each size, by block index (`readHeadingsAgainstBodySize`).
     private var paragraphPointSizes: [Int: (pt: Int, lengthBySize: [Int: Int])] = [:]
+    // Paragraphs that read as a heading when their text was set: a label line, or bold text at a heading size (a
+    // Safari `<h3>` stays one after `readHeadingsAgainstBodySize` makes it body text). `normalizeBlankLines`.
+    private var headingLikeParagraphIDs: Set<BlockID> = []
     // How much of the current paragraph's text is set in each point size; cleared whenever `runs` is emptied.
     private var curLengthBySize: [Int: Int] = [:]
     // `\cocoatextscaling1`: the sizes are iOS-scaled (UIKit's and WebKit's RTF on iOS).
@@ -120,7 +125,50 @@ final class RTFDocumentParser {
         if paragraphSpacing == .blankLinesBetweenBodyParagraphs {
             dropGapBlankLinesBesideNonBodyBlocks()
         }
+        if paragraphSpacing != .ignored {
+            normalizeBlankLines()
+        }
         return blocks
+    }
+
+    /// A pasted fragment's blank lines (#70): none right under a heading or label, which its content follows directly
+    /// (as WhatsApp shows a reply), never two in a row, none at either end. A blank line is an empty or whitespace-only
+    /// body paragraph, the page's spacer included. Keep in step with TextFormat's `pastedMarkdownContentResolvingBlankLines`
+    /// and `attributedStringWithParagraphSpacingAsBlankLines`.
+    private func normalizeBlankLines() {
+        func isBlankLine(_ block: Block) -> Bool {
+            guard case .paragraph(let paragraph) = block, paragraph.style == .body, paragraph.list == nil else { return false }
+            return paragraph.runs.allSatisfy { $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+        func isHeadingLike(_ block: Block) -> Bool {
+            guard case .paragraph(let paragraph) = block, paragraph.list == nil else { return false }
+            return paragraph.style != .body || headingLikeParagraphIDs.contains(paragraph.id)
+        }
+        var result: [Block] = []
+        for block in blocks {
+            if isBlankLine(block) {
+                guard let previous = result.last, !isBlankLine(previous), !isHeadingLike(previous) else { continue }
+            }
+            result.append(block)
+        }
+        while let last = result.last, isBlankLine(last) {
+            result.removeLast()
+        }
+        blocks = result
+    }
+
+    /// One line of text that ends with ":" and is bold throughout or short: "Комплектация:", "**Position:**" — a
+    /// label its content follows. Keep in step with TextFormat's `pastedParagraphIsLabelLine`.
+    static func isLabelLine(_ runs: [TextRun]) -> Bool {
+        let text = runs.map(\.text).joined()
+        guard !text.contains("\n"), !text.contains("\u{2028}") else { return false }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > 1, trimmed.hasSuffix(":") else { return false }
+        return isBoldThroughout(runs) || trimmed.count <= 32
+    }
+
+    static func isBoldThroughout(_ runs: [TextRun]) -> Bool {
+        return runs.allSatisfy { $0.attributes.bold || $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     /// RTF sizes are absolute, and a paragraph of 18pt or more reads as a heading (against RTF's 12pt default). iOS
@@ -265,7 +313,11 @@ final class RTFDocumentParser {
             appendBlankLineForParagraphGap(isListItem: list != nil)
             paragraphPointSizes[blocks.count] = (pt, curLengthBySize)
         }
-        blocks.append(.paragraph(ParagraphBlock(id: .generate(), style: style, list: list, runs: runs)))
+        let paragraph = ParagraphBlock(id: .generate(), style: style, list: list, runs: runs)
+        if list == nil && ((style != .body && RTFDocumentParser.isBoldThroughout(runs)) || RTFDocumentParser.isLabelLine(runs)) {
+            headingLikeParagraphIDs.insert(paragraph.id)
+        }
+        blocks.append(.paragraph(paragraph))
         previousBlockGap = isBlankLine ? nil : (curSpaceAfter, list != nil)
         runs = []
         curListLevel = nil

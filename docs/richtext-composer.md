@@ -584,6 +584,15 @@ entity-expressible fragment's blank lines beside a code block or quote stay and 
 `TextFormat/Tests/PastedMarkdownSourceLinesTests.swift`, `TextFormat/Tests/PastedMarkdownGateTests.swift`,
 `Tests/ComposerHarness/Tests/HarnessChatGPTPasteTests.swift`.
 
+**No blank line under a heading or label (MR !136 review).** Every paste path above and below tidies the pasted blank
+lines the same way: none right under a heading or a label line (one line ending with ":", bold throughout or at most
+32 characters: "**Комплектация:**"), whose content follows it directly as WhatsApp shows a reply; never two in a row;
+none at either end. A sentence ending with ":" is not a label. Three copies keep the rule, one per module boundary:
+`pastedParagraphIsLabelLine` / `pastedMarkdownContentResolvingBlankLines` (TextFormat, markdown),
+`RTFDocumentParser.normalizeBlankLines` (RichTextEditorCore, RTF with a list and the native editors; a bold paragraph
+at a heading size counts as a heading there even when the body-size reading makes it body text),
+`attributedStringWithParagraphSpacingAsBlankLines` (TextFormat, the legacy field's other RTF route).
+
 **RTF paste keeps paragraph gaps (#70).** A copied web page (a ChatGPT or Claude reply) separates its paragraphs with
 margins only, `\saN`/`\sbN` in the RTF. A gap of ≥ 8pt between two paragraphs with text (never between two list
 items, never beside a whitespace-only spacer such as `<p>&nbsp;</p>`) becomes a blank line; leaving a list, the next

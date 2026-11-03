@@ -64,7 +64,6 @@ final class LegacyRTFPasteParagraphGapsTests: XCTestCase {
         let pasted = try XCTUnwrap(legacyChatInputAttributedString(fromRTF: Data(webKitRTF.utf8)))
         XCTAssertEqual(pasted.string, [
             "Silver Service Training & Experience",
-            "",
             "Candidates should have formal Silver Service training.",
             "",
             "They should have a good understanding of:",
@@ -75,7 +74,6 @@ final class LegacyRTFPasteParagraphGapsTests: XCTestCase {
             "2. Second step",
             "",
             "Position Summary",
-            "",
             "Position: Private Household Butler\u{2028}Employment: Full-time\u{2028}Working Hours: Flexible",
             "",
             "We are looking for a candidate."

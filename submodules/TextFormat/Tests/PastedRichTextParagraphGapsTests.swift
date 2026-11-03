@@ -54,9 +54,31 @@ final class PastedRichTextParagraphGapsTests: XCTestCase {
         XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(string).string, "Position: Butler\u{2028}Employment: Full-time\n\nNext")
     }
 
-    func test_plainText_isUnchanged() {
-        let string = NSAttributedString(string: "a\nb\n\nc\n")
-        XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(string).string, "a\nb\n\nc\n")
+    /// Plain text gains no blank line; its own blank lines are kept one at a time, none at either end.
+    func test_plainText_gainsNoBlankLine_blankLinesCollapse() {
+        XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(NSAttributedString(string: "a\nb\n\nc\n")).string, "a\nb\n\nc")
+        XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(NSAttributedString(string: "\n\na\n\n\n\nb\n\n")).string, "a\n\nb")
+    }
+
+    /// Dmitry's reply (#70, MR !136 review): no blank line under a bold "Key:" label, whatever its spacing; the gap
+    /// between the label's content and the next label stays. A long sentence ending with ":" is not a label.
+    func test_boldLabel_noBlankLineUnderIt() {
+        let bold = UIFont.boldSystemFont(ofSize: 16.0)
+        let regular = UIFont.systemFont(ofSize: 16.0)
+        func line(_ text: String, font: UIFont, spacingAfter: CGFloat) -> (text: String, attributes: [NSAttributedString.Key: Any]) {
+            let style = NSMutableParagraphStyle()
+            style.paragraphSpacing = spacingAfter
+            return (text, [.paragraphStyle: style, .font: font])
+        }
+        let string = joined([
+            line("Комплектация:", font: bold, spacingAfter: 16.0),
+            line("Форма для льда", font: regular, spacingAfter: 16.0),
+            line("Инструкция:", font: bold, spacingAfter: 16.0),
+            line("Налейте воду в форму.", font: regular, spacingAfter: 16.0),
+            line("They should have a good understanding of:", font: regular, spacingAfter: 16.0),
+            line("Formal table setting.", font: regular, spacingAfter: 16.0)
+        ])
+        XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(string).string, "Комплектация:\nФорма для льда\n\nИнструкция:\nНалейте воду в форму.\n\nThey should have a good understanding of:\n\nFormal table setting.")
     }
 
     func test_insertedBlankLine_carriesNoInlineFormatting() {
@@ -89,6 +111,6 @@ final class PastedRichTextParagraphGapsTests: XCTestCase {
         }
         """
         let imported = try NSAttributedString(data: Data(rtf.utf8), options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil)
-        XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(imported).string, "Position Summary\n\nPosition: Private Household Butler\u{2028}Employment: Full-time\n\nWe are looking for a candidate.\n")
+        XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(imported).string, "Position Summary\nPosition: Private Household Butler\u{2028}Employment: Full-time\n\nWe are looking for a candidate.")
     }
 }

@@ -141,4 +141,92 @@ final class PastedMarkdownGateTests: XCTestCase {
         let content = ChatInputContent(blocks: [para([ChatInputRun(text: "one")]), blankLine, para([ChatInputRun(text: "two")])])
         XCTAssertFalse(pastedMarkdownContentIsRicherThanPlain(pastedMarkdownContentResolvingBlankLines(content)))
     }
+
+    // MARK: - No blank line under a heading (#70, MR !136 review)
+
+    private var bold: ChatInputInlineAttributes {
+        var bold = ChatInputInlineAttributes(); bold.bold = true
+        return bold
+    }
+
+    /// Dmitry's Claude reply (2569 / 2570): "**Комплектация:**", a blank line, a list, a blank line, "**Инструкция:**",
+    /// a blank line, a numbered list with a nested item. The list starts right under its label, as in WhatsApp; the
+    /// blank line between the first list and the next label stays.
+    func test_dmitrysReply_noBlankLineUnderALabel_oneBetweenBlocks() {
+        let bullet = ChatInputListMembership(marker: .bullet, level: 0)
+        let ordered = ChatInputListMembership(marker: .ordered, level: 0)
+        let nested = ChatInputListMembership(marker: .bullet, level: 1)
+        let content = ChatInputContent(blocks: [
+            para([ChatInputRun(text: "Комплектация:", attributes: bold)]),
+            blankLine,
+            para([ChatInputRun(text: "Форма для льда")], list: bullet),
+            para([ChatInputRun(text: "Крышка для формы")], list: bullet),
+            blankLine,
+            para([ChatInputRun(text: "Инструкция:", attributes: bold)]),
+            blankLine,
+            para([ChatInputRun(text: "Налейте воду в форму.")], list: ordered),
+            para([ChatInputRun(text: "На этом этапе добавьте украшения.")], list: nested),
+            para([ChatInputRun(text: "Поставьте в морозилку на 24 часа.")], list: ordered)
+        ])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), ChatInputContent(blocks: [
+            para([ChatInputRun(text: "Комплектация:", attributes: bold)]),
+            para([ChatInputRun(text: "Форма для льда")], list: bullet),
+            para([ChatInputRun(text: "Крышка для формы")], list: bullet),
+            blankLine,
+            para([ChatInputRun(text: "Инструкция:", attributes: bold)]),
+            para([ChatInputRun(text: "Налейте воду в форму.")], list: ordered),
+            para([ChatInputRun(text: "На этом этапе добавьте украшения.")], list: nested),
+            para([ChatInputRun(text: "Поставьте в морозилку на 24 часа.")], list: ordered)
+        ]))
+    }
+
+    /// Sent as text + entities too: a bold label's paragraph follows it directly; paragraph → label keeps its gap.
+    func test_textAndEntities_noBlankLineUnderALabel() {
+        let content = ChatInputContent(blocks: [
+            para([ChatInputRun(text: "Intro paragraph.")]),
+            blankLine,
+            para([ChatInputRun(text: "Position Summary:", attributes: bold)]),
+            blankLine,
+            para([ChatInputRun(text: "We are looking for a candidate.")])
+        ])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), ChatInputContent(blocks: [
+            para([ChatInputRun(text: "Intro paragraph.")]),
+            blankLine,
+            para([ChatInputRun(text: "Position Summary:", attributes: bold)]),
+            para([ChatInputRun(text: "We are looking for a candidate.")])
+        ]))
+    }
+
+    /// A markdown heading followed by a paragraph: no blank line between them.
+    func test_markdownHeadingThenParagraph_noBlankLine() {
+        let content = ChatInputContent(blocks: [
+            para([ChatInputRun(text: "Body before.")]),
+            blankLine,
+            para([ChatInputRun(text: "Title")], style: .heading3),
+            blankLine,
+            para([ChatInputRun(text: "Body after.")])
+        ])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), ChatInputContent(blocks: [
+            para([ChatInputRun(text: "Body before.")]),
+            para([ChatInputRun(text: "Title")], style: .heading3),
+            para([ChatInputRun(text: "Body after.")])
+        ]))
+    }
+
+    /// A sentence that ends with ":" is not a label: the source's blank line before its list stays.
+    func test_aLongPlainSentenceEndingWithAColon_keepsItsBlankLine() {
+        let bullet = ChatInputListMembership(marker: .bullet, level: 0)
+        let content = ChatInputContent(blocks: [
+            para([ChatInputRun(text: "They should have a good understanding of:")]),
+            blankLine,
+            para([ChatInputRun(text: "Formal table setting.")], list: bullet)
+        ])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), content)
+    }
+
+    /// Text + entities: never two blank lines in a row, none at either end.
+    func test_textAndEntities_blankLinesCollapseAndAreNotKeptAtTheEdges() {
+        let content = ChatInputContent(blocks: [blankLine, para([ChatInputRun(text: "one")]), blankLine, blankLine, para([ChatInputRun(text: "two")]), blankLine])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), ChatInputContent(blocks: [para([ChatInputRun(text: "one")]), blankLine, para([ChatInputRun(text: "two")])]))
+    }
 }

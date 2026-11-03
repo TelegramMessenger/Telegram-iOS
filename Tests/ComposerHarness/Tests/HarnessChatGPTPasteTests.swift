@@ -53,6 +53,20 @@ final class HarnessChatGPTPasteTests: XCTestCase {
         XCTAssertFalse(content.isEntityExpressible())
     }
 
+    /// MR !136 review, Dmitry's reply (2569 / 2570) as Claude's Copy button writes it: a blank line under each bold
+    /// label. The list starts right under its label, as in WhatsApp; the gap between the first list and the next label
+    /// stays.
+    func testClaudeReplyHasNoBlankLineUnderALabel() throws {
+        let content = try self.paste("**Комплектация:**\n\n- Форма для льда\n- Крышка для формы\n- Подставка из нержавеющей стали (собирает талую воду)\n\n**Инструкция:**\n\n1. Налейте воду в форму, не доливая 1,5 см (1/2 дюйма) до верхнего края.\n   - На этом этапе добавьте украшения и накройте крышкой.\n2. Поставьте в морозилку на 24 часа.")
+        XCTAssertEqual(content.plainText, "Комплектация:\nФорма для льда\nКрышка для формы\nПодставка из нержавеющей стали (собирает талую воду)\n\nИнструкция:\nНалейте воду в форму, не доливая 1,5 см (1/2 дюйма) до верхнего края.\nНа этом этапе добавьте украшения и накройте крышкой.\nПоставьте в морозилку на 24 часа.", "\(content.blocks)")
+    }
+
+    /// A markdown heading and the paragraph under it: no blank line between them; one before the heading.
+    func testMarkdownHeadingIsFollowedDirectlyByItsParagraph() throws {
+        let content = try self.paste("Intro paragraph.\n\n### Position Summary\n\nWe are looking for a candidate.\n\n- one\n- two")
+        XCTAssertEqual(content.plainText, "Intro paragraph.\nPosition Summary\nWe are looking for a candidate.\n\none\ntwo", "\(content.blocks)")
+    }
+
     /// The same reply copied as rich text (a web page, `public.rtf`) into the legacy composer: WebKit writes its gaps
     /// as paragraph spacing and drops a list's own margin, so the paragraph after the list has only its own space
     /// after. The list markers paste as text and every gap as a blank line.
@@ -67,7 +81,7 @@ final class HarnessChatGPTPasteTests: XCTestCase {
         _ = legacy.textView.perform(#selector(UIResponderStandardEditActions.paste(_:)), with: nil)
         HarnessEngine.settle(legacy.root)
 
-        XCTAssertEqual(legacy.node.currentInputContent().content.plainText, "Intro\n\nKit:\n\n• Mold\n• Lid\n\nSteps:\n\n1. Pour\n\nDone")
+        XCTAssertEqual(legacy.node.currentInputContent().content.plainText, "Intro\n\nKit:\n• Mold\n• Lid\n\nSteps:\n1. Pour\n\nDone")
     }
 
     /// A `---` between sections has no source position and no form in the composer: it is the blank line.

@@ -54,7 +54,6 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
     func test_webKitReply_paragraphGapsBecomeBlankLines_listItemsStayTogether() {
         XCTAssertEqual(lines(webKitReply), [
             "Silver Service Training & Experience",
-            "",
             "Candidates should have formal Silver Service training.",
             "",
             "They should have a good understanding of:",
@@ -63,7 +62,6 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
             "• Silver Service techniques.",
             "",
             "Position Summary",
-            "",
             "Position: Private Household Butler\u{2028}Employment: Full-time",
             "",
             "We are looking for a candidate."
@@ -121,7 +119,7 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
     /// space before it, only its own space after. Leaving a list into a paragraph that is spaced like that is a gap.
     func test_paragraphAfterAListOfPlainItems_isSetApart() {
         XCTAssertEqual(lines("{\\rtf1\\ansi\\pard\\sa300 Kit:\\\n\\pard\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Mold\\\n\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Lid\\\n\\pard\\sa300 Steps:\\\n\\pard More\\\n}"), [
-            "Kit:", "", "• Mold", "• Lid", "", "Steps:", "", "More"
+            "Kit:", "• Mold", "• Lid", "", "Steps:", "More"
         ])
         XCTAssertEqual(lines("{\\rtf1\\ansi\\pard Kit:\\\n\\pard\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Mold\\\n\\pard Steps:\\\n}"), [
             "Kit:", "• Mold", "Steps:"
@@ -150,7 +148,7 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
     /// text paragraphs and lists is the blank line it reads as.
     func test_richDocument_gapsBetweenParagraphsAndListsAreBlankLines() {
         XCTAssertEqual(blocks("{\\rtf1\\ansi\\pard\\sa300 Intro\\\n\\b Kit:\\b0\\\n\\pard\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Mold\\\n\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Lid\\\n\\pard\\sa300 \\b Steps:\\b0\\\n}"), [
-            "Intro", "", "Kit:", "", "• Mold", "• Lid", "", "Steps:"
+            "Intro", "", "Kit:", "• Mold", "• Lid", "", "Steps:"
         ])
     }
 
@@ -159,16 +157,15 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
     func test_richDocument_noBlankLineBesideAHeadingOrACodeBlock() {
         let rtf = "{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;\\f1\\fmodern Courier;}\\pard\\sa300\\f0\\fs24 Body text\\\n\\fs40 Title\\\n\\fs24 More body\\\n\\f1 code\\\n\\f0 Last line\\\n}"
         XCTAssertEqual(blocks(rtf), ["Body text", "# Title", "More body", "```code", "Last line"])
-        XCTAssertEqual(lines(rtf), ["Body text", "", "Title", "", "More body", "", "", "Last line"])
+        XCTAssertEqual(lines(rtf), ["Body text", "", "Title", "More body", "", "", "Last line"])
     }
 
     /// The captured Safari copy writes its body at 23pt (`\fs46`) and its `<h3>` at 21pt: sizes that read as headings
     /// against RTF's 12pt default, but not against the page's own body. Nothing is a heading, and every gap between
-    /// text paragraphs is a blank line, as in the legacy composer's paste.
+    /// text paragraphs is a blank line, as in the legacy composer's paste, except under a bold `<h3>` or label.
     func test_richDocument_safariReply_bodyIsNotAHeading_gapsAreBlankLines() {
         XCTAssertEqual(blocks(webKitReply), [
             "Silver Service Training & Experience",
-            "",
             "Candidates should have formal Silver Service training.",
             "",
             "They should have a good understanding of:",
@@ -177,7 +174,6 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
             "• Silver Service techniques.",
             "",
             "Position Summary",
-            "",
             "Position: Private Household Butler\u{2028}Employment: Full-time",
             "",
             "We are looking for a candidate."
@@ -197,10 +193,10 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
     }
 
     /// One section of a Safari reply: its `<h3>` (21pt) over one paragraph (23pt). A heading smaller than the text
-    /// under it only happens on a scaled-up page: both are body text, a blank line apart.
+    /// under it only happens on a scaled-up page: both are body text, the paragraph right under its heading.
     func test_richDocument_safariSectionOfOneParagraph_bodyIsNotAHeading() {
         let rtf = "{\\rtf1\\ansi\\cocoatextscaling1\\cocoaplatform1\\pard\\pardeftab720\\sa280\\f0\\b\\fs42 Silver Service Training\\\n\\pard\\pardeftab720\\sa300\\f1\\b0\\fs46 Candidates should have formal Silver Service training.\\\n}"
-        XCTAssertEqual(blocks(rtf), ["Silver Service Training", "", "Candidates should have formal Silver Service training."])
+        XCTAssertEqual(blocks(rtf), ["Silver Service Training", "Candidates should have formal Silver Service training."])
     }
 
     /// Mostly a list: WebKit ends each `<li>` at 15pt (`\fs30 \`), though its text is at the 23pt body size. The body
@@ -222,13 +218,11 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
         """
         XCTAssertEqual(blocks(rtf), [
             "They should know:",
-            "",
             "• Formal table setting and dining etiquette for every course.",
             "• Silver Service techniques at a formal dinner party.",
             "• Handling and care of silverware, china, crystal.",
             "",
             "Instruction:",
-            "",
             "We are looking for a candidate."
         ])
     }
@@ -251,6 +245,53 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
     /// Scaled text with a 20pt body: the 18pt list items under it are body text, not headings.
     func test_scaledCopy_listItemsSmallerThanTheBody_areBodyText() {
         let rtf = "{\\rtf1\\ansi\\cocoatextscaling1\\pard\\sa300\\fs40 They should know the following:\\\n\\pard\\ls1\\ilvl0\\fs36 {\\listtext\t\\u8226 \t}Table setting\\\n\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Silver service\\\n}"
-        XCTAssertEqual(blocks(rtf), ["They should know the following:", "", "• Table setting", "• Silver service"])
+        XCTAssertEqual(blocks(rtf), ["They should know the following:", "• Table setting", "• Silver service"])
+    }
+
+    /// Dmitry's Claude reply as a web page writes it (2569 / 2570): each bold "Key:" label has the page's paragraph
+    /// spacing after it, a plain `<li>` list has none. The list starts right under its label, as in WhatsApp; the gap
+    /// between the first list and the next label stays (#70, MR !136 review).
+    private let dmitrysReply = """
+        {\\rtf1\\ansi\\ansicpg1252\\cocoartf2907
+        {\\fonttbl\\f0\\fnil\\fcharset0 HelveticaNeue-Bold;\\f1\\fnil\\fcharset0 HelveticaNeue;}
+        \\pard\\pardeftab720\\sa320\\partightenfactor0
+        \\f0\\b\\fs32 \\uc0\\u1050 \\uc0\\u1086 \\uc0\\u1084 \\uc0\\u1087 \\uc0\\u1083 \\uc0\\u1077 \\uc0\\u1082 \\uc0\\u1090 \\uc0\\u1072 \\uc0\\u1094 \\uc0\\u1080 \\uc0\\u1103 :
+        \\f1\\b0 \\
+        \\pard\\tx220\\tx720\\pardeftab720\\li720\\fi-720\\partightenfactor0
+        \\ls1\\ilvl0 {\\listtext\t\\uc0\\u8226 \t}\\uc0\\u1060 \\uc0\\u1086 \\uc0\\u1088 \\uc0\\u1084 \\uc0\\u1072  \\uc0\\u1076 \\uc0\\u1083 \\uc0\\u1103  \\uc0\\u1083 \\uc0\\u1100 \\uc0\\u1076 \\uc0\\u1072 \\
+        \\ls1\\ilvl0 {\\listtext\t\\uc0\\u8226 \t}\\uc0\\u1050 \\uc0\\u1088 \\uc0\\u1099 \\uc0\\u1096 \\uc0\\u1082 \\uc0\\u1072  \\uc0\\u1076 \\uc0\\u1083 \\uc0\\u1103  \\uc0\\u1092 \\uc0\\u1086 \\uc0\\u1088 \\uc0\\u1084 \\uc0\\u1099 \\
+        \\ls1\\ilvl0 {\\listtext\t\\uc0\\u8226 \t}\\uc0\\u1055 \\uc0\\u1086 \\uc0\\u1076 \\uc0\\u1089 \\uc0\\u1090 \\uc0\\u1072 \\uc0\\u1074 \\uc0\\u1082 \\uc0\\u1072  \\uc0\\u1080 \\uc0\\u1079  \\uc0\\u1085 \\uc0\\u1077 \\uc0\\u1088 \\uc0\\u1078 \\uc0\\u1072 \\uc0\\u1074 \\uc0\\u1077 \\uc0\\u1102 \\uc0\\u1097 \\uc0\\u1077 \\uc0\\u1081  \\uc0\\u1089 \\uc0\\u1090 \\uc0\\u1072 \\uc0\\u1083 \\uc0\\u1080  (\\uc0\\u1089 \\uc0\\u1086 \\uc0\\u1073 \\uc0\\u1080 \\uc0\\u1088 \\uc0\\u1072 \\uc0\\u1077 \\uc0\\u1090  \\uc0\\u1090 \\uc0\\u1072 \\uc0\\u1083 \\uc0\\u1091 \\uc0\\u1102  \\uc0\\u1074 \\uc0\\u1086 \\uc0\\u1076 \\uc0\\u1091 )\\
+        \\pard\\pardeftab720\\sa320\\partightenfactor0
+        \\f0\\b \\uc0\\u1048 \\uc0\\u1085 \\uc0\\u1089 \\uc0\\u1090 \\uc0\\u1088 \\uc0\\u1091 \\uc0\\u1082 \\uc0\\u1094 \\uc0\\u1080 \\uc0\\u1103 :
+        \\f1\\b0 \\
+        \\pard\\tx220\\tx720\\pardeftab720\\li720\\fi-720\\partightenfactor0
+        \\ls2\\ilvl0 {\\listtext\t1\t}\\uc0\\u1053 \\uc0\\u1072 \\uc0\\u1083 \\uc0\\u1077 \\uc0\\u1081 \\uc0\\u1090 \\uc0\\u1077  \\uc0\\u1074 \\uc0\\u1086 \\uc0\\u1076 \\uc0\\u1091  \\uc0\\u1074  \\uc0\\u1092 \\uc0\\u1086 \\uc0\\u1088 \\uc0\\u1084 \\uc0\\u1091 .\\
+        \\pard\\tx940\\tx1440\\pardeftab720\\li1440\\fi-1440\\partightenfactor0
+        \\ls2\\ilvl1 {\\listtext\t\\uc0\\u9702 \t}\\uc0\\u1053 \\uc0\\u1072  \\uc0\\u1101 \\uc0\\u1090 \\uc0\\u1086 \\uc0\\u1084  \\uc0\\u1101 \\uc0\\u1090 \\uc0\\u1072 \\uc0\\u1087 \\uc0\\u1077  \\uc0\\u1076 \\uc0\\u1086 \\uc0\\u1073 \\uc0\\u1072 \\uc0\\u1074 \\uc0\\u1100 \\uc0\\u1090 \\uc0\\u1077  \\uc0\\u1091 \\uc0\\u1082 \\uc0\\u1088 \\uc0\\u1072 \\uc0\\u1096 \\uc0\\u1077 \\uc0\\u1085 \\uc0\\u1080 \\uc0\\u1103 .\\
+        \\pard\\tx220\\tx720\\pardeftab720\\li720\\fi-720\\partightenfactor0
+        \\ls2\\ilvl0 {\\listtext\t2\t}\\uc0\\u1055 \\uc0\\u1086 \\uc0\\u1089 \\uc0\\u1090 \\uc0\\u1072 \\uc0\\u1074 \\uc0\\u1100 \\uc0\\u1090 \\uc0\\u1077  \\uc0\\u1074  \\uc0\\u1084 \\uc0\\u1086 \\uc0\\u1088 \\uc0\\u1086 \\uc0\\u1079 \\uc0\\u1080 \\uc0\\u1083 \\uc0\\u1082 \\uc0\\u1091  \\uc0\\u1085 \\uc0\\u1072  24 \\uc0\\u1095 \\uc0\\u1072 \\uc0\\u1089 \\uc0\\u1072 .\\
+        }
+        """
+
+    func test_dmitrysReply_noBlankLineUnderALabel_oneBetweenBlocks() {
+        XCTAssertEqual(lines(dmitrysReply), [
+            "Комплектация:",
+            "• Форма для льда",
+            "• Крышка для формы",
+            "• Подставка из нержавеющей стали (собирает талую воду)",
+            "",
+            "Инструкция:",
+            "• Налейте воду в форму.",
+            "• На этом этапе добавьте украшения.",
+            "• Поставьте в морозилку на 24 часа."
+        ])
+        XCTAssertEqual(blocks(dmitrysReply), lines(dmitrysReply))
+    }
+
+    /// A heading followed by its paragraph: no blank line, whatever the spacing; and never two blank lines in a row
+    /// nor one at either end.
+    func test_headingThenParagraph_noBlankLine_blankLinesCollapse() {
+        XCTAssertEqual(lines("{\\rtf1\\ansi\\pard\\sa300\\fs24 Body before.\\\n\\b\\fs40 Title\\\n\\b0\\fs24 Body after.\\\n}"), ["Body before.", "", "Title", "Body after."])
+        XCTAssertEqual(lines("{\\rtf1\\ansi\\pard\\\n\\\none\\\n\\\n\\\n\\\ntwo\\\n\\\n\\\n}"), ["one", "", "two"])
     }
 }

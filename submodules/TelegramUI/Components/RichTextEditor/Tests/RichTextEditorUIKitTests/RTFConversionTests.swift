@@ -42,7 +42,7 @@ final class RTFConversionTests: XCTestCase {
 
     /// #70: a copied web page (a Claude or ChatGPT reply) separates its blocks with paragraph spacing only. The paste
     /// keeps those gaps as empty paragraphs between text paragraphs and lists, and none beside a heading, which the
-    /// renderer already sets apart.
+    /// renderer already sets apart, nor under a label ("Kit:").
     func test_import_paragraphSpacing_becomesBlankLinesBetweenTextBlocks() throws {
         let rtf = "{\\rtf1\\ansi\\pard\\sa300\\fs24 Intro\\\n\\b Kit:\\b0\\\n\\pard\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Mold\\\n\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Lid\\\n\\pard\\sa300 \\b Steps:\\b0\\\n\\fs40 Title\\\n\\fs24 End\\\n}"
         let fragment = try XCTUnwrap(RTFConversion.fragment(fromRTF: Data(rtf.utf8)))
@@ -50,7 +50,7 @@ final class RTFConversionTests: XCTestCase {
             guard case .paragraph(let p) = block else { return "?" }
             if p.style != .body { return "# " + p.text }
             return p.list == nil ? p.text : "• " + p.text
-        }, ["Intro", "", "Kit:", "", "• Mold", "• Lid", "", "Steps:", "# Title", "End"])
+        }, ["Intro", "", "Kit:", "• Mold", "• Lid", "", "Steps:", "# Title", "End"])
     }
 
     // MARK: Custom emoji cross-app via tg://emoji?id= (spec addendum 2026-06-24)
