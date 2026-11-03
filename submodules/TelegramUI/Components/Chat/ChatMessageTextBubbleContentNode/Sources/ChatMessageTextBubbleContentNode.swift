@@ -1735,12 +1735,22 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
 
     public func animateFrom(sourceView: UIView, scrollOffset: CGFloat, widthDifference: CGFloat, transition: CombinedTransition) {
         self.containerNode.clipsToBounds = false
-        self.containerNode.view.addSubview(sourceView)
 
-        sourceView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.1, removeOnCompletion: false, completion: { [weak sourceView] _ in
-            sourceView?.removeFromSuperview()
-        })
-        self.textNode.textNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.08)
+        // The text is otherwise drawn off the main thread after this frame, and a tall one only arrives once the
+        // input field's copy has faded: the bubble would fly with no text in it.
+        self.textNode.textNode.displayContentsImmediately()
+
+        // The input field wraps the text at its own width and the bubble at another, so past the first line the two
+        // copies are laid out differently, and crossfading them shows the text drawn over itself. The bubble's text
+        // then takes over at once; a single line, laid out alike in both, still crossfades.
+        if (self.textNode.textNode.cachedLayout?.numberOfLines ?? 0) <= 1 {
+            self.containerNode.view.addSubview(sourceView)
+
+            sourceView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.1, removeOnCompletion: false, completion: { [weak sourceView] _ in
+                sourceView?.removeFromSuperview()
+            })
+            self.textNode.textNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.08)
+        }
 
         let offset = CGPoint(
             x: sourceView.frame.minX - (self.textNode.textNode.frame.minX - 0.0),
