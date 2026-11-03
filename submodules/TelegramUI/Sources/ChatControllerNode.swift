@@ -3010,7 +3010,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.navigateButtons.update(rect: apparentNavigateButtonsFrame, within: layout.size, transition: transition)
 
         if self.isCompanionEligible && self.historyNode.rotated {
-            let companionSize = CGSize(width: 108.0, height: 108.0)
+            let companionSize = CGSize(width: 119.0, height: 119.0)
             // Top-right, below the navigation bar and the header panels (a pinned message); it follows them.
             let companionMinY = sidePanelTopInset + 4.0
             let companionRightInset = sideColumnBandInsets(layout: layout, bandMinY: companionMinY, bandMaxY: companionMinY + companionSize.height, column: sideColumnExtent).right
