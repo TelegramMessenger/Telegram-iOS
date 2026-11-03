@@ -2518,7 +2518,7 @@ final class VideoChatScreenComponent: Component {
             let areButtonsCollapsed: Bool
             let areButtonsActuallyCollapsed: Bool
             let mainColumnWidth: CGFloat
-            let mainColumnSideInset: CGFloat
+            let mainColumnSideInsets: (left: CGFloat, right: CGFloat)
             
             if isTwoColumnLayout {
                 areButtonsCollapsed = true
@@ -2532,17 +2532,19 @@ final class VideoChatScreenComponent: Component {
                 }
                 
                 mainColumnWidth = min(isLandscape ? landscapeColumnWidth : 320.0, availableSize.width - leftInset - rightInset - 340.0)
-                mainColumnSideInset = 0.0
+                mainColumnSideInsets = (0.0, 0.0)
             } else {
                 areButtonsCollapsed = true
                 areButtonsActuallyCollapsed = self.expandedParticipantsVideoState != nil
                 
                 if availableSize.width > maxSingleColumnWidth {
                     mainColumnWidth = 420.0
-                    mainColumnSideInset = 0.0
+                    mainColumnSideInsets = (0.0, 0.0)
                 } else {
                     mainColumnWidth = availableSize.width
-                    mainColumnSideInset = max(leftInset, rightInset)
+                    // Each side's own inset: beside iPhone Duo's side strip (folded portrait) the larger one on both
+                    // sides took the strip's width off the other edge too, squeezing the participants into the middle.
+                    mainColumnSideInsets = (leftInset, rightInset)
                 }
             }
             
@@ -2857,7 +2859,7 @@ final class VideoChatScreenComponent: Component {
             let columnSpacing: CGFloat = 14.0
             let participantsLayout: VideoChatParticipantsComponent.Layout
             if isTwoColumnLayout {
-                let mainColumnInsets: UIEdgeInsets = UIEdgeInsets(top: navigationHeight + 10.0, left: mainColumnSideInset, bottom: availableSize.height - collapsedParticipantsClippingY, right: mainColumnSideInset)
+                let mainColumnInsets: UIEdgeInsets = UIEdgeInsets(top: navigationHeight + 10.0, left: mainColumnSideInsets.left, bottom: availableSize.height - collapsedParticipantsClippingY, right: mainColumnSideInsets.right)
                 let videoColumnWidth: CGFloat = max(10.0, availableSize.width - leftInset - rightInset - mainColumnWidth - columnSpacing)
                 participantsLayout = VideoChatParticipantsComponent.Layout(
                     leftInset: leftInset,
@@ -2874,7 +2876,7 @@ final class VideoChatScreenComponent: Component {
                     isMainColumnHidden: self.isTwoColumnSidebarHidden
                 )
             } else {
-                let mainColumnInsets: UIEdgeInsets = UIEdgeInsets(top: navigationHeight + 10.0, left: mainColumnSideInset, bottom: availableSize.height - collapsedParticipantsClippingY, right: mainColumnSideInset)
+                let mainColumnInsets: UIEdgeInsets = UIEdgeInsets(top: navigationHeight + 10.0, left: mainColumnSideInsets.left, bottom: availableSize.height - collapsedParticipantsClippingY, right: mainColumnSideInsets.right)
                 participantsLayout = VideoChatParticipantsComponent.Layout(
                     leftInset: leftInset,
                     rightInset: rightInset,

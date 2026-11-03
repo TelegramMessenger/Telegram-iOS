@@ -229,4 +229,6 @@ other device stays byte-identical; the band helpers above are built that way.
   (the story camera's dual-camera front preview: on UP a bottom corner keeps to the shutter, as where the 9:16
   viewfinder fits),
   `//submodules/Display:DisplayTests` (`CenteredAlertSideInsetsTests`:
-  a centred alert's band per posture).
+  a centred alert's band per posture),
+  `//submodules/TelegramCallsUI:TelegramCallsUITests` (`VideoChatParticipantsSideInsetsTests`: a group call's
+  portrait participants column, video grid and rows, keeps each side's own inset beside folded portrait's strip, #140).

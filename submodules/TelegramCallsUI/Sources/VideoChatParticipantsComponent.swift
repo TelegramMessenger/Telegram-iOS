@@ -253,10 +253,11 @@ final class VideoChatParticipantsComponent: Component {
         }
     }
     
-    private final class ItemLayout {
+    final class ItemLayout {
         struct Grid {
             let containerSize: CGSize
-            let sideInset: CGFloat
+            let leftInset: CGFloat
+            let rightInset: CGFloat
             let itemCount: Int
             let isDedicatedColumn: Bool
             let itemSize: CGSize
@@ -267,13 +268,14 @@ final class VideoChatParticipantsComponent: Component {
             let itemsPerRow: Int
             let rowCount: Int
             
-            init(containerSize: CGSize, sideInset: CGFloat, itemCount: Int, isDedicatedColumn: Bool) {
+            init(containerSize: CGSize, leftInset: CGFloat, rightInset: CGFloat, itemCount: Int, isDedicatedColumn: Bool) {
                 self.containerSize = containerSize
-                self.sideInset = sideInset
+                self.leftInset = leftInset
+                self.rightInset = rightInset
                 self.itemCount = itemCount
                 self.isDedicatedColumn = isDedicatedColumn
                 
-                let width: CGFloat = containerSize.width - sideInset * 2.0
+                let width: CGFloat = containerSize.width - leftInset - rightInset
                 
                 self.itemSpacing = 4.0
 
@@ -335,7 +337,7 @@ final class VideoChatParticipantsComponent: Component {
                     itemWidth = self.itemSize.width
                 }
                 
-                let frame = CGRect(origin: CGPoint(x: self.sideInset + CGFloat(column) * (self.itemSize.width + self.itemSpacing), y: CGFloat(row) * (self.itemSize.height + self.itemSpacing)), size: CGSize(width: itemWidth, height: itemSize.height))
+                let frame = CGRect(origin: CGPoint(x: self.leftInset + CGFloat(column) * (self.itemSize.width + self.itemSpacing), y: CGFloat(row) * (self.itemSize.height + self.itemSpacing)), size: CGSize(width: itemWidth, height: itemSize.height))
                 return frame
             }
 
@@ -398,21 +400,23 @@ final class VideoChatParticipantsComponent: Component {
         
         struct List {
             let containerSize: CGSize
-            let sideInset: CGFloat
+            let leftInset: CGFloat
+            let rightInset: CGFloat
             let itemCount: Int
             let itemHeight: CGFloat
             let trailingItemHeights: [CGFloat]
             
-            init(containerSize: CGSize, sideInset: CGFloat, itemCount: Int, itemHeight: CGFloat, trailingItemHeights: [CGFloat]) {
+            init(containerSize: CGSize, leftInset: CGFloat, rightInset: CGFloat, itemCount: Int, itemHeight: CGFloat, trailingItemHeights: [CGFloat]) {
                 self.containerSize = containerSize
-                self.sideInset = sideInset
+                self.leftInset = leftInset
+                self.rightInset = rightInset
                 self.itemCount = itemCount
                 self.itemHeight = itemHeight
                 self.trailingItemHeights = trailingItemHeights
             }
             
             func frame(at index: Int) -> CGRect {
-                let frame = CGRect(origin: CGPoint(x: self.sideInset, y: CGFloat(index) * self.itemHeight), size: CGSize(width: self.containerSize.width - self.sideInset * 2.0, height: self.itemHeight))
+                let frame = CGRect(origin: CGPoint(x: self.leftInset, y: CGFloat(index) * self.itemHeight), size: CGSize(width: self.containerSize.width - self.leftInset - self.rightInset, height: self.itemHeight))
                 return frame
             }
             
@@ -424,7 +428,7 @@ final class VideoChatParticipantsComponent: Component {
                 for i in 0 ..< index {
                     prefixHeight += self.trailingItemHeights[i]
                 }
-                return CGRect(origin: CGPoint(x: self.sideInset, y: CGFloat(self.itemCount) * self.itemHeight + prefixHeight), size: CGSize(width: self.containerSize.width - self.sideInset * 2.0, height: self.trailingItemHeights[index]))
+                return CGRect(origin: CGPoint(x: self.leftInset, y: CGFloat(self.itemCount) * self.itemHeight + prefixHeight), size: CGSize(width: self.containerSize.width - self.leftInset - self.rightInset, height: self.trailingItemHeights[index]))
             }
 
             func contentHeight() -> CGFloat {
@@ -479,7 +483,8 @@ final class VideoChatParticipantsComponent: Component {
             
             let listWidth: CGFloat = layout.mainColumn.width
             let gridWidth: CGFloat
-            let gridSideInset: CGFloat
+            let gridLeftInset: CGFloat
+            let gridRightInset: CGFloat
             let gridContainerHeight: CGFloat
             if let videoColumn = layout.videoColumn {
                 if layout.isMainColumnHidden {
@@ -487,16 +492,19 @@ final class VideoChatParticipantsComponent: Component {
                 } else {
                     gridWidth = videoColumn.width
                 }
-                gridSideInset = videoColumn.insets.left
+                gridLeftInset = videoColumn.insets.left
+                gridRightInset = videoColumn.insets.right
                 gridContainerHeight = containerSize.height - videoColumn.insets.top - videoColumn.insets.bottom
             } else {
                 gridWidth = listWidth
-                gridSideInset = layout.mainColumn.insets.left
+                // Each side's own inset: they differ beside iPhone Duo's side strip (folded portrait).
+                gridLeftInset = layout.mainColumn.insets.left
+                gridRightInset = layout.mainColumn.insets.right
                 gridContainerHeight = containerSize.height
             }
             
-            self.grid = Grid(containerSize: CGSize(width: gridWidth, height: gridContainerHeight), sideInset: gridSideInset, itemCount: gridItemCount, isDedicatedColumn: layout.videoColumn != nil)
-            self.list = List(containerSize: CGSize(width: listWidth, height: containerSize.height), sideInset: layout.mainColumn.insets.left, itemCount: listItemCount, itemHeight: listItemHeight, trailingItemHeights: listTrailingItemHeights)
+            self.grid = Grid(containerSize: CGSize(width: gridWidth, height: gridContainerHeight), leftInset: gridLeftInset, rightInset: gridRightInset, itemCount: gridItemCount, isDedicatedColumn: layout.videoColumn != nil)
+            self.list = List(containerSize: CGSize(width: listWidth, height: containerSize.height), leftInset: layout.mainColumn.insets.left, rightInset: layout.mainColumn.insets.right, itemCount: listItemCount, itemHeight: listItemHeight, trailingItemHeights: listTrailingItemHeights)
             self.spacing = 4.0
             
             if let videoColumn = layout.videoColumn, !isUIHidden && !layout.isMainColumnHidden {
@@ -1930,7 +1938,7 @@ final class VideoChatParticipantsComponent: Component {
                             }
                         )),
                         environment: {},
-                        containerSize: CGSize(width: availableSize.width - tempItemLayout.list.sideInset * 2.0, height: 1000.0)
+                        containerSize: CGSize(width: availableSize.width - tempItemLayout.list.leftInset - tempItemLayout.list.rightInset, height: 1000.0)
                     ))
                 }
             }
