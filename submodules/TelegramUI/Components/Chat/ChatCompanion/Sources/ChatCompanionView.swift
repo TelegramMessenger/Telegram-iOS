@@ -564,6 +564,10 @@ public final class ChatCompanionView: UIView {
     /// target.
     private static let screenTargetMaxPitchDown: Float = 0.4
     private static let screenTargetMaxPitchUp: Float = 0.45
+    /// The look up at the header's typing status: steeper (a shallower depth), with no easing off for the turn and
+    /// up to the renderer's limit, so the duck plainly looks up at it.
+    private static let peerTypingPitchDepth: CGFloat = 180.0
+    private static let peerTypingMaxPitch: Float = 0.65
     private static let screenTargetTiltPerTurn: Float = 0.6
 
     /// The look toward a point of this view (the caret, the header's status), from the character's head; `facingX`
@@ -601,7 +605,9 @@ public final class ChatCompanionView: UIView {
         }
         if let point = self.peerTypingTarget {
             let look = self.screenLook(toward: point)
-            behavior.setPeerTypingLook(yaw: look.yaw, pitch: look.pitch)
+            let dy = point.y - self.bounds.height * 0.35
+            let up = min(ChatCompanionView.peerTypingMaxPitch, max(0, Float(atan(-dy / ChatCompanionView.peerTypingPitchDepth))))
+            behavior.setPeerTypingLook(yaw: look.yaw, pitch: max(look.pitch, up))
         } else {
             behavior.clearPeerTypingLook()
         }

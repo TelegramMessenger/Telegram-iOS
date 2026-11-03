@@ -263,7 +263,7 @@ public final class CompanionBehavior {
 
     /// The look toward the header's typing status, while the peer types and the user does not.
     public func setPeerTypingLook(yaw: Float, pitch: Float) {
-        self.peerTypingLook = Look(yaw: yaw, pitch: pitch, weight: 0.8)
+        self.peerTypingLook = Look(yaw: yaw, pitch: pitch, weight: 1.0)
         self.updateLook()
     }
 
@@ -502,7 +502,7 @@ public final class CompanionBehavior {
         if let touch = self.touchLook { return touch }
         if self.petting { return Look(yaw: 0.0, pitch: 0.12, weight: 0.8) }
         if self.userTyping { return self.userTypingLook ?? Look(yaw: -0.25, pitch: -0.35, weight: 0.8) }
-        if self.peerTyping { return self.peerTypingLook ?? Look(yaw: -0.2, pitch: 0.4, weight: 0.8) }
+        if self.peerTyping { return self.peerTypingLook ?? Look(yaw: -0.2, pitch: 0.55, weight: 1.0) }
         if self.mood == .asleep { return Look(yaw: 0.0, pitch: -0.3, weight: 0.6) }
         if let glance = self.glance { return glance.look }
         return nil

@@ -273,7 +273,7 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
 }
 - (void)clearExpressions {_character.clearExpressions();}
 - (void)setLookYaw:(float)yaw pitch:(float)pitch weight:(float)weight {
-    auto& l=_character.liveliness;l.targetYaw=std::clamp(yaw,-.7f,.7f);l.targetPitch=std::clamp(pitch,-.45f,.45f);l.targetLook=std::clamp(weight,0.f,1.f);
+    auto& l=_character.liveliness;l.targetYaw=std::clamp(yaw,-.7f,.7f);l.targetPitch=std::clamp(pitch,-.45f,.65f);l.targetLook=std::clamp(weight,0.f,1.f);
 }
 - (void)setIdleMotion:(float)amount {_character.liveliness.targetIdle=std::clamp(amount,0.f,1.f);}
 - (NSString *)partAtPoint:(CGPoint)point size:(CGSize)size {

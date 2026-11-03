@@ -56,7 +56,7 @@ typedef NS_ENUM(NSInteger, CompanionComponentKind) {
 // A morph that rises to `peak` and falls back within `duration` seconds (a blink).
 - (void)pulseExpression:(NSString *)morph node:(NSString *)node peak:(float)peak duration:(float)duration;
 - (void)clearExpressions;
-// Head turn in radians (yaw: positive to the viewer's right, within 0.7; pitch: positive up, within 0.45), weighted 0...1.
+// Head turn in radians (yaw: positive to the viewer's right, within 0.7; pitch: positive up, from -0.45 to 0.65), weighted 0...1.
 - (void)setLookYaw:(float)yaw pitch:(float)pitch weight:(float)weight;
 // Breathing and sway, 0...1.
 - (void)setIdleMotion:(float)amount;
