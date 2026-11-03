@@ -131,8 +131,10 @@ private final class ExpandItemView: UIView {
     let tintView: UIView
     
     override init(frame: CGRect) {
+        // The button is only the vibrancy, with no fill (a fill over it greys it out), at half strength so that the white
+        // arrow stays legible: the alpha of `tintView`'s colour, as the view's own alpha is animated.
         self.tintView = UIView()
-        self.tintView.backgroundColor = .black
+        self.tintView.backgroundColor = UIColor(white: 0.0, alpha: 0.5)
         
         self.arrowView = UIImageView()
         self.arrowView.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReactionExpandArrow"), color: .white)
@@ -144,24 +146,6 @@ private final class ExpandItemView: UIView {
     
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
-    }
-    
-    private var arrowColor: UIColor = .white
-    
-    /// `isGlass`: on a light glass bar there is no vibrant tint to darken the button, so it takes the menu's colors.
-    func updateTheme(theme: PresentationTheme, isGlass: Bool = false) {
-        let arrowColor: UIColor
-        if isGlass && !theme.overallDarkAppearance {
-            self.backgroundColor = theme.contextMenu.primaryColor.withMultipliedAlpha(0.06)
-            arrowColor = theme.contextMenu.primaryColor.withMultipliedAlpha(0.5)
-        } else {
-            self.backgroundColor = theme.chat.inputMediaPanel.panelContentControlVibrantOverlayColor.mixedWith(theme.contextMenu.backgroundColor.withMultipliedAlpha(0.4), alpha: 0.5)
-            arrowColor = .white
-        }
-        if !self.arrowColor.isEqual(arrowColor) {
-            self.arrowColor = arrowColor
-            self.arrowView.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReactionExpandArrow"), color: arrowColor)
-        }
     }
     
     func update(size: CGSize, transition: ContainedViewLayoutTransition) {
@@ -428,7 +412,6 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     /// the opposite screen edge as the anchor is to its own; the reactions get smaller to keep their count if that is too
     /// narrow. Set by a context menu whose content lines its menu up with its left edge (the bubble-free chat mode).
     public var alignsToAnchorLeadingEdge: Bool = false
-    private let isGlassStyle: Bool
     public var forceDark: Bool = false
     public var hideBackground: Bool = false
     
@@ -557,7 +540,6 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         case let .glass(isTinted):
             backgroundGlassParams = ReactionContextBackgroundNode.GlassParams(isDark: presentationData.theme.overallDarkAppearance, isTinted: isTinted, hasTail: glassHasTail)
         }
-        self.isGlassStyle = true
         self.backgroundNode = ReactionContextBackgroundNode(glass: backgroundGlassParams, largeCircleSize: largeCircleSize, smallCircleSize: smallCircleSize, maskNode: self.backgroundMaskNode)
         self.leftBackgroundMaskNode = ASDisplayNode()
         self.leftBackgroundMaskNode.backgroundColor = .black
@@ -1323,10 +1305,6 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
     }
     
     private func updateLayout(size: CGSize, insets: UIEdgeInsets, anchorRect: CGRect, centerAligned: Bool, isCoveredByInput: Bool, isAnimatingOut: Bool, forceUpdate: Bool = false, transition: ContainedViewLayoutTransition, animateInFromAnchorRect: CGRect?, animateOutToAnchorRect: CGRect?, animateReactionHighlight: Bool = false) {
-        if let expandItemView = self.expandItemView {
-            expandItemView.updateTheme(theme: self.presentationData.theme, isGlass: self.isGlassStyle)
-        }
-        
         self.validLayout = (size, insets, anchorRect, isCoveredByInput, centerAligned)
         
         let externalSideInset: CGFloat = 4.0
@@ -1437,6 +1415,10 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         if !self.contentContainer.bounds.equalTo(CGRect(origin: CGPoint(), size: visualBackgroundFrame.size)) {
             transition.updateBounds(node: self.contentContainer, bounds: CGRect(origin: CGPoint(), size: visualBackgroundFrame.size), beginWithCurrentState: true)
         }
+        // The collapsed glass bar's corners (`ReactionContextBackgroundNode`), so no content shows past its rounded ends as
+        // it grows out of its source. Expanded, the clip is square again: rounded, it would put the scrolling emoji grid
+        // under an offscreen mask every frame.
+        transition.updateCornerRadius(layer: self.contentContainer.layer, cornerRadius: self.isExpanded ? 0.0 : min(23.0, visualBackgroundFrame.height * 0.5))
         
         transition.updateFrame(node: self.contentTintContainer, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: visualBackgroundFrame.size), beginWithCurrentState: true)
         transition.updateFrame(view: self.contentContainerMask, frame: CGRect(origin: CGPoint(), size: visualBackgroundFrame.size), beginWithCurrentState: true)
@@ -1678,21 +1660,40 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             
             let sourceBackgroundFrame = self.calculateBackgroundFrame(containerSize: size, insets: backgroundInsets, anchorRect: animateInFromAnchorRect, contentSize: CGSize(width: visualBackgroundFrame.height, height: contentHeight), centerAligned: false).0
             
-            self.backgroundNode.animateInFromAnchorRect(size: visualBackgroundFrame.size, sourceBackgroundFrame: sourceBackgroundFrame.offsetBy(dx: -visualBackgroundFrame.minX, dy: -visualBackgroundFrame.minY))
+            let barGrowsFromSource = self.backgroundNode.animateInFromAnchorRect(size: visualBackgroundFrame.size, sourceBackgroundFrame: sourceBackgroundFrame.offsetBy(dx: -visualBackgroundFrame.minX, dy: -visualBackgroundFrame.minY), barStartsGrowing: { [weak self] in
+                guard let self else {
+                    return
+                }
+                let barGrowth = ReactionContextBackgroundNode.glassBarGrowth
+                self.animateContentClipIn(from: sourceBackgroundFrame, to: visualBackgroundFrame, duration: barGrowth.duration, delay: 0.0, stiffness: barGrowth.stiffness, damping: barGrowth.damping)
+            })
             
-            let xOffset = sourceBackgroundFrame.midX - visualBackgroundFrame.midX
             self.animateInInfo = (sourceBackgroundFrame.minX - visualBackgroundFrame.minX, visualBackgroundFrame.width)
-            self.contentContainer.layer.animateSpring(from: NSValue(cgPoint: CGPoint(x: xOffset, y: 0.0)), to: NSValue(cgPoint: CGPoint()), keyPath: "position", duration: springDuration, delay: springDelay, initialVelocity: 0.0, damping: springDamping, additive: true)
-            self.contentContainer.layer.animateSpring(from: NSValue(cgRect: CGRect(origin: CGPoint(x: (sourceBackgroundFrame.minX - visualBackgroundFrame.minX), y: 0.0), size: sourceBackgroundFrame.size)), to: NSValue(cgRect: CGRect(origin: CGPoint(), size: visualBackgroundFrame.size)), keyPath: "bounds", duration: springDuration, delay: springDelay, initialVelocity: 0.0, damping: springDamping)
-            
-            self.contentTintContainer.layer.animateSpring(from: NSValue(cgPoint: CGPoint(x: xOffset, y: 0.0)), to: NSValue(cgPoint: CGPoint()), keyPath: "position", duration: springDuration, delay: springDelay, initialVelocity: 0.0, damping: springDamping, additive: true)
-            self.contentTintContainer.layer.animateSpring(from: NSValue(cgRect: CGRect(origin: CGPoint(x: (sourceBackgroundFrame.minX - visualBackgroundFrame.minX), y: 0.0), size: sourceBackgroundFrame.size)), to: NSValue(cgRect: CGRect(origin: CGPoint(), size: visualBackgroundFrame.size)), keyPath: "bounds", duration: springDuration, delay: springDelay, initialVelocity: 0.0, damping: springDamping)
+            if barGrowsFromSource {
+                // Held at the source until the glass bar starts growing (later under load than the delay), so the content
+                // never shows past it; `barStartsGrowing` replaces these with the bar's own spring, in the bar's transaction.
+                self.animateContentClipIn(from: sourceBackgroundFrame, to: visualBackgroundFrame, duration: springDuration, delay: 2.0, stiffness: 900.0, damping: springDamping)
+            } else {
+                self.animateContentClipIn(from: sourceBackgroundFrame, to: visualBackgroundFrame, duration: springDuration, delay: springDelay, stiffness: 900.0, damping: springDamping)
+            }
         } else if let animateOutToAnchorRect = animateOutToAnchorRect {
             let targetBackgroundFrame = self.calculateBackgroundFrame(containerSize: size, insets: backgroundInsets, anchorRect: animateOutToAnchorRect, contentSize: CGSize(width: visibleContentWidth, height: contentHeight), centerAligned: false).0
             
             let offset = CGPoint(x: -(targetBackgroundFrame.minX - visualBackgroundFrame.minX), y: -(targetBackgroundFrame.minY - visualBackgroundFrame.minY))
             self.position = CGPoint(x: self.position.x - offset.x, y: self.position.y - offset.y)
             self.layer.animatePosition(from: offset, to: CGPoint(), duration: 0.2, removeOnCompletion: true, additive: true)
+        }
+    }
+    
+    /// The content's clip (the content and its tint) opening from the bar's source to the bar, a window moving over content
+    /// that stays in place. A later call replaces an earlier one's animations.
+    private func animateContentClipIn(from sourceBackgroundFrame: CGRect, to visualBackgroundFrame: CGRect, duration: Double, delay: Double, stiffness: CGFloat, damping: CGFloat) {
+        let xOffset = sourceBackgroundFrame.midX - visualBackgroundFrame.midX
+        let fromBounds = CGRect(origin: CGPoint(x: sourceBackgroundFrame.minX - visualBackgroundFrame.minX, y: 0.0), size: sourceBackgroundFrame.size)
+        let toBounds = CGRect(origin: CGPoint(), size: visualBackgroundFrame.size)
+        for layer in [self.contentContainer.layer, self.contentTintContainer.layer] {
+            layer.animateSpring(from: NSValue(cgPoint: CGPoint(x: xOffset, y: 0.0)), to: NSValue(cgPoint: CGPoint()), keyPath: "position", duration: duration, delay: delay, initialVelocity: 0.0, stiffness: stiffness, damping: damping, additive: true, key: "contentClipInPosition")
+            layer.animateSpring(from: NSValue(cgRect: fromBounds), to: NSValue(cgRect: toBounds), keyPath: "bounds", duration: duration, delay: delay, initialVelocity: 0.0, stiffness: stiffness, damping: damping)
         }
     }
     
@@ -2507,7 +2508,8 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             peekBehavior: nil,
             customLayout: emojiContentLayout,
             externalBackground: self.backgroundNode.backgroundTintMaskContainer.isHidden ? nil : EmojiPagerContentComponent.ExternalBackground(
-                effectContainerView: self.backgroundNode.vibrantExpandedContentContainer
+                effectContainerView: self.backgroundNode.vibrantExpandedContentContainer,
+                isVibrantInDarkTheme: true
             ),
             externalExpansionView: self.view,
             customContentView: nil,
