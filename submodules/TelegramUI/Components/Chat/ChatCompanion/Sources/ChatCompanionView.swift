@@ -124,6 +124,7 @@ public final class ChatCompanionView: UIView {
         self.addGestureRecognizer(tap)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
         pan.maximumNumberOfTouches = 1
+        pan.delegate = self
         self.addGestureRecognizer(pan)
         // A long press held still opens the look screen. A tap waits for it to fail (a lift before it fires); moving
         // the finger fails it, so a stroke or a tuck swipe is unchanged.
@@ -746,5 +747,16 @@ private extension CompanionRenderer {
     var wornLook: CompanionLook? {
         guard let figure = self.figure, let hair = self.hair else { return nil }
         return CompanionLook(figure: figure, hair: hair)
+    }
+}
+
+extension ChatCompanionView: UIGestureRecognizerDelegate {
+    /// A finger that lands on the character strokes it: a scroll view it sits in (the look sheet's, which also
+    /// drags the sheet down) waits for the stroke to fail first.
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer is UIPanGestureRecognizer, let scrollView = otherGestureRecognizer.view as? UIScrollView else {
+            return false
+        }
+        return self.isDescendant(of: scrollView)
     }
 }
