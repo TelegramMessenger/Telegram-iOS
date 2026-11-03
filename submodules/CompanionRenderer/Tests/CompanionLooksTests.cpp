@@ -166,8 +166,8 @@ int main(int argc, char** argv) {
     if (heights.count("regular") && heights.count("muscular")) {
         CHECK_TRUE(heights["muscular"] > heights["regular"] * 1.1f);
     }
-    // The shoulders follow half the head's turn, as the animator's constraint makes them: a procedural look (a glance,
-    // the caret) must not turn the head-weighted body through rigid wings.
+    // The wings turn with the head-weighted body, about the neck: a procedural look (a glance, the caret) must not
+    // turn the body through rigid wings. The shoulder is carried around, not only turned.
     try {
         auto shoulder = [&](float yaw, float pitch) {
             CharacterInstance c;
@@ -178,8 +178,8 @@ int main(int argc, char** argv) {
             c.liveliness.targetLook = 1.0f;
             for (int k = 0; k < 120; k++) c.advance(1.0f / 30.0f);
             c.evaluate();
-            const auto& m = c.body.pose.world[c.nodeIndex("bone/klu.L")].m;
-            return std::make_pair(Vec3{m[0], m[1], m[2]}, Vec3{m[4], m[5], m[6]});
+            const auto& m = c.body.pose.world[c.nodeIndex("bone/hand.L")].m;
+            return std::make_pair(Vec3{m[0], m[1], m[2]}, Vec3{m[12], m[13], m[14]});
         };
         auto moved = [](std::pair<Vec3, Vec3> a, std::pair<Vec3, Vec3> b) {
             return std::max(length(a.first - b.first), length(a.second - b.second));

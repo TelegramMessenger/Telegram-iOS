@@ -306,8 +306,6 @@ bool CharacterInstance::applyLiveliness() {
         rotateInCharacterSpace(nodeIndex("bone/head"),{1,0,0},.03f*l.idle*std::sin(tau*.31f*l.phase+1));
         body.resolve();
     }
-    const int head=nodeIndex("bone/head");
-    const Vec4 headBefore=head>=0?body.local[head].rotation:Vec4{0,0,0,1};
     // The neck takes a third of a turn, the head the rest; each is re-resolved so the head sees the neck. The tilt
     // goes first so the turn carries it: tilting a turned head about the character's sideways axis would lean it.
     if(l.look>1e-3f) {
@@ -316,17 +314,27 @@ bool CharacterInstance::applyLiveliness() {
             rotateInCharacterSpace(node,{1,0,0},-l.pitch*share*l.look);body.resolve();
             rotateInCharacterSpace(node,{0,1,0},l.yaw*share*l.look);body.resolve();
         }
-    }
-    // The shoulders follow half of what was added to the head here, as the animator's constraint on them does (copy
-    // rotation of the head, local to local, X inverted, influence 0.5): the body is mostly weighted to the head, and the
-    // rigid wings on the shoulders would otherwise cut into it. Clips already hold the constraint's result.
-    if(head>=0) {
-        const Vec4 delta=body.local[head].rotation*Vec4{-headBefore.x,-headBefore.y,-headBefore.z,headBefore.w};
-        const Vec4 half=slerp(Vec4{0,0,0,1},Vec4{-delta.x,delta.y,delta.z,delta.w},.5f);
-        if(std::abs(half.w)<1-1e-7f) {
+        // The body is mostly weighted to the head, so it turns with the look about the neck; the wings hang off the
+        // shoulders, which the look does not move, and would cut into it or float off. They turn with the body at
+        // the shoulder: `shoulderFollow` of the look, about the neck, the shoulder carried around as well as turned.
+        const float shoulderFollow=.6f;
+        const int neck=nodeIndex("bone/neck");
+        if(neck>=0) {
+            const Vec4 turn=axisAngle({0,1,0},l.yaw*shoulderFollow*l.look)*axisAngle({1,0,0},-l.pitch*shoulderFollow*l.look);
+            const Mat4 rotation=trs({},turn,{1,1,1});
+            const auto& n=body.pose.world[neck].m;const Vec3 pivot{n[12],n[13],n[14]};
             for(const char* id:{"bone/klu.L","bone/klu.R"}) {
-                int node=nodeIndex(id);if(node<0)continue;
-                auto& r=body.local[node].rotation;r=normalize(r*half);
+                const int node=nodeIndex(id);if(node<0)continue;
+                const int parent=model->data->restNodes()[node].parent;if(parent<0)continue;
+                const auto& w=body.pose.world[node].m;const Vec3 at{w[12],w[13],w[14]};
+                const Vec3 moved=pivot+point(rotation,at-pivot)-at;
+                // The move in the parent's space (its axes are orthogonal, perhaps scaled).
+                const auto& m=body.pose.world[parent].m;
+                const Vec3 x{m[0],m[1],m[2]},y{m[4],m[5],m[6]},z{m[8],m[9],m[10]};
+                auto& t=body.local[node].translation;
+                t=t+Vec3{dot(x,moved)/dot(x,x),dot(y,moved)/dot(y,y),dot(z,moved)/dot(z,z)};
+                rotateInCharacterSpace(node,{1,0,0},-l.pitch*shoulderFollow*l.look);
+                rotateInCharacterSpace(node,{0,1,0},l.yaw*shoulderFollow*l.look);
             }
             body.resolve();
         }
