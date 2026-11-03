@@ -317,16 +317,21 @@ public final class ChatCompanionView: UIView {
         }
     }
 
-    /// The depth a target on the screen is looked at from: about a screen's width, so a caret crossing the composer
-    /// turns the head gradually rather than to its limit at once.
-    private static let screenTargetDepth: CGFloat = 350.0
+    /// Depths a target on the screen is looked at from, per axis. The head turns sideways first and then tilts, so a
+    /// wide sideways turn makes a tilt read as a lean: a deep sideways axis keeps a caret anywhere in the composer
+    /// within about 0.1...0.35 rad (the old fixed look down was 0.25), turning gradually along a line of text.
+    private static let screenTargetYawDepth: CGFloat = 900.0
+    private static let screenTargetPitchDepth: CGFloat = 450.0
+    private static let screenTargetMaxPitch: Float = 0.35
 
     /// The look toward a point of this view (the caret, the header's status), from the character's head.
     private func screenLook(toward point: CGPoint) -> (yaw: Float, pitch: Float) {
         let dx = point.x - self.bounds.midX
         let dy = point.y - self.bounds.height * 0.35
-        let depth = ChatCompanionView.screenTargetDepth
-        return (Float(atan(dx / depth)), Float(atan(-dy / depth)))
+        let yaw = Float(atan(dx / ChatCompanionView.screenTargetYawDepth))
+        let pitch = Float(atan(-dy / ChatCompanionView.screenTargetPitchDepth))
+        let maxPitch = ChatCompanionView.screenTargetMaxPitch
+        return (yaw, max(-maxPitch, min(maxPitch, pitch)))
     }
 
     /// Where the composer's caret is, in this view's coordinates, looked at while the user types; nil when unknown.
