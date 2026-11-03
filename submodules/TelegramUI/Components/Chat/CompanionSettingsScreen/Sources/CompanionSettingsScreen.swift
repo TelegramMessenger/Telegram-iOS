@@ -88,7 +88,7 @@ private final class CompanionSettingsContentComponent: Component {
             let look = component.catalog.resolve(figure: requested.figure, hair: requested.hair)
             guard look != self.look else { return }
             self.look = look
-            component.hero.setLook(look)
+            component.hero.setLook(look, spin: true)
             component.hero.handle(.lookChanged)
             let _ = updateCompanionSettingsInteractively(accountManager: component.context.sharedContext.accountManager, { _ in
                 return CompanionSettings(figure: look.figure, hair: look.hair)

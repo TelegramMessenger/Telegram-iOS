@@ -33,6 +33,11 @@ typedef NS_ENUM(NSInteger, CompanionComponentKind) {
 - (void)returnToInitialOrbit;
 - (void)zoomBy:(float)factor;
 - (void)resetCamera;
+// A quick spin about the vertical axis, `turns` full turns over `duration` seconds, fastest midway (an ease in-out).
+- (void)spinTurns:(float)turns duration:(float)duration NS_SWIFT_NAME(spin(turns:duration:));
+@property(nonatomic, readonly) BOOL isSpinning;
+// How far the spin is, 0...1 (1 when not spinning).
+@property(nonatomic, readonly) float spinProgress;
 
 // Behavior. Clip and item names are bundled resources without their suffix ("utyan_kiss"); the regular duck's clip
 // names stand for the current figure's own clips.

@@ -28,7 +28,7 @@ public enum CompanionEvent: Equatable {
     case reaction(String)
     case tap(CompanionPart)
     case petting(Bool)
-    /// The user picked a new look for the companion.
+    /// The user picked a new look for the companion (the view spins it into the look).
     case lookChanged
 }
 
@@ -231,10 +231,8 @@ public final class CompanionBehavior {
         case let .petting(value):
             self.setPetting(value)
         case .lookChanged:
-            if self.sinceReaction >= CompanionBehavior.reactionSpacing {
-                self.sinceReaction = 0
-                self.playClip(Rig.wave)
-            }
+            // The look screen spins the duck into its new look; nothing else is played.
+            break
         }
         self.updateLook()
     }

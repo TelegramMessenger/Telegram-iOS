@@ -162,15 +162,10 @@ final class CompanionBehaviorTests: XCTestCase {
         XCTAssertNil(self.puppet.expressions["mesh/eye.L|closed_h"])
     }
 
-    func testANewLookWaves() {
+    func testANewLookDoesNotWave() {
         self.behavior.handle(.lookChanged)
         self.run(0.6)
-        XCTAssertEqual(self.puppet.clips, ["utyan_hey"])
-        self.run(3.5)
-        self.behavior.handle(.lookChanged)
-        self.behavior.handle(.lookChanged)
-        self.run(0.6)
-        XCTAssertEqual(self.puppet.clips, ["utyan_hey", "utyan_hey"], "one wave per reaction spacing")
+        XCTAssertEqual(self.puppet.clips, [], "the look screen spins the duck instead")
     }
 
     func testSmoothMotionOnlyWhileSomethingHappens() {

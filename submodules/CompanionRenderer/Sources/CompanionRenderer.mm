@@ -61,6 +61,7 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
     float _returnYaw,_returnPitch,_returnElapsed;
     Mat4 _viewProjection;bool _hasViewProjection;
     NSString *_figure,*_hair;
+    bool _spinning;float _spinTurns,_spinDuration,_spinElapsed,_spinBaseYaw;
     NSDictionary<NSString *,NSString *> *_clipNames;
     std::map<std::string,std::shared_ptr<const AnimationClip>> _lookClips;
 }
@@ -359,6 +360,12 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
     _returnYaw=_yaw;_returnPitch=_pitch;_returnElapsed=0;_returningOrbit=true;
 }
 - (void)zoomBy:(float)factor {_zoom=std::clamp(_zoom/factor,.6f,3.f);}
+- (void)spinTurns:(float)turns duration:(float)duration {
+    if(!_spinning)_spinBaseYaw=_yaw;
+    _spinning=duration>0;_spinTurns=turns;_spinDuration=std::max(duration,.01f);_spinElapsed=0;
+}
+- (BOOL)isSpinning {return _spinning;}
+- (float)spinProgress {return _spinning?std::min(_spinElapsed/_spinDuration,1.f):1.f;}
 - (void)resetCamera {_returningOrbit=false;_yaw=0;_pitch=_model && _character.camera.orthographic?0:.12f;_zoom=1;}
 - (id<MTLTexture>)encodeFrame:(id<MTLCommandBuffer>)commandBuffer width:(NSUInteger)width height:(NSUInteger)height deltaTime:(float)deltaTime {
     if(!_model || width<1 || height<1 || width>2048 || height>2048)return nil;
@@ -371,6 +378,13 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
         _yaw=_returnYaw*remaining;
         _pitch=initialPitch+(_returnPitch-initialPitch)*remaining;
         if(t>=1.f)_returningOrbit=false;
+    }
+    if(_spinning) {
+        _spinElapsed+=dt;
+        const float t=std::min(_spinElapsed/_spinDuration,1.f);
+        const float eased=t<.5f?4*t*t*t:1-std::pow(-2*t+2,3.f)/2;
+        _yaw=_spinBaseYaw+_spinTurns*2*float(M_PI)*eased;
+        if(t>=1){_spinning=false;_yaw=_spinBaseYaw;}
     }
     _character.advance(dt);
     // An effect item leaves once its clip has run.

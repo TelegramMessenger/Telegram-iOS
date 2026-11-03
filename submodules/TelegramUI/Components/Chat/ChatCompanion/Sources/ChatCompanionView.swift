@@ -308,10 +308,42 @@ public final class ChatCompanionView: UIView {
 
     /// Wears `look` once it is loaded off the main thread; until then the current one stays. Only the latest
     /// request applies, however the loads finish.
-    public func setLook(_ look: CompanionLook) {
+    /// With `spin`, the duck changes into the look as a cartoon quick change: once the look is loaded it spins
+    /// twice, fast, squashed at full speed, and wears the new look from the middle of the spin.
+    public func setLook(_ look: CompanionLook, spin: Bool = false) {
         guard look != self.look else { return }
         self.look = look
+        self.spinsIntoNextLook = spin
         self.loadLookIfNeeded()
+    }
+
+    private static let spinTurns: Float = 2.0
+    private static let spinDuration: Float = 0.55
+    private var spinsIntoNextLook = false
+    /// A look waiting for the middle of the spin.
+    private var lookAtMidSpin: CompanionPreparedLook?
+
+    private func wear(_ prepared: CompanionPreparedLook) {
+        guard let renderer = self.renderer else { return }
+        try? renderer.applyLook(prepared)
+        self.updateCharacterWidthScale()
+        self.revealIfWaiting()
+    }
+
+    /// Runs on every frame of a spin: the look changes at its middle, and the duck squashes with the speed.
+    private func updateSpin() {
+        guard let renderer = self.renderer else { return }
+        let progress = CGFloat(renderer.spinProgress)
+        if let prepared = self.lookAtMidSpin, progress >= 0.5 || !renderer.isSpinning {
+            self.lookAtMidSpin = nil
+            self.wear(prepared)
+        }
+        // The eased spin's speed is a bump peaking midway; the smear follows it.
+        let speed = renderer.isSpinning ? sin(progress * .pi) : 0.0
+        let transform = speed > 0.001 ? CGAffineTransform(scaleX: 1.0 - 0.28 * speed, y: 1.0 + 0.1 * speed) : .identity
+        if self.characterView.transform != transform {
+            self.characterView.transform = transform
+        }
     }
 
     private func loadLookIfNeeded() {
@@ -326,9 +358,20 @@ public final class ChatCompanionView: UIView {
             let prepared = try? CompanionRenderer.prepareLook(figure: look.figure, hair: look.hair, resourceDirectory: directory)
             DispatchQueue.main.async {
                 guard let self, let prepared, generation == self.lookGeneration, let renderer = self.renderer else { return }
-                try? renderer.applyLook(prepared)
-                self.updateCharacterWidthScale()
-                self.revealIfWaiting()
+                if self.spinsIntoNextLook && self.window != nil {
+                    self.spinsIntoNextLook = false
+                    if self.lookAtMidSpin == nil && !renderer.isSpinning {
+                        renderer.spin(turns: ChatCompanionView.spinTurns, duration: ChatCompanionView.spinDuration)
+                    }
+                    // A newer pick during a spin replaces the one waiting; after the middle it applies at once.
+                    if renderer.isSpinning && renderer.spinProgress < 0.5 {
+                        self.lookAtMidSpin = prepared
+                    } else {
+                        self.wear(prepared)
+                    }
+                } else {
+                    self.wear(prepared)
+                }
             }
         }
     }
@@ -351,7 +394,8 @@ public final class ChatCompanionView: UIView {
         // A view that handed its character over only redraws it as it is (`takeCharacterBack(from:)`).
         self.character.deltaTime = self.renderer == nil ? 0 : Float(delta)
         self.character.setNeedsUpdate()
-        let smooth = (self.behavior?.wantsSmoothMotion ?? false) || self.isFlying || self.isTouching
+        self.updateSpin()
+        let smooth = (self.behavior?.wantsSmoothMotion ?? false) || self.isFlying || self.isTouching || (self.renderer?.isSpinning ?? false)
         if smooth != self.isSmooth {
             self.isSmooth = smooth
             link.preferredFrameRateRange = smooth ? ChatCompanionView.smoothFrameRate : ChatCompanionView.restFrameRate
