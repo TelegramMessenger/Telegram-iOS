@@ -92,9 +92,8 @@ public final class ChatCompanionView: UIView {
     public private(set) var isTucked = false
     /// Set while the view flies between the chat and the look screen: its parent leaves its frame alone then.
     public var isFlying = false
-    /// A spreading pinch on the character (the look screen opens from it).
-    public var pinchOpened: (() -> Void)?
-    private var pinchFired = false
+    /// A long press on the character, held still (the look screen opens from it).
+    public var longPressed: (() -> Void)?
 
     private var pettingDistance: CGFloat = 0
     private var pettingDirection: CGFloat = 0
@@ -125,11 +124,13 @@ public final class ChatCompanionView: UIView {
         let pan = UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:)))
         pan.maximumNumberOfTouches = 1
         self.addGestureRecognizer(pan)
-        // A spreading pinch opens the look screen. A tap waits for it to fail; the stroke and the tuck swipe are
-        // one-finger pans, which a second finger ends.
-        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(self.pinchGesture(_:)))
-        self.addGestureRecognizer(pinch)
-        tap.require(toFail: pinch)
+        // A long press held still opens the look screen. A tap waits for it to fail (a lift before it fires); moving
+        // the finger fails it, so a stroke or a tuck swipe is unchanged.
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(self.longPressGesture(_:)))
+        longPress.minimumPressDuration = ChatCompanionView.longPressDuration
+        longPress.allowableMovement = 8.0
+        self.addGestureRecognizer(longPress)
+        tap.require(toFail: longPress)
 
         NotificationCenter.default.addObserver(self, selector: #selector(self.applicationStateChanged), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(self.applicationStateChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -510,21 +511,12 @@ public final class ChatCompanionView: UIView {
         self.behavior?.setTouchLook(yaw: Float(atan(dx / (size * 0.9))), pitch: Float(atan(-dy / (size * 0.9))))
     }
 
-    /// How far the two fingers must spread before the look screen opens.
-    private static let pinchOpenScale: CGFloat = 1.15
+    private static let longPressDuration: Double = 0.5
 
-    @objc private func pinchGesture(_ gesture: UIPinchGestureRecognizer) {
-        switch gesture.state {
-        case .began:
-            self.pinchFired = false
-        case .changed:
-            if !self.pinchFired && !self.isTucked && gesture.scale >= ChatCompanionView.pinchOpenScale {
-                self.pinchFired = true
-                self.pinchOpened?()
-            }
-        default:
-            break
-        }
+    @objc private func longPressGesture(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, !self.isTucked else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        self.longPressed?()
     }
 
     /// Hands this view's character (renderer and behavior, the pose and face it has now) to `view`, which shows it

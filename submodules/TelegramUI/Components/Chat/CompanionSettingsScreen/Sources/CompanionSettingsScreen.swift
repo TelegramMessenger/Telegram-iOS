@@ -36,7 +36,7 @@ private final class CompanionSettingsContentComponent: Component {
     }
 
     final class View: UIView {
-        static let heroWidthFraction: CGFloat = 0.55
+        static let heroWidthFraction: CGFloat = 0.44
 
         private let titleLabel = UILabel()
         private let closeButton = UIButton(type: .system)

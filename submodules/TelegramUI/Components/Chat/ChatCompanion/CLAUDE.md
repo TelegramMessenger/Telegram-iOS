@@ -35,8 +35,8 @@ look off the main thread (`CompanionRenderer.prepareLook`, a library of its own)
 the regular duck's clip names stand for each figure's own retargeted clips, so `CompanionBehavior` is look-agnostic. A
 wider figure moves its frame left (`characterWidthScale`) so it stays on screen.
 
-**Look screen.** `Chat/CompanionSettingsScreen`: a SheetComponent sheet opened by a spreading pinch on the duck
-(`pinchOpened`, scale ≥ 1.15). The chat's duck lends its character to the sheet's showcase view
+**Look screen.** `Chat/CompanionSettingsScreen`: a SheetComponent sheet opened by a long press on the duck, held still
+(`longPressed`, 0.5s, 8pt of movement; a tap waits for it to fail). The chat's duck lends its character to the sheet's showcase view
 (`lendCharacter(to:)` / `takeCharacterBack(from:)`), which flies up and grows with the sheet's 0.4s spring and flies
 back, in the new look, when the sheet goes; one duck is on screen at a time. On the sheet the duck does not sleep and
 takes no touches; a choice makes it wave (`.lookChanged`).

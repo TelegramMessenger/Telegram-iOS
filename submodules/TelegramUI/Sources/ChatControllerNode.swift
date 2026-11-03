@@ -334,7 +334,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.companionView?.handle(event)
     }
 
-    /// Utyan's look screen, opened by a spreading pinch on him; he flies into it and back.
+    /// Utyan's look screen, opened by a long press on him; he flies into it and back.
     private func openCompanionSettings() {
         guard let controller = self.controller, let companionView = self.companionView, let look = self.companionLook,
               let screen = CompanionSettingsScreen(context: self.context, initialLook: look, source: companionView) else {
@@ -3027,7 +3027,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 companionView.userTypingTargetProvider = { [weak self] in
                     return self?.companionCaretTarget()
                 }
-                companionView.pinchOpened = { [weak self] in
+                companionView.longPressed = { [weak self] in
                     self?.openCompanionSettings()
                 }
                 companionView.characterWidthScaleUpdated = { [weak self] in
