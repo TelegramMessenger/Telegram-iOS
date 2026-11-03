@@ -314,32 +314,45 @@ bool CharacterInstance::applyLiveliness() {
             rotateInCharacterSpace(node,{1,0,0},-l.pitch*share*l.look);body.resolve();
             rotateInCharacterSpace(node,{0,1,0},l.yaw*share*l.look);body.resolve();
         }
-        // The body is mostly weighted to the head, so it turns with the look about the neck; the wings hang off the
-        // shoulders, which the look does not move, and would cut into it or float off. They turn with the body at
-        // the shoulder: `shoulderFollow` of the look, about the neck, the shoulder carried around as well as turned.
-        const float shoulderFollow=.6f;
-        const int neck=nodeIndex("bone/neck");
-        if(neck>=0) {
-            const Vec4 turn=axisAngle({0,1,0},l.yaw*shoulderFollow*l.look)*axisAngle({1,0,0},-l.pitch*shoulderFollow*l.look);
-            const Mat4 rotation=trs({},turn,{1,1,1});
-            const auto& n=body.pose.world[neck].m;const Vec3 pivot{n[12],n[13],n[14]};
-            for(const char* id:{"bone/klu.L","bone/klu.R"}) {
-                const int node=nodeIndex(id);if(node<0)continue;
-                const int parent=model->data->restNodes()[node].parent;if(parent<0)continue;
-                const auto& w=body.pose.world[node].m;const Vec3 at{w[12],w[13],w[14]};
-                const Vec3 moved=pivot+point(rotation,at-pivot)-at;
-                // The move in the parent's space (its axes are orthogonal, perhaps scaled).
-                const auto& m=body.pose.world[parent].m;
-                const Vec3 x{m[0],m[1],m[2]},y{m[4],m[5],m[6]},z{m[8],m[9],m[10]};
-                auto& t=body.local[node].translation;
-                t=t+Vec3{dot(x,moved)/dot(x,x),dot(y,moved)/dot(y,y),dot(z,moved)/dot(z,z)};
-                rotateInCharacterSpace(node,{1,0,0},-l.pitch*shoulderFollow*l.look);
-                rotateInCharacterSpace(node,{0,1,0},l.yaw*shoulderFollow*l.look);
-            }
-            body.resolve();
-        }
     }
     return true;
+}
+// The wings hang off the shoulders, children of the neck, while the body under them is mostly the head's: a clip
+// that rolls the neck against the head (the idle one does, by 3°) would tilt them off the body, one up and one
+// down, and a look would turn the body through rigid wings. They are carried with the body instead, about the
+// neck, by the turn from the neck's skinning to the body's: the head's, `headShare` of the way from the chest's.
+// A shoulder's own clip motion is kept on top.
+void CharacterInstance::carryWingsWithBody() {
+    const auto& skins=model->data->skinData();
+    const int neck=nodeIndex("bone/neck"),head=nodeIndex("bone/head"),chest=nodeIndex("bone/body2");
+    if(skins.empty() || neck<0 || head<0 || chest<0)return;
+    const auto& skin=skins[0];
+    auto skinning=[&](int node,Mat4& out) {
+        for(size_t j=0;j<skin.joints.size();j++)if(skin.joints[j]==node){out=body.pose.world[node]*skin.inverseBind[j];return true;}
+        return false;
+    };
+    Mat4 neckSkin,headSkin,chestSkin;
+    if(!skinning(neck,neckSkin) || !skinning(head,headSkin) || !skinning(chest,chestSkin))return;
+    const float headShare=.8f;
+    const Vec4 turn=normalize(slerp(rotationOf(chestSkin),rotationOf(headSkin),headShare)*conjugate(rotationOf(neckSkin)));
+    const float angle=2*std::acos(std::clamp(turn.w,-1.f,1.f));
+    if(std::abs(angle)<1e-4f)return;
+    const Vec3 axis=normalize(Vec3{turn.x,turn.y,turn.z});
+    const Mat4 rotation=trs({},turn,{1,1,1});
+    const auto& n=body.pose.world[neck].m;const Vec3 pivot{n[12],n[13],n[14]};
+    for(const char* id:{"bone/klu.L","bone/klu.R"}) {
+        const int node=nodeIndex(id);if(node<0)continue;
+        const int parent=model->data->restNodes()[node].parent;if(parent<0)continue;
+        const auto& w=body.pose.world[node].m;const Vec3 at{w[12],w[13],w[14]};
+        const Vec3 moved=pivot+point(rotation,at-pivot)-at;
+        // The move in the parent's space (its axes are orthogonal, perhaps scaled).
+        const auto& m=body.pose.world[parent].m;
+        const Vec3 x{m[0],m[1],m[2]},y{m[4],m[5],m[6]},z{m[8],m[9],m[10]};
+        auto& t=body.local[node].translation;
+        t=t+Vec3{dot(x,moved)/dot(x,x),dot(y,moved)/dot(y,y),dot(z,moved)/dot(z,z)};
+        rotateInCharacterSpace(node,axis,angle);
+    }
+    body.resolve();
 }
 void CharacterInstance::setEnvironment(std::shared_ptr<const SceneAsset> value) {
     require(bool(model),"Select a model first");environment=std::move(value);
@@ -361,7 +374,7 @@ void CharacterInstance::seek(float seconds) {
     for(auto& i:items){i.rig.time=i.rig.duration()>0?std::fmod(seconds,i.rig.duration()):0;i.rig.fadeDuration=0;}evaluate();
 }
 void CharacterInstance::evaluate() {
-    if(!model)return;body.sample();applyExpressions();body.resolve();applyLiveliness();
+    if(!model)return;body.sample();applyExpressions();body.resolve();applyLiveliness();carryWingsWithBody();
     for(auto& i:items){i.rig.sample();i.rig.resolve(body.pose.world[i.socketNode]*i.socketOffset,&body.pose);}
 }
 size_t CharacterInstance::fileBytes()const {

@@ -192,6 +192,31 @@ int main(int argc, char** argv) {
         std::printf("FAIL shoulders: %s\n", e.what());
         failures++;
     }
+    // At rest the wings hang level with the body under them: the idle clip rolls the neck they hang from by 3°
+    // against the head, which the body mostly follows, and that must not tilt them (one up, one down).
+    try {
+        for (const auto& figure : list) {
+            CharacterInstance c;
+            c.setModel(library.model(directory + "/" + figure.model, false));
+            c.play(library.animation(directory + "/" + figure.clips.at("utyan_idle") + ".animation.glb"), false);
+            c.advance(0.1f);
+            c.evaluate();
+            const auto& skin = c.model->data->skinData()[0];
+            auto roll = [&](const char* id) {
+                int node = c.nodeIndex(id), joint = -1;
+                for (size_t k = 0; k < skin.joints.size(); k++) if (skin.joints[k] == node) joint = int(k);
+                Mat4 m = c.body.pose.world[node] * skin.inverseBind[joint];
+                Vec3 a = point(m, Vec3{1, 1, 0}), b = point(m, Vec3{-1, 1, 0});
+                return std::atan2(a.y - b.y, a.x - b.x) * 57.3f;
+            };
+            std::printf("wings of %s roll %.1f°, the head %.1f°\n", figure.id.c_str(), roll("bone/hand.L"), roll("bone/head"));
+            CHECK_TRUE(std::abs(roll("bone/hand.L") - roll("bone/head")) < 1.0f);
+            CHECK_TRUE(std::abs(roll("bone/hand.R") - roll("bone/head")) < 1.0f);
+        }
+    } catch (const std::exception& e) {
+        std::printf("FAIL level wings: %s\n", e.what());
+        failures++;
+    }
     // Asset keys name GPU caches across every library in the process (a look is prepared in a library of its own).
     {
         AssetLibrary first, second;
