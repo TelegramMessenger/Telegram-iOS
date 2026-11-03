@@ -7,7 +7,8 @@ secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISetti
   Idle life (blinks, glances, a yawn and sleep after `sleepDelay`; any event interrupts the yawn), reactions to `CompanionEvent`s (messages, typing, reactions
   mapped through `CompanionFeeling`), touch (head/body taps, three taps annoy, petting), a look priority
   (`currentLook`), and a one-reaction-per-`reactionSpacing` budget. It drives a `CompanionPuppet`.
-- `ChatCompanionView`: the view; `CompanionRenderer` is its puppet. Renders at 30 fps only while the chat is on
+- `ChatCompanionView`: the view; `CompanionRenderer` is its puppet. Renders at 30 fps (60 while
+  `CompanionBehavior.wantsSmoothMotion`: a clip, a reaction, a yawn, a finger on it, a flight, and 0.6s after) only while the chat is on
   screen (`setIsVisible`: from `viewWillAppear` to `viewDidDisappear`, so it slides in and out with the chat), into a
   layer 2× the frame so effects (the kiss's hearts) are not cut; only the character takes touches. **Nothing heavy runs on the main
   thread when a chat opens:** the renderer (shader compile, model, the greeting clip, `CompanionLayer.prepare`) loads

@@ -181,8 +181,9 @@ public final class ChatCompanionView: UIView {
                 let target = CompanionDisplayLinkTarget()
                 target.view = self
                 let link = CADisplayLink(target: target, selector: #selector(CompanionDisplayLinkTarget.tick(_:)))
-                // The character moves slowly; 30 fps is smooth for it and halves the work.
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
+                // At rest the character moves slowly and 30 fps is smooth for it; clips, reactions and touch get 60.
+                link.preferredFrameRateRange = ChatCompanionView.restFrameRate
+                self.isSmooth = false
                 link.add(to: .main, forMode: .common)
                 self.displayLink = link
             }
@@ -349,6 +350,32 @@ public final class ChatCompanionView: UIView {
         self.behavior?.tick(delta)
         self.character.deltaTime = Float(delta)
         self.character.setNeedsUpdate()
+        let smooth = (self.behavior?.wantsSmoothMotion ?? false) || self.isFlying || self.isTouching
+        if smooth != self.isSmooth {
+            self.isSmooth = smooth
+            link.preferredFrameRateRange = smooth ? ChatCompanionView.smoothFrameRate : ChatCompanionView.restFrameRate
+        }
+    }
+
+    private static let restFrameRate = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
+    private static let smoothFrameRate = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+    private var isSmooth = false
+    /// A finger is down on the character (a stroke, a tuck swipe or a long press under way).
+    private var isTouching = false
+
+    public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        self.isTouching = true
+    }
+
+    public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        self.isTouching = false
+    }
+
+    public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        self.isTouching = false
     }
 
     // MARK: Events

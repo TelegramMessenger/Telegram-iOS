@@ -173,6 +173,29 @@ final class CompanionBehaviorTests: XCTestCase {
         XCTAssertEqual(self.puppet.clips, ["utyan_hey", "utyan_hey"], "one wave per reaction spacing")
     }
 
+    func testSmoothMotionOnlyWhileSomethingHappens() {
+        self.run(5.0)
+        XCTAssertFalse(self.behavior.wantsSmoothMotion, "at rest")
+        self.behavior.handle(.appeared)
+        self.run(0.6)
+        XCTAssertTrue(self.behavior.wantsSmoothMotion, "while the wave plays")
+        self.run(3.0 + CompanionBehavior.smoothMotionTail + 0.1)
+        XCTAssertFalse(self.behavior.wantsSmoothMotion, "a moment after it ends")
+        self.behavior.handle(.tap(.head))
+        XCTAssertTrue(self.behavior.wantsSmoothMotion, "a touch reaction")
+        self.run(CompanionBehavior.smoothMotionTail + 1.0)
+        XCTAssertFalse(self.behavior.wantsSmoothMotion)
+        self.behavior.setTouchLook(yaw: 0.3, pitch: 0)
+        self.run(2.0)
+        XCTAssertTrue(self.behavior.wantsSmoothMotion, "while a finger is on it")
+        self.behavior.clearTouchLook()
+        self.run(CompanionBehavior.smoothMotionTail + 0.1)
+        XCTAssertFalse(self.behavior.wantsSmoothMotion)
+        self.behavior.handle(.userTyping(true))
+        self.run(1.0)
+        XCTAssertFalse(self.behavior.wantsSmoothMotion, "following the caret is slow enough at the rest rate")
+    }
+
     func testFallsAsleepAndWakes() {
         self.run(CompanionBehavior.sleepDelay + CompanionBehavior.yawnDuration + 1)
         XCTAssertEqual(self.behavior.mood, .asleep)

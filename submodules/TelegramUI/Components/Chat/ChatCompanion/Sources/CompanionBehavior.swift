@@ -96,6 +96,8 @@ public final class CompanionBehavior {
     }
 
     public static let sleepDelay: Double = 30.0
+    /// How long smooth motion lasts after the last thing that needed it, so a head easing back stays smooth.
+    public static let smoothMotionTail: Double = 0.6
     /// A yawn comes before sleep: the beak opens wide with the eyes nearly shut and the head lifted, then closes.
     public static let yawnDuration: Double = 2.4
     static let reactionSpacing: Double = 1.0
@@ -123,6 +125,7 @@ public final class CompanionBehavior {
     private var face: [String: Float] = [:]
     private var faceToken = 0
     private var isYawning = false
+    private var sinceActivity: Double = .infinity
 
     private var transientLook: (look: Look, remaining: Double)?
     private var touchLook: Look?
@@ -150,7 +153,24 @@ public final class CompanionBehavior {
 
     // MARK: Input
 
+    /// Whether the duck moves fast enough now to be drawn at a higher frame rate: a clip, a reaction, a yawn, a finger
+    /// on it, and a moment after. Breathing, blinks, glances and following the caret look fine at the rest rate.
+    public var wantsSmoothMotion: Bool {
+        return self.puppet.companionIsPlayingOnce || self.isYawning || self.touchLook != nil || self.petting
+            || self.sinceActivity < CompanionBehavior.smoothMotionTail
+    }
+
+    private func noteActivity() {
+        self.sinceActivity = 0
+    }
+
     public func handle(_ event: CompanionEvent) {
+        switch event {
+        case .peerTyping, .userTyping:
+            break
+        default:
+            self.noteActivity()
+        }
         if !self.reactsToTouch {
             switch event {
             case .tap, .petting:
@@ -221,6 +241,7 @@ public final class CompanionBehavior {
 
     /// Where a finger is, as a look direction; nil when it lifts.
     public func setTouchLook(yaw: Float, pitch: Float) {
+        self.noteActivity()
         self.touchLook = Look(yaw: yaw, pitch: pitch)
         self.idleTime = 0
         self.updateLook()
@@ -257,6 +278,11 @@ public final class CompanionBehavior {
         guard dt > 0 else { return }
         self.clock += dt
         self.idleTime += dt
+        if self.puppet.companionIsPlayingOnce || self.isYawning || self.touchLook != nil || self.petting {
+            self.sinceActivity = 0
+        } else {
+            self.sinceActivity += dt
+        }
         self.sinceReaction += dt
 
         var index = 0
