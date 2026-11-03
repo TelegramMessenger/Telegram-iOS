@@ -496,7 +496,8 @@ The `.tooLong` arm notes the reply pts in the chain log, increments `consecutive
 The reset (`ResetState.swift`) sends no `updates.getState`. `fetchChatList(location: .general, ...)` sends
 `messages.getDialogs` (folder 0, limit 100, `retryRequest`) and `messages.getPinnedDialogs` (`retryRequestIfNotFrozen`)
 in parallel, then one `messages.getDialogs` (limit 32) per referenced folder; then `resolveUnknownEmojiFiles` and
-`resolveForumThreads(fetchedChatList:)`. `dialogsNotModified` completes the reset without writing: pts stays, so the
+`resolveForumThreads(fetchedChatList:)`, which requests only the topics the answers did not carry in full
+(`FetchedChatList.answerThreadInfos`, "Forum topics an answer carries" below). `dialogsNotModified` completes the reset without writing: pts stays, so the
 next getDifference meets differenceTooLong again, on the backoff
 (`testDifferenceTooLongWithDialogsNotModifiedRetriesTheReset`).
 
@@ -742,9 +743,10 @@ from dictionary keys and a set), `combineLatest` over an array emits in index or
 `merge(_:)` in that order; the same order sets the inline reset's peer list (`UpdateInterpreter.init` inserts the
 explicit polls in the iteration order of another Set, `initialState.channelsToPollExplicitely`). `merge(_:)` depends on
 it: operations from `branchOperationIndex` append in merge order, `peers` and `apiChats` keep the LAST branch's copy,
-`resetForumTopicLists` and `updatedOutgoingUniqueMessageIds` the FIRST. `branch()` starts with empty alerts, web-view
-results and pre-cached resources, so merging does not repeat the parent's (R2, fixed; `BranchMergeTests`,
-`testAlertInABatchThatPollsAChannelIsDeliveredOnce`). The asynchronous reset merges in `PeerId` order and does not
+`resetForumTopicLists` and `updatedOutgoingUniqueMessageIds` the FIRST, `answerForumTopics` the LAST. `branch()` starts
+with empty alerts, web-view results and pre-cached resources, so merging does not repeat the parent's (R2, fixed;
+`BranchMergeTests`, `testAlertInABatchThatPollsAChannelIsDeliveredOnce`), and with the parent's `answerForumTopics`,
+since its operations start with the parent's (`AnswerForumTopicsTests`). The asynchronous reset merges in `PeerId` order and does not
 depend on dictionary order.
 
 ## Invariants
@@ -909,7 +911,7 @@ Requests per scenario, from the code and the harness's `requestNames`. Transacti
 - **Push referencing data not stored:** the resolve stages of `finalStateWithChannelRecovery`, one after another, none
   retried (a failed request leaves its data out), while `processBatch` holds the head: thread infos not stored yet
   (`getForumTopicsByID`, or `getSavedDialogsByID` for a monoforum, one per chat, in parallel; forums, monoforums and
-  bots with topics); reply targets and other referenced messages (`messages.getMessages` or `channels.getMessages`, one
+  bots with topics; none for a topic an answer of the batch carried in full, "Forum topics an answer carries" below); reply targets and other referenced messages (`messages.getMessages` or `channels.getMessages`, one
   per chat and kind, in parallel), then unknown custom emoji (`getCustomEmojiDocuments`, 100 ids each, in parallel) and
   the thread-info stage again, which asks for the same missing infos (C10); stories not stored (`getStoriesByID` per
   chat, up to 100 ids each, in parallel); chat infos ("Peers needing chat info" below).
@@ -932,6 +934,14 @@ Requests per scenario, from the code and the harness's `requestNames`. Transacti
   (`testChannelPtsGapPollsChannelDifference`).
 - **Channel to recover from a difference:** one `getPeerDialogs` per channel, asynchronous, plus its resolve
   (`testUpdateForChannelWithoutStateInDifferenceResetsChannel`: `[getDifference, getPeerDialogs]`); inline: one for all.
+- **Forum topics an answer carries:** `updates.difference`/`differenceSlice`, `updates.channelDifference`/
+  `channelDifferenceTooLong` and `messages.dialogs`/`dialogsSlice`/`peerDialogs` carry `topics`.
+  `threadDataOfFullForumTopics` keeps the full ones, keyed by the topic's own `peer` (not a deleted one, which names no
+  chat; not a `short` one, flags.5, which has no top message, read marks or counters; not one with `title_missing`,
+  flags.7). The state keeps them in `AccountMutableState.answerForumTopics` (`addAnswerForumTopics`: the difference,
+  `pollChannel`'s answers, `resetChannels`' dialogs), the chat list in `FetchedChatList.answerThreadInfos`. A thread
+  info `resolveForumThreads` finds missing is taken from there (a `.ResetForumTopic`, or `threadInfos`) and not
+  requested; one already stored is left as it is, as before (`AnswerForumTopicsTests`).
 - **`pollStateUpdateCompletion`:** 1 `help.test` each time the barrier reaches the head alone; it holds the head.
 - **Launch / `reset()`:** 1 getDifference chain; without an inner state, 1 `updates.getState` first.
 - **Long offline within `pts_total_limit`:** one getDifference per slice, each with its own snapshot, resolve, replay.

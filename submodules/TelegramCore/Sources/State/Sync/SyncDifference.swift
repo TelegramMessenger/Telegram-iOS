@@ -17,6 +17,7 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
     switch difference {
         case let .difference(differenceData):
             let (newMessages, newEncryptedMessages, otherUpdates, apiChats, apiUsers, apiState) = (differenceData.newMessages, differenceData.newEncryptedMessages, differenceData.otherUpdates, differenceData.chats, differenceData.users, differenceData.state)
+            updatedState.addAnswerForumTopics(differenceData.topics)
             messages = newMessages
             encryptedMessages = newEncryptedMessages
             updates = otherUpdates
@@ -32,6 +33,7 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
             updatedState.updateState(AuthorizedAccountState.State(pts: updatedState.state.pts, qts: updatedState.state.qts, date: date, seq: seq))
         case let .differenceSlice(differenceSliceData):
             let (newMessages, newEncryptedMessages, otherUpdates, apiChats, apiUsers, apiState) = (differenceSliceData.newMessages, differenceSliceData.newEncryptedMessages, differenceSliceData.otherUpdates, differenceSliceData.chats, differenceSliceData.users, differenceSliceData.intermediateState)
+            updatedState.addAnswerForumTopics(differenceSliceData.topics)
             messages = newMessages
             encryptedMessages = newEncryptedMessages
             updates = otherUpdates
