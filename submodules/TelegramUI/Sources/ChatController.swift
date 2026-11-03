@@ -466,6 +466,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var forcedNavigationBarTheme: PresentationTheme?
     var forcedWallpaper: TelegramWallpaper?
     var hideTopPanels: Bool = false
+    /// Shown in the bubble-free mode even with Bubble Mode on (`chatForcesBubbleFreeMode`).
+    let forcesBubbleFreeMode: Bool
     
     var automaticMediaDownloadSettings: MediaAutoDownloadSettings
     var automaticMediaDownloadSettingsDisposable: Disposable?
@@ -714,6 +716,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.forcedNavigationBarTheme = params?.forcedNavigationBarTheme
         self.forcedWallpaper = params?.forcedWallpaper
         self.hideTopPanels = params?.hideTopPanels ?? false
+        self.forcesBubbleFreeMode = chatForcesBubbleFreeMode(peerId: chatLocation.peerId)
 
         var useSharedAnimationPhase = false
         switch mode {
@@ -726,6 +729,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.wallpaperReady.set(self.chatBackgroundNode.isReady)
         
         var presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        if self.forcesBubbleFreeMode && presentationData.chatBubbleCorners.bubbleMode {
+            // The mode's own theme needs the stored theme settings, which come with the first update, before the chat
+            // is ready (`presentationReady`); until then, the bubbles theme recoloured for the plain page.
+            presentationData = bubbleFreeModePresentationData(presentationData, theme: bubblelessPresentationTheme(presentationData.theme))
+        }
         if let forcedTheme = self.forcedTheme {
             presentationData = presentationData.withUpdated(theme: forcedTheme)
         }
@@ -6843,6 +6851,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         let accountManager = context.sharedContext.accountManager
         let currentChatTheme = Atomic<(ChatTheme?, Bool)?>(value: nil)
+        // A chat forced into the bubble-free mode builds the mode's theme once per settings and appearance, so an update
+        // that changes neither keeps the same theme object (a new one re-themes the whole chat).
+        let forcedBubbleFreeModeTheme = Atomic<(settings: PresentationThemeSettings, autoNightModeTriggered: Bool, theme: PresentationTheme)?>(value: nil)
         self.presentationDataDisposable = combineLatest(
             queue: Queue.mainQueue(),
             context.sharedContext.presentationData,
@@ -6876,8 +6887,22 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     chatTheme = nil
                 }
                                 
-                let modeTheme = presentationData.theme
                 var presentationData = presentationData
+                var themeSettings = themeSettings
+                if strongSelf.forcesBubbleFreeMode && presentationData.chatBubbleCorners.bubbleMode {
+                    // As with Bubble Mode off: the mode's own theme choice, the same auto-night trigger.
+                    themeSettings.chatBubbleSettings.bubbleMode = false
+                    let autoNightModeTriggered = presentationData.autoNightModeTriggered
+                    let theme: PresentationTheme
+                    if let cached = forcedBubbleFreeModeTheme.with({ $0 }), cached.settings == themeSettings, cached.autoNightModeTriggered == autoNightModeTriggered {
+                        theme = cached.theme
+                    } else {
+                        theme = makeBubblelessPresentationTheme(mediaBox: accountManager.mediaBox, themeSettings: themeSettings, autoNightModeTriggered: autoNightModeTriggered)
+                        let _ = forcedBubbleFreeModeTheme.swap((settings: themeSettings, autoNightModeTriggered: autoNightModeTriggered, theme: theme))
+                    }
+                    presentationData = bubbleFreeModePresentationData(presentationData, theme: theme)
+                }
+                let modeTheme = presentationData.theme
                 var useDarkAppearance = presentationData.theme.overallDarkAppearance
 
                 if let forcedTheme = strongSelf.forcedTheme {
