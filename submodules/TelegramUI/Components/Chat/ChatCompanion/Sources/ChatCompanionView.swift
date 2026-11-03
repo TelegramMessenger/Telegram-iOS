@@ -182,7 +182,7 @@ public final class ChatCompanionView: UIView {
                 let target = CompanionDisplayLinkTarget()
                 target.view = self
                 let link = CADisplayLink(target: target, selector: #selector(CompanionDisplayLinkTarget.tick(_:)))
-                // At rest the character moves slowly and 30 fps is smooth for it; clips, reactions and touch get 60.
+                // 60 fps; a finger moving over the character gets 120, so the head follows it without lag.
                 link.preferredFrameRateRange = ChatCompanionView.restFrameRate
                 self.isSmooth = false
                 link.add(to: .main, forMode: .common)
@@ -444,33 +444,18 @@ public final class ChatCompanionView: UIView {
         self.character.setNeedsUpdate()
         self.updateSpin()
         self.updateHairChange(delta)
-        let smooth = (self.behavior?.wantsSmoothMotion ?? false) || self.isFlying || self.isTouching || (self.renderer?.isSpinning ?? false) || self.hairChange != nil
+        let smooth = self.isPanning
         if smooth != self.isSmooth {
             self.isSmooth = smooth
             link.preferredFrameRateRange = smooth ? ChatCompanionView.smoothFrameRate : ChatCompanionView.restFrameRate
         }
     }
 
-    private static let restFrameRate = CAFrameRateRange(minimum: 24, maximum: 30, preferred: 30)
-    private static let smoothFrameRate = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+    private static let restFrameRate = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+    private static let smoothFrameRate = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+    /// A finger is moving over the character (a stroke or a swipe under way).
+    private var isPanning = false
     private var isSmooth = false
-    /// A finger is down on the character (a stroke, a tuck swipe or a long press under way).
-    private var isTouching = false
-
-    public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesBegan(touches, with: event)
-        self.isTouching = true
-    }
-
-    public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesEnded(touches, with: event)
-        self.isTouching = false
-    }
-
-    public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesCancelled(touches, with: event)
-        self.isTouching = false
-    }
 
     // MARK: Events
 
@@ -699,6 +684,7 @@ public final class ChatCompanionView: UIView {
         let location = gesture.location(in: self)
         switch gesture.state {
         case .began:
+            self.isPanning = true
             self.pettingDistance = 0
             self.pettingDirection = 0
             self.pettingReversals = 0
@@ -721,6 +707,7 @@ public final class ChatCompanionView: UIView {
                 self.behavior?.handle(.petting(true))
             }
         case .ended, .cancelled, .failed:
+            self.isPanning = false
             let velocity = gesture.velocity(in: self)
             let towardEdge = self.edge == .right ? velocity.x > 900 : velocity.x < -900
             // The look screen's duck stays where it is.
