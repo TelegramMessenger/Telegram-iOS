@@ -466,7 +466,7 @@ func shareItemGroupingKind(_ item: PreparedShareItemContent) -> ShareItemGroupin
                 return .visualMedia
             } else if file.isMusic {
                 return .music
-            } else if let fileName = file.fileName?.lowercased(), fileName.hasPrefix(".mp3") || fileName.hasPrefix("m4a") {
+            } else if let fileName = file.fileName?.lowercased(), fileName.hasSuffix(".mp3") || fileName.hasSuffix(".m4a") {
                 return .music
             } else {
                 return .file

@@ -93,4 +93,12 @@ final class ShareItemGroupingKeysTests: XCTestCase {
         XCTAssertEqual(shareItemGroupingKind(self.item(self.file(mimeType: "audio/mpeg", attributes: [.Audio(isVoice: false, duration: 1, title: "t", performer: "p", waveform: nil)]))), .music)
         XCTAssertEqual(shareItemGroupingKind(.text("hello")), .text)
     }
+
+    /// An mp3 or m4a without an audio attribute is music by its name's extension, so it does not join an album of
+    /// documents.
+    func testMusicIsRecognizedByItsFileExtension() {
+        XCTAssertEqual(shareItemGroupingKind(self.item(self.file(mimeType: "application/octet-stream", attributes: [.FileName(fileName: "Track.MP3")]))), .music)
+        XCTAssertEqual(shareItemGroupingKind(self.item(self.file(mimeType: "application/octet-stream", attributes: [.FileName(fileName: "Song.m4a")]))), .music)
+        XCTAssertEqual(shareItemGroupingKind(self.item(self.file(mimeType: "application/octet-stream", attributes: [.FileName(fileName: ".mp3 notes.txt")]))), .file)
+    }
 }
