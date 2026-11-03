@@ -196,6 +196,17 @@ final class VideoChatScreenComponent: Component {
         self.initialCall = initialCall
     }
 
+    /// The single participants column's width and side insets: a fixed-width column on a wide screen, else the full
+    /// width with each side's own inset. Beside iPhone Duo's side strip (folded portrait) the larger inset on both sides
+    /// took the strip's width off the other edge too, squeezing the participants into the middle (#140).
+    static func singleColumnLayout(availableWidth: CGFloat, maxSingleColumnWidth: CGFloat, leftInset: CGFloat, rightInset: CGFloat) -> (width: CGFloat, sideInsets: (left: CGFloat, right: CGFloat)) {
+        if availableWidth > maxSingleColumnWidth {
+            return (420.0, (0.0, 0.0))
+        } else {
+            return (availableWidth, (leftInset, rightInset))
+        }
+    }
+    
     static func ==(lhs: VideoChatScreenComponent, rhs: VideoChatScreenComponent) -> Bool {
         if lhs === rhs {
             return true
@@ -2537,15 +2548,9 @@ final class VideoChatScreenComponent: Component {
                 areButtonsCollapsed = true
                 areButtonsActuallyCollapsed = self.expandedParticipantsVideoState != nil
                 
-                if availableSize.width > maxSingleColumnWidth {
-                    mainColumnWidth = 420.0
-                    mainColumnSideInsets = (0.0, 0.0)
-                } else {
-                    mainColumnWidth = availableSize.width
-                    // Each side's own inset: beside iPhone Duo's side strip (folded portrait) the larger one on both
-                    // sides took the strip's width off the other edge too, squeezing the participants into the middle.
-                    mainColumnSideInsets = (leftInset, rightInset)
-                }
+                let singleColumnLayout = VideoChatScreenComponent.singleColumnLayout(availableWidth: availableSize.width, maxSingleColumnWidth: maxSingleColumnWidth, leftInset: leftInset, rightInset: rightInset)
+                mainColumnWidth = singleColumnLayout.width
+                mainColumnSideInsets = singleColumnLayout.sideInsets
             }
             
             var encryptionKeyFrame: CGRect?
