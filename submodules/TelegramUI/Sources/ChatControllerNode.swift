@@ -921,7 +921,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 return CGRect()
             }
 
-            return strongSelf.view.convert(strongSelf.frameForVisibleArea(), to: nil)
+            return strongSelf.sendTransitionContentAreaInScreenSpace()
         }
 
         onTransitionEventImpl = { [weak self] transition in
@@ -2328,7 +2328,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 guard let self else {
                     return CGRect()
                 }
-                return self.view.convert(self.frameForVisibleArea(), to: nil)
+                return self.sendTransitionContentAreaInScreenSpace()
             }, onTransitionEvent: { [weak self] transition in
                 guard let self else {
                     return
@@ -2891,7 +2891,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         self.historyNode.scrollEnabled = !(self.isScrollingLockedAtTop || self.chatPresentationInterfaceState.focusedPollAddOptionMessageId != nil)
         
         let navigateButtonsSize = self.navigateButtons.updateLayout(transition: transition)
-        let navigateButtonsMinY = layout.size.height - containerInsets.bottom - inputPanelsHeight - navigateButtonsSize.height - 20.0
+        var navigateButtonsMinY = layout.size.height - containerInsets.bottom - inputPanelsHeight - navigateButtonsSize.height - 20.0
+        if let inputPanelFrame, let textInputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode, let floatingControlFrame = textInputPanelNode.floatingControlFrame {
+            // Level with a control floating over the input panel (dictation's Enhance): the scroll button sits at the
+            // bottom of the buttons. Before the band below is read, which depends on where they are.
+            navigateButtonsMinY = inputPanelFrame.minY + floatingControlFrame.maxY - navigateButtonsSize.height
+        }
         // iPhone Duo: beside a free bottom corner the input panel runs into the strip; the buttons follow it
         // (and keep the strip beside the column). Without corner blocks this is the plain safe inset.
         let navigateButtonsRightInset = sideColumnBandInsets(layout: layout, bandMinY: navigateButtonsMinY, bandMaxY: navigateButtonsMinY + navigateButtonsSize.height, column: sideColumnExtent).right
@@ -4430,6 +4435,21 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         } else {
             return rect
         }
+    }
+    
+    /// The area a message sent in this chat flies into, in window coordinates. The send transition clips the message
+    /// at its top edge, which is below the header panels floating under the navigation bar (pinned message,
+    /// translation, the topics strip, …) while there are any.
+    private func sendTransitionContentAreaInScreenSpace() -> CGRect {
+        var contentArea = self.view.convert(self.frameForVisibleArea(), to: nil)
+        if let headerPanelsComponentView = self.headerPanelsView?.view, headerPanelsComponentView.superview != nil {
+            let headerPanelsMaxY = headerPanelsComponentView.convert(headerPanelsComponentView.bounds, to: nil).maxY
+            if headerPanelsMaxY > contentArea.minY {
+                contentArea.size.height = max(0.0, contentArea.maxY - headerPanelsMaxY)
+                contentArea.origin.y = headerPanelsMaxY
+            }
+        }
+        return contentArea
     }
     
     func frameForInputPanelAccessoryButton(_ item: ChatTextInputAccessoryItem) -> CGRect? {

@@ -2772,8 +2772,13 @@ public final class CoreVirtualListView: UIView {
     }
 
     private func rebuildFromScratch() {
+        // Held until they are reported: the window, ghosts and carries this drops may be their last owners.
+        let departingViewsBeforeReset = departingVisibleViews.allObjects
+        let visibleViewsBeforeReset = visibleRectNotifiedViews.allObjects
         defer {
-            notifyVisibleRects()
+            withExtendedLifetime(visibleViewsBeforeReset) {
+                notifyVisibleRects()
+            }
             refreshReachedLoadedEdges()
         }
         // A rebuild re-anchors at index 0, like a full replace: nothing it builds is held.
@@ -2790,6 +2795,9 @@ public final class CoreVirtualListView: UIView {
         crossingOverlay.subviews.forEach { $0.removeFromSuperview() }
         exitOverlay.subviews.forEach { $0.removeFromSuperview() }
         carouselExitOverlay.subviews.forEach { $0.removeFromSuperview() }
+        withExtendedLifetime(departingViewsBeforeReset) {
+            reportEndedDepartures()
+        }
         engine.contentHost.frame = bounds
         layoutExitOverlay()
         engine.setEdges(min: 0, max: 0)
@@ -3285,6 +3293,39 @@ public final class CoreVirtualListView: UIView {
     /// through each departure site.
     private let visibleRectNotifiedViews = NSHashTable<UIView>.weakObjects()
 
+    /// Rows that left the live window while visible but are still on screen in this list's view tree (a ghost-block
+    /// member fading out, a crossing or viewport carry). They keep their last report until they leave the tree, as
+    /// `ListViewImpl` keeps a removed node's visibility through its removal animation (a widget in a deleted row must
+    /// not go blank while the row fades); `reportEndedDepartures()` then delivers their `nil`.
+    private let departingVisibleViews = NSHashTable<UIView>.weakObjects()
+
+    /// A list let go while rows fade out on its overlays reports them invisible: nothing else would. On the main thread:
+    /// its owners are display nodes, which can be released elsewhere, and a report sets an item node's visibility.
+    deinit {
+        let views = departingVisibleViews.allObjects
+        guard !views.isEmpty else {
+            return
+        }
+        let report = {
+            for view in views {
+                (view as? CoreListItemView)?.visibleRectUpdated(nil)
+            }
+        }
+        if Thread.isMainThread {
+            report()
+        } else {
+            DispatchQueue.main.async(execute: report)
+        }
+    }
+
+    /// Reports invisible the departing rows that have left this list's view tree: their exit ended.
+    private func reportEndedDepartures() {
+        for view in departingVisibleViews.allObjects where !view.isDescendant(of: self) {
+            departingVisibleViews.remove(view)
+            (view as? CoreListItemView)?.visibleRectUpdated(nil)
+        }
+    }
+
     /// Reports each loaded row the part of itself inside the viewport. Uses the same projection
     /// `rebalanceActiveWindow` uses, against the FULL viewport rect — insets stay visible space.
     private func notifyVisibleRects() {
@@ -3313,10 +3354,20 @@ public final class CoreVirtualListView: UIView {
             }
         }
 
+        let windowIDs = Set(activeWindow.items.map { ObjectIdentifier($0.view) })
         for view in visibleRectNotifiedViews.allObjects
         where !visibleIDs.contains(ObjectIdentifier(view)) {
-            (view as? CoreListItemView)?.visibleRectUpdated(nil)
+            if !windowIDs.contains(ObjectIdentifier(view)), view.isDescendant(of: self) {
+                departingVisibleViews.add(view)
+            } else {
+                (view as? CoreListItemView)?.visibleRectUpdated(nil)
+            }
         }
+        // One back in the window was reported above, like any loaded row.
+        for view in departingVisibleViews.allObjects where windowIDs.contains(ObjectIdentifier(view)) {
+            departingVisibleViews.remove(view)
+        }
+        reportEndedDepartures()
 
         visibleRectNotifiedViews.removeAllObjects()
         for view in visibleNow {
@@ -4134,6 +4185,7 @@ public final class CoreVirtualListView: UIView {
         crossingCarries.removeValue(forKey: identity)
         animationController.unbind(identity: identity, layer: view.layer)
         view.removeFromSuperview()
+        reportEndedDepartures()
     }
 
     private func removeCrossingCarry(identity: AnyHashable,
@@ -4143,6 +4195,7 @@ public final class CoreVirtualListView: UIView {
             animationController.unbind(identity: identity, layer: carry.view.layer)
         }
         carry.view.removeFromSuperview()
+        reportEndedDepartures()
     }
 
     private func makeGhostBlock(from items: [SettledLiveItem],
@@ -4315,6 +4368,7 @@ public final class CoreVirtualListView: UIView {
         ghostRenders[blockID] = render
         ghostLedger.removeVisibleMember(from: blockID)
         collectGhostBlocks()
+        reportEndedDepartures()
         assertGhostInvariants()
     }
 
@@ -4325,6 +4379,7 @@ public final class CoreVirtualListView: UIView {
             animationController.removeGhostBlock(owner: render.owner,
                                                  layer: render.wrapper.layer)
         }
+        reportEndedDepartures()
     }
 
     private func migrateInvalidGhostWitnesses(
@@ -4650,6 +4705,7 @@ public final class CoreVirtualListView: UIView {
                                 generation: generation,
                                 view: carry.view)
         }
+        reportEndedDepartures()
         assertOverlayInvariants()
     }
 
@@ -4661,6 +4717,7 @@ public final class CoreVirtualListView: UIView {
                                                 layer: carry.view.layer)
             carry.view.removeFromSuperview()
         }
+        reportEndedDepartures()
     }
 
     private func prepareViewportCarriesForReplacement(

@@ -50,11 +50,19 @@ let package = Package(
                            .product(name: "EncryptionProvider", package: "EncryptionProvider", condition: nil),
                            .product(name: "MediaPreuploadRegistry", package: "MediaPreuploadRegistry", condition: nil)],
             path: "Sources",
-            swiftSettings: [.unsafeFlags(["-warnings-as-errors"])]),
+            swiftSettings: [
+                .unsafeFlags(["-warnings-as-errors"]),
+                .define("TELEGRAM_NEWS_FEED_API"),
+                .define("TELEGRAM_AGENT_API"),
+            ]),
         .testTarget(
             name: "TelegramCoreTests",
             dependencies: ["TelegramCore"],
-            path: "Tests"
+            path: "Tests",
+            swiftSettings: [
+                .define("TELEGRAM_NEWS_FEED_API"),
+                .define("TELEGRAM_AGENT_API"),
+            ]
         ),
     ]
 )

@@ -28,31 +28,33 @@ struct ParsedDialogs {
 
     let lowerNonPinnedIndex: MessageIndex?
     let referencedFolders: [PeerGroupId: PeerGroupUnreadCountersSummary]
+    /// The forum topics the answer carried in full (`threadDataOfFullForumTopics`).
+    let answerThreadInfos: [PeerAndBoundThreadId: StoreMessageHistoryThreadData]
 }
 
-private func extractDialogsData(dialogs: Api.messages.Dialogs) -> (apiDialogs: [Api.Dialog], apiMessages: [Api.Message], apiChats: [Api.Chat], apiUsers: [Api.User], apiIsAtLowestBoundary: Bool) {
+private func extractDialogsData(dialogs: Api.messages.Dialogs) -> (apiDialogs: [Api.Dialog], apiMessages: [Api.Message], apiChats: [Api.Chat], apiUsers: [Api.User], apiTopics: [Api.ForumTopic]?, apiIsAtLowestBoundary: Bool) {
     switch dialogs {
         case let .dialogs(dialogsData):
-            let (dialogs, messages, chats, users) = (dialogsData.dialogs, dialogsData.messages, dialogsData.chats, dialogsData.users)
-            return (dialogs, messages, chats, users, true)
+            let (dialogs, messages, chats, users, topics) = (dialogsData.dialogs, dialogsData.messages, dialogsData.chats, dialogsData.users, dialogsData.topics)
+            return (dialogs, messages, chats, users, topics, true)
         case let .dialogsSlice(dialogsSliceData):
-            let (_, dialogs, messages, chats, users) = (dialogsSliceData.count, dialogsSliceData.dialogs, dialogsSliceData.messages, dialogsSliceData.chats, dialogsSliceData.users)
-            return (dialogs, messages, chats, users, false)
+            let (_, dialogs, messages, chats, users, topics) = (dialogsSliceData.count, dialogsSliceData.dialogs, dialogsSliceData.messages, dialogsSliceData.chats, dialogsSliceData.users, dialogsSliceData.topics)
+            return (dialogs, messages, chats, users, topics, false)
         case .dialogsNotModified:
             assertionFailure()
-            return ([], [], [], [], true)
+            return ([], [], [], [], nil, true)
     }
 }
 
-private func extractDialogsData(peerDialogs: Api.messages.PeerDialogs) -> (apiDialogs: [Api.Dialog], apiMessages: [Api.Message], apiChats: [Api.Chat], apiUsers: [Api.User], apiIsAtLowestBoundary: Bool) {
+private func extractDialogsData(peerDialogs: Api.messages.PeerDialogs) -> (apiDialogs: [Api.Dialog], apiMessages: [Api.Message], apiChats: [Api.Chat], apiUsers: [Api.User], apiTopics: [Api.ForumTopic]?, apiIsAtLowestBoundary: Bool) {
     switch peerDialogs {
         case let .peerDialogs(peerDialogsData):
-            let (dialogs, messages, chats, users) = (peerDialogsData.dialogs, peerDialogsData.messages, peerDialogsData.chats, peerDialogsData.users)
-            return (dialogs, messages, chats, users, false)
+            let (dialogs, messages, chats, users, topics) = (peerDialogsData.dialogs, peerDialogsData.messages, peerDialogsData.chats, peerDialogsData.users, peerDialogsData.topics)
+            return (dialogs, messages, chats, users, topics, false)
     }
 }
 
-private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMessages: [Api.Message], apiChats: [Api.Chat], apiUsers: [Api.User], apiIsAtLowestBoundary: Bool) -> ParsedDialogs {
+private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMessages: [Api.Message], apiChats: [Api.Chat], apiUsers: [Api.User], apiTopics: [Api.ForumTopic]?, apiIsAtLowestBoundary: Bool) -> ParsedDialogs {
     var notificationSettings: [PeerId: PeerNotificationSettings] = [:]
     var readStates: [PeerId: [MessageId.Namespace: PeerReadState]] = [:]
     var mentionTagSummaries: [PeerId: MessageHistoryTagNamespaceSummary] = [:]
@@ -210,7 +212,8 @@ private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMe
         inputStates: inputStates,
 
         lowerNonPinnedIndex: lowerNonPinnedIndex,
-        referencedFolders: referencedFolders
+        referencedFolders: referencedFolders,
+        answerThreadInfos: threadDataOfFullForumTopics(apiTopics)
     )
 }
 
@@ -238,6 +241,9 @@ struct FetchedChatList {
     var peerGroupIds: [PeerId: PeerGroupId]
     var threadInfos: [PeerAndBoundThreadId: StoreMessageHistoryThreadData]
     var inputStates: [(PeerId, Api.DraftMessage)]
+    /// The forum topics the answers carried in full (`threadDataOfFullForumTopics`): `resolveForumThreads` moves a
+    /// missing one into `threadInfos` instead of requesting it.
+    var answerThreadInfos: [PeerAndBoundThreadId: StoreMessageHistoryThreadData] = [:]
 }
 
 func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, location: FetchChatListLocation, upperBound: MessageIndex, hash: Int64, limit: Int32) -> Signal<FetchedChatList?, NoError> {
@@ -298,11 +304,11 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                     return .single(nil)
                 }
                 let extractedRemoteDialogs = extractDialogsData(dialogs: remoteChats)
-                let parsedRemoteChats = parseDialogs(accountPeerId: accountPeerId, apiDialogs: extractedRemoteDialogs.apiDialogs, apiMessages: extractedRemoteDialogs.apiMessages, apiChats: extractedRemoteDialogs.apiChats, apiUsers: extractedRemoteDialogs.apiUsers, apiIsAtLowestBoundary: extractedRemoteDialogs.apiIsAtLowestBoundary)
+                let parsedRemoteChats = parseDialogs(accountPeerId: accountPeerId, apiDialogs: extractedRemoteDialogs.apiDialogs, apiMessages: extractedRemoteDialogs.apiMessages, apiChats: extractedRemoteDialogs.apiChats, apiUsers: extractedRemoteDialogs.apiUsers, apiTopics: extractedRemoteDialogs.apiTopics, apiIsAtLowestBoundary: extractedRemoteDialogs.apiIsAtLowestBoundary)
                 var parsedPinnedChats: ParsedDialogs?
                 if let pinnedChats = pinnedChats {
                     let extractedPinnedChats = extractDialogsData(peerDialogs: pinnedChats)
-                    parsedPinnedChats = parseDialogs(accountPeerId: accountPeerId, apiDialogs: extractedPinnedChats.apiDialogs, apiMessages: extractedPinnedChats.apiMessages, apiChats: extractedPinnedChats.apiChats, apiUsers: extractedPinnedChats.apiUsers, apiIsAtLowestBoundary: extractedPinnedChats.apiIsAtLowestBoundary)
+                    parsedPinnedChats = parseDialogs(accountPeerId: accountPeerId, apiDialogs: extractedPinnedChats.apiDialogs, apiMessages: extractedPinnedChats.apiMessages, apiChats: extractedPinnedChats.apiChats, apiUsers: extractedPinnedChats.apiUsers, apiTopics: extractedPinnedChats.apiTopics, apiIsAtLowestBoundary: extractedPinnedChats.apiIsAtLowestBoundary)
                 }
                 
                 var combinedReferencedFolders = Set<PeerGroupId>()
@@ -319,7 +325,7 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                         |> retryRequest
                         |> map { result -> (PeerGroupId, ParsedDialogs) in
                             let extractedData = extractDialogsData(dialogs: result)
-                            let parsedChats = parseDialogs(accountPeerId: accountPeerId, apiDialogs: extractedData.apiDialogs, apiMessages: extractedData.apiMessages, apiChats: extractedData.apiChats, apiUsers: extractedData.apiUsers, apiIsAtLowestBoundary: extractedData.apiIsAtLowestBoundary)
+                            let parsedChats = parseDialogs(accountPeerId: accountPeerId, apiDialogs: extractedData.apiDialogs, apiMessages: extractedData.apiMessages, apiChats: extractedData.apiChats, apiUsers: extractedData.apiUsers, apiTopics: extractedData.apiTopics, apiIsAtLowestBoundary: extractedData.apiIsAtLowestBoundary)
                             return (groupId, parsedChats)
                         }
                         folderSignals.append(requestFeed)
@@ -339,6 +345,7 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                     var channelStates: [PeerId: Int32] = [:]
                     var storeMessages: [StoreMessage] = []
                     var topMessageIds: [PeerId: MessageId] = [:]
+                    var answerThreadInfos: [PeerAndBoundThreadId: StoreMessageHistoryThreadData] = [:]
                     
                     peers = peers.union(with: parsedRemoteChats.peers)
                     notificationSettings.merge(parsedRemoteChats.notificationSettings, uniquingKeysWith: { _, updated in updated })
@@ -351,6 +358,7 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                     channelStates.merge(parsedRemoteChats.channelStates, uniquingKeysWith: { _, updated in updated })
                     storeMessages.append(contentsOf: parsedRemoteChats.storeMessages)
                     topMessageIds.merge(parsedRemoteChats.topMessageIds, uniquingKeysWith: { _, updated in updated })
+                    answerThreadInfos.merge(parsedRemoteChats.answerThreadInfos, uniquingKeysWith: { _, updated in updated })
                     
                     if let parsedPinnedChats = parsedPinnedChats {
                         peers = peers.union(with: parsedPinnedChats.peers)
@@ -364,6 +372,7 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                         channelStates.merge(parsedPinnedChats.channelStates, uniquingKeysWith: { _, updated in updated })
                         storeMessages.append(contentsOf: parsedPinnedChats.storeMessages)
                         topMessageIds.merge(parsedPinnedChats.topMessageIds, uniquingKeysWith: { _, updated in updated })
+                        answerThreadInfos.merge(parsedPinnedChats.answerThreadInfos, uniquingKeysWith: { _, updated in updated })
                     }
                     
                     var peerGroupIds: [PeerId: PeerGroupId] = [:]
@@ -391,6 +400,7 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                         // The archived dialogs are listed only in `peerGroupIds`; with their tops merged, the
                         // ghost-tail rule knows the top of one whose top message the page does not carry.
                         topMessageIds.merge(folderChats.topMessageIds, uniquingKeysWith: { _, updated in updated })
+                        answerThreadInfos.merge(folderChats.answerThreadInfos, uniquingKeysWith: { _, updated in updated })
                     }
                     
                     var pinnedItemIds: [PeerId]?
@@ -439,7 +449,8 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                         // can be listed twice here. That is intentionally not deduped: `_internal_applyFetchedChatInputStates`
                         // is idempotent — after the first apply, the second pass reads the just-written (equal) local
                         // timestamp and its strict newer-wins guard skips it. Don't drop the guard without deduping here.
-                        inputStates: parsedRemoteChats.inputStates + (parsedPinnedChats?.inputStates ?? [])
+                        inputStates: parsedRemoteChats.inputStates + (parsedPinnedChats?.inputStates ?? []),
+                        answerThreadInfos: answerThreadInfos
                     )
                     return resolveUnknownEmojiFiles(postbox: postbox, source: .network(network), messages: storeMessages, reactions: [], result: result)
                     |> mapToSignal { result in

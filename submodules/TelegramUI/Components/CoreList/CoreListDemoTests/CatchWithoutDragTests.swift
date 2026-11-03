@@ -44,6 +44,41 @@ final class CatchWithoutDragTests: XCTestCase {
         engine.tearDown()
     }
 
+    /// The flight's end is reported (`onFlightChanged(nil)`, which the list turns into `didEndScrolling`) with the
+    /// physics already idle: a host reading `isScrollDecelerating` there is told the content rests.
+    func testTheFlightsEndIsReportedWithThePhysicsIdle() {
+        let engine = self.flungEngine()
+        var deceleratingAtTheEnd: [Bool] = []
+        engine.onFlightChanged = { [unowned engine] flight in
+            if flight == nil {
+                deceleratingAtTheEnd.append(engine.isDecelerating)
+            }
+        }
+        engine.noteTouchDown(at: CACurrentMediaTime())
+        XCTAssertEqual(deceleratingAtTheEnd, [false], "the flight's end was reported while the physics still decelerated")
+        engine.tearDown()
+    }
+
+    /// The list's halts (`haltMotionInPlace`, `setOffset`) catch a flight too: its end is reported with the physics idle.
+    func testAHaltReportsTheFlightsEndWithThePhysicsIdle() {
+        let halts: [(String, (PhysicsScrollEngine) -> Void)] = [
+            ("haltMotionInPlace", { $0.haltMotionInPlace() }),
+            ("setOffset", { $0.setOffset($0.offset) }),
+        ]
+        for (name, halt) in halts {
+            let engine = self.flungEngine()
+            var deceleratingAtTheEnd: [Bool] = []
+            engine.onFlightChanged = { [unowned engine] flight in
+                if flight == nil {
+                    deceleratingAtTheEnd.append(engine.isDecelerating)
+                }
+            }
+            halt(engine)
+            XCTAssertEqual(deceleratingAtTheEnd, [false], "\(name): the flight's end was reported while the physics still decelerated")
+            engine.tearDown()
+        }
+    }
+
     /// The catch keeps the offset where it caught the flight; idling the physics there must not move it.
     func testTheCatchKeepsItsOffset() {
         let engine = self.flungEngine()

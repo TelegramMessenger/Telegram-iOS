@@ -45,7 +45,7 @@ private func fetchForYouBatch(account: Account, query: String?, limit: Int32) ->
         }
     }
 #else
-    // The feed API is parked (layer 233 has none): an empty batch, nothing sent.
+    // Parked (TELEGRAM_NEWS_FEED_API off): an empty batch, nothing sent.
     return .single([])
 #endif
 }

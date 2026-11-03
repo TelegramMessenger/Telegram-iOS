@@ -45,7 +45,7 @@ private func fetchAddedFeedPage(account: Account, filterId: Int32, offsetToMaxRe
         }
     }
 #else
-    // The feed API is parked (layer 233 has none): an empty page with no read mark, nothing sent.
+    // Parked (TELEGRAM_NEWS_FEED_API off): an empty page with no read mark, nothing sent.
     return .single(AddedFeedPage(entries: [], readMaxPosition: nil))
 #endif
 }
@@ -373,7 +373,7 @@ private final class AddedFeedContextImpl: AddedFeedContextSource {
             }
         }))
 #else
-        // The feed API is parked (layer 233 has none): the read mark stays local.
+        // Parked (TELEGRAM_NEWS_FEED_API off): the read mark stays local.
         self.readRequestDisposables.add(applyLocally.start())
 #endif
         self.persist()

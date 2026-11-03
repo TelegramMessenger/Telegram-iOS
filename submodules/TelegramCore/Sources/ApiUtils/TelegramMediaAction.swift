@@ -117,7 +117,8 @@ func telegramMediaActionFromApiAction(_ action: Api.MessageAction) -> TelegramMe
             peerAddress: messageActionGramTransferData.peerAddress,
             transactionId: messageActionGramTransferData.transactionId,
             comment: messageActionGramTransferData.comment,
-            commentEncrypted: (messageActionGramTransferData.flags & (1 << 1)) != 0
+            commentEncrypted: (messageActionGramTransferData.flags & (1 << 1)) != 0,
+            onrampProviderName: messageActionGramTransferData.onrampProviderName
         ))
     case let .messageActionGroupCall(messageActionGroupCallData):
         let (call, duration) = (messageActionGroupCallData.call, messageActionGroupCallData.duration)

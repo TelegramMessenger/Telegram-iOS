@@ -1699,7 +1699,7 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                     text = dappName.map { "Wallet request from \($0)" } ?? "Wallet request"
                 }
                 attributedString = NSAttributedString(string: text, font: titleFont, textColor: primaryTextColor)
-            case let .gramTransfer(amount, _, _, _, _):
+            case let .gramTransfer(amount, _, _, _, _, _):
                 let amountText = formatTonAmountText(
                     amount,
                     dateTimeFormat: dateTimeFormat,
@@ -2085,7 +2085,7 @@ public func incomingGramTransferPreview(message: EngineMessage, accountPeerId: E
         return nil
     }
     for media in message.media {
-        guard let media = media as? TelegramMediaAction, case let .gramTransfer(amount, _, _, _, _) = media.action else {
+        guard let media = media as? TelegramMediaAction, case let .gramTransfer(amount, _, _, _, _, _) = media.action else {
             continue
         }
         let amountText = formatTonAmountText(amount, dateTimeFormat: dateTimeFormat, maxDecimalPositions: 3, formatString: strings.Currency_Grams)

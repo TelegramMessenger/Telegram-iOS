@@ -94,6 +94,10 @@ A cold topic shows its messages after one round trip (`getReplies`).
     topic info stored alone is dropped at commit, because `MessageThreadIndexTable.replay` keeps an info only while the
     topic has a stored message.
   - A message of a still-unknown topic resolves before storing, because topic headers read thread infos while drawing.
+- **Sync answers carry their topics too** (`topics` of a difference, a channel difference, `messages.dialogs` and
+  `peerDialogs`): `resolveForumThreads` takes a missing topic from there instead of `getForumTopicsByID`
+  (`answerForumTopics`, `FetchedChatList.answerThreadInfos`). Only a full topic stands in: a `short` one has no top
+  message, read marks or counters, so it is requested as before (`threadDataOfFullForumTopics`).
 - **Forum fills store the reply targets they fetch** (the topics branch of `withResolvedAssociatedMessages`).
 - **Messages waiting for references that arrive after the store are registered** in
   `AccountViewTracker.pendingMessageReferences`.

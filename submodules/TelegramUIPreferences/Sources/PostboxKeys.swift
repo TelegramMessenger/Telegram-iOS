@@ -13,6 +13,7 @@ private enum ApplicationSpecificPreferencesKeyValues: Int32 {
     case qrStudioLook = 24
     case qrStudioPeerLook = 25
     case messageWidgetStorageIndex = 26
+    case dictationLanguageUsage = 27
 }
 
 public struct ApplicationSpecificPreferencesKeys {
@@ -26,6 +27,7 @@ public struct ApplicationSpecificPreferencesKeys {
     public static let qrStudioLook: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.qrStudioLook.rawValue)
     /// The messages whose derived data holds a message widget's storage (MessageWidgetStorage), for "Clear cache".
     public static let messageWidgetStorageIndex: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.messageWidgetStorageIndex.rawValue)
+    public static let dictationLanguageUsage: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.dictationLanguageUsage.rawValue)
     
     public static func qrStudioPeerLook(peerId: EnginePeer.Id) -> EngineDataBuffer {
         let key = EngineDataBuffer(length: 4 + 8)

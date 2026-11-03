@@ -138,7 +138,7 @@ extension NavigationBarComponent {
         /// button that takes turns with a text button in the same place (Done after Edit).
         public let staysInRow: Bool
         /// The corner radius of the button's glass when it has a pill of its own (a forum's square avatar); nil: a
-        /// circle. Navigation transitions still morph it as a circle.
+        /// circle. Navigation transitions morph it, and in-place changes keep it (`inPlaceGlassCornerRadius`).
         public let glassCornerRadius: CGFloat?
         public let action: (UIView) -> Void
         public let contextAction: ((UIView, ContextGesture?) -> Void)?

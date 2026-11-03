@@ -296,7 +296,8 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
     case todoAppendTasks([TelegramMediaTodo.Item])
     case suggestedPostApprovalStatus(status: SuggestedPostApprovalStatus)
     case giftTon(currency: String, amount: Int64, cryptoCurrency: String?, cryptoAmount: Int64?, transactionId: String?)
-    case gramTransfer(amount: Int64, peerAddress: String, transactionId: String, comment: String?, commentEncrypted: Bool)
+    /// `onrampProviderName`: the on-ramp provider the grams were bought through (`onramp_provider_name`), when they were.
+    case gramTransfer(amount: Int64, peerAddress: String, transactionId: String, comment: String?, commentEncrypted: Bool, onrampProviderName: String?)
     case suggestedPostSuccess(amount: CurrencyAmount)
     case suggestedPostRefund(SuggestedPostRefund)
     case suggestedBirthday(TelegramBirthday)
@@ -507,7 +508,8 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
                 peerAddress: decoder.decodeStringForKey("peerAddress", orElse: ""),
                 transactionId: decoder.decodeStringForKey("transactionId", orElse: ""),
                 comment: decoder.decodeOptionalStringForKey("comment"),
-                commentEncrypted: decoder.decodeBoolForKey("commentEncrypted", orElse: false)
+                commentEncrypted: decoder.decodeBoolForKey("commentEncrypted", orElse: false),
+                onrampProviderName: decoder.decodeOptionalStringForKey("onrampProviderName")
             )
         case 69:
             self = .noPaidMessagesTokenUsed
@@ -1063,7 +1065,7 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
             } else {
                 encoder.encodeNil(forKey: "traceId")
             }
-        case let .gramTransfer(amount, peerAddress, transactionId, comment, commentEncrypted):
+        case let .gramTransfer(amount, peerAddress, transactionId, comment, commentEncrypted, onrampProviderName):
             encoder.encodeInt32(67, forKey: "_rawValue")
             encoder.encodeBool(commentEncrypted, forKey: "commentEncrypted")
             encoder.encodeInt64(amount, forKey: "amount")
@@ -1073,6 +1075,11 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
                 encoder.encodeString(comment, forKey: "comment")
             } else {
                 encoder.encodeNil(forKey: "comment")
+            }
+            if let onrampProviderName {
+                encoder.encodeString(onrampProviderName, forKey: "onrampProviderName")
+            } else {
+                encoder.encodeNil(forKey: "onrampProviderName")
             }
         }
     }

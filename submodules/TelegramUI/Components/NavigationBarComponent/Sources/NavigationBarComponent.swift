@@ -12,6 +12,8 @@ final class NavigationBarRightPill {
     var background: GlassContextExtractableContainer?
     /// The tint the last layout gave the glass.
     var appliedTint: NavigationBarComponent.Button.Tint = .generic
+    /// The glass's own corner radius the last layout gave it (`Button.glassCornerRadius`); nil: a circle or capsule.
+    var appliedCornerRadius: CGFloat?
 
     init() {
         self.itemsContainer = UIView()
@@ -915,7 +917,8 @@ public final class NavigationBarComponent: Component {
                 // so Chats' keeps its accent glass while it narrows).
                 let tint = secondaryWeight > primaryWeight ? secondaryTint : primaryTint
                 pill.appliedTint = tint
-                let pillCornerRadius = (secondaryWeight > primaryWeight ? secondaryCornerRadius : primaryCornerRadius) ?? frame.height * 0.5
+                pill.appliedCornerRadius = secondaryWeight > primaryWeight ? secondaryCornerRadius : primaryCornerRadius
+                let pillCornerRadius = pill.appliedCornerRadius ?? frame.height * 0.5
                 let tintColor = navigationBarGlassTintColor(tint, theme: component.theme)
 
                 guard metrics.width != 0.0 else {
@@ -1018,15 +1021,18 @@ public final class NavigationBarComponent: Component {
             guard let background = pill.background else {
                 return
             }
-            pill.background = nil
             if inPlace, let partner {
                 self.startInPlaceMatched(container: background, slot: .right(slot), isRemoval: true, frame: background.frame, partner: partner.container, partnerFrame: partner.frame, partnerMove: (partner.source, partner.frame), partnerTintColor: partner.tintColor, tintColor: tintColor, isDark: isDark, leaving: leaving)
             } else if inPlace {
                 self.startInPlaceRemoval(container: background, slot: .right(slot), tintColor: tintColor, isDark: isDark, leaving: leaving)
-            } else {
+            }
+            // Cleared after the in-place capsule has taken the pill's corner radius (`inPlaceGlassCornerRadius`).
+            pill.background = nil
+            if !inPlace {
                 // Taken away by a layout that does not animate in place: a merge it is in ends here.
                 self.finishInPlace(of: background)
-                background.update(size: background.bounds.size, cornerRadius: background.bounds.height * 0.5, isDark: isDark, tintColor: tintColor, isInteractive: true, isVisible: false, transition: transition)
+                let capsuleRadius = background.bounds.height * 0.5
+                background.update(size: background.bounds.size, cornerRadius: pill.appliedCornerRadius.map { min($0, capsuleRadius) } ?? capsuleRadius, isDark: isDark, tintColor: tintColor, isInteractive: true, isVisible: false, transition: transition)
                 transition.attachAnimation(view: background, id: "remove", completion: { [weak background] _ in
                     background?.removeFromSuperview()
                 })
