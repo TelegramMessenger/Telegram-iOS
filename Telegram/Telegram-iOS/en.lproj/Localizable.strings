@@ -17342,3 +17342,18 @@ Error: %8$@";
 "VoiceOver.Reactions.ShowAll" = "Show All Reactions";
 "VoiceOver.Reactions.Premium" = "Premium Reactions";
 "VoiceOver.Passcode.Incorrect" = "Incorrect passcode. Please try again.";
+
+"Chat.Dictation.Hint" = "Swipe here to convert speech to text";
+"Chat.Dictation.ConvertToText" = "Convert to Text";
+"Chat.Dictation.Listening" = "Listening…";
+"Chat.Dictation.Stop" = "Stop Dictation";
+"Chat.Dictation.ErrorSpeechDenied" = "Allow Speech Recognition for Telegram in Settings to dictate.";
+"Chat.Dictation.ErrorUnavailable" = "Dictation is not available for this language right now.";
+"Chat.Dictation.ErrorGeneric" = "Couldn't recognize speech. Please try again.";
+"Chat.Dictation.ErrorUnsupportedLanguage" = "Dictation doesn't support %@ yet.";
+"Chat.Dictation.Enhance" = "Enhance";
+"Chat.Dictation.Enhancing" = "Enhancing…";
+"Chat.Dictation.AllStyles" = "All Styles";
+"Chat.Dictation.EnhanceErrorLimit" = "You've reached the AI limit for now. Try again later.";
+"Chat.Dictation.EnhanceErrorTooLong" = "The text is too long to enhance.";
+"Chat.Dictation.EnhanceErrorGeneric" = "Couldn't enhance the text. Please try again.";

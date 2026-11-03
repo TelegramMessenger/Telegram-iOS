@@ -510,7 +510,11 @@ private func _internal_clearHistory(transaction: Transaction, postbox: Postbox, 
         } else {
             return .complete()
         }
-    } else if peer.id.namespace == Namespaces.Peer.CloudChannel, let inputChannel = apiInputChannel(peer) {
+    } else if peer.id.namespace == Namespaces.Peer.CloudChannel {
+        // As for a user or group without an input peer above: a channel with no access hash cannot be asked about.
+        guard let inputChannel = apiInputChannel(peer) else {
+            return .complete()
+        }
         if operation.minTimestamp != nil {
             return .complete()
         } else {

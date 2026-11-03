@@ -368,6 +368,10 @@ public protocol ManagedAudioRecorder: AnyObject {
     func resume()
     func stop()
     func takenRecordedData() -> Signal<RecordedAudioData?, NoError>
-    
+
     func updateTrimRange(start: Double, end: Double, updatedEnd: Bool, apply: Bool)
+
+    /// Hands `tap` every chunk of samples the recorder keeps (16-bit mono PCM at `sampleRate` Hz) as it is captured,
+    /// on the recorder's own queue, until the returned disposable is disposed.
+    func addSampleTap(_ tap: @escaping (_ samples: UnsafeBufferPointer<Int16>, _ sampleRate: Double) -> Void) -> Disposable
 }
