@@ -442,16 +442,19 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     } else {
                         placeholderState = .none
                     }
-                    // Shown again from the opacity the replaced one had reached.
+                    // A replacement is shown again from the opacity the replaced one had reached (a fade, not a
+                    // morph back: its bubbles start from their own layout), over the whole history, since the rows
+                    // still on screen are those of the history that is reloading.
                     var replacedPlaceholderOpacity: CGFloat?
-                    if case .replace = chatLoadingPlaceholderActionOnLoading(placeholderState), let current = self.loadingPlaceholderNode {
+                    let action = chatLoadingPlaceholderActionOnLoading(placeholderState)
+                    if case .replace = action, let current = self.loadingPlaceholderNode {
                         replacedPlaceholderOpacity = CGFloat(current.layer.presentation()?.opacity ?? 0.0)
                         self.loadingPlaceholderNode = nil
                         current.removeFromSupernode()
                     }
                     
                     let loadingPlaceholderNode: ChatLoadingPlaceholderNode
-                    if let current = self.loadingPlaceholderNode {
+                    if case .keep = action, let current = self.loadingPlaceholderNode {
                         loadingPlaceholderNode = current
                         
                         if updatedIsEarlier {
@@ -464,7 +467,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                         
                         self.loadingPlaceholderNode = loadingPlaceholderNode
                      
-                        loadingPlaceholderNode.setup(self.historyNode, updating: false)
+                        loadingPlaceholderNode.setup(self.historyNode, updating: false, stacksAboveVisibleRows: replacedPlaceholderOpacity == nil)
                         
                         let contentBounds = self.loadingNode.frame
                         loadingPlaceholderNode.frame = contentBounds

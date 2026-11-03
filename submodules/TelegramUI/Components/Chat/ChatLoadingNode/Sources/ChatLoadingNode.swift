@@ -291,17 +291,21 @@ public final class ChatLoadingPlaceholderNode: ASDisplayNode {
     }
     
     private var bottomInset: (Int, CGFloat)?
-    public func setup(_ historyNode: ChatHistoryListNode, updating: Bool = false) {
+    /// `stacksAboveVisibleRows: false` lays it out over the whole history, ignoring the rows the list still shows: those
+    /// of a history being reloaded, which are about to go.
+    public func setup(_ historyNode: ChatHistoryListNode, updating: Bool = false, stacksAboveVisibleRows: Bool = true) {
         let listNode = historyNode
         
         var listItemNodes: [ASDisplayNode] = []
         var count = 0
         var inset: CGFloat = 0.0
-        listNode.forEachVisibleItemNode { itemNode in
-            inset += itemNode.frame.height
-            count += 1
-            
-            listItemNodes.append(itemNode)
+        if stacksAboveVisibleRows {
+            listNode.forEachVisibleItemNode { itemNode in
+                inset += itemNode.frame.height
+                count += 1
+                
+                listItemNodes.append(itemNode)
+            }
         }
         
         
@@ -444,8 +448,10 @@ public final class ChatLoadingPlaceholderNode: ASDisplayNode {
             }
         }
         
+        // From where it is: a placeholder still fading in (shown again during a reload) does not flash to opaque.
+        let fromAlpha = CGFloat(self.layer.presentation()?.opacity ?? 1.0)
         self.alpha = 0.0
-        self.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.15, removeOnCompletion: false, completion: { _ in
+        self.layer.animateAlpha(from: fromAlpha, to: 0.0, duration: 0.15, removeOnCompletion: false, completion: { _ in
             completion()
         })
         
