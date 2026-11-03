@@ -168,7 +168,7 @@ def apply_mirror(obj):
     shapes = []
     for i, k in enumerate(keys):
         obj.active_shape_key_index = i
-        shapes.append((k.name, evaluated_coords(obj, mirrors)))
+        shapes.append((k.name, k.value, evaluated_coords(obj, mirrors)))
     obj.show_only_shape_key = False
     obj.active_shape_key_index = 0
     for m in obj.modifiers:
@@ -180,9 +180,12 @@ def apply_mirror(obj):
     obj.data = mirrored
     for m in mirrors:
         obj.modifiers.remove(m)
-    for name, positions in shapes:
+    for name, value, positions in shapes:
         assert len(positions) == len(mirrored.vertices) * 3, f'{obj.name}: mirror merges differently in {name}'
-        obj.shape_key_add(name=name, from_mix=False).data.foreach_set('co', positions)
+        key = obj.shape_key_add(name=name, from_mix=False)
+        key.data.foreach_set('co', positions)
+        # A new key comes in at 1, and the action drives only some keys: "hey" would wear every expression.
+        key.value = value
     copy_key_animation(old, mirrored)
 
 
