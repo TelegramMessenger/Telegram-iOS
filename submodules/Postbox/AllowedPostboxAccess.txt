@@ -144,7 +144,6 @@ submodules/TelegramUI/Components/ChatThemeScreen/Sources/ChatThemeScreen.swift
 submodules/TelegramUI/Components/Communities/CommunityEditScreen/Sources/CommunityEditScreen.swift
 submodules/TelegramUI/Components/Communities/CommunityViewScreen/Sources/CommunityViewScreen.swift
 submodules/TelegramUI/Components/ComposePollScreen/Sources/ComposePollScreen.swift
-submodules/TelegramUI/Components/DebugCompanionScreen/Sources/DebugCompanionScreen.swift
 submodules/TelegramUI/Components/EmojiStatusComponent/Sources/EmojiStatusComponent.swift
 submodules/TelegramUI/Components/EmojiSuggestionsComponent/Sources/EmojiSuggestionsComponent.swift
 submodules/TelegramUI/Components/EmojiTextAttachmentView/Sources/EmojiTextAttachmentView.swift

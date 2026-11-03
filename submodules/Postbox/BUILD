@@ -35,7 +35,6 @@ package_group(
         "//submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode",
         "//submodules/TelegramUI/Components/Chat/ChatRecentActionsController",
         "//submodules/TelegramUI/Components/ChatEntityKeyboardInputNode",
-        "//submodules/TelegramUI/Components/DebugCompanionScreen",
         "//submodules/TelegramUI/Components/EmojiStatusComponent",
         "//submodules/TelegramUI/Components/EmojiTextAttachmentView",
         "//submodules/TelegramUI/Components/EntityKeyboard",

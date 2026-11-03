@@ -439,7 +439,6 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/ChatRecentActionsController",
         "//submodules/TelegramUI/Components/Chat/ChatNavigationButton",
         "//submodules/TelegramUI/Components/Chat/ChatLoadingNode",
-        "//submodules/TelegramUI/Components/DebugCompanionScreen",
         "//submodules/TelegramUI/Components/Chat/ChatCompanion",
         "//submodules/TelegramUI/Components/Chat/CompanionSettingsScreen",
         "//submodules/TelegramUI/Components/Settings/PeerNameColorScreen",
