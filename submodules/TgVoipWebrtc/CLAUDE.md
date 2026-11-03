@@ -421,7 +421,7 @@ see "Receiver video constraints" under ReferenceImpl for what happened when one 
 
 An alternative group call implementation that uses standard WebRTC PeerConnection instead of the manual ICE/DTLS/SRTP management in `GroupInstanceCustomImpl`. Supports both audio and video (H264 simulcast). Implements the same `GroupInstanceInterface`.
 
-**Selection in the app:** opt-in in any build through Debug Settings ▸ "Group calls: reference engine" (`ExperimentalUISettings.groupCallReferenceEngine`, read in `PresentationGroupCall.swift` when the call context is created — a running call keeps its engine), or from the server via the `ios_calls_group_reference_impl` app-config flag (non-zero turns it on; it cannot turn the debug switch off). Live streams always use the custom engine: the reference engine has no broadcast mode. Before 2026-09-04 the reference engine was the default of every DEBUG build, which is what the fixed real-call bugs above were found under.
+**Selection in the app:** opt-in in any build through Debug Settings ▸ "Group calls: reference engine" (`ExperimentalUISettings.groupCallReferenceEngine`, read in `PresentationGroupCall.swift` when the call context is created — a running call keeps its engine), or from the server via the `ios_calls_group_reference_impl` app-config flag (non-zero turns it on; it cannot turn the debug switch off). Stream-audio calls (an RTC live story's viewer; RTMP streams have no engine) always use the custom engine: the reference engine has no connection modes (its `setConnectionMode` does nothing), and a stream's viewer is always a broadcast listener. A large voice chat's listener on the reference engine plays broadcast through the app's listener session all the same; that pairing has not been run on a real call. Before 2026-09-04 the reference engine was the default of every DEBUG build, which is what the fixed real-call bugs above were found under.
 
 **Reference-engine calls wrote EMPTY log files until 2026-09-08.** The constructor built its
 `LogSinkImpl` and the destructor called `RemoveLogToStream` on it, but nothing ever called
@@ -808,6 +808,34 @@ CustomImpl's `IncomingVideoChannel` calls `SetSink(_mainVideoSsrc, ...)` where `
 
 ### `assignPayloadTypes` Codec Ordering
 WebRTC's `assignPayloadTypes` assigns dynamic PTs starting at 100 in order: VP8 (100/101), VP9 (102/103), H264 (104/105). Both sender and receiver call this independently with the same codec list, so PTs match. The SFU's join response codec PTs (100 for H264 in our case) are used by `configureVideoParams` to SELECT which codec to use, but the actual PT assignment comes from `assignPayloadTypes`.
+
+## The shared call audio device's mixer, and where broadcast audio attaches
+
+Calls that share one audio device (`WrappedAudioDeviceModuleIOS` in `Sources/OngoingCallThreadLocalContext.mm`: a 1:1
+call on hold beside a group call) each register their transport through a child module
+(`WrappedChildAudioDeviceModule`). The list and the playout mix are `tgcalls_ios::SharedAudioDeviceMixer`
+(`Sources/SharedAudioDeviceMixer.{h,cpp}`), pinned by `//submodules/TgVoipWebrtc:shared_audio_device_mixer_test`.
+Its rules, fixed 2026-11-02 (before that the mix was inline in `NeedMorePlayData`):
+
+- `nBytesPerSample` is the size of a **frame** (`AudioDeviceBuffer` passes `channels × 2`): the block is
+  `nSamples × nBytesPerSample` bytes and `nSamples × nChannels` samples. The old mix summed only `nSamples` samples
+  (half of a stereo block) and cleared `nSamples × nBytesPerSample × nChannels` bytes, twice the block in stereo.
+- One active transport fills the block directly; none gives zeros with `nSamplesOut = nSamples` (a lone inactive
+  transport used to play anyway); two or more are summed with saturation, the last active one supplying the
+  timestamps. An empty list returns `nSamplesOut = 0`, as before.
+- A child registers its transport **whether active or not** and joins the mix when activated (an inactive child never
+  entered the list). Registering a transport replaces the child's previous one; the same transport is never listed
+  twice. `isActiveByDefault || true` at the group context's call site stays as it was.
+- Recording goes to every registered transport, active or not, as it always did; `PullRenderData` to the most recently
+  registered one.
+
+**Broadcast audio attaches per call, below this mixer**: the group context wraps its own child
+(`BroadcastAudioChildModule`) or, with a device of its own, that device, with `broadcast_audio::wrapWithBroadcastAudio`,
+so a core overwrites only that call's share of the mix. Never wrap the shared root: that would overwrite every call on
+the device. A wrapper around a child must leave the child's transport list on `RegisterAudioCallback(nullptr)` and
+before it is destroyed (webrtc's `ADMWrapper` never unregisters itself, and the shared device keeps pulling);
+`BroadcastAudioChildModule` (`Sources/BroadcastAudioChildModule.h`) does. The core and its rules:
+`BroadcastAudio/CLAUDE.md`.
 
 ## Known Issues
 - `ThreadLocalObject::~ThreadLocalObject()` posts fire-and-forget cleanup tasks to the tgcalls media thread. If the process does orderly static destruction, the static thread pool may be torn down while these tasks are still executing, causing "pure virtual function called". The CLI tool uses `_exit()` to avoid this. This is not a problem in the real Telegram app.

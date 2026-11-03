@@ -2692,13 +2692,7 @@ final class VideoChatScreenComponent: Component {
             let expandedMicrophoneButtonDiameter: CGFloat = actionButtonDiameter
             let collapsedMicrophoneButtonDiameter: CGFloat = actionButtonDiameter // 116.0
             
-            var buttonsCount = 3
-            if let _ = videoButtonContent {
-                buttonsCount += 1
-            }
-            if let _ = messageButtonContent {
-                buttonsCount += 1
-            }
+            let buttonsCount = VideoChatActionButtonLayout.buttonsCount(hasVideoButton: videoButtonContent != nil, hasMessageButton: messageButtonContent != nil)
             
             let buttonsWidth: CGFloat = actionButtonDiameter * CGFloat(buttonsCount)
             let remainingButtonsSpace: CGFloat
@@ -2775,64 +2769,16 @@ final class VideoChatScreenComponent: Component {
             }
 
             
-            let actionButtonSize = CGSize(width: actionButtonDiameter, height: actionButtonDiameter)
-            var firstActionButtonFrame = CGRect(origin: CGPoint(x: microphoneButtonFrame.minX - (actionButtonDiameter + actionMicrophoneButtonSpacing) * 2.0, y: microphoneButtonFrame.minY + floor((microphoneButtonFrame.height - actionButtonDiameter) * 0.5)), size: actionButtonSize)
-            var secondActionButtonFrame = CGRect(origin: CGPoint(x: firstActionButtonFrame.minX + actionMicrophoneButtonSpacing + actionButtonDiameter, y: microphoneButtonFrame.minY + floor((microphoneButtonFrame.height - actionButtonDiameter) * 0.5)), size: actionButtonSize)
-            var fourthActionButtonFrame = CGRect(origin: CGPoint(x: microphoneButtonFrame.maxX + 2.0 * actionMicrophoneButtonSpacing + actionButtonDiameter, y: microphoneButtonFrame.minY + floor((microphoneButtonFrame.height - actionButtonDiameter) * 0.5)), size: actionButtonSize)
-            var thirdActionButtonFrame = CGRect(origin: CGPoint(x: microphoneButtonFrame.maxX + actionMicrophoneButtonSpacing, y: microphoneButtonFrame.minY + floor((microphoneButtonFrame.height - actionButtonDiameter) * 0.5)), size: actionButtonSize)
-            
-            if buttonsCount == 4 {
-                if let _ = messageButtonContent {
-                    if buttonsOnTheSide {
-                        firstActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        secondActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        thirdActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        fourthActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        
-                        microphoneButtonFrame.origin.y = availableSize.height * 0.5 - landscapeControlsSpacing * 0.5 - actionButtonDiameter
-                        firstActionButtonFrame.origin.y = microphoneButtonFrame.minY - landscapeControlsSpacing - actionButtonDiameter
-                        thirdActionButtonFrame.origin.y = microphoneButtonFrame.maxY + landscapeControlsSpacing
-                        fourthActionButtonFrame.origin.y = microphoneButtonFrame.maxY + landscapeControlsSpacing + actionButtonDiameter + landscapeControlsSpacing
-                    } else {
-                        microphoneButtonFrame.origin.x = availableSize.width * 0.5 - actionMicrophoneButtonSpacing * 0.5 - actionButtonDiameter
-                        firstActionButtonFrame.origin.x = microphoneButtonFrame.minX - actionMicrophoneButtonSpacing - actionButtonDiameter
-                        thirdActionButtonFrame.origin.x = microphoneButtonFrame.maxX + actionMicrophoneButtonSpacing
-                        fourthActionButtonFrame.origin.x = microphoneButtonFrame.maxX + actionMicrophoneButtonSpacing + actionButtonDiameter + actionMicrophoneButtonSpacing
-                    }
-                }
-                if let _ = videoButtonContent {
-                    if buttonsOnTheSide {
-                        firstActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        secondActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        thirdActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        fourthActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                        
-                        microphoneButtonFrame.origin.y = availableSize.height * 0.5 + landscapeControlsSpacing * 0.5
-                        firstActionButtonFrame.origin.y = microphoneButtonFrame.minY - landscapeControlsSpacing - actionButtonDiameter - landscapeControlsSpacing - actionButtonDiameter
-                        secondActionButtonFrame.origin.y = microphoneButtonFrame.minY - landscapeControlsSpacing - actionButtonDiameter
-                        fourthActionButtonFrame.origin.y = microphoneButtonFrame.maxY + landscapeControlsSpacing
-                    } else {
-                        microphoneButtonFrame.origin.x = availableSize.width * 0.5 + actionMicrophoneButtonSpacing * 0.5
-                        firstActionButtonFrame.origin.x = microphoneButtonFrame.minX - actionMicrophoneButtonSpacing * 2.0 - actionButtonDiameter * 2.0
-                        secondActionButtonFrame.origin.x = microphoneButtonFrame.minX - actionMicrophoneButtonSpacing - actionButtonDiameter
-                        fourthActionButtonFrame.origin.x = microphoneButtonFrame.maxX + actionMicrophoneButtonSpacing
-                    }
-                }
-            } else if buttonsOnTheSide {
-                firstActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                secondActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                thirdActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                fourthActionButtonFrame.origin.x = microphoneButtonFrame.minX
-                
-                secondActionButtonFrame.origin.y = microphoneButtonFrame.minY - landscapeControlsSpacing - actionButtonDiameter
-                firstActionButtonFrame.origin.y = secondActionButtonFrame.minY - landscapeControlsSpacing - actionButtonDiameter
-                thirdActionButtonFrame.origin.y = microphoneButtonFrame.maxY + landscapeControlsSpacing
-                fourthActionButtonFrame.origin.y = thirdActionButtonFrame.maxY + landscapeControlsSpacing
-            }
+            let actionButtonLayout = VideoChatActionButtonLayout.layout(microphone: microphoneButtonFrame, availableSize: availableSize, actionButtonDiameter: actionButtonDiameter, actionMicrophoneButtonSpacing: actionMicrophoneButtonSpacing, landscapeControlsSpacing: landscapeControlsSpacing, buttonsOnTheSide: buttonsOnTheSide, hasVideoButton: videoButtonContent != nil, hasMessageButton: messageButtonContent != nil)
+            microphoneButtonFrame = actionButtonLayout.microphone
+            var firstActionButtonFrame = actionButtonLayout.first
+            var secondActionButtonFrame = actionButtonLayout.second
+            var thirdActionButtonFrame = actionButtonLayout.third
+            var fourthActionButtonFrame = actionButtonLayout.fourth
             
             if buttonsOnTheSide {
                 // iPhone Duo: the column of controls at the right edge keeps 8pt clear of a status corner block at that
-                // edge (folded landscape-left: 84x82 at the bottom right, which the 3- and 5-button columns reach).
+                // edge (folded landscape-left: 84x82 at the bottom right, which the 5-button column reaches).
                 let columnFrames = [firstActionButtonFrame, secondActionButtonFrame, microphoneButtonFrame, thirdActionButtonFrame, fourthActionButtonFrame]
                 let columnMinY = columnFrames.map({ $0.minY }).min() ?? 0.0
                 let columnMaxY = columnFrames.map({ $0.maxY }).max() ?? 0.0

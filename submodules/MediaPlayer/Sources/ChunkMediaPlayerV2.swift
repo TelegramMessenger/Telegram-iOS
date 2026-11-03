@@ -183,6 +183,11 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
     private let mediaDataReaderParams: MediaDataReaderParams
     private let audioSessionManager: ManagedAudioSession
     private let onSeeked: (() -> Void)?
+    // Called on main once the player has handled the loss of its audio session (a stream leaves then).
+    private let onAudioSessionDeactivated: (() -> Void)?
+    // Called on the data queue with each video sample buffer handed to the display layer (ahead of its display time; not
+    // for pre-roll frames that are not displayed). Decoded when the part names its codec.
+    private let onVideoSampleBuffer: ((CMSampleBuffer) -> Void)?
     private weak var playerNode: MediaPlayerNode?
     
     private let renderSynchronizer: AVSampleBufferRenderSynchronizer
@@ -266,6 +271,8 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         continuePlayingWithoutSoundOnLostAudioSession: Bool = false,
         isAudioVideoMessage: Bool = false,
         onSeeked: (() -> Void)? = nil,
+        onAudioSessionDeactivated: (() -> Void)? = nil,
+        onVideoSampleBuffer: ((CMSampleBuffer) -> Void)? = nil,
         playerNode: MediaPlayerNode
     ) {
         self.dataQueue = ChunkMediaPlayerV2.sharedDataQueue
@@ -273,6 +280,8 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         self.mediaDataReaderParams = params
         self.audioSessionManager = audioSessionManager
         self.onSeeked = onSeeked
+        self.onAudioSessionDeactivated = onAudioSessionDeactivated
+        self.onVideoSampleBuffer = onVideoSampleBuffer
         self.playerNode = playerNode
         playerNode.externalVideoRotationAngle = 0.0
         
@@ -404,6 +413,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                             } else {
                                 self.updateInternalState()
                             }
+                            self.onAudioSessionDeactivated?()
                             subscriber.putCompletion()
 
                             return EmptyDisposable
@@ -677,7 +687,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                 isBuffering = false
             } else {
                 let isStartHeld = !self.hasClockMovedSinceSeek && self.partsState.startNotBefore.map { CACurrentMediaTime() < $0 } == true
-                isBuffering = playableDuration < 1.0 || isStartHeld
+                isBuffering = playableDuration < self.partsState.minimumPlayableDuration || isStartHeld
             }
         case let .directReader(directReader):
             var readerImpl: ChunkMediaPlayerPartsState.DirectReader.Impl?
@@ -1113,6 +1123,12 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         self.statusPromise.set(status)
     }
 
+    // The playback clock (the render synchronizer's time), in the parts' timeline; any thread.
+    public var currentTime: Double {
+        let seconds = self.renderSynchronizer.currentTime().seconds
+        return seconds.isFinite ? seconds : 0.0
+    }
+
     private func triggerRequestMediaData(now: Double) {
         let loadedPartsMediaData = self.loadedPartsMediaData
 
@@ -1128,10 +1144,11 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         
             let didNotifySentVideoFrames = self.didNotifySentVideoFrames
             let seekId = self.seekId
+            let onVideoSampleBuffer = self.onVideoSampleBuffer
             videoTarget.stopRequestingMediaData()
             videoTarget.requestMediaDataWhenReady(on: self.dataQueue.queue, using: { [weak self] in
                 if let loadedPartsMediaData = loadedPartsMediaData.unsafeGet() {
-                    let bufferFillResult = ChunkMediaPlayerV2.fillRendererBuffer(bufferTarget: videoTarget, loadedPartsMediaData: loadedPartsMediaData, isVideo: true)
+                    let bufferFillResult = ChunkMediaPlayerV2.fillRendererBuffer(bufferTarget: videoTarget, loadedPartsMediaData: loadedPartsMediaData, isVideo: true, onEnqueue: onVideoSampleBuffer)
                     if let rotationAngle = bufferFillResult.videoRotationAngle {
                         videoTarget.stopRequestingMediaData()
                         Queue.mainQueue().async { [weak self] in
@@ -1204,7 +1221,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
         }
     }
     
-    private static func fillRendererBuffer(bufferTarget: AVQueuedSampleBufferRendering, loadedPartsMediaData: LoadedPartsMediaData, isVideo: Bool) -> (bufferIsReadyForMoreData: Bool, didEnqueue: Bool, videoRotationAngle: Double?) {
+    private static func fillRendererBuffer(bufferTarget: AVQueuedSampleBufferRendering, loadedPartsMediaData: LoadedPartsMediaData, isVideo: Bool, onEnqueue: ((CMSampleBuffer) -> Void)? = nil) -> (bufferIsReadyForMoreData: Bool, didEnqueue: Bool, videoRotationAngle: Double?) {
         var bufferIsReadyForMoreData = true
         var didEnqueue = false
         outer: while true {
@@ -1233,6 +1250,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                 switch reader.readSampleBuffer() {
                 case let .frame(sampleBuffer):
                     var sampleBuffer = sampleBuffer
+                    var isDisplayed = true
                     if media.offset != 0.0 {
                         if let updatedSampleBuffer = createSampleBuffer(fromSampleBuffer: sampleBuffer, withTimeOffset: CMTimeMakeWithSeconds(Float64(media.offset), preferredTimescale: CMSampleBufferGetPresentationTimeStamp(sampleBuffer).timescale), duration: nil) {
                             sampleBuffer = updatedSampleBuffer
@@ -1250,6 +1268,7 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                                     dict.setValue(kCFBooleanTrue as AnyObject, forKey: kCMSampleAttachmentKey_DoNotDisplay as NSString as String)
                                     
                                     sampleBuffer = updatedSampleBuffer
+                                    isDisplayed = false
                                 }
                             }
                         } else {
@@ -1265,6 +1284,9 @@ public final class ChunkMediaPlayerV2: ChunkMediaPlayer {
                     /*if !isVideo {
                         print("Enqueue audio \(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).value) next: \(CMSampleBufferGetPresentationTimeStamp(sampleBuffer).value + 1024)")
                     }*/
+                    if isVideo, isDisplayed, let onEnqueue {
+                        onEnqueue(sampleBuffer)
+                    }
                     bufferTarget.enqueue(sampleBuffer)
                     didEnqueue = true
                     hasData = true

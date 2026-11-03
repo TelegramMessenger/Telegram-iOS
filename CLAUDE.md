@@ -43,8 +43,8 @@ killing that process is safe (it only collects logs) and the run returns at once
 xcodebuild themselves pass `-collect-test-diagnostics never`, as two arguments.
 
 Pure C++ units have host `cc_test`s that bypass Make.py entirely (macOS build, no codesigning):
-`./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TgVoipWebrtc:streaming_audio_renderer_test --test_output=all`
-(likewise `:mtproto_ice_transport_test`, and outside tgcalls `//third-party/libprisma:SyntaxHighlighterTests` and
+`./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TgVoipWebrtc:broadcast_audio_core_test --test_output=all`
+(likewise `:mtproto_dtls_transport_test`, and outside tgcalls `//third-party/libprisma:SyntaxHighlighterTests` and
 `//third-party/webrtc:neteq_normal_test`, NetEq in our WebRTC fork, whose header gives the ASan flags it needs). The
 tgcalls ones follow a plain `CHECK_TRUE` + `main()` pattern, are listed
 explicitly in `submodules/TgVoipWebrtc/BUILD` (group sources are not globbed), and must be added to the
@@ -61,7 +61,8 @@ on the Mac's GPU), `//submodules/MTProtoRustEngine:MTProtoRustEngineMappingTests
 **App-side `ios_unit_test` targets**, each run via `--target` (what each one pins, and what app code can and cannot do
 in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submodules/TextFormat:TextFormatTests`,
 `//submodules/Postbox:PostboxTests` (add new Postbox regression tests under `submodules/Postbox/Tests/`),
-`//submodules/TelegramCallsUI:TelegramCallsUITests`, `//submodules/TelegramAudio:TelegramAudioTests`,
+`//submodules/TelegramCallsUI:TelegramCallsUITests`, `//submodules/TelegramVoip:TelegramVoipTests`,
+`//submodules/TelegramAudio:TelegramAudioTests`,
 `//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests`,
 `//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests`,
 `//Telegram/NotificationService:NotificationServiceTests`,
@@ -215,6 +216,14 @@ subsystem from elsewhere.
   [`docs/message-widgets-native-runtime.md`](docs/message-widgets-native-runtime.md),
   [`Tests/WidgetHarness/CLAUDE.md`](Tests/WidgetHarness/CLAUDE.md).
 - **Native HLS player** (incl. `TelegramUniversalVideoContent/Sources/HLSNative/`): `submodules/HLSPlayback/CLAUDE.md`.
+- **Broadcast playback** (group-call broadcast, played by the app since it left tgcalls: the controller and its lab):
+  `submodules/BroadcastPlayback/CLAUDE.md`; the app-side player's listener platform inside the group call context:
+  `submodules/TelegramVoip/CLAUDE.md`.
+- **Broadcast audio core** (the C++ player that replaces a call's playout with broadcast audio, and the shared call
+  audio device's mixer): `submodules/TgVoipWebrtc/BroadcastAudio/CLAUDE.md`.
+- **Broadcast decoders** (part headers, listener audio and video decoding for the app-side broadcast player):
+  `submodules/TgVoipWebrtc/BroadcastMedia/CLAUDE.md`.
+- **Broadcast runner** (the new player in the tgcalls testbench): `Tests/BroadcastRunner/CLAUDE.md`.
 - **Rust MTProto engine**: `submodules/MTProtoRustEngine/CLAUDE.md`. **A false logout is the worst outcome there is**:
   read it before touching logout, permanent-key or authorization code in TelegramCore, MtProtoKit or the engine, and
   never loosen the gates it lists.

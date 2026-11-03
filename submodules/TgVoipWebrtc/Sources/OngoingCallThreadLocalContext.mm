@@ -28,6 +28,10 @@
 #import "platform/darwin/CustomExternalCapturer.h"
 
 #include "platform/darwin/iOS/tgcalls_audio_device_module_ios.h"
+#include "SharedAudioDeviceMixer.h"
+#include "BroadcastAudioCoreBridge.h"
+#include "BroadcastPlayoutObserver.h"
+#include "BroadcastAudioChildModule.h"
 
 #include "platform/darwin/iOS/RTCAudioSession.h"
 #include "platform/darwin/iOS/RTCAudioSessionConfiguration.h"
@@ -159,32 +163,11 @@ public:
     }
     
     void UpdateAudioCallback(webrtc::AudioTransport *previousAudioCallback, webrtc::AudioTransport *audioCallback, bool isActive) {
-        _mutex.Lock();
-        
-        if (audioCallback) {
-            _audioTransports.push_back(std::make_pair(audioCallback, isActive));
-        } else if (previousAudioCallback) {
-            for (size_t i = 0; i < _audioTransports.size(); i++) {
-                if (_audioTransports[i].first == previousAudioCallback) {
-                    _audioTransports.erase(_audioTransports.begin() + i);
-                    break;
-                }
-            }
-        }
-        
-        _mutex.Unlock();
+        _mixer.updateTransport(previousAudioCallback, audioCallback, isActive);
     }
-    
+
     void UpdateAudioCallbackIsActive(webrtc::AudioTransport *audioCallback, bool isActive) {
-        _mutex.Lock();
-        
-        for (auto &it : _audioTransports) {
-            if (it.first == audioCallback) {
-                it.second = isActive;
-            }
-        }
-        
-        _mutex.Unlock();
+        _mixer.setTransportActive(audioCallback, isActive);
     }
 
     virtual int32_t RegisterAudioCallback(webrtc::AudioTransport *audioCallback) override {
@@ -494,24 +477,20 @@ public:
         bool keyPressed,
         uint32_t& newMicLevel
     ) override {
-        _mutex.Lock();
-        if (!_audioTransports.empty()) {
-            for (size_t i = 0; i < _audioTransports.size(); i++) {
-                _audioTransports[i].first->RecordedDataIsAvailable(
-                    audioSamples,
-                    nSamples,
-                    nBytesPerSample,
-                    nChannels,
-                    samplesPerSec,
-                    totalDelayMS,
-                    clockDrift,
-                    currentMicLevel,
-                    keyPressed,
-                    newMicLevel
-                );
-            }
-        }
-        _mutex.Unlock();
+        _mixer.forEachTransport([&](webrtc::AudioTransport *transport) {
+            transport->RecordedDataIsAvailable(
+                audioSamples,
+                nSamples,
+                nBytesPerSample,
+                nChannels,
+                samplesPerSec,
+                totalDelayMS,
+                clockDrift,
+                currentMicLevel,
+                keyPressed,
+                newMicLevel
+            );
+        });
         return 0;
     }
     
@@ -528,25 +507,21 @@ public:
         uint32_t& newMicLevel,
         absl::optional<int64_t> estimatedCaptureTimeNS
     ) override {
-        _mutex.Lock();
-        if (!_audioTransports.empty()) {
-            for (size_t i = 0; i < _audioTransports.size(); i++) {
-                _audioTransports[i].first->RecordedDataIsAvailable(
-                    audioSamples,
-                    nSamples,
-                    nBytesPerSample,
-                    nChannels,
-                    samplesPerSec,
-                    totalDelayMS,
-                    clockDrift,
-                    currentMicLevel,
-                    keyPressed,
-                    newMicLevel,
-                    estimatedCaptureTimeNS
-                );
-            }
-        }
-        _mutex.Unlock();
+        _mixer.forEachTransport([&](webrtc::AudioTransport *transport) {
+            transport->RecordedDataIsAvailable(
+                audioSamples,
+                nSamples,
+                nBytesPerSample,
+                nChannels,
+                samplesPerSec,
+                totalDelayMS,
+                clockDrift,
+                currentMicLevel,
+                keyPressed,
+                newMicLevel,
+                estimatedCaptureTimeNS
+            );
+        });
         return 0;
     }
 
@@ -561,73 +536,7 @@ public:
         int64_t* elapsed_time_ms,
         int64_t* ntp_time_ms
     ) override {
-        _mutex.Lock();
-        
-        int32_t result = 0;
-        if (!_audioTransports.empty()) {
-            if (_audioTransports.size() > 1) {
-                size_t totalNumSamples = nSamples * nBytesPerSample * nChannels;
-                if (_mixAudioSamples.size() < totalNumSamples) {
-                    _mixAudioSamples.resize(totalNumSamples);
-                }
-                memset(audioSamples, 0, totalNumSamples);
-
-                int16_t *resultAudioSamples = (int16_t *)audioSamples;
-
-                for (size_t i = 0; i < _audioTransports.size(); i++) {
-                    if (!_audioTransports[i].second) {
-                        continue;
-                    }
-                    int64_t localElapsedTimeMs = 0;
-                    int64_t localNtpTimeMs = 0;
-                    size_t localNSamplesOut = 0;
-                    
-                    _audioTransports[i].first->NeedMorePlayData(
-                        nSamples,
-                        nBytesPerSample,
-                        nChannels,
-                        samplesPerSec,
-                        _mixAudioSamples.data(),
-                        localNSamplesOut,
-                        &localElapsedTimeMs,
-                        &localNtpTimeMs
-                    );
-
-                    for (size_t j = 0; j < localNSamplesOut; j++) {
-                        int32_t mixedSample = (int32_t)resultAudioSamples[j] + (int32_t)_mixAudioSamples[j];
-                        resultAudioSamples[j] = (int16_t)std::clamp(mixedSample, INT16_MIN, INT16_MAX);
-                    }
-                    
-                    if (i == _audioTransports.size() - 1) {
-                        nSamplesOut = localNSamplesOut;
-                        if (elapsed_time_ms) {
-                            *elapsed_time_ms = localElapsedTimeMs;
-                        }
-                        if (ntp_time_ms) {
-                            *ntp_time_ms = localNtpTimeMs;
-                        }
-                    }
-                }
-                nSamplesOut = nSamples;
-            } else {
-                result = _audioTransports[_audioTransports.size() - 1].first->NeedMorePlayData(
-                    nSamples,
-                    nBytesPerSample,
-                    nChannels,
-                    samplesPerSec,
-                    audioSamples,
-                    nSamplesOut,
-                    elapsed_time_ms,
-                    ntp_time_ms
-                );
-            }
-        } else {
-            nSamplesOut = 0;
-        }
-        
-        _mutex.Unlock();
-        
-        return result;
+        return _mixer.needMorePlayData(nSamples, nBytesPerSample, nChannels, samplesPerSec, audioSamples, nSamplesOut, elapsed_time_ms, ntp_time_ms);
     }
 
     virtual void PullRenderData(
@@ -639,10 +548,8 @@ public:
         int64_t* elapsed_time_ms,
         int64_t* ntp_time_ms
     ) override {
-        _mutex.Lock();
-        
-        if (!_audioTransports.empty()) {
-            _audioTransports[_audioTransports.size() - 1].first->PullRenderData(
+        _mixer.withLastTransport([&](webrtc::AudioTransport *transport) {
+            transport->PullRenderData(
                 bits_per_sample,
                 sample_rate,
                 number_of_channels,
@@ -651,9 +558,7 @@ public:
                 elapsed_time_ms,
                 ntp_time_ms
             );
-        }
-        
-        _mutex.Unlock();
+        });
     }
     
 public:
@@ -760,9 +665,7 @@ public:
     
 private:
     bool _isStarted = false;
-    std::vector<std::pair<webrtc::AudioTransport *, bool>> _audioTransports;
-    webrtc::Mutex _mutex;
-    std::vector<int16_t> _mixAudioSamples;
+    tgcalls_ios::SharedAudioDeviceMixer _mixer;
 };
 
 class WrappedChildAudioDeviceModule : public tgcalls::DefaultWrappedAudioDeviceModule {
@@ -783,11 +686,10 @@ public:
     virtual int32_t RegisterAudioCallback(webrtc::AudioTransport *audioCallback) override {
         auto previousAudioCallback = _audioCallback;
         _audioCallback = audioCallback;
-        
-        if (_isActive) {
-            ((WrappedAudioDeviceModuleIOS *)WrappedInstance().get())->UpdateAudioCallback(previousAudioCallback, audioCallback, _isActive);
-        }
-        
+
+        // Registered whether active or not: an inactive child joins the mix when setIsActive(true) arrives.
+        ((WrappedAudioDeviceModuleIOS *)WrappedInstance().get())->UpdateAudioCallback(previousAudioCallback, audioCallback, _isActive);
+
         return 0;
     }
     
@@ -2528,23 +2430,6 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
 
 namespace {
 
-class BroadcastPartTaskImpl : public tgcalls::BroadcastPartTask {
-public:
-    BroadcastPartTaskImpl(id<OngoingGroupCallBroadcastPartTask> task) {
-        _task = task;
-    }
-    
-    virtual ~BroadcastPartTaskImpl() {
-    }
-    
-    virtual void cancel() override {
-        [_task cancel];
-    }
-    
-private:
-    id<OngoingGroupCallBroadcastPartTask> _task;
-};
-
 class RequestMediaChannelDescriptionTaskImpl : public tgcalls::RequestMediaChannelDescriptionTask {
 public:
     RequestMediaChannelDescriptionTaskImpl(id<OngoingGroupCallMediaChannelDescriptionTask> task) {
@@ -2574,14 +2459,18 @@ private:
 
     int _nextSinkId;
     NSMutableDictionary<NSNumber *, GroupCallVideoSink *> *_sinks;
-    
+
     rtc::scoped_refptr<webrtc::tgcalls_ios_adm::AudioDeviceModuleIOS> _currentAudioDeviceModule;
     rtc::Thread *_currentAudioDeviceModuleThread;
-    
+
+    // Broadcast audio for this call (BroadcastAudio/CLAUDE.md): attached to the call's audio device by the device
+    // hooks below, which hold it by shared_ptr, so it outlives this handle while a device still renders.
+    BroadcastAudioCoreRef _broadcastAudioCore;
+
     SharedCallAudioDevice * _audioDevice;
-    
+
     void (^_onMutedSpeechActivityDetected)(bool);
-    
+
     int32_t _signalBars;
 }
 
@@ -2597,9 +2486,6 @@ private:
     outputDeviceId:(NSString * _Nonnull)outputDeviceId
     videoCapturer:(OngoingCallThreadLocalContextVideoCapturer * _Nullable)videoCapturer
     requestMediaChannelDescriptions:(id<OngoingGroupCallMediaChannelDescriptionTask> _Nonnull (^ _Nonnull)(NSArray<NSNumber *> * _Nonnull, void (^ _Nonnull)(NSArray<OngoingGroupCallMediaChannelDescription *> * _Nonnull)))requestMediaChannelDescriptions
-    requestCurrentTime:(id<OngoingGroupCallBroadcastPartTask> _Nonnull (^ _Nonnull)(void (^ _Nonnull)(int64_t)))requestCurrentTime
-    requestAudioBroadcastPart:(id<OngoingGroupCallBroadcastPartTask> _Nonnull (^ _Nonnull)(int64_t, int64_t, void (^ _Nonnull)(OngoingGroupCallBroadcastPart * _Nullable)))requestAudioBroadcastPart
-    requestVideoBroadcastPart:(id<OngoingGroupCallBroadcastPartTask> _Nonnull (^ _Nonnull)(int64_t, int64_t, int32_t, OngoingGroupCallRequestedVideoQuality, void (^ _Nonnull)(OngoingGroupCallBroadcastPart * _Nullable)))requestVideoBroadcastPart
     outgoingAudioBitrateKbit:(int32_t)outgoingAudioBitrateKbit
     videoContentType:(OngoingGroupCallVideoContentType)videoContentType
     enableNoiseSuppression:(bool)enableNoiseSuppression
@@ -2695,6 +2581,9 @@ useReferenceImpl:(bool)useReferenceImpl {
             };
         }
 
+        _broadcastAudioCore = BroadcastAudioCoreCreate();
+        std::shared_ptr<broadcast_audio::Core> broadcastAudioCore = BroadcastAudioCoreShared(_broadcastAudioCore);
+
         __weak GroupCallThreadLocalContext *weakSelf = self;
         tgcalls::GroupInstanceDescriptor descriptor = (tgcalls::GroupInstanceDescriptor){
             .threads = tgcalls::StaticThreads::getThreads(),
@@ -2708,8 +2597,6 @@ useReferenceImpl:(bool)useReferenceImpl {
                     }
                     GroupCallNetworkState mappedState;
                     mappedState.isConnected = networkState.isConnected;
-                    mappedState.isTransitioningFromBroadcastToRtc = networkState.isTransitioningFromBroadcastToRtc;
-                    mappedState.isBroadcast = networkState.connectionMode == tgcalls::GroupConnectionMode::GroupConnectionModeBroadcast;
                     networkStateUpdated(mappedState);
                 }];
             },
@@ -2747,101 +2634,6 @@ useReferenceImpl:(bool)useReferenceImpl {
             .initialInputDeviceId = inputDeviceId.UTF8String,
             .initialOutputDeviceId = outputDeviceId.UTF8String,
             .videoCapture = [_videoCapturer getInterface],
-            .requestCurrentTime = [requestCurrentTime](std::function<void(int64_t)> completion) {
-                id<OngoingGroupCallBroadcastPartTask> task = requestCurrentTime(^(int64_t result) {
-                    completion(result);
-                });
-                return std::make_shared<BroadcastPartTaskImpl>(task);
-            },
-            .requestAudioBroadcastPart = [requestAudioBroadcastPart](int64_t timestampMilliseconds, int64_t durationMilliseconds, std::function<void(tgcalls::BroadcastPart &&)> completion) -> std::shared_ptr<tgcalls::BroadcastPartTask> {
-                id<OngoingGroupCallBroadcastPartTask> task = requestAudioBroadcastPart(timestampMilliseconds, durationMilliseconds, ^(OngoingGroupCallBroadcastPart * _Nullable part) {
-                    tgcalls::BroadcastPart parsedPart;
-                    parsedPart.timestampMilliseconds = part.timestampMilliseconds;
-                    
-                    parsedPart.responseTimestamp = part.responseTimestamp;
-                    
-                    tgcalls::BroadcastPart::Status mappedStatus;
-                    switch (part.status) {
-                        case OngoingGroupCallBroadcastPartStatusSuccess: {
-                            mappedStatus = tgcalls::BroadcastPart::Status::Success;
-                            break;
-                        }
-                        case OngoingGroupCallBroadcastPartStatusNotReady: {
-                            mappedStatus = tgcalls::BroadcastPart::Status::NotReady;
-                            break;
-                        }
-                        case OngoingGroupCallBroadcastPartStatusResyncNeeded: {
-                            mappedStatus = tgcalls::BroadcastPart::Status::ResyncNeeded;
-                            break;
-                        }
-                        default: {
-                            mappedStatus = tgcalls::BroadcastPart::Status::NotReady;
-                            break;
-                        }
-                    }
-                    parsedPart.status = mappedStatus;
-                    
-                    parsedPart.data.resize(part.oggData.length);
-                    [part.oggData getBytes:parsedPart.data.data() length:part.oggData.length];
-                    
-                    completion(std::move(parsedPart));
-                });
-                return std::make_shared<BroadcastPartTaskImpl>(task);
-            },
-            .requestVideoBroadcastPart = [requestVideoBroadcastPart](int64_t timestampMilliseconds, int64_t durationMilliseconds, int32_t channelId, tgcalls::VideoChannelDescription::Quality quality, std::function<void(tgcalls::BroadcastPart &&)> completion) -> std::shared_ptr<tgcalls::BroadcastPartTask> {
-                OngoingGroupCallRequestedVideoQuality mappedQuality;
-                switch (quality) {
-                    case tgcalls::VideoChannelDescription::Quality::Thumbnail: {
-                        mappedQuality = OngoingGroupCallRequestedVideoQualityThumbnail;
-                        break;
-                    }
-                    case tgcalls::VideoChannelDescription::Quality::Medium: {
-                        mappedQuality = OngoingGroupCallRequestedVideoQualityMedium;
-                        break;
-                    }
-                    case tgcalls::VideoChannelDescription::Quality::Full: {
-                        mappedQuality = OngoingGroupCallRequestedVideoQualityFull;
-                        break;
-                    }
-                    default: {
-                        mappedQuality = OngoingGroupCallRequestedVideoQualityThumbnail;
-                        break;
-                    }
-                }
-                id<OngoingGroupCallBroadcastPartTask> task = requestVideoBroadcastPart(timestampMilliseconds, durationMilliseconds, channelId, mappedQuality, ^(OngoingGroupCallBroadcastPart * _Nullable part) {
-                    tgcalls::BroadcastPart parsedPart;
-                    parsedPart.timestampMilliseconds = part.timestampMilliseconds;
-
-                    parsedPart.responseTimestamp = part.responseTimestamp;
-
-                    tgcalls::BroadcastPart::Status mappedStatus;
-                    switch (part.status) {
-                        case OngoingGroupCallBroadcastPartStatusSuccess: {
-                            mappedStatus = tgcalls::BroadcastPart::Status::Success;
-                            break;
-                        }
-                        case OngoingGroupCallBroadcastPartStatusNotReady: {
-                            mappedStatus = tgcalls::BroadcastPart::Status::NotReady;
-                            break;
-                        }
-                        case OngoingGroupCallBroadcastPartStatusResyncNeeded: {
-                            mappedStatus = tgcalls::BroadcastPart::Status::ResyncNeeded;
-                            break;
-                        }
-                        default: {
-                            mappedStatus = tgcalls::BroadcastPart::Status::NotReady;
-                            break;
-                        }
-                    }
-                    parsedPart.status = mappedStatus;
-
-                    parsedPart.data.resize(part.oggData.length);
-                    [part.oggData getBytes:parsedPart.data.data() length:part.oggData.length];
-
-                    completion(std::move(parsedPart));
-                });
-                return std::make_shared<BroadcastPartTaskImpl>(task);
-            },
             .outgoingAudioBitrateKbit = outgoingAudioBitrateKbit,
             .disableOutgoingAudioProcessing = disableOutgoingAudioProcessing,
             .disableAudioInput = disableAudioInput,
@@ -2883,8 +2675,10 @@ useReferenceImpl:(bool)useReferenceImpl {
                 return std::make_shared<RequestMediaChannelDescriptionTaskImpl>(task);
             },
             .minOutgoingVideoBitrateKbit = minOutgoingVideoBitrateKbit,
-            .createAudioDeviceModule = [weakSelf, queue, disableAudioInput, enableSystemMute, audioDeviceModule, onMutedSpeechActivityDetected = _onMutedSpeechActivityDetected](webrtc::TaskQueueFactory *taskQueueFactory) -> rtc::scoped_refptr<webrtc::AudioDeviceModule> {
+            .createAudioDeviceModule = [weakSelf, queue, disableAudioInput, enableSystemMute, audioDeviceModule, broadcastAudioCore, onMutedSpeechActivityDetected = _onMutedSpeechActivityDetected](webrtc::TaskQueueFactory *taskQueueFactory) -> rtc::scoped_refptr<webrtc::AudioDeviceModule> {
                 if (audioDeviceModule) {
+                    // The shared root is not wrapped: broadcast audio there would overwrite every call on the device.
+                    // This call's own share is wrapped in createWrappedAudioDeviceModule.
                     return audioDeviceModule->getSyncAssumingSameThread()->audioDeviceModule();
                 } else {
                     rtc::Thread *audioDeviceModuleThread = rtc::Thread::Current();
@@ -2900,16 +2694,23 @@ useReferenceImpl:(bool)useReferenceImpl {
                         __strong GroupCallThreadLocalContext *strongSelf = weakSelf;
                         if (strongSelf) {
                             strongSelf->_currentAudioDeviceModuleThread = audioDeviceModuleThread;
+                            // The raw device: tones and setIsActive go through it.
                             strongSelf->_currentAudioDeviceModule = resultModule;
                         }
                     }];
-                    return resultModule;
+                    if (!resultModule) {
+                        return resultModule;
+                    }
+                    return broadcast_audio::wrapWithBroadcastAudio(resultModule, broadcastAudioCore);
                 }
             },
-            .createWrappedAudioDeviceModule = [audioDeviceModule, isActiveByDefault](webrtc::TaskQueueFactory *taskQueueFactory) -> rtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> {
+            .createWrappedAudioDeviceModule = [audioDeviceModule, isActiveByDefault, broadcastAudioCore](webrtc::TaskQueueFactory *taskQueueFactory) -> rtc::scoped_refptr<tgcalls::WrappedAudioDeviceModule> {
                 if (audioDeviceModule) {
                     auto result = audioDeviceModule->getSyncAssumingSameThread()->makeChildAudioDeviceModule(isActiveByDefault || true);
-                    return result;
+                    if (!result) {
+                        return result;
+                    }
+                    return rtc::make_ref_counted<tgcalls_ios::BroadcastAudioChildModule>(result, broadcastAudioCore);
                 } else {
                     return nullptr;
                 }
@@ -2954,6 +2755,14 @@ useReferenceImpl:(bool)useReferenceImpl {
         });
         _currentAudioDeviceModuleThread = nullptr;
     }
+    if (_broadcastAudioCore) {
+        BroadcastAudioCoreRelease(_broadcastAudioCore);
+        _broadcastAudioCore = nullptr;
+    }
+}
+
+- (BroadcastAudioCoreRef _Nonnull)broadcastAudioCore {
+    return _broadcastAudioCore;
 }
 
 - (void)stop:(void (^ _Nullable)())completion {
@@ -2964,7 +2773,7 @@ useReferenceImpl:(bool)useReferenceImpl {
         });
         _currentAudioDeviceModuleThread = nullptr;
     }
-    
+
     if (_instance) {
         void (^capturedCompletion)() = [completion copy];
         _instance->stop([capturedCompletion] {
@@ -3000,20 +2809,12 @@ useReferenceImpl:(bool)useReferenceImpl {
     [RTCAudioSession sharedInstance].isAudioEnabled = isAudioSessionActive;
 }
 
-- (void)setConnectionMode:(OngoingCallConnectionMode)connectionMode keepBroadcastConnectedIfWasEnabled:(bool)keepBroadcastConnectedIfWasEnabled isUnifiedBroadcast:(bool)isUnifiedBroadcast {
+- (void)setConnectionMode:(OngoingCallConnectionMode)connectionMode {
     if (_instance) {
         tgcalls::GroupConnectionMode mappedConnectionMode;
         switch (connectionMode) {
-            case OngoingCallConnectionModeNone: {
-                mappedConnectionMode = tgcalls::GroupConnectionMode::GroupConnectionModeNone;
-                break;
-            }
             case OngoingCallConnectionModeRtc: {
                 mappedConnectionMode = tgcalls::GroupConnectionMode::GroupConnectionModeRtc;
-                break;
-            }
-            case OngoingCallConnectionModeBroadcast: {
-                mappedConnectionMode = tgcalls::GroupConnectionMode::GroupConnectionModeBroadcast;
                 break;
             }
             default: {
@@ -3021,7 +2822,7 @@ useReferenceImpl:(bool)useReferenceImpl {
                 break;
             }
         }
-        _instance->setConnectionMode(mappedConnectionMode, keepBroadcastConnectedIfWasEnabled, isUnifiedBroadcast);
+        _instance->setConnectionMode(mappedConnectionMode);
     }
 }
 
@@ -3294,21 +3095,6 @@ useReferenceImpl:(bool)useReferenceImpl {
         _peerId = peerId;
         _audioSsrc = audioSsrc;
         _videoDescription = videoDescription;
-    }
-    return self;
-}
-
-@end
-
-@implementation OngoingGroupCallBroadcastPart
-
-- (instancetype _Nonnull)initWithTimestampMilliseconds:(int64_t)timestampMilliseconds responseTimestamp:(double)responseTimestamp status:(OngoingGroupCallBroadcastPartStatus)status oggData:(NSData * _Nonnull)oggData {
-    self = [super init];
-    if (self != nil) {
-        _timestampMilliseconds = timestampMilliseconds;
-        _responseTimestamp = responseTimestamp;
-        _status = status;
-        _oggData = oggData;
     }
     return self;
 }

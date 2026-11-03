@@ -193,7 +193,7 @@ private final class EmbeddedBroadcastUploadImpl: BroadcastUploadImpl {
                     if let callContext = self.callContext {
                         if let joinResponse, !self.callContextDidSetJoinResponse {
                             self.callContextDidSetJoinResponse = true
-                            callContext.setConnectionMode(.rtc, keepBroadcastConnectedIfWasEnabled: false, isUnifiedBroadcast: false)
+                            callContext.setConnectionMode(.rtc, keepBroadcastConnectedIfWasEnabled: false)
                             callContext.setJoinResponse(payload: joinResponse.data)
                         }
                     }

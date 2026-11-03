@@ -174,7 +174,7 @@ private final class InProcessScreencastContext: ScreencastContext {
     }
     
     func setRTCJoinResponse(clientParams: String) {
-        self.context.setConnectionMode(.rtc, keepBroadcastConnectedIfWasEnabled: false, isUnifiedBroadcast: false)
+        self.context.setConnectionMode(.rtc, keepBroadcastConnectedIfWasEnabled: false)
         self.context.setJoinResponse(payload: clientParams)
     }
 }

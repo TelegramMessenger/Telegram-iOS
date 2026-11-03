@@ -738,6 +738,20 @@ public enum OngoingCallVideoOrientation {
 }
 
 extension OngoingCallVideoOrientation {
+    // A broadcast part header's rotation in degrees; anything but 90, 180 and 270 is upright, as the engine read it.
+    init(broadcastRotation: Int32) {
+        switch broadcastRotation {
+        case 90:
+            self = .rotation90
+        case 180:
+            self = .rotation180
+        case 270:
+            self = .rotation270
+        default:
+            self = .rotation0
+        }
+    }
+
     init(_ orientation: OngoingCallVideoOrientationWebrtc) {
         switch orientation {
         case .orientation0:

@@ -67,6 +67,7 @@ swift_library(
         "//submodules/DeviceAccess:DeviceAccess",
         "//submodules/TelegramAudio:TelegramAudio",
         "//submodules/TelegramVoip:TelegramVoip",
+        "//submodules/BroadcastPlayback:BroadcastPlayback",
         "//submodules/ItemListUI:ItemListUI",
         "//submodules/OverlayStatusController:OverlayStatusController",
         "//submodules/AppBundle:AppBundle",
@@ -159,6 +160,8 @@ swift_library(
         "//submodules/TelegramUI/Components/Calls/CallScreen",
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
+        "//submodules/MediaPlayer:UniversalMediaPlayer",
+        "//submodules/TelegramVoip:TelegramVoip",
     ],
 )
 
@@ -172,6 +175,9 @@ ios_unit_test(
     name = "TelegramCallsUITests",
     minimum_os_version = "15.0",
     runner = ":TelegramCallsUITestRunner",
+    resources = [
+        "//submodules/MediaPlayer:Tests/Fixtures/fragment.mp4",
+    ],
     deps = [
         ":TelegramCallsUITestsLib",
     ],
