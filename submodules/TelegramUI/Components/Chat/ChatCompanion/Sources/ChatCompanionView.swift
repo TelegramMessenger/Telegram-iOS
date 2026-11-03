@@ -245,8 +245,21 @@ public final class ChatCompanionView: UIView {
         if let renderer = ChatCompanionView.spareRenderer {
             ChatCompanionView.spareRenderer = nil
             self.attach(renderer)
-            self.characterView.alpha = 1
-            // A spare left before the look changed shows the old one until the new one is loaded.
+            // A spare wears the look of the chat that left it: shown at once only in this chat's look; otherwise
+            // hidden until this one's is worn (or known, if the chat's look is not known yet), then faded in.
+            if let look = self.look, renderer.figure == look.figure, renderer.hair == look.hair {
+                self.characterView.alpha = 1
+            } else {
+                self.characterView.alpha = 0
+                self.isWaitingForLook = true
+                if self.look == nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                        // Still not known: shown as it is. A look known by now reveals once it is worn.
+                        guard let self, self.look == nil else { return }
+                        self.revealIfWaiting()
+                    }
+                }
+            }
             self.updateCharacterWidthScale()
             self.loadLookIfNeeded()
             return
@@ -285,7 +298,9 @@ public final class ChatCompanionView: UIView {
                 if self.look == nil {
                     self.isWaitingForLook = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-                        self?.revealIfWaiting()
+                        // Still not known: shown as it is. A look known by now reveals once it is worn.
+                        guard let self, self.look == nil else { return }
+                        self.revealIfWaiting()
                     }
                 } else {
                     self.reveal()

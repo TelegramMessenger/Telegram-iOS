@@ -120,6 +120,7 @@ public:
 private:
     void applyExpressions();
     bool applyLiveliness();
+    void carryWingsWithBody();
     void rotateInCharacterSpace(int node,Vec3 axis,float angle);
     void bindItem(ItemInstance&)const;
     void checkMaterials(const GiftModel&,const MaterialSet&)const;

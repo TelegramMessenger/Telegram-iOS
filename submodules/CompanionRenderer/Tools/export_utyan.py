@@ -39,6 +39,7 @@ from pathlib import Path
 import bpy, bmesh, hashlib, json, math, struct, sys, tempfile, zlib
 import numpy as np
 from mathutils import Matrix, Quaternion, Vector
+from mathutils.kdtree import KDTree
 
 SCENE = 'duck_emotions'
 LIGHTS = 'lights_3d.001'
@@ -88,6 +89,10 @@ FIGURES = [
          body='body.029', slots=figure_slots('body.029', 'wing.L.011', 'wing.R.012', 'beak_hey_3d.035',
                                              {'eye.L.030': 'eye.L', 'eye.R.041': 'eye.R'}),
          mirrored_wing='wing.R.012',
+         # The chest and shoulders: the right side of each, mirrored across the body. The chest hangs off the body
+         # object (here it takes the body's weights under it, so it turns and breathes with the body), the shoulder
+         # off the right wing's bone (the copy off the left).
+         rigid={'Cube.068': ('pecs', None), 'Cube.069': ('shoulders', 'hand.R')},
          parts={('beak_hey_3d.035', 'darkred.002'): 'beak.mouth', ('beak_hey_3d.035', 'white.002'): 'beak.teeth'}),
     dict(id='classic', gender='girl', name='Regular', collection='DUCK_CHMOKE', root='NULL.009', rig='hand.IK.L.017',
          body='body.020', slots=figure_slots('body.020', 'wing.L.006', 'wing.R.007', 'beak_hey_3d.029',
@@ -1040,7 +1045,7 @@ def hair_members(spec):
 thumbnails = {}
 for spec in FIGURES:
     isolate(spec.get('collection', HEY))
-    shown = objects(list(spec.get('slots', SLOTS)) + list(spec.get('split', {})))
+    shown = objects(list(spec.get('slots', SLOTS)) + list(spec.get('split', {})) + list(spec.get('rigid', {})))
     thumbnails[('figure', spec['id'])] = render_thumbnail(f'utyan_thumb_figure_{spec["id"]}.png', shown)
 # A hairstyle is shown on the copy it is fitted to (moving curves between copies breaks them); a boy's without lashes.
 for spec in HAIRS:
@@ -1226,10 +1231,31 @@ def split_sides(obj, slots, collection, center_object, parents):
     return halves
 
 
-def split_mirrored_wing(obj, collection, body):
+def split_mirrored_wing(obj, collection, body, count):
     """Both wings from a wing mirrored across the body (the mirror first, so the copy is skinned by the mirrored
-    vertex groups, as Blender deforms it): cut in two, each half named by the side it is posed on."""
-    halves = split_sides(obj, ('wings.L', 'wings.R'), collection, body, {'wings.L': obj.parent, 'wings.R': obj.parent})
+    vertex groups, as Blender deforms it): cut into the authored wing (its first `count` vertices; the mirror adds
+    its copy after them, merging none) and the copy, each named by the side it is posed on. Not cut by side at rest:
+    a wing that rests across the body (the muscular duck's, shoulder and pecs included) would lose its middle."""
+    assert len(obj.data.vertices) == 2 * count, f'{obj.name}: the mirror merged vertices'
+    halves = []
+    for slot, keep_original in (('wings.R', True), ('wings.L', False)):
+        part = obj.copy()
+        part.data = obj.data.copy()
+        part.name = f'{obj.name}.{slot}'
+        copy_key_animation(obj.data, part.data)
+        part.animation_data_clear()
+        bpy.data.collections[collection].objects.link(part)
+        reparent(part, obj.parent)
+        rig_hygiene(part)
+        bm = bmesh.new()
+        bm.from_mesh(part.data)
+        drop = [v for v in bm.verts if (v.index < count) != keep_original]
+        bmesh.ops.delete(bm, geom=drop, context='VERTS')
+        bm.to_mesh(part.data)
+        bm.free()
+        part.data.update()
+        halves.append((part, slot))
+    obj.hide_render = True
     center = bpy.data.objects[body].matrix_world.translation.x
     bpy.context.view_layer.update()
     depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -1244,6 +1270,45 @@ def split_mirrored_wing(obj, collection, body):
         named.append((part, slot))
     assert sorted(slot for _, slot in named) == ['wings.L', 'wings.R'], f'{obj.name}: both halves pose on one side'
     return named
+
+
+def skin_rigidly(obj, rig, bone, body):
+    """A mesh that hangs off an object or a bone, skinned instead where it stands now: to `bone`, which must be at
+    rest so that where it stands is where it binds, or with no bone to the weights of `body` (at rest, as the mesh
+    hangs off it) blended from its nearest vertices, so it deforms as the surface under it. A mirror in it moves
+    first, so the copy takes the mirrored groups (`hand.R` → `hand.L`)."""
+    reparent(obj, rig)
+    obj.vertex_groups.clear()
+    if bone is None:
+        names = [g.name for g in body.vertex_groups]
+        for name in names:
+            obj.vertex_groups.new(name=name)
+        points = [body.matrix_world @ v.co for v in body.data.vertices]
+        tree = KDTree(len(points))
+        for i, point in enumerate(points):
+            tree.insert(point, i)
+        tree.balance()
+        for v in obj.data.vertices:
+            weights = {}
+            near = tree.find_n(obj.matrix_world @ v.co, 4)
+            total = sum(1.0 / max(d, 1e-4) for _, _, d in near)
+            for _, i, d in near:
+                for g in body.data.vertices[i].groups:
+                    weights[g.group] = weights.get(g.group, 0.0) + g.weight / max(d, 1e-4) / total
+            for group, weight in weights.items():
+                if weight > 1e-3:
+                    obj.vertex_groups[names[group]].add([v.index], weight, 'REPLACE')
+    else:
+        pose = rig.pose.bones[bone].matrix_basis
+        assert all(abs(pose[i][j] - (1.0 if i == j else 0.0)) < 1e-4 for i in range(4) for j in range(4)), f'{bone} is posed'
+        obj.vertex_groups.new(name=bone).add(range(len(obj.data.vertices)), 1.0, 'REPLACE')
+        for side, other in (('.R', '.L'), ('.L', '.R')):
+            if bone.endswith(side):
+                obj.vertex_groups.new(name=bone[:-len(side)] + other)
+    obj.modifiers.new('Armature', 'ARMATURE').object = rig
+    mirrors = [i for i, m in enumerate(obj.modifiers) if m.type == 'MIRROR']
+    if mirrors:
+        obj.modifiers.move(mirrors[0], 0)
 
 
 def drop_body_mirrors(meshes, body):
@@ -1331,14 +1396,23 @@ for spec in sorted(FIGURES, key=lambda f: 'reuse' in f):
         slots = {name: slot for name, slot in slots.items() if slot not in ('wings.L', 'wings.R')}
         mirror = bpy.data.objects[wing].modifiers
         mirror.move(next(i for i, m in enumerate(mirror) if m.type == 'MIRROR'), 0)
+        mirror[0].use_mirror_merge = False
+        wing_vertices = len(bpy.data.objects[wing].data.vertices)
+    rigid = spec.get('rigid', {})
+    if rigid:
+        scene.frame_set(HEY_FRAMES[0])
+        bpy.context.view_layer.update()
+        for name, (slot, bone) in rigid.items():
+            skin_rigidly(bpy.data.objects[name], bpy.data.objects[spec['rig']], bone, bpy.data.objects[spec['body']])
+        slots = {**slots, **{name: slot for name, (slot, _) in rigid.items()}}
     meshes = objects(list(slots) + list(spec.get('split', {})) + ([wing] if wing else []))
-    drop_body_mirrors([obj for obj in meshes if obj.name != wing], spec['body'])
+    drop_body_mirrors([obj for obj in meshes if obj.name != wing and obj.name not in rigid], spec['body'])
     figure_slot_of = prepare(meshes, spec['collection'],
                              {**slots, **{k: None for k in list(spec.get('split', {})) + ([wing] if wing else [])}},
                              spec['parts'], HEY_FRAMES[0])
     if wing:
         del figure_slot_of[bpy.data.objects[wing]]
-        for part, slot in split_mirrored_wing(bpy.data.objects[wing], spec['collection'], spec['body']):
+        for part, slot in split_mirrored_wing(bpy.data.objects[wing], spec['collection'], spec['body'], wing_vertices):
             figure_slot_of[part] = slot
     split_parts = {}
     for name, sides in spec.get('split', {}).items():

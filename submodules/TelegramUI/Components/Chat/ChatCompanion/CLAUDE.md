@@ -13,7 +13,8 @@ service accounts such as Telegram notifications, replies or codes, support, Save
   layer 2× the frame so effects (the kiss's hearts) are not cut; only the character takes touches. **Nothing heavy runs on the main
   thread when a chat opens:** the renderer (shader compile, model, the greeting clip, `CompanionLayer.prepare`) loads
   on a background queue and the character fades in when ready; a closed chat leaves its renderer for the next one,
-  which then shows it from the first frame.
+  which then shows it from the first frame when it wears that chat's look; in another look it stays hidden until
+  the chat's own is worn, then fades in, so the previous chat's duck never flashes.
   A fast swipe toward its edge tucks it away, a tap brings it back; a touch starting on it keeps the back swipe to the
   screen's edge (`disablesInteractiveTransitionGestureRecognizer`, set by `ChatControllerNode`).
 - Typing looks follow screen points: the composer's caret while the user types, read on every companion frame while
@@ -56,7 +57,9 @@ new one out on a spring (`setItemScale(_:socket:)`).
 
 The renderer and assets are `submodules/CompanionRenderer`: clips play once over a loop (`playOnce`), morph
 expressions layer over any clip (`setExpression`, `pulseExpression`; a node's expression scales its clip morphs
-down), and look-at / breathing are procedural (`setLookYaw`, `setIdleMotion`). The beak rests with `closed` at 1 (the idle clip holds it: the model's
+down), and look-at / breathing are procedural (`setLookYaw`, `setIdleMotion`). The wings hang off the neck but are carried
+with the body (`CharacterInstance::carryWingsWithBody`: the head's skinning, 0.8 of the way from the chest's), so a
+clip's neck roll does not tilt them and a look turns them with the body. The beak rests with `closed` at 1 (the idle clip holds it: the model's
 base is the open Basis, so an expression on top opens the beak fully). Morph names are the animator's
 shape keys (eyes `open`, `shoke`, `closed_t` blink/sleep, `closed_h` happy; beak `closed`, `long`, `loool` laugh,
 `oops`, `shoke` surprise, `u` kiss), on `mesh/eye.L|R` and `mesh/beak` + `mesh/beak.mouth` (always both).
