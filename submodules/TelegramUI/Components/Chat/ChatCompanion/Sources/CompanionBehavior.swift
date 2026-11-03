@@ -196,7 +196,7 @@ public final class CompanionBehavior {
 
     /// The look toward the composer's caret, followed while the user types; nil when it is not known.
     public func setUserTypingLook(yaw: Float, pitch: Float) {
-        self.userTypingLook = Look(yaw: yaw, pitch: pitch, weight: 0.8)
+        self.userTypingLook = Look(yaw: yaw, pitch: pitch, weight: 1.0)
         self.updateLook()
     }
 
