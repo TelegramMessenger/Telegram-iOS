@@ -6,6 +6,7 @@ import Display
 import AsyncDisplayKit
 import TelegramCore
 import ChatCompanion
+import CompanionSettingsScreen
 import SafariServices
 import UniformTypeIdentifiers
 import Intents

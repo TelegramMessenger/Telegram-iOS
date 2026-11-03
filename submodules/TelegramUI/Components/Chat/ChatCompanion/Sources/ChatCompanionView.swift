@@ -88,6 +88,8 @@ public final class ChatCompanionView: UIView {
 
     public var edge: Edge = .right
     public private(set) var isTucked = false
+    /// Set while the view flies between the chat and the look screen: its parent leaves its frame alone then.
+    public var isFlying = false
 
     private var pettingDistance: CGFloat = 0
     private var pettingDirection: CGFloat = 0
