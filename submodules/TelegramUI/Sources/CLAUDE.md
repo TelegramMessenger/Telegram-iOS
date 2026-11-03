@@ -105,6 +105,13 @@ top, and the line moves down on the message's vertical curve (`animateClipping(f
 is not cut. Not inside the item node: a source rect there is where it renders while the list scrolls, which model
 geometry (`convert(_:to: nil)`) cannot map back to the screen.
 
+**A sent text is drawn once, from the first frame of the flight** (`ChatMessageTextBubbleContentNode.animateFrom`).
+The bubble's text node draws off the main thread, after the frame it first appears in; the transition draws it on the
+spot (`InteractiveTextNode.displayContentsImmediately()`), or a tall text flies in an empty bubble. Past one line the
+bubble's text replaces the input field's snapshot at once: the two wrap at different widths, so a crossfade shows the
+text over itself. A single line still crossfades. The portal mirror above the input panel shows the same bubble at the
+same place, so it adds no copy of its own.
+
 **Invariant: the history list scrolls on the bubble's vertical curve**, or the new bubble drifts against its neighbours.
 - `ChatControllerLoadDisplayNode` passes the preset's `verticalListCurve` to `ListViewScrollToItem` (`.Custom` with the
   bubble's control points under `.bezier`, `ListViewAnimationCurve.CustomSpring` under `.spring`);
