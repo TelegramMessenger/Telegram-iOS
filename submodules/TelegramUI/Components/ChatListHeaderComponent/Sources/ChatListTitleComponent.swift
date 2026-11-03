@@ -104,7 +104,7 @@ final class ChatListTitleComponent: Component {
                 self.component?.toggleIsLocked()
             }
 
-            let titleOffset = centerContentOffsetX * component.sideContentFraction
+            let titleOffset = floorToScreenPixels(centerContentOffsetX * component.sideContentFraction)
             titleTransition.setFrame(view: titleView, frame: CGRect(origin: CGPoint(x: titleOffset, y: 0.0), size: availableSize))
 
             return availableSize
