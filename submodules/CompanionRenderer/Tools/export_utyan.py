@@ -29,7 +29,7 @@ from copy import deepcopy
 from pathlib import Path
 import bpy, bmesh, hashlib, json, math, struct, sys, tempfile, zlib
 import numpy as np
-from mathutils import Matrix, Quaternion
+from mathutils import Matrix, Quaternion, Vector
 
 SCENE = 'duck_emotions'
 LIGHTS = 'lights_3d.001'
@@ -121,6 +121,34 @@ def isolate(*collections):
 
 def objects(names):
     return [bpy.data.objects[name] for name in names]
+
+
+def reparent(obj, parent):
+    """Hangs `obj` from `parent` where it stands: the old parent's inverse matrix must not carry over."""
+    bpy.context.view_layer.update()
+    world = obj.matrix_world.copy()
+    obj.parent = parent
+    obj.parent_type = 'OBJECT'
+    obj.matrix_parent_inverse = Matrix.Identity(4)
+    obj.matrix_world = world
+
+# Hairstyles: items on the `hair` socket, from the copy whose one-bone hair armature they hang off (every copy's sits
+# at the same place on the beak). Today's tuft comes from HEY.
+HAIRS = [
+    dict(id='tuft', gender='boy', name='Tuft'),
+    dict(id='spiky', gender='boy', name='Spiky', collection='HAIR_BOY_001', duck='DUCK_CHMOKE', armature='Armature.009'),
+    dict(id='ponytail', gender='girl', name='Ponytail', collection='HAIR_GIRL_001', duck='DUCK_CHMOKE_baby',
+         armature='Armature.005'),
+    dict(id='sideswept', gender='girl', name='Side swept', collection='HAIR_GIRL_002', duck='DUCK_CHMOKE_baby',
+         armature='Armature.005'),
+    dict(id='sideponytail', gender='girl', name='Side ponytail', collection='HAIR_obs.001', duck='DUCK_CHMOKE',
+         armature='Armature.009'),
+    dict(id='softsweep', gender='girl', name='Soft sweep', collection='HAIR_009_soft_sweep', duck='DUCK_CHMOKE',
+         armature='Armature.009'),
+    dict(id='doublebuns', gender='girl', name='Double buns', collection='HAIR_013_double_buns', duck='DUCK_CHMOKE',
+         armature='Armature.009'),
+]
+THUMBNAIL_SIZE = 192
 
 # ================================================================ mesh preparation
 
@@ -425,6 +453,11 @@ def prepare(meshes, collection, slots, part_slots, frame):
     """Readies meshes for export; returns {object: slot} including split material parts."""
     slot_of = {obj: slots.get(obj.name) for obj in meshes}
     for obj in list(meshes):
+        if not obj.data.uv_layers:
+            # A texture needs coordinates: a mesh without them samples its material's color at one point.
+            layer = obj.data.uv_layers.new()
+            layer.data.foreach_set('uv', [0.5] * (2 * len(layer.data)))
+            notes.append(f'{obj.name}: no UV map; it takes its material at one point')
         bake_age_keys(obj, frame)
         apply_mirror(obj)
         for part, slot in split_materials(obj, collection, part_slots):
@@ -937,6 +970,74 @@ def export_item(source, stem, socket, meshes, stop, local_rig, profiles):
 
 clips = {}
 
+# ================================================================ thumbnails (from the scene as authored)
+
+def render_thumbnail(name, shown):
+    """A square, transparent picture of `shown`, framed to its bounds, lit by the scene's lights."""
+    scene.frame_set(HEY_FRAMES[0])
+    hidden = [o for o in bpy.data.objects if o.type in ('MESH', 'CURVE') and not o.hide_render and o not in shown]
+    for o in hidden:
+        o.hide_render = True
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    # A curve without a bevel or an extrusion is a path or a profile: it draws nothing and must not widen the frame.
+    framed = [o for o in shown if o.type == 'MESH' or o.data.bevel_depth or o.data.bevel_object or o.data.extrude]
+    points = [o.evaluated_get(depsgraph).matrix_world @ Vector(c) for o in framed for c in o.evaluated_get(depsgraph).bound_box]
+    low = Vector([min(p[k] for p in points) for k in range(3)])
+    high = Vector([max(p[k] for p in points) for k in range(3)])
+    data = bpy.data.cameras.new('thumbnail')
+    data.type = 'ORTHO'
+    data.ortho_scale = max(high.x - low.x, high.z - low.z) * 1.08
+    camera_object = bpy.data.objects.new('thumbnail', data)
+    scene.collection.objects.link(camera_object)
+    camera_object.location = (low + high) / 2 + Vector((0, -20, 0))
+    camera_object.rotation_euler = (math.pi / 2, 0, 0)
+    saved = (scene.camera, scene.render.resolution_x, scene.render.resolution_y, scene.render.film_transparent,
+             scene.render.filepath)
+    scene.camera = camera_object
+    scene.render.resolution_x = scene.render.resolution_y = THUMBNAIL_SIZE
+    scene.render.film_transparent = True
+    scene.render.image_settings.media_type = 'IMAGE'
+    scene.render.image_settings.file_format = 'PNG'
+    scene.render.image_settings.color_mode = 'RGBA'
+    scene.render.filepath = str(OUTPUT / name)
+    bpy.ops.render.render(write_still=True)
+    scene.camera, scene.render.resolution_x, scene.render.resolution_y, scene.render.film_transparent, \
+        scene.render.filepath = saved
+    bpy.data.objects.remove(camera_object)
+    for o in hidden:
+        o.hide_render = False
+    written[name] = (OUTPUT / name).stat().st_size
+    return name
+
+
+def hair_members(spec):
+    """A hairstyle's drawable objects: what hangs off its hair armature."""
+    def descends(obj):
+        while obj.parent:
+            if obj.parent.name == spec['armature']:
+                return True
+            obj = obj.parent
+        return False
+    return [o for o in bpy.data.collections[spec['collection']].all_objects if o.type in ('MESH', 'CURVE') and descends(o)]
+
+
+thumbnails = {}
+for spec in FIGURES:
+    isolate(spec.get('collection', HEY))
+    shown = objects(list(spec.get('slots', SLOTS)) + list(spec.get('split', {})))
+    thumbnails[('figure', spec['id'])] = render_thumbnail(f'utyan_thumb_figure_{spec["id"]}.png', shown)
+# A hairstyle is shown on the copy it is fitted to (moving curves between copies breaks them); a boy's without lashes.
+for spec in HAIRS:
+    if spec['id'] == 'tuft':
+        isolate(HEY)
+        shown = objects(list(SLOTS) + TUFT)
+    else:
+        isolate(spec['duck'], 'HAIR')
+        figure = next(f for f in FIGURES if f.get('collection') == spec['duck'])
+        body = [name for name, slot in figure['slots'].items() if not (spec['gender'] == 'boy' and slot.startswith('lash'))]
+        shown = objects(body + list(figure.get('split', {}))) + hair_members(spec)
+    thumbnails[('hair', spec['id'])] = render_thumbnail(f'utyan_thumb_hair_{spec["id"]}.png', shown)
+
 # ================================================================ model and "hey" (DUCK_HEY)
 
 isolate(HEY)
@@ -1091,8 +1192,7 @@ def split_sides(obj, slots, collection, center_object):
         bpy.data.collections[collection].objects.link(part)
         world = obj.matrix_world.copy()
         # Both halves hang from the mirror center (the beak), not from the mesh they replace.
-        part.parent = bpy.data.objects[center_object]
-        part.matrix_world = world
+        reparent(part, bpy.data.objects[center_object])
         bm = bmesh.new()
         bm.from_mesh(part.data)
         drop = [v for v in bm.verts if ((world @ v.co).x > center) != (keep_left == LEFT_IS_PLUS_X)]
@@ -1185,7 +1285,61 @@ for spec in FIGURES:
     for key, tracks in (('utyan_idle', idle_tracks), ('utyan_hey', hey_tracks), ('utyan_kiss', kiss_tracks)):
         write_clip(clip_stems[key], figure['rig'], retarget(tracks, figure))
 
-looks = {'version': 1, 'default': {'figure': 'regular', 'hair': 'tuft'}, 'figures': manifest_figures, 'hairs': []}
+# ================================================================ hairstyles
+
+def curve_to_mesh(obj, collection):
+    """A curve's evaluated geometry as a mesh object in its place; its children hang from the mesh."""
+    mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+    result = bpy.data.objects.new(obj.name + '.mesh', mesh)
+    bpy.data.collections[collection].objects.link(result)
+    result.parent, result.parent_type, result.parent_bone = obj.parent, obj.parent_type, obj.parent_bone
+    result.matrix_parent_inverse = obj.matrix_parent_inverse.copy()
+    result.matrix_basis = obj.matrix_basis.copy()
+    for child in list(obj.children):
+        reparent(child, result)
+    obj.hide_render = True
+    return result
+
+
+manifest_hairs = [dict(id='tuft', gender='boy', name='Tuft', item='utyan_tuft.item.glb',
+                       materials='utyan_tuft_item.materials.glb', clips={'utyan_hey': 'utyan_tuft_hey'})]
+for spec in HAIRS[1:]:
+    isolate(spec['duck'], 'HAIR')
+    members = hair_members(spec)
+    # Parents before children, so a converted curve's children follow it.
+    members.sort(key=lambda o: sum(1 for _ in iter(lambda c=[o]: (c.__setitem__(0, c[0].parent) or c[0]), None)))
+    meshes = []
+    for obj in members:
+        if obj.type == 'CURVE':
+            if not obj.data.bevel_depth and not obj.data.bevel_object and not obj.data.extrude:
+                continue  # a path or a profile, no surface of its own
+            obj = curve_to_mesh(obj, spec['collection'])
+            if not obj.data.polygons:
+                continue  # its bevel makes no surface; the empty mesh stays as a pivot for its children
+            notes.append(f'{spec["id"]}: curve {obj.name} converted to a mesh')
+        meshes.append(obj)
+    parts = {}
+    for obj in meshes:
+        used = sorted({poly.material_index for poly in obj.data.polygons})
+        for k, index in enumerate(used[1:]):
+            parts[(obj.name, obj.material_slots[index].material.name)] = f'part{k}'
+    hair_slot_of = prepare(meshes, spec['collection'], {}, parts, HEY_FRAMES[0])
+    hair_profiles = {obj.name: material_profile(obj, lights) for obj in hair_slot_of}
+    raw = export_raw('hair_' + spec['id'], list(hair_slot_of), HEY_FRAMES)
+    source = Document(*raw, cage_meshes=list(hair_slot_of), frame=HEY_FRAMES[0], sample=0)
+    stop = source.parents[source.by_name[spec['armature']]]
+    stem = f'utyan_hair_{spec["id"]}'
+    export_item(source, stem, 'hair', [obj.name for obj in hair_slot_of], stop, f'utyan.hair.{spec["id"]}.rig:v1',
+                hair_profiles)
+    manifest_hairs.append(dict(id=spec['id'], gender=spec['gender'], name=spec['name'], item=stem + '.item.glb',
+                               materials=stem + '_item.materials.glb', clips={}))
+
+for entry in manifest_figures:
+    entry['thumbnail'] = thumbnails[('figure', entry['id'])]
+for entry in manifest_hairs:
+    entry['thumbnail'] = thumbnails[('hair', entry['id'])]
+looks = {'version': 1, 'default': {'figure': 'regular', 'hair': 'tuft'}, 'figures': manifest_figures,
+         'hairs': manifest_hairs}
 (OUTPUT / 'utyan_looks.json').write_text(json.dumps(looks, indent=2) + '\n')
 written['utyan_looks.json'] = (OUTPUT / 'utyan_looks.json').stat().st_size
 

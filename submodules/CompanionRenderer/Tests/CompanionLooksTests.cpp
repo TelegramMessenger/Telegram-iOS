@@ -18,8 +18,12 @@ static int failures = 0;
 namespace {
 
 struct Figure {
-    std::string id, model, materials;
+    std::string id, gender, model, materials, thumbnail;
     std::map<std::string, std::string> clips;
+};
+
+struct Hair {
+    std::string id, gender, item, materials, thumbnail;
 };
 
 std::string readFile(const std::string& path) {
@@ -47,13 +51,37 @@ std::vector<Figure> figures(const std::string& manifest) {
     std::regex object("\\{[^{}]*\"clips\"\\s*:\\s*\\{([^{}]*)\\}[^{}]*\\}");
     for (auto it = std::sregex_iterator(list.begin(), list.end(), object); it != std::sregex_iterator(); ++it) {
         std::string text = (*it)[0], clips = (*it)[1];
-        Figure figure{field(text, "id"), field(text, "model"), field(text, "materials"), {}};
+        Figure figure{field(text, "id"), field(text, "gender"), field(text, "model"), field(text, "materials"),
+                      field(text, "thumbnail"), {}};
         for (const char* key : {"utyan_idle", "utyan_hey", "utyan_kiss"}) {
             figure.clips[key] = field(clips, key);
         }
         result.push_back(figure);
     }
     return result;
+}
+
+std::vector<Hair> hairs(const std::string& manifest) {
+    std::vector<Hair> result;
+    auto start = manifest.find("\"hairs\"");
+    if (start == std::string::npos) return result;
+    std::string list = manifest.substr(start);
+    std::regex object("\\{[^{}]*\"clips\"\\s*:\\s*\\{[^{}]*\\}[^{}]*\\}");
+    for (auto it = std::sregex_iterator(list.begin(), list.end(), object); it != std::sregex_iterator(); ++it) {
+        std::string text = (*it)[0];
+        result.push_back({field(text, "id"), field(text, "gender"), field(text, "item"), field(text, "materials"),
+                          field(text, "thumbnail")});
+    }
+    return result;
+}
+
+// A PNG's size from its IHDR chunk; {0, 0} when the file is not a PNG.
+std::pair<uint32_t, uint32_t> pngSize(const std::string& path) {
+    std::string bytes = readFile(path);
+    if (bytes.size() < 24 || bytes.compare(1, 3, "PNG") != 0) return {0, 0};
+    auto be = [&](size_t at) { return uint32_t((uint8_t)bytes[at]) << 24 | uint32_t((uint8_t)bytes[at + 1]) << 16 |
+                                      uint32_t((uint8_t)bytes[at + 2]) << 8 | uint32_t((uint8_t)bytes[at + 3]); };
+    return {be(16), be(20)};
 }
 
 float height(const Bounds& bounds) { return bounds.max.y - bounds.min.y; }
@@ -99,6 +127,42 @@ int main(int argc, char** argv) {
         }
     }
     for (const auto& [id, value] : heights) std::printf("height %s %.3f\n", id.c_str(), value);
+
+    auto hairList = hairs(manifest);
+    std::vector<std::string> hairIds;
+    for (const auto& hair : hairList) hairIds.push_back(hair.id);
+    CHECK_TRUE((hairIds == std::vector<std::string>{"tuft", "spiky", "ponytail", "sideswept", "sideponytail", "softsweep", "doublebuns"}));
+    Vec3 tuftCenter{};
+    for (const auto& hair : hairList) {
+        if (hair.id == "tuft") tuftCenter = library.item(directory + "/" + hair.item, false)->data->animationBounds.center();
+    }
+    for (const auto& hair : hairList) {
+        CHECK_TRUE(pngSize(directory + "/" + hair.thumbnail) == std::make_pair(192u, 192u));
+        try {
+            auto item = library.item(directory + "/" + hair.item, false);
+            // Every hairstyle hangs off the beak like the tuft; one far from it hangs from the wrong place (a side
+            // ponytail's center is about 1.9 away; a misplaced part is several units off).
+            Vec3 offset = item->data->animationBounds.center() - tuftCenter;
+            std::printf("hair %s offset from the tuft %.2f\n", hair.id.c_str(), length(offset));
+            CHECK_TRUE(length(offset) < 2.5f);
+            for (const auto& figure : list) {
+                if (figure.gender != hair.gender) continue;
+                CharacterInstance c;
+                c.setModel(library.model(directory + "/" + figure.model, false));
+                c.attach("hair", item);
+                c.applyItemMaterials("hair", library.materials(directory + "/" + hair.materials));
+                c.play(library.animation(directory + "/" + figure.clips.at("utyan_idle") + ".animation.glb"), false);
+                c.advance(0.1f);
+                c.evaluate();
+            }
+        } catch (const std::exception& e) {
+            std::printf("FAIL hair %s: %s\n", hair.id.c_str(), e.what());
+            failures++;
+        }
+    }
+    for (const auto& figure : list) {
+        CHECK_TRUE(pngSize(directory + "/" + figure.thumbnail) == std::make_pair(192u, 192u));
+    }
     if (heights.count("regular") && heights.count("muscular")) {
         CHECK_TRUE(heights["muscular"] > heights["regular"] * 1.1f);
     }

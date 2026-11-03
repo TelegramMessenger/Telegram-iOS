@@ -15,7 +15,8 @@
         "utyan_idle": "utyan_idle",
         "utyan_hey": "utyan_hey",
         "utyan_kiss": "utyan_kiss"
-      }
+      },
+      "thumbnail": "utyan_thumb_figure_regular.png"
     },
     {
       "id": "chubby",
@@ -27,7 +28,8 @@
         "utyan_idle": "utyan_chubby_idle",
         "utyan_hey": "utyan_chubby_hey",
         "utyan_kiss": "utyan_chubby_kiss"
-      }
+      },
+      "thumbnail": "utyan_thumb_figure_chubby.png"
     },
     {
       "id": "muscular",
@@ -39,7 +41,8 @@
         "utyan_idle": "utyan_muscular_idle",
         "utyan_hey": "utyan_muscular_hey",
         "utyan_kiss": "utyan_muscular_kiss"
-      }
+      },
+      "thumbnail": "utyan_thumb_figure_muscular.png"
     },
     {
       "id": "classic",
@@ -51,7 +54,8 @@
         "utyan_idle": "utyan_classic_idle",
         "utyan_hey": "utyan_classic_hey",
         "utyan_kiss": "utyan_classic_kiss"
-      }
+      },
+      "thumbnail": "utyan_thumb_figure_classic.png"
     },
     {
       "id": "baby",
@@ -63,8 +67,75 @@
         "utyan_idle": "utyan_baby_idle",
         "utyan_hey": "utyan_baby_hey",
         "utyan_kiss": "utyan_baby_kiss"
-      }
+      },
+      "thumbnail": "utyan_thumb_figure_baby.png"
     }
   ],
-  "hairs": []
+  "hairs": [
+    {
+      "id": "tuft",
+      "gender": "boy",
+      "name": "Tuft",
+      "item": "utyan_tuft.item.glb",
+      "materials": "utyan_tuft_item.materials.glb",
+      "clips": {
+        "utyan_hey": "utyan_tuft_hey"
+      },
+      "thumbnail": "utyan_thumb_hair_tuft.png"
+    },
+    {
+      "id": "spiky",
+      "gender": "boy",
+      "name": "Spiky",
+      "item": "utyan_hair_spiky.item.glb",
+      "materials": "utyan_hair_spiky_item.materials.glb",
+      "clips": {},
+      "thumbnail": "utyan_thumb_hair_spiky.png"
+    },
+    {
+      "id": "ponytail",
+      "gender": "girl",
+      "name": "Ponytail",
+      "item": "utyan_hair_ponytail.item.glb",
+      "materials": "utyan_hair_ponytail_item.materials.glb",
+      "clips": {},
+      "thumbnail": "utyan_thumb_hair_ponytail.png"
+    },
+    {
+      "id": "sideswept",
+      "gender": "girl",
+      "name": "Side swept",
+      "item": "utyan_hair_sideswept.item.glb",
+      "materials": "utyan_hair_sideswept_item.materials.glb",
+      "clips": {},
+      "thumbnail": "utyan_thumb_hair_sideswept.png"
+    },
+    {
+      "id": "sideponytail",
+      "gender": "girl",
+      "name": "Side ponytail",
+      "item": "utyan_hair_sideponytail.item.glb",
+      "materials": "utyan_hair_sideponytail_item.materials.glb",
+      "clips": {},
+      "thumbnail": "utyan_thumb_hair_sideponytail.png"
+    },
+    {
+      "id": "softsweep",
+      "gender": "girl",
+      "name": "Soft sweep",
+      "item": "utyan_hair_softsweep.item.glb",
+      "materials": "utyan_hair_softsweep_item.materials.glb",
+      "clips": {},
+      "thumbnail": "utyan_thumb_hair_softsweep.png"
+    },
+    {
+      "id": "doublebuns",
+      "gender": "girl",
+      "name": "Double buns",
+      "item": "utyan_hair_doublebuns.item.glb",
+      "materials": "utyan_hair_doublebuns_item.materials.glb",
+      "clips": {},
+      "thumbnail": "utyan_thumb_hair_doublebuns.png"
+    }
+  ]
 }
