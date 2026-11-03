@@ -131,7 +131,7 @@ int main(int argc, char** argv) {
     auto hairList = hairs(manifest);
     std::vector<std::string> hairIds;
     for (const auto& hair : hairList) hairIds.push_back(hair.id);
-    CHECK_TRUE((hairIds == std::vector<std::string>{"tuft", "spiky", "ponytail", "sideswept", "sideponytail", "softsweep", "doublebuns"}));
+    CHECK_TRUE((hairIds == std::vector<std::string>{"tuft", "ponytail", "sideswept", "sideponytail", "softsweep", "doublebuns"}));
     Vec3 tuftCenter{};
     for (const auto& hair : hairList) {
         if (hair.id == "tuft") tuftCenter = library.item(directory + "/" + hair.item, false)->data->animationBounds.center();

@@ -31,7 +31,7 @@ secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISetti
 **Looks.** One look (figure + hairstyle) for all chats, stored as `CompanionSettings` in accountManager shared data
 (`companionSettings`). `CompanionLookCatalog` reads the exporter's `utyan_looks.json` and resolves a stored look to one
 the bundle can show (unknown figure: the default; a hairstyle of the other gender: the gender's first). Boys: Regular,
-Chubby, Muscular with Tuft, Spiky; girls: Classic, Baby with five hairstyles. `ChatCompanionView.setLook` prepares a
+Chubby, Muscular with Tuft; girls: Classic, Baby with five hairstyles. `ChatCompanionView.setLook` prepares a
 look off the main thread (`CompanionRenderer.prepareLook`, a library of its own) and applies only the latest request;
 the regular duck's clip names stand for each figure's own retargeted clips, so `CompanionBehavior` is look-agnostic. A
 wider figure moves its frame left (`characterWidthScale`) so it stays on screen.

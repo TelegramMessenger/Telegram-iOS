@@ -20,7 +20,7 @@ share HEY's rest pose). Written into OUTPUT_DIR:
                                    the other figures (chubby, muscular, classic, baby), each with its own rig and
                                    the regular clips retargeted onto it
     utyan_hair_<id>.item.glb, _item.materials.glb
-                                   hairstyles on the `hair` socket (spiky, ponytail, sideswept, sideponytail,
+                                   hairstyles on the `hair` socket (ponytail, sideswept, sideponytail,
                                    softsweep, doublebuns)
     utyan_thumb_figure_<id>.png, utyan_thumb_hair_<id>.png
                                    192 px thumbnails for the look screen
@@ -145,7 +145,6 @@ def reparent(obj, parent):
 # at the same place on the beak). Today's tuft comes from HEY.
 HAIRS = [
     dict(id='tuft', gender='boy', name='Tuft'),
-    dict(id='spiky', gender='boy', name='Spiky', collection='HAIR_BOY_001', duck='DUCK_CHMOKE', armature='Armature.009'),
     dict(id='ponytail', gender='girl', name='Ponytail', collection='HAIR_GIRL_001', duck='DUCK_CHMOKE_baby',
          armature='Armature.005'),
     dict(id='sideswept', gender='girl', name='Side swept', collection='HAIR_GIRL_002', duck='DUCK_CHMOKE_baby',

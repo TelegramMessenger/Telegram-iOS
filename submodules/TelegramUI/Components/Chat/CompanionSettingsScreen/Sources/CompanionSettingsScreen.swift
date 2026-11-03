@@ -38,7 +38,6 @@ private final class CompanionSettingsContentComponent: Component {
     final class View: UIView {
         static let heroWidthFraction: CGFloat = 0.44
 
-        private let titleLabel = UILabel()
         private let closeButton = UIButton(type: .system)
         private let genderControl = UISegmentedControl(items: ["👦", "👧"])
         private let figureLabel = UILabel()
@@ -52,9 +51,6 @@ private final class CompanionSettingsContentComponent: Component {
 
         override init(frame: CGRect) {
             super.init(frame: frame)
-            self.titleLabel.text = "Utyan"
-            self.titleLabel.font = UIFont.systemFont(ofSize: 17.0, weight: .semibold)
-            self.titleLabel.textAlignment = .center
             self.closeButton.setImage(UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13.0, weight: .bold)), for: .normal)
             self.closeButton.layer.cornerRadius = 15.0
             self.closeButton.addTarget(self, action: #selector(self.closePressed), for: .touchUpInside)
@@ -73,7 +69,7 @@ private final class CompanionSettingsContentComponent: Component {
                 guard let self, let look = self.look else { return }
                 self.choose(CompanionLook(figure: look.figure, hair: id))
             }
-            for view in [self.titleLabel, self.closeButton, self.genderControl, self.figureLabel, self.figureRow, self.hairLabel, self.hairRow] as [UIView] {
+            for view in [self.closeButton, self.genderControl, self.figureLabel, self.figureRow, self.hairLabel, self.hairRow] as [UIView] {
                 self.addSubview(view)
             }
         }
@@ -117,7 +113,6 @@ private final class CompanionSettingsContentComponent: Component {
             if component.hero.superview !== self {
                 self.addSubview(component.hero)
             }
-            self.titleLabel.textColor = theme.list.itemPrimaryTextColor
             self.closeButton.tintColor = theme.list.itemSecondaryTextColor
             self.closeButton.backgroundColor = theme.list.itemPrimaryTextColor.withAlphaComponent(0.08)
             self.figureLabel.textColor = theme.list.freeTextColor
@@ -134,10 +129,10 @@ private final class CompanionSettingsContentComponent: Component {
         private var accentColor: UIColor = .systemBlue
         private var bottomInset: CGFloat = 0.0
 
-        /// The hero's frame for a given width: a square of `heroWidthFraction` of it, under the title.
+        /// The hero's frame for a given width: a square of `heroWidthFraction` of it, at the top.
         static func heroFrame(width: CGFloat) -> CGRect {
             let side = floor(width * View.heroWidthFraction)
-            return CGRect(x: floor((width - side) / 2.0), y: 56.0, width: side, height: side)
+            return CGRect(x: floor((width - side) / 2.0), y: 36.0, width: side, height: side)
         }
 
         @discardableResult
@@ -149,14 +144,13 @@ private final class CompanionSettingsContentComponent: Component {
             self.lastSize = size
             let width = size.width
             let sideInset: CGFloat = 16.0
-            self.titleLabel.frame = CGRect(x: 60.0, y: 16.0, width: width - 120.0, height: 24.0)
             self.closeButton.frame = CGRect(x: width - sideInset - 30.0, y: 13.0, width: 30.0, height: 30.0)
             let heroFrame = View.heroFrame(width: width)
             if !component.hero.isFlying {
                 component.hero.frame = heroFrame
                 component.heroPlaced()
             }
-            var y = heroFrame.maxY + 12.0
+            var y = heroFrame.maxY + 28.0
             let gender = component.catalog.gender(of: look)
             self.genderControl.selectedSegmentIndex = gender == .boy ? 0 : 1
             self.genderControl.frame = CGRect(x: sideInset, y: y, width: width - sideInset * 2.0, height: 32.0)

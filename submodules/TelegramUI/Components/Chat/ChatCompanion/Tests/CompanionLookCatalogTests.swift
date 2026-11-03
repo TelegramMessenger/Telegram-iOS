@@ -70,7 +70,7 @@ final class CompanionLookCatalogTests: XCTestCase {
         }
         let bundled = try CompanionLookCatalog(manifest: data, resourceDirectory: directory)
         XCTAssertEqual(bundled.figures.count, 5)
-        XCTAssertEqual(bundled.hairs.count, 7)
+        XCTAssertEqual(bundled.hairs.count, 6)
         for option in bundled.figures + bundled.hairs {
             XCTAssertTrue(FileManager.default.fileExists(atPath: option.thumbnailPath), option.id)
         }

@@ -84,15 +84,6 @@
       "thumbnail": "utyan_thumb_hair_tuft.png"
     },
     {
-      "id": "spiky",
-      "gender": "boy",
-      "name": "Spiky",
-      "item": "utyan_hair_spiky.item.glb",
-      "materials": "utyan_hair_spiky_item.materials.glb",
-      "clips": {},
-      "thumbnail": "utyan_thumb_hair_spiky.png"
-    },
-    {
       "id": "ponytail",
       "gender": "girl",
       "name": "Ponytail",
