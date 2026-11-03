@@ -93,7 +93,7 @@ public final class CompanionBehavior {
         let action: () -> Void
     }
 
-    public static let sleepDelay: Double = 60.0
+    public static let sleepDelay: Double = 30.0
     /// A yawn comes before sleep: the beak opens wide with the eyes nearly shut and the head lifted, then closes.
     public static let yawnDuration: Double = 2.4
     static let reactionSpacing: Double = 1.0
