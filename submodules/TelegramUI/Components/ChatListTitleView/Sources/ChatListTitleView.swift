@@ -347,7 +347,9 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         return availableSize
     }
     
-    public func updateLayoutInternal(size: CGSize, transition: ContainedViewLayoutTransition) -> CGRect {
+    /// Lays the title out centred in `size` and returns the content's frame: the title with its lock, spinner and
+    /// status. `maxTitleWidth` shortens the title's text further, for a host that keeps it clear of buttons.
+    public func updateLayoutInternal(size: CGSize, maxTitleWidth maxTitleWidthLimit: CGFloat = .greatestFiniteMagnitude, transition: ContainedViewLayoutTransition) -> CGRect {
         self.validLayout = size
         
         var indicatorPadding: CGFloat = 0.0
@@ -366,7 +368,7 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
             maxTitleWidth -= 10.0
         }
         
-        let titleSize = self.titleNode.updateLayout(CGSize(width: max(1.0, maxTitleWidth), height: size.height))
+        let titleSize = self.titleNode.updateLayout(CGSize(width: max(1.0, min(maxTitleWidth, maxTitleWidthLimit)), height: size.height))
         
         let combinedHeight = titleSize.height
         
@@ -458,6 +460,9 @@ public final class ChatListTitleView: UIView, NavigationBarTitleView, Navigation
         var resultFrame = titleFrame
         if !self.lockView.isHidden {
             resultFrame = resultFrame.union(lockFrame)
+        }
+        if !self.activityIndicator.isHidden {
+            resultFrame = resultFrame.union(activityIndicatorFrame)
         }
         if let titleCredibilityIconView = self.titleCredibilityIconView {
             resultFrame = resultFrame.union(titleCredibilityIconView.frame)
