@@ -50,7 +50,7 @@ render layer around the frame is 2× its size) and their touch area follows the 
 Switching Boy/Girl selects that side's first figure and first hairstyle (my call). The default, and what everyone
 has before touching the screen, is Boy · regular · tuft: exactly today's Utyan.
 
-Display names (my call, English): Regular, Chubby, Muscular, Classic, Tall, Baby; hairstyles Tuft, Spiky
+Display names (my call, English): Regular, Chubby, Muscular (boys), Classic, Baby (girls); hairstyles Tuft, Spiky
 (`HAIR_BOY_001`), Ponytail (`GIRL_001`), Side swept (`GIRL_002`), Side ponytail (`obs`), Soft sweep, Double buns.
 The builder may rename after seeing them rendered.
 
