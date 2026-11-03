@@ -40,7 +40,7 @@ private final class CompanionSettingsContentComponent: Component {
 
         private let titleLabel = UILabel()
         private let closeButton = UIButton(type: .system)
-        private let genderControl = UISegmentedControl(items: ["Boy", "Girl"])
+        private let genderControl = UISegmentedControl(items: ["👦", "👧"])
         private let figureLabel = UILabel()
         private let hairLabel = UILabel()
         private let figureRow = CompanionOptionRowView()
@@ -59,6 +59,8 @@ private final class CompanionSettingsContentComponent: Component {
             self.closeButton.layer.cornerRadius = 15.0
             self.closeButton.addTarget(self, action: #selector(self.closePressed), for: .touchUpInside)
             self.genderControl.addTarget(self, action: #selector(self.genderChanged), for: .valueChanged)
+            self.genderControl.setTitleTextAttributes([.font: UIFont.systemFont(ofSize: 20.0)], for: .normal)
+            self.genderControl.accessibilityLabel = "Boy or girl"
             for (label, text) in [(self.figureLabel, "FIGURE"), (self.hairLabel, "HAIRSTYLE")] {
                 label.text = text
                 label.font = UIFont.systemFont(ofSize: 13.0, weight: .regular)
