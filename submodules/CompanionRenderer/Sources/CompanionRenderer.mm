@@ -163,6 +163,9 @@ MTLSamplerAddressMode wrap(int value) {return value==33071?MTLSamplerAddressMode
 - (std::string)resource:(NSString *)name suffix:(const char *)suffix {
     return std::string([_resources stringByAppendingPathComponent:[name stringByAppendingString:[NSString stringWithUTF8String:suffix]]].UTF8String);
 }
+- (void)preloadClip:(NSString *)clip {
+    try{_library.animation([self resource:clip suffix:".animation.glb"]);}catch(const std::exception &e){NSLog(@"Companion: %s",e.what());}
+}
 - (float)playOnce:(NSString *)clip {
     try {
         check(_model!=nullptr,"Load a character first");auto value=_library.animation([self resource:clip suffix:".animation.glb"]);

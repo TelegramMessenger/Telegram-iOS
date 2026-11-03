@@ -21,6 +21,9 @@ typedef NS_ENUM(NSInteger, CompanionComponentKind) {
 - (void)resetCamera;
 
 // Behavior. Clip and item names are bundled resources without their suffix ("utyan_kiss").
+// Reads a clip ahead of its first `playOnce`, which then does not parse it (a load may run off the main thread
+// before the renderer is first used).
+- (void)preloadClip:(NSString *)clip NS_SWIFT_NAME(preloadClip(_:));
 // Plays a clip once and returns to the loop; the result is the clip's duration in seconds, 0 if it could not play.
 - (float)playOnce:(NSString *)clip NS_SWIFT_NAME(playOnce(_:));
 // Attaches an item to the `effect` socket for one run of its clip, then removes it.

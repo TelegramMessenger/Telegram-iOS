@@ -7819,6 +7819,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         super.viewWillAppear(animated)
         self.forwardSideListAppearance(.willAppear, animated: animated)
 
+        // The companion slides in with the chat, and out with it (hidden only once it is gone).
+        self.chatDisplayNode.companionIsVisible = true
         self.walletTransferAnimationsVisible = true
         self.chatDisplayNode.historyNode.forEachVisibleMessageItemNode { itemNode in
             itemNode.unreadMessageRangeUpdated()
@@ -7997,7 +7999,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         if self.companionEventsDisposable == nil {
             self.startCompanionEvents()
         }
-        self.chatDisplayNode.companionIsVisible = true
         
         self.chatDisplayNode.historyNode.experimentalSnapScrollToItem = false
         self.chatDisplayNode.historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
@@ -8443,12 +8444,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         self.forwardSideListAppearance(.didDisappear, animated: animated)
+        self.chatDisplayNode.companionIsVisible = false
     }
     
     override public func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         self.forwardSideListAppearance(.willDisappear, animated: animated)
-        self.chatDisplayNode.companionIsVisible = false
 
         self.walletTransferAnimationsVisible = false
         

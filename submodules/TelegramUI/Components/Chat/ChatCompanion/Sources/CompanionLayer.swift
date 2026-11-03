@@ -12,6 +12,33 @@ private final class CompanionBlitState: RenderToLayerState {
     let pipelineState: MTLRenderPipelineState
 
     init?(device: MTLDevice) {
+        guard let pipeline = CompanionLayer.blitPipeline(device: device) else { return nil }
+        self.pipelineState = pipeline
+    }
+}
+
+/// Draws a `CompanionRenderer` frame through MetalEngine whenever it is marked as needing an update.
+public final class CompanionLayer: MetalEngineSubjectLayer, MetalEngineSubject {
+    public var internalData: MetalEngineSubjectInternalData?
+    public var renderer: CompanionRenderer?
+    public var deltaTime: Float = 0
+    public var active = false
+
+    override public init() { super.init(); self.isOpaque = false }
+    override public init(layer: Any) { super.init(layer: layer) }
+    required public init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private static let pipelineLock = NSLock()
+    private static var pipeline: MTLRenderPipelineState?
+
+    /// The blit pipeline, compiled once; `CompanionLayer.prepare(device:)` compiles it off the main thread
+    /// before the first frame needs it.
+    fileprivate static func blitPipeline(device: MTLDevice) -> MTLRenderPipelineState? {
+        CompanionLayer.pipelineLock.lock()
+        defer { CompanionLayer.pipelineLock.unlock() }
+        if let pipeline = CompanionLayer.pipeline {
+            return pipeline
+        }
         let source = """
         #include <metal_stdlib>
         using namespace metal;
@@ -29,21 +56,14 @@ private final class CompanionBlitState: RenderToLayerState {
         descriptor.vertexFunction = library.makeFunction(name: "companionVertex")
         descriptor.fragmentFunction = library.makeFunction(name: "companionFragment")
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        guard let pipeline = try? device.makeRenderPipelineState(descriptor: descriptor) else { return nil }
-        self.pipelineState = pipeline
+        CompanionLayer.pipeline = try? device.makeRenderPipelineState(descriptor: descriptor)
+        return CompanionLayer.pipeline
     }
-}
 
-/// Draws a `CompanionRenderer` frame through MetalEngine whenever it is marked as needing an update.
-public final class CompanionLayer: MetalEngineSubjectLayer, MetalEngineSubject {
-    public var internalData: MetalEngineSubjectInternalData?
-    public var renderer: CompanionRenderer?
-    public var deltaTime: Float = 0
-    public var active = false
-
-    override public init() { super.init(); self.isOpaque = false }
-    override public init(layer: Any) { super.init(layer: layer) }
-    required public init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    /// Compiles what the first frame needs. Safe on any thread.
+    public static func prepare(device: MTLDevice) {
+        let _ = CompanionLayer.blitPipeline(device: device)
+    }
 
     public func update(context: MetalEngineSubjectContext) {
         guard self.active, let renderer = self.renderer, self.bounds.width > 0, self.bounds.height > 0 else { return }

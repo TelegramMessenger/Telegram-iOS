@@ -65,6 +65,7 @@ public final class ChatCompanionView: UIView {
     private var previousTimestamp: CFTimeInterval = 0
     private var isVisible = false
     private var hasAppeared = false
+    private var isLoading = false
 
     public var edge: Edge = .right
     public private(set) var isTucked = false
@@ -78,6 +79,7 @@ public final class ChatCompanionView: UIView {
         super.init(frame: frame)
 
         self.characterView.isUserInteractionEnabled = false
+        self.characterView.alpha = 0
         self.characterView.layer.addSublayer(self.character)
         self.addSubview(self.characterView)
 
@@ -88,6 +90,8 @@ public final class ChatCompanionView: UIView {
 
         NotificationCenter.default.addObserver(self, selector: #selector(self.applicationStateChanged), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(self.applicationStateChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
+
+        self.load()
     }
 
     required init?(coder: NSCoder) {
@@ -97,6 +101,21 @@ public final class ChatCompanionView: UIView {
     deinit {
         self.displayLink?.invalidate()
         NotificationCenter.default.removeObserver(self)
+        if let renderer = self.renderer, ChatCompanionView.spareRenderer == nil {
+            // Kept for the next chat, which then shows its character from the first frame of its opening. The
+            // greeting is read again off the main thread first, in case a reaction's clips pushed it out.
+            self.character.renderer = nil
+            renderer.clearExpressions()
+            renderer.setLookYaw(0, pitch: 0, weight: 0)
+            ChatCompanionView.loadQueue.async {
+                renderer.preloadClip(CompanionBehavior.Rig.wave)
+                DispatchQueue.main.async {
+                    if ChatCompanionView.spareRenderer == nil {
+                        ChatCompanionView.spareRenderer = renderer
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Lifecycle
@@ -105,9 +124,13 @@ public final class ChatCompanionView: UIView {
     public func setIsVisible(_ isVisible: Bool) {
         guard isVisible != self.isVisible else { return }
         self.isVisible = isVisible
-        if isVisible {
-            self.loadIfNeeded()
-            self.character.active = self.renderer != nil
+        self.updateRendering()
+    }
+
+    private func updateRendering() {
+        if self.isVisible, let renderer = self.renderer {
+            self.character.renderer = renderer
+            self.character.active = true
             if self.displayLink == nil {
                 let target = CompanionDisplayLinkTarget()
                 target.view = self
@@ -131,23 +154,56 @@ public final class ChatCompanionView: UIView {
         }
     }
 
-    private func loadIfNeeded() {
-        guard self.renderer == nil else { return }
+    private static let loadQueue = DispatchQueue(label: "org.telegram.companion.load", qos: .userInitiated)
+    /// A loaded renderer left by a closed chat; main thread only.
+    private static var spareRenderer: CompanionRenderer?
+
+    private func attach(_ renderer: CompanionRenderer) {
+        self.renderer = renderer
+        self.behavior = CompanionBehavior(puppet: renderer)
+        self.updateRendering()
+    }
+
+    /// Loads the character off the main thread (shaders, the model, the greeting), so it never holds up the
+    /// chat it opens with; the character fades in once it is ready.
+    private func load() {
+        guard self.renderer == nil, !self.isLoading else { return }
+        if let renderer = ChatCompanionView.spareRenderer {
+            ChatCompanionView.spareRenderer = nil
+            self.attach(renderer)
+            self.characterView.alpha = 1
+            return
+        }
         let bundle = Bundle(for: CompanionRenderer.self)
         guard let path = bundle.path(forResource: "CompanionResources", ofType: "bundle"), let directory = Bundle(path: path)?.resourcePath else {
             return
         }
-        do {
-            let renderer = try CompanionRenderer(device: MetalEngine.shared.device, resourceDirectory: directory)
-            try renderer.loadDefault()
-            // The camera frames the character, effects excluded, to the whole layer; zooming in brings it back
-            // to about the frame's size, a little smaller so the wings stay inside it.
-            renderer.zoom(by: Float(ChatCompanionView.overflow * 0.78))
-            self.renderer = renderer
-            self.character.renderer = renderer
-            self.behavior = CompanionBehavior(puppet: renderer)
-        } catch {
-            self.renderer = nil
+        self.isLoading = true
+        let device = MetalEngine.shared.device
+        ChatCompanionView.loadQueue.async { [weak self] in
+            var loaded: CompanionRenderer?
+            if let renderer = try? CompanionRenderer(device: device, resourceDirectory: directory), (try? renderer.loadDefault()) != nil {
+                // The camera frames the character, effects excluded, to the whole layer; zooming in brings it back
+                // to about the frame's size, a little smaller so the wings stay inside it.
+                renderer.zoom(by: Float(ChatCompanionView.overflow * 0.78))
+                renderer.preloadClip(CompanionBehavior.Rig.wave)
+                CompanionLayer.prepare(device: device)
+                loaded = renderer
+            }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isLoading = false
+                guard let renderer = loaded else { return }
+                self.attach(renderer)
+                // Shown at once while the chat is not on screen yet; faded in when it is.
+                if self.window != nil && self.isVisible {
+                    UIView.animate(withDuration: 0.2, animations: {
+                        self.characterView.alpha = 1
+                    })
+                } else {
+                    self.characterView.alpha = 1
+                }
+            }
         }
     }
 
