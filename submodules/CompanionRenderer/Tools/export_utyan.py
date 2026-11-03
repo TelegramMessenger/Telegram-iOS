@@ -186,6 +186,11 @@ def apply_mirror(obj):
         key.data.foreach_set('co', positions)
         # A new key comes in at 1, and the action drives only some keys: "hey" would wear every expression.
         key.value = value
+    # The mirrored mesh is the evaluated mix of the keys at this frame (HEY's beak is closed then), and glTF takes
+    # its base from the vertices: every expression would open a closed beak. The vertices take the Basis.
+    if shapes:
+        mirrored.vertices.foreach_set('co', shapes[0][2])
+        mirrored.update()
     copy_key_animation(old, mirrored)
 
 
@@ -989,7 +994,8 @@ for t in idle.tracks(idle_targets, morph_ids):
         # does not have. The wings rest at their bind pose, hanging along the body as in every other copy of the duck.
         value = WING_BONES[t['node']].get(t['path'], [0, 0, 0, 1] if t['path'] == 'rotation' else [1, 1, 1])
     if t['path'] == 'weights':
-        value = [0] * len(t['morphs'])
+        # At rest the beak is closed, as HEY holds it; an expression on top scales this down and opens it.
+        value = [1 if m == 'closed' and t['node'] in ('mesh/beak', 'mesh/beak.mouth') else 0 for m in t['morphs']]
     idle_tracks.append(dict(t, times=[0, 1 / FPS], values=[value, value]))
 assert {('root', 'rotation'), ('bone/head', 'rotation'), ('bone/hand.R', 'rotation')} <= {(t['node'], t['path']) for t in idle_tracks}
 write_clip('utyan_idle', rig, idle_tracks)
