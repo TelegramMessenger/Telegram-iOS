@@ -326,6 +326,15 @@ public final class ChatCompanionView: UIView {
         guard look != self.look else { return }
         self.look = look
         self.spinsIntoNextLook = animated
+        // A new figure starts spinning at once rather than after its load; the load is worn when it lands (at the
+        // middle of the spin if it is there by then).
+        if animated, self.window != nil, let renderer = self.renderer, look.figure != renderer.figure, self.lookAtMidSpin == nil, !renderer.isSpinning {
+            if self.hairChange != nil {
+                self.hairChange = nil
+                renderer.setItemScale(1.0, socket: "hair")
+            }
+            renderer.spin(turns: ChatCompanionView.spinTurns, duration: ChatCompanionView.spinDuration)
+        }
         self.loadLookIfNeeded()
     }
 
@@ -656,9 +665,11 @@ public final class ChatCompanionView: UIView {
     }
 
     /// A finger held still this long starts the hold; the look screen opens `holdDuration` later, while a haptic
-    /// grows in strength (as a reaction's long press does). Lifting or moving the finger before that cancels it.
+    /// grows in strength over `holdHapticDuration` (as a reaction's long press does), so the sheet opens near its
+    /// peak. Lifting or moving the finger before that cancels it.
     private static let holdStartDelay: Double = 0.15
-    private static let holdDuration: Double = 0.45
+    private static let holdDuration: Double = 0.35
+    private static let holdHapticDuration: Double = 0.45
     private static let holdAllowableMovement: CGFloat = 8.0
     private weak var holdRecognizer: UILongPressGestureRecognizer?
     private var holdHaptic: Any?
@@ -679,7 +690,7 @@ public final class ChatCompanionView: UIView {
             guard !self.isTucked, self.longPressed != nil, !(self.behavior?.isAngry ?? false) else { return }
             self.holdStart = location
             if #available(iOS 13.0, *) {
-                self.holdHaptic = try? ContinuousHaptic(duration: ChatCompanionView.holdDuration)
+                self.holdHaptic = try? ContinuousHaptic(duration: ChatCompanionView.holdHapticDuration)
             }
             self.holdTimer = Foundation.Timer.scheduledTimer(withTimeInterval: ChatCompanionView.holdDuration, repeats: false, block: { [weak self] _ in
                 guard let self else { return }

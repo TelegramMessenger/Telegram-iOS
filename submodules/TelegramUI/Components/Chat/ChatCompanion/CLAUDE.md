@@ -37,13 +37,13 @@ the regular duck's clip names stand for each figure's own retargeted clips, so `
 wider figure moves its frame left (`characterWidthScale`) so it stays on screen.
 
 **Look screen.** `Chat/CompanionSettingsScreen`: a SheetComponent sheet opened by a hold on the duck: held still for 0.15s it
-starts, a `ContinuousHaptic` ramps up for 0.45s, then the sheet opens (`longPressed`); lifting first is a tap, moving
+starts, a `ContinuousHaptic` ramps up over 0.45s, and the sheet opens 0.35s in (`longPressed`); lifting first is a tap, moving
 more than 8pt cancels it. Taps get a soft haptic, the tap that angers the duck a heavy one. In a chat a stroking finger
 grows the duck by 40% from near its top right. The chat's duck lends its character to the sheet's showcase view
 (`lendCharacter(to:)` / `takeCharacterBack(from:)`), which flies up and grows with the sheet's 0.4s spring and flies
 back, in the new look, when the sheet goes; one duck is on screen at a time. On the sheet the duck does not sleep or tuck
 away, but takes taps and strokes as in a chat; a new figure spins it into the look like a cartoon quick change (`setLook(_:animated:)`: two turns
-in 0.55s by the renderer's camera, motion-blurred by averaging 2–10 renders across each frame's turn, squashed with
+in 0.55s by the renderer's camera, started on the pick without waiting for the figure's load, motion-blurred by averaging 2–10 renders across each frame's turn, squashed with
 the speed, the look applied at mid-spin); a new hairstyle alone shrinks the old one about its center and pops the
 new one out on a spring (`setItemScale(_:socket:)`).
 
