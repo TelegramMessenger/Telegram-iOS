@@ -107,6 +107,14 @@ window space from the source itself: a rect inside the item node is where the me
 which model geometry (`convert(_:to: nil)`) cannot map back to the screen. Media and round videos fly in a global
 overlay above everything, unclipped, and so does their portal.
 
+**A sent text of more than one line is drawn once, from the first frame of the flight**
+(`ChatMessageTextBubbleContentNode.animateFrom`). The input field and the bubble wrap the text at different widths, so a
+crossfade of the two shows the text over itself: past one line the bubble's text replaces the input field's snapshot
+at once. Its text node draws off the main thread, after the frame it first appears in, so the transition draws it on
+the spot (`InteractiveTextNode.displayContentsImmediately()`), or a tall text flies in an empty bubble. A text of one
+line in the bubble still crossfades from the snapshot as it always has, also when the narrower input field wrapped it.
+The portal mirror above the input panel shows the same bubble at the same place, so it adds no copy of its own.
+
 **Invariant: the history list scrolls on the bubble's vertical curve**, or the new bubble drifts against its neighbours.
 - `ChatControllerLoadDisplayNode` passes the preset's `verticalListCurve` to `ListViewScrollToItem` (`.Custom` with the
   bubble's control points under `.bezier`, `ListViewAnimationCurve.CustomSpring` under `.spring`);
