@@ -95,7 +95,7 @@ int main(int argc, char** argv) {
     auto list = figures(manifest);
     std::vector<std::string> ids;
     for (const auto& figure : list) ids.push_back(figure.id);
-    CHECK_TRUE((ids == std::vector<std::string>{"regular", "chubby", "muscular", "classic", "baby"}));
+    CHECK_TRUE((ids == std::vector<std::string>{"regular", "babyboy", "chubby", "muscular", "classic", "baby"}));
 
     AssetLibrary library;
     std::map<std::string, float> heights;

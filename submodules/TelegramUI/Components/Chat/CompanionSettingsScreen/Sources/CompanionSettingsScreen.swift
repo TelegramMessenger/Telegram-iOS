@@ -20,14 +20,16 @@ private final class CompanionSettingsContentComponent: Component {
     let context: AccountContext
     let catalog: CompanionLookCatalog
     let initialLook: CompanionLook
+    let lookKey: String
     let hero: ChatCompanionView
     let dismiss: () -> Void
     let heroPlaced: () -> Void
 
-    init(context: AccountContext, catalog: CompanionLookCatalog, initialLook: CompanionLook, hero: ChatCompanionView, dismiss: @escaping () -> Void, heroPlaced: @escaping () -> Void) {
+    init(context: AccountContext, catalog: CompanionLookCatalog, initialLook: CompanionLook, lookKey: String, hero: ChatCompanionView, dismiss: @escaping () -> Void, heroPlaced: @escaping () -> Void) {
         self.context = context
         self.catalog = catalog
         self.initialLook = initialLook
+        self.lookKey = lookKey
         self.hero = hero
         self.dismiss = dismiss
         self.heroPlaced = heroPlaced
@@ -90,8 +92,9 @@ private final class CompanionSettingsContentComponent: Component {
             self.look = look
             component.hero.setLook(look, animated: true)
             component.hero.handle(.lookChanged)
-            let _ = updateCompanionSettingsInteractively(accountManager: component.context.sharedContext.accountManager, { _ in
-                return CompanionSettings(figure: look.figure, hair: look.hair)
+            let key = component.lookKey
+            let _ = updateCompanionSettingsInteractively(accountManager: component.context.sharedContext.accountManager, { settings in
+                return settings.withLook(CompanionSettings.Look(figure: look.figure, hair: look.hair), for: key)
             }).startStandalone()
             if let size = self.lastSize {
                 self.layout(size: size)
@@ -150,7 +153,7 @@ private final class CompanionSettingsContentComponent: Component {
         /// stands left of its frame's centre (about 0.14 of the frame), so the frame moves right to center it.
         static func heroFrame(width: CGFloat) -> CGRect {
             let side = floor(width * View.heroWidthFraction)
-            return CGRect(x: floor((width - side) / 2.0 + side * 0.14), y: 116.0, width: side, height: side)
+            return CGRect(x: floor((width - side) / 2.0 + side * 0.14), y: 91.0, width: side, height: side)
         }
 
         @discardableResult
@@ -167,7 +170,7 @@ private final class CompanionSettingsContentComponent: Component {
                 component.hero.frame = heroFrame
                 component.heroPlaced()
             }
-            var y = heroFrame.maxY + 108.0
+            var y = heroFrame.maxY + 83.0
             let gender = component.catalog.gender(of: look)
             self.genderControl.selectedSegmentIndex = gender == .boy ? 0 : 1
             self.genderControl.frame = CGRect(x: sideInset, y: y, width: width - sideInset * 2.0, height: 32.0)
@@ -201,14 +204,16 @@ private final class CompanionSettingsScreenComponent: Component {
     let context: AccountContext
     let catalog: CompanionLookCatalog
     let initialLook: CompanionLook
+    let lookKey: String
     let hero: ChatCompanionView
     let heroPlaced: () -> Void
     let willDismiss: () -> Void
 
-    init(context: AccountContext, catalog: CompanionLookCatalog, initialLook: CompanionLook, hero: ChatCompanionView, heroPlaced: @escaping () -> Void, willDismiss: @escaping () -> Void) {
+    init(context: AccountContext, catalog: CompanionLookCatalog, initialLook: CompanionLook, lookKey: String, hero: ChatCompanionView, heroPlaced: @escaping () -> Void, willDismiss: @escaping () -> Void) {
         self.context = context
         self.catalog = catalog
         self.initialLook = initialLook
+        self.lookKey = lookKey
         self.hero = hero
         self.heroPlaced = heroPlaced
         self.willDismiss = willDismiss
@@ -246,7 +251,7 @@ private final class CompanionSettingsScreenComponent: Component {
             let _ = self.sheet.update(
                 transition: transition,
                 component: AnyComponent(SheetComponent(
-                    content: AnyComponent(CompanionSettingsContentComponent(context: component.context, catalog: component.catalog, initialLook: component.initialLook, hero: component.hero, dismiss: dismiss, heroPlaced: component.heroPlaced)),
+                    content: AnyComponent(CompanionSettingsContentComponent(context: component.context, catalog: component.catalog, initialLook: component.initialLook, lookKey: component.lookKey, hero: component.hero, dismiss: dismiss, heroPlaced: component.heroPlaced)),
                     style: .glass,
                     backgroundColor: .color(environment.theme.actionSheet.opaqueItemBackgroundColor),
                     animateOut: self.sheetAnimateOut,
@@ -294,7 +299,8 @@ public final class CompanionSettingsScreen: ViewControllerComponentContainer {
         case flyingOut
     }
 
-    public init?(context: AccountContext, initialLook: CompanionLook, source: ChatCompanionView) {
+    /// `lookKey` names the chat whose look the screen changes (`CompanionSettings.key(accountPeerId:peerId:)`).
+    public init?(context: AccountContext, initialLook: CompanionLook, lookKey: String, source: ChatCompanionView) {
         guard let catalog = CompanionLookCatalog.bundled() else {
             return nil
         }
@@ -303,7 +309,7 @@ public final class CompanionSettingsScreen: ViewControllerComponentContainer {
         self.source = source
         var heroPlaced: (() -> Void)?
         var willDismiss: (() -> Void)?
-        super.init(context: context, component: CompanionSettingsScreenComponent(context: context, catalog: catalog, initialLook: initialLook, hero: hero, heroPlaced: { heroPlaced?() }, willDismiss: { willDismiss?() }), navigationBarAppearance: .none)
+        super.init(context: context, component: CompanionSettingsScreenComponent(context: context, catalog: catalog, initialLook: initialLook, lookKey: lookKey, hero: hero, heroPlaced: { heroPlaced?() }, willDismiss: { willDismiss?() }), navigationBarAppearance: .none)
         self.statusBar.statusBarStyle = .Ignore
         self.navigationPresentation = .flatModal
         self.blocksBackgroundWhenInOverlay = true

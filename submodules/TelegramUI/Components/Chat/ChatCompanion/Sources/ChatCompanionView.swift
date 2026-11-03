@@ -60,7 +60,8 @@ public final class ChatCompanionView: UIView {
         case right
     }
 
-    /// `chat`: the companion in a chat. `showcase`: on the look screen, where it only lives (no sleep, no touches).
+    /// `chat`: the companion in a chat. `showcase`: on the look screen: touches work as in a chat, but it does not
+    /// sleep, tuck away or open the look screen.
     public enum Mode {
         case chat
         case showcase
@@ -223,7 +224,7 @@ public final class ChatCompanionView: UIView {
     private func attach(_ renderer: CompanionRenderer) {
         self.renderer = renderer
         let isShowcase = self.mode == .showcase
-        self.behavior = CompanionBehavior(puppet: renderer, allowsSleep: !isShowcase, reactsToTouch: !isShowcase)
+        self.behavior = CompanionBehavior(puppet: renderer, allowsSleep: !isShowcase)
         self.applyTypingTargets()
         self.updateRendering()
     }
@@ -530,9 +531,6 @@ public final class ChatCompanionView: UIView {
     // MARK: Touch
 
     public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        if self.mode == .showcase {
-            return false
-        }
         if self.isTucked {
             let visibleWidth = self.bounds.width * ChatCompanionView.tuckedVisibleFraction
             let visible = self.edge == .right
@@ -634,7 +632,7 @@ public final class ChatCompanionView: UIView {
     private static let longPressDuration: Double = 0.5
 
     @objc private func longPressGesture(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, !self.isTucked else { return }
+        guard gesture.state == .began, !self.isTucked, self.longPressed != nil else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         self.longPressed?()
     }
@@ -725,7 +723,8 @@ public final class ChatCompanionView: UIView {
         case .ended, .cancelled, .failed:
             let velocity = gesture.velocity(in: self)
             let towardEdge = self.edge == .right ? velocity.x > 900 : velocity.x < -900
-            if gesture.state == .ended && !self.isPetting && towardEdge && abs(velocity.x) > abs(velocity.y) {
+            // The look screen's duck stays where it is.
+            if self.mode == .chat && gesture.state == .ended && !self.isPetting && towardEdge && abs(velocity.x) > abs(velocity.y) {
                 self.setTucked(true)
             }
             if self.isPetting {

@@ -69,7 +69,8 @@ final class CompanionLookCatalogTests: XCTestCase {
             throw XCTSkip("Resources are not next to the sources")
         }
         let bundled = try CompanionLookCatalog(manifest: data, resourceDirectory: directory)
-        XCTAssertEqual(bundled.figures.count, 5)
+        XCTAssertEqual(bundled.figures.map(\.id), ["regular", "babyboy", "chubby", "muscular", "classic", "baby"])
+        XCTAssertEqual(bundled.figures(for: .girl).map(\.name), ["Regular", "Baby"])
         XCTAssertEqual(bundled.hairs.count, 6)
         for option in bundled.figures + bundled.hairs {
             XCTAssertTrue(FileManager.default.fileExists(atPath: option.thumbnailPath), option.id)

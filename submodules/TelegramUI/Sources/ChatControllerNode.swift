@@ -312,9 +312,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     let navigateButtons: ChatHistoryNavigationButtons
     /// The chat companion, created on the first layout of an eligible chat (`isCompanionEligible`).
     private(set) var companionView: ChatCompanionView?
-    /// The companion's look for every chat (`CompanionSettings`), as the bundle can show it.
+    /// The companion's look in this chat (`CompanionSettings`), as the bundle can show it.
     private(set) var companionLook: CompanionLook?
     private var companionSettingsDisposable: Disposable?
+    private var companionKey = ""
     var companionIsVisible = false {
         didSet {
             self.companionView?.setIsVisible(self.companionIsVisible)
@@ -327,6 +328,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         guard case .standard(.default) = self.chatPresentationInterfaceState.mode else { return false }
         guard case let .peer(peerId) = self.chatLocation, peerId.namespace == Namespaces.Peer.CloudUser, peerId != self.context.account.peerId else { return false }
         guard let user = self.chatPresentationInterfaceState.renderedPeer?.peer as? TelegramUser, user.botInfo == nil else { return false }
+        // Not with service accounts (notifications, replies, codes) or support.
+        guard !isServicePeer(user), !user.flags.contains(.isSupport) else { return false }
         return true
     }
 
@@ -337,7 +340,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     /// Utyan's look screen, opened by a long press on him; he flies into it and back.
     private func openCompanionSettings() {
         guard let controller = self.controller, let companionView = self.companionView, let look = self.companionLook,
-              let screen = CompanionSettingsScreen(context: self.context, initialLook: look, source: companionView) else {
+              let screen = CompanionSettingsScreen(context: self.context, initialLook: look, lookKey: self.companionKey, source: companionView) else {
             return
         }
         self.view.endEditing(true)
@@ -1023,7 +1026,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         
         self.navigationBar?.additionalContentNode.addSubnode(self.titleAccessoryPanelContainer)
 
-        // The companion's look is one for all chats; a change reaches the chat's duck at once.
+        // The companion's look is stored per chat; a change reaches the chat's duck at once.
+        let companionKey = CompanionSettings.key(accountPeerId: context.account.peerId.id._internalGetInt64Value(), peerId: chatLocation.peerId?.id._internalGetInt64Value() ?? 0)
+        self.companionKey = companionKey
         self.companionSettingsDisposable = (context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.companionSettings])
             |> map { sharedData -> CompanionSettings in
                 return sharedData.entries[ApplicationSpecificSharedDataKeys.companionSettings]?.get(CompanionSettings.self) ?? .defaultSettings
@@ -1031,7 +1036,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             |> distinctUntilChanged
             |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
                 guard let self, let catalog = CompanionLookCatalog.bundled() else { return }
-                let look = catalog.resolve(figure: settings.figure, hair: settings.hair)
+                let stored = settings.look(for: companionKey)
+                let look = catalog.resolve(figure: stored.figure, hair: stored.hair)
                 self.companionLook = look
                 self.companionView?.setLook(look)
             })

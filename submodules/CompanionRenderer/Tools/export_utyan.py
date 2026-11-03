@@ -75,6 +75,10 @@ def figure_slots(body, wing_l, wing_r, beak, eyes, lashes=()):
 
 FIGURES = [
     dict(id='regular', gender='boy', name='Regular'),
+    # The baby without lashes, for boys: the same copy and rig as the girls' baby.
+    dict(id='babyboy', gender='boy', name='Baby', collection='DUCK_CHMOKE_baby', root='NULL.006', rig='hand.IK.L.007',
+         body='body.016', slots=figure_slots('body.016', 'wing.L.003', 'wing.R.004', 'beak_hey_3d.019', {}),
+         split={'eye.R.025': ('eye.L', 'eye.R')}, reuse='baby', without={'lash.L', 'lash.R'}),
     dict(id='chubby', gender='boy', name='Chubby', collection='DUCK_fat', root='NULL.002', rig='hand.IK.L.006',
          body='body.015', slots=figure_slots('body.015', 'wing.L.002', 'wing.R.003', 'beak_hey_3d.018',
                                              {'eye.L.015': 'eye.L', 'eye.R.022': 'eye.R'}),
@@ -83,7 +87,7 @@ FIGURES = [
          body='body.029', slots=figure_slots('body.029', 'wing.L.011', 'wing.R.012', 'beak_hey_3d.035',
                                              {'eye.L.030': 'eye.L', 'eye.R.041': 'eye.R'}),
          parts={('beak_hey_3d.035', 'darkred.002'): 'beak.mouth', ('beak_hey_3d.035', 'white.002'): 'beak.teeth'}),
-    dict(id='classic', gender='girl', name='Classic', collection='DUCK_CHMOKE', root='NULL.009', rig='hand.IK.L.017',
+    dict(id='classic', gender='girl', name='Regular', collection='DUCK_CHMOKE', root='NULL.009', rig='hand.IK.L.017',
          body='body.020', slots=figure_slots('body.020', 'wing.L.006', 'wing.R.007', 'beak_hey_3d.029',
                                              {'eye.L.024': 'eye.L', 'eye.R.035': 'eye.R'},
                                              [('lash.L.002', 'lash.L'), ('lash.R.003', 'lash.R')]),
@@ -1274,14 +1278,31 @@ def centroid_x(obj):
 # Which side `.L` is on, as HEY's eyes say; a split mesh's halves are named the same way.
 LEFT_IS_PLUS_X = centroid_x(bpy.data.objects['eye.L.014']) > centroid_x(bpy.data.objects['eye.R.021'])
 manifest_figures = []
+prepared_figures = {}
 for spec in FIGURES:
     stem = 'utyan' if spec['id'] == 'regular' else f'utyan_{spec["id"]}'
-    clip_stems = {'utyan_idle': stem + '_idle', 'utyan_hey': stem + '_hey', 'utyan_kiss': stem + '_kiss'}
     manifest_figures.append(dict(id=spec['id'], gender=spec['gender'], name=spec['name'], model=stem + '.model.glb',
-                                 materials=stem + '.materials.glb', clips=clip_stems))
+                                 materials=stem + '.materials.glb',
+                                 clips={k: stem + k[len('utyan'):] for k in ('utyan_idle', 'utyan_hey', 'utyan_kiss')}))
+# A figure made from another's prepared meshes (`reuse`) comes after it: preparing changes the meshes in place.
+for spec in sorted(FIGURES, key=lambda f: 'reuse' in f):
+    stem = 'utyan' if spec['id'] == 'regular' else f'utyan_{spec["id"]}'
+    clip_stems = {'utyan_idle': stem + '_idle', 'utyan_hey': stem + '_hey', 'utyan_kiss': stem + '_kiss'}
     if spec['id'] == 'regular':
         continue
     isolate(spec['collection'])
+    if 'reuse' in spec:
+        figure_slot_of = {obj: slot for obj, slot in prepared_figures[spec['reuse']].items() if slot not in spec['without']}
+        for obj in prepared_figures[spec['reuse']]:
+            obj.hide_render = obj not in figure_slot_of
+        figure_profiles = {obj.name: material_profile(obj, lights) for obj in figure_slot_of}
+        raw = export_raw(spec['id'], list(figure_slot_of), HEY_FRAMES)
+        source = Document(*raw, cage_meshes=list(figure_slot_of), frame=HEY_FRAMES[0], sample=0)
+        figure = build_model(source, figure_slot_of, spec['root'], spec['rig'], spec['body'], stem, figure_profiles)
+        figure['id'] = spec['id']
+        for key, tracks in (('utyan_idle', idle_tracks), ('utyan_hey', hey_tracks), ('utyan_kiss', kiss_tracks)):
+            write_clip(clip_stems[key], figure['rig'], retarget(tracks, figure))
+        continue
     meshes = objects(list(spec['slots']) + list(spec.get('split', {})))
     drop_body_mirrors(meshes, spec['body'])
     figure_slot_of = prepare(meshes, spec['collection'], {**spec['slots'], **{k: None for k in spec.get('split', {})}},
@@ -1295,6 +1316,7 @@ for spec in FIGURES:
         for part, slot in split_sides(obj, sides, spec['collection'], beak, eyes):
             figure_slot_of[part] = slot
             split_parts[slot] = part
+    prepared_figures[spec['id']] = dict(figure_slot_of)
     figure_profiles = {obj.name: material_profile(obj, lights) for obj in figure_slot_of}
     raw = export_raw(spec['id'], list(figure_slot_of), HEY_FRAMES)
     source = Document(*raw, cage_meshes=list(figure_slot_of), frame=HEY_FRAMES[0], sample=0)

@@ -19,6 +19,19 @@
       "thumbnail": "utyan_thumb_figure_regular.png"
     },
     {
+      "id": "babyboy",
+      "gender": "boy",
+      "name": "Baby",
+      "model": "utyan_babyboy.model.glb",
+      "materials": "utyan_babyboy.materials.glb",
+      "clips": {
+        "utyan_idle": "utyan_babyboy_idle",
+        "utyan_hey": "utyan_babyboy_hey",
+        "utyan_kiss": "utyan_babyboy_kiss"
+      },
+      "thumbnail": "utyan_thumb_figure_babyboy.png"
+    },
+    {
       "id": "chubby",
       "gender": "boy",
       "name": "Chubby",
@@ -47,7 +60,7 @@
     {
       "id": "classic",
       "gender": "girl",
-      "name": "Classic",
+      "name": "Regular",
       "model": "utyan_classic.model.glb",
       "materials": "utyan_classic.materials.glb",
       "clips": {
