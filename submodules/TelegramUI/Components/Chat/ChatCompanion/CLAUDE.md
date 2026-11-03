@@ -1,6 +1,6 @@
 # Chat companion
 
-Utyan, a 3D duck living in the bottom-left corner of a private chat with a person (not bots, Saved Messages or
+Utyan, a 3D duck living in the top-right corner of a private chat (below the header panels) with a person (not bots, Saved Messages or
 secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISettings.chatCompanion`).
 
 - `CompanionBehavior`: all behavior, Foundation-only and driven by `tick(_:)`, so it is deterministic and testable.
@@ -10,7 +10,7 @@ secret chats), behind Debug Settings ▸ "Chat: companion" (`ExperimentalUISetti
 - `ChatCompanionView`: the view; `CompanionRenderer` is its puppet. Renders at 30 fps only while the chat is on
   screen (`setIsVisible`), into a layer 1.6× the frame so effects are not cut; only the character takes touches.
   A fast swipe toward its edge tucks it away, a tap brings it back.
-- Chat wiring: `ChatControllerNode` (`isCompanionEligible`, layout beside `navigateButtons`),
+- Chat wiring: `ChatControllerNode` (`isCompanionEligible`, layout below the header panels, `sidePanelTopInset`),
   `Chat/ChatControllerCompanion.swift` (typing, sends), `ChatHistoryListNode.onFreshIncomingMessages` /
   `onFreshIncomingReactions`, and both reaction-send sites.
 

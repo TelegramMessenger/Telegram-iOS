@@ -2958,17 +2958,17 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
 
         if self.isCompanionEligible && self.historyNode.rotated {
             let companionSize = CGSize(width: 92.0, height: 92.0)
-            // Bottom-left above the input panels, where the navigate buttons sit on the right; it follows them.
-            let companionMaxY = apparentNavigateButtonsFrame.maxY + 8.0
-            let companionLeftInset = sideColumnBandInsets(layout: layout, bandMinY: companionMaxY - companionSize.height, bandMaxY: companionMaxY, column: sideColumnExtent).left + chatBottomControlsCompactSideInset(bottomInset: containerInsets.bottom, deviceMetrics: layout.deviceMetrics)
-            let companionFrame = CGRect(origin: CGPoint(x: companionLeftInset + 10.0, y: companionMaxY - companionSize.height), size: companionSize)
+            // Top-right, below the navigation bar and the header panels (a pinned message); it follows them.
+            let companionMinY = sidePanelTopInset + 4.0
+            let companionRightInset = sideColumnBandInsets(layout: layout, bandMinY: companionMinY, bandMaxY: companionMinY + companionSize.height, column: sideColumnExtent).right
+            let companionFrame = CGRect(origin: CGPoint(x: layout.size.width - companionRightInset - companionSize.width - 10.0, y: companionMinY), size: companionSize)
             let companionView: ChatCompanionView
             if let current = self.companionView {
                 companionView = current
                 transition.updateFrame(view: companionView, frame: companionFrame)
             } else {
                 companionView = ChatCompanionView(frame: companionFrame)
-                companionView.edge = .left
+                companionView.edge = .right
                 self.companionView = companionView
                 self.contentContainerNode.contentNode.view.insertSubview(companionView, belowSubview: self.navigateButtons.view)
                 companionView.setIsVisible(self.companionIsVisible)

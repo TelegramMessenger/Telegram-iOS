@@ -11,7 +11,7 @@ share HEY's rest pose). Written into OUTPUT_DIR:
     utyan.model.glb                body, wings, beak (one slot per authored material), eyes; sockets on
                                    bone/beak (headwear, ears, brows, face, hair) and on root (effect)
     utyan.materials.glb            materials for every model slot
-    utyan_idle.animation.glb       the neutral pose (HEY before it waves), facing forward
+    utyan_idle.animation.glb       the neutral pose (HEY before it waves, wings down), facing forward
     utyan_hey.animation.glb        "hey": a wave (HEY frames 160...250)
     utyan_kiss.animation.glb       "kiss": an air kiss (DUCK_CHMOKE frames 160...250)
     utyan_tuft.item.glb            the default tuft, for the `hair` socket, and its materials
@@ -979,10 +979,12 @@ for t in idle.tracks(idle_targets, morph_ids):
     value = t['values'][0]
     if t['node'] in ('root', 'rig') and t['path'] == 'rotation':
         value = [0, 0, 0, 1]  # before their first key these hold the wave's -10° sway; neutral faces the camera
+    if t['node'] in ('bone/hand.L', 'bone/hand.R') and t['path'] == 'rotation':
+        value = [0, 0, 0, 1]  # HEY holds its right wing up all along; every other copy of the duck rests both at zero
     if t['path'] == 'weights':
         value = [0] * len(t['morphs'])
     idle_tracks.append(dict(t, times=[0, 1 / FPS], values=[value, value]))
-assert {('root', 'rotation'), ('bone/head', 'rotation')} <= {(t['node'], t['path']) for t in idle_tracks}
+assert {('root', 'rotation'), ('bone/head', 'rotation'), ('bone/hand.R', 'rotation')} <= {(t['node'], t['path']) for t in idle_tracks}
 write_clip('utyan_idle', rig, idle_tracks)
 
 # ================================================================ "kiss" (DUCK_CHMOKE), retargeted
