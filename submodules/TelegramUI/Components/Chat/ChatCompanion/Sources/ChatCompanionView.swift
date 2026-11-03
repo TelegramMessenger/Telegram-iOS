@@ -432,7 +432,7 @@ public final class ChatCompanionView: UIView {
     /// How far the head tilts toward a target: a moderate look down at the caret (a deeper one bows the head), less far
     /// up. A head turned to the side tilts less (`screenTargetTiltPerTurn` of it per radian of turn), as at a farther
     /// target.
-    private static let screenTargetMaxPitchDown: Float = 0.55
+    private static let screenTargetMaxPitchDown: Float = 0.4
     private static let screenTargetMaxPitchUp: Float = 0.45
     private static let screenTargetTiltPerTurn: Float = 0.6
 
