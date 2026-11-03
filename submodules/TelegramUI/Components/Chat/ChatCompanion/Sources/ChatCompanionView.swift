@@ -329,10 +329,11 @@ public final class ChatCompanionView: UIView {
     /// Depths a target on the screen is looked at from, per axis: a caret crossing the composer turns the head by
     /// about 0.3 rad, gradually along a line of text.
     private static let screenTargetYawDepth: CGFloat = 750.0
-    private static let screenTargetPitchDepth: CGFloat = 300.0
-    /// The renderer's own limits: nearly straight down at the caret, less far up. A head turned to the side tilts less
-    /// (`screenTargetTiltPerTurn` of it per radian of turn), as at a farther target.
-    private static let screenTargetMaxPitchDown: Float = 1.0
+    private static let screenTargetPitchDepth: CGFloat = 450.0
+    /// How far the head tilts toward a target: a moderate look down at the caret (a deeper one bows the head), less far
+    /// up. A head turned to the side tilts less (`screenTargetTiltPerTurn` of it per radian of turn), as at a farther
+    /// target, so the deepest look is at the composer's right end.
+    private static let screenTargetMaxPitchDown: Float = 0.55
     private static let screenTargetMaxPitchUp: Float = 0.45
     private static let screenTargetTiltPerTurn: Float = 0.6
 
