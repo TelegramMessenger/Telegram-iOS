@@ -1736,20 +1736,22 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
     public func animateFrom(sourceView: UIView, scrollOffset: CGFloat, widthDifference: CGFloat, transition: CombinedTransition) {
         self.containerNode.clipsToBounds = false
 
-        // The text is otherwise drawn off the main thread after this frame, and a tall one only arrives once the
-        // input field's copy has faded: the bubble would fly with no text in it.
-        self.textNode.textNode.displayContentsImmediately()
-
         // The input field wraps the text at its own width and the bubble at another, so past the first line the two
-        // copies are laid out differently, and crossfading them shows the text drawn over itself. The bubble's text
-        // then takes over at once; a single line, laid out alike in both, still crossfades.
-        if (self.textNode.textNode.cachedLayout?.numberOfLines ?? 0) <= 1 {
+        // copies are laid out differently, and crossfading them shows the text drawn over itself. A text of more than
+        // one line in the bubble takes over from the input field's copy at once; a single line crossfades as before
+        // (also when the narrower input field had wrapped it onto a second line).
+        let crossfadesFromSource = (self.textNode.textNode.cachedLayout?.numberOfLines ?? 0) <= 1
+        if crossfadesFromSource {
             self.containerNode.view.addSubview(sourceView)
 
             sourceView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.1, removeOnCompletion: false, completion: { [weak sourceView] _ in
                 sourceView?.removeFromSuperview()
             })
             self.textNode.textNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.08)
+        } else {
+            // The text is otherwise drawn off the main thread after this frame: with no copy to cover for it, the
+            // bubble would fly with no text in it.
+            self.textNode.textNode.displayContentsImmediately()
         }
 
         let offset = CGPoint(
@@ -1763,7 +1765,9 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
             }
             self.containerNode.clipsToBounds = true
         })
-        transition.updatePosition(layer: sourceView.layer, position: CGPoint(x: sourceView.layer.position.x - offset.x, y: sourceView.layer.position.y - offset.y))
+        if crossfadesFromSource {
+            transition.updatePosition(layer: sourceView.layer, position: CGPoint(x: sourceView.layer.position.x - offset.x, y: sourceView.layer.position.y - offset.y))
+        }
 
         if let statusNode = self.statusNode {
             statusNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.25)
