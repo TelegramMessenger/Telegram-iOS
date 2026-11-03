@@ -30,6 +30,18 @@ public struct ScrollFlight {
     /// The flight's resting place in CURRENT list coordinates.
     public var settledOffset: CGFloat { trajectory.finalOffset + coordinateShift }
 
+    /// Where a flight that bounces off an edge arrives at it: seconds after `beginTime`, and the velocity there
+    /// in points per second (offset coordinate). A bounced flight comes to rest on the edge it overshot, so the
+    /// arrival is its first sample past its resting place; nil for a flight that never passes it (a fling that
+    /// stops short, or a release already past an edge springing back to it).
+    public var edgeArrival: (time: TimeInterval, velocity: CGFloat)? {
+        let samples = self.trajectory.samples
+        guard let first = samples.first, let last = samples.last, first.offset != last.offset else { return nil }
+        let direction: CGFloat = last.offset > first.offset ? 1.0 : -1.0
+        guard let sample = samples.first(where: { ($0.offset - last.offset) * direction > 0.5 }) else { return nil }
+        return (sample.t, sample.velocity * 1000.0)
+    }
+
     /// A trajectory sample's offset in CURRENT list coordinates.
     func offset(atSampleIndex index: Int) -> CGFloat {
         trajectory.samples[index].offset + coordinateShift

@@ -24,6 +24,11 @@ service accounts such as Telegram notifications, replies or codes, support, Save
   their own (their meshes are rigid children of the beak). `ChatCompanionView` turns a point into a look from a depth per axis
   (`screenTargetYawDepth`), so the head moves gradually along a line of text. The renderer tilts the head before it
   turns it, so a turned head looks down rather than leaning.
+- A fling of the history into its newest or oldest edge knocks the duck along it and springs it back in place
+  (`bump(velocity:)`, a ~3 Hz spring taking 0.18 of the list's speed, at most 420 pt/s), waking it
+  (`.bumped`). The edge time comes from the CoreList flight's baked trajectory (`edgeBumped` on the history backend),
+  so the knock lands when the content does; the `ListViewImpl` backend never bumps. A stroke ticks a faint haptic
+  every 10pt of travel.
 - Chat wiring: `ChatControllerNode` (`isCompanionEligible`, layout below the header panels, `sidePanelTopInset`),
   `Chat/ChatControllerCompanion.swift` (typing, sends), `ChatHistoryListNode.onFreshIncomingMessages` /
   `onFreshIncomingReactions`, and both reaction-send sites.
@@ -38,7 +43,8 @@ wider figure moves its frame left (`characterWidthScale`) so it stays on screen.
 
 **Look screen.** `Chat/CompanionSettingsScreen`: a SheetComponent sheet opened by a hold on the duck: held still for 0.15s it
 starts, a `ContinuousHaptic` ramps up over 0.45s, and the sheet opens 0.35s in (`longPressed`); lifting first is a tap, moving
-more than 8pt cancels it. Taps get a soft haptic, the tap that angers the duck a heavy one. In a chat a stroking finger
+more than 8pt cancels it. Taps get a soft haptic, the tap that angers the duck a heavy one; on the sheet a pick (an
+option or the gender) clicks. In a chat a stroking finger
 grows the duck by 40% from near its top right. The chat's duck lends its character to the sheet's showcase view
 (`lendCharacter(to:)` / `takeCharacterBack(from:)`), which flies up and grows with the sheet's 0.4s spring and flies
 back, in the new look, when the sheet goes; one duck is on screen at a time. On the sheet the duck does not sleep or tuck

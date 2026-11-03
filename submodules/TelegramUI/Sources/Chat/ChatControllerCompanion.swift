@@ -25,6 +25,9 @@ extension ChatControllerImpl {
         self.chatDisplayNode.historyNode.onFreshIncomingMessages = { [weak self] hasSticker in
             self?.chatDisplayNode.companionHandle(.incomingMessage(isSticker: hasSticker))
         }
+        self.chatDisplayNode.historyNode.onEdgeBump = { [weak self] velocity in
+            self?.chatDisplayNode.companionView?.bump(velocity: velocity)
+        }
         self.chatDisplayNode.historyNode.onFreshIncomingReactions = { [weak self] reactions in
             for reaction in reactions {
                 if case let .builtin(value) = reaction {

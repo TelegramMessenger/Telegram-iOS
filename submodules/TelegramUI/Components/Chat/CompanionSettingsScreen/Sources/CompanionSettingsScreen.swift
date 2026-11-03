@@ -52,6 +52,7 @@ private final class CompanionSettingsContentComponent: Component {
         private var component: CompanionSettingsContentComponent?
         private var look: CompanionLook?
         private var lastSize: CGSize?
+        private let haptic = HapticFeedback()
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -90,6 +91,8 @@ private final class CompanionSettingsContentComponent: Component {
             let look = component.catalog.resolve(figure: requested.figure, hair: requested.hair)
             guard look != self.look else { return }
             self.look = look
+            // A pick (an option or the gender) clicks lightly.
+            self.haptic.tap()
             component.hero.setLook(look, animated: true)
             component.hero.handle(.lookChanged)
             let key = component.lookKey

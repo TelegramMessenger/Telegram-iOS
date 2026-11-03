@@ -252,6 +252,9 @@ For TelegramUI's `CoreListChatHistoryBackend` and the News feeds:
 - `viewportAnimationOffset`: what a pass's viewport track still adds to the content host's `bounds.origin.y` (model
   clock), a flight's motion excluded; a view on a content motion mirror reads its mirror's presented motion less this
   as the flight's part, which a later pass does not fold into its own track (`ViewportAnimationOffsetTests`).
+- `onScrollFlightChanged` (a flight starts, re-bakes, splices or ends; `.keyframe` only) and
+  `ScrollFlight.edgeArrival` (when and how fast a bouncing flight reaches its edge: its first sample past its
+  resting place): the chat's companion bump (`CoreListChatHistoryBackend.edgeBumped`).
 - `isScrollDecelerating` (at `didEndDragging`, every mode); `isScrollFlightActive` (`.keyframe` only);
   `didEndScrolling` fires when a flight ends AND when `.stepped`/UIKit deceleration rests
   (`onDidEndDecelerating`; `SteppedDecelerationEndTests`).

@@ -30,6 +30,8 @@ public enum CompanionEvent: Equatable {
     case petting(Bool)
     /// The user picked a new look for the companion (the view spins it into the look).
     case lookChanged
+    /// The chat's history hit its newest or oldest edge with momentum (the view springs the duck in place).
+    case bumped
 }
 
 /// The feeling a reaction emoji maps to.
@@ -253,6 +255,9 @@ public final class CompanionBehavior {
             self.setPetting(value)
         case .lookChanged:
             // The look screen spins the duck into its new look; nothing else is played.
+            break
+        case .bumped:
+            // The view springs the duck; a sleeping one wakes (above).
             break
         }
         self.updateLook()

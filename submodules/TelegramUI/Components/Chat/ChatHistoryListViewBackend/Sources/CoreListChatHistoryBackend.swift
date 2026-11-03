@@ -353,6 +353,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     var endedInteractiveDragging: (CGPoint) -> Void = { _ in }
     var didEndScrolling: ((Bool) -> Void)? = nil
     var didEndScrollingWithOverscroll: (() -> Void)? = nil
+    var edgeBumped: ((CGFloat) -> Void)?
+    private var edgeBumpTimer: Foundation.Timer?
     // Straight through to the scroll engine's own release hook — no state of ours in between, so the
     // predicate is evaluated at the release rather than at some earlier moment we cached.
     var shouldStopScrolling: ((CGFloat) -> Bool)? {
@@ -781,6 +783,23 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // gates its history dequeue on isNodeLoaded, mirroring ListViewImpl's eager view load.
         let _ = self.view
         self.view.addSubview(self.coreList)
+
+        // A flight that bounces off an edge bumps when the content gets there. Each re-bake replaces the
+        // schedule; a flight caught before the edge, or re-baked away from it, bumps nothing.
+        self.coreList.onScrollFlightChanged = { [weak self] flight in
+            guard let self else { return }
+            self.edgeBumpTimer?.invalidate()
+            self.edgeBumpTimer = nil
+            guard let flight, self.edgeBumped != nil, let arrival = flight.edgeArrival else { return }
+            let delay = flight.beginTime + arrival.time - CACurrentMediaTime()
+            guard delay > -0.02 else { return }
+            let velocity = self.rotated ? arrival.velocity : -arrival.velocity
+            self.edgeBumpTimer = Foundation.Timer.scheduledTimer(withTimeInterval: max(0.0, delay), repeats: false, block: { [weak self] _ in
+                guard let self else { return }
+                self.edgeBumpTimer = nil
+                self.edgeBumped?(velocity)
+            })
+        }
 
         self.coreList.onUserScrollDelta = { [weak self] delta, timestamp in
             guard let self, !self.globalIgnoreScrollingEvents else { return }

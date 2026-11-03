@@ -100,6 +100,11 @@ public final class ChatCompanionView: UIView {
     private var pettingDistance: CGFloat = 0
     private var pettingDirection: CGFloat = 0
     private var pettingReversals = 0
+    /// A stroke ticks a faint haptic every `strokeTickDistance` of travel, at most every `strokeTickInterval`.
+    private static let strokeTickDistance: CGFloat = 10.0
+    private static let strokeTickInterval: Double = 0.035
+    private var strokeTickTravel: CGFloat = 0
+    private var lastStrokeTick: Double = 0
     private var isPetting = false
     private var userTypingTarget: CGPoint?
     /// Where the composer's caret is now, in this view's coordinates; nil while the composer is not focused. Read on
@@ -366,6 +371,40 @@ public final class ChatCompanionView: UIView {
         self.hairChange = change
     }
 
+    /// The chat's history hit an edge with momentum: the duck is knocked along the hit (`velocity` in points per
+    /// second, positive downward) and springs back in place; a sleeping one wakes.
+    public func bump(velocity: CGFloat) {
+        guard self.mode == .chat, !self.isTucked, self.renderer != nil else { return }
+        let kick = max(-ChatCompanionView.bumpMaxKick, min(ChatCompanionView.bumpMaxKick, velocity * ChatCompanionView.bumpKickShare))
+        guard abs(kick) > 20.0 else { return }
+        self.bumpVelocity += kick
+        self.behavior?.handle(.bumped)
+    }
+
+    /// A lightly damped spring: about 3 Hz, so a bump overshoots a couple of times and settles in under a second.
+    private static let bumpStiffness: CGFloat = 360.0
+    private static let bumpDamping: CGFloat = 9.0
+    /// The share of the list's speed the duck takes, and the most it takes (a 1600 pt/s hit moves it ~13pt).
+    private static let bumpKickShare: CGFloat = 0.18
+    private static let bumpMaxKick: CGFloat = 420.0
+    private var bumpOffset: CGFloat = 0
+    private var bumpVelocity: CGFloat = 0
+
+    private func updateBump(_ delta: Double) {
+        guard self.bumpOffset != 0 || self.bumpVelocity != 0 else { return }
+        let steps = max(1, Int(ceil(delta / (1.0 / 240.0))))
+        let dt = CGFloat(delta) / CGFloat(steps)
+        for _ in 0 ..< steps {
+            let acceleration = -ChatCompanionView.bumpStiffness * self.bumpOffset - ChatCompanionView.bumpDamping * self.bumpVelocity
+            self.bumpVelocity += acceleration * dt
+            self.bumpOffset += self.bumpVelocity * dt
+        }
+        if abs(self.bumpOffset) < 0.05 && abs(self.bumpVelocity) < 2.0 {
+            self.bumpOffset = 0
+            self.bumpVelocity = 0
+        }
+    }
+
     /// Petted, the duck grows by this much, easing in and out.
     private static let pettedScale: CGFloat = 1.4
     private var petScale: CGFloat = 1.0
@@ -407,7 +446,7 @@ public final class ChatCompanionView: UIView {
         let pet = self.petScale
         // The duck grows from near its top right, so it grows left and down and stays on screen in its corner.
         let anchor = CGPoint(x: self.bounds.width * 0.35, y: -self.bounds.height * 0.3)
-        let transform = CGAffineTransform(translationX: anchor.x * (1.0 - pet), y: anchor.y * (1.0 - pet))
+        let transform = CGAffineTransform(translationX: anchor.x * (1.0 - pet), y: anchor.y * (1.0 - pet) + self.bumpOffset)
             .scaledBy(x: pet * (1.0 - 0.28 * speed), y: pet * (1.0 + 0.1 * speed))
         if self.characterView.transform != transform {
             self.characterView.transform = transform
@@ -475,6 +514,7 @@ public final class ChatCompanionView: UIView {
         self.character.deltaTime = self.renderer == nil ? 0 : Float(delta)
         self.character.setNeedsUpdate()
         self.updatePetScale(delta)
+        self.updateBump(delta)
         self.updateSpin()
         self.updateHairChange(delta)
         let smooth = self.isPanning
@@ -781,6 +821,7 @@ public final class ChatCompanionView: UIView {
             self.pettingDistance = 0
             self.pettingDirection = 0
             self.pettingReversals = 0
+            self.strokeTickTravel = 0
             self.look(toward: location)
         case .changed:
             let delta = gesture.translation(in: self)
@@ -794,6 +835,15 @@ public final class ChatCompanionView: UIView {
                 }
                 self.pettingDirection = direction
                 self.pettingDistance += abs(delta.x) + abs(delta.y)
+            }
+            self.strokeTickTravel += hypot(delta.x, delta.y)
+            let now = CACurrentMediaTime()
+            if self.strokeTickTravel >= ChatCompanionView.strokeTickDistance && now - self.lastStrokeTick >= ChatCompanionView.strokeTickInterval {
+                self.strokeTickTravel = 0
+                self.lastStrokeTick = now
+                if !self.isTucked && !(self.behavior?.isAngry ?? false) {
+                    self.haptic.impact(.soft, intensity: 0.2)
+                }
             }
             if !self.isPetting && (self.pettingReversals >= 2 || self.pettingDistance > self.bounds.width * 1.5) {
                 self.isPetting = true

@@ -205,6 +205,15 @@ final class CompanionBehaviorTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(self.puppet.pulses.filter { $0 == "mesh/eye.L|closed_t" }.count, 2)
     }
 
+    func testABumpOfTheChatWakesIt() {
+        self.run(CompanionBehavior.sleepDelay + CompanionBehavior.yawnDuration + 1)
+        XCTAssertEqual(self.behavior.mood, .asleep)
+        let clips = self.puppet.clips
+        self.behavior.handle(.bumped)
+        XCTAssertEqual(self.behavior.mood, .awake)
+        XCTAssertEqual(self.puppet.clips, clips, "the view springs it; nothing is played")
+    }
+
     func testTypingKeepsItAwake() {
         self.behavior.handle(.peerTyping(true))
         self.run(CompanionBehavior.sleepDelay + 5)

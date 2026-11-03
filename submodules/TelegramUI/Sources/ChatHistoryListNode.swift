@@ -489,6 +489,11 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     var onFreshIncomingMessages: ((_ hasSticker: Bool) -> Void)?
     /// Reactions the peer has just put on the account's messages.
     var onFreshIncomingReactions: (([MessageReaction.Reaction]) -> Void)?
+    /// The history's momentum hit its newest or oldest edge (`ChatHistoryListViewBackend.edgeBumped`).
+    var onEdgeBump: ((CGFloat) -> Void)? {
+        get { return self.listView.edgeBumped }
+        set { self.listView.edgeBumped = newValue }
+    }
     static let fixedAdMessageStableId: UInt32 = UInt32.max - 5000
 
     private let listView: ChatHistoryListViewBackend

@@ -156,6 +156,9 @@ public protocol ChatHistoryListViewBackend: ASDisplayNode {
     var endedInteractiveDragging: (CGPoint) -> Void { get set }
     var didEndScrolling: ((Bool) -> Void)? { get set }
     var didEndScrollingWithOverscroll: (() -> Void)? { get set }
+    /// The list's momentum hit its newest or oldest edge: the content's speed there, in screen points per second,
+    /// downward positive. Fired when the content reaches the edge. CoreList only; `ListViewImpl` never fires it.
+    var edgeBumped: ((CGFloat) -> Void)? { get set }
     // Consulted once at each interactive release, with the release velocity, BEFORE the backend decides
     // whether momentum follows; `true` releases the list as if the finger had come to rest, while an
     // overscrolled release still springs back. Pre-existing on `ListViewImpl`
@@ -312,6 +315,11 @@ extension ListViewImpl: ChatHistoryListViewBackend {
     }
 
     public var holdsOverscrollActionDuringDrag: Bool { return false }
+
+    public var edgeBumped: ((CGFloat) -> Void)? {
+        get { return nil }
+        set {}
+    }
 
     // The one backend where the pan and the list share a view: `ListView.swift:526` adds
     // `scroller.panGestureRecognizer` to `self.view`.

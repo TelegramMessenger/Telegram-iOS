@@ -853,6 +853,9 @@ public final class CoreVirtualListView: UIView {
     public var onUserScrollDelta: ((_ delta: CGFloat, _ timestamp: CFTimeInterval) -> Void)?
     // Fired after each user-scroll rebalance so a host can recompute its visible index range.
     public var onVisibleWindowChanged: (() -> Void)?
+    /// Fires when a momentum flight starts, is re-baked or spliced, or ends (`nil`), after the list's own handling.
+    /// Only a `.keyframe` engine flies.
+    public var onScrollFlightChanged: ((ScrollFlight?) -> Void)?
     /// The display area floating attachments are clamped into, when it is not the content insets: a header
     /// whose lower part scrolls away with the content keeps the content insets at rest (`insets`), but wants
     /// its floating attachments under what is still on screen. nil means the content insets. Set through
@@ -1247,6 +1250,7 @@ public final class CoreVirtualListView: UIView {
             if wasFlying && flight == nil {
                 self.didEndScrolling?()
             }
+            self.onScrollFlightChanged?(flight)
         }
         container.backgroundColor = .clear
         container.clipsToBounds = false
