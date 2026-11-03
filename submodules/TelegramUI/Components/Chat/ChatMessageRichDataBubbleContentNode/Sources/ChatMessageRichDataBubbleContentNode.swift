@@ -817,7 +817,14 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                 // A code block reads as a highlighted table row, not as an accent-tinted quote — the same fill a
                 // filled table cell gets, except in an outgoing bubble of a dark theme: that bubble is coloured, and
                 // its accent is white, so the code takes the darker fill a plain message's code block has there.
-                let codeBlockBackgroundColor = !isIncoming && isDark ? UIColor(white: 0.0, alpha: 0.1) : tableHeaderColor
+                let codeBlockBackgroundColor = !isIncoming && isDark ? UIColor(white: 0.0, alpha: 0.2) : tableHeaderColor
+                // The cached syntax highlight is libprisma's light palette; under light text it is recoloured to read on
+                // this bubble under the code band.
+                let codeSyntaxPalette = MessageSyntaxHighlightPalette(
+                    textColor: messageTheme.primaryTextColor,
+                    bubbleFills: [messageTheme.bubble.withWallpaper.fill, messageTheme.bubble.withoutWallpaper.fill],
+                    blockFillColor: codeBlockBackgroundColor
+                )
 
                 let checkboxFill = isIncoming ? item.presentationData.theme.theme.list.itemCheckColors.fillColor : messageTheme.accentControlColor
                 var checkboxForeground = isIncoming ? item.presentationData.theme.theme.list.itemCheckColors.foregroundColor : item.presentationData.theme.theme.list.itemCheckColors.foregroundColor
@@ -870,7 +877,8 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                     neutralButtonBackgroundColor: tableHeaderColor,
                     neutralButtonForegroundColor: isIncoming ? messageTheme.primaryTextColor : messageTheme.accentControlColor,
                     unsupportedPillFillColor: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper),
-                    unsupportedPillPrimaryColor: serviceColor.primaryText
+                    unsupportedPillPrimaryColor: serviceColor.primaryText,
+                    codeSyntaxPalette: codeSyntaxPalette
                 )
                 
                 var hasDraft = false

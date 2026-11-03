@@ -220,7 +220,7 @@ A V2 `.table` block's item frame is **full-width / flush** with the bubble inter
 
 A `.preformatted` block renders as a **plain, square, `codeBlockBackgroundColor` rectangle spanning its container's interior edge to edge**, with its monospace text — and a **bold, lowercased language line above it** — at exactly the x a paragraph occupies at that nesting level. So the band's interior side padding IS the paragraph inset; it is not a code-block constant. No accent bar, no tint, no corner radius: a code block reads as a highlighted table row, not as a quote variant (it was one, from the 2026-07-06 reskin until 2026-08-18).
 
-The message hosts pass `codeBlockBackgroundColor` the same value they give `tableHeaderColor`, except in an outgoing bubble of a dark theme: there the accent is white, so `tableHeaderColor` is a white wash, and the code takes black 10%, the fill a plain message's code block has on that bubble (`ChatMessageTextBubbleContentNode`'s `codeBlockFillColor`; the long-press Send preview does the same). The field is **revived, not new** — V2 stopped reading it in the July reskin while V1 full-page Instant View still does, so the presets in `InstantPageTheme.swift` are untouched and V1 is unaffected.
+The message hosts pass `codeBlockBackgroundColor` the same value they give `tableHeaderColor`, except in an outgoing bubble of a dark theme: there the accent is white, so `tableHeaderColor` is a white wash, and the code takes black 20%, the fill a plain message's code block has on that bubble (20% rather than 10% so the syntax colours have room to stay apart, see "Syntax highlighting") (`ChatMessageTextBubbleContentNode`'s `codeBlockFillColor`; the long-press Send preview does the same). The field is **revived, not new** — V2 stopped reading it in the July reskin while V1 full-page Instant View still does, so the presets in `InstantPageTheme.swift` are untouched and V1 is unaffected.
 
 ### Non-obvious invariants
 
@@ -275,9 +275,18 @@ generation exactly as the text bubble does — extract specs, read
   and whether a `storeLocallyDerivedData` write bumps that is Postbox's business — without the clause a
   newly-arrived highlight can be computed, persisted, and never painted, because the node keeps serving the
   layout it cached before the job finished.
-- **The palette is libprisma's LIGHT one everywhere**, including dark mode, because that is what the message
-  path has always baked and it keeps the editor WYSIWYG against the sent message. libprisma ships a dark
-  palette that nothing uses.
+- **The cache stores libprisma's LIGHT palette everywhere**, including dark mode, because that is what the message
+  path has always baked and it keeps the editor WYSIWYG against the sent message. **The bubbles recolour it at
+  display time** (`MessageSyntaxHighlightPalette`, TextFormat; issue #136): under light text each of the seven
+  stored colours names a token kind, which is drawn in libprisma's dark-palette colour for it, lightened (hue
+  kept) until it reads at 4.5:1 on the bubble's gradient under the block's fill (at 0.8 of the text's own contrast
+  where the text reads below 5.6:1). Under dark text the stored colours are shown as they are, and so they are
+  where that target would fall below 3:1 (`minimumTarget`), as on the Day theme's blue outgoing bubble, where
+  white text itself reads at 2.2:1 and the tokens could only become pastels as faint as the text. The floor goes
+  by contrast, not by theme: a Night accent whose outgoing bubble leaves white text below 3.75:1 keeps the stored
+  colours as well, and a Day theme with a dark custom bubble takes a palette. The plain bubble passes it to
+  `stringWithAppliedEntities(codeSyntaxPalette:)`, the rich one through `InstantPageTheme.codeSyntaxPalette`; the
+  composer, full-page Instant View and gallery and story captions show the stored colours.
 
 The editor half — the authorable language field and the host-provided highlighter seam — is in the
 RichTextEditor's own `CLAUDE.md`.
