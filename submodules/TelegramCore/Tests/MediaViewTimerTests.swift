@@ -87,6 +87,15 @@ final class MediaViewTimerTests: XCTestCase {
         }
     }
 
+    func testTimedVideoWithNonFiniteDurationStaysSecretAfterOpening() {
+        for duration in [Double.nan, Double.infinity, 1e12] {
+            let received = self.message([AutoremoveTimeoutMessageAttribute(timeout: 10, countdownBeginTime: nil)], media: [self.video(duration: duration)], peerId: self.secretChatPeerId)
+            let watched = self.opened(received)
+            XCTAssertEqual(watched.autoremoveAttribute?.timeout, 10, "\(duration)")
+            XCTAssertTrue(watched.containsSecretMedia, "\(duration)")
+        }
+    }
+
     func testTimedVideoInSecretChatIsSecretAfterOpening() {
         for timer in self.mediaTimers {
             let received = self.message([AutoremoveTimeoutMessageAttribute(timeout: timer, countdownBeginTime: nil)], media: [self.video(duration: 62)], peerId: self.secretChatPeerId)

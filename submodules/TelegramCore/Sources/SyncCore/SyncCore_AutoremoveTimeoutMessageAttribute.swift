@@ -113,9 +113,10 @@ func mediaTimerDuration(media: [Media]) -> Double? {
 }
 
 /// The timeout a media timer stores once the recipient opens the media: at least the media's duration, so that
-/// the countdown outlasts playback. View once is left as it is.
+/// the countdown outlasts playback. View once is left as it is, and so is a timer whose media reports a duration out of
+/// range: clamping it would stop the raised timer from matching the duration in `isMediaViewTimer`.
 func mediaTimerTimeoutOnOpening(timeout: Int32, mediaDuration: Double?) -> Int32 {
-    if let mediaDuration, timeout != viewOnceTimeout {
+    if let mediaDuration, mediaDuration.isFinite, mediaDuration < Double(Int32.max), timeout != viewOnceTimeout {
         return max(timeout, Int32(mediaDuration))
     }
     return timeout
