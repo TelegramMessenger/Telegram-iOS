@@ -688,6 +688,9 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
 
         deinit {
             self.contextSourceNode.addSubnode(self.contextSourceNode.contentNode)
+            // The transition node that holds a media flight can go mid-flight (an in-place topic switch), without the
+            // flight ending; its overlay must not stay.
+            self.overlayController?.dismiss()
         }
 
         func updateLayout(size: CGSize) {
@@ -700,8 +703,12 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
                 portalTargetView.view.layer.allowsGroupOpacity = true
                 portalTargetView.view.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.14, delay: 0.14)
                 
-                self.portalSourceView.layer.allowsGroupOpacity = true
-                self.portalSourceView.layer.animateAlpha(from: 0.01, to: 1.0, duration: 0.1, delay: 0.12)
+                // Media and round videos fade in above everything instead (below): under the panels' glass the message
+                // is shown from the first frame, as the portal above the input panel shows it.
+                if self.overlayController == nil {
+                    self.portalSourceView.layer.allowsGroupOpacity = true
+                    self.portalSourceView.layer.animateAlpha(from: 0.01, to: 1.0, duration: 0.1, delay: 0.12)
+                }
             }
             
             let verticalDuration: Double = self.parameters.duration
@@ -738,6 +745,10 @@ public final class ChatMessageTransitionNodeImpl: ASDisplayNode, ChatMessageTran
                 self.overlayPortalView = overlayPortalView
                 self.overlayPortalClippingView = overlayPortalClippingView
                 self.portalSourceView.addPortal(view: overlayPortalView)
+
+                // As the message did when it flew in the overlay itself (a portal does not follow its source's alpha).
+                overlayPortalClippingView.layer.allowsGroupOpacity = true
+                overlayPortalClippingView.layer.animateAlpha(from: 0.01, to: 1.0, duration: 0.1, delay: 0.12)
             }
 
             switch self.source {

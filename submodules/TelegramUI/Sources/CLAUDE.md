@@ -111,8 +111,11 @@ topics strip), past its first frames when its source is drawn over them. The lin
   the message is under the panels' glass, as it is once it lands; clipping a copy in the overlay alone would have it pop
   in under the glass as it lands. **A portal renders nothing of a source drawn above it** (measured: a `_UIPortalView`
   below its source in the same window stays empty), so the message cannot fly in the overlay with its portal in the
-  chat; every portal in the transition is above its source. Media starts at the line (the media editor has closed by
-  the time its preview takes off); a round video's camera starts at its own top, as above.
+  chat; every portal in the transition is above its source. The overlay portal fades in at 0.12 s as the overlay copy
+  used to; the copy in the chat does not fade, so under the glass the message shows from the first frame. Media starts
+  at the line: the media editor has closed by the time its preview takes off, and the attachment sheet has slid below
+  the panels (a cell in its top row loses only what the panel covers). A round video's camera starts at its own top,
+  as above (not recorded: the simulator has no camera).
 
 **A sent text of more than one line is drawn once, from the first frame of the flight**
 (`ChatMessageTextBubbleContentNode.animateFrom`). The input field and the bubble wrap the text at different widths, so a
