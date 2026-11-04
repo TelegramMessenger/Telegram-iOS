@@ -54,6 +54,7 @@ import WalletSendScreen
 import PasscodeCore
 import LiquidGlassShapes
 import MTProtoRustEngine
+import ChatMediaSend
 
 #if DEBUG
 import AlertComponent
@@ -815,6 +816,12 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             return UIApplication.shared.canOpenURL(url)
         }, openUrl: { url in
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
+        })
+        Queue.concurrentBackgroundQueue().after(30.0, {
+            let removedSize = chatMediaSendRemoveStaleConvertedMedia()
+            if removedSize != 0 {
+                Logger.shared.log("App", "Removed \(removedSize) bytes of stale converted media")
+            }
         })
         setContextMenuControllerProvider { arguments in
             return ContextMenuControllerImpl(arguments)

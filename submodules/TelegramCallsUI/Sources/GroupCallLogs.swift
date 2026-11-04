@@ -5,8 +5,11 @@ public func groupCallLogsPath(account: Account) -> String {
     return account.basePath + "/group-calls"
 }
 
-func cleanupGroupCallLogs(account: Account) {
-    let path = groupCallLogsPath(account: account)
+// Every group call writes a log and, when it ends, its stats (`.log.json`) here; Storage Usage neither counts nor clears
+// the folder, so allocating a call's log keeps only the newest files.
+let groupCallLogsLimit = 20
+
+func cleanupGroupCallLogs(path: String) {
     let fileManager = FileManager.default
     if !fileManager.fileExists(atPath: path, isDirectory: nil) {
         try? fileManager.createDirectory(atPath: path, withIntermediateDirectories: true, attributes: nil)
@@ -24,10 +27,9 @@ func cleanupGroupCallLogs(account: Account) {
             }
         }
     }
-    let callLogsLimit = 20
-    if count > callLogsLimit {
+    if count > groupCallLogsLimit {
         oldest.sort(by: { $0.1 > $1.1 })
-        while oldest.count > callLogsLimit {
+        while oldest.count > groupCallLogsLimit {
             try? fileManager.removeItem(atPath: oldest[oldest.count - 1].0.path)
             oldest.removeLast()
         }
@@ -35,9 +37,11 @@ func cleanupGroupCallLogs(account: Account) {
 }
 
 public func allocateCallLogPath(account: Account) -> String {
-    let path = groupCallLogsPath(account: account)
-    
-    let _ = try? FileManager.default.createDirectory(at: URL(fileURLWithPath: path), withIntermediateDirectories: true, attributes: nil)
+    return allocateGroupCallLogPath(basePath: groupCallLogsPath(account: account))
+}
+
+func allocateGroupCallLogPath(basePath path: String) -> String {
+    cleanupGroupCallLogs(path: path)
     
     let name = "log-\(Date())".replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
     
