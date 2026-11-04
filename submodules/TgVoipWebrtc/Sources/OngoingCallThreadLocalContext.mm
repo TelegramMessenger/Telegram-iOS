@@ -1706,6 +1706,36 @@ static tgcalls::DataSaving callControllerDataSavingForType(OngoingCallDataSaving
     }
 }
 
+#ifndef NDEBUG
+namespace {
+
+// Debug builds only: the calls' WebRTC log, mirrored to stdout, for a developer tool that launched the app
+// with TG_LOG_TO_CONSOLE=1 and reads its stdout (`xcrun devicectl device process launch --console`). The
+// call log files themselves are in the app group container, which device tools cannot read.
+class ConsoleCallLogSink : public rtc::LogSink {
+public:
+    void OnLogMessage(const std::string &message) override {
+        fputs(message.c_str(), stdout);
+        fflush(stdout);
+    }
+};
+
+}
+#endif
+
+static void installConsoleCallLogSinkIfRequested() {
+#ifndef NDEBUG
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        const char *value = getenv("TG_LOG_TO_CONSOLE");
+        if (value != NULL && strcmp(value, "1") == 0) {
+            static ConsoleCallLogSink *sink = new ConsoleCallLogSink();
+            rtc::LogMessage::AddLogToStream(sink, rtc::LS_INFO);
+        }
+    });
+#endif
+}
+
 @implementation OngoingCallThreadLocalContextWebrtc
 
 static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
@@ -1715,6 +1745,7 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
 }
 
 + (void)setupLoggingFunction:(void (*)(NSString *))loggingFunction {
+    installConsoleCallLogSinkIfRequested();
     InternalVoipLoggingFunction = loggingFunction;
     tgcalls::SetLoggingFunction([](std::string const &string) {
         if (InternalVoipLoggingFunction) {
@@ -2502,6 +2533,7 @@ encryptDecrypt:(NSData * _Nullable (^ _Nullable)(NSData * _Nonnull, int64_t, boo
 useReferenceImpl:(bool)useReferenceImpl {
     self = [super init];
     if (self != nil) {
+        installConsoleCallLogSinkIfRequested();
         _queue = queue;
 
         _sinks = [[NSMutableDictionary alloc] init];
@@ -2518,6 +2550,7 @@ useReferenceImpl:(bool)useReferenceImpl {
         }
         
         tgcalls::VideoContentType _videoContentType;
+        bool iosInAppScreencast = false;
         switch (videoContentType) {
             case OngoingGroupCallVideoContentTypeGeneric: {
                 _videoContentType = tgcalls::VideoContentType::Generic;
@@ -2525,6 +2558,11 @@ useReferenceImpl:(bool)useReferenceImpl {
             }
             case OngoingGroupCallVideoContentTypeScreencast: {
                 _videoContentType = tgcalls::VideoContentType::Screencast;
+                break;
+            }
+            case OngoingGroupCallVideoContentTypeScreencastInApp: {
+                _videoContentType = tgcalls::VideoContentType::Screencast;
+                iosInAppScreencast = true;
                 break;
             }
             case OngoingGroupCallVideoContentTypeNone: {
@@ -2639,6 +2677,7 @@ useReferenceImpl:(bool)useReferenceImpl {
             .disableAudioInput = disableAudioInput,
             .ios_enableSystemMute = enableSystemMute,
             .videoContentType = _videoContentType,
+            .iosInAppScreencast = iosInAppScreencast,
             .videoCodecPreferences = videoCodecPreferences,
             .initialEnableNoiseSuppression = enableNoiseSuppression,
             .requestMediaChannelDescriptions = [requestMediaChannelDescriptions](std::vector<uint32_t> const &ssrcs, std::function<void(std::vector<tgcalls::MediaChannelDescription> &&)> completion) -> std::shared_ptr<tgcalls::RequestMediaChannelDescriptionTask> {
