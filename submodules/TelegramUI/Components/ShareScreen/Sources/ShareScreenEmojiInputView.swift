@@ -53,6 +53,8 @@ final class ShareScreenEmojiInputView: UIInputView {
     var captionInputViewsUpdated: (() -> Void)?
     private var isEnteringSearch = false
     private var isSwitchingResponder = false
+    // Tells a stale switch's fallback timer from the current one.
+    private var switchGeneration = 0
     private weak var pendingSearchField: UITextField?
     private weak var searchField: UITextField?
 
@@ -118,6 +120,8 @@ final class ShareScreenEmojiInputView: UIInputView {
         }
         self.isEnteringSearch = true
         self.isSwitchingResponder = true
+        self.switchGeneration += 1
+        let generation = self.switchGeneration
         // Out of the field's `becomeFirstResponder`: the field gives focus back to the caption, which takes its new
         // input views, and takes it again once they are up, keeping them since it is inside them.
         DispatchQueue.main.async { [weak self, weak field] in
@@ -143,9 +147,10 @@ final class ShareScreenEmojiInputView: UIInputView {
             caption.inputAccessoryView = self.searchAccessory
             caption.reloadInputViews()
             self.captionInputViewsUpdated?()
+            self.searchField = field
             self.pendingSearchField = field
             Queue.mainQueue().after(0.6) { [weak self] in
-                guard let self, self.pendingSearchField != nil else { return }
+                guard let self, self.switchGeneration == generation, self.isSwitchingResponder else { return }
                 self.focusPendingSearchField()
                 // Not up yet: the caption keeps focus above the keyboard and a tap on the field focuses it.
                 self.pendingSearchField = nil
@@ -163,7 +168,6 @@ final class ShareScreenEmojiInputView: UIInputView {
             return
         }
         self.pendingSearchField = nil
-        self.searchField = field
         field.becomeFirstResponder()
         self.isSwitchingResponder = false
     }
@@ -188,6 +192,7 @@ final class ShareScreenEmojiInputView: UIInputView {
     /// Moves the keyboard back in place of the system keyboard and ends the search field's editing without reloading
     /// the caption's input views, for when the owner switches to the text keyboard or drops the input.
     func dismissSearchKeyboard() {
+        self.switchGeneration += 1
         if self.isEnteringSearch {
             self.isEnteringSearch = false
             self.isSwitchingResponder = false
@@ -225,7 +230,8 @@ final class ShareScreenEmojiInputView: UIInputView {
         // In place of the system keyboard the keyboard keeps its height, search results included: "expanded" is what
         // stops the node from growing by the search strip there.
         let isSearchActive = !node.followsDefaultHeight
-        let (height, _) = node.updateLayout(width: width, leftInset: 0.0, rightInset: 0.0, bottomInset: self.isAboveKeyboard ? 0.0 : self.safeAreaInsets.bottom, standardInputHeight: self.keyboardHeight, inputHeight: 0.0, maximumHeight: self.keyboardHeight, inputPanelHeight: 0.0, transition: .immediate, interfaceState: interfaceState, layoutMetrics: self.metrics, deviceMetrics: self.deviceMetrics, isVisible: true, isExpanded: isSearchActive && !self.isAboveKeyboard)
+        let standardHeight = self.isAboveKeyboard || self.bounds.height.isZero ? self.keyboardHeight : self.bounds.height
+        let (height, _) = node.updateLayout(width: width, leftInset: 0.0, rightInset: 0.0, bottomInset: self.isAboveKeyboard ? 0.0 : self.safeAreaInsets.bottom, standardInputHeight: standardHeight, inputHeight: 0.0, maximumHeight: standardHeight, inputPanelHeight: 0.0, transition: .immediate, interfaceState: interfaceState, layoutMetrics: self.metrics, deviceMetrics: self.deviceMetrics, isVisible: true, isExpanded: isSearchActive && !self.isAboveKeyboard)
         return height
     }
 
