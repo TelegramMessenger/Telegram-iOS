@@ -353,6 +353,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     /// The last chip menu, which stays in the window until its close morph has let go of the chip.
     private weak var agentMenuController: ViewController?
     private var isAgentMenuOpenWaiting = false
+    /// At Max, the glint the menu's landing sends around the field.
+    private var agentFieldGlowView: AgentComposerContourGlowView?
     
     var presentationInterfaceState: ChatPresentationInterfaceState?
     private var initializedPlaceholder = false
@@ -6395,17 +6397,15 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.agentToolbarView = agentToolbarView
             self.textInputContainerBackgroundView.contentView.addSubview(agentToolbarView)
             agentToolbarView.attachmentButton.addTarget(self, action: #selector(self.attachmentButtonPressed), for: .touchUpInside)
-            // Either chip opens the same menu: the models, then the effort slider.
-            let chipAction: (AgentComposerToolbarView.Chip) -> Void = { [weak self] chip in
+            // The chip opens the menu: the models, then the effort slider.
+            agentToolbarView.chip.action = { [weak self] chip in
                 self?.openAgentMenuAfterPreviousCloses(sourceView: chip)
             }
-            agentToolbarView.modelChip.action = chipAction
-            agentToolbarView.effortChip.action = chipAction
         }
         transition.updateFrame(view: agentToolbarView, frame: toolbarFrame)
         transition.updateAlpha(layer: agentToolbarView.layer, alpha: alpha)
         agentToolbarView.isUserInteractionEnabled = alpha > 0.0
-        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: selection.model.title, effortTitle: selection.effort.title, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
+        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: selection.model.title, effortTitle: selection.effort.title, isMax: selection.effort.isMax, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
     }
     
     /// Lays the chips out at the new value before the menu starts closing: the closing morph shrinks back into the
@@ -6486,8 +6486,49 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.agentMenuCooldown.markOpened()
         controller.dismissed = { [weak self, weak controller] in
             self?.restoreAgentGlassStretch(menuId: menuId, controller: controller)
+            self?.agentMenuStartedFolding(menuId: menuId)
         }
         self.interfaceInteraction?.presentGlobalOverlayController(controller, nil)
+    }
+    
+    /// `dismissed` comes as the menu starts folding back into the chip; the fold lands about 0.3 s later. At Max the
+    /// landing is an impulse: a glint goes both ways around the input field from the chip, slowing and fading as it
+    /// goes.
+    private func agentMenuStartedFolding(menuId: Int) {
+        Queue.mainQueue().after(0.27, { [weak self] in
+            guard let self, self.agentMenuId == menuId, self.isAgentLayout, let selection = self.agentSelection, selection.effort.isMax else {
+                return
+            }
+            self.rippleAroundAgentField()
+        })
+    }
+    
+    private func rippleAroundAgentField() {
+        guard let agentToolbarView = self.agentToolbarView else {
+            return
+        }
+        let container = self.textInputContainerBackgroundView.contentView
+        guard container.bounds.width > 0.0 else {
+            return
+        }
+        let glowView: AgentComposerContourGlowView
+        if let current = self.agentFieldGlowView, current.superview === container {
+            glowView = current
+        } else {
+            self.agentFieldGlowView?.removeFromSuperview()
+            glowView = AgentComposerContourGlowView()
+            glowView.color = UIColor(rgb: 0xa66bff)
+            glowView.poolStrength = 0.35
+            glowView.isUserInteractionEnabled = false
+            self.agentFieldGlowView = glowView
+        }
+        container.addSubview(glowView)
+        glowView.frame = container.bounds
+        glowView.update(size: container.bounds.size, cornerRadius: 20.0, inset: 1.0)
+        let chip = agentToolbarView.chip
+        let source = chip.convert(CGPoint(x: chip.bounds.midX, y: chip.bounds.maxY), to: glowView)
+        // Thrown by the landing: fast and drawn out at first, slowing as it fades, the two meeting near the far side.
+        glowView.ripple(from: glowView.nearestPosition(to: source), speed: 1.45, length: 0.075, intensity: 1.0, decay: 1.05, friction: 2.7)
     }
     
     /// The menu stays in the window until the morph has let go of the chip; the glass stretches again from then on.
