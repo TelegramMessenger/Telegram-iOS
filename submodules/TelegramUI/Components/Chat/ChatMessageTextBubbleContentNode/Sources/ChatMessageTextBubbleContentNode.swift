@@ -1746,6 +1746,23 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         return self.statusNode
     }
 
+    /// How far above or below its place in the bubble a sent text's node starts its flight, so that it takes over from
+    /// the input field's text (`sourceFrame`, the field's visible text view scrolled by `scrollOffset`) where that was.
+    public static func sendTransitionTextOffsetY(sourceFrame: CGRect, scrollOffset: CGFloat, textFrame: CGRect, crossfadesFromSource: Bool) -> CGFloat {
+        if crossfadesFromSource {
+            // The input's copy flies along, so the two first lines are kept together.
+            return sourceFrame.minY - (textFrame.minY - 3.0) - scrollOffset
+        } else {
+            // The bubble wraps the text at its greater width into fewer lines than the input field. Starting from the
+            // input's first line would leave its last line lines above the input's, an empty band under it that the
+            // text then slides down to close over the whole flight; the bubble lands bottom-first, so the last lines
+            // are kept together instead. The input field's bottom is that of its last line: one that does not fit is
+            // scrolled to its end as the text is typed. Its text is inset there by as much as at its top (the 3.0
+            // above and the 2.0 the text node's frame adds there), the bubble's by the text node's bottom inset of 5.0.
+            return (sourceFrame.maxY - 5.0) - (textFrame.maxY - 5.0)
+        }
+    }
+
     public func animateFrom(sourceView: UIView, scrollOffset: CGFloat, widthDifference: CGFloat, transition: CombinedTransition) {
         self.containerNode.clipsToBounds = false
 
@@ -1769,7 +1786,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
 
         let offset = CGPoint(
             x: sourceView.frame.minX - (self.textNode.textNode.frame.minX - 0.0),
-            y: sourceView.frame.minY - (self.textNode.textNode.frame.minY - 3.0) - scrollOffset
+            y: ChatMessageTextBubbleContentNode.sendTransitionTextOffsetY(sourceFrame: sourceView.frame, scrollOffset: scrollOffset, textFrame: self.textNode.textNode.frame, crossfadesFromSource: crossfadesFromSource)
         )
 
         transition.vertical.animatePositionAdditive(layer: self.textNode.textNode.layer, offset: offset, completion: { [weak self] _ in
