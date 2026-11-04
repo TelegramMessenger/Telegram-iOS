@@ -41,6 +41,8 @@ final class InstantPageV2TrailingAudioRowTests: XCTestCase {
     /// An audio row that ends a list item has the list's closing padding below it already.
     func testAudioRowWithPaddingBelowDoesNotCount() {
         XCTAssertFalse(instantPageV2EndsWithAudioRow(layout([audioRow(y: 0.0)], closingSpacing: 4.0)))
+        // The smallest such padding: extra-small text, less the bubble's 2pt edge trim.
+        XCTAssertFalse(instantPageV2EndsWithAudioRow(layout([audioRow(y: 0.0)], closingSpacing: 1.0)))
     }
 
     /// A file row keeps 6pt below its icon inside its own 52pt frame: it already has the room.

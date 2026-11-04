@@ -699,7 +699,9 @@ public func instantPageV2EndsWithAudioRow(_ layout: InstantPageV2Layout) -> Bool
     guard let bottomItem = layout.items.max(by: { $0.frame.maxY < $1.frame.maxY }), case .mediaAudio = bottomItem else {
         return false
     }
-    return bottomItem.frame.maxY >= layout.contentSize.height - 1.0
+    // A flush row ends exactly at the content height; the smallest padding a list leaves below one is
+    // 1pt (extra-small text, less the bubble's 2pt edge trim), so half a point tells the two apart.
+    return bottomItem.frame.maxY > layout.contentSize.height - 0.5
 }
 
 /// Returns the frame of the bottom-most laid-out item when that item is full-width visual media
