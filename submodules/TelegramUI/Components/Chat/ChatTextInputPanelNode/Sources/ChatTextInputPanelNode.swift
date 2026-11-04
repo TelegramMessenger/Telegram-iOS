@@ -1625,11 +1625,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     override public func minimalHeight(interfaceState: ChatPresentationInterfaceState, metrics: LayoutMetrics) -> CGFloat {
         let textFieldMinHeight = calclulateTextFieldMinHeight(interfaceState, metrics: metrics)
         var minimalHeight: CGFloat = 14.0 + textFieldMinHeight
-        if self.resolveIsAgentLayout(interfaceState) {
+        // Collapsed, the agent composer is the regular one's size and stands as high.
+        if self.resolveIsAgentLayout(interfaceState) && !self.resolveIsAgentCollapsed(interfaceState) {
             minimalHeight += self.agentContainerExtraBottomInset
-            // While a voice or video message records, or while the composer is collapsed, the row is gone, so the panel
-            // is as tall as the regular one.
-            if interfaceState.inputTextPanelState.mediaRecordingState == nil && !self.resolveIsAgentCollapsed(interfaceState) {
+            // While a voice or video message records the row is gone, so the panel is as tall as the regular one.
+            if interfaceState.inputTextPanelState.mediaRecordingState == nil {
                 minimalHeight += self.agentToolbarHeight - self.agentToolbarOverlap
             }
         }
@@ -2942,8 +2942,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         if isAgentLayout {
-            textFieldInsets.left = 8.0 + self.agentContainerExtraSideInset
-            textFieldInsets.right = 8.0 + self.agentContainerExtraSideInset + additionalSideInsets.right / 3.0
+            // Collapsed, the field spans what the regular composer's attachment button, field and mic span; expanded,
+            // it keeps the design's wider margin.
+            let sideInset: CGFloat = isAgentCollapsed ? 8.0 : 8.0 + self.agentContainerExtraSideInset
+            textFieldInsets.left = sideInset
+            textFieldInsets.right = sideInset + additionalSideInsets.right / 3.0
         }
         
         var audioRecordingItemsAlpha: CGFloat = 1.0
@@ -3437,7 +3440,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let textInputContainerBackgroundTransition = ComponentTransition(transition)
         let isTextInputGlassInteractive = !(isAgentLayout && self.isAgentMenuActive)
-        self.textInputContainerBackgroundView.update(size: textInputContainerBackgroundFrame.size, cornerRadius: isAgentLayout ? 20.0 : floor(minimalInputHeight * 0.5), isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: isTextInputGlassInteractive, transition: textInputContainerBackgroundTransition)
+        self.textInputContainerBackgroundView.update(size: textInputContainerBackgroundFrame.size, cornerRadius: (isAgentLayout && !isAgentCollapsed) ? 20.0 : floor(minimalInputHeight * 0.5), isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: isTextInputGlassInteractive, transition: textInputContainerBackgroundTransition)
         if isTextInputGlassInteractive != self.isTextInputGlassInteractive {
             self.isTextInputGlassInteractive = isTextInputGlassInteractive
             // UIKit's stretch (`_UIFlexInteraction`) follows neither change of the effect on an effect view: it stays
@@ -4266,7 +4269,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             overscrollIsland.updateAnchor(container: container, anchorFrame: anchorFrame)
         }
 
-        if isAgentLayout {
+        if isAgentLayout && !isAgentCollapsed {
             return contentHeight + self.agentContainerExtraBottomInset
         }
         return contentHeight
@@ -6903,6 +6906,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 /// Anchors an agent composer chip's menu: the menu grows upward out of the chip and keeps the chip's left edge.
 private final class AgentChipMenuReferenceSource: ContextReferenceContentSource {
     private let sourceView: UIView
+
+    /// The menu opens over the keyboard and leaves it up: picking a model or an effort is part of writing the message.
+    var forceDisplayBelowKeyboard: Bool {
+        return true
+    }
 
     init(sourceView: UIView) {
         self.sourceView = sourceView
