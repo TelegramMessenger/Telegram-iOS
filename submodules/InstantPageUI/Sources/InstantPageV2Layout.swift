@@ -689,6 +689,18 @@ public func lastTextLineFrameIfLastItemIsText(in layout: InstantPageV2Layout) ->
     return (lineFrame, isInflatedByAttachment ? 0.0 : 5.0)
 }
 
+/// Whether the bottom-most laid-out item is an audio row. The page adds no spacing after one (`.audio`
+/// is flush below) and the row draws its 40pt cover only 2pt short of its 44pt frame, so a host that
+/// stacks reactions directly under the page has to leave the gap itself, as a music message does
+/// (`ChatMessageInteractiveFileNode`'s `preferAdditionalInset`). A file row needs none: its icon
+/// keeps 6pt clear of its own frame's bottom.
+public func instantPageV2EndsWithAudioRow(_ layout: InstantPageV2Layout) -> Bool {
+    guard let bottomItem = layout.items.max(by: { $0.frame.maxY < $1.frame.maxY }), case .mediaAudio = bottomItem else {
+        return false
+    }
+    return true
+}
+
 /// Returns the frame of the bottom-most laid-out item when that item is full-width visual media
 /// (image / video / cover image / map / slideshow / media placeholder), else nil. Used by the
 /// rich-message bubble to overlay the date/status as an image-style pill on the media's bottom-right
