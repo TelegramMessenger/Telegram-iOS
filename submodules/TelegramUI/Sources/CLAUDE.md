@@ -94,18 +94,25 @@ Under `.spring` the vertical axis, the horizontal axis and the bubble scale each
   button's sent-message decoration is one such consumer). For a bezier the non-nil `mediaTimingFunction` wins, so the
   same call serves both presets.
 
-**A sent text, sticker or voice message flies under the navigation bar and the header panels below it** (pinned message,
-translation, the topics strip), past its first frames when its source is drawn over them. It flies inside its item node,
-under those panels; the portal that mirrors it above the input panel at the start (`portalClippingView`, in
-`overlayContainerNode`) is clipped at the top of `getContentAreaInScreenSpace`, which
-`ChatControllerNode.sendTransitionContentAreaInScreenSpace()` puts below the panels (both transition nodes it makes, the
-first and the one an in-place topic switch makes, use it). A source above that line (a tall input field under two or
-more panels, a sticker high in the expanded sticker panel) is drawn over the panels where the message takes off: the
-edge starts at the source's top, the reply panel's while one flies too, and moves down to the line on the message's
-vertical curve (`animatePortalClipping(fromSourceMinY:)`), so the first frame is not cut flat. That top is read in
-window space from the source itself: a rect inside the item node is where the message renders while the list scrolls,
-which model geometry (`convert(_:to: nil)`) cannot map back to the screen. Media and round videos fly in a global
-overlay above everything, unclipped, and so does their portal.
+**A sent message flies under the navigation bar and the header panels below it** (pinned message, translation, the
+topics strip), past its first frames when its source is drawn over them. The line is the top of
+`getContentAreaInScreenSpace`, which `ChatControllerNode.sendTransitionContentAreaInScreenSpace()` puts below the panels
+(both transition nodes it makes, the first and the one an in-place topic switch makes, use it).
+- Text, stickers and voice fly inside their item node, under those panels; the portal that mirrors them above the input
+  panel at the start (`portalClippingView`, in `overlayContainerNode`) is clipped at the line. A source above that line
+  (a tall input field under two or more panels, a sticker high in the expanded sticker panel) is drawn over the panels
+  where the message takes off: the edge starts at the source's top, the reply panel's while one flies too, and moves
+  down to the line on the message's vertical curve (`animateClipping(fromSourceMinY:)`), so the first frame is not cut
+  flat. That top is read in window space from the source itself: a rect inside the item node is where the message
+  renders while the list scrolls, which model geometry (`convert(_:to: nil)`) cannot map back to the screen.
+- Media and round videos fly among the chat's history, in the transition node itself (above the history, below the
+  panels, in window coordinates: their sources' frames are), and a portal of them in a global overlay shows them above
+  everything, the screen they are sent from included, clipped at the line (`overlayPortalClippingView`). Above the line
+  the message is under the panels' glass, as it is once it lands; clipping a copy in the overlay alone would have it pop
+  in under the glass as it lands. **A portal renders nothing of a source drawn above it** (measured: a `_UIPortalView`
+  below its source in the same window stays empty), so the message cannot fly in the overlay with its portal in the
+  chat; every portal in the transition is above its source. Media starts at the line (the media editor has closed by
+  the time its preview takes off); a round video's camera starts at its own top, as above.
 
 **A sent text of more than one line is drawn once, from the first frame of the flight**
 (`ChatMessageTextBubbleContentNode.animateFrom`). The input field and the bubble wrap the text at different widths, so a
