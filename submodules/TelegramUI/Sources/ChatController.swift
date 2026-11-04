@@ -322,6 +322,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var sideListPanel: ChatSideListPanelNode?
     /// The layout the chat's container gave it, before a docked side list narrows it (`sideListDockedChatLayout`).
     var sideListFullLayout: ContainerViewLayout?
+    /// The narrowed layout last handed to `super`, which `ViewController` keeps and hands back from its own relayouts.
+    private var sideListAppliedChatLayout: ContainerViewLayout?
     var sideListOpenFraction: CGFloat = 0.0
     var sideListEdgePanHandler: ChatSideListEdgePanHandler?
     /// The list got its appearance calls: it is out, or on its way out (not just under a finger from the edge).
@@ -8616,9 +8618,17 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
+        var layout = layout
+        // `ViewController.requestLayout` and the navigation bar's relayout pass back the layout `super` was last given,
+        // the already narrowed one: narrowing it again would shrink the chat by a column on every such pass.
+        if let applied = self.sideListAppliedChatLayout, let full = self.sideListFullLayout, layout == applied {
+            layout = full
+        }
         self.sideListFullLayout = layout
         // A docked side list takes the right of the screen: the chat lays out in what is left.
-        self.chatContainerLayoutUpdated(self.sideListDockedChatLayout(layout), transition: transition)
+        let chatLayout = self.sideListDockedChatLayout(layout)
+        self.sideListAppliedChatLayout = chatLayout
+        self.chatContainerLayoutUpdated(chatLayout, transition: transition)
     }
 
     private func chatContainerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
