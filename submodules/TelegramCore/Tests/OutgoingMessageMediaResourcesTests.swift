@@ -4,7 +4,7 @@ import Postbox
 @testable import TelegramCore
 
 // The resources an unsent or failed message uploads from, which the stale converted media cleanup keeps: a file, a
-// photo with its Live Photo video, and either of them inside paid content.
+// photo with its Live Photo video, either of them inside paid content, and a rich message's page media.
 final class OutgoingMessageMediaResourcesTests: XCTestCase {
     private func resource(_ path: String) -> LocalFileReferenceMediaResource {
         return LocalFileReferenceMediaResource(localFilePath: path, randomId: Int64.random(in: Int64.min ... Int64.max))
@@ -19,8 +19,8 @@ final class OutgoingMessageMediaResourcesTests: XCTestCase {
         return TelegramMediaImage(imageId: MediaId(namespace: Namespaces.Media.LocalImage, id: Int64.random(in: 1 ... Int64.max)), representations: [TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: 1280, height: 960), resource: self.resource(imagePath), progressiveSizes: [], immediateThumbnailData: nil)], immediateThumbnailData: nil, reference: nil, partialReference: nil, flags: [], video: self.file(videoPath))
     }
 
-    private func paths(_ media: [Media]) -> Set<String> {
-        return Set(outgoingMessageMediaResources(media).compactMap { ($0 as? LocalFileReferenceMediaResource)?.localFilePath })
+    private func paths(_ media: [Media], attributes: [MessageAttribute] = []) -> Set<String> {
+        return Set(outgoingMessageMediaResources(media: media, attributes: attributes).compactMap { ($0 as? LocalFileReferenceMediaResource)?.localFilePath })
     }
 
     func testCollectsFilesAndLivePhotoVideos() {
@@ -34,5 +34,14 @@ final class OutgoingMessageMediaResourcesTests: XCTestCase {
             .preview(dimensions: nil, immediateThumbnailData: nil, videoDuration: nil)
         ])
         XCTAssertEqual(self.paths([paid]), ["paid-gif.mp4", "paid-live.jpg", "paid-live.mp4"])
+    }
+
+    func testCollectsTheMediaOfARichMessagesPages() {
+        let gif = self.file("rich-gif.mp4")
+        let live = self.livePhoto("rich-live.jpg", video: "rich-live.mp4")
+        let page = InstantPage(blocks: [], media: [gif.fileId: .file(gif)], isComplete: true, rtl: false, url: "", views: nil)
+        let fullPage = InstantPage(blocks: [], media: [live.imageId: .image(live)], isComplete: true, rtl: false, url: "", views: nil)
+        let attribute = RichTextMessageAttribute(instantPage: page, fullInstantPage: fullPage)
+        XCTAssertEqual(self.paths([], attributes: [attribute]), ["rich-gif.mp4", "rich-live.jpg", "rich-live.mp4"])
     }
 }

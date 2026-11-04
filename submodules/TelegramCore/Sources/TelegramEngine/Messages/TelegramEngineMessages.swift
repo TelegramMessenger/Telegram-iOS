@@ -243,7 +243,7 @@ public extension TelegramEngine {
                     guard let message = transaction.getMessage(id) else {
                         continue
                     }
-                    result.append(contentsOf: outgoingMessageMediaResources(message.media).map { EngineMediaResource($0) })
+                    result.append(contentsOf: outgoingMessageMediaResources(media: message.media, attributes: message.attributes).map { EngineMediaResource($0) })
                 }
                 return result
             }
@@ -2219,8 +2219,9 @@ func _internal_monoforumPerformSuggestedPostAction(account: Account, id: EngineM
     }
 }
 
-// Every resource an outgoing message's media uploads from, including the media inside paid content.
-func outgoingMessageMediaResources(_ media: [Media]) -> [MediaResource] {
+// Every resource an outgoing message's media uploads from, including the media inside paid content and a rich
+// message's page media (sent with no message media, uploaded from `RichTextMessageAttribute`).
+func outgoingMessageMediaResources(media: [Media], attributes: [MessageAttribute]) -> [MediaResource] {
     var result: [MediaResource] = []
     func addFile(_ file: TelegramMediaFile) {
         result.append(file.resource)
@@ -2246,6 +2247,15 @@ func outgoingMessageMediaResources(_ media: [Media]) -> [MediaResource] {
     }
     for item in media {
         add(item)
+    }
+    for attribute in attributes {
+        if let attribute = attribute as? RichTextMessageAttribute {
+            for page in [attribute.instantPage] + (attribute.fullInstantPage.flatMap { [$0] } ?? []) {
+                for item in page.rawMedia.values {
+                    add(item)
+                }
+            }
+        }
     }
     return result
 }

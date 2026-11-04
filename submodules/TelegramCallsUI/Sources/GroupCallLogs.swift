@@ -7,7 +7,7 @@ public func groupCallLogsPath(account: Account) -> String {
 }
 
 // Every group call writes a log and, when it ends, its stats (`.log.json`) here; Storage Usage neither counts nor clears
-// the folder, so allocating a call's log keeps only the newest files.
+// the folder, so allocating a call's log keeps only the newest files (about the last 10 calls).
 let groupCallLogsLimit = 20
 
 func cleanupGroupCallLogs(path: String) {
@@ -39,7 +39,10 @@ func cleanupGroupCallLogs(path: String) {
 
 // Also run once after launch, so a folder that grew before the limit existed is pruned without another call.
 public func cleanupGroupCallLogs(account: Account) {
-    cleanupGroupCallLogs(path: groupCallLogsPath(account: account))
+    let path = groupCallLogsPath(account: account)
+    if FileManager.default.fileExists(atPath: path) {
+        cleanupGroupCallLogs(path: path)
+    }
 }
 
 public func allocateCallLogPath(account: Account) -> String {
