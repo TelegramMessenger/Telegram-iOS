@@ -211,6 +211,7 @@ final class PeerInfoListPaneNode: ASDisplayNode, PeerInfoPaneNode {
             topPanelHeight = floor(panelHeight * expandProgress)
             let panelFrame = CGRect(origin: CGPoint(x: 0.0, y: topPanelHeight - panelHeight), size: CGSize(width: size.width, height: panelHeight))
             if let (mediaAccessoryPanel, mediaType) = self.mediaAccessoryPanel, mediaType == type {
+                mediaAccessoryPanel.containerNode.updatePresentationData(presentationData)
                 transition.updateFrame(layer: mediaAccessoryPanel.layer, frame: panelFrame)
                 mediaAccessoryPanel.updateLayout(size: panelFrame.size, leftInset: sideInset, rightInset: sideInset, isHidden: false, transition: transition)
                 switch order {

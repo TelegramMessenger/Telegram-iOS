@@ -854,6 +854,8 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
         for (_, itemNode) in self.itemNodes {
             itemNode.updatePresentationData(presentationData)
         }
+        // A folder list still loading joins itemNodes once it is ready.
+        self.pendingItemNode?.1.updatePresentationData(presentationData)
     }
     
     func playArchiveAnimation() {
