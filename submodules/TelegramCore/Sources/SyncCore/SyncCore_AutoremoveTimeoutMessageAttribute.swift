@@ -121,16 +121,17 @@ func mediaTimerTimeoutOnOpening(timeout: Int32, mediaDuration: Double?) -> Int32
     return timeout
 }
 
-/// Whether a timer attribute (`AutoremoveTimeoutMessageAttribute`, `AutoclearTimeoutMessageAttribute`) is a view
-/// timer for the message's media, which makes the media self-destructing (`containsSecretMedia`), rather than a chat's
-/// auto-delete period: view once, or at most a minute. Opening the media raises a media timer to the media's
-/// duration (`mediaTimerTimeoutOnOpening`), so a started timer equal to the duration of a video longer than a minute
-/// is one as well, whatever the timer was.
+/// Whether an `AutoremoveTimeoutMessageAttribute` is a view timer for the message's media, which makes the media
+/// self-destructing (`containsSecretMedia`), rather than a chat's auto-delete period. A secret chat keeps both kinds
+/// of timer in this attribute, so it is one when it is view once or at most a minute. Opening the media raises a media
+/// timer to the media's duration (`mediaTimerTimeoutOnOpening`), so a started timer equal to the duration of a video
+/// longer than a minute is one as well, whatever the timer was. An `AutoclearTimeoutMessageAttribute` is always the
+/// media timer of a cloud chat and needs no such test.
 func isMediaViewTimer(timeout: Int32, countdownBeginTime: Int32?, media: [Media]) -> Bool {
     if timeout == viewOnceTimeout || timeout <= 1 * 60 {
         return true
     }
-    if let countdownBeginTime, countdownBeginTime != 0, let duration = mediaTimerDuration(media: media), timeout == Int32(duration) {
+    if let countdownBeginTime, countdownBeginTime != 0, let duration = mediaTimerDuration(media: media), duration.isFinite, Double(timeout) == duration.rounded(.towardZero) {
         return true
     }
     return false
@@ -202,18 +203,17 @@ public extension Message {
         return false
     }
     
-    /// Whether one of the message's timers is a view timer for its media (`isMediaViewTimer`), not only a chat's
-    /// auto-delete period.
+    /// Whether one of the message's timers is a view timer for its media, not only a chat's auto-delete period: a
+    /// cloud chat's media timer (`AutoclearTimeoutMessageAttribute`), or an autoremove timer that `isMediaViewTimer`
+    /// tells to be one.
     var hasMediaViewTimer: Bool {
         for attribute in self.attributes {
             if let attribute = attribute as? AutoremoveTimeoutMessageAttribute {
                 if isMediaViewTimer(timeout: attribute.timeout, countdownBeginTime: attribute.countdownBeginTime, media: self.media) {
                     return true
                 }
-            } else if let attribute = attribute as? AutoclearTimeoutMessageAttribute {
-                if isMediaViewTimer(timeout: attribute.timeout, countdownBeginTime: attribute.countdownBeginTime, media: self.media) {
-                    return true
-                }
+            } else if attribute is AutoclearTimeoutMessageAttribute {
+                return true
             }
         }
         return false

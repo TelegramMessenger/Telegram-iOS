@@ -28,7 +28,8 @@ final class MediaViewTimerTests: XCTestCase {
         return Message(stableId: 1, stableVersion: 0, id: MessageId(peerId: peerId ?? self.peerId, namespace: Namespaces.Message.Cloud, id: 1), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: self.date, flags: incoming ? [.Incoming] : [], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: nil, text: "", attributes: attributes, media: media, peers: SimpleDictionary(), associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
     }
 
-    /// What `_internal_markMessageContentAsConsumedInteractively` stores once the recipient opens the media.
+    /// What `_internal_markMessageContentAsConsumedInteractively` stores once the recipient opens the media; it must
+    /// mirror that function, which raises both kinds of timer through `mediaTimerTimeoutOnOpening`.
     private func opened(_ message: Message) -> Message {
         let attributes: [MessageAttribute] = message.attributes.map { attribute in
             if let attribute = attribute as? AutoclearTimeoutMessageAttribute, attribute.countdownBeginTime == nil {
@@ -69,6 +70,21 @@ final class MediaViewTimerTests: XCTestCase {
         XCTAssertTrue(received.containsSecretMedia)
         XCTAssertTrue(self.opened(received).containsSecretMedia)
         XCTAssertFalse(self.isSharedMediaTagged(self.opened(received)))
+    }
+
+    func testCloudMediaTimerIsSecretWhateverItsTimeout() {
+        let longTimer = self.message([AutoclearTimeoutMessageAttribute(timeout: 2 * 60, countdownBeginTime: nil)], media: [self.video(duration: 30)])
+        XCTAssertTrue(longTimer.containsSecretMedia)
+        XCTAssertFalse(self.isSharedMediaTagged(longTimer))
+        let startedOtherDuration = self.message([AutoclearTimeoutMessageAttribute(timeout: 90, countdownBeginTime: self.openedAt)], media: [self.video(duration: 62)])
+        XCTAssertTrue(startedOtherDuration.containsSecretMedia)
+    }
+
+    func testStartedTimerWithNonFiniteDurationIsNotAMediaTimer() {
+        for duration in [Double.nan, Double.infinity, 1e12] {
+            let received = self.message([AutoremoveTimeoutMessageAttribute(timeout: self.chatAutoDeletePeriod, countdownBeginTime: self.date)], media: [self.video(duration: duration)])
+            XCTAssertFalse(received.containsSecretMedia, "\(duration)")
+        }
     }
 
     func testTimedVideoInSecretChatIsSecretAfterOpening() {
