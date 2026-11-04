@@ -44,6 +44,11 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
         self.update(component: component, environment: environment, availableWidth: self.bounds.width, visibleBounds: self.visibleBounds, peers: self.pagePeers, query: self.pageQuery ?? "", filterId: self.pageFilterId, isLoading: self.pageLoading, transition: .immediate)
     }
 
+    // The next results shown start a new search session: they replace the previous session's without animation.
+    func resetResults() {
+        self.pageQuery = nil
+    }
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         self.recommendationsWillBeginDragging?()
     }
@@ -225,7 +230,11 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
         self.activity.center = CGPoint(x: width * 0.5, y: shareScreenActivityCenterY(contentBottom: y, visibleBounds: visibleBounds, bottomInset: component.bottomInset))
         self.activity.color = theme.list.itemSecondaryTextColor
         if isLoading && peers.isEmpty && model.isSearching { self.activity.startAnimating() } else { self.activity.stopAnimating() }
+        let emptyLabelWasHidden = self.emptyLabel.view?.isHidden ?? true
         shareScreenUpdateText(self.emptyLabel, parent: self, string: strings.ChatList_Search_NoResults, font: Font.regular(17.0), color: theme.list.itemSecondaryTextColor, alignment: .center, maximumNumberOfLines: 0, frame: CGRect(x: 24.0, y: y + 24.0, width: width - 48.0, height: 60.0), isHidden: !peers.isEmpty || isLoading)
+        if resultsTransition != nil, emptyLabelWasHidden, let view = self.emptyLabel.view, !view.isHidden {
+            view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+        }
         self.contentHeight = y + 16.0 + component.bottomInset
         self.bounds.size = CGSize(width: width, height: max(y + 100.0, self.contentHeight))
 
