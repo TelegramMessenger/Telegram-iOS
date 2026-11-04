@@ -235,6 +235,10 @@ final class PasscodeEntryControllerNode: ASDisplayNode {
     }
     
     func updatePresentationData(_ presentationData: PresentationData) {
+        if presentationData.theme !== self.theme || presentationData.chatWallpaper != self.wallpaper {
+            // The background is cached by size only.
+            self.background = nil
+        }
         self.presentationData = presentationData
         self.theme = presentationData.theme
         self.strings = presentationData.strings
