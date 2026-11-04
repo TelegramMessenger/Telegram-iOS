@@ -60,7 +60,7 @@ func makeSecretChat(id: Int64, with userId: Int64) -> TelegramSecretChat {
     return TelegramSecretChat(id: PeerId(namespace: Namespaces.Peer.SecretChat, id: PeerId.Id._internalFromInt64Value(id)), creationDate: 0, regularPeerId: makeUserPeerId(userId), accessHash: 0, role: .creator, embeddedState: .active, messageAutoremoveTimeout: nil)
 }
 
-func makeChannel(id: Int64, info: TelegramChannelInfo, flags: TelegramChannelFlags = TelegramChannelFlags(), adminRights: TelegramChatAdminRights? = nil, defaultBannedRights: TelegramChatBannedRights? = nil, linkedMonoforumId: PeerId? = nil) -> TelegramChannel {
+func makeChannel(id: Int64, info: TelegramChannelInfo, flags: TelegramChannelFlags = TelegramChannelFlags(), adminRights: TelegramChatAdminRights? = nil, defaultBannedRights: TelegramChatBannedRights? = nil, linkedMonoforumId: PeerId? = nil, verificationIconFileId: Int64? = nil) -> TelegramChannel {
     return TelegramChannel(
         id: PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(id)),
         accessHash: nil,
@@ -85,7 +85,7 @@ func makeChannel(id: Int64, info: TelegramChannelInfo, flags: TelegramChannelFla
         emojiStatus: nil,
         approximateBoostLevel: nil,
         subscriptionUntilDate: nil,
-        verificationIconFileId: nil,
+        verificationIconFileId: verificationIconFileId,
         sendPaidMessageStars: nil,
         linkedMonoforumId: linkedMonoforumId
     )

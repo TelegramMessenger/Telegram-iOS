@@ -9,6 +9,9 @@ import AccountContext
 import AvatarNode
 import TextLoadingEffect
 import SwiftSignalKit
+import ComponentFlow
+import EmojiStatusComponent
+import ChatMessageItemCommon
 
 public enum ChatMessageForwardInfoType: Equatable {
     case bubble(incoming: Bool)
@@ -79,6 +82,7 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
     public private(set) var nameNode: TextNode?
     private var viaBotNode: TextNode?
     private var credibilityIconNode: ASImageNode?
+    private var verificationIconView: ComponentHostView<Empty>?
     private var infoNode: InfoButtonNode?
     private var expiredStoryIconView: UIImageView?
     private var avatarNode: AvatarNode?
@@ -437,6 +441,12 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
                 highlight = false
             }
             
+            // The source's verification badges, on the name's line: the check after the name (the chat list's 16pt
+            // check, as a bubble's author line draws it), a third-party icon before it.
+            let badges = ChatMessageForwardInfoBadges.content(peer: peer, hasNameLine: authorString != nil)
+            let verifiedIconImage = badges.isVerified ? PresentationResourcesChatList.verifiedIcon(presentationData.theme.theme) : nil
+            let nameBadgesWidth = ChatMessageForwardInfoBadges.leadingWidth(badges) + ChatMessageForwardInfoBadges.trailingWidth(badges)
+            
             let rawTitleString: NSString = titleString.string as NSString
             let string = NSMutableAttributedString(string: rawTitleString as String, attributes: [NSAttributedString.Key.foregroundColor: titleColor, NSAttributedString.Key.font: prefixFont])
             if highlight, let range = titleString.ranges.first?.range {
@@ -472,7 +482,7 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
                 authorAvatarInset = 20.0
             }
             
-            let availableNameWidth = max(0.0, constrainedSize.width - credibilityIconWidth - infoWidth - authorAvatarInset)
+            let availableNameWidth = max(0.0, constrainedSize.width - credibilityIconWidth - infoWidth - authorAvatarInset - nameBadgesWidth)
             var viaBotLayoutAndApply: (TextNodeLayout, () -> TextNode)?
             if authorString != nil, let inlineBotName {
                 let formattedViaString = strings.Conversation_MessageViaUser("@\(inlineBotName)")
@@ -500,7 +510,7 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
                 resultSize = CGSize(
                     width: max(
                         titleLayout.size.width + credibilityIconWidth + infoWidth,
-                        authorAvatarInset + nameLayoutAndApply.0.size.width + viaBotSize.width
+                        authorAvatarInset + nameLayoutAndApply.0.size.width + viaBotSize.width + nameBadgesWidth
                     ),
                     height: titleLayout.size.height + titleAuthorSpacing + max(nameLayoutAndApply.0.size.height, viaBotSize.height)
                 )
@@ -530,6 +540,8 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
                 titleNode.frame = CGRect(origin: CGPoint(x: leftOffset, y: 0.0), size: titleLayout.size)
                 
                 var nameFrame = CGRect()
+                var verificationIconFrame: CGRect?
+                var verifiedIconFrame: CGRect?
                 if let (nameLayout, nameApply) = nameLayoutAndApply {
                     let nameNode = nameApply()
                     if node.nameNode == nil {
@@ -537,7 +549,14 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
                         node.nameNode = nameNode
                         node.addSubnode(nameNode)
                     }
-                    nameFrame = CGRect(origin: CGPoint(x: leftOffset + authorAvatarInset, y: titleLayout.size.height + titleAuthorSpacing), size: nameLayout.size)
+                    let badgesLayout = ChatMessageForwardInfoBadges.layout(
+                        content: badges,
+                        nameFrame: CGRect(origin: CGPoint(x: leftOffset + authorAvatarInset, y: titleLayout.size.height + titleAuthorSpacing), size: nameLayout.size),
+                        viaWidth: viaBotLayoutAndApply?.0.size.width ?? 0.0
+                    )
+                    nameFrame = badgesLayout.name
+                    verificationIconFrame = badgesLayout.verificationIcon
+                    verifiedIconFrame = badgesLayout.verifiedCheck
                     nameNode.frame = nameFrame
                     
                     if authorAvatarInset != 0.0 {
@@ -623,7 +642,14 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
                     expiredStoryIconView.removeFromSuperview()
                 }
                 
+                // The scam and fake labels and the verified check share a place after the name; a source is never both.
+                var credibilityIconImageAndFrame: (UIImage, CGRect)?
                 if let credibilityIconImage = currentCredibilityIconImage {
+                    credibilityIconImageAndFrame = (credibilityIconImage, CGRect(origin: CGPoint(x: max(nameFrame.maxX, viaBotFrame.maxX) + 4.0, y: 17.0), size: credibilityIconImage.size))
+                } else if let verifiedIconImage, let verifiedIconFrame {
+                    credibilityIconImageAndFrame = (verifiedIconImage, verifiedIconFrame)
+                }
+                if let (credibilityIconImage, credibilityIconFrame) = credibilityIconImageAndFrame {
                     let credibilityIconNode: ASImageNode
                     if let node = node.credibilityIconNode {
                         credibilityIconNode = node
@@ -632,11 +658,48 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
                         node.credibilityIconNode = credibilityIconNode
                         node.addSubnode(credibilityIconNode)
                     }
-                    credibilityIconNode.frame = CGRect(origin: CGPoint(x: max(nameFrame.maxX, viaBotFrame.maxX) + 4.0, y: 17.0), size: credibilityIconImage.size)
+                    credibilityIconNode.frame = credibilityIconFrame
                     credibilityIconNode.image = credibilityIconImage
                 } else {
                     node.credibilityIconNode?.removeFromSupernode()
                     node.credibilityIconNode = nil
+                }
+                
+                if let verificationIconFileId = badges.verificationIconFileId, let verificationIconFrame {
+                    let verificationIconView: ComponentHostView<Empty>
+                    if let current = node.verificationIconView {
+                        verificationIconView = current
+                    } else {
+                        verificationIconView = ComponentHostView<Empty>()
+                        verificationIconView.isUserInteractionEnabled = false
+                        node.verificationIconView = verificationIconView
+                        node.view.addSubview(verificationIconView)
+                    }
+                    let placeholderColor: UIColor
+                    switch type {
+                    case let .bubble(incoming):
+                        placeholderColor = incoming ? presentationData.theme.theme.chat.message.incoming.mediaPlaceholderColor : presentationData.theme.theme.chat.message.outgoing.mediaPlaceholderColor
+                    case .standalone:
+                        placeholderColor = titleColor.withMultipliedAlpha(0.2)
+                    }
+                    // A template emoji takes the name's colour, as the author line tints it with its own.
+                    let _ = verificationIconView.update(
+                        transition: .immediate,
+                        component: AnyComponent(EmojiStatusComponent(
+                            context: context,
+                            animationCache: context.animationCache,
+                            animationRenderer: context.animationRenderer,
+                            content: .animation(content: .customEmoji(fileId: verificationIconFileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: placeholderColor, themeColor: titleColor, loopMode: .count(2)),
+                            isVisibleForAnimations: true,
+                            action: nil
+                        )),
+                        environment: {},
+                        containerSize: verificationIconFrame.size
+                    )
+                    verificationIconView.frame = verificationIconFrame
+                } else if let verificationIconView = node.verificationIconView {
+                    node.verificationIconView = nil
+                    verificationIconView.removeFromSuperview()
                 }
                 
                 if hasPsaInfo {
