@@ -1947,73 +1947,90 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
                         return state
                     }
                     
-                    if let selectedType = state.selectedType, case .privateChannel = selectedType, peer.usernames.firstIndex(where: { $0.isActive && !$0.flags.contains(.isEditable) }) != nil {
-                        deactivateAllAddressNamesDisposable.set(context.engine.peers.deactivateAllAddressNames(peerId: peerId).start())
-                    }
-                    
-                    if let updatedCopyProtection = state.forwardingEnabled {
-                        toggleCopyProtectionDisposable.set(context.engine.peers.toggleMessageCopyProtection(peerId: peerId, enabled: !updatedCopyProtection).start())
-                    }
-                    
-                    if let updatedJoinToSend = state.joinToSend {
-                        toggleJoinToSendDisposable.set(context.engine.peers.toggleChannelJoinToSend(peerId: peerId, enabled: updatedJoinToSend == .members).start())
-                    }
-                    
-                    if let updatedApproveMembers = state.approveMembers {
-                        toggleRequestToJoinDisposable.set(context.engine.peers.toggleChannelJoinRequest(peerId: peerId, enabled: updatedApproveMembers, guardBotId: nil, applyToInvites: state.approveMembersApplyToInvites ?? false).start())
-                    }
-                    
-                    if let updatedAddressNameValue = updatedAddressNameValue {
-                        let invokeAction: () -> Void = {
-                            updateState { state in
-                                return state.withUpdatedUpdatingAddressName(true)
-                            }
-                            _ = ApplicationSpecificNotice.markAsSeenSetPublicChannelLink(accountManager: context.sharedContext.accountManager).start()
-                            
-                            updateAddressNameDisposable.set((context.engine.peers.updateAddressName(domain: .peer(peerId), name: updatedAddressNameValue.isEmpty ? nil : updatedAddressNameValue) |> timeout(10, queue: Queue.mainQueue(), alternate: .fail(.generic))
-                                |> deliverOnMainQueue).start(error: { _ in
-                                    updateState { state in
-                                        return state.withUpdatedUpdatingAddressName(false)
-                                    }
-                                    presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
-                                }, completed: {
-                                    updateState { state in
-                                        return state.withUpdatedUpdatingAddressName(false)
-                                    }
-                                    switch mode {
-                                        case .initialSetup:
-                                            nextImpl?()
-                                        case .generic, .privateLink, .revokeNames:
-                                            dismissImpl?()
-                                    }
-                                }))
-                            
+                    let save: () -> Void = {
+                        if let selectedType = state.selectedType, case .privateChannel = selectedType, peer.usernames.firstIndex(where: { $0.isActive && !$0.flags.contains(.isEditable) }) != nil {
+                            deactivateAllAddressNamesDisposable.set(context.engine.peers.deactivateAllAddressNames(peerId: peerId).start())
                         }
-                        
-                        if !updatedAddressNameValue.isEmpty {
-                            _ = (ApplicationSpecificNotice.getSetPublicChannelLink(accountManager: context.sharedContext.accountManager) |> deliverOnMainQueue).start(next: { showAlert in
-                                if showAlert {
-                                    let text: String
-                                    if case .broadcast = peer.info {
-                                        text = presentationData.strings.Channel_Edit_PrivatePublicLinkAlert
-                                    } else {
-                                        text = presentationData.strings.Group_Edit_PrivatePublicLinkAlert
-                                    }
-                                    presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: invokeAction)]), nil)
-                                } else {
-                                    invokeAction()
+                    
+                        if let updatedCopyProtection = state.forwardingEnabled {
+                            toggleCopyProtectionDisposable.set(context.engine.peers.toggleMessageCopyProtection(peerId: peerId, enabled: !updatedCopyProtection).start())
+                        }
+                    
+                        if let updatedJoinToSend = state.joinToSend {
+                            toggleJoinToSendDisposable.set(context.engine.peers.toggleChannelJoinToSend(peerId: peerId, enabled: updatedJoinToSend == .members).start())
+                        }
+                    
+                        if let updatedApproveMembers = state.approveMembers {
+                            toggleRequestToJoinDisposable.set(context.engine.peers.toggleChannelJoinRequest(peerId: peerId, enabled: updatedApproveMembers, guardBotId: nil, applyToInvites: state.approveMembersApplyToInvites ?? false).start())
+                        }
+                    
+                        if let updatedAddressNameValue = updatedAddressNameValue {
+                            let invokeAction: () -> Void = {
+                                updateState { state in
+                                    return state.withUpdatedUpdatingAddressName(true)
                                 }
-                            })
+                                _ = ApplicationSpecificNotice.markAsSeenSetPublicChannelLink(accountManager: context.sharedContext.accountManager).start()
+                            
+                                updateAddressNameDisposable.set((context.engine.peers.updateAddressName(domain: .peer(peerId), name: updatedAddressNameValue.isEmpty ? nil : updatedAddressNameValue) |> timeout(10, queue: Queue.mainQueue(), alternate: .fail(.generic))
+                                    |> deliverOnMainQueue).start(error: { _ in
+                                        updateState { state in
+                                            return state.withUpdatedUpdatingAddressName(false)
+                                        }
+                                        presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: presentationData.strings.Login_UnknownError, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})]), nil)
+                                    }, completed: {
+                                        updateState { state in
+                                            return state.withUpdatedUpdatingAddressName(false)
+                                        }
+                                        switch mode {
+                                            case .initialSetup:
+                                                nextImpl?()
+                                            case .generic, .privateLink, .revokeNames:
+                                                dismissImpl?()
+                                        }
+                                    }))
+                            
+                            }
+                        
+                            if !updatedAddressNameValue.isEmpty {
+                                _ = (ApplicationSpecificNotice.getSetPublicChannelLink(accountManager: context.sharedContext.accountManager) |> deliverOnMainQueue).start(next: { showAlert in
+                                    if showAlert {
+                                        let text: String
+                                        if case .broadcast = peer.info {
+                                            text = presentationData.strings.Channel_Edit_PrivatePublicLinkAlert
+                                        } else {
+                                            text = presentationData.strings.Group_Edit_PrivatePublicLinkAlert
+                                        }
+                                        presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: nil, text: text, actions: [TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .genericAction, title: presentationData.strings.Common_OK, action: invokeAction)]), nil)
+                                    } else {
+                                        invokeAction()
+                                    }
+                                })
+                            } else {
+                                invokeAction()
+                            }
                         } else {
-                            invokeAction()
+                            switch mode {
+                                case .initialSetup:
+                                    nextImpl?()
+                                case .generic, .privateLink, .revokeNames:
+                                    dismissImpl?()
+                            }
                         }
+                    }
+
+                    if let releasedUsername = channelVisibilityUsernameReleasedBySave(editableUsername: peer.editableUsername, savesAsPrivate: effectiveChannelType(mode: mode, state: state, peer: peer, cachedData: view.cachedData) == .privateChannel) {
+                        let title: String
+                        let text: String
+                        if case .broadcast = peer.info {
+                            title = presentationData.strings.Channel_Edit_PrivateConfirmation_Title
+                            text = presentationData.strings.Channel_Edit_PrivateConfirmation_Text(releasedUsername).string
+                        } else {
+                            title = presentationData.strings.Group_Edit_PrivateConfirmation_Title
+                            text = presentationData.strings.Group_Edit_PrivateConfirmation_Text(releasedUsername).string
+                        }
+                        presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: title, text: text, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .defaultAction, title: presentationData.strings.Channel_Edit_PrivateConfirmation_Continue, action: save)]), nil)
                     } else {
-                        switch mode {
-                            case .initialSetup:
-                                nextImpl?()
-                            case .generic, .privateLink, .revokeNames:
-                                dismissImpl?()
-                        }
+                        save()
                     }
                 })
             } else if let peer = peer as? TelegramGroup {
