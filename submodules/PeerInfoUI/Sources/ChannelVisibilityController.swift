@@ -2018,17 +2018,20 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
                         }
                     }
 
-                    if let releasedUsername = channelVisibilityUsernameReleasedBySave(editableUsername: peer.editableUsername, savesAsPrivate: effectiveChannelType(mode: mode, state: state, peer: peer, cachedData: view.cachedData) == .privateChannel) {
+                    if let releasedUsername = channelVisibilityUsernameReleasedBySave(editableUsername: peer.editableUsername, submittedAddressName: updatedAddressNameValue) {
                         let title: String
                         let text: String
+                        let continueTitle: String
                         if case .broadcast = peer.info {
                             title = presentationData.strings.Channel_Edit_PrivateConfirmation_Title
                             text = presentationData.strings.Channel_Edit_PrivateConfirmation_Text(releasedUsername).string
+                            continueTitle = presentationData.strings.Channel_Edit_PrivateConfirmation_Continue
                         } else {
                             title = presentationData.strings.Group_Edit_PrivateConfirmation_Title
                             text = presentationData.strings.Group_Edit_PrivateConfirmation_Text(releasedUsername).string
+                            continueTitle = presentationData.strings.Group_Edit_PrivateConfirmation_Continue
                         }
-                        presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: title, text: text, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .defaultAction, title: presentationData.strings.Channel_Edit_PrivateConfirmation_Continue, action: save)]), nil)
+                        presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: title, text: text, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .defaultAction, title: continueTitle, action: save)]), nil)
                     } else {
                         save()
                     }

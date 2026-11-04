@@ -7250,6 +7250,7 @@ Sorry for the inconvenience.";
 "Group.Edit.PrivatePublicLinkAlert" = "Please note that if you choose a public link for your group, anyone will be able to find it in search and join.\n\nDo not create this link if you want your group to stay private.";
 "Group.Edit.PrivateConfirmation.Title" = "Make Group Private?";
 "Group.Edit.PrivateConfirmation.Text" = "Your group's public link t.me/%@ will be removed, and this username will become available to anyone. Continue?";
+"Group.Edit.PrivateConfirmation.Continue" = "Continue";
 
 "Conversation.CopyProtectionInfoGroup" = "Admins restricted members to copy or forward content from this group.";
 "Conversation.CopyProtectionInfoChannel" = "Copying and forwarding is not allowed in this channel.";
