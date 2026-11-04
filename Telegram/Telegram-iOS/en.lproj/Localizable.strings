@@ -15198,6 +15198,7 @@ Error: %8$@";
 "Gift.UnavailableAction.Title" = "Action Locked";
 "Gift.UnavailableAction.Text" = "Transfer this gift to your Telegram account on Fragment to unlock this action.";
 "Gift.UnavailableAction.OpenFragment" = "Open Fragment";
+"Gift.UnavailableAction.MoveToProfileText" = "Move this gift from your wallet to your profile to unlock this action.";
 
 "Gift.Unique.Telegram" = "Telegram";
 

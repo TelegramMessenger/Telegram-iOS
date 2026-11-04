@@ -1350,6 +1350,19 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
                         
                         guard uniqueGift.hostPeerId == nil else {
                             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+                            if isUniqueGiftOwnedByMyWallet(context: context, gift: uniqueGift) {
+                                let alertController = textAlertController(
+                                    context: context,
+                                    title: presentationData.strings.Gift_UnavailableAction_Title,
+                                    text: presentationData.strings.Gift_UnavailableAction_MoveToProfileText,
+                                    actions: [
+                                        TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
+                                    ],
+                                    actionLayout: .vertical
+                                )
+                                self.parentController?.present(alertController, in: .window(.root))
+                                return
+                            }
                             let alertController = textAlertController(
                                 context: context,
                                 title: presentationData.strings.Gift_UnavailableAction_Title,

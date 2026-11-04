@@ -969,10 +969,7 @@ private final class GiftViewSheetContent: CombinedComponent {
         }
         
         func isMyWalletGift(_ gift: StarGift.UniqueGift) -> Bool {
-            guard case let .address(address) = gift.owner, let walletAddress = self.context.walletContext?.stateValue.walletAddress else {
-                return false
-            }
-            return WalletContext.isSelfTransfer(recipient: address, walletAddress: walletAddress)
+            return isUniqueGiftOwnedByMyWallet(context: self.context, gift: gift)
         }
         
         func onchainProfileDisplayState(_ gift: StarGift.UniqueGift) -> Bool? {
@@ -1675,6 +1672,19 @@ private final class GiftViewSheetContent: CombinedComponent {
             }
             let context = self.context
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            if self.isMyWalletGift(gift) {
+                let alertController = textAlertController(
+                    context: context,
+                    title: presentationData.strings.Gift_UnavailableAction_Title,
+                    text: presentationData.strings.Gift_UnavailableAction_MoveToProfileText,
+                    actions: [
+                        TextAlertAction(type: .defaultAction, title: presentationData.strings.Common_OK, action: {})
+                    ],
+                    actionLayout: .vertical
+                )
+                controller.present(alertController, in: .window(.root))
+                return
+            }
             let alertController = textAlertController(
                 context: context,
                 title: presentationData.strings.Gift_UnavailableAction_Title,
@@ -1720,7 +1730,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                 return
             }
                         
-            guard gift.giftAddress == nil else {
+            let configuration = GiftViewConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 })
+            guard gift.giftAddress == nil || configuration.craftMintedFirstSource else {
                 self.presentGiftUnavailableForCraftingFirst(gift: gift)
                 return
             }
@@ -7669,21 +7680,25 @@ private final class HeaderButtonComponent: Component {
 
 private struct GiftViewConfiguration {
     public static var defaultValue: GiftViewConfiguration {
-        return GiftViewConfiguration(explorerUrl: "https://tonviewer.com")
+        return GiftViewConfiguration(explorerUrl: "https://tonviewer.com", craftMintedFirstSource: false)
     }
     
     public let explorerUrl: String
+    public let craftMintedFirstSource: Bool
     
-    fileprivate init(explorerUrl: String) {
+    fileprivate init(explorerUrl: String, craftMintedFirstSource: Bool) {
         self.explorerUrl = explorerUrl
+        self.craftMintedFirstSource = craftMintedFirstSource
     }
     
     public static func with(appConfiguration: AppConfiguration) -> GiftViewConfiguration {
-        if let data = appConfiguration.data, let value = data["ton_blockchain_explorer_url"] as? String {
-            return GiftViewConfiguration(explorerUrl: value)
-        } else {
+        guard let data = appConfiguration.data else {
             return .defaultValue
         }
+        return GiftViewConfiguration(
+            explorerUrl: (data["ton_blockchain_explorer_url"] as? String) ?? GiftViewConfiguration.defaultValue.explorerUrl,
+            craftMintedFirstSource: (data["stargifts_craft_minted_first_source"] as? Bool) ?? false
+        )
     }
 }
 
@@ -7698,4 +7713,12 @@ private extension StarGiftReference {
             return "s_\(slug)"
         }
     }
+}
+
+/// Whether the unique gift's on-chain owner address is the user's own wallet address.
+public func isUniqueGiftOwnedByMyWallet(context: AccountContext, gift: StarGift.UniqueGift) -> Bool {
+    guard case let .address(address) = gift.owner, let walletAddress = context.walletContext?.stateValue.walletAddress else {
+        return false
+    }
+    return WalletContext.isSelfTransfer(recipient: address, walletAddress: walletAddress)
 }
