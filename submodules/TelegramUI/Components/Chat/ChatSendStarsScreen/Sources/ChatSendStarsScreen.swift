@@ -2973,15 +2973,24 @@ public class ChatSendStarsScreen: ViewControllerComponentContainer {
         }
         // A sender to name whose peer is not stored would have no name or avatar: refetch the message's reactions, which
         // stores the senders' users and chats, and read them again, rather than lose the sender from the leaderboard.
-        // The sheet opens after the refetch, so it is bounded: past the timeout the sheet opens with what is stored.
+        // The sheet opens after the refetch, so the wait is bounded: past it the sheet opens with what is stored.
         let resolvedTopPeers: Signal<ResolvedTopPeers, NoError> = resolveTopPeers(topPeers)
         |> mapToSignal { resolved -> Signal<ResolvedTopPeers, NoError> in
             guard case let .message(messageId) = reactSubject, !chatSendStarsMissingTopPeerIds(resolved.topPeers, peer: { resolved.peers[$0] ?? nil }).isEmpty else {
                 return .single(resolved)
             }
-            return context.engine.messages.refreshMessageReactions(id: messageId)
+            // Started on its own, so that a refetch outlasting the wait still stores the senders for the next open.
+            let refetched = ValuePromise<Bool>(false, ignoreRepeated: true)
+            let _ = context.engine.messages.refreshMessageReactions(id: messageId).startStandalone(completed: {
+                refetched.set(true)
+            })
+            return refetched.get()
+            |> filter { $0 }
+            |> take(1)
+            |> ignoreValues
             |> timeout(1.5, queue: Queue.concurrentDefaultQueue(), alternate: .complete())
             |> mapToSignal { _ -> Signal<ResolvedTopPeers, NoError> in
+                // Never called: only the wait's completion counts.
             }
             |> then(
                 context.engine.data.get(TelegramEngine.EngineData.Item.Messages.Message(id: messageId))
