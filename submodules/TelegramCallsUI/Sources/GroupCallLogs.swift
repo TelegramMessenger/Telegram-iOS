@@ -37,6 +37,11 @@ func cleanupGroupCallLogs(path: String) {
     }
 }
 
+// Also run once after launch, so a folder that grew before the limit existed is pruned without another call.
+public func cleanupGroupCallLogs(account: Account) {
+    cleanupGroupCallLogs(path: groupCallLogsPath(account: account))
+}
+
 public func allocateCallLogPath(account: Account) -> String {
     let path = groupCallLogsPath(account: account)
     

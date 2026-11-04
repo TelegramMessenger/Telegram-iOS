@@ -239,28 +239,11 @@ public extension TelegramEngine {
         public func unsentAndFailedMessageResources() -> Signal<[EngineMediaResource], NoError> {
             return self.account.postbox.transaction { transaction -> [EngineMediaResource] in
                 var result: [EngineMediaResource] = []
-                func addFile(_ file: TelegramMediaFile) {
-                    result.append(EngineMediaResource(file.resource))
-                    for representation in file.previewRepresentations {
-                        result.append(EngineMediaResource(representation.resource))
-                    }
-                }
                 for id in transaction.getAllUnsentAndFailedMessageIds() {
                     guard let message = transaction.getMessage(id) else {
                         continue
                     }
-                    for media in message.media {
-                        if let file = media as? TelegramMediaFile {
-                            addFile(file)
-                        } else if let image = media as? TelegramMediaImage {
-                            for representation in image.representations {
-                                result.append(EngineMediaResource(representation.resource))
-                            }
-                            if let video = image.video {
-                                addFile(video)
-                            }
-                        }
-                    }
+                    result.append(contentsOf: outgoingMessageMediaResources(message.media).map { EngineMediaResource($0) })
                 }
                 return result
             }
@@ -2234,4 +2217,35 @@ func _internal_monoforumPerformSuggestedPostAction(account: Account, id: EngineM
             return .complete()
         }
     }
+}
+
+// Every resource an outgoing message's media uploads from, including the media inside paid content.
+func outgoingMessageMediaResources(_ media: [Media]) -> [MediaResource] {
+    var result: [MediaResource] = []
+    func addFile(_ file: TelegramMediaFile) {
+        result.append(file.resource)
+        for representation in file.previewRepresentations {
+            result.append(representation.resource)
+        }
+    }
+    func add(_ media: Media) {
+        if let file = media as? TelegramMediaFile {
+            addFile(file)
+        } else if let image = media as? TelegramMediaImage {
+            for representation in image.representations {
+                result.append(representation.resource)
+            }
+            if let video = image.video {
+                addFile(video)
+            }
+        } else if let paidContent = media as? TelegramMediaPaidContent {
+            for case let .full(media) in paidContent.extendedMedia {
+                add(media)
+            }
+        }
+    }
+    for item in media {
+        add(item)
+    }
+    return result
 }
