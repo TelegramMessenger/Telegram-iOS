@@ -775,7 +775,8 @@ public final class ShareScreen: ViewControllerComponentContainer {
         } else if !self.model.selection.contains(peer.id), peer._asPeer().isForumOrMonoForum {
             self.view.endEditing(true)
             self.model.openForum(peer)
-        } else if self.model.isSearching && !self.model.query.isEmpty {
+        } else if self.model.isSearching && !self.model.peersQuery.isEmpty {
+            // The rows on screen answer `peersQuery`: a typed query's results may still be on their way.
             if !self.model.selection.contains(peer.id) {
                 self.model.selection.toggle(peer)
             }

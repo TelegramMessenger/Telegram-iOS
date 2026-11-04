@@ -4,11 +4,11 @@ import TelegramCore
 @testable import ShareScreen
 
 final class ShareScreenSearchResultsTests: XCTestCase {
-    private func collect(_ emit: @escaping (ValuePipe<(String, Bool)>) -> Void, wait: Double) -> [(String, Bool)] {
+    private func collect(delaysPartialResults: Bool = true, _ emit: @escaping (ValuePipe<(String, Bool)>) -> Void, wait: Double) -> [(String, Bool)] {
         let pipe = ValuePipe<(String, Bool)>()
         let queue = Queue()
         var received: [(String, Bool)] = []
-        let disposable = (shareScreenSearchResults(pipe.signal(), partialResultsDelay: 0.3, queue: queue)).start(next: { value in
+        let disposable = (shareScreenSearchResults(pipe.signal(), partialResultsDelay: 0.3, queue: queue, delaysPartialResults: { delaysPartialResults })).start(next: { value in
             DispatchQueue.main.async {
                 received.append(value)
             }
@@ -49,6 +49,14 @@ final class ShareScreenSearchResultsTests: XCTestCase {
         }, wait: 0.8)
         XCTAssertEqual(received.map(\.0), ["local"])
         XCTAssertEqual(received.map(\.1), [false])
+    }
+
+    // Nothing on screen (a previous query found nothing): the local results replace "no results" at once.
+    func testPartialResultsAreDeliveredAtOnceWhenNothingIsShown() {
+        let received = self.collect(delaysPartialResults: false, { pipe in
+            pipe.putNext(("local", false))
+        }, wait: 0.1)
+        XCTAssertEqual(received.map(\.0), ["local"])
     }
 }
 

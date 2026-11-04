@@ -58,9 +58,10 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
         self.component = component
         self.environment = environment
         self.visibleBounds = visibleBounds
-        // Results for another query: rows that stay keep their views and move to their new places,
-        // the others fade in and out (#144).
-        let resultsTransition: ComponentTransition? = model.isSearching && transition.animation.isImmediate && self.pageQuery != nil && self.pageQuery != query ? .spring(duration: 0.4) : nil
+        // New results (another query's, or the remote ones arriving late): rows that stay keep their views
+        // and move to their new places, the others fade in and out (#144).
+        let resultsChanged = self.pageQuery != nil && (self.pageQuery != query || self.pagePeers.map(\.id) != peers.map(\.id))
+        let resultsTransition: ComponentTransition? = model.isSearching && transition.animation.isImmediate && resultsChanged ? .spring(duration: 0.4) : nil
         self.pagePeers = peers
         self.pageQuery = query
         self.pageFilterId = filterId
