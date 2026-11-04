@@ -40,7 +40,9 @@ private func lookup(_ known: [Int64]) -> (EnginePeer.Id) -> EnginePeer? {
 }
 
 /// The rows the sheet draws before the amount is changed: the senders it can show, with the account's own entry merged
-/// in, as `ChatSendStarsScreenComponent` does, and cut to three.
+/// in, as `ChatSendStarsScreenComponent` does, and cut to three. (The view draws its own row from the amount sent and the
+/// privacy setting, so it also has one where the peer the account reacted as is unknown and `chatSendStarsMyTopPeer` is
+/// nil; no case here has that.)
 private func rows(_ topPeers: [ReactionsMessageAttribute.TopPeer], known: [Int64]) -> [ChatSendStarsShownTopPeer] {
     let peer = lookup(known)
     return chatSendStarsLeaderboard(

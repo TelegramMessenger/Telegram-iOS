@@ -2216,7 +2216,7 @@ private final class ChatSendStarsScreenComponent: Component {
                     }
                     
                     // The amount already sent counts even when the peer the account reacted as is unknown (no
-                    // `myTopPeer`): the row is drawn as the privacy setting says.
+                    // `myTopPeer`, even after the refetch): the row is then drawn as the default privacy says.
                     var myCount = reactData.currentSentAmount ?? 0
                     var myCountAddition = 0
                     if self.didChangeAmount {
@@ -2973,13 +2973,14 @@ public class ChatSendStarsScreen: ViewControllerComponentContainer {
         }
         // A sender to name whose peer is not stored would have no name or avatar: refetch the message's reactions, which
         // stores the senders' users and chats, and read them again, rather than lose the sender from the leaderboard.
+        // The sheet opens after the refetch, so it is bounded: past the timeout the sheet opens with what is stored.
         let resolvedTopPeers: Signal<ResolvedTopPeers, NoError> = resolveTopPeers(topPeers)
         |> mapToSignal { resolved -> Signal<ResolvedTopPeers, NoError> in
             guard case let .message(messageId) = reactSubject, !chatSendStarsMissingTopPeerIds(resolved.topPeers, peer: { resolved.peers[$0] ?? nil }).isEmpty else {
                 return .single(resolved)
             }
             return context.engine.messages.refreshMessageReactions(id: messageId)
-            |> timeout(3.0, queue: Queue.concurrentDefaultQueue(), alternate: .complete())
+            |> timeout(1.5, queue: Queue.concurrentDefaultQueue(), alternate: .complete())
             |> mapToSignal { _ -> Signal<ResolvedTopPeers, NoError> in
             }
             |> then(
