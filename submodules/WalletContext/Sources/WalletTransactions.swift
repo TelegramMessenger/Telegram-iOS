@@ -27,15 +27,15 @@ struct WalletTransferDestination {
     let address: String
     let bounce: Bool
 
-    init(_ address: String) throws {
+    init(_ address: String, forceBounce: Bool = false) throws {
         guard let info = try? parseTonAddress(value: address), !isTestnetAddress(info.format) else {
             throw WalletContext.WalletError.invalidAddress
         }
         switch info.format {
         case .raw:
-            self.bounce = false
+            self.bounce = forceBounce
         case let .userFriendly(bounceable, _):
-            self.bounce = bounceable
+            self.bounce = forceBounce || bounceable
         }
         guard let normalized = try? convertTonAddress(
             value: address,
