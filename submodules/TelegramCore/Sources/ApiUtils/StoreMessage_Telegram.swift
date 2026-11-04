@@ -10,11 +10,11 @@ public func tagsForStoreMessage(incoming: Bool, attributes: [MessageAttribute], 
     var richText: RichTextMessageAttribute?
     for attribute in attributes {
         if let timerAttribute = attribute as? AutoclearTimeoutMessageAttribute {
-            if timerAttribute.timeout > 0 && (timerAttribute.timeout <= 60 || timerAttribute.timeout == viewOnceTimeout) {
+            if timerAttribute.timeout > 0 && isMediaViewTimer(timeout: timerAttribute.timeout, countdownBeginTime: timerAttribute.countdownBeginTime, media: media) {
                 isSecret = true
             }
         } else if let timerAttribute = attribute as? AutoremoveTimeoutMessageAttribute {
-            if timerAttribute.timeout > 0 && (timerAttribute.timeout <= 60 || timerAttribute.timeout == viewOnceTimeout) {
+            if timerAttribute.timeout > 0 && isMediaViewTimer(timeout: timerAttribute.timeout, countdownBeginTime: timerAttribute.countdownBeginTime, media: media) {
                 isSecret = true
             }
         } else if let mentionAttribute = attribute as? ConsumablePersonalMentionMessageAttribute {
