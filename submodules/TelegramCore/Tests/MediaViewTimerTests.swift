@@ -80,15 +80,15 @@ final class MediaViewTimerTests: XCTestCase {
         XCTAssertTrue(startedOtherDuration.containsSecretMedia)
     }
 
-    func testStartedTimerWithNonFiniteDurationIsNotAMediaTimer() {
-        for duration in [Double.nan, Double.infinity, 1e12] {
+    func testStartedTimerWithOutOfRangeDurationIsNotAMediaTimer() {
+        for duration in [Double.nan, Double.infinity, 1e12, -1e12] {
             let received = self.message([AutoremoveTimeoutMessageAttribute(timeout: self.chatAutoDeletePeriod, countdownBeginTime: self.date)], media: [self.video(duration: duration)])
             XCTAssertFalse(received.containsSecretMedia, "\(duration)")
         }
     }
 
-    func testTimedVideoWithNonFiniteDurationStaysSecretAfterOpening() {
-        for duration in [Double.nan, Double.infinity, 1e12] {
+    func testTimedVideoWithOutOfRangeDurationStaysSecretAfterOpening() {
+        for duration in [Double.nan, Double.infinity, 1e12, -1e12] {
             let received = self.message([AutoremoveTimeoutMessageAttribute(timeout: 10, countdownBeginTime: nil)], media: [self.video(duration: duration)], peerId: self.secretChatPeerId)
             let watched = self.opened(received)
             XCTAssertEqual(watched.autoremoveAttribute?.timeout, 10, "\(duration)")
