@@ -120,6 +120,10 @@ final class LocationBroadcastNavigationAccessoryPanel: ASDisplayNode {
             context.addLine(to: CGPoint(x: 1.0, y: size.height - 1.0))
             context.strokePath()
         }), for: [])
+        
+        if let (size, leftInset, rightInset) = self.validLayout {
+            self.updateLayout(size: size, leftInset: leftInset, rightInset: rightInset, transition: .immediate)
+        }
     }
     
     func updateLayout(size: CGSize, leftInset: CGFloat, rightInset: CGFloat, transition: ContainedViewLayoutTransition) {
