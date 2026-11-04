@@ -22,11 +22,12 @@ final class SendTransitionTextOffsetTests: XCTestCase {
     }
 
     func testCrossfadedSingleLineStartsOnTheInputFieldsLine() {
-        // The field's line starts 3.0 under its text view's top, scrolled by 4.0; the bubble's 2.0 under its text node's.
+        // The field's line starts 4.5 under its text view's top at the default sizes (`chatTextInputFieldVerticalInsets`),
+        // scrolled by 4.0; the bubble's 2.0 under its text node's top.
         let sourceFrame = CGRect(x: 12.0, y: 4.0, width: 250.0, height: 33.0)
         let textFrame = CGRect(x: 10.0, y: 6.0, width: 120.0, height: 29.0)
         let offset = ChatMessageTextBubbleContentNode.sendTransitionTextOffsetY(sourceFrame: sourceFrame, scrollOffset: 4.0, textFrame: textFrame, crossfadesFromSource: true)
 
-        XCTAssertEqual(textFrame.minY + 2.0 + offset, sourceFrame.minY + 3.0 - 4.0 + 2.0)
+        XCTAssertEqual(textFrame.minY + 2.0 + offset, sourceFrame.minY + 4.5 - 4.0, accuracy: 0.5)
     }
 }

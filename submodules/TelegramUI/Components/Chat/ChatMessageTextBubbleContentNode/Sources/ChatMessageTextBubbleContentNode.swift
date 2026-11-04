@@ -1761,7 +1761,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
             // its end, as it is while typing (sent with the caret further up, it shows other lines, and the text
             // starts at its end all the same). The field's text is inset there by 5.5 at the default sizes
             // (`chatTextInputFieldVerticalInsets`), the bubble's by its text node's 5.0: the last lines agree to
-            // within a point.
+            // within a point or two.
             return sourceFrame.maxY - textFrame.maxY
         }
     }
