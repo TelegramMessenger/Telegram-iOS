@@ -3445,10 +3445,8 @@ public class CameraScreenImpl: ViewController, CameraScreen {
             self.batchDoneButton.frame = CGRect(x: layout.size.width - layout.safeInsets.right - 20.0 - doneTextWidth, y: doneCenterY - doneSize.height / 2.0, width: doneSize.width, height: doneSize.height)
 
             let counterSize = CameraBatchCounterView.size
-            var counterFrame = CGRect(x: layout.size.width - layout.safeInsets.right - 56.0 - 10.0 + floor((64.0 - counterSize.width) / 2.0), y: shutterCenterY - counterSize.height / 2.0, width: counterSize.width, height: counterSize.height)
-            if let trailingButtonCenterX {
-                counterFrame.origin.x = floorToScreenPixels(trailingButtonCenterX - counterSize.width / 2.0)
-            }
+            let doneCenterX = trailingButtonCenterX ?? (self.batchDoneButton.frame.minX + doneTextWidth / 2.0)
+            let counterFrame = CGRect(x: floorToScreenPixels(doneCenterX - CameraBatchCounterView.circleCenterX), y: shutterCenterY - counterSize.height / 2.0, width: counterSize.width, height: counterSize.height)
             self.batchCounterView.bounds = CGRect(origin: .zero, size: counterSize)
             self.batchCounterView.center = counterFrame.center
 
