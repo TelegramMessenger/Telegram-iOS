@@ -3447,7 +3447,8 @@ public final class ChatListNode: ListViewImpl {
                     }
                     
                     var pinnedOverscroll = false
-                    if case .chatList = strongSelf.mode {
+                    // The side list doesn't colour its pinned rows, nor the header above them.
+                    if case .chatList = strongSelf.mode, !strongSelf.isSideList {
                         let entryCount = transition.chatListView.filteredEntries.count
                         if entryCount >= 1 {
                             for i in 0 ..< 3 {
