@@ -329,6 +329,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     /// The list got its appearance calls: it is out, or on its way out (not just under a finger from the edge).
     var sideListAppeared = false
     var sideListButtonKind: ChatSideListKind?
+    var rightNavigationButtonsTheme: PresentationTheme?
     
     var historyStateDisposable: Disposable?
     
