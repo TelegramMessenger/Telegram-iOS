@@ -321,6 +321,7 @@ final class PasscodeEntryControllerNode: ASDisplayNode {
                 self.backgroundImageNode.image = backgroundImage
                 self.backgroundDimNode.isHidden = true
             } else if let customBackgroundNode = background.makeBackgroundNode() {
+                self.backgroundImageNode.image = nil
                 self.backgroundCustomNode = customBackgroundNode
                 customBackgroundNode.accessibilityElementsHidden = true
                 self.insertSubnode(customBackgroundNode, aboveSubnode: self.backgroundImageNode)

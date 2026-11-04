@@ -1147,7 +1147,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
             self.textField.tintColor = theme.accent
             self.textField.theme = theme
             self.textField.layoutTokens()
-
+            
             // Callers build the placeholder once, in the theme's placeholder colour.
             if let previousTheme = self.theme, let placeholderString = self.placeholderString {
                 let updatedPlaceholderString = NSMutableAttributedString(attributedString: placeholderString)
@@ -1158,7 +1158,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
                 }
                 self.placeholderString = updatedPlaceholderString
             }
-
+            
             if let activityIndicator = self.activityIndicator {
                 activityIndicator.type = .custom(theme.inputIcon, 13.0, 1.0, false)
             }
