@@ -128,6 +128,19 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
         }
     }
     
+    /// What follows the name on its line: a "via @bot" and the check or scam/fake label after it. The rects below (a
+    /// sticker's forward background, the highlight, the progress shimmer) span it.
+    private func nameLineTrailingWidth(nameNode: TextNode) -> CGFloat {
+        var maxX = nameNode.frame.maxX
+        if let viaBotNode = self.viaBotNode {
+            maxX = max(maxX, viaBotNode.frame.maxX)
+        }
+        if let credibilityIconNode = self.credibilityIconNode {
+            maxX = max(maxX, credibilityIconNode.frame.maxX)
+        }
+        return maxX - nameNode.frame.maxX
+    }
+    
     public func getBoundingRects() -> [CGRect] {
         var initialRects: [CGRect] = []
         let addRects: (TextNode, CGPoint, CGFloat) -> Void = { textNode, offset, additionalWidth in
@@ -147,8 +160,7 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
             addRects(titleNode, CGPoint(x: titleNode.frame.minX, y: offsetY + titleNode.frame.minY), 0.0)
             
             if let nameNode = self.nameNode {
-                let viaBotWidth = self.viaBotNode.map { $0.frame.maxX - nameNode.frame.maxX } ?? 0.0
-                addRects(nameNode, CGPoint(x: titleNode.frame.minX, y: offsetY + nameNode.frame.minY), nameNode.frame.minX - titleNode.frame.minX + viaBotWidth)
+                addRects(nameNode, CGPoint(x: titleNode.frame.minX, y: offsetY + nameNode.frame.minY), nameNode.frame.minX - titleNode.frame.minX + self.nameLineTrailingWidth(nameNode: nameNode))
             }
         }
         
@@ -179,8 +191,7 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
             addRects(titleNode, CGPoint(x: titleNode.frame.minX, y: offsetY + titleNode.frame.minY), 0.0)
             
             if let nameNode = self.nameNode {
-                let viaBotWidth = self.viaBotNode.map { $0.frame.maxX - nameNode.frame.maxX } ?? 0.0
-                addRects(nameNode, CGPoint(x: titleNode.frame.minX, y: offsetY + nameNode.frame.minY), nameNode.frame.minX - titleNode.frame.minX + viaBotWidth)
+                addRects(nameNode, CGPoint(x: titleNode.frame.minX, y: offsetY + nameNode.frame.minY), nameNode.frame.minX - titleNode.frame.minX + self.nameLineTrailingWidth(nameNode: nameNode))
             }
         }
         
@@ -256,8 +267,7 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
                 addRects(titleNode, CGPoint(x: titleNode.frame.minX, y: offsetY + titleNode.frame.minY), 0.0)
                 
                 if let nameNode = self.nameNode {
-                    let viaBotWidth = self.viaBotNode.map { $0.frame.maxX - nameNode.frame.maxX } ?? 0.0
-                    addRects(nameNode, CGPoint(x: titleNode.frame.minX, y: offsetY + nameNode.frame.minY), nameNode.frame.minX - titleNode.frame.minX + viaBotWidth)
+                    addRects(nameNode, CGPoint(x: titleNode.frame.minX, y: offsetY + nameNode.frame.minY), nameNode.frame.minX - titleNode.frame.minX + self.nameLineTrailingWidth(nameNode: nameNode))
                 }
             }
             
@@ -273,7 +283,10 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
             
             let progressColor: UIColor = highlightColor
             
-            let nameFrame = self.viaBotNode.map { CGRectUnion(nameNode.frame, $0.frame) } ?? nameNode.frame
+            var nameFrame = self.viaBotNode.map { CGRectUnion(nameNode.frame, $0.frame) } ?? nameNode.frame
+            if let credibilityIconNode = self.credibilityIconNode {
+                nameFrame = CGRectUnion(nameFrame, credibilityIconNode.frame)
+            }
             linkProgressView.update(color: progressColor, size: CGRectUnion(titleNode.frame, nameFrame).size, rects: initialRects)
         } else {
             if let linkProgressView = self.linkProgressView {
@@ -682,7 +695,7 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
                     case .standalone:
                         placeholderColor = titleColor.withMultipliedAlpha(0.2)
                     }
-                    // A template emoji takes the name's colour, as the author line tints it with its own.
+                    // A template emoji takes the header's colour (the author line tints it with the bubble's accent).
                     let _ = verificationIconView.update(
                         transition: .immediate,
                         component: AnyComponent(EmojiStatusComponent(
