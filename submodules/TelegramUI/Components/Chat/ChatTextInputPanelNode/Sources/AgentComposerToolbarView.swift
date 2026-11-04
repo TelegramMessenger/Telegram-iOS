@@ -180,7 +180,7 @@ final class AgentComposerToolbarView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(size: CGSize, theme: PresentationTheme, glassTintColor: GlassBackgroundView.TintColor, modelTitle: String, effortTitle: String, isMax: Bool, isAttachmentEnabled: Bool, transition: ContainedViewLayoutTransition) {
+    func update(size: CGSize, theme: PresentationTheme, glassTintColor: GlassBackgroundView.TintColor, modelTitle: String, effortTitle: String, isMax: Bool, isChipHidden: Bool, isAttachmentEnabled: Bool, transition: ContainedViewLayoutTransition) {
         let chipHeight: CGFloat = 34.0
 
         // Measured from the design: the attachment icon is centred 25pt from the container's left edge and the chip
@@ -204,5 +204,17 @@ final class AgentComposerToolbarView: UIView {
         let chipFrame = CGRect(origin: CGPoint(x: 45.3, y: floorToScreenPixels((size.height - chipHeight) * 0.5)), size: chipSize)
         transition.updateFrame(view: self.chip, frame: chipFrame)
         transition.updateFrame(view: self.chip.button, frame: chipFrame)
+        transition.updateAlpha(layer: self.chip.layer, alpha: isChipHidden ? 0.0 : 1.0)
+        self.chip.button.isUserInteractionEnabled = !isChipHidden
+    }
+
+    /// Only the buttons take touches: the rest of the row, which in the collapsed composer is the whole field, passes
+    /// them on to the text.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let result = super.hitTest(point, with: event)
+        if result === self {
+            return nil
+        }
+        return result
     }
 }

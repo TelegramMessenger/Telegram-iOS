@@ -5721,6 +5721,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                             return state
                         })
                         self.ignoreUpdateHeight = false
+                        
+                        // An agent answers at length: the keyboard goes once the message is sent, so the answer has the
+                        // screen.
+                        if let peerId = self.chatPresentationInterfaceState.renderedPeer?.peerId, isAgentBotPeer(appConfiguration: self.context.currentAppConfiguration.with { $0 }, peerId: peerId) {
+                            self.dismissTextInput()
+                        }
                     }, usedCorrelationId)
                     completion()
                     

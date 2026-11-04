@@ -329,6 +329,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     // The agent composer (a chat with a bot from `agent_bot_ids`): one container holding the text and, below it, a
     // row with the attachment button, the model and speed chips, the emoji button and the mic/send button.
     private var isAgentLayout = false
+    /// The agent composer without text and without focus is one row: the attachment button, the placeholder, the emoji
+    /// button and the mic. The model and effort row comes with focus or text.
+    private var isAgentCollapsed = false
+    // Collapsed, the text starts after the attachment button (40pt, 5pt from the container's edge).
+    private let agentCollapsedTextLeftOffset: CGFloat = 38.0
     // Measured from the design: the row is 47pt and its items sit on its centre line; the text row is 1.5pt shorter
     // than the regular field (the row overlaps its bottom padding) and its text starts 2pt lower and 4pt further in.
     private let agentToolbarHeight: CGFloat = 47.0
@@ -1560,7 +1565,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         var actualTextInputViewInternalInsets = self.textInputViewInternalInsets
         if self.isAgentLayout {
-            actualTextInputViewInternalInsets.left += self.agentTextLeftOffset
+            actualTextInputViewInternalInsets.left += self.isAgentCollapsed ? self.agentCollapsedTextLeftOffset : self.agentTextLeftOffset
         }
         if hasSendAsButton {
             actualTextInputViewInternalInsets.left += 31.0
@@ -1622,8 +1627,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var minimalHeight: CGFloat = 14.0 + textFieldMinHeight
         if self.resolveIsAgentLayout(interfaceState) {
             minimalHeight += self.agentContainerExtraBottomInset
-            // While a voice or video message records the row is gone, so the panel is as tall as the regular one.
-            if interfaceState.inputTextPanelState.mediaRecordingState == nil {
+            // While a voice or video message records, or while the composer is collapsed, the row is gone, so the panel
+            // is as tall as the regular one.
+            if interfaceState.inputTextPanelState.mediaRecordingState == nil && !self.resolveIsAgentCollapsed(interfaceState) {
                 minimalHeight += self.agentToolbarHeight - self.agentToolbarOverlap
             }
         }
@@ -1844,6 +1850,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let isAgentLayout = self.resolveIsAgentLayout(interfaceState)
         self.isAgentLayout = isAgentLayout
+        let isAgentCollapsed = self.resolveIsAgentCollapsed(interfaceState)
+        self.isAgentCollapsed = isAgentCollapsed
         self.updateAgentSelection(interfaceState: interfaceState, isAgentLayout: isAgentLayout)
         
         let previousAdditionalSideInsets = self.validLayout?.4
@@ -3408,12 +3416,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             })
         }
         
-        let textFieldTopContentOffset = contentHeight + (isAgentLayout ? self.agentTextTopOffset : 0.0)
+        let textFieldTopContentOffset = contentHeight + ((isAgentLayout && !isAgentCollapsed) ? self.agentTextTopOffset : 0.0)
         
         contentHeight += textInputHeight
         contentHeight += textFieldInsets.bottom
         if isAgentLayout {
-            if !isRecording {
+            if !isRecording && !isAgentCollapsed {
                 contentHeight += self.agentToolbarHeight - self.agentToolbarOverlap
             }
         }
@@ -3441,7 +3449,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateFrame(layer: self.textInputBackgroundNode.layer, frame: textInputContainerBackgroundFrame)
         transition.updateAlpha(node: self.textInputBackgroundNode, alpha: audioRecordingItemsAlpha)
         
-        self.updateAgentToolbar(isAgentLayout: isAgentLayout, containerSize: textInputContainerBackgroundFrame.size, interfaceState: interfaceState, glassTintColor: defaultGlassTintColor, isEnabled: isMediaEnabled && !isRecording, alpha: (isRecording ? 0.0 : 1.0) * audioRecordingItemsAlpha, transition: transition)
+        self.updateAgentToolbar(isAgentLayout: isAgentLayout, isCollapsed: isAgentCollapsed, containerSize: textInputContainerBackgroundFrame.size, interfaceState: interfaceState, glassTintColor: defaultGlassTintColor, isEnabled: isMediaEnabled && !isRecording, alpha: (isRecording ? 0.0 : 1.0) * audioRecordingItemsAlpha, transition: transition)
         
         if let removedAccessoryPanelView {
             if let removedAccessoryPanelView = removedAccessoryPanelView as? ChatInputAccessoryPanelView {
@@ -3464,7 +3472,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         var actualTextInputViewInternalInsets = self.textInputViewInternalInsets
         if self.isAgentLayout {
-            actualTextInputViewInternalInsets.left += self.agentTextLeftOffset
+            actualTextInputViewInternalInsets.left += self.isAgentCollapsed ? self.agentCollapsedTextLeftOffset : self.agentTextLeftOffset
         }
         if hasSendAsButton {
             actualTextInputViewInternalInsets.left += 31.0
@@ -3544,7 +3552,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - accessoryButtonInset, y: textInputContainerBackgroundFrame.height - minimalInputHeight)
         if isAgentLayout {
             let firstButtonWidth = self.accessoryItemButtons.last?.1.buttonWidth ?? 0.0
-            nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - 68.5 + firstButtonWidth * 0.5, y: textInputContainerBackgroundFrame.height - self.agentToolbarHeight * 0.5 - floor(minimalInputHeight * 0.5))
+            let rowMidY = isAgentCollapsed ? textInputContainerBackgroundFrame.height * 0.5 : textInputContainerBackgroundFrame.height - self.agentToolbarHeight * 0.5
+            // The emoji button stands 7pt from the send capsule, or, closer, from the mic's narrower glyph.
+            let emojiCenterInset: CGFloat = sendButtonIsLaidOut ? 68.5 : 61.0
+            nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - emojiCenterInset + firstButtonWidth * 0.5, y: floor(rowMidY - minimalInputHeight * 0.5))
         } else if self.extendedSearchLayout {
             nextButtonTopRight.x -= 46.0
         } else if hasSlowmodeButton {
@@ -3619,7 +3630,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         let textPlaceholderSize: CGSize
-        let textPlaceholderMaxWidth: CGFloat = isAgentLayout ? max(1.0, textInputContainerBackgroundFrame.width - actualTextInputViewInternalInsets.left - actualTextInputViewInternalInsets.right) : chatTextInputPlaceholderMaxWidth(textLeftInset: actualTextInputViewInternalInsets.left, buttonsMinX: nextButtonTopRight.x)
+        let textPlaceholderMaxWidth: CGFloat = isAgentLayout ? max(1.0, textInputContainerBackgroundFrame.width - actualTextInputViewInternalInsets.left - actualTextInputViewInternalInsets.right - (isAgentCollapsed ? self.agentTextRightReserve : 0.0)) : chatTextInputPlaceholderMaxWidth(textLeftInset: actualTextInputViewInternalInsets.left, buttonsMinX: nextButtonTopRight.x)
         
         if let updatedPlaceholder {
             self.basePlaceholder = (updatedPlaceholder, placeholderHasStar)
@@ -3745,8 +3756,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
-        // Recording, the row is collapsed and the mic stays at the container's right end, centred in what is left.
-        let agentRowMidY = isRecording ? textInputContainerBackgroundFrame.midY : textInputContainerBackgroundFrame.maxY - self.agentToolbarHeight * 0.5
+        // Recording or collapsed, there is no row and the mic stays at the container's right end, centred in what is left.
+        let agentRowMidY = (isRecording || isAgentCollapsed) ? textInputContainerBackgroundFrame.midY : textInputContainerBackgroundFrame.maxY - self.agentToolbarHeight * 0.5
         var mediaActionButtonsFrame = CGRect(origin: CGPoint(x: textInputContainerBackgroundFrame.maxX + 6.0, y: textInputContainerBackgroundFrame.maxY - mediaActionButtonsSize.height), size: mediaActionButtonsSize)
         let mediaActionButtonsHidden = inputHasText || self.extendedSearchLayout || hasMediaDraft || interfaceState.interfaceState.forwardMessageIds != nil || hasSlowmodeButton || isEditingMedia
         if isAgentLayout {
@@ -6340,7 +6351,33 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
     /// The agent layout's text has the whole row except the expand button's corner, when there is one.
     private var agentTextRightReserve: CGFloat {
+        if self.isAgentCollapsed {
+            // The emoji button and the mic share the text's row.
+            return 80.0
+        }
         return (self.enableRichTextInput && self.isAIEnabled) ? 44.0 : 0.0
+    }
+    
+    private func resolveIsAgentCollapsed(_ interfaceState: ChatPresentationInterfaceState) -> Bool {
+        guard self.resolveIsAgentLayout(interfaceState) else {
+            return false
+        }
+        if interfaceState.inputTextPanelState.mediaRecordingState != nil || interfaceState.interfaceState.mediaDraftState != nil || interfaceState.interfaceState.editMessage != nil {
+            return false
+        }
+        switch interfaceState.inputMode {
+        case .none, .inputButtons:
+            break
+        case .text, .media:
+            return false
+        }
+        if self.dictationStorage?.isDictating ?? false {
+            return false
+        }
+        if let richTextInputNode = self.richTextInputNode {
+            return richTextInputNode.inputContentIsEmpty
+        }
+        return interfaceState.interfaceState.effectiveInputState.inputText.length == 0
     }
     
     private func resolveIsAgentLayout(_ interfaceState: ChatPresentationInterfaceState) -> Bool {
@@ -6378,7 +6415,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }))
     }
     
-    private func updateAgentToolbar(isAgentLayout: Bool, containerSize: CGSize, interfaceState: ChatPresentationInterfaceState, glassTintColor: GlassBackgroundView.TintColor, isEnabled: Bool, alpha: CGFloat, transition: ContainedViewLayoutTransition) {
+    private func updateAgentToolbar(isAgentLayout: Bool, isCollapsed: Bool, containerSize: CGSize, interfaceState: ChatPresentationInterfaceState, glassTintColor: GlassBackgroundView.TintColor, isEnabled: Bool, alpha: CGFloat, transition: ContainedViewLayoutTransition) {
         guard isAgentLayout, let selection = self.agentSelection else {
             if let agentToolbarView = self.agentToolbarView {
                 self.agentToolbarView = nil
@@ -6386,7 +6423,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
             return
         }
-        let toolbarFrame = CGRect(origin: CGPoint(x: 0.0, y: containerSize.height - self.agentToolbarHeight), size: CGSize(width: containerSize.width, height: self.agentToolbarHeight))
+        // Collapsed, the toolbar spans the one row: the attachment button is centred in it, the chip is gone.
+        let toolbarHeight = isCollapsed ? containerSize.height : self.agentToolbarHeight
+        let toolbarFrame = CGRect(origin: CGPoint(x: 0.0, y: containerSize.height - toolbarHeight), size: CGSize(width: containerSize.width, height: toolbarHeight))
         var toolbarTransition = transition
         let agentToolbarView: AgentComposerToolbarView
         if let current = self.agentToolbarView {
@@ -6405,7 +6444,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateFrame(view: agentToolbarView, frame: toolbarFrame)
         transition.updateAlpha(layer: agentToolbarView.layer, alpha: alpha)
         agentToolbarView.isUserInteractionEnabled = alpha > 0.0
-        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: selection.model.title, effortTitle: selection.effort.title, isMax: selection.effort.isMax, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
+        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: selection.model.title, effortTitle: selection.effort.title, isMax: selection.effort.isMax, isChipHidden: isCollapsed, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
     }
     
     /// Lays the chips out at the new value before the menu starts closing: the closing morph shrinks back into the
