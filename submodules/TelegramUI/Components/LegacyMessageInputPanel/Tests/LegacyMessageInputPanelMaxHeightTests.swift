@@ -34,6 +34,17 @@ final class LegacyMessageInputPanelMaxHeightTests: XCTestCase {
         XCTAssertEqual(self.maxHeight(containerHeight: 874.0, keyboardHeight: 0.0, reservedKeyboardHeight: 291.0, bottomInset: 100.0, isEditing: true, isTextInputMode: false, isKeyboardHidden: true), 874.0 - 291.0 - 100.0)
     }
 
+    // Switching from the emoji input back to text: the keyboard is still marked hidden, so the panel keeps short of the
+    // input reserved for it rather than dropping to one line.
+    func testEmojiToTextPassKeepsShortOfTheReservedInputHeight() {
+        XCTAssertEqual(self.maxHeight(containerHeight: 874.0, keyboardHeight: 0.0, reservedKeyboardHeight: 291.0, bottomInset: 100.0, isEditing: false, isKeyboardHidden: true), 874.0 - 291.0 - 100.0)
+    }
+
+    // A keyboard up for another field (a text sticker in the editor): the panel is limited by it, as it always has been.
+    func testKeyboardOfAnotherFieldLimitsTheUnfocusedCaption() {
+        XCTAssertEqual(self.maxHeight(containerHeight: 874.0, keyboardHeight: 336.0, bottomInset: 100.0, isEditing: false), 874.0 - 336.0 - 100.0)
+    }
+
     // A tiny container never limits the panel below its one line.
     func testNeverBelowOneLine() {
         XCTAssertEqual(self.maxHeight(containerHeight: 200.0, keyboardHeight: 150.0, bottomInset: 0.0, isEditing: true), 60.0)
