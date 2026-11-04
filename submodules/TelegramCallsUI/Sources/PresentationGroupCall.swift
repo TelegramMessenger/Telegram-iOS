@@ -576,6 +576,16 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
 
     private var screencastIPCContext: ScreencastIPCContext?
+    /// This call's handle on the in-app ScreenCaptureKit capture (iOS 27, killswitch on), fixed at init. A
+    /// private call upgraded to this conference hands its running share to it.
+    private(set) var screencastCaptureKitSource: ScreencastCaptureKitSource?
+    /// The screen share is captured in-app with ScreenCaptureKit; the entry points present its picker.
+    var usesScreenCaptureKit: Bool {
+        return self.screencastCaptureKitSource != nil
+    }
+    /// The last isActive of the screencast source, so a share that became this call's before it had its
+    /// call info can start once it has.
+    private var isScreencastSourceActive: Bool = false
 
     private struct SsrcMapping {
         var peerId: EnginePeer.Id
@@ -1151,19 +1161,31 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             }
         }
 
+        let appConfiguration = self.accountContext.currentAppConfiguration.with({ $0 })
         var useIPCContext = false
-        if let data = self.accountContext.currentAppConfiguration.with({ $0 }).data, let value = data["ios_use_inprocess_screencast"] as? Double {
+        if let data = appConfiguration.data, let value = data["ios_use_inprocess_screencast"] as? Double {
             useIPCContext = value != 0.0
         }
-        
+
         let embeddedBroadcastImplementationTypePath = self.accountContext.sharedContext.basePath + "/broadcast-coordination-type-v2"
-        
+
         let screencastIPCContext: ScreencastIPCContext
-        if useIPCContext {
+        if ScreencastCaptureKit.isEnabled(appConfiguration: appConfiguration), let captureKitSource = ScreencastCaptureKit.makeSource() {
+            // In-app capture. A broadcast from the extension (if iOS still offers one) arrives through the
+            // shared buffer, so it is listened to as well; the arbiter lets one of them run at a time. There
+            // is no extension-side instance on this path, whatever ios_use_inprocess_screencast says.
+            self.screencastCaptureKitSource = captureKitSource
+            let source = ScreencastSourceArbiter(sources: [
+                captureKitSource,
+                IpcScreencastFrameSource(basePath: self.accountContext.sharedContext.basePath + "/broadcast-coordination")
+            ])
+            screencastIPCContext = ScreencastInProcessIPCContext(source: source, capturesInApp: true, isConference: self.isConference, e2eContext: self.e2eContext)
+            let _ = try? "legacy".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
+        } else if useIPCContext {
             screencastIPCContext = ScreencastEmbeddedIPCContext(basePath: self.accountContext.sharedContext.basePath)
             let _ = try? "ipc".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
         } else {
-            screencastIPCContext = ScreencastInProcessIPCContext(basePath: self.accountContext.sharedContext.basePath, isConference: self.isConference, e2eContext: self.e2eContext)
+            screencastIPCContext = ScreencastInProcessIPCContext(source: IpcScreencastFrameSource(basePath: self.accountContext.sharedContext.basePath + "/broadcast-coordination"), capturesInApp: false, isConference: self.isConference, e2eContext: self.e2eContext)
             let _ = try? "legacy".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
         }
         self.screencastIPCContext = screencastIPCContext
@@ -1174,6 +1196,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             guard let self else {
                 return
             }
+            self.isScreencastSourceActive = isActive
             if isActive {
                 self.requestScreencast()
             } else {
@@ -2259,6 +2282,14 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         default:
             if case let .established(callInfo, _, _, _, initialState) = internalState {
                 self.summaryInfoState.set(.single(SummaryInfoState(info: callInfo)))
+
+                if self.usesScreenCaptureKit && self.isScreencastSourceActive && !self.hasScreencast {
+                    // The in-app share became this call's before it had its call info (handed over by
+                    // the private call this conference was upgraded from, or started before the join
+                    // completed): requestScreencast returned then, and the source stays active, so it
+                    // would never be asked again.
+                    self.requestScreencast()
+                }
                 
                 var stateValue = self.stateValue
                 
@@ -2916,6 +2947,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
 
         self.genericCallContext?.stop(account: self.account, reportCallId: nil, debugLog: self.debugLog)
         self.screencastIPCContext?.disableScreencast(account: self.account)
+        self.screencastIPCContext?.invalidate()
 
         self._canBeRemoved.set(.single(true))
         
@@ -3455,6 +3487,11 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                 }))
             }))
         }
+    }
+
+    /// Presents the ScreenCaptureKit picker for a share in this call (when `usesScreenCaptureKit`).
+    func presentScreencastCaptureKitPicker() {
+        self.screencastCaptureKitSource?.presentPicker()
     }
 
     public func disableScreencast() {

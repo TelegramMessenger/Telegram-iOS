@@ -364,8 +364,12 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         case .active:
             switch callState.videoState {
             case .active(let isScreencast, _), .paused(let isScreencast, _):
-                let _ = isScreencast
-                self.call.disableVideo()
+                if isScreencast, let call = self.call as? PresentationCallImpl {
+                    // disableVideo() does nothing while sharing (there is no camera capturer).
+                    call.disableScreencast()
+                } else {
+                    self.call.disableVideo()
+                }
             default:
                 DeviceAccess.authorizeAccess(to: .camera(.videoCall), onlyCheck: true, presentationData: self.presentationData, present: { [weak self] c, a in
                     if let strongSelf = self {
@@ -425,7 +429,9 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                                 Queue.mainQueue().after(0.1) {
                                     self?.call.switchVideoCamera()
                                 }
-                            })
+                            }, presentCaptureKitPicker: (self.call as? PresentationCallImpl)?.usesScreenCaptureKit == true ? { [weak self] in
+                                (self?.call as? PresentationCallImpl)?.presentScreencastCaptureKitPicker()
+                            } : nil)
                             self.present?(controller)
                             
                             updateLayoutImpl = { [weak controller] layout, navigationBarHeight in

@@ -378,6 +378,9 @@ typedef NS_ENUM(int32_t, OngoingGroupCallVideoContentType) {
     OngoingGroupCallVideoContentTypeNone,
     OngoingGroupCallVideoContentTypeGeneric,
     OngoingGroupCallVideoContentTypeScreencast,
+    // A screencast captured in-app (ScreenCaptureKit, iOS 27): hardware H264 at level 5.2, up to 60 fps,
+    // 3 Mbit/s. Screencast (the ReplayKit broadcast) encodes as before.
+    OngoingGroupCallVideoContentTypeScreencastInApp,
 };
 
 typedef NS_ENUM(int32_t, OngoingGroupCallRequestedVideoQuality) {

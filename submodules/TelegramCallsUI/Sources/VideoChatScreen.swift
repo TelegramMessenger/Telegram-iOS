@@ -129,6 +129,26 @@ extension VideoChatCall {
             (conferenceSource as! PresentationCallImpl).disableScreencast()
         }
     }
+
+    /// The screen share is captured in-app (ScreenCaptureKit); the entry points present its picker
+    /// instead of the broadcast extension's.
+    var usesScreenCaptureKit: Bool {
+        switch self {
+        case let .group(group):
+            return (group as! PresentationGroupCallImpl).usesScreenCaptureKit
+        case let .conferenceSource(conferenceSource):
+            return (conferenceSource as! PresentationCallImpl).usesScreenCaptureKit
+        }
+    }
+
+    func presentScreencastCaptureKitPicker() {
+        switch self {
+        case let .group(group):
+            (group as! PresentationGroupCallImpl).presentScreencastCaptureKitPicker()
+        case let .conferenceSource(conferenceSource):
+            (conferenceSource as! PresentationCallImpl).presentScreencastCaptureKitPicker()
+        }
+    }
     
     var isMicrophoneAccessGranted: Bool {
         switch self {
@@ -991,7 +1011,12 @@ final class VideoChatScreenComponent: Component {
                                 isFrontCamera = !isFrontCamera
                                 videoCapturer.switchVideoInput(isFront: isFrontCamera)
                             }
-                        })
+                        }, presentCaptureKitPicker: currentCall.usesScreenCaptureKit ? { [weak self] in
+                            guard let self, let currentCall = self.currentCall else {
+                                return
+                            }
+                            currentCall.presentScreencastCaptureKitPicker()
+                        } : nil)
                         environment.controller()?.present(controller, in: .window(.root))
                     }
                 })
