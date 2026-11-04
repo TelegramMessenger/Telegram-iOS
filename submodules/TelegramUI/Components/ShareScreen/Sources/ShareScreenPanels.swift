@@ -17,6 +17,7 @@ import MessageInputPanelComponent
 import MultilineTextComponent
 import MergedAvatarsNode
 import HorizontalTabsComponent
+import EntityKeyboard
 import ObjectiveC
 import CheckNode
 
@@ -542,6 +543,7 @@ final class SearchInputPanelComponent: Component {
     let resetText: ResetText?
     let isVisible: Bool
     let isSearching: Bool
+    let showsProgress: Bool
     let tabs: [HorizontalTabsComponent.Tab]
     let selectedTab: Int32
     let activated: () -> Void
@@ -561,6 +563,7 @@ final class SearchInputPanelComponent: Component {
         resetText: ResetText? = nil,
         isVisible: Bool,
         isSearching: Bool,
+        showsProgress: Bool = false,
         tabs: [HorizontalTabsComponent.Tab] = [],
         selectedTab: Int32 = 0,
         activated: @escaping () -> Void,
@@ -579,6 +582,7 @@ final class SearchInputPanelComponent: Component {
         self.resetText = resetText
         self.isVisible = isVisible
         self.isSearching = isSearching
+        self.showsProgress = showsProgress
         self.tabs = tabs
         self.selectedTab = selectedTab
         self.activated = activated
@@ -609,6 +613,7 @@ final class SearchInputPanelComponent: Component {
         }
         if lhs.isVisible != rhs.isVisible { return false }
         if lhs.isSearching != rhs.isSearching { return false }
+        if lhs.showsProgress != rhs.showsProgress { return false }
         if lhs.tabs != rhs.tabs || lhs.selectedTab != rhs.selectedTab { return false }
         if lhs.resetText != rhs.resetText {
             return false
@@ -897,11 +902,20 @@ final class SearchInputPanelComponent: Component {
             self.textField.sideInset = fieldSideInset
             let fieldContentWidth = max(0.0, fieldFrame.width - fieldSideInset * 2.0 - 30.0)
 
+            // The loupe turns into a progress glyph while a search runs, as in the GIF search field.
             let iconSize = self.icon.update(
                 transition: .immediate,
-                component: AnyComponent(BundleIconComponent(name: "Components/Search Bar/Loupe", tintColor: component.theme.list.itemPrimaryTextColor)),
+                component: AnyComponent(EmojiSearchStatusComponent(
+                    context: component.context,
+                    theme: component.theme,
+                    forceNeedsVibrancy: false,
+                    strings: component.strings,
+                    useOpaqueTheme: true,
+                    content: component.showsProgress ? .progress : .search,
+                    color: component.theme.list.itemPrimaryTextColor
+                )),
                 environment: {},
-                containerSize: CGSize(width: fieldContentWidth, height: 100.0)
+                containerSize: CGSize(width: 24.0, height: 24.0)
             )
 
             let iconFrame = CGRect(origin: CGPoint(x: fieldFrame.minX + 11.0, y: fieldFrame.minY + floor((fieldFrame.height - iconSize.height) * 0.5)), size: iconSize)

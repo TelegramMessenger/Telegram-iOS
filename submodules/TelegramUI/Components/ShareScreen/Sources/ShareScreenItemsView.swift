@@ -21,6 +21,7 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
     private var environment: ViewControllerComponentContainer.Environment?
     private var visibleBounds: CGRect = .zero
     private var pagePeers: [EnginePeer] = []
+    private var pageQuery: String?
     private var pageFilterId: Int32 = 0
     private var pageLoading = false
     private var isUpdating = false
@@ -40,14 +41,15 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !self.isUpdating, let component = self.component, let environment = self.environment else { return }
-        self.update(component: component, environment: environment, availableWidth: self.bounds.width, visibleBounds: self.visibleBounds, peers: self.pagePeers, filterId: self.pageFilterId, isLoading: self.pageLoading, transition: .immediate)
+        self.update(component: component, environment: environment, availableWidth: self.bounds.width, visibleBounds: self.visibleBounds, peers: self.pagePeers, query: self.pageQuery ?? "", filterId: self.pageFilterId, isLoading: self.pageLoading, transition: .immediate)
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         self.recommendationsWillBeginDragging?()
     }
 
-    func update(component: ShareScreenContentComponent, environment: ViewControllerComponentContainer.Environment, availableWidth: CGFloat, visibleBounds: CGRect, peers: [EnginePeer], filterId: Int32, isLoading: Bool, transition: ComponentTransition) {
+    // `query` is the one `peers` answer, which is the previous query while a new one runs.
+    func update(component: ShareScreenContentComponent, environment: ViewControllerComponentContainer.Environment, availableWidth: CGFloat, visibleBounds: CGRect, peers: [EnginePeer], query: String, filterId: Int32, isLoading: Bool, transition: ComponentTransition) {
         self.isUpdating = true
         defer { self.isUpdating = false }
         let model = component.model
@@ -56,7 +58,11 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
         self.component = component
         self.environment = environment
         self.visibleBounds = visibleBounds
+        // Results for another query: rows that stay keep their views and move to their new places,
+        // the others fade in and out (#144).
+        let resultsTransition: ComponentTransition? = model.isSearching && transition.animation.isImmediate && self.pageQuery != nil && self.pageQuery != query ? .spring(duration: 0.4) : nil
         self.pagePeers = peers
+        self.pageQuery = query
         self.pageFilterId = filterId
         self.pageLoading = isLoading
         let width = availableWidth
@@ -117,7 +123,22 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
         var y: CGFloat = 8.0
         if model.isSearching {
             y = 4.0
-            let showsRecents = model.query.isEmpty && filterId == 0
+            let showsRecents = query.isEmpty && filterId == 0
+            if resultsTransition != nil && self.recommendations.isHidden == showsRecents {
+                // The recent chats header fades along with the rows instead of popping.
+                for view in [self.recommendations, self.sectionTitle.view].compactMap({ $0 }) {
+                    if showsRecents {
+                        view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+                    } else if !view.isHidden, let snapshot = view.snapshotView(afterScreenUpdates: false) {
+                        snapshot.frame = view.frame
+                        snapshot.isUserInteractionEnabled = false
+                        self.insertSubview(snapshot, at: 0)
+                        snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshot] _ in
+                            snapshot?.removeFromSuperview()
+                        })
+                    }
+                }
+            }
             self.recommendations.isHidden = !showsRecents
             if !showsRecents { self.sectionTitle.view?.isHidden = true }
             if showsRecents {
@@ -144,7 +165,9 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
                 let id = "list-\(peer.id)"
                 validIds.insert(id)
                 let item = self.visibleItems[id] ?? ComponentView<Empty>()
+                let isNewItem = item.view == nil
                 let itemTransition = makeItemTransition(item)
+                let frameTransition = isNewItem ? itemTransition : resultsTransition ?? itemTransition
                 self.visibleItems[id] = item
                 let isCommunity: Bool
                 if case .community = peer { isCommunity = true } else { isCommunity = false }
@@ -164,12 +187,15 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
                     titleColor: peer.id.namespace == Namespaces.Peer.SecretChat ? theme.chatList.secretTitleColor : nil,
                     peer: peer, avatarPeer: model.displayPeer(peer), avatarOverrideImage: peer.id == model.context.account.peerId ? .savedMessagesIcon : nil, subtitle: subtitle, subtitleAccessory: .none, presence: presence,
                     rightAccessory: (isCommunity || peer._asPeer().isForumOrMonoForum) && !model.selection.contains(peer.id) ? .disclosure : .none,
-                    selectionState: (isCommunity || peer._asPeer().isForumOrMonoForum) && !model.selection.contains(peer.id) || !model.query.isEmpty ? .none : .editing(isSelected: model.selection.contains(peer.id), isTinted: false), selectionPosition: .right, isEnabled: !model.messagingRequirement(for: peer).requiresPremium, hasNext: index != peers.count - 1,
+                    selectionState: (isCommunity || peer._asPeer().isForumOrMonoForum) && !model.selection.contains(peer.id) || !query.isEmpty ? .none : .editing(isSelected: model.selection.contains(peer.id), isTinted: false), selectionPosition: .right, isEnabled: !model.messagingRequirement(for: peer).requiresPremium, hasNext: index != peers.count - 1,
                     action: { [weak self] peer, _, _ in self?.component?.select(peer) }
                 )), theme: theme, requirement: model.messagingRequirement(for: peer))), environment: {}, containerSize: frame.size)
                 if let view = item.view {
                     if view.superview == nil { self.addSubview(view) }
-                    itemTransition.setFrame(view: view, frame: frame)
+                    frameTransition.setFrame(view: view, frame: frame)
+                    if isNewItem, resultsTransition != nil {
+                        view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+                    }
                     view.isAccessibilityElement = true
                     view.accessibilityLabel = peer.displayTitle(strings: strings, displayOrder: model.context.sharedContext.currentPresentationData.with { $0.nameDisplayOrder })
                     view.accessibilityTraits = model.selection.contains(peer.id) ? [.button, .selected] : .button
@@ -203,7 +229,16 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
         self.bounds.size = CGSize(width: width, height: max(y + 100.0, self.contentHeight))
 
         for id in Array(self.visibleItems.keys) where !validIds.contains(id) {
-            self.visibleItems.removeValue(forKey: id)?.view?.removeFromSuperview()
+            guard let view = self.visibleItems.removeValue(forKey: id)?.view else { continue }
+            if resultsTransition != nil && view.superview === self {
+                view.isUserInteractionEnabled = false
+                view.accessibilityElementsHidden = true
+                view.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak view] _ in
+                    view?.removeFromSuperview()
+                })
+            } else {
+                view.removeFromSuperview()
+            }
         }
     }
 }
