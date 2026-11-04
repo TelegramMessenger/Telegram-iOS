@@ -187,6 +187,86 @@ private func fetchPoll(account: Account, messageId: MessageId) -> Signal<Void, N
     |> switchToLatest
 }
 
+/// Fetches the messages' reactions (`messages.getMessagesReactions`) and stores them with the users and chats the
+/// response carries, the top paid reactors among them. Completes once stored, or at once on an error.
+func _internal_refreshMessageReactions(account: Account, peerId: PeerId, messageIds: [MessageId]) -> Signal<Void, NoError> {
+    return account.postbox.transaction { transaction -> Signal<Void, NoError> in
+        if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
+            return account.network.request(Api.functions.messages.getMessagesReactions(peer: inputPeer, id: messageIds.map { $0.id }))
+            |> map(Optional.init)
+            |> `catch` { _ -> Signal<Api.Updates?, NoError> in
+                return .single(nil)
+            }
+            |> mapToSignal { updates -> Signal<Void, NoError> in
+                guard let updates = updates else {
+                    return .complete()
+                }
+                return account.postbox.transaction { transaction -> Void in
+                    // The users and chats carry the top paid reactors: a sender who reached the
+                    // leaderboard after the message was stored is known only from here.
+                    let parsedPeers = AccumulatedPeers(transaction: transaction, chats: apiUpdatesGroups(updates), users: updates.users)
+                    updatePeers(transaction: transaction, accountPeerId: account.peerId, peers: parsedPeers)
+                    
+                    let updateList: [Api.Update]
+                    switch updates {
+                    case let .updates(updatesData):
+                        let updates = updatesData.updates
+                        updateList = updates
+                    case let .updatesCombined(updatesCombinedData):
+                        let updates = updatesCombinedData.updates
+                        updateList = updates
+                    case let .updateShort(updateShortData):
+                        let update = updateShortData.update
+                        updateList = [update]
+                    default:
+                        updateList = []
+                    }
+                    for update in updateList {
+                        switch update {
+                        case let .updateMessageReactions(updateMessageReactionsData):
+                            let (peer, msgId, reactions) = (updateMessageReactionsData.peer, updateMessageReactionsData.msgId, updateMessageReactionsData.reactions)
+                            transaction.updateMessage(MessageId(peerId: peer.peerId, namespace: Namespaces.Message.Cloud, id: msgId), update: { currentMessage in
+                                var updatedReactions = ReactionsMessageAttribute(apiReactions: reactions)
+                                
+                                let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
+                                var added = false
+                                var attributes = currentMessage.attributes
+                                loop: for j in 0 ..< attributes.count {
+                                    if let attribute = attributes[j] as? ReactionsMessageAttribute {
+                                        added = true
+                                        updatedReactions = attribute.withUpdatedResults(reactions)
+                                        
+                                        if updatedReactions == attribute {
+                                            return .skip
+                                        }
+                                        attributes[j] = updatedReactions
+                                        break loop
+                                    }
+                                }
+                                if !added {
+                                    attributes.append(updatedReactions)
+                                }
+                                var tags = currentMessage.tags
+                                if updatedReactions.hasUnseen {
+                                    tags.insert(.unseenReaction)
+                                } else {
+                                    tags.remove(.unseenReaction)
+                                }
+                                return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                            })
+                        default:
+                            break
+                        }
+                    }
+                }
+            }
+        } else {
+            return .complete()
+        }
+    }
+    |> switchToLatest
+}
+
 private func wrappedHistoryViewAdditionalData(chatLocation: ChatLocationInput, additionalData: [AdditionalMessageHistoryViewData]) -> [AdditionalMessageHistoryViewData] {
     var result = additionalData
     switch chatLocation {
@@ -876,81 +956,7 @@ public final class AccountViewTracker {
                     self.nextUpdatedReactionsDisposableId += 1
                     
                     if let account = self.account {
-                        let signal = (account.postbox.transaction { transaction -> Signal<Void, NoError> in
-                            if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
-                                return account.network.request(Api.functions.messages.getMessagesReactions(peer: inputPeer, id: messageIds.map { $0.id }))
-                                |> map(Optional.init)
-                                |> `catch` { _ -> Signal<Api.Updates?, NoError> in
-                                    return .single(nil)
-                                }
-                                |> mapToSignal { updates -> Signal<Void, NoError> in
-                                    guard let updates = updates else {
-                                        return .complete()
-                                    }
-                                    return account.postbox.transaction { transaction -> Void in
-                                        // The users and chats carry the top paid reactors: a sender who reached the
-                                        // leaderboard after the message was stored is known only from here.
-                                        let parsedPeers = AccumulatedPeers(transaction: transaction, chats: apiUpdatesGroups(updates), users: updates.users)
-                                        updatePeers(transaction: transaction, accountPeerId: account.peerId, peers: parsedPeers)
-                                        
-                                        let updateList: [Api.Update]
-                                        switch updates {
-                                        case let .updates(updatesData):
-                                            let updates = updatesData.updates
-                                            updateList = updates
-                                        case let .updatesCombined(updatesCombinedData):
-                                            let updates = updatesCombinedData.updates
-                                            updateList = updates
-                                        case let .updateShort(updateShortData):
-                                            let update = updateShortData.update
-                                            updateList = [update]
-                                        default:
-                                            updateList = []
-                                        }
-                                        for update in updateList {
-                                            switch update {
-                                            case let .updateMessageReactions(updateMessageReactionsData):
-                                                let (peer, msgId, reactions) = (updateMessageReactionsData.peer, updateMessageReactionsData.msgId, updateMessageReactionsData.reactions)
-                                                transaction.updateMessage(MessageId(peerId: peer.peerId, namespace: Namespaces.Message.Cloud, id: msgId), update: { currentMessage in
-                                                    var updatedReactions = ReactionsMessageAttribute(apiReactions: reactions)
-                                                    
-                                                    let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
-                                                    var added = false
-                                                    var attributes = currentMessage.attributes
-                                                    loop: for j in 0 ..< attributes.count {
-                                                        if let attribute = attributes[j] as? ReactionsMessageAttribute {
-                                                            added = true
-                                                            updatedReactions = attribute.withUpdatedResults(reactions)
-                                                            
-                                                            if updatedReactions == attribute {
-                                                                return .skip
-                                                            }
-                                                            attributes[j] = updatedReactions
-                                                            break loop
-                                                        }
-                                                    }
-                                                    if !added {
-                                                        attributes.append(updatedReactions)
-                                                    }
-                                                    var tags = currentMessage.tags
-                                                    if updatedReactions.hasUnseen {
-                                                        tags.insert(.unseenReaction)
-                                                    } else {
-                                                        tags.remove(.unseenReaction)
-                                                    }
-                                                    return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
-                                                })
-                                            default:
-                                                break
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                return .complete()
-                            }
-                        }
-                        |> switchToLatest)
+                        let signal = _internal_refreshMessageReactions(account: account, peerId: peerId, messageIds: messageIds)
                         |> afterDisposed { [weak self] in
                             self?.queue.async {
                                 self?.updatedReactionsDisposables.set(nil, forKey: disposableId)
