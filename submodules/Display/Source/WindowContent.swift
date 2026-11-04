@@ -208,10 +208,10 @@ public func doesViewTreeDisableInteractiveTransitionGestureRecognizer(_ view: UI
 // With a hardware keyboard, iPadOS posts a keyboard frame for its minimized keyboard bar as soon as a text input becomes
 // first responder: full width, 68.5pt high on an iPad Air 11" (iOS 27 simulator), while all it draws is a small button in
 // the bottom corner, which hides itself, with no notification, once the user types. Taken as the keyboard, it lifts the
-// chat's input panel and leaves an empty gap below it (`hardwareKeyboardBarLiftsInput` says why it is). No software keyboard on an iPad is anywhere near 100pt high (337pt
-// on the same iPad), so a shorter frame is the bar, unless the first responder has an input (accessory) view: that is
-// drawn across the bottom with a hardware keyboard too, and its frame is as short. A phone posts a zero-height frame for
-// a hardware keyboard.
+// chat's input panel and leaves an empty gap below it; `hardwareKeyboardBarLiftsInput` says why that is accepted. No
+// software keyboard on an iPad is anywhere near 100pt high (337pt on the same iPad), so a shorter frame is the bar, unless
+// the first responder has an input (accessory) view: that is drawn across the bottom with a hardware keyboard too, and
+// its frame is as short. A phone posts a zero-height frame for a hardware keyboard.
 func isHardwareKeyboardBar(keyboardFrame: CGRect, deviceType: DeviceType, responderHasInputViews: Bool) -> Bool {
     if case .tablet = deviceType, !responderHasInputViews, keyboardFrame.height > 0.0, keyboardFrame.height < 100.0 {
         return true
@@ -243,7 +243,14 @@ private func keyboardFrameLog(_ what: @escaping @autoclosure () -> String) {
 
 func keyboardFrameLogLine(name: String, keyboardFrame: CGRect, screenBounds: CGRect, windowSize: CGSize, isHardwareKeyboardBar: Bool, inputHeight: CGFloat) -> String {
     let bottomGap = screenBounds.maxY - keyboardFrame.maxY
-    let bottom = bottomGap < 1.0 ? "attached" : "floating(\(bottomGap))"
+    let bottom: String
+    if keyboardFrame.minY >= screenBounds.maxY - 1.0 {
+        bottom = "offscreen"
+    } else if abs(bottomGap) < 1.0 {
+        bottom = "attached"
+    } else {
+        bottom = "floating(\(bottomGap))"
+    }
     let width = keyboardFrame.width >= windowSize.width - 1.0 ? "full" : "\(keyboardFrame.width)/\(windowSize.width)"
     return "\(name) frame=(\(keyboardFrame.minX), \(keyboardFrame.minY), \(keyboardFrame.width), \(keyboardFrame.height)) screen=(\(screenBounds.width), \(screenBounds.height)) window=(\(windowSize.width), \(windowSize.height)) bottom=\(bottom) width=\(width) bar=\(isHardwareKeyboardBar) inputHeight=\(inputHeight)"
 }
@@ -713,6 +720,7 @@ public class Window1 {
                 
                 var keyboardFrame: CGRect = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? CGRect()
                 if isTablet && keyboardFrame.isEmpty {
+                    keyboardFrameLog("\(notification.name.rawValue) frame=(\(keyboardFrame.minX), \(keyboardFrame.minY), \(keyboardFrame.width), \(keyboardFrame.height)) ignored=empty")
                     return
                 }
                 

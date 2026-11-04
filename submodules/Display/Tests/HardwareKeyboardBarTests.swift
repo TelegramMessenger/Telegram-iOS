@@ -80,4 +80,16 @@ final class HardwareKeyboardBarTests: XCTestCase {
         )
         XCTAssertEqual(line, "UIKeyboardWillChangeFrameNotification frame=(283.0, 765.5, 640.0, 50.0) screen=(1210.0, 834.0) window=(1210.0, 834.0) bottom=floating(18.5) width=640.0/1210.0 bar=true inputHeight=0.0")
     }
+
+    func test_keyboardFrameLogLine_describesHiddenFrame() {
+        let line = keyboardFrameLogLine(
+            name: "UIKeyboardWillChangeFrameNotification",
+            keyboardFrame: CGRect(x: 0.0, y: 834.0, width: 1210.0, height: 68.5),
+            screenBounds: CGRect(x: 0.0, y: 0.0, width: 1210.0, height: 834.0),
+            windowSize: CGSize(width: 1210.0, height: 834.0),
+            isHardwareKeyboardBar: true,
+            inputHeight: 0.0
+        )
+        XCTAssertEqual(line, "UIKeyboardWillChangeFrameNotification frame=(0.0, 834.0, 1210.0, 68.5) screen=(1210.0, 834.0) window=(1210.0, 834.0) bottom=offscreen width=full bar=true inputHeight=0.0")
+    }
 }
