@@ -1253,7 +1253,7 @@ final class GiftStoreScreenComponent: Component {
         
         var nextScrollTransition: ComponentTransition?
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            self.updateScrolling(bounds: scrollView.bounds, interactive: true, transition: self.nextScrollTransition ?? .immediate)
+            self.updateScrolling(bounds: scrollView.bounds, interactive: !self.isUpdating, transition: self.nextScrollTransition ?? .immediate)
         }
         
         private func updateScrolling(bounds: CGRect, interactive: Bool = false, transition: ComponentTransition) {
