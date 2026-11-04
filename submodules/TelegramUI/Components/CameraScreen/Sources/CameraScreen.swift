@@ -4287,6 +4287,8 @@ public class CameraScreenImpl: ViewController, CameraScreen {
             
             if let layout = self.validLayout {
                 if layout.metrics.isTablet {
+                    self.previewFrameLeftDimView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.4)
+                    self.previewFrameRightDimView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.4)
                     controller.statusBar.updateStatusBarStyle(.Hide, animated: true)
                 } else {
                     controller.statusBar.updateStatusBarStyle(.White, animated: true)
@@ -4359,7 +4361,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                             duration: 0.3
                         )
                     } else {
-                        if let layout = self.validLayout, layout.safeInsets.left != layout.safeInsets.right {
+                        if let layout = self.validLayout, layout.safeInsets.left != layout.safeInsets.right || layout.metrics.isTablet {
                             self.mainPreviewView.bounds = CGRect(origin: .zero, size: self.previewContainerView.bounds.size)
                         }
                         self.mainPreviewAnimationWrapperView.bounds = self.mainPreviewView.bounds
@@ -4385,6 +4387,7 @@ public class CameraScreenImpl: ViewController, CameraScreen {
                             self.mainPreviewContainerView.addSubview(self.mainPreviewView)
                             Queue.mainQueue().justDispatch {
                                 self.animatedIn = true
+                                self.requestUpdateLayout(hasAppeared: true, transition: .immediate)
                             }
                         })
                     }
@@ -4412,7 +4415,11 @@ public class CameraScreenImpl: ViewController, CameraScreen {
             UIView.animate(withDuration: 0.25, animations: {
                 self.backgroundView.alpha = 0.0
             })
-            
+            if let layout = self.validLayout, layout.metrics.isTablet {
+                self.previewFrameLeftDimView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.25, removeOnCompletion: false)
+                self.previewFrameRightDimView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.25, removeOnCompletion: false)
+            }
+
             if let transitionOut = self.controller?.transitionOut(false), let destinationView = transitionOut.destinationView {
                 let destinationLocalFrame = destinationView.convert(transitionOut.destinationRect, to: self.view)
                 let targetScale = destinationLocalFrame.width / self.previewContainerView.frame.width

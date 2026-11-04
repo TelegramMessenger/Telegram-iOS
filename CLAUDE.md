@@ -136,6 +136,14 @@ Do **not** fall back to `cliclick` / `osascript` / `screencapture -R` for this. 
 
 If the `mcp__XcodeBuildMCP__*` tools are absent from a session's tool list (the server can be configured without its tools being exposed), say so and hand the interactive checks to the user rather than attempting the privilege-blocked fallbacks.
 
+### Streaming a connected device's log
+
+Telegram's log files (app and call logs) live in the app group container, which `xcrun devicectl device copy from`
+cannot read (it allows only `Library`, `Documents` and `tmp`). A debug build launched with `TG_LOG_TO_CONSOLE=1` prints
+the app log and the calls' WebRTC log to stdout instead, which `devicectl` streams:
+`xcrun devicectl device process launch --console --terminate-existing --device <udid> -e '{"TG_LOG_TO_CONSOLE":"1"}'
+ph.telegra.Telegraph > log.txt` (debug builds only: `AppDelegate`, `installConsoleCallLogSinkIfRequested`).
+
 ### Visual features and animations: verify from recorded frames
 
 Any visual change, and always an animated one, is verified by recording the simulator and reading its frames, not by
@@ -239,6 +247,8 @@ subsystem from elsewhere.
 - **Framework export lists** (`TelegramUIFramework` and `TelegramCoreFramework` export only what their clients use, in
   release builds only): `Telegram/CLAUDE.md`. A new extension, app library or framework must be added to the rule's
   lists or the *release* link fails; nothing may look up the app's own symbols by name at runtime (`dlsym`).
+- **Screen sharing in calls** (ScreenCaptureKit on iOS 27, ReplayKit before; device-only framework, weakly linked):
+  `submodules/TelegramCallsUI/CLAUDE.md`.
 - **Photo picker grid (MediaGrid v2)**: the layer grid `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md` (its
   PhotoKit stack `MediaGridPhotoLibrary` is described there too); the picker seam and killswitch
   `submodules/MediaPickerUI/CLAUDE.md`.
