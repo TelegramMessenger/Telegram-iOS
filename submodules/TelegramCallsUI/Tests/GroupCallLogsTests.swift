@@ -3,7 +3,7 @@ import XCTest
 @testable import TelegramCallsUI
 
 // Every group call writes a log and its stats (`log-<date>.log`, `.log.json`) into the account's `group-calls`
-// folder, which Storage Usage neither counts nor clears: allocating a call's log keeps only the newest files.
+// folder, which Storage Usage neither counts nor clears: allocating a call's log prunes it to the newest files.
 final class GroupCallLogsTests: XCTestCase {
     private var path: String!
 
@@ -31,10 +31,11 @@ final class GroupCallLogsTests: XCTestCase {
         return Set((try? FileManager.default.contentsOfDirectory(atPath: self.path)) ?? [])
     }
 
-    func testAllocatingALogKeepsOnlyTheNewestLogs() {
+    func testCleanupKeepsOnlyTheNewestLogs() {
         self.writeLogs(count: 50)
 
-        let logPath = allocateGroupCallLogPath(basePath: self.path)
+        cleanupGroupCallLogs(path: self.path)
+        let logPath = groupCallLogPath(basePath: self.path)
 
         let remaining = self.remainingNames()
         XCTAssertEqual(remaining.count, groupCallLogsLimit)
@@ -43,10 +44,10 @@ final class GroupCallLogsTests: XCTestCase {
         XCTAssertTrue(logPath.hasSuffix(".log"))
     }
 
-    func testAllocatingALogKeepsLogsUnderTheLimit() {
+    func testCleanupKeepsLogsUnderTheLimit() {
         self.writeLogs(count: 5)
 
-        let _ = allocateGroupCallLogPath(basePath: self.path)
+        cleanupGroupCallLogs(path: self.path)
 
         XCTAssertEqual(self.remainingNames().count, 5)
     }

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftSignalKit
 import TelegramCore
 
 public func groupCallLogsPath(account: Account) -> String {
@@ -37,12 +38,19 @@ func cleanupGroupCallLogs(path: String) {
 }
 
 public func allocateCallLogPath(account: Account) -> String {
-    return allocateGroupCallLogPath(basePath: groupCallLogsPath(account: account))
+    let path = groupCallLogsPath(account: account)
+    
+    let _ = try? FileManager.default.createDirectory(at: URL(fileURLWithPath: path), withIntermediateDirectories: true, attributes: nil)
+    // Off the main queue: the first prune of a long-grown folder deletes its whole backlog. The new log is the newest
+    // file, so it is never pruned.
+    Queue.concurrentBackgroundQueue().async {
+        cleanupGroupCallLogs(path: path)
+    }
+    
+    return groupCallLogPath(basePath: path)
 }
 
-func allocateGroupCallLogPath(basePath path: String) -> String {
-    cleanupGroupCallLogs(path: path)
-    
+func groupCallLogPath(basePath path: String) -> String {
     let name = "log-\(Date())".replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
     
     return "\(path)/\(name).log"

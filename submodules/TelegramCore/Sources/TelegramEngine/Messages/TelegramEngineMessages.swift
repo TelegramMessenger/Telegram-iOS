@@ -234,6 +234,38 @@ public extension TelegramEngine {
             return _internal_deleteMessages(transaction: transaction, mediaBox: self.account.postbox.mediaBox, ids: ids, deleteMedia: true, manualAddMessageThreadStatsDifference: nil)
         }
 
+        /// The resources of every outgoing message not sent yet (pending or failed, in all chats): a resend reads a
+        /// local resource from its source again, so a cleanup of local files keeps these.
+        public func unsentAndFailedMessageResources() -> Signal<[EngineMediaResource], NoError> {
+            return self.account.postbox.transaction { transaction -> [EngineMediaResource] in
+                var result: [EngineMediaResource] = []
+                func addFile(_ file: TelegramMediaFile) {
+                    result.append(EngineMediaResource(file.resource))
+                    for representation in file.previewRepresentations {
+                        result.append(EngineMediaResource(representation.resource))
+                    }
+                }
+                for id in transaction.getAllUnsentAndFailedMessageIds() {
+                    guard let message = transaction.getMessage(id) else {
+                        continue
+                    }
+                    for media in message.media {
+                        if let file = media as? TelegramMediaFile {
+                            addFile(file)
+                        } else if let image = media as? TelegramMediaImage {
+                            for representation in image.representations {
+                                result.append(EngineMediaResource(representation.resource))
+                            }
+                            if let video = image.video {
+                                addFile(video)
+                            }
+                        }
+                    }
+                }
+                return result
+            }
+        }
+
         public func deleteAllMessagesWithAuthor(peerId: PeerId, authorId: PeerId, namespace: MessageId.Namespace) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 _internal_deleteAllMessagesWithAuthor(transaction: transaction, mediaBox: self.account.postbox.mediaBox, peerId: peerId, authorId: authorId, namespace: namespace)

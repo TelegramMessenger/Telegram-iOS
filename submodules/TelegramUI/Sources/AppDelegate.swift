@@ -817,12 +817,6 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }, openUrl: { url in
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
         })
-        Queue.concurrentBackgroundQueue().after(30.0, {
-            let removedSize = chatMediaSendRemoveStaleConvertedMedia()
-            if removedSize != 0 {
-                Logger.shared.log("App", "Removed \(removedSize) bytes of stale converted media")
-            }
-        })
         setContextMenuControllerProvider { arguments in
             return ContextMenuControllerImpl(arguments)
         }
@@ -1286,7 +1280,22 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             
             return .single(sharedApplicationContext)
         })
-            
+
+        let _ = (self.sharedContextPromise.get()
+        |> take(1)
+        |> delay(30.0, queue: Queue.concurrentBackgroundQueue())
+        |> mapToSignal { sharedApplicationContext -> Signal<Int64, NoError> in
+            return sharedApplicationContext.sharedContext.activeAccountContexts
+            |> take(1)
+            |> mapToSignal { _, accountContexts, _ -> Signal<Int64, NoError> in
+                return chatMediaSendRemoveStaleConvertedMedia(engines: accountContexts.map { $0.1.engine })
+            }
+        }).startStandalone(next: { removedSize in
+            if removedSize != 0 {
+                Logger.shared.log("App", "Removed \(removedSize) bytes of stale converted media")
+            }
+        })
+
         self.context.set(self.sharedContextPromise.get()
         |> deliverOnMainQueue
         |> mapToSignal { sharedApplicationContext -> Signal<AuthorizedApplicationContext?, NoError> in
