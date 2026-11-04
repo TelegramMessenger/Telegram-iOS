@@ -298,7 +298,9 @@ public final class EmojiSearchHeaderView: UIView, UITextFieldDelegate {
     
     func deactivate() {
         if let text = self.textField?.text, !text.isEmpty {
-            self.textField?.endEditing(true)
+            // Not `endEditing`: that finds the first responder through the window, and a host keeping the keyboard in
+            // the system keyboard's input views (the share sheet's caption) leaves this field unregistered in its own.
+            self.textField?.resignFirstResponder()
         } else {
             self.cancelPressed()
         }
@@ -311,7 +313,7 @@ public final class EmojiSearchHeaderView: UIView, UITextFieldDelegate {
     }
     
     public func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        textField.endEditing(true)
+        textField.resignFirstResponder()
         return false
     }
     
