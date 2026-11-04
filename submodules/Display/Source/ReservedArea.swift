@@ -128,7 +128,10 @@ public func reservedCornersForHostedLayout(size: CGSize, orientation: UIInterfac
         return .none
     }
     // The system's report comes from the app's window when the hosted layout fills it and the report has settled, as
-    // for the window's own layout.
+    // for the window's own layout, and so does the shown status bar's report the window keeps while the app hides it.
+    if let window = registeredMainWindow, matchesSize(window.bounds.size, size), let reports = registeredMainWindowShownStatusBarReports {
+        return reports.reservedArea(windowSize: size, orientation: orientation, systemSafeInsets: window.safeAreaInsets, systemOcclusions: activeOcclusionFrames(in: window), isSettled: iPhoneDuoSystemReportIsSettled, time: CACurrentMediaTime()).corners
+    }
     var systemSafeInsets = UIEdgeInsets()
     var systemOcclusions: [CGRect] = []
     if iPhoneDuoSystemReportIsSettled, let window = registeredMainWindow, matchesSize(window.bounds.size, size) {
@@ -661,6 +664,9 @@ public func bottomEdgeSideInsets(safeInsets: UIEdgeInsets, reservedCorners: Cont
     let height: CGFloat = 10000.0
     return bandSideInsets(forBandFrom: height - 1.0, to: height, containerHeight: height, safeInsets: safeInsets, reservedCorners: reservedCorners)
 }
+
+/// The main window's `IPhoneDuoShownStatusBarReports`, which `reservedCornersForHostedLayout` shares with it.
+weak var registeredMainWindowShownStatusBarReports: IPhoneDuoShownStatusBarReports?
 
 /// iPhone Duo: how long after the app shows the status bar again the system may still report the corner without it.
 /// Measured on the simulator: the status bar's frame is back in the first layout pass after it is shown, the corner's

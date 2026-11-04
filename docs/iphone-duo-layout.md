@@ -20,13 +20,6 @@ report is not taken for 0.7s after a size change and is read again then. A per-p
 simulator settled on. The sizes below are the simulator's (iOS 27.1); code reads them from the layout, never as
 constants.
 
-While the app hides the status bar (context menus, the media and story viewers) the system reports the status corner
-without the status: only the camera's block (folded portrait: 84x174 becomes 84x82), and a status bar frame of zero.
-That report fits the posture too, and taking it moved the layout behind the overlay (#147). The window keeps what it
-had with the status bar shown instead, as other iPhones keep their table's insets: the last settled report for the
-posture (`IPhoneDuoShownStatusBarReports`, the table before there is one) and the status bar's height
-(`visibleStatusBarHeights`).
-
 | id | posture | window | safe insets (t,l,b,r) | corner block | derived |
 |----|---------|--------|-----------------------|--------------|---------|
 | FP | folded cover, portrait | 466x678 | 0,0,0,84 | top-right 84x170 | right strip x 382..466, y 170..678 |
@@ -43,6 +36,13 @@ posture (`IPhoneDuoShownStatusBarReports`, the table before there is one) and th
   screen is a uniform 55pt.
 - The fold cannot be driven from the command line (`simctl` has no posture command); unfolded checks need the
   Simulator window.
+
+While the app hides the status bar (context menus, the media and story viewers) the system reports the status corner
+without the status: only the camera's block (folded portrait: the live 84x174, the table's 84x170, becomes 84x82), and
+a status bar frame of zero. That report fits the posture too, and taking it moved the layout behind the overlay (#147).
+The window keeps what it had with the status bar shown instead, as other iPhones keep their table's insets: the last
+settled report for the posture (`IPhoneDuoShownStatusBarReports`, the table before there is one) and the status bar's
+height (`visibleStatusBarHeights`). Hosted layouts (`reservedCornersForHostedLayout`) share the main window's reports.
 
 ## Layout API (Display, ViewControllerComponent)
 

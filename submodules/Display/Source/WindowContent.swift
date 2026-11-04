@@ -306,7 +306,7 @@ public final class WindowHostView {
     
     /// The bounds of the display the window is currently on (they follow the interface orientation).
     fileprivate var currentScreenSize: CGSize? {
-        // `eventView` is the window itself, whose `window` is nil.
+        // `eventView` is the window itself, whose `window` is nil. Read on multi-display devices only.
         let window = (self.eventView as? UIWindow) ?? self.eventView.window
         return window?.windowScene?.screen.bounds.size
     }
@@ -519,6 +519,9 @@ public class Window1 {
         let orientation: UIInterfaceOrientation = self.hostView.currentInterfaceOrientation()
         let shownStatusBarReports = IPhoneDuoShownStatusBarReports()
         self.shownStatusBarReports = shownStatusBarReports
+        if self.hostView.eventView === registeredMainWindow {
+            registeredMainWindowShownStatusBarReports = shownStatusBarReports
+        }
         let reservedArea = windowReservedArea(hostView: self.hostView, deviceMetrics: self.deviceMetrics, windowSize: boundsSize, orientation: orientation, shownStatusBarReports: shownStatusBarReports)
         let onScreenNavigationHeight = windowOnScreenNavigationHeight(hostView: self.hostView, deviceMetrics: self.deviceMetrics, isLandscape: isLandscape)
         
@@ -1296,6 +1299,7 @@ public class Window1 {
         }
         
         // Before the host applies it: the safe-area change that follows must find the layout keeping the shown report.
+        // Noted on every device; only multi-display devices read it.
         if self.shownStatusBarReports.updateStatusBarHidden(isHidden, time: CACurrentMediaTime()), DeviceMetrics.hasMultipleDisplays {
             // Shown again: the system's report trails the status bar by a layout pass; read it once it has settled.
             DispatchQueue.main.asyncAfter(deadline: .now() + iPhoneDuoShownStatusBarSettleDelay + 0.05, execute: { [weak self] in
