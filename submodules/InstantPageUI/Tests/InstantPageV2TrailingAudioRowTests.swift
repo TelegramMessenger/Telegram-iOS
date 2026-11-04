@@ -17,8 +17,8 @@ private func documentRow(y: CGFloat) -> InstantPageV2LaidOutItem {
     return .document(InstantPageV2DocumentItem(frame: CGRect(x: 0.0, y: y, width: 300.0, height: 52.0), media: pageMedia(2), webPage: webpage))
 }
 
-private func layout(_ items: [InstantPageV2LaidOutItem]) -> InstantPageV2Layout {
-    let height = items.map { $0.frame.maxY }.max() ?? 0.0
+private func layout(_ items: [InstantPageV2LaidOutItem], closingSpacing: CGFloat = 0.0) -> InstantPageV2Layout {
+    let height = (items.map { $0.frame.maxY }.max() ?? 0.0) + closingSpacing
     return InstantPageV2Layout(contentSize: CGSize(width: 300.0, height: height), items: items, detailsIndices: [])
 }
 
@@ -36,6 +36,11 @@ final class InstantPageV2TrailingAudioRowTests: XCTestCase {
     func testAudioRowAboveOtherContentDoesNotCount() {
         XCTAssertFalse(instantPageV2EndsWithAudioRow(layout([audioRow(y: 0.0), documentRow(y: 50.0)])))
         XCTAssertFalse(instantPageV2EndsWithAudioRow(layout([documentRow(y: 50.0), audioRow(y: 0.0)])))
+    }
+
+    /// An audio row that ends a list item has the list's closing padding below it already.
+    func testAudioRowWithPaddingBelowDoesNotCount() {
+        XCTAssertFalse(instantPageV2EndsWithAudioRow(layout([audioRow(y: 0.0)], closingSpacing: 4.0)))
     }
 
     /// A file row keeps 6pt below its icon inside its own 52pt frame: it already has the room.

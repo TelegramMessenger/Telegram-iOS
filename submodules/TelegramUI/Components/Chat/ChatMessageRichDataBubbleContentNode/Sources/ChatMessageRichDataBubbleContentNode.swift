@@ -1195,8 +1195,9 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                     boundingSize.height = max(boundingSize.height, 1.0 + frame.maxY + 6.0)
                 }
 
-                // Reactions under a trailing audio row take the music message's larger gap: the row
-                // brings no bottom padding of its own, so the text bubble's 3pt left them on the cover.
+                // Reactions under a trailing audio row take the music message's larger gap (8pt): the
+                // row brings no bottom padding of its own, so the 3pt inset meant to follow a text line
+                // left them ~4pt under the cover.
                 // Not when "Show more" follows the row: the status then trails the link's text line.
                 let reactionsFollowAudioRow = lastTextLineFrame == nil && (pageLayout.map(instantPageV2EndsWithAudioRow) ?? false)
 

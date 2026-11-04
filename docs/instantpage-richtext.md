@@ -345,7 +345,8 @@ Specs: [`2026-06-02-instantpage-v2-audio-design.md`](docs/superpowers/specs/2026
 - **The row's palette follows the bubble's direction, `InstantPageV2RenderContext.isIncoming`, never `message?.isIncoming`.** The chat bubble sets it from `effectivelyIncoming` (and refreshes it before each update, like `captureProtected`); the audio and document rows read it. The raw `.Incoming` flag disagrees with the bubble for a Saved Messages forward of one of the user's own outgoing messages (stored `.Incoming`, drawn outgoing) and for a post in the user's own channel (the reverse), and drew the title and control in the other side's palette: an accent title on an accent outgoing bubble in dark themes.
 - **Reactions under a trailing audio row take the music message's gap** (#142). `.audio` is flush below (no closing
   spacing) and its 40pt cover ends 2pt above the 44pt row's bottom, so with the text bubble's 3pt reaction inset the
-  reactions sat ~4pt under the cover. When `instantPageV2EndsWithAudioRow` holds and no "Show more" line follows,
+  reactions sat ~4pt under the cover. When `instantPageV2EndsWithAudioRow` holds (an audio row flush at the page bottom;
+  one ending a list item has the list's padding below it) and no "Show more" line follows,
   the bubble passes `preferAdditionalInset: true` (8pt, as `ChatMessageInteractiveFileNode` does for music), ~9pt
   under the cover. Only with reactions: the date alone keeps its place. A trailing file row is unchanged (its icon
   keeps 6pt inside the 52pt row). `InstantPageV2TrailingAudioRowTests`.
