@@ -26,6 +26,7 @@ final class ChatHistoryNavigationButtons: ASDisplayNode {
     }
     
     private var theme: PresentationTheme
+    private var strings: PresentationStrings
     private var preferClearGlass: Bool
     private var dateTimeFormat: PresentationDateTimeFormat
     private let isChatRotated: Bool
@@ -55,6 +56,7 @@ final class ChatHistoryNavigationButtons: ASDisplayNode {
     var directionButtonState: DirectionState = DirectionState(up: nil, down: nil) {
         didSet {
             if oldValue != self.directionButtonState {
+                self.updateAccessibility()
                 let _ = self.updateLayout(transition: .animated(duration: 0.3, curve: .spring))
             }
         }
@@ -67,6 +69,7 @@ final class ChatHistoryNavigationButtons: ASDisplayNode {
             } else {
                 self.downButton.badge = ""
             }
+            self.updateAccessibility()
         }
     }
     
@@ -77,6 +80,7 @@ final class ChatHistoryNavigationButtons: ASDisplayNode {
             } else {
                 self.mentionsButton.badge = ""
             }
+            self.updateAccessibility()
             
             if (oldValue != 0) != (self.mentionCount != 0) {
                 let _ = self.updateLayout(transition: .animated(duration: 0.3, curve: .spring))
@@ -91,6 +95,7 @@ final class ChatHistoryNavigationButtons: ASDisplayNode {
             } else {
                 self.reactionsButton.badge = ""
             }
+            self.updateAccessibility()
             
             if (oldValue != 0) != (self.reactionsCount != 0) {
                 let _ = self.updateLayout(transition: .animated(duration: 0.3, curve: .spring))
@@ -105,6 +110,7 @@ final class ChatHistoryNavigationButtons: ASDisplayNode {
             } else {
                 self.pollVotesButton.badge = ""
             }
+            self.updateAccessibility()
             
             if (oldValue != 0) != (self.pollVotesCount != 0) {
                 let _ = self.updateLayout(transition: .animated(duration: 0.3, curve: .spring))
@@ -112,9 +118,10 @@ final class ChatHistoryNavigationButtons: ASDisplayNode {
         }
     }
     
-    init(theme: PresentationTheme, preferClearGlass: Bool, dateTimeFormat: PresentationDateTimeFormat, backgroundNode: WallpaperBackgroundNode, isChatRotated: Bool) {
+    init(theme: PresentationTheme, strings: PresentationStrings, preferClearGlass: Bool, dateTimeFormat: PresentationDateTimeFormat, backgroundNode: WallpaperBackgroundNode, isChatRotated: Bool) {
         self.isChatRotated = isChatRotated
         self.theme = theme
+        self.strings = strings
         self.preferClearGlass = preferClearGlass
         self.dateTimeFormat = dateTimeFormat
         
@@ -160,14 +167,18 @@ final class ChatHistoryNavigationButtons: ASDisplayNode {
         
         self.downButton.isGestureEnabled = false
         self.upButton.isGestureEnabled = false
+        
+        self.updateAccessibility()
     }
     
     override func didLoad() {
         super.didLoad()
     }
     
-    func update(theme: PresentationTheme, preferClearGlass: Bool, dateTimeFormat: PresentationDateTimeFormat, backgroundNode: WallpaperBackgroundNode) {
+    func update(theme: PresentationTheme, strings: PresentationStrings, preferClearGlass: Bool, dateTimeFormat: PresentationDateTimeFormat, backgroundNode: WallpaperBackgroundNode) {
         self.theme = theme
+        let stringsUpdated = self.strings !== strings
+        self.strings = strings
         self.preferClearGlass = preferClearGlass
         self.dateTimeFormat = dateTimeFormat
         
@@ -176,6 +187,28 @@ final class ChatHistoryNavigationButtons: ASDisplayNode {
         self.mentionsButton.updateTheme(theme: theme, preferClearGlass: preferClearGlass, backgroundNode: backgroundNode)
         self.downButton.updateTheme(theme: theme, preferClearGlass: preferClearGlass, backgroundNode: backgroundNode)
         self.upButton.updateTheme(theme: theme, preferClearGlass: preferClearGlass, backgroundNode: backgroundNode)
+        
+        if stringsUpdated {
+            self.updateAccessibility()
+        }
+    }
+    
+    // Each button is one VoiceOver button named by what it does, its badge (the unread count) as the value. While search
+    // results are shown, up and down step through them.
+    private func updateAccessibility() {
+        if self.directionButtonState.up != nil {
+            self.downButton.accessibilityLabel = self.strings.VoiceOver_Chat_NextResult
+        } else {
+            self.downButton.accessibilityLabel = self.strings.VoiceOver_Chat_GoToBottom
+        }
+        self.downButton.accessibilityValue = self.unreadCount != 0 ? self.strings.VoiceOver_Chat_UnreadMessages(self.unreadCount) : nil
+        self.upButton.accessibilityLabel = self.strings.VoiceOver_Chat_PreviousResult
+        self.mentionsButton.accessibilityLabel = self.strings.VoiceOver_Chat_NextMention
+        self.mentionsButton.accessibilityValue = self.mentionsButton.badge.isEmpty ? nil : self.mentionsButton.badge
+        self.reactionsButton.accessibilityLabel = self.strings.VoiceOver_Chat_NextReaction
+        self.reactionsButton.accessibilityValue = self.reactionsButton.badge.isEmpty ? nil : self.reactionsButton.badge
+        self.pollVotesButton.accessibilityLabel = self.strings.VoiceOver_Chat_NextPollVote
+        self.pollVotesButton.accessibilityValue = self.pollVotesButton.badge.isEmpty ? nil : self.pollVotesButton.badge
     }
     
     private var absoluteRect: (CGRect, CGSize)?
