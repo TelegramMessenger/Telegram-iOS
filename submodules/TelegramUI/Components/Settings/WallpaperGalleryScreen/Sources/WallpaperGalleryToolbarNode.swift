@@ -100,11 +100,13 @@ public final class WallpaperGalleryToolbarNode: ASDisplayNode, WallpaperGalleryT
             self.doneButtonBackgroundNode.contentView.addSubview(self.doneButton.view)
 
             self.doneButton.addTarget(self, action: #selector(self.pressed), forControlEvents: .touchUpInside)
+            self.doneButton.accessibilityTraits = .button
         }
 
         func setEnabled(_ enabled: Bool) {
             self.doneButton.alpha = enabled ? 1.0 : 0.4
             self.doneButton.isUserInteractionEnabled = enabled
+            self.doneButton.accessibilityTraits = enabled ? .button : [.button, .notEnabled]
         }
 
         private var isSolid = false
@@ -121,6 +123,9 @@ public final class WallpaperGalleryToolbarNode: ASDisplayNode, WallpaperGalleryT
         }
 
         func updateTitle(_ title: String, theme: PresentationTheme) {
+            // VoiceOver: the button reads its title (the title nodes are text, which VoiceOver does not reach).
+            self.doneButton.accessibilityLabel = title
+            self.doneButton.accessibilityElementsHidden = title.isEmpty
             self.doneButtonTitleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(17.0), textColor: self.dark ? .white : .black)
 
             self.doneButtonSolidBackgroundNode.backgroundColor = theme.list.itemCheckColors.fillColor
@@ -337,6 +342,7 @@ public final class WallpaperGalleryToolbarNode: ASDisplayNode, WallpaperGalleryT
         }
         transition.updateAlpha(node: self.applyForBothButton, alpha: showApplyForBothButton ? 1.0 : 0.0)
         self.applyForBothButton.isUserInteractionEnabled = showApplyForBothButton
+        self.applyForBothButton.accessibilityElementsHidden = !showApplyForBothButton
 
         self.applyButton.frame = applyFrame
         self.applyButton.updateSize(applyFrame.size)
