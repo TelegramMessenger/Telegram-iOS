@@ -816,6 +816,10 @@ final class InstantPageScrollableTextItem: InstantPageScrollableItem {
         }
         return nil
     }
+    
+    func textItemsWithOffsets() -> [(InstantPageTextItem, CGPoint)] {
+        return [(self.item, self.item.frame.origin.offsetBy(dx: self.horizontalInset, dy: -self.item.frame.minY))]
+    }
 }
 
 /// True when `text` draws nothing but custom emoji (whitespace aside), used to decide whether a
