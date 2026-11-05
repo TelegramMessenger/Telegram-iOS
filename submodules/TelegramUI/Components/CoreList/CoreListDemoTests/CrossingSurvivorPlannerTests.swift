@@ -29,6 +29,45 @@ final class CrossingSurvivorPlannerTests: XCTestCase {
         XCTAssertEqual(plan.newY, 825, accuracy: 1e-9)
     }
 
+    func testRowsAfterASampleThatGrewMoveByItsBottomEdgeAndRowsBeforeItByItsTop() throws {
+        // Sample 5 moved down 20 and grew from 100 to 400.
+        let sample = CrossingDisplacementSample(
+            identity: 5, oldIndex: 5, newIndex: 5,
+            oldY: 300, newY: 320, oldHeight: 100, newHeight: 400
+        )
+        let after = CrossingSurvivorPlanner.infer(
+            endpoint: CrossingKnownEndpoint(
+                identity: 6, side: .old, oldIndex: 6, newIndex: 6,
+                y: 400, height: 50, isMoveParticipant: false
+            ),
+            samples: [sample],
+            band: band
+        )
+        XCTAssertEqual(after.newY, 400 + 20 + 300, accuracy: 1e-9)
+        let before = CrossingSurvivorPlanner.infer(
+            endpoint: CrossingKnownEndpoint(
+                identity: 4, side: .old, oldIndex: 4, newIndex: 4,
+                y: 250, height: 50, isMoveParticipant: false
+            ),
+            samples: [sample],
+            band: band
+        )
+        XCTAssertEqual(before.newY, 250 + 20, accuracy: 1e-9)
+        // An incoming row after it (the reverse pass: the sample shrank back) comes from its old bottom edge.
+        let incoming = CrossingSurvivorPlanner.infer(
+            endpoint: CrossingKnownEndpoint(
+                identity: 6, side: .new, oldIndex: 6, newIndex: 6,
+                y: 420, height: 50, isMoveParticipant: false
+            ),
+            samples: [CrossingDisplacementSample(
+                identity: 5, oldIndex: 5, newIndex: 5,
+                oldY: 320, newY: 320, oldHeight: 400, newHeight: 100
+            )],
+            band: band
+        )
+        XCTAssertEqual(incoming.oldY, 420 + 300, accuracy: 1e-9)
+    }
+
     func testIncomingUsesNearestSharedSettledDisplacement() throws {
         let plan = CrossingSurvivorPlanner.infer(
             endpoint: CrossingKnownEndpoint(

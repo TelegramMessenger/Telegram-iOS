@@ -268,6 +268,9 @@ public final class InstantPageV2View: UIView {
 
     private var inlineStickerItemLayers: [InlineStickerItemLayer.Key: InstantPageEmojiLayerData] = [:]
     private var inlineImageViews: [InlineImageKey: InstantPageInlineImageData] = [:]
+    // Item views an animated update removed, still fading out where they were (`update`). The custom emoji and inline
+    // images they host go with them instead of being removed a moment before their text.
+    private var fadingItemViews: [UIView] = []
     private var emojiEnableLooping: Bool = true
 
     /// Scroll-visibility rect in this view's coordinate space; gates emoji animation looping.
@@ -415,9 +418,23 @@ public final class InstantPageV2View: UIView {
             }
         }
 
-        // Remove views that weren't reused.
+        // Remove views that weren't reused. In an animated update a removed view fades out where it was (a thinking
+        // block the final message of a stream no longer has, a block an edit took out) while the views after it move up,
+        // instead of vanishing in one frame.
         for (id, view) in oldViewsById where !reusedIds.contains(id) {
-            view.removeFromSuperview()
+            if animation.isAnimated {
+                view.isUserInteractionEnabled = false
+                self.fadingItemViews.append(view)
+                view.layer.animateAlpha(from: CGFloat(view.layer.presentation()?.opacity ?? view.layer.opacity), to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak self, weak view] _ in
+                    guard let view else {
+                        return
+                    }
+                    self?.fadingItemViews.removeAll(where: { $0 === view })
+                    view.removeFromSuperview()
+                })
+            } else {
+                view.removeFromSuperview()
+            }
         }
 
         // Z-order: bring the reused views to the front in declaration order so the
@@ -712,6 +729,9 @@ public final class InstantPageV2View: UIView {
         var removeKeys: [InlineStickerItemLayer.Key] = []
         for (key, data) in self.inlineStickerItemLayers where !validIds.contains(key) {
             removeKeys.append(key)
+            if let hostView = data.hostView, self.isInsideFadingItemView(hostView) {
+                continue
+            }
             data.itemLayer.removeFromSuperlayer()
         }
         for key in removeKeys {
@@ -719,6 +739,10 @@ public final class InstantPageV2View: UIView {
         }
 
         self.updateEmojiReveal(animated: false)
+    }
+
+    private func isInsideFadingItemView(_ view: UIView) -> Bool {
+        return self.fadingItemViews.contains(where: { view.isDescendant(of: $0) })
     }
 
     func updateInlineImages() {
@@ -800,6 +824,9 @@ public final class InstantPageV2View: UIView {
         var removeKeys: [InlineImageKey] = []
         for (key, data) in self.inlineImageViews where !validKeys.contains(key) {
             removeKeys.append(key)
+            if self.isInsideFadingItemView(data.view) {
+                continue
+            }
             data.view.removeFromSuperview()
         }
         for key in removeKeys {

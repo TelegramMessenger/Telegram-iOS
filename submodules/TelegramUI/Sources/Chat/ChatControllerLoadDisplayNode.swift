@@ -1380,6 +1380,8 @@ extension ChatControllerImpl {
                 if let messageId = self.contentData?.historyNavigationStack.removeLast() {
                     self.navigateToMessage(from: nil, to: .id(messageId.id, NavigateToMessageParams(timestamp: nil, quote: nil)), rememberInStack: false)
                 } else {
+                    // The user asked for the newest message: a streamed reply's prompt stops holding the list.
+                    self.chatDisplayNode.historyNode.releaseBottomEdgePin()
                     if case .known = self.chatDisplayNode.historyNode.visibleContentOffset() {
                         self.chatDisplayNode.historyNode.scrollToEndOfHistory()
                     } else if case .peer = self.chatLocation {

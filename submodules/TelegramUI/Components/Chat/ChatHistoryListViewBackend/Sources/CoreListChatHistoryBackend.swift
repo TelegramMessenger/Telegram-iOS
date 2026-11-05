@@ -315,6 +315,11 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         self.coreList.releaseScrollHold()
     }
 
+    func releaseBottomEdgePin() {
+        CoreListScrollTrace.log("RELEASE-BOTTOM-EDGE-PIN \(self.traceLocation())")
+        self.coreList.releaseBottomEdgePin()
+    }
+
     // MARK: - Tracking
     //
     // Parity with `ListViewImpl.isTracking`: a finger is on the list right now. Unlike the two flags
@@ -2048,6 +2053,15 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
     // `layoutInsets.top` and the node carries its own π, so under a rotated chat the header's
     // reservation is the node's TOP inset even though it renders at the visual bottom.
     private let rotated: Bool
+
+    // The chat's top edge is its newest edge (the list is rotated): a message still streaming grows past it, below the
+    // screen, instead of pushing up what the reader is reading.
+    var growsTowardTopEdge: Bool {
+        guard self.rotated, let itemNode = self.itemNode as? ChatMessageItemView else {
+            return false
+        }
+        return itemNode.isStreamingContent
+    }
 
     var attachmentBandTrim: CGFloat {
         guard let itemNode = self.itemNode else {

@@ -125,3 +125,46 @@ final class ScreencastFrameSchedulerTests: XCTestCase {
         XCTAssertEqual(encodedSize(2, 2), [4, 4])
     }
 }
+
+/// Pins `ScreencastFrameInFlight`: the frame the capturer is converting holds the next one back until
+/// its completion, or for at most a second; only the latest frame's completion clears it.
+final class ScreencastFrameInFlightTests: XCTestCase {
+    func testAFrameIsInFlightUntilItCompletes() {
+        var inFlight = ScreencastFrameInFlight(maxDuration: 1.0)
+        XCTAssertFalse(inFlight.isInFlight(at: 0.0))
+        let generation = inFlight.sent(at: 0.0)
+        XCTAssertTrue(inFlight.isInFlight(at: 0.5))
+        inFlight.completed(generation: generation)
+        XCTAssertFalse(inFlight.isInFlight(at: 0.5))
+    }
+
+    func testAFrameStuckLongerThanTheLimitNoLongerHoldsTheNextOneBack() {
+        var inFlight = ScreencastFrameInFlight(maxDuration: 1.0)
+        _ = inFlight.sent(at: 0.0)
+        XCTAssertTrue(inFlight.isInFlight(at: 0.99))
+        XCTAssertFalse(inFlight.isInFlight(at: 1.0))
+    }
+
+    func testALateCompletionOfAnOlderFrameKeepsTheNewerOneInFlight() {
+        // A media-thread stall: the first frame's completion arrives after the next frame went out.
+        var inFlight = ScreencastFrameInFlight(maxDuration: 1.0)
+        let first = inFlight.sent(at: 0.0)
+        XCTAssertFalse(inFlight.isInFlight(at: 1.1))
+        let second = inFlight.sent(at: 1.1)
+
+        inFlight.completed(generation: first)
+        XCTAssertTrue(inFlight.isInFlight(at: 1.15))
+
+        inFlight.completed(generation: second)
+        XCTAssertFalse(inFlight.isInFlight(at: 1.15))
+    }
+
+    func testResetClearsTheFrameInFlight() {
+        var inFlight = ScreencastFrameInFlight(maxDuration: 1.0)
+        let generation = inFlight.sent(at: 0.0)
+        inFlight.reset()
+        XCTAssertFalse(inFlight.isInFlight(at: 0.1))
+        inFlight.completed(generation: generation)
+        XCTAssertFalse(inFlight.isInFlight(at: 0.1))
+    }
+}
