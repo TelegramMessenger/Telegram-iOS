@@ -280,7 +280,8 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private let transitionDisposable = MetaDisposable()
     private let accessibilityReorderDisposable = MetaDisposable()
     /// VoiceOver Move Up/Down in flight: the order it started from and the moved entry (`accessibilityMoveItem`).
-    private var pendingAccessibilityReorder: (previousOrder: [AnyHashable], movedId: AnyHashable)?
+    private var pendingAccessibilityReorder: (id: Int, previousOrder: [AnyHashable], movedId: AnyHashable)?
+    private var nextAccessibilityReorderId: Int = 0
     
     private var enqueuedTransitions: [ItemListNodeTransition] = []
     private var validLayout: (ContainerViewLayout, CGFloat, UIEdgeInsets)?
@@ -490,15 +491,33 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             return false
         }
         // Armed before asking, so that the new order is caught whenever its transaction lands.
-        self.pendingAccessibilityReorder = (previousOrder: mergedEntries.map { $0.anyId }, movedId: mergedEntries[index].anyId)
+        let moveId = self.nextAccessibilityReorderId
+        self.nextAccessibilityReorderId += 1
+        let previousOrder = mergedEntries.map { $0.anyId }
+        self.pendingAccessibilityReorder = (id: moveId, previousOrder: previousOrder, movedId: mergedEntries[index].anyId)
         self.accessibilityReorderDisposable.set((reorderEntry(index, toIndex, mergedEntries)
         |> take(1)
         |> deliverOnMainQueue).start(next: { [weak self] didReorder in
-            guard let self, !didReorder else {
+            guard let self else {
                 return
             }
-            // Refused, or nothing to move: no new order is coming.
-            self.pendingAccessibilityReorder = nil
+            if !didReorder {
+                // Refused, or nothing to move: no new order is coming.
+                self.pendingAccessibilityReorder = nil
+                return
+            }
+            // A handler can report a move that leaves the order as it was (a username moved onto the inactive
+            // ones goes back to its place): no new order comes then either, so the move is dropped once the list
+            // has had time to show one.
+            Queue.mainQueue().after(1.0, { [weak self] in
+                guard let self, let pending = self.pendingAccessibilityReorder, pending.id == moveId else {
+                    return
+                }
+                if let mergedEntries = (self.listNode.opaqueTransactionState as? ItemListNodeOpaqueState)?.mergedEntries, mergedEntries.map({ $0.anyId }) != previousOrder {
+                    return
+                }
+                self.pendingAccessibilityReorder = nil
+            })
         }))
         return true
     }
@@ -524,7 +543,18 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
         }
         if let movedItemNode {
-            UIAccessibility.post(notification: .layoutChanged, argument: movedItemNode.view)
+            // The row's element can be a subview (rows with reveal options read through an area inside).
+            var element: UIView = movedItemNode.view
+            var queue: [UIView] = [movedItemNode.view]
+            while !queue.isEmpty {
+                let view = queue.removeFirst()
+                if view.isAccessibilityElement {
+                    element = view
+                    break
+                }
+                queue.append(contentsOf: view.subviews)
+            }
+            UIAccessibility.post(notification: .layoutChanged, argument: element)
         }
     }
     
