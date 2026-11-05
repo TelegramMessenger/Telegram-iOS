@@ -248,6 +248,42 @@ Named in the rows below. In short:
 | passcode-lock | Chats ▸ the title with the lock (taps lock the app); app lock screen (captures `passcode-lock` before, `passcode-lock-final`, `passcode-lock-wrong-final`) | partly — open gap: entered-digit count (dots) not read. Otherwise (captures `passcode-lock-r1`, `passcode-lock-wrong-r1`): the prompt "Enter your Telegram Passcode" (was missing), then the keypad keys, Delete (were read before the prompt: the view is a plain UIView, now an explicit order, refreshed when the notice changes), the attempts notice only when it shows text (the empty element in the earlier wrong-code capture came from a build with a fixed list; gone after a wrong code on the fix-round build); the full-screen background image hidden (was a bare image); a rejected passcode (`.invalidCode` only) is announced ("Incorrect passcode. Please try again.", new key: the screen shows only a shake); Face ID / Touch ID button named (`PasscodeSettings_UnlockWith*`, not shown here). Test passcode 111111 set again 21:33–21:34 for the re-check, removed (capture `passcode-final-state-r1`: Off) | PasscodeUI (PasscodeEntryControllerNode.swift, PasscodeEntryLabelNode.swift) |
 | chatlist-passcode | Chats tab with a passcode set (capture `passcode-lock-after` before locking) | clean: one "Chats" (Task 12's double reading no longer reproduces: the lock glyph images are hidden), now a heading and a button with the hint "Tap to lock Telegram" (`DialogList_PasscodeLockHelp`), as its tap locks the app | ChatListTitleView.swift |
 
+## Issue #165: the bugs.telegram.org/c/875 list (2026-11-05)
+
+Thirty-one controls from an old public report, checked on master and fixed where still broken (items 12, 13 and the
+shared-media header tabs are #166's). Verified on the iPhone 18 Pro simulator with `--force-voiceover-layout` unless
+the row says "code". **AXe reports a slider's numeric position, not its `accessibilityValue`**, and lists no traits:
+read both with lldb (`expr -l objc -O -- @import UIKit;`, then walk `UIApplication.windows` printing
+`accessibilityLabel` / `accessibilityValue` / `accessibilityTraits`); `accessibilityIncrement` can be called the same way.
+
+| item | where | status |
+|---|---|---|
+| 1 recording overlay | voice recording (locked), preview | Cancel was fine; fixed: View Once (`.selected`), Record More, the preview's Play/Pause, Attach reads "Delete" while a recording is under preview. Code |
+| 9 "voice message" mic during a call | chat input mic while in a group call; live-stream mic | the composer mic no longer controls a voice chat: during a call it is disabled and now reads dimmed, without the record hint; the real mute button next to a field (`VideoChatMicButtonComponent`, also the video chat's) reads Unmute / Mute / Connecting. Code |
+| 11 schedule time picker | Set a Reminder / Schedule Message sheet | fixed: the calendar is one adjustable "Date" (±1 day, clamped, crosses months), month button, Previous/Next Month, Send Without Sound = On/Off, Time / Repeat with values, the menu modal. Verified (increment 05→06/11, decrement stops at today) |
+| 14 pinned bar | chat with pins | fixed: the bar reads the title shown and the message; Show All Messages, Unpin / Hide, the action button. Code |
+| 15 go to message in pinned list | pinned list | already OK ("View in Chat") |
+| 16 Stop in locked recording | | already OK ("Stop and preview") |
+| 17 Websites | Privacy ▸ Active Websites | fixed: rows are buttons with a "Log Out" action. Verified |
+| 20 music player | expanded player, mini player | fixed: "Playback position" adjustable (±15 s, "0:03 of 4:11"), Play/Pause, Previous/Next Track, Order and Repeat with values, rate, share, title, artist, collapse; mini player title activates. Verified (expanded) |
+| 21 location | live-location bar; location picker | fixed: the bar reads title and subtitle, Stop Sharing Location; picker rows readable; Map Type = mode, Show My Location (were inside a UIButton that hid them), proximity, places, weather. Picker verified, bar code |
+| 23 voice chat bar | group call panel; in-call status bar | fixed: title + members, Join, Mute/Unmute; the status bar is one button "Touch to return to call …". Code |
+| 24 sliders | Text Size, data usage, cache size | fixed: Text Size reads "26 pt" (verified); the iOS 15–25 slider path (`TGPhotoEditorSliderView`) is now adjustable (code) |
+| 25 description clear | group/channel edit | fixed: was inverted and unlabelled ("Clear"). Code |
+| 26 input accessory buttons | chat input | fixed: labels follow the state (Keyboard / Stickers, Silent Broadcast On/Off, timer); the mic slot reads "Expand" over the sticker panel. Verified |
+| 27 reorder | Chat Folders, sticker sets, usernames, proxies | fixed: Move Up / Move Down actions through the list's own reorder handling; proxy rows gain Delete. Verified on folders (listed, not invoked) |
+| 28 contacts sort | Contacts ▸ Sort | fixed: `.selected` follows the order VoiceOver users actually get (by name). Verified |
+| 29 colour pickers | Chat Wallpaper grid, Set a Color, preview, colour and pattern panels | fixed: "Wallpaper N", "Color N", "Pattern N" with `.selected`, option buttons, Night Mode / Share / Play, panel buttons, intensity slider. Grid and preview verified |
+| 6 call summary | call message, rating | fixed: the call message reads its duration ("Outgoing Video Call (15 seconds)", verified); rating stars "N Stars" with `.selected` (code). Call info row already OK |
+| 7 profile header | user/group/channel | already OK (name heading, status text); fixed: badges (Verified, Premium, Scam, Fake) read with the name, the topic status button labelled. Code |
+| 8 media viewer | chat media viewer; profile photo viewer | chat viewer already OK (Share, Edit, Delete; verified); fixed: the profile photo viewer's Share / Delete / Set as Main. Code |
+| 22 shared media rows | Files, Music, Voice, Links; GIFs | rows already OK; fixed: GIF tiles "GIF" = date, More. Verified |
+| 2, 3, 4 login | welcome, phone, confirmation | already OK (code; the `welcome` / `phone-entry` / `phone-confirm` rows above). Not reopened: no logged-out simulator |
+| 5, 10, 18, 19, 30, 31 | search Clear, New Message / Edit, folder and search tabs, recent peers, archive More, archive title | already OK, verified (the archive has More, holding Select Chats, not Edit; its title is the first element, a heading) |
+
+Open, outside the list: in every chat AXe lists a hidden bot "Start" button and several unnamed buttons in the input
+panel's glass container (the Start button's view is hidden and, when tried, not an element; the cause is not found).
+
 ## Borderline (chat-adjacent)
 
 Screens reachable from chat and elsewhere; the builder records the classification here.
