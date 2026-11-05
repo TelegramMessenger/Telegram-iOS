@@ -59,6 +59,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     private var textSelectionNode: TextSelectionNode?
     private var textSelectionAdapter: InstantPageMultiTextAdapter?
     private var textSelectionHighlightArea: CGRect?
+    private var pendingTextSelection: (range: NSRange, text: String)?
     
     var currentLayout: InstantPageLayout?
     var currentLayoutTiles: [InstantPageTile] = []
@@ -525,7 +526,12 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         guard let (size, insets, _) = self.containerLayout, let (webPage, instantPage) = self.resolvedWebPage() else {
             return
         }
-        // A selection holds the previous layout's text items and frames.
+        // A selection holds the previous layout's text items and frames. It is rebuilt over the new ones once their item
+        // nodes are in place (`updateVisibleItems`), keeping its range when the text is the same: a relayout for an
+        // embed's height or a media's size only moves the text, and comes while the reader scrolls to extend it.
+        if let range = self.textSelectionNode?.getSelection(), let text = self.textSelectionAdapter?.currentText?.string {
+            self.pendingTextSelection = (range, text)
+        }
         self.endTextSelection(animated: false)
 
         let band = self.pageBand(size: size, insets: insets)
@@ -845,6 +851,17 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         }
         for index in removeItemIndices {
             self.visibleItemsWithNodes.removeValue(forKey: index)
+        }
+        
+        if let pendingTextSelection = self.pendingTextSelection {
+            self.pendingTextSelection = nil
+            if let textSelectionNode = self.installTextSelection() {
+                if self.textSelectionAdapter?.currentText?.string == pendingTextSelection.text {
+                    textSelectionNode.setSelection(range: pendingTextSelection.range, displayMenu: false)
+                } else {
+                    self.endTextSelection(animated: false)
+                }
+            }
         }
     }
     
@@ -1757,10 +1774,15 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     /// whole text, so its handles extend it within a paragraph and across paragraphs, tables and expanded details. While
     /// it is shown the selection node covers the page and takes its touches: a tap ends it, scrolling keeps it.
     private func beginTextSelection(at location: CGPoint) {
+        self.pendingTextSelection = nil
         self.endTextSelection(animated: false)
-        
+        self.installTextSelection()?.beginSelection(at: location)
+    }
+    
+    /// The selection node over the current layout's text, with no range yet.
+    private func installTextSelection() -> TextSelectionNode? {
         guard let currentLayout = self.currentLayout else {
-            return
+            return nil
         }
         let entries = instantPageSelectableTextEntries(
             items: currentLayout.items,
@@ -1770,7 +1792,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
             isDetailsExpanded: { self.currentExpandedDetails?[$0.index] ?? $0.initiallyExpanded }
         )
         guard !entries.isEmpty else {
-            return
+            return nil
         }
         
         let contentSize = self.scrollNode.view.contentSize
@@ -1814,15 +1836,14 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         self.scrollNode.addSubnode(textSelectionNode.highlightAreaNode)
         self.scrollNode.addSubnode(textSelectionNode)
         self.textSelectionNode = textSelectionNode
-        
-        textSelectionNode.beginSelection(at: location)
+        return textSelectionNode
     }
     
-    /// Three screens around the visible one: the highlight is a bitmap spanning what it draws, so selecting a whole long
+    /// Two screens around the visible one: the highlight is a bitmap spanning what it draws, so selecting a whole long
     /// article would otherwise allocate one the size of the article.
     private func currentTextSelectionHighlightArea() -> CGRect {
         let bounds = self.scrollNode.view.bounds
-        return bounds.insetBy(dx: 0.0, dy: -bounds.height)
+        return bounds.insetBy(dx: 0.0, dy: -bounds.height * 0.5)
     }
     
     private func updateTextSelectionHighlightArea() {
@@ -1831,7 +1852,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         }
         // Redrawn once the visible area nears the edge of the drawn one, not on every scroll step.
         let bounds = self.scrollNode.view.bounds
-        if let area = self.textSelectionHighlightArea, area.contains(bounds.insetBy(dx: 0.0, dy: -bounds.height * 0.5)) {
+        if let area = self.textSelectionHighlightArea, area.contains(bounds.insetBy(dx: 0.0, dy: -bounds.height * 0.25)) {
             return
         }
         self.textSelectionHighlightArea = self.currentTextSelectionHighlightArea()

@@ -280,6 +280,7 @@ public final class TextSelectionNode: ASDisplayNode {
     
     public private(set) var recognizer: TextSelectionGestureRecognizer?
     private var displayLinkAnimator: DisplayLinkAnimator?
+    private var highlightUpdateId: Int = 0
     
     public var enableCopy: Bool = true
     public var enableLookup: Bool = true
@@ -370,7 +371,8 @@ public final class TextSelectionNode: ASDisplayNode {
                 case .right:
                     updatedRight = stringIndex
                 }
-                if strongSelf.currentRange?.0 != updatedLeft || strongSelf.currentRange?.1 != updatedRight {
+                // A handle dropped onto the other would leave an empty selection: no highlight and no handles to grab.
+                if updatedLeft != updatedRight, strongSelf.currentRange?.0 != updatedLeft || strongSelf.currentRange?.1 != updatedRight {
                     strongSelf.currentRange = (updatedLeft, updatedRight)
                     let updatedRange = NSRange(location: min(updatedLeft, updatedRight), length: max(updatedLeft, updatedRight) - min(updatedLeft, updatedRight))
                     strongSelf.updateSelection(range: updatedRange, animateIn: false)
@@ -635,6 +637,7 @@ public final class TextSelectionNode: ASDisplayNode {
     
     private func updateSelection(range: NSRange?, animateIn: Bool) {
         self.updateRange?(range)
+        self.highlightUpdateId += 1
         
         var rects: (rects: [CGRect], start: TextRangeRectEdge, end: TextRangeRectEdge)?
         
@@ -724,9 +727,32 @@ public final class TextSelectionNode: ASDisplayNode {
         return rects.filter { $0.intersects(area) }
     }
     
+    /// Redraws the highlight for the current `highlightArea`, off the main thread: a host calls it while scrolling.
     public func updateHighlightArea() {
-        if let highlightOverlay = self.highlightOverlay, let currentRects = self.currentRects {
-            highlightOverlay.updateRects(self.drawnHighlightRects(currentRects))
+        guard let highlightOverlay = self.highlightOverlay, let currentRects = self.currentRects else {
+            return
+        }
+        self.highlightUpdateId += 1
+        let updateId = self.highlightUpdateId
+        let rects = self.drawnHighlightRects(currentRects)
+        if rects.isEmpty {
+            highlightOverlay.updateRects(rects)
+            return
+        }
+        let layout = highlightOverlay.asyncLayout()
+        let color = highlightOverlay.color
+        let innerRadius = highlightOverlay.innerRadius
+        let outerRadius = highlightOverlay.outerRadius
+        let inset = highlightOverlay.inset
+        DispatchQueue.global(qos: .userInteractive).async { [weak self, weak highlightOverlay] in
+            let apply = layout(color, rects, innerRadius, outerRadius, inset)
+            DispatchQueue.main.async {
+                // Dropped if the selection or the area changed meanwhile.
+                guard let self, let highlightOverlay, self.highlightOverlay === highlightOverlay, self.highlightUpdateId == updateId else {
+                    return
+                }
+                apply()
+            }
         }
     }
     
