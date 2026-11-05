@@ -715,6 +715,14 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
                     self.accessibilityLabel = self.strings.VoiceOver_Chat_RecordModeVideoMessage
                     self.accessibilityHint = self.strings.VoiceOver_Chat_RecordModeVideoMessageInfo
             }
+            if self.micButton.fadeDisabled {
+                // Recording is unavailable (an active group call, restrictions): the dimmed button only explains why.
+                self.accessibilityTraits = [.button, .notEnabled]
+                self.accessibilityHint = nil
+            }
+        } else if !self.expandMediaInputButtonBackgroundView.alpha.isZero {
+            self.accessibilityLabel = self.strings.VoiceOver_Common_Expand
+            self.accessibilityHint = nil
         } else {
             self.accessibilityLabel = self.strings.MediaPicker_Send
             self.accessibilityHint = nil

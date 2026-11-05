@@ -1985,6 +1985,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateAlpha(layer: self.attachmentButtonBackground.layer, alpha: attachmentButtonAlpha)
         self.attachmentButton.isEnabled = isMediaEnabled && !isRecording
         self.attachmentButton.accessibilityTraits = (!isSlowmodeActive || isMediaEnabled) ? [.button] : [.button, .notEnabled]
+        // With a recorded voice message under preview the button shows a trash can and deletes the recording.
+        if interfaceState.interfaceState.mediaDraftState != nil {
+            self.attachmentButton.accessibilityLabel = interfaceState.strings.VoiceOver_MessageContextDelete
+        } else {
+            self.attachmentButton.accessibilityLabel = interfaceState.strings.VoiceOver_AttachMedia
+        }
         self.attachmentButtonDisabledNode.isHidden = !isSlowmodeActive || isMediaEnabled
         
         let canBypassRestrictions = canBypassRestrictions(chatPresentationInterfaceState: interfaceState)
@@ -4057,7 +4063,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             mediaInputDisabled = false
         }
         
-        self.mediaActionButtons.micButton.fadeDisabled = mediaInputDisabled
+        if self.mediaActionButtons.micButton.fadeDisabled != mediaInputDisabled {
+            self.mediaActionButtons.micButton.fadeDisabled = mediaInputDisabled
+            self.mediaActionButtons.updateAccessibility()
+        }
         
         var viewOnceIsVisible = false
         var recordMoreIsVisible = false
@@ -4082,6 +4091,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateSublayerTransformOffset(layer: self.clippingNode.layer, offset: CGPoint(x: 0.0, y: clippingDelta))*/
         
         let viewOnceSize = self.viewOnceButton.update(theme: interfaceState.theme)
+        self.viewOnceButton.accessibilityLabel = interfaceState.strings.MediaPicker_Timer_ViewOnce
         
         var viewOnceButtonY: CGFloat = -105.0
         if isRecording {
@@ -4107,6 +4117,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         let recordMoreSize = self.recordMoreButton.update(theme: interfaceState.theme)
+        self.recordMoreButton.accessibilityLabel = interfaceState.strings.VoiceOver_Recording_RecordMore
         let recordMoreButtonFrame = CGRect(origin: CGPoint(x: width - rightInset - 50.0 - UIScreenPixel, y: -52.0), size: recordMoreSize)
         self.recordMoreButton.bounds = CGRect(origin: .zero, size: recordMoreButtonFrame.size)
         transition.updatePosition(node: self.recordMoreButton, position: recordMoreButtonFrame.center)
