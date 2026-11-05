@@ -1253,7 +1253,7 @@ final class GiftStoreScreenComponent: Component {
         
         var nextScrollTransition: ComponentTransition?
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            self.updateScrolling(bounds: scrollView.bounds, interactive: true, transition: self.nextScrollTransition ?? .immediate)
+            self.updateScrolling(bounds: scrollView.bounds, interactive: !self.isUpdating, transition: self.nextScrollTransition ?? .immediate)
         }
         
         private func updateScrolling(bounds: CGRect, interactive: Bool = false, transition: ComponentTransition) {
@@ -1264,8 +1264,21 @@ final class GiftStoreScreenComponent: Component {
             let starsFilterIsHidden = bounds.origin.y > 100.0
             if starsFilterIsHidden != self.starsFilterIsHidden {
                 self.starsFilterIsHidden = starsFilterIsHidden
-                self.state?.updated(transition: .spring(duration: 0.4))
+                self.updateStarsFilterFrame(transition: .spring(duration: 0.4))
             }
+        }
+        
+        private var starsFilterLayout: (size: CGSize, containerSize: CGSize, bottomInset: CGFloat)?
+        
+        private func updateStarsFilterFrame(transition: ComponentTransition) {
+            guard let layout = self.starsFilterLayout, let starsFilterView = self.starsFilter.view else {
+                return
+            }
+            let starsFilterFrame = CGRect(origin: CGPoint(x: floor((layout.containerSize.width - layout.size.width) / 2.0), y: self.starsFilterIsHidden ? layout.containerSize.height + 64.0 : layout.containerSize.height - layout.size.height - layout.bottomInset - 16.0), size: layout.size)
+            if starsFilterView.superview == nil {
+                self.addSubview(starsFilterView)
+            }
+            transition.setFrame(view: starsFilterView, frame: starsFilterFrame)
         }
         
         func presentBalanceMenu() {
@@ -1521,13 +1534,8 @@ final class GiftStoreScreenComponent: Component {
                     environment: {},
                     containerSize: CGSize(width: availableSize.width - headerSideInset * 2.0, height: 100.0)
                 )
-                let starsFilterFrame = CGRect(origin: CGPoint(x: floor((availableSize.width - starsFilterSize.width) / 2.0), y: self.starsFilterIsHidden ? availableSize.height + 64.0 : availableSize.height - starsFilterSize.height - environment.safeInsets.bottom - 16.0), size: starsFilterSize)
-                if let starsFilterView = self.starsFilter.view {
-                    if starsFilterView.superview == nil {
-                        self.addSubview(starsFilterView)
-                    }
-                    transition.setFrame(view: starsFilterView, frame: starsFilterFrame)
-                }
+                self.starsFilterLayout = (starsFilterSize, availableSize, environment.safeInsets.bottom)
+                self.updateStarsFilterFrame(transition: transition)
             }
             
             let previousBounds = self.scrollView.bounds

@@ -15,6 +15,10 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
     private let sectionTitle = ComponentView<Empty>()
     private let emptyLabel = ComponentView<Empty>()
     private let activity = UIActivityIndicatorView(style: .medium)
+    // Avatar-grid placeholder shown while an embedded (Share Extension) screen waits for its
+    // first peer list; fades out when the real items arrive.
+    private var skeleton: UIView?
+    private var skeletonRowKey: (width: CGFloat, columns: Int, color: UIColor)?
     var visibleItems: [String: ComponentView<Empty>] = [:]
     private(set) var contentHeight: CGFloat = 0.0
     private var component: ShareScreenContentComponent?
@@ -193,7 +197,12 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
                     gridItem(id: "grid-\(item.0.map { String(describing: $0.id) } ?? "story")", peer: item.0, story: item.1, frame: frame, parent: self)
                 }
             }
+            let showsSkeleton = model.defersItemsUntilFirstLoad && !model.didCompleteFirstLoad
+            self.updateSkeleton(isVisible: showsSkeleton, theme: theme, width: width, top: y, columns: columns, cellWidth: cellWidth)
             y += CGFloat((itemCount + columns - 1) / columns) * 100.0
+        }
+        if model.isSearching {
+            self.updateSkeleton(isVisible: false, theme: theme, width: width, top: y, columns: columns, cellWidth: cellWidth)
         }
         self.activity.center = CGPoint(x: width * 0.5, y: shareScreenActivityCenterY(contentBottom: y, visibleBounds: visibleBounds, bottomInset: component.bottomInset))
         self.activity.color = theme.list.itemSecondaryTextColor
@@ -205,6 +214,58 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
         for id in Array(self.visibleItems.keys) where !validIds.contains(id) {
             self.visibleItems.removeValue(forKey: id)?.view?.removeFromSuperview()
         }
+    }
+}
+
+extension ShareScreenItemsView {
+    // One row of placeholder cells, tiled down by a pattern colour: the view can then be far taller
+    // than any screen for free, so it reaches the bottom whatever height the sheet settles at.
+    fileprivate func updateSkeleton(isVisible: Bool, theme: PresentationTheme, width: CGFloat, top: CGFloat, columns: Int, cellWidth: CGFloat) {
+        guard isVisible else {
+            if let skeleton = self.skeleton {
+                self.skeleton = nil
+                self.skeletonRowKey = nil
+                skeleton.layer.animateAlpha(from: skeleton.alpha, to: 0.0, duration: 0.25, removeOnCompletion: false, completion: { [weak skeleton] _ in
+                    skeleton?.removeFromSuperview()
+                })
+            }
+            return
+        }
+        let skeleton: UIView
+        if let current = self.skeleton {
+            skeleton = current
+        } else {
+            skeleton = UIView()
+            skeleton.isUserInteractionEnabled = false
+            skeleton.isAccessibilityElement = false
+            skeleton.accessibilityElementsHidden = true
+            self.skeleton = skeleton
+            self.insertSubview(skeleton, at: 0)
+        }
+        let color = theme.list.mediaPlaceholderColor
+        if let key = self.skeletonRowKey, key.width == width, key.columns == columns, key.color.isEqual(color) {
+        } else {
+            self.skeletonRowKey = (width, columns, color)
+            // Same cell geometry as ShareScreenPeerComponent: a 60pt avatar 4pt from the top and a
+            // one-line 11pt title 4pt below it.
+            let diameter = min(60.0, cellWidth - 10.0)
+            let titleHeight: CGFloat = 10.0
+            let titleWidth = min(48.0, cellWidth - 16.0)
+            let rowImage = generateImage(CGSize(width: width, height: 100.0), rotatedContext: { size, context in
+                context.clear(CGRect(origin: .zero, size: size))
+                context.setFillColor(color.cgColor)
+                for column in 0 ..< columns {
+                    let cellX = 10.0 + CGFloat(column) * cellWidth
+                    let avatarFrame = CGRect(x: cellX + floor((cellWidth - diameter) * 0.5), y: 4.0, width: diameter, height: diameter)
+                    context.fillEllipse(in: avatarFrame)
+                    let titleFrame = CGRect(x: cellX + floor((cellWidth - titleWidth) * 0.5), y: avatarFrame.maxY + 8.0, width: titleWidth, height: titleHeight)
+                    context.addPath(UIBezierPath(roundedRect: titleFrame, cornerRadius: titleHeight * 0.5).cgPath)
+                    context.fillPath()
+                }
+            })
+            skeleton.backgroundColor = rowImage.flatMap { UIColor(patternImage: $0) }
+        }
+        skeleton.frame = CGRect(x: 0.0, y: top, width: width, height: 3000.0)
     }
 }
 

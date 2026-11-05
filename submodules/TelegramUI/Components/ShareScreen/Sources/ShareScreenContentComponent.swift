@@ -665,7 +665,10 @@ final class ShareScreenContentComponent: Component {
                     (self.search.view as? SearchInputPanelComponent.View)?.activateInput()
                 }
             }
-            self.mainContentSize = CGSize(width: size.width, height: max(model.isSearching ? component.height : 540.0, self.contentHeight))
+            // The sheet clips its content to this size: while the avatar skeleton stands in for the
+            // first chat list it fills the whole sheet, as search does.
+            let showsSkeleton = model.defersItemsUntilFirstLoad && !model.didCompleteFirstLoad
+            self.mainContentSize = CGSize(width: size.width, height: max(model.isSearching || showsSkeleton ? component.height : 540.0, self.contentHeight))
             if model.isSearching { return self.updateSearchNavigation(transition: transition) }
             if self.mainContent.superview !== self { self.addSubview(self.mainContent) }
             self.mainContent.frame = CGRect(origin: .zero, size: self.mainContentSize)
