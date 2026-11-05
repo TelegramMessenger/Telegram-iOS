@@ -482,6 +482,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
                 self.updatePageLayout()
             }
             updateVisibleItems = true
+            self.updateTextSelectionFrames()
         }
         
         if resetContentOffset {
@@ -750,6 +751,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
                         self.visibleItemsWithNodes[itemIndex] = newNode
                         itemNode = newNode
                         self.configureExternalMediaDimensionsUpdates(for: newNode)
+                        self.textSelectionItemNodeUpdated(newNode)
                         
                         if let itemNode = itemNode as? InstantPageDetailsNode {
                             itemNode.requestLayoutUpdate = { [weak self] animated in
@@ -820,6 +822,9 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         if let currentLayout = self.currentLayout {
             let effectiveContentHeight = currentLayout.contentSize.height - collapseOffset
             if effectiveContentHeight != self.scrollNode.view.contentSize.height {
+                if self.textSelectionNode != nil {
+                    self.textSelectionNeedsRelayout = true
+                }
                 transition.animateView {
                     self.scrollNode.view.contentSize = CGSize(width: currentLayout.contentSize.width, height: effectiveContentHeight)
                 }
@@ -845,6 +850,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
             if !visibleItemIndices.contains(index) {
                 removeItemIndices.append(index)
                 itemNode.removeFromSupernode()
+                self.textSelectionItemNodeUpdated(itemNode)
             } else {
                 var itemFrame = itemNode.frame
                 let itemThreshold: CGFloat = 200.0
@@ -1845,6 +1851,14 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         // Down through the footer too, so that a tap below a short page also ends the selection.
         textSelectionNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: contentSize.width, height: contentSize.height + self.scrollNode.bounds.height))
         textSelectionNode.highlightAreaNode.frame = contentFrame
+    }
+    
+    /// A table or details node loading or unloading moves the text it holds (a table's horizontal scroll, a details
+    /// block's real height): the selection is re-measured at the end of this `updateVisibleItems`.
+    private func textSelectionItemNodeUpdated(_ itemNode: InstantPageNode) {
+        if self.textSelectionNode != nil, itemNode is InstantPageScrollableNode || itemNode is InstantPageDetailsNode {
+            self.textSelectionNeedsRelayout = true
+        }
     }
     
     /// Moves the selection onto the current layout, keeping the node, its range, menu and any handle drag, when the
