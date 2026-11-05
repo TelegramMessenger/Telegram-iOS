@@ -263,6 +263,21 @@ final class TextRevealControllerTests: XCTestCase {
         XCTAssertLessThan(controller.revealedCount, 2200.0)
     }
 
+    func testAShortFinalTailAfterTheRevealStoppedStartsWithinAFewFrames() {
+        // The cursor caught up and stopped; seconds later the final message adds 20 characters (rich units, 6 per
+        // character). The finish starts from rest but, like an arriving update, shows within a few frames, and ends
+        // within the finish duration.
+        for frameRate in [60.0, 120.0] {
+            let simulation = self.simulate([(0.0, 600), (1.0, 1200)], final: (4.0, 1320), unitsPerCharacter: 6.0, frameRate: frameRate)
+            let finalizeTime = simulation.finalizeTime!
+            let firstCharacter = simulation.frames.first(where: { $0.time >= finalizeTime && $0.revealed >= 1200.0 + 6.0 })
+            XCTAssertNotNil(firstCharacter)
+            XCTAssertLessThanOrEqual(firstCharacter!.time - finalizeTime, 0.1, "at \(frameRate) Hz")
+            XCTAssertNotNil(simulation.completeTime)
+            XCTAssertLessThanOrEqual(simulation.completeTime! - finalizeTime, 0.35 + 1.0 / frameRate, "at \(frameRate) Hz")
+        }
+    }
+
     func testLessThanOneUnitLeftCompletesAtOnce() {
         let controller = TextRevealController(initialRevealedCount: 0, initialLength: 0)
         controller.observeUpdate(latestLength: 100, at: 100.0)
