@@ -228,6 +228,7 @@ sources = glob([
     "tgcalls/tgcalls/VideoCaptureInterfaceImpl.cpp",
 
     "tgcalls/tgcalls/group/GroupAudioCapturePostProcessor.cpp",
+    "tgcalls/tgcalls/group/GroupExternalAudio.cpp",
     "tgcalls/tgcalls/group/GroupFrameTransformer.cpp",
     "tgcalls/tgcalls/group/GroupInstanceCustomImpl.cpp",
     "tgcalls/tgcalls/group/GroupInstanceReferenceImpl.cpp",
@@ -589,6 +590,54 @@ cc_test(
     deps = [":tgcalls_core"],
 )
 
+cc_test(
+    name = "screencast_probing_test",
+    srcs = ["tgcalls/tgcalls/group/ScreencastProbingTest.cpp"],
+    copts = [
+        "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
+        "-Ithird-party/webrtc/webrtc",
+        "-Ithird-party/webrtc/dependencies",
+        "-Ithird-party/webrtc/absl",
+        "-Ithird-party/libyuv",
+        "-DRTC_ENABLE_VP9",
+        "-DNDEBUG",
+        "-std=c++17",
+        "-w",
+    ] + select({
+        "@platforms//os:linux": ["-DWEBRTC_LINUX", "-DWEBRTC_POSIX"],
+        "//conditions:default": ["-DWEBRTC_MAC", "-DWEBRTC_POSIX"],
+    }),
+    linkopts = select({
+        "@platforms//os:linux": ["-lpthread", "-lm", "-ldl"],
+        "//conditions:default": ["-framework", "CoreFoundation", "-framework", "Security"],
+    }),
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "group_external_audio_test",
+    srcs = ["tgcalls/tgcalls/group/GroupExternalAudioTest.cpp"],
+    copts = [
+        "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
+        "-Ithird-party/webrtc/webrtc",
+        "-Ithird-party/webrtc/dependencies",
+        "-Ithird-party/webrtc/absl",
+        "-Ithird-party/libyuv",
+        "-DRTC_ENABLE_VP9",
+        "-DNDEBUG",
+        "-std=c++17",
+        "-w",
+    ] + select({
+        "@platforms//os:linux": ["-DWEBRTC_LINUX", "-DWEBRTC_POSIX"],
+        "//conditions:default": ["-DWEBRTC_MAC", "-DWEBRTC_POSIX"],
+    }),
+    linkopts = select({
+        "@platforms//os:linux": ["-lpthread", "-lm", "-ldl"],
+        "//conditions:default": ["-framework", "CoreFoundation", "-framework", "Security"],
+    }),
+    deps = [":tgcalls_core"],
+)
+
 # Pure C++ core library for non-iOS targets (e.g. CLI tools).
 # Uses FakeInterface instead of darwin platform files.
 cc_library(
@@ -631,6 +680,7 @@ cc_library(
         "tgcalls/tgcalls/VideoCaptureInterfaceImpl.cpp",
 
         "tgcalls/tgcalls/group/GroupAudioCapturePostProcessor.cpp",
+        "tgcalls/tgcalls/group/GroupExternalAudio.cpp",
         "tgcalls/tgcalls/group/GroupFrameTransformer.cpp",
         "tgcalls/tgcalls/group/GroupInstanceCustomImpl.cpp",
         "tgcalls/tgcalls/group/GroupInstanceReferenceImpl.cpp",

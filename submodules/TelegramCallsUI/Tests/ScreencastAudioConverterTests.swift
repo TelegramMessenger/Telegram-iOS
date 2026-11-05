@@ -26,6 +26,53 @@ final class ScreencastAudioConverterTests: XCTestCase {
         }
     }
 
+    /// Mono must carry both channels: left 0.6 and right 0.2 give 0.4 (their mean), not 0.6 (the left
+    /// channel alone) and not 0.8 (their sum).
+    func testStereoIsDownmixedFromBothChannels() {
+        let converter = ScreencastAudioConverter()
+        let frames = 480
+        let left = [Float](repeating: 0.6, count: frames)
+        let right = [Float](repeating: 0.2, count: frames)
+        let sampleBuffer = makeFloat32NonInterleavedSampleBuffer(channels: [left, right], sampleRate: 48000.0)
+
+        guard let output = converter.convert(sampleBuffer: sampleBuffer) else {
+            XCTFail("no output")
+            return
+        }
+        XCTAssertEqual(output.count, frames * 2)
+        let expected = Int(0.4 * 32767.0)
+        let samples = int16Samples(output)
+        XCTAssertLessThanOrEqual(abs(Int(samples[samples.count / 2]) - expected), 40, "got \(samples[samples.count / 2]), the mean of both channels is \(expected)")
+    }
+
+    /// Interleaved big-endian signed 16-bit stereo at 44.1 kHz (a layout other capture paths deliver):
+    /// resampled to 48 kHz, byte order converted, both channels mixed.
+    func testInterleavedBigEndianInt16Stereo44100BecomesMono48k() {
+        let converter = ScreencastAudioConverter()
+        let left: Int16 = 12000
+        let right: Int16 = 4000
+        var totalFrames = 0
+        var lastSamples: [Int16] = []
+        for _ in 0 ..< 10 {
+            var interleaved: [Int16] = []
+            for _ in 0 ..< 441 {
+                interleaved.append(left.bigEndian)
+                interleaved.append(right.bigEndian)
+            }
+            let sampleBuffer = makeInt16InterleavedSampleBuffer(samples: interleaved, channelCount: 2, sampleRate: 44100.0, flags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsBigEndian | kAudioFormatFlagIsPacked)
+            if let output = converter.convert(sampleBuffer: sampleBuffer) {
+                totalFrames += output.count / 2
+                lastSamples = int16Samples(output)
+            }
+        }
+        XCTAssertLessThanOrEqual(abs(totalFrames - 4800), 2, "got \(totalFrames) frames")
+        XCTAssertFalse(lastSamples.isEmpty)
+        let expected = (Int(left) + Int(right)) / 2
+        for sample in lastSamples {
+            XCTAssertLessThanOrEqual(abs(Int(sample) - expected), 40, "got \(sample), expected \(expected)")
+        }
+    }
+
     func testInt16Mono44100IsResampledTo48k() {
         let converter = ScreencastAudioConverter()
         var totalFrames = 0
@@ -117,11 +164,12 @@ private func int16Samples(_ data: Data) -> [Int16] {
     }
 }
 
-private func makeInt16InterleavedSampleBuffer(samples: [Int16], channelCount: Int, sampleRate: Double) -> CMSampleBuffer {
+/// `samples` are stored as given: pass them byte-swapped for a big-endian `flags`.
+private func makeInt16InterleavedSampleBuffer(samples: [Int16], channelCount: Int, sampleRate: Double, flags: AudioFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked) -> CMSampleBuffer {
     var asbd = AudioStreamBasicDescription(
         mSampleRate: sampleRate,
         mFormatID: kAudioFormatLinearPCM,
-        mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagsNativeEndian | kAudioFormatFlagIsPacked,
+        mFormatFlags: flags,
         mBytesPerPacket: UInt32(2 * channelCount),
         mFramesPerPacket: 1,
         mBytesPerFrame: UInt32(2 * channelCount),

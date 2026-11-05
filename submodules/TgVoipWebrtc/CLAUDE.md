@@ -414,6 +414,15 @@ Ported 2026-10-27, from the other engines:
   audio offer in ~27 of 31 runs): without the re-apply the callee's last audio SSRC never logs
   `AudioSendStream::Start` in 1, 17 and 11 of 31 runs for an unmute at 2, 3 and 4 s; with it, 0.
 
+  **The video encoding is re-applied the same way** (`reapplyOutgoingVideoEncodingIfReset`): a camera switched
+  to a screen share while its first offer was pending went out with the camera's encoding (1228800 bps, no
+  frame-rate cap) for the rest of the call once a glare rolled that offer back. Each step reads the sender's
+  encoding back and logs `a negotiation step reset the outgoing video encoding … applying it again` when it
+  differs. Reproduce: 13.0.0 → 14.0.0, `--delay 300-300 --video-late-caller-ms 4000 --video-late-callee-ms
+  4000 --video-screen-callee-ms 4100` (the two camera offers cross): without the re-apply every later step
+  reads 1228800 back, 5 of 5 runs (switch at 4050…4250 ms); with it, one reset right after the rollback and
+  2000000 (the screen capture's cap) from then on. Camera-only and screen-only calls never log it.
+
 Checked and not needed here: 11.0.0's DTLS-role backstop (2026-10-12) — `SignalingTranslator` pins
 `setup` by role in both directions, so a rejected answer cannot leave this engine without a role or
 make both sides clients; its `OnRenegotiationNeeded` → `requestRenegotiation` (2026-10-22) and the
@@ -764,6 +773,35 @@ PeerConnection's API doesn't support SSRC-based simulcast directly (only RID-bas
 Group calls never negotiate payload types per pair: every client sends with the table `GroupInstanceCustomImpl::assignPayloadTypes` produces — VP8 100, VP9 102, H264 104, each followed by its RTX at +1 — and the SFU forwards RTP unchanged. PeerConnection's **receive** table comes from the LOCAL description (`VideoChannel::SetLocalContent_w`; the remote answer only syncs codec parameters by name), and `CreateOffer` numbers it by walking the platform factory's format list (96, 98, 100, ... with RTX at +1). On iOS that list is H264, H264, VP8, VP9, H265, so PT 104 was **H265**: a remote participant's H264 packets went to the H265 depacketizer, nothing decoded, and `VideoReceiveStream2` sat "active" (RTP timestamps advancing) logging `No decodable frame in 200ms requesting keyframe` forever. The host testbench never saw it because the builtin macOS factory lists five H264 profiles and lands one on PT 104 by luck.
 
 `mungeVideoCodecsInOffer()` therefore rewrites the codec list of EVERY video m-line in every local offer (initial and renegotiation, outgoing and recvonly) to that table, copying each entry from the engine's own codec list (so feedback params stay what the engine supports; H264 = the constrained-baseline packetization-mode 1 entry, VP9 = profile 0) and dropping red/ulpfec/flexfec. The synthesized answer (`buildRemoteAnswer`) already speaks 104/105. Do not "clean this up" by removing the munge or by trusting `SetCodecPreferences` — preferences reorder but never renumber. The CLI reproduces the failure because `FakeInterface` now advertises formats in the iOS order (`--builtin-codec-order` restores the raw one): with the munge removed, `--participants 1 --reference-participants 1 --video` fails 1/2 pairs.
+
+### The in-app screen share (`iosInAppScreencast`)
+
+The iOS in-app capture's share connection runs on this engine when the call's main connection does (app side:
+`submodules/TelegramCallsUI/CLAUDE.md`, "Engines"), and it encodes it as CustomImpl does:
+
+- **Encoder**: `makeVideoEncoderFactory(_iosInAppScreencast, …)`, i.e. VideoToolbox H264 offered as constrained high
+  5.2 (`640c34`) only, with screen-content rate control. The synthesized answer must name **the profile the local
+  offer has** on our outgoing m-line (`offeredH264ProfileLevelId`): an answer with another H264 profile negotiates no
+  H264, and the old hard-coded `42e01f` would also have held the hardware encoder near 27 fps at screen size. Incoming
+  m-lines keep `42e01f`.
+- **Layers**: two for a `Screencast` connection (as CustomImpl), three otherwise. `applyScreencastEncodingIfNeeded`
+  sets `iosScreencastLayerParameters` for the outgoing track's frame size through `sender()->SetParameters`, after the
+  first local description (the sender has its SIM encodings only then), after every renegotiation, when a track is
+  attached and once a second (folding and rotation change the frame size); it writes only when the sender's
+  encodings differ and logs `GroupRef: Screencast send parameters for WxH, applied: …`. Transport caps:
+  `PeerConnection::SetBitrate` with CustomImpl's min, 400 kbit/s start and `iosScreencastTotalMaxBitrateBps()`.
+- **Audio**: a `Screencast` connection starts unmuted, takes `addExternalAudioSamples` into a `FakeAudioDeviceModule`
+  with `ExternalAudioRecorder` (`group/GroupExternalAudio.{h,cpp}`, shared with CustomImpl, pinned by
+  `//submodules/TgVoipWebrtc:group_external_audio_test`) when no audio device hook is set, and turns voice processing
+  off (echo cancellation, noise suppression, AGC, high-pass; no RNNoise post-processor), since it carries app audio.
+- **A `Generic` connection with the flag** (CustomImpl ignores it there) is the app's debug "screen share as camera":
+  its camera transceiver carries the screen capture with the same encoder, three layers and caps.
+- **Probing**: `RTCConfiguration::media_config.video.periodic_alr_bandwidth_probing` (CustomImpl: the outgoing
+  video channel's `cricket::MediaConfig`), and `GRFieldTrials` answers `iosScreencastFieldTrial`'s
+  `WebRTC-Bwe-ProbingConfiguration` (`skip_if_est_larger_than_fraction_of_max:0.9`) for this factory only. Logged as
+  `GroupRef: in-app screen capture, periodic bandwidth probing on …`. Why, and what it costs:
+  `submodules/TelegramCallsUI/CLAUDE.md`, "Periodic bandwidth probes"; pinned against WebRTC's `ProbeController` by
+  `//submodules/TgVoipWebrtc:screencast_probing_test` (a misspelled trial is otherwise ignored silently).
 
 ### Receiver video constraints must be CustomImpl's, byte for byte in shape (2026-09-22)
 
