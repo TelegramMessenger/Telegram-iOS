@@ -707,6 +707,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private var appliedPlayingMessageId: (MessageIndex, Bool)? = nil
     
     private(set) var isScrollAtBottomPosition = false
+    // A live streamed draft (a bot's reply still arriving) is at least partly on screen. Drafts are not part of the
+    // history for reading: while one is in view the reader is at the end of it, though the reply has grown past the
+    // bottom of the screen, so the message that ends the stream is read as it is stored, as at the bottom.
+    private var isStreamingDraftOnScreen = false
     public var isScrollAtBottomPositionUpdated: (() -> Void)?
     
     private var interactiveReadActionDisposable: Disposable?
@@ -833,6 +837,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private let initTimestamp: Double
     
     var pinToTopStableId: EngineMessage.StableId?
+    // An agent's chat (`chatIsAgentChat`) pins a message to the top as soon as it is sent from here, not when the
+    // answer's first draft arrives.
+    private let pinsSentMessagesAtOnce: Bool
 
     // Configures the rotation on the concrete backend before it is upcast to the protocol, so the
     // construction-only `rotated` flag need not appear on the ChatHistoryListViewBackend contract.
@@ -1014,6 +1021,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             useCoreListBackend = false
         }
         self.usesCoreListBackend = useCoreListBackend
+        self.pinsSentMessagesAtOnce = rotated && chatIsAgentChat(appConfiguration: context.currentAppConfiguration.with { $0 }, peerId: chatLocation.peerId)
         self.listView = ChatHistoryListNodeImpl.makeListView(rotated: rotated, useCoreListBackend: useCoreListBackend, scrollTrace: context.sharedContext.immediateExperimentalUISettings.coreListScrollTrace)
 
         super.init()
@@ -1168,6 +1176,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.listView.displayedItemRangeChanged = { [weak self] displayedRange, opaqueTransactionState in
             if let strongSelf = self, let transactionState = opaqueTransactionState as? ChatHistoryTransactionOpaqueState {
                 strongSelf.processDisplayedItemRangeChanged(displayedRange: displayedRange, transactionState: transactionState)
+                strongSelf.updateStreamingDraftOnScreen()
             }
         }
         
@@ -1209,6 +1218,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
 
                     strongSelf.maybeUpdateOverscrollAction(offset: offsetFromBottom)
                 }
+                strongSelf.updateStreamingDraftOnScreen()
                 
                 strongSelf.updateMaxVisibleReadIncomingMessageIndexFromVisibleItems()
                 
@@ -2254,20 +2264,43 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 var pinToTopStableId: EngineMessage.StableId?
                 var scrollToPinToTopStableId = false
                 if let strongSelf = self {
+                    // The message to pin: the last outgoing Cloud message before the newest streamed draft (the prompt
+                    // it answers) or, in an agent's chat, the newest outgoing message while it is being sent from here.
+                    var candidateIndex: Int?
                     for i in (0 ..< view.entries.count).reversed() {
                         let message = view.entries[i].message
                         if message.attributes.contains(where: { $0 is TypingDraftMessageAttribute }) {
                             for j in (0 ..< i).reversed() {
                                 let otherMessage = view.entries[j].message
                                 if !otherMessage.effectivelyIncoming(context.account.peerId) && otherMessage.id.namespace == Namespaces.Message.Cloud {
-                                    if strongSelf.pinToTopStableId != otherMessage.stableId {
-                                        strongSelf.pinToTopStableId = otherMessage.stableId
-                                        scrollToPinToTopStableId = true
-                                    }
+                                    candidateIndex = j
                                 }
                                 break
                             }
                             break
+                        }
+                    }
+                    if strongSelf.pinsSentMessagesAtOnce {
+                        for i in (0 ..< view.entries.count).reversed() {
+                            let message = view.entries[i].message
+                            if !message.effectivelyIncoming(context.account.peerId) {
+                                if message.flags.contains(.Unsent), candidateIndex.flatMap({ $0 < i }) ?? true {
+                                    candidateIndex = i
+                                }
+                                break
+                            }
+                        }
+                    }
+                    if let candidateIndex {
+                        let candidate = view.entries[candidateIndex].message
+                        // The pin moves only to a newer message: a draft of an earlier answer still streaming does not
+                        // take it back from a prompt sent since.
+                        let currentIndex = strongSelf.pinToTopStableId.flatMap { stableId in
+                            view.entries.lastIndex(where: { $0.message.stableId == stableId })
+                        }
+                        if strongSelf.pinToTopStableId != candidate.stableId, currentIndex.flatMap({ $0 < candidateIndex }) ?? true {
+                            strongSelf.pinToTopStableId = candidate.stableId
+                            scrollToPinToTopStableId = true
                         }
                     }
                     
@@ -5061,8 +5094,26 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.historyDisposable.set(nil)
     }
     
+    private func updateStreamingDraftOnScreen() {
+        guard self.tag == nil else {
+            return
+        }
+        var value = false
+        self.forEachVisibleMessageItemNode { itemNode in
+            if !value, let item = itemNode.item, item.content.contains(where: { message, _ in
+                message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false })
+            }) {
+                value = true
+            }
+        }
+        if value != self.isStreamingDraftOnScreen {
+            self.isStreamingDraftOnScreen = value
+            self.updateReadHistoryActions()
+        }
+    }
+
     private func updateReadHistoryActions() {
-        let canRead = self.canReadHistoryValue && self.isScrollAtBottomPosition
+        let canRead = self.canReadHistoryValue && (self.isScrollAtBottomPosition || self.isStreamingDraftOnScreen)
         
         if canRead != (self.interactiveReadActionDisposable != nil) {
             if let interactiveReadActionDisposable = self.interactiveReadActionDisposable {

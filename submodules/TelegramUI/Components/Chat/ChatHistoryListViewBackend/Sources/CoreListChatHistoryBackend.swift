@@ -2054,6 +2054,15 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
     // reservation is the node's TOP inset even though it renders at the visual bottom.
     private let rotated: Bool
 
+    // The chat's top edge is its newest edge (the list is rotated): a message still streaming grows past it, below the
+    // screen, instead of pushing up what the reader is reading.
+    var growsTowardTopEdge: Bool {
+        guard self.rotated, let itemNode = self.itemNode as? ChatMessageItemView else {
+            return false
+        }
+        return itemNode.isStreamingContent
+    }
+
     var attachmentBandTrim: CGFloat {
         guard let itemNode = self.itemNode else {
             return 0.0

@@ -94,6 +94,17 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
 
     private var textRevealLink: SharedDisplayLinkDriver.Link?
     private var textRevealController: TextRevealController?
+
+    // A stopped draft is not streaming, whatever its reveal still does.
+    override public var isStreamingContent: Bool {
+        guard self.textRevealController != nil else {
+            return false
+        }
+        if let item = self.item, let draft = item.message.attributes.first(where: { $0 is TypingDraftMessageAttribute }) as? TypingDraftMessageAttribute, draft.isStopped {
+            return false
+        }
+        return true
+    }
     
     private var relativeDateTimer: (timer: SwiftSignalKit.Timer, period: Int32)?
     
@@ -658,6 +669,10 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 if let previousItem, previousItem.message.attributes.contains(where: { $0 is TypingDraftMessageAttribute }) {
                     hadDraft = true
                 }
+                // The reveal follows a LIVE draft: a stopped one (kept on screen, `isStopped`) ended its stream, so its
+                // reveal finishes as at the final message, and it lays out as a draft otherwise (no date, its padding).
+                let draftIsLive = item.message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false })
+                let hadLiveDraft = previousItem?.message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false }) ?? false
                 
                 let textInsets = UIEdgeInsets(top: 2.0, left: 2.0, bottom: 5.0, right: 2.0)
                 let (textLayout, textApply) = textLayout(InteractiveTextNodeLayoutArguments(
@@ -677,7 +692,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 ))
                 
                 var maxGlyphCount = currentMaxGlyphCount
-                if maxGlyphCount == nil && (hasDraft || hadDraft) {
+                if maxGlyphCount == nil && (draftIsLive || hadLiveDraft) {
                     maxGlyphCount = previousGlyphCount
                 }
                 var clippedGlyphCountLayout: TextNodeLayout.LayoutInfo?
@@ -778,7 +793,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                             }
                             
                             var previousAnimateGlyphCount: Int?
-                            if hasDraft || hadDraft {
+                            if draftIsLive || hadLiveDraft {
                                 previousAnimateGlyphCount = strongSelf.textNode.textNode.cachedLayout?.attributedString?.length ?? 0
                             }
                             
@@ -1011,14 +1026,14 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                 codeHighlightState.disposable.dispose()
                             }
                             
-                            if previousAnimateGlyphCount != nil || strongSelf.textRevealController != nil || hasDraft || hadDraft {
+                            if previousAnimateGlyphCount != nil || strongSelf.textRevealController != nil || draftIsLive || hadLiveDraft {
                                 if strongSelf.textNode.textNode.revealCharacterCount == nil {
                                     if hasDraft {
                                         strongSelf.statusNode?.alpha = 0.0
                                     }
                                     strongSelf.textNode.textNode.updateRevealCharacterCount(count: previousAnimateGlyphCount ?? 0, animated: false)
                                 }
-                                strongSelf.updateTextRevealAnimation(previousGlyphCount: previousAnimateGlyphCount ?? 0, hasDraft: hasDraft, hadDraft: hadDraft)
+                                strongSelf.updateTextRevealAnimation(previousGlyphCount: previousAnimateGlyphCount ?? 0, hasDraft: draftIsLive, hadDraft: hadLiveDraft)
                             }
                         }
                     })
