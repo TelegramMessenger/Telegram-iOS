@@ -271,7 +271,7 @@ read both with lldb (`expr -l objc -O -- @import UIKit;`, then walk `UIApplicati
 | 24 sliders | Text Size, data usage, cache size | fixed: Text Size reads "26 pt" (verified); the iOS 15–25 slider path (`TGPhotoEditorSliderView`) is now adjustable (code) |
 | 25 description clear | group/channel edit | fixed: was inverted and unlabelled ("Clear"). Code |
 | 26 input accessory buttons | chat input | fixed: labels follow the state (Keyboard / Stickers, Silent Broadcast On/Off, timer); the mic slot reads "Expand" over the sticker panel. Verified |
-| 27 reorder | Chat Folders, sticker sets, usernames, proxies | fixed: Move Up / Move Down actions through the list's own reorder handling; proxy rows gain Delete. Verified on folders (listed, not invoked) |
+| 27 reorder | Chat Folders, sticker sets, usernames, proxies | fixed: Move Up / Move Down actions through the list's own reorder handling; proxy rows gain Delete. Verified on folders: Move Up through lldb reordered the folder tabs, Move Down restored them |
 | 28 contacts sort | Contacts ▸ Sort | fixed: `.selected` follows the order VoiceOver users actually get (by name). Verified |
 | 29 colour pickers | Chat Wallpaper grid, Set a Color, preview, colour and pattern panels | fixed: "Wallpaper N", "Color N", "Pattern N" with `.selected`, option buttons, Night Mode / Share / Play, panel buttons, intensity slider. Grid and preview verified |
 | 6 call summary | call message, rating | fixed: the call message reads its duration ("Outgoing Video Call (15 seconds)", verified); rating stars "N Stars" with `.selected` (code). Call info row already OK |

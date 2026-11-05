@@ -6006,6 +6006,8 @@ Sorry for the inconvenience.";
 "VoiceOver.Common.Expand" = "Expand";
 "VoiceOver.Common.Collapse" = "Collapse";
 "VoiceOver.Common.Add" = "Add";
+"VoiceOver.Common.MoveUp" = "Move Up";
+"VoiceOver.Common.MoveDown" = "Move Down";
 
 "VoiceOver.TabBar.AttentionRequired" = "Attention required";
 

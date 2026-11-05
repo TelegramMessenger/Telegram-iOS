@@ -585,6 +585,10 @@ public final class DatePickerNode: ASDisplayNode {
             }
         }
         
+        // A double tap would otherwise land as a tap in the middle of the grid and pick that day.
+        self.gridAccessibilityNode.activate = {
+            return true
+        }
         self.gridAccessibilityNode.increment = { [weak self] in
             self?.accessibilityMoveSelectedDay(by: 1)
         }

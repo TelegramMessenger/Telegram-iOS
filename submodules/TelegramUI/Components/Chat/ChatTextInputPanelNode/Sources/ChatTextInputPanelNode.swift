@@ -1986,7 +1986,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.attachmentButton.isEnabled = isMediaEnabled && !isRecording
         self.attachmentButton.accessibilityTraits = (!isSlowmodeActive || isMediaEnabled) ? [.button] : [.button, .notEnabled]
         // With a recorded voice message under preview the button shows a trash can and deletes the recording.
-        if interfaceState.interfaceState.mediaDraftState != nil {
+        if self.customLeftAction == nil && interfaceState.interfaceState.mediaDraftState != nil {
             self.attachmentButton.accessibilityLabel = interfaceState.strings.VoiceOver_MessageContextDelete
         } else {
             self.attachmentButton.accessibilityLabel = interfaceState.strings.VoiceOver_AttachMedia

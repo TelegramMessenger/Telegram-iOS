@@ -712,7 +712,7 @@ final class GroupCallNavigationAccessoryPanel: ASDisplayNode {
         }
         self.micButtonForegroundNode.update(state: VoiceChatMicrophoneNode.State(muted: isMuted, filled: false, color: UIColor.white), animated: transition.isAnimated)
         // A tap toggles the microphone: the label names what it does next.
-        self.micButton.accessibilityLabel = isMuted ? self.strings.Conversation_Unmute : self.strings.Conversation_Mute
+        self.micButton.accessibilityLabel = isMuted ? self.strings.VoiceChat_Unmute : self.strings.Conversation_Mute
         self.micButton.accessibilityTraits = [.button]
         
         if isMuted != self.micButtonBackgroundNodeIsMuted {

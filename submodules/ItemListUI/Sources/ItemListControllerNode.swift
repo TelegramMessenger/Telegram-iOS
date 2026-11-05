@@ -481,7 +481,8 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     /// once the new order is in the list, as a drag's end comes after its last move. Returns false when the list does
     /// not reorder.
     func accessibilityMoveItem(at index: Int, direction: Int) -> Bool {
-        guard let reorderEntry = self.reorderEntry, !((self.listNode as? ListViewImpl)?.isReordering ?? false), let mergedEntries = (self.listNode.opaqueTransactionState as? ItemListNodeOpaqueState)?.mergedEntries else {
+        // One move at a time: a second one would start from the order the first is still replacing.
+        guard self.pendingAccessibilityReorder == nil, let reorderEntry = self.reorderEntry, !((self.listNode as? ListViewImpl)?.isReordering ?? false), let mergedEntries = (self.listNode.opaqueTransactionState as? ItemListNodeOpaqueState)?.mergedEntries else {
             return false
         }
         let toIndex = index + direction

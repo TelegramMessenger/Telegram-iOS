@@ -48,10 +48,10 @@ public extension ListViewItemNode {
     /// persistence as a drag). Offer them only while the row shows its reorder control.
     func itemListReorderAccessibilityCustomActions(strings: PresentationStrings) -> [UIAccessibilityCustomAction] {
         return [
-            UIAccessibilityCustomAction(name: strings.Conversation_MessageOptionsLinkMoveUp, actionHandler: { [weak self] _ in
+            UIAccessibilityCustomAction(name: strings.VoiceOver_Common_MoveUp, actionHandler: { [weak self] _ in
                 return self?.itemListAccessibilityMove(direction: -1) ?? false
             }),
-            UIAccessibilityCustomAction(name: strings.Conversation_MessageOptionsLinkMoveDown, actionHandler: { [weak self] _ in
+            UIAccessibilityCustomAction(name: strings.VoiceOver_Common_MoveDown, actionHandler: { [weak self] _ in
                 return self?.itemListAccessibilityMove(direction: 1) ?? false
             })
         ]
