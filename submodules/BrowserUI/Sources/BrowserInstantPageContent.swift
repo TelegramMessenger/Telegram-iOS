@@ -59,7 +59,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     private var textSelectionNode: TextSelectionNode?
     private var textSelectionAdapter: InstantPageMultiTextAdapter?
     private var textSelectionHighlightArea: CGRect?
-    private var pendingTextSelection: (range: NSRange, text: String)?
+    private var textSelectionNeedsRelayout = false
     
     var currentLayout: InstantPageLayout?
     var currentLayoutTiles: [InstantPageTile] = []
@@ -220,6 +220,10 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     }
     
     func updatePresentationData(_ presentationData: PresentationData) {
+        if presentationData.theme !== self.presentationData.theme {
+            // The selection is drawn in the theme's colours.
+            self.endTextSelection(animated: false)
+        }
         self.presentationData = presentationData
         
         self.theme = instantPageThemeForType(presentationData.theme.overallDarkAppearance ? .dark : .light, settings: self.settings)
@@ -524,15 +528,15 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
 
     private func updatePageLayout() {
         guard let (size, insets, _) = self.containerLayout, let (webPage, instantPage) = self.resolvedWebPage() else {
+            self.endTextSelection(animated: false)
             return
         }
-        // A selection holds the previous layout's text items and frames. It is rebuilt over the new ones once their item
-        // nodes are in place (`updateVisibleItems`), keeping its range when the text is the same: a relayout for an
-        // embed's height or a media's size only moves the text, and comes while the reader scrolls to extend it.
-        if let range = self.textSelectionNode?.getSelection(), let text = self.textSelectionAdapter?.currentText?.string {
-            self.pendingTextSelection = (range, text)
+        // A selection holds the previous layout's text items and frames. It is moved onto the new ones once their item
+        // nodes are in place (`updateVisibleItems`), in place and with its range: a relayout for an embed's height or a
+        // media's size only moves the text, and comes while the reader scrolls or drags a handle to extend it.
+        if self.textSelectionNode != nil {
+            self.textSelectionNeedsRelayout = true
         }
-        self.endTextSelection(animated: false)
 
         let band = self.pageBand(size: size, insets: insets)
         let currentLayout = instantPageLayoutForWebPage(webPage, instantPage: instantPage, userLocation: self.sourceLocation.userLocation, boundingWidth: band.width, sideInset: 17.0, safeInset: band.safeInset, strings: self.presentationData.strings, theme: self.theme, dateTimeFormat: self.presentationData.dateTimeFormat, webEmbedHeights: self.currentWebEmbedHeights, cachedMessageSyntaxHighlight: self.codeHighlight)
@@ -853,15 +857,9 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
             self.visibleItemsWithNodes.removeValue(forKey: index)
         }
         
-        if let pendingTextSelection = self.pendingTextSelection {
-            self.pendingTextSelection = nil
-            if let textSelectionNode = self.installTextSelection() {
-                if self.textSelectionAdapter?.currentText?.string == pendingTextSelection.text {
-                    textSelectionNode.setSelection(range: pendingTextSelection.range, displayMenu: false)
-                } else {
-                    self.endTextSelection(animated: false)
-                }
-            }
+        if self.textSelectionNeedsRelayout {
+            self.textSelectionNeedsRelayout = false
+            self.relayoutTextSelection()
         }
     }
     
@@ -1774,31 +1772,31 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     /// whole text, so its handles extend it within a paragraph and across paragraphs, tables and expanded details. While
     /// it is shown the selection node covers the page and takes its touches: a tap ends it, scrolling keeps it.
     private func beginTextSelection(at location: CGPoint) {
-        self.pendingTextSelection = nil
         self.endTextSelection(animated: false)
         self.installTextSelection()?.beginSelection(at: location)
     }
     
-    /// The selection node over the current layout's text, with no range yet.
-    private func installTextSelection() -> TextSelectionNode? {
+    private func selectableTextEntries() -> [InstantPageMultiTextAdapter.Entry] {
         guard let currentLayout = self.currentLayout else {
-            return nil
+            return []
         }
-        let entries = instantPageSelectableTextEntries(
+        return instantPageSelectableTextEntries(
             items: currentLayout.items,
             effectiveFrame: { self.effectiveFrameForItem($0) },
             scrollableContentOffset: { self.scrollableContentOffset(item: $0) },
             detailsNode: { self.nodeForDetailsItem($0) },
             isDetailsExpanded: { self.currentExpandedDetails?[$0.index] ?? $0.initiallyExpanded }
         )
+    }
+    
+    /// The selection node over the current layout's text, with no range yet.
+    private func installTextSelection() -> TextSelectionNode? {
+        let entries = self.selectableTextEntries()
         guard !entries.isEmpty else {
             return nil
         }
         
-        let contentSize = self.scrollNode.view.contentSize
-        let contentFrame = CGRect(origin: CGPoint(), size: contentSize)
         let adapter = InstantPageMultiTextAdapter(entries: entries)
-        adapter.frame = contentFrame
         self.scrollNode.addSubnode(adapter)
         self.textSelectionAdapter = adapter
         
@@ -1828,18 +1826,45 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
             return self?.textSelectionHighlightArea
         }
         self.textSelectionHighlightArea = self.currentTextSelectionHighlightArea()
-        // Down through the footer too, so that a tap below a short page also ends the selection.
-        textSelectionNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: contentSize.width, height: contentSize.height + self.scrollNode.bounds.height))
         // Above the tiles, which are opaque, and the item nodes; it must not take the touches of what it covers.
         textSelectionNode.highlightAreaNode.isUserInteractionEnabled = false
-        textSelectionNode.highlightAreaNode.frame = contentFrame
         self.scrollNode.addSubnode(textSelectionNode.highlightAreaNode)
         self.scrollNode.addSubnode(textSelectionNode)
         self.textSelectionNode = textSelectionNode
+        self.updateTextSelectionFrames()
         return textSelectionNode
     }
     
-    /// Two screens around the visible one: the highlight is a bitmap spanning what it draws, so selecting a whole long
+    private func updateTextSelectionFrames() {
+        guard let textSelectionNode = self.textSelectionNode, let adapter = self.textSelectionAdapter else {
+            return
+        }
+        let contentSize = self.scrollNode.view.contentSize
+        let contentFrame = CGRect(origin: CGPoint(), size: contentSize)
+        adapter.frame = contentFrame
+        // Down through the footer too, so that a tap below a short page also ends the selection.
+        textSelectionNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: contentSize.width, height: contentSize.height + self.scrollNode.bounds.height))
+        textSelectionNode.highlightAreaNode.frame = contentFrame
+    }
+    
+    /// Moves the selection onto the current layout, keeping the node, its range, menu and any handle drag, when the
+    /// text is the same; ends it otherwise.
+    private func relayoutTextSelection() {
+        guard let textSelectionNode = self.textSelectionNode, let adapter = self.textSelectionAdapter else {
+            return
+        }
+        let previousText = adapter.currentText?.string
+        adapter.update(entries: self.selectableTextEntries())
+        guard let text = adapter.currentText?.string, !text.isEmpty, text == previousText else {
+            self.endTextSelection(animated: false)
+            return
+        }
+        self.updateTextSelectionFrames()
+        self.textSelectionHighlightArea = self.currentTextSelectionHighlightArea()
+        textSelectionNode.updateLayout()
+    }
+    
+    /// Two screens tall, centred on the visible one: the highlight is a bitmap spanning what it draws, so selecting a whole long
     /// article would otherwise allocate one the size of the article.
     private func currentTextSelectionHighlightArea() -> CGRect {
         let bounds = self.scrollNode.view.bounds

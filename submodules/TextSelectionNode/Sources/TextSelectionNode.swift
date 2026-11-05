@@ -280,7 +280,9 @@ public final class TextSelectionNode: ASDisplayNode {
     
     public private(set) var recognizer: TextSelectionGestureRecognizer?
     private var displayLinkAnimator: DisplayLinkAnimator?
-    private var highlightUpdateId: Int = 0
+    private var selectionGeneration: Int = 0
+    private var highlightAreaRequestId: Int = 0
+    private var appliedHighlightAreaRequestId: Int = 0
     
     public var enableCopy: Bool = true
     public var enableLookup: Bool = true
@@ -637,7 +639,7 @@ public final class TextSelectionNode: ASDisplayNode {
     
     private func updateSelection(range: NSRange?, animateIn: Bool) {
         self.updateRange?(range)
-        self.highlightUpdateId += 1
+        self.selectionGeneration += 1
         
         var rects: (rects: [CGRect], start: TextRangeRectEdge, end: TextRangeRectEdge)?
         
@@ -720,6 +722,8 @@ public final class TextSelectionNode: ASDisplayNode {
         }
     }
     
+    private static let highlightQueue = DispatchQueue(label: "TextSelectionNode.highlight", qos: .userInteractive)
+    
     private func drawnHighlightRects(_ rects: [CGRect]) -> [CGRect] {
         guard let area = self.highlightArea?() else {
             return rects
@@ -732,10 +736,12 @@ public final class TextSelectionNode: ASDisplayNode {
         guard let highlightOverlay = self.highlightOverlay, let currentRects = self.currentRects else {
             return
         }
-        self.highlightUpdateId += 1
-        let updateId = self.highlightUpdateId
+        self.highlightAreaRequestId += 1
+        let requestId = self.highlightAreaRequestId
+        let selectionGeneration = self.selectionGeneration
         let rects = self.drawnHighlightRects(currentRects)
         if rects.isEmpty {
+            self.appliedHighlightAreaRequestId = requestId
             highlightOverlay.updateRects(rects)
             return
         }
@@ -744,13 +750,15 @@ public final class TextSelectionNode: ASDisplayNode {
         let innerRadius = highlightOverlay.innerRadius
         let outerRadius = highlightOverlay.outerRadius
         let inset = highlightOverlay.inset
-        DispatchQueue.global(qos: .userInteractive).async { [weak self, weak highlightOverlay] in
+        // One at a time, so that a fling does not allocate several of these bitmaps at once.
+        TextSelectionNode.highlightQueue.async { [weak self, weak highlightOverlay] in
             let apply = layout(color, rects, innerRadius, outerRadius, inset)
             DispatchQueue.main.async {
-                // Dropped if the selection or the area changed meanwhile.
-                guard let self, let highlightOverlay, self.highlightOverlay === highlightOverlay, self.highlightUpdateId == updateId else {
+                // Dropped if the selection changed meanwhile (that redraw is newer) or a later area was already drawn.
+                guard let self, let highlightOverlay, self.highlightOverlay === highlightOverlay, self.selectionGeneration == selectionGeneration, requestId > self.appliedHighlightAreaRequestId else {
                     return
                 }
+                self.appliedHighlightAreaRequestId = requestId
                 apply()
             }
         }

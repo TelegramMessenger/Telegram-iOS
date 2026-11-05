@@ -111,6 +111,30 @@ final class InstantPageSelectableTextTests: XCTestCase {
         scrollable.isRTL = true
         XCTAssertEqual(instantPageScrollableInitialContentOffset(scrollable), CGPoint(x: 600.0 + 34.0 - 375.0, y: 0.0))
     }
+
+    func testUpdatedEntriesMoveTheSameText() {
+        // A relayout (an embed's height arriving above) moves the text: the adapter a selection holds takes the new
+        // origins, and the same combined text keeps the selection's range valid.
+        let first = self.textItem("Hello world", frame: CGRect(x: 0.0, y: 0.0, width: 300.0, height: 0.0))
+        let second = self.textItem("Second one", frame: CGRect(x: 0.0, y: 100.0, width: 300.0, height: 0.0))
+        let adapter = InstantPageMultiTextAdapter(entries: [
+            InstantPageMultiTextAdapter.Entry(item: first, frameOrigin: CGPoint(x: 0.0, y: 0.0)),
+            InstantPageMultiTextAdapter.Entry(item: second, frameOrigin: CGPoint(x: 0.0, y: 100.0))
+        ])
+        let text = adapter.currentText!.string
+        let rectBefore = adapter.textRangeRects(in: NSRange(location: 13, length: 6))!.rects[0]
+
+        adapter.update(entries: [
+            InstantPageMultiTextAdapter.Entry(item: first, frameOrigin: CGPoint(x: 0.0, y: 0.0)),
+            InstantPageMultiTextAdapter.Entry(item: second, frameOrigin: CGPoint(x: 0.0, y: 400.0))
+        ])
+
+        XCTAssertEqual(adapter.currentText!.string, text)
+        let line = second.lines[0].frame
+        XCTAssertNil(adapter.attributesAtPoint(CGPoint(x: line.minX + 2.0, y: 100.0 + line.midY), orNearest: false))
+        XCTAssertEqual(adapter.attributesAtPoint(CGPoint(x: line.minX + 2.0, y: 400.0 + line.midY), orNearest: false)?.0, 13)
+        XCTAssertEqual(adapter.textRangeRects(in: NSRange(location: 13, length: 6))?.rects.first, rectBefore.offsetBy(dx: 0.0, dy: 300.0))
+    }
 }
 
 private final class FakeScrollableItem: InstantPageScrollableItem {
