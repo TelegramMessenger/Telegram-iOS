@@ -137,30 +137,14 @@ extension BrowserInstantPageContent {
             return
         }
         let match = searchState.matches[searchState.currentIndex]
+        guard let rect = self.revealSearchMatch(match) else {
+            return
+        }
+        // Expanding details blocks changes the content size.
         let scrollView = self.scrollNode.view
         let minOffsetY = -scrollView.contentInset.top
         let maxOffsetY = max(minOffsetY, scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.bottom)
-
-        self.expandSearchDetailsPath(match.entry.detailsPath)
-        var rects = self.pageRects(for: match, clipped: false)
-        if rects == nil, let outermostDetails = match.entry.detailsPath.first {
-            // Details blocks have nodes only near the visible area: bring the outermost one there, then expand the rest.
-            let frame = self.effectiveFrameForItem(outermostDetails)
-            scrollView.contentOffset = CGPoint(x: 0.0, y: max(minOffsetY, min(maxOffsetY, frame.minY - scrollView.contentInset.top)))
-            self.expandSearchDetailsPath(match.entry.detailsPath)
-            rects = self.pageRects(for: match, clipped: false)
-        }
-        guard let rects, var rect = unionRect(rects) else {
-            return
-        }
-
-        if case let .scrollable(item, _) = match.entry.container, let scrollableNode = self.scrollableNode(for: item) {
-            scrollableNode.scrollRectToVisible(scrollableNode.view.convert(rect, from: scrollView), animated: false)
-            if let updatedRects = self.pageRects(for: match, clipped: false), let updatedRect = unionRect(updatedRects) {
-                rect = updatedRect
-            }
-        }
-
+        
         let margin: CGFloat = 16.0
         let visibleMinY = scrollView.contentOffset.y + scrollView.contentInset.top + margin
         var visibleHeight = scrollView.bounds.height - scrollView.contentInset.top - scrollView.contentInset.bottom - margin * 2.0
@@ -174,32 +158,71 @@ extension BrowserInstantPageContent {
         }
     }
 
-    /// Expands the details blocks around a match, outermost first, as following an anchor does.
-    private func expandSearchDetailsPath(_ path: [InstantPageDetailsItem]) {
+    /// Makes the nodes a match is drawn in exist and show it: expands the details blocks around it, outermost first, as
+    /// following an anchor does, and scrolls a table or preformatted block sideways to it. Returns the match's bounds
+    /// in the scroll node's coordinates.
+    ///
+    /// Details blocks and scrollable items have nodes only near the visible area, so wherever one is missing the page
+    /// first jumps to where it is laid out.
+    private func revealSearchMatch(_ match: BrowserInstantPageSearchState.Match) -> CGRect? {
+        var containerOrigin = CGPoint()
         var parentNode: InstantPageDetailsNode?
-        for (i, details) in path.enumerated() {
-            let detailsNode: InstantPageDetailsNode?
-            if i == 0 {
-                if !(self.currentExpandedDetails?[details.index] ?? details.initiallyExpanded) {
-                    self.updateDetailsExpanded(details.index, true, animated: false)
-                }
-                detailsNode = self.nodeForDetailsItem(details)
-            } else if let parentNode {
+        for details in match.entry.detailsPath {
+            if let parentNode {
                 if !(parentNode.contentNode.currentExpandedDetails?[details.index] ?? details.initiallyExpanded) {
                     parentNode.contentNode.updateDetailsExpanded(details.index, true, animated: false)
                 }
-                detailsNode = parentNode.contentNode.nodeForDetailsItem(details)
-            } else {
-                detailsNode = nil
+            } else if !(self.currentExpandedDetails?[details.index] ?? details.initiallyExpanded) {
+                self.updateDetailsExpanded(details.index, true, animated: false)
+            }
+            var detailsNode = self.searchDetailsNode(for: details, in: parentNode)
+            if detailsNode == nil {
+                self.jumpToSearchItem(details, in: parentNode, containerOrigin: containerOrigin)
+                detailsNode = self.searchDetailsNode(for: details, in: parentNode)
             }
             guard let detailsNode else {
-                return
+                return nil
             }
             detailsNode.setExpanded(true, animated: false)
+            let frame = self.searchFrame(for: details, in: parentNode)
+            containerOrigin = CGPoint(x: containerOrigin.x + frame.minX, y: containerOrigin.y + frame.minY)
             parentNode = detailsNode
         }
+        
+        if case let .scrollable(item, _) = match.entry.container {
+            var scrollableNode = self.scrollableNode(for: item)
+            if scrollableNode == nil {
+                self.jumpToSearchItem(item, in: parentNode, containerOrigin: containerOrigin)
+                scrollableNode = self.scrollableNode(for: item)
+            }
+            if let scrollableNode, let rects = self.pageRects(for: match, clipped: false), let rect = unionRect(rects) {
+                scrollableNode.scrollRectToVisible(scrollableNode.view.convert(rect, from: self.scrollNode.view), animated: false)
+            }
+        }
+        
+        return self.pageRects(for: match, clipped: false).flatMap(unionRect)
     }
-
+    
+    private func searchDetailsNode(for details: InstantPageDetailsItem, in parentNode: InstantPageDetailsNode?) -> InstantPageDetailsNode? {
+        if let parentNode {
+            return parentNode.contentNode.nodeForDetailsItem(details)
+        } else {
+            return self.nodeForDetailsItem(details)
+        }
+    }
+    
+    /// Scrolls, without animation, to the top of `item` in the content of `parentNode` (the page when nil), whose
+    /// content starts at `containerOrigin`, so that the nodes there are made.
+    private func jumpToSearchItem(_ item: InstantPageItem, in parentNode: InstantPageDetailsNode?, containerOrigin: CGPoint) {
+        let scrollView = self.scrollNode.view
+        let minOffsetY = -scrollView.contentInset.top
+        let maxOffsetY = max(minOffsetY, scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.bottom)
+        let frame = self.searchFrame(for: item, in: parentNode)
+        scrollView.contentOffset = CGPoint(x: 0.0, y: max(minOffsetY, min(maxOffsetY, containerOrigin.y + frame.minY - scrollView.contentInset.top)))
+        // An unchanged offset does not scroll, which is what lays the nodes out.
+        self.updateVisibleItems(visibleBounds: scrollView.bounds)
+    }
+    
     /// A match's rects in the scroll node's coordinates, or nil when the match is not on screen (inside a collapsed
     /// details block, or one without a node). Unless `clipped` is false, rects are cut to the scrollable item they are in.
     private func pageRects(for match: BrowserInstantPageSearchState.Match, clipped: Bool = true) -> [CGRect]? {

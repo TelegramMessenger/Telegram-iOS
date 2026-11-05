@@ -11,7 +11,7 @@ public protocol InstantPageScrollableItem: AnyObject, InstantPageItem {
     var isRTL: Bool { get }
     
     func textItemAtLocation(_ location: CGPoint) -> (InstantPageTextItem, CGPoint)?
-    /// Every text item the item draws, each with the offset `textItemAtLocation` returns for it.
+    /// Every text item the item draws, each with the offset of its frame in the item's content where it is drawn.
     func textItemsWithOffsets() -> [(InstantPageTextItem, CGPoint)]
 }
 
