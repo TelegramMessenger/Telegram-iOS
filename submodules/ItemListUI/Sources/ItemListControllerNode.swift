@@ -503,12 +503,12 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
             if !didReorder {
                 // Refused, or nothing to move: no new order is coming.
-                self.pendingAccessibilityReorder = nil
+                self.endPendingAccessibilityReorderUnchanged()
                 return
             }
             // A handler can report a move that leaves the order as it was (a username moved onto the inactive
-            // ones goes back to its place): no new order comes then either, so the move is dropped once the list
-            // has had time to show one.
+            // ones goes back to its place): no new order comes then either, so the move is ended once the list
+            // has had time to show one (a handler's update lands within a few main queue turns).
             Queue.mainQueue().after(1.0, { [weak self] in
                 guard let self, let pending = self.pendingAccessibilityReorder, pending.id == moveId else {
                     return
@@ -516,10 +516,19 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 if let mergedEntries = (self.listNode.opaqueTransactionState as? ItemListNodeOpaqueState)?.mergedEntries, mergedEntries.map({ $0.anyId }) != previousOrder {
                     return
                 }
-                self.pendingAccessibilityReorder = nil
+                self.endPendingAccessibilityReorderUnchanged()
             })
         }))
         return true
+    }
+    
+    /// Ends a move that left the order as it was the way a drag dropped in place ends: through `reorderCompleted`,
+    /// which also clears whatever temporary order the controller's `reorderEntry` set.
+    private func endPendingAccessibilityReorderUnchanged() {
+        self.pendingAccessibilityReorder = nil
+        if let mergedEntries = (self.listNode.opaqueTransactionState as? ItemListNodeOpaqueState)?.mergedEntries {
+            self.reorderCompleted?(mergedEntries)
+        }
     }
     
     private func completePendingAccessibilityReorderIfNeeded() {
@@ -548,6 +557,9 @@ open class ItemListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             var queue: [UIView] = [movedItemNode.view]
             while !queue.isEmpty {
                 let view = queue.removeFirst()
+                if view.isHidden || view.accessibilityElementsHidden {
+                    continue
+                }
                 if view.isAccessibilityElement {
                     element = view
                     break
