@@ -3894,6 +3894,13 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Scroll(subject: MessageHistoryScrollToSubject(index: .lowerBound, quote: nil), anchorIndex: .lowerBound, sourceIndex: .upperBound, scrollPosition: .bottom(0.0), animated: true, highlight: false, setupReply: false), id: self.takeNextHistoryLocationId())
     }
     
+    /// Lets go of a streamed reply's prompt pinned to the top of the list (`pinToTopStableId`), as a drag does. The
+    /// scroll-to-bottom button calls it before scrolling: a scroll to the newest message leaves the pin in place, and
+    /// the next pass would pull the list back to the prompt.
+    public func releaseBottomEdgePin() {
+        self.listView.releaseBottomEdgePin()
+    }
+
     public func scrollToEndOfHistory() {
         self.listView.releaseScrollHold()
         self.beganDragging?()

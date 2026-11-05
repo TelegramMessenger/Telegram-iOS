@@ -852,7 +852,10 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                     spoilerEffectColor: messageTheme.secondaryTextColor,
                                     areContentAnimationsEnabled: item.context.sharedContext.energyUsageSettings.loopEmoji,
                                     spoilerExpandRect: spoilerExpandRect,
-                                    crossfadeContents: { [weak strongSelf] sourceView in
+                                    // A streamed reply grows with every draft, and the reveal brings each new glyph in
+                                    // itself: a cross-fade from the old text would put two copies of the same text at
+                                    // partial opacity on screen, so the whole message dims once per update.
+                                    crossfadeContents: (hasDraft || hadDraft || strongSelf.textRevealController != nil) ? nil : { [weak strongSelf] sourceView in
                                         guard let strongSelf else {
                                             return
                                         }

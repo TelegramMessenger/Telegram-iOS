@@ -148,7 +148,9 @@ Two mechanisms answer two questions (cf. `ListViewImpl`'s `experimentalSnapScrol
   `pinsRow` is set, the default); released, **permanently** for that pin, on a user-driven scroll
   (`engine.onWillBeginDragging`, or a `scroll(by:)` that can move at the presented position), a scroll hold arming on
   another row (the user jumped elsewhere; `testAHeldJumpToAnotherRowReleasesThePin`), the row leaving, or a full
-  replace. Programmatic writes keep it; a jump that holds nothing (a yielding landing on the newest edge) keeps it too.
+  replace, or `releaseBottomEdgePin()`, which the chat's scroll-to-bottom button calls before its jump
+  (`testReleasingThePinLetsAJumpToTheNewestEdgeStay`). Programmatic writes keep it; a jump that holds nothing (a
+  yielding landing on the newest edge) keeps it too.
   While engaged, `resolveAnchor` returns `.resolved` on the pinned row (below `scrollTo`, above
   `preserveVisibleContent`), placed from its own height only (no loading precondition).
 - **`bottomEdgePinSlack`, top-inset slack: is there ROOM.** Positive only while content above the pin is
@@ -346,9 +348,16 @@ immutable start time, duration and its own curve.
   write final frames immediately first. Moves keep view and identity.
 - Inserts install at full final geometry, seed the model, and fade 0→1 with no geometry animation.
 - Membership is the union of old rendered survivors and the new viewport+preload window. A one-endpoint
-  survivor keeps/gets one live view and inherits only the nearest unmoved shared survivor's displacement;
-  old-only ones stay under the crossing overlay until position-generation completion, new-only ones animate in
-  the live container. Nothing outside the
+  survivor keeps/gets one live view and inherits only the nearest unmoved shared survivor's displacement, taken at
+  the survivor's edge that faces it (a shared row that grew or shrank moves the rows after it by its bottom edge:
+  `CrossingDisplacementSample.delta(forEndpointAt:on:)`); old-only ones stay under the crossing overlay until
+  position-generation completion, new-only ones animate in the live container. Crossing applies to structural
+  passes, viewport displacements and every animated pass that changes a loaded row's content
+  (`reconcilesRowsAnimated`: a streamed reply's last chunk can push the rows above it past the window in one pass
+  while they are still on screen). When only that moves them (no `scrollTo` either), a row is carried only while its
+  presented frame is on screen or within `preloadMargin` of it, and a carry that has left that band is released: such passes come every frame of a stream, faster than their
+  animation, and a carry retargeted by each would never end (`testAGrowingRowCarriesTheRowsItPushesOutOfTheWindow`,
+  `testAShrinkingRowSlidesInTheRowsItPullsIntoTheWindow`, `testARowGrowingEveryFrameCarriesOnlyRowsOnScreen`). Nothing outside the
   union is loaded or measured. With no eligible witness, contiguous unmoved survivors of one region share a
   boundary translation (the anchorward run edge clears both the retention threshold and the settled window
   extent; spacing preserved; per-identity ownership; never expands the window).

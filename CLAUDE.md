@@ -56,7 +56,8 @@ is the single pin.
 Host `swift_test`s run the same way (`… bazel-9.2.0-darwin-arm64 test //submodules/MetalEngine:MetalPipelineCacheTests`; one test
 via `--test_filter=MetalPipelineCacheTests/<name>`, comma lists are not supported): `MetalPipelineCacheTests` (runs
 on the Mac's GPU), `//submodules/MTProtoRustEngine:MTProtoRustEngineMappingTests`,
-`//submodules/UrlWhitelist:UrlWhitelistTests`, `//third-party/widget-sandbox:WidgetSandboxIntlTests`.
+`//submodules/UrlWhitelist:UrlWhitelistTests`, `//third-party/widget-sandbox:WidgetSandboxIntlTests`,
+`//submodules/TelegramUI/Components/StreamingTextReveal:StreamingTextRevealTests` (the streamed-message reveal pace).
 
 **App-side `ios_unit_test` targets**, each run via `--target` (what each one pins, and what app code can and cannot do
 in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submodules/TextFormat:TextFormatTests`,

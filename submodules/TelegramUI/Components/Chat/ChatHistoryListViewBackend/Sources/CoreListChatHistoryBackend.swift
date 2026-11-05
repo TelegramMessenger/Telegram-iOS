@@ -315,6 +315,11 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         self.coreList.releaseScrollHold()
     }
 
+    func releaseBottomEdgePin() {
+        CoreListScrollTrace.log("RELEASE-BOTTOM-EDGE-PIN \(self.traceLocation())")
+        self.coreList.releaseBottomEdgePin()
+    }
+
     // MARK: - Tracking
     //
     // Parity with `ListViewImpl.isTracking`: a finger is on the list right now. Unlike the two flags

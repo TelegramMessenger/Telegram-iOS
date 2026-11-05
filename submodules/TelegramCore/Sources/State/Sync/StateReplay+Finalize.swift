@@ -572,9 +572,38 @@ extension ReplayContext {
     }
     
     /// Applies the live typing drafts: a real message cancels its chat's draft, the latest update replaces it, a stop
-    /// ends it.
+    /// ends it. A draft that ended (its author's message or a stop, `Transaction.markTypingDraftFinished`) is not started
+    /// again by an update the server delivers afterwards, dated up to a little after the end
+    /// (`liveTypingDraftMessageEndSlack`, `liveTypingDraftStopSlack`); a later update with the same id is a new draft (a
+    /// bot can reuse an id for its next reply).
     func applyLiveTypingDraftUpdates() {
         if !liveTypingDraftUpdates.isEmpty {
+            var endedDrafts: [(PeerAndThreadId, Int64, Int32)] = []
+            for (key, ids) in liveTypingDraftIdsEndedByMessages {
+                for (id, timestamp) in ids {
+                    endedDrafts.append((key, id, timestamp))
+                }
+            }
+            var lateUpdates: [PeerAndThreadId: [Int64: Set<Int32>]] = [:]
+            for (key, updates) in liveTypingDraftUpdates {
+                for update in updates {
+                    switch update {
+                    case let .update(value):
+                        if transaction.isTypingDraftFinished(location: key, id: value.id, timestamp: value.timestamp) {
+                            lateUpdates[key, default: [:]][value.id, default: Set()].insert(value.timestamp)
+                        }
+                    case let .stop(randomId, timestamp):
+                        // Every stop ends its draft, also in a batch whose message cancels the draft below. A topic's
+                        // stop is in the peer-wide list too, where a message in another topic may have replaced it.
+                        endedDrafts.append((key, randomId, timestamp + liveTypingDraftStopSlack))
+                        if key.threadId != nil {
+                            endedDrafts.append((PeerAndThreadId(peerId: key.peerId, threadId: nil), randomId, timestamp + liveTypingDraftStopSlack))
+                        }
+                    case .cancel:
+                        break
+                    }
+                }
+            }
             for (key, updates) in liveTypingDraftUpdates {
                 if key.threadId == nil {
                     var maxCancelledTimestamp: Int32?
@@ -611,6 +640,10 @@ extension ReplayContext {
                 for update in updates {
                     switch update {
                     case let .update(updateValue):
+                        if lateUpdates[key]?[updateValue.id]?.contains(updateValue.timestamp) == true {
+                            // The draft already ended: the server sent this after its message or stop.
+                            continue
+                        }
                         if let latestUpdateValue = latestUpdate {
                             if latestUpdateValue.timestamp < updateValue.timestamp {
                                 latestUpdate = updateValue
@@ -690,6 +723,9 @@ extension ReplayContext {
 
                 return result
             })
+            for (key, id, timestamp) in endedDrafts {
+                transaction.markTypingDraftFinished(location: key, id: id, timestamp: timestamp)
+            }
         }
     }
 }

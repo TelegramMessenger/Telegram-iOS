@@ -91,6 +91,165 @@ private func charCountForWidthBudget(textItem: InstantPageTextItem, widthBudget:
     return count
 }
 
+/// The characters of a text item, as the reveal counts them (`charCountForWidthBudget`).
+private func textCharacterCount(_ textItem: InstantPageTextItem) -> Int {
+    var count = 0
+    for line in textItem.lines {
+        count += line.characterRects?.count ?? line.range.length
+    }
+    return count
+}
+
+/// The inverse of `charCountForWidthBudget`: the smallest width budget that reveals `characterCount` characters.
+private func widthBudgetForCharCount(textItem: InstantPageTextItem, characterCount: Int) -> Int {
+    var remaining = characterCount
+    var budget: CGFloat = 0.0
+    for line in textItem.lines {
+        if remaining <= 0 {
+            break
+        }
+        if let chars = line.characterRects {
+            for r in chars {
+                if remaining <= 0 {
+                    break
+                }
+                budget += max(0, r.width)
+                remaining -= 1
+            }
+        } else {
+            let length = line.range.length
+            if remaining >= length {
+                budget += line.frame.width
+                remaining -= length
+            } else {
+                budget += line.frame.width * CGFloat(remaining) / CGFloat(max(1, length))
+                remaining = 0
+            }
+        }
+    }
+    return Int(budget.rounded(.up))
+}
+
+/// Table cells in the order `computeEntries` gives them their costs: rows top to bottom, cells left to right.
+private func tableCellsInRevealOrder(_ table: InstantPageV2TableItem) -> [InstantPageV2TableCell] {
+    let groupedByY = Dictionary(grouping: table.cells, by: { $0.frame.minY })
+    return groupedByY.keys.sorted().flatMap { rowY in
+        (groupedByY[rowY] ?? []).sorted(by: { $0.frame.minX < $1.frame.minX })
+    }
+}
+
+private func revealedCharacters(items: [InstantPageV2LaidOutItem], entries: [InstantPageV2RevealCostMap.Entry], revealedCount: Int) -> Int {
+    func textCharacters(_ textItem: InstantPageTextItem, start: Int, end: Int) -> Int {
+        if revealedCount <= start {
+            return 0
+        }
+        if revealedCount >= end {
+            return textCharacterCount(textItem)
+        }
+        return charCountForWidthBudget(textItem: textItem, widthBudget: revealedCount - start)
+    }
+    var result = 0
+    for i in 0 ..< min(items.count, entries.count) {
+        switch (entries[i], items[i]) {
+        case let (.text(start, end), .text(text)):
+            result += textCharacters(text.textItem, start: start, end: end)
+        case let (.codeBlock(start, end), .codeBlock(block)):
+            result += textCharacters(block.textItem, start: start, end: end)
+        case let (.details(start, _, body), .details(details)):
+            result += textCharacters(details.titleTextItem, start: start, end: start + textInkWidth(details.titleTextItem))
+            if let body, let inner = details.innerLayout, details.isExpanded {
+                result += revealedCharacters(items: inner.items, entries: body.topLevelEntries, revealedCount: revealedCount)
+            }
+        case let (.table(_, _, rows, title), .table(table)):
+            if let title, let titleLayout = table.titleSubLayout {
+                result += revealedCharacters(items: titleLayout.items, entries: title.topLevelEntries, revealedCount: revealedCount)
+            }
+            let cellMaps = rows.flatMap { $0.cells }
+            for (cell, cellMap) in zip(tableCellsInRevealOrder(table), cellMaps) {
+                if let cellMap, let subLayout = cell.subLayout {
+                    result += revealedCharacters(items: subLayout.items, entries: cellMap.topLevelEntries, revealedCount: revealedCount)
+                }
+            }
+        default:
+            break
+        }
+    }
+    return result
+}
+
+/// The revealed count at which `remaining` more characters of text are revealed, or nil when these items hold fewer
+/// (they are then subtracted from `remaining`).
+private func revealedCountForCharacters(items: [InstantPageV2LaidOutItem], entries: [InstantPageV2RevealCostMap.Entry], remaining: inout Int) -> Int? {
+    func inText(_ textItem: InstantPageTextItem, start: Int) -> Int? {
+        let count = textCharacterCount(textItem)
+        if remaining <= count {
+            return start + widthBudgetForCharCount(textItem: textItem, characterCount: remaining)
+        }
+        remaining -= count
+        return nil
+    }
+    for i in 0 ..< min(items.count, entries.count) {
+        switch (entries[i], items[i]) {
+        case let (.text(start, _), .text(text)):
+            if let result = inText(text.textItem, start: start) {
+                return result
+            }
+        case let (.codeBlock(start, _), .codeBlock(block)):
+            if let result = inText(block.textItem, start: start) {
+                return result
+            }
+        case let (.details(start, _, body), .details(details)):
+            if let result = inText(details.titleTextItem, start: start) {
+                return result
+            }
+            if let body, let inner = details.innerLayout, details.isExpanded, let result = revealedCountForCharacters(items: inner.items, entries: body.topLevelEntries, remaining: &remaining) {
+                return result
+            }
+        case let (.table(_, _, rows, title), .table(table)):
+            if let title, let titleLayout = table.titleSubLayout, let result = revealedCountForCharacters(items: titleLayout.items, entries: title.topLevelEntries, remaining: &remaining) {
+                return result
+            }
+            let cellMaps = rows.flatMap { $0.cells }
+            for (cell, cellMap) in zip(tableCellsInRevealOrder(table), cellMaps) {
+                if let cellMap, let subLayout = cell.subLayout, let result = revealedCountForCharacters(items: subLayout.items, entries: cellMap.topLevelEntries, remaining: &remaining) {
+                    return result
+                }
+            }
+        default:
+            break
+        }
+    }
+    return nil
+}
+
+public extension InstantPageV2RevealCostMap {
+    /// The characters of text revealed at `revealedCount`, in reading order (text, code, details, table cells): a
+    /// place in the content rather than in this layout's ink widths.
+    func revealedCharacterCount(revealedCount: Int, layout: InstantPageV2Layout) -> Int {
+        return revealedCharacters(items: layout.items, entries: self.topLevelEntries, revealedCount: revealedCount)
+    }
+
+    /// The smallest revealed count that reveals `characterCount` characters of text; `total` when the page has fewer.
+    func revealedCount(forCharacterCount characterCount: Int, layout: InstantPageV2Layout) -> Int {
+        if characterCount <= 0 {
+            return 0
+        }
+        var remaining = characterCount
+        return revealedCountForCharacters(items: layout.items, entries: self.topLevelEntries, remaining: &remaining) ?? self.total
+    }
+}
+
+/// A streamed page's reveal position carried to its next layout. A new draft or the final message can be formatted or
+/// structured differently (bold that closes only at the end, lines that become a list), so the same count of
+/// ink-width points reveals different content; the position is carried by the characters of text it reveals, and
+/// what was shown stays shown. Within one layout it is the identity.
+public func instantPageV2RevealedCount(carrying revealedCount: Int, from previousMap: InstantPageV2RevealCostMap, layout previousLayout: InstantPageV2Layout, to map: InstantPageV2RevealCostMap, layout: InstantPageV2Layout) -> Int {
+    let characters = previousMap.revealedCharacterCount(revealedCount: revealedCount, layout: previousLayout)
+    // The progress into what follows the last whole character: part of a glyph, or of an item that is not text.
+    let remainder = max(0, revealedCount - previousMap.revealedCount(forCharacterCount: characters, layout: previousLayout))
+    return min(map.total, map.revealedCount(forCharacterCount: characters, layout: layout) + remainder)
+}
+
 public extension InstantPageV2Layout {
     func computeRevealCostMap() -> InstantPageV2RevealCostMap {
         var cursor = 0

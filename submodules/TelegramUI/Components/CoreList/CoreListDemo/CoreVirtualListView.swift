@@ -650,6 +650,14 @@ public final class CoreVirtualListView: UIView {
         heldRow = nil
     }
 
+    /// Releases the pin latch (`holdsPinnedRow`) as a drag does, without moving anything: no later pass puts the
+    /// pinned row back on the bottom edge. A scroll to the newest edge keeps the latch by itself (it holds
+    /// nothing), so the chat calls this when the user asks for the newest edge (the scroll-to-bottom button):
+    /// otherwise the pass after the scroll pulls a streamed reply's prompt back to the edge.
+    public func releaseBottomEdgePin() {
+        holdsPinnedRow = false
+    }
+
     /// A scroll the user drives without dragging the list: the chat's two-finger message selection
     /// auto-scrolls while the fingers hold near an edge (`ListViewImpl.scrollWithDirection` on the other
     /// backend). Moves content by `distance` points, positive DOWN as for `additionalScrollDistance`,
@@ -1775,14 +1783,35 @@ public final class CoreVirtualListView: UIView {
         }()
         let hasStructuralMutation = !diff.deletes.isEmpty
             || !diff.inserts.isEmpty || !diff.moves.isEmpty
+        // An animated pass whose content changes resize a loaded row moves every row after it: one that grows (or shrinks)
+        // a lot at once — a streamed reply's last chunk being most of it — moves them past the window edge by their
+        // settled positions while their presented ones are still on screen, so they cross it like a structural
+        // mutation's, carried until their position animation ends instead of dropped (or appearing) in one frame.
+        let reconcilesRowsAnimated = animationDuration > 0 && !reconciledIdentities.isEmpty
         let hasSettledMembershipTransition = hasStructuralMutation
             || displacesViewport
+            || reconcilesRowsAnimated
+        // When only that moves them, a row is carried while its presented frame is on screen or within the preload
+        // margin of it (the screen can move against the growth: a rubber band relaxing, a viewport track, a drag):
+        // such passes come on every frame of a stream, faster than their animation, so a carry of a row nobody can
+        // see would be retargeted by every pass and never released.
+        let crossesOnlyRowsOnScreen = reconcilesRowsAnimated && !hasStructuralMutation && !displacesViewport
+            && !hasScrollTo
+        let presentedViewportY = oldBoundsOriginY + currentViewportCorrection
+        func isPresentedOnScreen(_ state: SettledLiveItem) -> Bool {
+            let minY = state.contentY + state.positionOffset - presentedViewportY
+            return minY < logicalSize.height + preloadMargin && minY + state.visualHeight > -preloadMargin
+        }
         let outgoingCrossingIdentities: Set<AnyHashable> = {
             guard hasSettledMembershipTransition else { return [] }
-            return Set(oldRenderedState.keys)
+            let candidates = Set(oldRenderedState.keys)
                 .subtracting(newLoadedIdentities)
                 .intersection(newIdentities)
                 .subtracting(potentialCarryIdentities)
+            guard crossesOnlyRowsOnScreen else { return candidates }
+            return candidates.filter { identity in
+                oldRenderedState[identity].map(isPresentedOnScreen) ?? false
+            }
         }()
         var survivorEndpointIndices: [AnyHashable: SurvivorEndpointIndices] = [:]
         for (oldIndex, newIndex) in diff.survivorMap {
@@ -1904,6 +1933,15 @@ public final class CoreVirtualListView: UIView {
                 settledContentY: old.contentY,
                 releaseGeneration: nil
             )
+        }
+        if crossesOnlyRowsOnScreen {
+            // A carry from an earlier pass that has left the screen is released now rather than retargeted.
+            let releasedCarries = crossingCarries.keys.filter { identity in
+                !outgoingCrossingIdentities.contains(identity)
+            }
+            for identity in releasedCarries {
+                removeCrossingCarry(identity: identity, removeLiveOwner: true)
+            }
         }
         let newViews = Set(newWindow.items.map { ObjectIdentifier($0.view) })
         for oldItem in oldWindow.items where !newViews.contains(ObjectIdentifier(oldItem.view)) {
@@ -2480,7 +2518,9 @@ public final class CoreVirtualListView: UIView {
                     oldIndex: indices.oldIndex,
                     newIndex: indices.newIndex,
                     oldY: coordinates.oldY,
-                    newY: coordinates.newY
+                    newY: coordinates.newY,
+                    oldHeight: old.size.height,
+                    newHeight: new.size.height
                 )
             }
         let newCoordinateBase = overlapCoordinateShift == nil ? 0 : transactionOffset
