@@ -111,6 +111,12 @@ so absolute content Y = `containerOriginY + frame.minY - window.minY`.
   `compensatesInsetChange: false`).
 - Mutation anchors use the engine offset clamped to the loaded edges; rubber-band displacement never
   influences anchor identity, direction or pinning. At the loaded top, a mutation pins index 0 to offset 0.
+- **A row growing toward the top edge** (`CoreListItemView.growsTowardTopEdge`: the chat's streamed message, the chat's
+  top edge being its newest one) that is a pass's `.fixed` anchor keeps its FAR edge as its height changes: growth goes past the
+  top edge and nothing on screen moves; a shrink pulls the top edge in, except that the newest row never leaves a gap
+  at the effective top edge. The loaded-top pin and the pin-slack re-projection stand down for that pass;
+  the underfill alignment still places content that fits between the insets. It also holds in the first pass after the
+  flag turns off, which carries the row's last growth (`GrowsTowardTopEdgeTests`).
 
 `.preserveVisibleContent` (opt-in infinite loading; `.automatic` keeps finite-edge behaviour) keeps the
 loaded item crossing the old top-inset edge at its distance from that edge — a moved identity stays the
@@ -173,11 +179,11 @@ runs only while disengaged and its `window.height < visibleArea` bound is correc
 **A released anchor rides the EFFECTIVE top edge (`inset + slack`)**, so a streaming reply grows into the
 slack it gives up while the pinned row and history below hold still (at an absolute offset, growth pushes
 the rows and the settle clamp tugs). Once `span` fills the viewport the slack is 0 and growth pushes, by
-design. It is one addend, `buildWindow`'s `pinSlackBaseline` (needs the NEW window's slack, which
+design, except for a row growing toward the top edge, which keeps its far edge (above). It is one addend, `buildWindow`'s `pinSlackBaseline` (needs the NEW window's slack, which
 `topInsetDelta` cannot see), not gated on `compensatesInsetChange`, and applied only to a `.fixed` anchor
 **above** the pinned row: one at or below it holds by itself, and projecting it moves the pin — e.g. when
-the `TypingDraftMessageAttribute` draft becomes the real message and `resolveAnchor` lands on the pinned
-row (`testTheDraftBecomingTheRealMessageDoesNotMoveThePin`).
+a draft row leaves and `resolveAnchor` lands on the pinned row (a chat's final message takes over its draft's row, so
+there it is the same row; `testTheDraftBecomingTheRealMessageDoesNotMoveThePin`).
 
 The three approaches already known not to fix the released state:
 1. Collapsing the slack at finger-up yanks a short-reply chat ~210pt on any drag-and-lift.

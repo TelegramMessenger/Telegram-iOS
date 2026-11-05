@@ -208,6 +208,17 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
     private var selectionEnablesQuote = false
 
     private var textRevealController: TextRevealController?
+
+    // A stopped draft is not streaming, whatever its reveal still does.
+    override public var isStreamingContent: Bool {
+        guard self.textRevealController != nil else {
+            return false
+        }
+        if let item = self.item, let draft = item.message.attributes.first(where: { $0 is TypingDraftMessageAttribute }) as? TypingDraftMessageAttribute, draft.isStopped {
+            return false
+        }
+        return true
+    }
     private var textRevealLink: SharedDisplayLinkDriver.Link?
     private var currentRevealCostMap: InstantPageV2RevealCostMap?
     // The layout `currentRevealCostMap` was computed from: the reveal position is carried from it to the next one by
@@ -893,16 +904,16 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                 if item.message.attributes.contains(where: { $0 is TypingDraftMessageAttribute }) {
                     hasDraft = true
                 }
-                var hadDraft = false
-                if let previousItem, previousItem.message.attributes.contains(where: { $0 is TypingDraftMessageAttribute }) {
-                    hadDraft = true
-                }
+                // The reveal follows a LIVE draft: a stopped one (kept on screen, `isStopped`) ended its stream, so its
+                // reveal finishes as at the final message, and it lays out as a draft otherwise (no date, its padding).
+                let draftIsLive = item.message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false })
+                let hadLiveDraft = previousItem?.message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false }) ?? false
                 // The reveal outlives the stream: it is still running on the pass that delivers the
-                // final message (`hadDraft`) and on the passes after it, which the reveal itself
+                // final message (`hadLiveDraft`) and on the passes after it, which the reveal itself
                 // requests as the bubble grows, until the cursor reaches the end. Until then the bubble
                 // stays sized to the revealed prefix, as while streaming; sized to the full message, it
                 // would scroll the list to a bottom that is not revealed yet, an empty screen.
-                let isRevealing = hasDraft || hadDraft || currentMaxGlyphCount != nil
+                let isRevealing = draftIsLive || hadLiveDraft || currentMaxGlyphCount != nil
 
                 // Resolve the node-local expand state for THIS message (collapsed for any other).
                 let showMoreExpanded = (showMoreExpandedState?.messageId == item.message.id) ? (showMoreExpandedState?.value ?? false) : false
@@ -1674,8 +1685,8 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                         }
 
                         // 2. Drive the reveal controller.
-                        let previousAnimateGlyphCount: Int? = (hasDraft || hadDraft) ? (self.textRevealController?.currentGlyphCount ?? 0) : nil
-                        if previousAnimateGlyphCount != nil || self.textRevealController != nil || hasDraft || hadDraft {
+                        let previousAnimateGlyphCount: Int? = (draftIsLive || hadLiveDraft) ? (self.textRevealController?.currentGlyphCount ?? 0) : nil
+                        if previousAnimateGlyphCount != nil || self.textRevealController != nil || draftIsLive || hadLiveDraft {
                             if hasDraft {
                                 self.statusNode?.alpha = 0.0
                             }
@@ -1690,8 +1701,8 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                                                        animated: false)
                             self.lastAppliedRevealedCount = seedCount
                             self.updateTextRevealAnimation(previousGlyphCount: previousAnimateGlyphCount ?? 0,
-                                                           hasDraft: hasDraft,
-                                                           hadDraft: hadDraft,
+                                                           hasDraft: draftIsLive,
+                                                           hadDraft: hadLiveDraft,
                                                            layoutAwaitedReveal: isRevealIncomplete)
                         }
                     })

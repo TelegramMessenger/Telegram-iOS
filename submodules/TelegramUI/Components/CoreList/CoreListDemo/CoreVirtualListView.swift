@@ -58,10 +58,18 @@ public protocol CoreListItemView: AnyObject {
     /// guard, so a run scrolled far enough that its attachment has parked clear of every member binds
     /// to nothing.
     func attachedItemsUpdated(_ attachments: [UIView & CoreListAttachedItemView])
+
+    /// While true, this row grows away from the top edge: when a pass anchors on it and it has grown, its far edge holds
+    /// still and the growth goes past the top edge, so nothing on screen moves, unless the whole content fits between
+    /// the insets (the underfill alignment then places it as for any row). A streamed message, read from its start.
+    /// Also applied in the first pass after it turns false, which carries the row's last growth (a streamed message's
+    /// date coming in). Default `false`: a row grows from its top, and at the loaded top the list follows it.
+    var growsTowardTopEdge: Bool { get }
 }
 
 public extension CoreListItemView {
     var attachmentBandTrim: CGFloat { 0.0 }
+    var growsTowardTopEdge: Bool { false }
     func attachedItemsUpdated(_ attachments: [UIView & CoreListAttachedItemView]) {}
     func visibleRectUpdated(_ visibleRect: CGRect?) {}
 }
@@ -591,6 +599,10 @@ public final class CoreVirtualListView: UIView {
     /// This answers WHERE the pinned row goes. `bottomEdgePinSlack` answers whether the list has
     /// scroll ROOM to rest there, and is deliberately independent of this flag.
     private var holdsPinnedRow = false
+
+    /// Rows whose view reported `growsTowardTopEdge` in the previous pass: the pass after it turns false still places
+    /// them by their far edge.
+    private var rowsGrowingTowardTopEdge: Set<AnyHashable> = []
 
     /// The row a holding `scrollTo` landed, and where — see `CoreListScrollHold`. Keyed by identity,
     /// never index: rows arriving below it shift its index on every pass.
@@ -1652,6 +1664,29 @@ public final class CoreVirtualListView: UIView {
             resolvedAnchor = anchor
         }
 
+        // A `growsTowardTopEdge` anchor keeps its far edge as its height changes (`.fixed` placements only; a scroll, the
+        // pin latch and a scroll hold place rows themselves): its old height, against which the new one is measured.
+        let rowsGrowingNow = Set(oldWindow.items.compactMap { item -> AnyHashable? in
+            guard oldItems.indices.contains(item.index), item.view.growsTowardTopEdge else { return nil }
+            return oldItems[item.index].identity
+        })
+        // Its old screen position too: at the loaded top `resolveAnchor` hands index 0 a placeholder offset that only the
+        // loaded-top pin (off for this anchor) would correct.
+        let anchorFarEdgeOld: (height: CGFloat, screenY: CGFloat)? = {
+            guard let resolvedAnchor, case .fixed = resolvedAnchor.offset,
+                  !resolvedAnchor.isPin, !resolvedAnchor.isHeld, !hasScrollTo,
+                  !resolvedAnchor.preservesVisibleContent,
+                  effectiveItems.indices.contains(resolvedAnchor.index)
+            else { return nil }
+            let identity = effectiveItems[resolvedAnchor.index].identity
+            guard rowsGrowingNow.contains(identity) || rowsGrowingTowardTopEdge.contains(identity),
+                  let old = oldState[identity]
+            else { return nil }
+            return (old.size.height, old.contentY - oldSettledOffset)
+        }()
+        let anchorFarEdgeOldHeight = anchorFarEdgeOld?.height
+        rowsGrowingTowardTopEdge = isNoOverlapSwap ? [] : rowsGrowingNow
+
         let newWindow: Window
         if let resolvedAnchor {
             // Zero when the caller declined inset compensation, which is the whole of what
@@ -1684,8 +1719,24 @@ public final class CoreVirtualListView: UIView {
             let resolveY: (CGFloat, UIView & CoreListItemView) -> CGFloat
             switch resolvedAnchor.offset {
             case let .fixed(pointOffset):
-                let value = pointOffset + topInsetDelta + additionalScrollDistance
-                resolveY = { _, _ in value }
+                // Resting on the newest edge, a far-edge anchor follows that edge as the loaded-top pin it stands in for
+                // does, inset compensation declined (a drag) or not.
+                let edgeDelta: CGFloat
+                if anchorFarEdgeOld != nil, !compensatesInsetChange, resolvedAnchor.index == 0, oldWindow.startIndex == 0,
+                   oldEdges.min.map({ abs(oldSettledOffset - $0) <= 1e-6 }) == true {
+                    edgeDelta = (viewportInsets.top - oldViewportInsets.top) + pinSlackDelta
+                } else {
+                    edgeDelta = topInsetDelta
+                }
+                let value = (anchorFarEdgeOld?.screenY ?? pointOffset) + edgeDelta + additionalScrollDistance
+                if let anchorFarEdgeOldHeight {
+                    // Growth goes past the top edge; a shrink (a streamed message's layout rebuilt for the next part
+                    // before its reveal grows it again) pulls the top edge in. A gap it opens at the newest edge is
+                    // closed by the underfill alignment, against the edge this pass builds.
+                    resolveY = { height, _ in value - (height - anchorFarEdgeOldHeight) }
+                } else {
+                    resolveY = { _, _ in value }
+                }
             case let .resolved(resolve):
                 let base = viewportInsets.top + additionalScrollDistance
                 resolveY = { height, view in base + resolve(height, view) }
@@ -1698,6 +1749,7 @@ public final class CoreVirtualListView: UIView {
             let pinsLoadedTop = !resolvedAnchor.preservesVisibleContent
                 && !resolvedAnchor.isPin
                 && !resolvedAnchor.isHeld
+                && anchorFarEdgeOldHeight == nil
                 && !hasScrollTo
                 && !hasAdditionalScrollDistance
                 && oldWindow.startIndex == 0
@@ -1720,8 +1772,11 @@ public final class CoreVirtualListView: UIView {
             // `resolveAnchor` to the first survivor — the pinned row — and the final message's height
             // differing from the last draft's moved the pin by exactly that difference. One jerk, at
             // the end of streaming, only when the two measure differently.
+            // A far-edge anchor already holds the pinned row and everything beyond it: the growth goes into the slack
+            // by itself, and re-projecting would move them by it twice.
             let pinSlackBaseline: CGFloat? = {
-                guard let pinnedIndex = lowestPinnedItemIndex,
+                guard anchorFarEdgeOldHeight == nil,
+                      let pinnedIndex = lowestPinnedItemIndex,
                       resolvedAnchor.index < pinnedIndex
                 else { return nil }
                 guard case .fixed = resolvedAnchor.offset else { return nil }
@@ -2823,6 +2878,7 @@ public final class CoreVirtualListView: UIView {
         }
         // A rebuild re-anchors at index 0, like a full replace: nothing it builds is held.
         heldRow = nil
+        rowsGrowingTowardTopEdge = []
         holdSlack = (0, 0)
         engine.haltMotionInPlace()
         resetViewportCarries()

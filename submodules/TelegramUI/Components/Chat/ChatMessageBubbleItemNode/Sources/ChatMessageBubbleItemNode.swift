@@ -8524,6 +8524,13 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         return self.contentNodes.lazy.compactMap(\.resizeAnchor).first
     }
 
+    override public var isStreamingContent: Bool {
+        if let item = self.item, item.message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false }) {
+            return true
+        }
+        return self.contentNodes.contains(where: \.isStreamingContent)
+    }
+
     override public func openMessageContextMenu() {
         guard let item = self.item else {
             return
