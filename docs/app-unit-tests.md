@@ -121,7 +121,9 @@ it. A gallery appears only once its first item is ready (up to 2 s), so it stays
 is on screen (at most 4 s); an open that reports nothing is released after 1 s, as before. It also covers
 `chatHistoryMaxVisibleReadIndex`, the newest message a chat reads from the rows on screen: a row under the top inset
 does not count, one starting up to 100 points above it does, and in a thread (a forum topic, a reply or monoforum
-thread) a row holding a non-cloud message is left out.
+thread) a row holding a non-cloud message is left out. And `chatHistoryEndScrollLandsAtNewestMessageTop`, where the
+go-down button lands: at the top of a newest message taller than the visible area (or not loaded yet), at the end once
+that top is reached or for one that fits.
 
 `//submodules/ReactionSelectionNode:ReactionContextGeometryTests` covers the reaction bar's pure geometry (`Geometry/`,
 linked without AccountContext), among it `reactionContextBackgroundContentBounds`, what the reaction panel's background

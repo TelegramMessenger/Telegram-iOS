@@ -3919,9 +3919,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         }
     }
     
-    // Whether the go-down button lands at the top of the newest message (rotated list). Not when that message is on screen
-    // and fits the visible area, or when its top is already at or above the top of the visible area. A newest message
-    // that is not loaded is below the screen: the list then stops at its newest edge, at the bottom, if it fits.
+    // Whether the go-down button lands at the top of the newest message (rotated list): `chatHistoryEndScrollLandsAtNewestMessageTop`.
     private func endOfHistoryScrollLandsAtNewestMessageTop() -> Bool {
         guard let historyView = self.historyView, historyView.originalView.laterId == nil, !historyView.originalView.holeLater else {
             return true
@@ -3929,12 +3927,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         guard let newestMessage = chatHistoryNewestMessageListIndex(in: historyView) else {
             return false
         }
-        guard let itemNode = self.liveItemNode(containingMessageId: newestMessage.id), let frame = self.listView.itemNodeFrame(itemNode) else {
-            return true
-        }
+        let frame = self.liveItemNode(containingMessageId: newestMessage.id).flatMap { self.listView.itemNodeFrame($0) }
         let visibleTop = self.listView.visibleSize.height - self.listView.insets.bottom
-        let visibleHeight = visibleTop - self.listView.insets.top
-        return frame.maxY < visibleTop - 1.0 && frame.height > visibleHeight + CGFloat.ulpOfOne
+        return chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: frame, visibleTop: visibleTop, visibleHeight: visibleTop - self.listView.insets.top)
     }
     
     public func scrollToMessage(from fromIndex: MessageIndex, to toIndex: MessageIndex, animated: Bool, highlight: Bool = true, quote: (string: String, offset: Int?)? = nil, subject: EngineMessageReplyInnerSubject? = nil, scrollPosition: ListViewScrollPosition = .center(.bottom), setupReply: Bool = false) {
@@ -4854,6 +4849,15 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     let contentHeight = strongSelf.listView.visibleSize.height - strongSelf.listView.insets.top - strongSelf.listView.insets.bottom
                     if frame.height - itemNode.attachedDateHeaderInset > contentHeight + CGFloat.ulpOfOne {
                         strongSelf.listView.chatHistoryTransaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous], scrollToItem: ListViewScrollToItem(index: listIndex, position: .bottom(0.0), animated: false, curve: .Default(duration: nil), directionHint: .Down, hold: .always, excludesAttachedHeaderSpace: true), additionalScrollDistance: 0.0, updateSizeAndInsets: nil, stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
+                    }
+                }
+                if let scrollToItem = transition.scrollToItem, scrollToItem.index != 0, case .bottom = scrollToItem.position, let locationInput = transition.historyView.locationInput, case let .Scroll(subject, _, _, _, _, _, _) = locationInput.content, case .upperBound = subject.index, let newestMessage = chatHistoryNewestMessageListIndex(in: transition.historyView), newestMessage.index == scrollToItem.index, let itemNode = strongSelf.liveItemNode(containingMessageId: newestMessage.id), let frame = strongSelf.listView.itemNodeFrame(itemNode) {
+                    // The go-down button aimed at the top of the newest message, past the sponsored message after it, before
+                    // its height was known. One that fits the visible area goes on to the end, where the list's edge would
+                    // have stopped it without a row after it.
+                    let visibleHeight = strongSelf.listView.visibleSize.height - strongSelf.listView.insets.top - strongSelf.listView.insets.bottom
+                    if chatHistoryRowFitsVisibleArea(height: frame.height, visibleHeight: visibleHeight) {
+                        strongSelf.listView.chatHistoryTransaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous], scrollToItem: ListViewScrollToItem(index: 0, position: .top(0.0), animated: scrollToItem.animated, curve: scrollToItem.curve, directionHint: scrollToItem.directionHint), additionalScrollDistance: 0.0, updateSizeAndInsets: nil, stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
                     }
                 }
                 strongSelf.hasActiveTransition = false
