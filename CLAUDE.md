@@ -81,6 +81,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramUI/Components/LegacyMessageInputPanel:LegacyMessageInputPanelTests`,
 `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests`,
 `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests`,
+`//submodules/TelegramUI/Components/MediaGrid:MediaGridAccessibilityTests`,
 `//submodules/TelegramPresentationData:TelegramPresentationDataTests`,
 `//submodules/TranslateUI:TranslateUITests`,
 `//submodules/TelegramUI/Components/Chat/ChatCompanion:ChatCompanionTests`,

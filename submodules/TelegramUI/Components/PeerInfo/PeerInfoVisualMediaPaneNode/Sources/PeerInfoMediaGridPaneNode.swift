@@ -311,6 +311,32 @@ public final class PeerInfoMediaGridPaneNode: ASDisplayNode, PeerInfoVisualMedia
         self.gridView.onTapItem = { [weak self] index in
             self?.handleTap(index: index)
         }
+        // VoiceOver: tiles read as on the SparseItemGrid pane (`visualMediaAccessibilityText`), `.selected` when picked;
+        // activation is the tap, "More" the long-press menu at the levels that have it.
+        self.gridView.accessibilityItem = { [weak self] index in
+            guard let self, let message = self.dataSource.message(at: index) else {
+                return nil
+            }
+            let (label, value) = visualMediaAccessibilityText(message: message, strings: self.presentationData.strings, dateTimeFormat: self.presentationData.dateTimeFormat)
+            var traits: UIAccessibilityTraits = .button
+            if let selectionState = self.chatControllerInteraction.selectionState, selectionState.selectedIds.contains(message.id) {
+                traits.insert(.selected)
+            }
+            var customActions: [UIAccessibilityCustomAction] = []
+            if self.gridView.level.isInteractive {
+                customActions.append(UIAccessibilityCustomAction(name: self.presentationData.strings.Common_More, actionHandler: { [weak self] _ in
+                    guard let self, let message = self.dataSource.message(at: index), let frame = self.gridView.frameForItem(at: index) else {
+                        return false
+                    }
+                    self.chatControllerInteraction.openMessageContextActions(message._asMessage(), self, self.view.convert(frame, from: self.gridView), nil)
+                    return true
+                }))
+            }
+            return MediaGridView.AccessibilityItem(label: label, value: value, traits: traits, customActions: customActions, activate: { [weak self] in
+                self?.handleTap(index: index)
+                return true
+            })
+        }
         self.gridView.isItemSelected = { [weak self] index in
             guard let self, let message = self.dataSource.message(at: index) else {
                 return false
