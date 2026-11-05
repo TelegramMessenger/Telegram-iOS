@@ -476,7 +476,8 @@ public class ContactsController: ViewController {
     
     func presentSortMenu(sourceView: UIView, gesture: ContextGesture?) {
         // The choice is written to the contact settings, which `sortOrderPromise` follows.
-        let items = contactsSortMenuItems(context: self.context, presentationData: self.presentationData)
+        // Under VoiceOver the list is sorted by name whatever the setting (`loadDisplayNode`).
+        let items = contactsSortMenuItems(context: self.context, presentationData: self.presentationData, displayedSortOrder: self.validLayout?.inVoiceOver == true ? .natural : nil)
         
         var sourceView = sourceView
         if let navigationBarComponentView = self.contactsNode.navigationBarView.view as? ChatListNavigationBar.View, let headerContentView = navigationBarComponentView.headerContent.view as? ChatListHeaderComponent.View, let value = headerContentView.navigationButtonContextContainer(sourceView: sourceView) {
