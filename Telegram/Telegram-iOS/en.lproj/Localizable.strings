@@ -17358,3 +17358,7 @@ Error: %8$@";
 "Chat.Dictation.EnhanceErrorLimit" = "You've reached the AI limit for now. Try again later.";
 "Chat.Dictation.EnhanceErrorTooLong" = "The text is too long to enhance.";
 "Chat.Dictation.EnhanceErrorGeneric" = "Couldn't enhance the text. Please try again.";
+
+"ChatList.ContextShowUnread" = "Show Unread";
+"ChatList.UnreadOnlyPanel.ShowAll" = "Show All Chats";
+"ChatList.UnreadOnlyPanel.Info" = "only unread chats shown";

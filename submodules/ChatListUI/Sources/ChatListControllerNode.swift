@@ -91,6 +91,12 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
     private var filtersLimit: Int32? = nil
     private var selectedId: ChatListFilterTabEntryId
     
+    /// The temporary "Show Unread" mode: every tab's list shows only its unread chats. Only in memory; it stays on
+    /// across tab switches, and the controller ends it on entering a folder that shows only unread chats by itself.
+    public private(set) var isUnreadOnly: Bool = false
+    /// Called when the list in the "Show Unread" mode has nothing unread left.
+    var unreadOnlyBecameEmpty: (() -> Void)?
+    
     var hintUpdatedStoryExpansion: Bool = false
     var ignoreStoryUnlockedScrolling: Bool = false
     var tempTopInset: CGFloat = 0.0 {
@@ -184,6 +190,7 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
         }
         self.currentItemNodeValue = itemNode
         itemNode.accessibilityElementsHidden = false
+        self.applyUnreadOnly(itemNode: itemNode)
         
         itemNode.listNode.activateSearch = { [weak self] in
             self?.activateSearch?()
@@ -919,6 +926,45 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
         }
     }
     
+    public func setIsUnreadOnly(_ value: Bool) {
+        if self.isUnreadOnly == value {
+            return
+        }
+        self.isUnreadOnly = value
+        for (_, itemNode) in self.itemNodes {
+            self.applyUnreadOnly(itemNode: itemNode)
+        }
+        if let (_, itemNode, _) = self.pendingItemNode {
+            self.applyUnreadOnly(itemNode: itemNode)
+        }
+    }
+    
+    /// Whether the current tab's list, in the "Show Unread" mode, has loaded and has nothing unread.
+    var currentItemIsUnreadOnlyEmpty: Bool {
+        return self.currentItemNodeValue?.isUnreadOnlyEmpty ?? false
+    }
+    
+    /// Whether the tab is a folder that by itself shows only unread chats ("exclude read").
+    func tabShowsOnlyUnread(_ id: ChatListFilterTabEntryId) -> Bool {
+        guard let filter = self.availableFilters.first(where: { $0.id == id })?.filter, case let .filter(_, _, _, data) = filter else {
+            return false
+        }
+        return data.excludeRead
+    }
+    
+    private func applyUnreadOnly(itemNode: ChatListContainerItemNode) {
+        if itemNode.listNode.isUnreadOnly != self.isUnreadOnly {
+            itemNode.isUnreadOnlyEmpty = false
+        }
+        itemNode.listNode.setIsUnreadOnly(self.isUnreadOnly)
+        itemNode.unreadOnlyBecameEmpty = { [weak self, weak itemNode] in
+            guard let self, let itemNode, itemNode === self.currentItemNodeValue else {
+                return
+            }
+            self.unreadOnlyBecameEmpty?()
+        }
+    }
+    
     public func updateEnableAdjacentFilterLoading(_ value: Bool) {
         if value != self.enableAdjacentFilterLoading {
             self.enableAdjacentFilterLoading = value
@@ -957,6 +1003,7 @@ public final class ChatListContainerNode: ASDisplayNode, ASGestureRecognizerDele
                 }, openArchiveSettings: { [weak self] in
                     self?.openArchiveSettings()
                 }, autoSetReady: !animated, isMainTab: index == 0)
+                self.applyUnreadOnly(itemNode: itemNode)
                 self.pendingItemNode?.2.dispose()
                 let disposable = MetaDisposable()
                 self.pendingItemNode = (id, itemNode, disposable)
@@ -1598,6 +1645,20 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 }
                 
                 let isEditing = self.isReorderingFilters || (self.mainContainerNode.currentItemNode.currentState.editing && !self.didBeginSelectingChatsWhileEditing)
+                
+                if self.mainContainerNode.isUnreadOnly {
+                    panels.insert(HeaderPanelContainerComponent.Panel(
+                        key: "unreadOnly",
+                        orderIndex: -1,
+                        component: AnyComponent(ChatListUnreadOnlyPanelComponent(
+                            theme: self.presentationData.theme,
+                            strings: self.presentationData.strings,
+                            action: { [weak self] in
+                                self?.controller?.setIsUnreadOnly(false)
+                            }
+                        ))
+                    ), at: 0)
+                }
                 
                 tabs = AnyComponent(HorizontalTabsComponent(
                     context: self.context,

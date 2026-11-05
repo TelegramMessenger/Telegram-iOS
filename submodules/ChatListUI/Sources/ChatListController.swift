@@ -218,6 +218,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     private let isReorderingTabsValue = ValuePromise<Bool>(false)
     
     private(set) var tabContainerData: ([ChatListFilterTabEntry], Bool, Int32?)?
+    private var lastCurrentItemFilter: ChatListFilterTabEntryId?
     var hasTabs: Bool {
         if let tabContainerData = self.tabContainerData {
             let isEmpty = tabContainerData.0.count <= 1 || tabContainerData.1
@@ -804,9 +805,21 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }
         
         if case .chatList(.root) = self.location {
+            self.chatListDisplayNode.mainContainerNode.unreadOnlyBecameEmpty = { [weak self] in
+                self?.setIsUnreadOnly(false)
+            }
             self.chatListDisplayNode.mainContainerNode.currentItemFilterUpdated = { [weak self] filter, fraction, transition, force in
                 guard let strongSelf = self else {
                     return
+                }
+                
+                // "Show Unread" stays on across tabs, but ends on entering a folder that shows only unread chats by
+                // itself (the mode would have nothing to add) or that has nothing unread.
+                let previousCurrentItemFilter = strongSelf.lastCurrentItemFilter
+                strongSelf.lastCurrentItemFilter = filter
+                let containerNode = strongSelf.chatListDisplayNode.mainContainerNode
+                if previousCurrentItemFilter != filter, containerNode.isUnreadOnly, containerNode.tabShowsOnlyUnread(filter) || containerNode.currentItemIsUnreadOnlyEmpty {
+                    strongSelf.setIsUnreadOnly(false)
                 }
                 
                 if let navigationBarView = strongSelf.chatListDisplayNode.navigationBarView.view as? ChatListNavigationBar.View, let headerPanelsView = navigationBarView.headerPanels as? HeaderPanelContainerComponent.View, let tabsView = headerPanelsView.tabs as? HorizontalTabsComponent.View {
@@ -1203,8 +1216,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                     })))
                     
                     if let filterEntries = self.tabContainerData?.0 {
-                        for filter in filterEntries {
-                            if case let .filter(filterId, _, unread) = filter, filterId == id {
+                        for filterEntry in filterEntries {
+                            if case let .filter(filterId, _, unread) = filterEntry, filterId == id {
                                 if unread.value > 0 {
                                     items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.ChatList_ReadAll, textColor: .primary, icon: { theme in
                                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadAll"), color: theme.contextMenu.primaryColor)
@@ -1279,6 +1292,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                                             })))
                                         }
                                         
+                                        if !isDisabled && unread.value > 0 && !data.excludeRead && !self.chatListDisplayNode.mainContainerNode.isUnreadOnly {
+                                            items.append(self.showUnreadContextMenuItem(id: filterEntry.id))
+                                        }
+                                        
                                         if !data.includePeers.peers.isEmpty && data.categories.isEmpty && !data.excludeRead && !data.excludeMuted && !data.excludeArchived && data.excludePeers.isEmpty {
                                             items.append(.action(ContextMenuActionItem(text: self.presentationData.strings.ChatList_ContextMenuShare, textColor: .primary, badge: nil, icon: { theme in
                                                 return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Link"), color: theme.contextMenu.primaryColor)
@@ -1323,6 +1340,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                         self.openFilterSettings()
                     })
                 })))
+                
+                if !self.chatListDisplayNode.mainContainerNode.isUnreadOnly {
+                    items.append(self.showUnreadContextMenuItem(id: .all))
+                }
             }
             
             if filters.count > 1 {
@@ -1361,6 +1382,16 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 self.context.sharedContext.mainWindow?.presentInGlobalOverlay(controller)
             }
         })
+    }
+    
+    private func showUnreadContextMenuItem(id: ChatListFilterTabEntryId) -> ContextMenuItem {
+        return .action(ContextMenuActionItem(text: self.presentationData.strings.ChatList_ContextShowUnread, icon: { theme in
+            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsUnread"), color: theme.contextMenu.primaryColor)
+        }, action: { [weak self] c, _ in
+            c?.dismiss(completion: {
+                self?.setIsUnreadOnly(true, switchingTo: id)
+            })
+        }))
     }
     
     override public func loadDisplayNode() {
@@ -4230,6 +4261,19 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 strongSelf.selectTab(id: selectedEntryId, switchToChatsIfNeeded: false)
             }
         }))
+    }
+    
+    /// Turns the temporary "Show Unread" mode on or off; turning it on from a tab's menu also switches to that tab.
+    func setIsUnreadOnly(_ value: Bool, switchingTo id: ChatListFilterTabEntryId? = nil) {
+        let containerNode = self.chatListDisplayNode.mainContainerNode
+        if containerNode.isUnreadOnly == value {
+            return
+        }
+        containerNode.setIsUnreadOnly(value)
+        if let id, id != containerNode.currentItemFilter {
+            self.selectTab(id: id)
+        }
+        self.requestLayout(transition: .animated(duration: 0.4, curve: .spring))
     }
     
     func selectTab(id: ChatListFilterTabEntryId, switchToChatsIfNeeded: Bool = true) {
