@@ -6860,6 +6860,10 @@ private final class ChatListLocationContext {
     private var proxyUnavailableTooltipController: TooltipController?
     private var didShowProxyUnavailableTooltipController = false
     
+    private var networkStatusAnnouncementTimer: Foundation.Timer?
+    private var pendingNetworkStatusAnnouncement: String?
+    private var announcedNetworkStatus: String?
+    
     private var titleDisposable: Disposable?
     
     private(set) var title: String = ""
@@ -7275,6 +7279,7 @@ private final class ChatListLocationContext {
     deinit {
         self.titleDisposable?.dispose()
         self.stateDisposable?.dispose()
+        self.networkStatusAnnouncementTimer?.invalidate()
     }
     
     private func updateChatList(
@@ -7487,6 +7492,9 @@ private final class ChatListLocationContext {
             }
             
             self.chatListTitle = titleContent
+            if isRoot {
+                self.updateNetworkStatusAnnouncement(status: titleContent.activity ? titleContent.text : nil)
+            }
             
             if case .chatList(.root) = self.location, checkProxy {
                 if self.proxyUnavailableTooltipController == nil, !self.didShowProxyUnavailableTooltipController, let parentController = self.parentController, parentController.isNodeLoaded, parentController.displayNode.view.window != nil, parentController.navigationController?.topViewController == nil {
@@ -7529,6 +7537,36 @@ private final class ChatListLocationContext {
                 return
             }
             self.parentController?.maybeDisplayStoryTooltip()
+        })
+    }
+    
+    /// VoiceOver: the connection status the title shows ("Connecting...", "Updating...", "Waiting for network...") is
+    /// announced once it has lasted two seconds, so the short "Updating..." after every return to the app stays quiet;
+    /// a status is announced once until the app is back online. The title reads it too.
+    private func updateNetworkStatusAnnouncement(status: String?) {
+        if status == self.pendingNetworkStatusAnnouncement {
+            return
+        }
+        self.pendingNetworkStatusAnnouncement = status
+        self.networkStatusAnnouncementTimer?.invalidate()
+        self.networkStatusAnnouncementTimer = nil
+        guard let status else {
+            self.announcedNetworkStatus = nil
+            return
+        }
+        guard UIAccessibility.isVoiceOverRunning else {
+            return
+        }
+        self.networkStatusAnnouncementTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 2.0, repeats: false, block: { [weak self] _ in
+            guard let self else {
+                return
+            }
+            self.networkStatusAnnouncementTimer = nil
+            guard UIAccessibility.isVoiceOverRunning, self.announcedNetworkStatus != status, let parentController = self.parentController, parentController.isNodeLoaded, parentController.displayNode.view.window != nil else {
+                return
+            }
+            self.announcedNetworkStatus = status
+            UIAccessibility.post(notification: .announcement, argument: status)
         })
     }
     
