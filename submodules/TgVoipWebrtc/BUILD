@@ -163,6 +163,7 @@ sources = glob([
 # TGCALLS_ENABLE_AV1 for both; Telegram-Mac's Package.swift build does not, and excludes these files.
 av1_sources = [
     "tgcalls/tgcalls/av1/Av1DeviceGate.cpp",
+    "tgcalls/tgcalls/av1/Av1EncoderFallback.cpp",
     "tgcalls/tgcalls/av1/Av1Obu.cpp",
     "tgcalls/tgcalls/av1/Av1SendCodec.cpp",
     "tgcalls/tgcalls/av1/Av1VideoCodecFactories.cpp",
@@ -442,6 +443,14 @@ cc_test(
         ":tgcalls_core",
     ],
     target_compatible_with = ["@platforms//os:macos"],
+)
+
+cc_test(
+    name = "av1_encoder_fallback_test",
+    srcs = ["tgcalls/tgcalls/av1/Av1EncoderFallbackTest.cpp"],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    deps = [":tgcalls_core"],
 )
 
 cc_test(
