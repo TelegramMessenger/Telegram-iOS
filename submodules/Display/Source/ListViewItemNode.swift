@@ -88,6 +88,12 @@ private final class ControlledTransitionContext {
     }
 }
 
+/// A list that hosts `ListViewItemNode`s without being their `ListView` (the chat history's CoreList backend): told when
+/// VoiceOver focuses one of its rows, to scroll it in as `ListView.ensureItemNodeVisibleForAccessibilityFocus` does.
+public protocol ListViewItemNodeAccessibilityFocusHost: AnyObject {
+    func accessibilityItemNodeDidBecomeFocused(_ itemNode: ListViewItemNode)
+}
+
 open class ListViewItemNode: ASDisplayNode, AccessibilityFocusableNode {
     public struct HeaderId: Hashable {
         public var space: AnyHashable
@@ -664,7 +670,18 @@ open class ListViewItemNode: ASDisplayNode, AccessibilityFocusableNode {
     }
     
     override open func accessibilityElementDidBecomeFocused() {
-        (self.supernode as? ListView)?.ensureItemNodeVisible(self, animated: false, overflow: 22.0, allowIntersection: true)
+        if let listView = self.supernode as? ListView {
+            listView.ensureItemNodeVisibleForAccessibilityFocus(self)
+            return
+        }
+        var view = self.view.superview
+        while let current = view {
+            if let host = current as? ListViewItemNodeAccessibilityFocusHost ?? current.asyncdisplaykit_node as? ListViewItemNodeAccessibilityFocusHost {
+                host.accessibilityItemNodeDidBecomeFocused(self)
+                return
+            }
+            view = current.superview
+        }
     }
     
     public func updateFrame(_ frame: CGRect, within containerSize: CGSize, updateFrame: Bool = true, transition: ControlledTransition? = nil) {

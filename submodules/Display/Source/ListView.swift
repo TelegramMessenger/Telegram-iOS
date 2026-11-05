@@ -105,6 +105,33 @@ public final class ListViewBackingView: UIView {
     }
 }
 
+/// How much of the next row a VoiceOver-focused row leaves on screen (`listViewAccessibilityFocusScrollPosition`).
+public let listViewAccessibilityFocusPeek: CGFloat = 22.0
+
+/// Where a list scrolls a row VoiceOver has just focused, in list space (y grows with the row index), or nil when it
+/// stays. VoiceOver's swipe only moves to an element that is on screen, and a list is not a scroll view it could scroll
+/// itself, so the row comes into view between `visibleMinY` and `visibleMaxY` (the content area, inside the insets) with
+/// `peekAfter` of the band left for the next row when moving `forward`, `peekBefore` for the previous one otherwise
+/// (zero at the first or last row). A row taller than the band shows its far edge in the direction of travel.
+public func listViewAccessibilityFocusScrollPosition(itemFrame: CGRect, visibleMinY: CGFloat, visibleMaxY: CGFloat, forward: Bool, peekBefore: CGFloat = listViewAccessibilityFocusPeek, peekAfter: CGFloat = listViewAccessibilityFocusPeek) -> ListViewScrollPosition? {
+    let fits = itemFrame.height <= visibleMaxY - visibleMinY - peekBefore - peekAfter
+    if fits {
+        let minY = visibleMinY + (forward ? 0.0 : peekBefore)
+        let maxY = visibleMaxY - (forward ? peekAfter : 0.0)
+        if itemFrame.minY < minY {
+            return .top(peekBefore)
+        } else if itemFrame.maxY > maxY {
+            return .bottom(-peekAfter)
+        } else {
+            return nil
+        }
+    } else if forward {
+        return itemFrame.maxY > visibleMaxY - peekAfter ? .bottom(-peekAfter) : nil
+    } else {
+        return itemFrame.minY < visibleMinY + peekBefore ? .top(peekBefore) : nil
+    }
+}
+
 /// ListView's elements in reading order: by origin, top to bottom then leading to trailing, as the collector sorts them,
 /// except that a row reads from its content, below its top inset. A section header is drawn in the top inset of its
 /// first row ("CHATS AND CONTACTS" over the first search result), so by frame the row would be read before its header.
@@ -5260,6 +5287,30 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         }
     }
     
+    private var lastAccessibilityFocusedIndex: Int?
+
+    /// VoiceOver focused `node` (`ListViewItemNode.accessibilityElementDidBecomeFocused`): scrolls it into view with the
+    /// row after it, in the direction VoiceOver is moving, showing at the edge, so the next swipe has an element on screen
+    /// to move to. The direction is guessed from the previously focused row.
+    public func ensureItemNodeVisibleForAccessibilityFocus(_ node: ListViewItemNode) {
+        guard let index = node.index else {
+            return
+        }
+        let forward = self.lastAccessibilityFocusedIndex.flatMap({ index >= $0 }) ?? true
+        self.lastAccessibilityFocusedIndex = index
+        guard let position = listViewAccessibilityFocusScrollPosition(
+            itemFrame: node.apparentFrame,
+            visibleMinY: self.insets.top,
+            visibleMaxY: self.visibleSize.height - self.insets.bottom,
+            forward: forward,
+            peekBefore: index > 0 ? listViewAccessibilityFocusPeek : 0.0,
+            peekAfter: index < self.items.count - 1 ? listViewAccessibilityFocusPeek : 0.0
+        ) else {
+            return
+        }
+        self.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: ListViewDeleteAndInsertOptions(), scrollToItem: ListViewScrollToItem(index: index, position: position, animated: false, curve: .Default(duration: nil), directionHint: forward ? .Down : .Up), updateSizeAndInsets: nil, stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
+    }
+
     public func ensureItemNodeVisibleAtTopInset(_ node: ListViewItemNode) {
         if let index = node.index {
             if node.frame.minY != self.insets.top {
