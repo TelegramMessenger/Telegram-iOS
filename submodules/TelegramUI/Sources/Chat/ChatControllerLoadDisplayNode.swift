@@ -1365,29 +1365,29 @@ extension ChatControllerImpl {
             }
             
             if case let .customChatContents(contents) = self.presentationInterfaceState.subject, case .hashTagSearch = contents.kind {
-                self.chatDisplayNode.historyNode.scrollToEndOfHistory()
+                self.chatDisplayNode.historyNode.scrollToEndOfHistory(startOfTallLastMessage: true)
             } else if let resultsState = self.presentationInterfaceState.search?.resultsState, !resultsState.messageIndices.isEmpty {
                 if let currentId = resultsState.currentId, let index = resultsState.messageIndices.firstIndex(where: { $0.id == currentId }) {
                     if index != resultsState.messageIndices.count - 1 {
                         self.interfaceInteraction?.navigateMessageSearch(.later)
                     } else {
-                        self.scrollToEndOfHistory()
+                        self.scrollToEndOfHistory(startOfTallLastMessage: true)
                     }
                 } else {
-                    self.scrollToEndOfHistory()
+                    self.scrollToEndOfHistory(startOfTallLastMessage: true)
                 }
             } else {
                 if let messageId = self.contentData?.historyNavigationStack.removeLast() {
                     self.navigateToMessage(from: nil, to: .id(messageId.id, NavigateToMessageParams(timestamp: nil, quote: nil)), rememberInStack: false)
                 } else {
                     if case .known = self.chatDisplayNode.historyNode.visibleContentOffset() {
-                        self.chatDisplayNode.historyNode.scrollToEndOfHistory()
+                        self.chatDisplayNode.historyNode.scrollToEndOfHistory(startOfTallLastMessage: true)
                     } else if case .peer = self.chatLocation {
-                        self.scrollToEndOfHistory()
+                        self.scrollToEndOfHistory(startOfTallLastMessage: true)
                     } else if case .replyThread = self.chatLocation {
-                        self.scrollToEndOfHistory()
+                        self.scrollToEndOfHistory(startOfTallLastMessage: true)
                     } else {
-                        self.chatDisplayNode.historyNode.scrollToEndOfHistory()
+                        self.chatDisplayNode.historyNode.scrollToEndOfHistory(startOfTallLastMessage: true)
                     }
                 }
             }
