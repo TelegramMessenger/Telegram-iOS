@@ -5,7 +5,7 @@ import SwiftSignalKit
 import TelegramCore
 import TelegramUIPreferences
 
-public let chatMediaEditorV2KillswitchKey = "ios_killswitch_disable_chat_media_editor_v2"
+public let chatMediaEditorV2KillswitchKey = "ios_killswitch_disable_chat_media_editor_v3"
 
 public func chatMediaEditorV2Enabled(legacyOverride: Bool, killswitchPresent: Bool) -> Bool {
     return !legacyOverride && !killswitchPresent
