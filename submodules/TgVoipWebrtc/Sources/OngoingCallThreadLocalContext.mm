@@ -2336,6 +2336,35 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
     }
 }
 
+- (void)setVideoSendAv1AllowedByPower:(bool)allowed {
+    if (_tgVoip) {
+        _tgVoip->setVideoSendAv1AllowedByPower(allowed);
+    }
+}
+
+- (void)setVideoSendCodecOverride:(NSString * _Nullable)codecName {
+    if (_tgVoip) {
+        _tgVoip->setVideoSendCodecOverride(codecName.length != 0 ? std::string(codecName.UTF8String) : std::string());
+    }
+}
+
+- (void)setVideoSendMaxBitrateKbps:(int32_t)kbps {
+    if (_tgVoip) {
+        _tgVoip->setVideoSendMaxBitrateKbps((int)kbps);
+    }
+}
+
+- (NSString * _Nullable)videoStatsLine {
+    if (!_tgVoip) {
+        return nil;
+    }
+    const std::string line = _tgVoip->getVideoStatsLine();
+    if (line.empty()) {
+        return nil;
+    }
+    return [NSString stringWithUTF8String:line.c_str()];
+}
+
 - (void)setNetworkType:(OngoingCallNetworkTypeWebrtc)networkType {
     if (_networkType != networkType) {
         _networkType = networkType;

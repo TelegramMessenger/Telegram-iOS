@@ -326,6 +326,14 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 
 - (void)setIsMuted:(bool)isMuted;
 - (void)setIsLowBatteryLevel:(bool)isLowBatteryLevel;
+// Whether the device's power state lets this call send AV1 (call versions 10.0.0 and 11.0.0; other engines ignore it).
+- (void)setVideoSendAv1AllowedByPower:(bool)allowed;
+// Debug controls (the call screen's video debug overlay; call versions 10.0.0 and 11.0.0, other engines ignore them):
+// the camera sender's codec forced to `codecName` among the negotiated ones (nil or empty: the engine's own choice),
+// its bitrate cap in kbps (0: the default), and the engine's latest "video stats" line (nil before the first one).
+- (void)setVideoSendCodecOverride:(NSString * _Nullable)codecName;
+- (void)setVideoSendMaxBitrateKbps:(int32_t)kbps;
+- (NSString * _Nullable)videoStatsLine;
 - (void)setNetworkType:(OngoingCallNetworkTypeWebrtc)networkType;
 - (GroupCallDisposable * _Nonnull)addVideoOutputWithIsIncoming:(bool)isIncoming sink:(void (^_Nonnull)(CallVideoFrameData * _Nonnull))sink;
 - (void)makeIncomingVideoView:(void (^_Nonnull)(UIView<OngoingCallThreadLocalContextWebrtcVideoView> * _Nullable))completion;

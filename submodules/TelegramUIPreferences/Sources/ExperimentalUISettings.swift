@@ -65,6 +65,9 @@ public struct ExperimentalUISettings: Codable, Equatable {
     // GroupInstanceCustomImpl (the ios_calls_group_reference_impl app-config flag can
     // also turn it on; live streams always use the custom engine).
     public var groupCallReferenceEngine: Bool
+    // 1:1 calls: an overlay on the call screen that switches the camera's codec and bitrate cap live and shows the
+    // engine's latest video stats (call versions 10.0.0 and 11.0.0).
+    public var callVideoDebugControls: Bool
     public var allowWebViewInspection: Bool
     public var disableReloginTokens: Bool
     public var dynamicStreaming: Bool
@@ -133,6 +136,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
             disableCallV2: false,
             experimentalCallMute: false,
             groupCallReferenceEngine: false,
+            callVideoDebugControls: false,
             allowWebViewInspection: false,
             disableReloginTokens: false,
             dynamicStreaming: false,
@@ -199,6 +203,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         disableCallV2: Bool,
         experimentalCallMute: Bool,
         groupCallReferenceEngine: Bool,
+        callVideoDebugControls: Bool,
         allowWebViewInspection: Bool,
         disableReloginTokens: Bool,
         dynamicStreaming: Bool,
@@ -263,6 +268,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.disableCallV2 = disableCallV2
         self.experimentalCallMute = experimentalCallMute
         self.groupCallReferenceEngine = groupCallReferenceEngine
+        self.callVideoDebugControls = callVideoDebugControls
         self.allowWebViewInspection = allowWebViewInspection
         self.disableReloginTokens = disableReloginTokens
         self.dynamicStreaming = dynamicStreaming
@@ -331,6 +337,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.disableCallV2 = try container.decodeIfPresent(Bool.self, forKey: "disableCallV2") ?? false
         self.experimentalCallMute = try container.decodeIfPresent(Bool.self, forKey: "experimentalCallMute") ?? false
         self.groupCallReferenceEngine = try container.decodeIfPresent(Bool.self, forKey: "groupCallReferenceEngine") ?? false
+        self.callVideoDebugControls = try container.decodeIfPresent(Bool.self, forKey: "callVideoDebugControls") ?? false
         self.allowWebViewInspection = try container.decodeIfPresent(Bool.self, forKey: "allowWebViewInspection") ?? false
         self.disableReloginTokens = try container.decodeIfPresent(Bool.self, forKey: "disableReloginTokens") ?? false
         self.dynamicStreaming = try container.decodeIfPresent(Bool.self, forKey: "dynamicStreaming_v2") ?? false
@@ -401,6 +408,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encode(self.disableCallV2, forKey: "disableCallV2")
         try container.encode(self.experimentalCallMute, forKey: "experimentalCallMute")
         try container.encode(self.groupCallReferenceEngine, forKey: "groupCallReferenceEngine")
+        try container.encode(self.callVideoDebugControls, forKey: "callVideoDebugControls")
         try container.encode(self.allowWebViewInspection, forKey: "allowWebViewInspection")
         try container.encode(self.disableReloginTokens, forKey: "disableReloginTokens")
         try container.encode(self.dynamicStreaming, forKey: "dynamicStreaming")
