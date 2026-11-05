@@ -288,6 +288,9 @@ public final class TextSelectionNode: ASDisplayNode {
     public var enableTranslate: Bool = true
     public var enableSpeak: Bool = false
     public var enableShare: Bool = true
+    /// Share is offered for any selection, not only the whole text: for a host whose text is a page rather than a
+    /// message, which has no other way to share an excerpt.
+    public var enableShareForPartialSelection: Bool = false
     public var enableAutomaticScrolling: Bool = true
     public var cancelSelectionOnOutsideTap: Bool = false
     
@@ -382,43 +385,7 @@ public final class TextSelectionNode: ASDisplayNode {
             strongSelf.displayMenu()
         }
         recognizer.beginSelection = { [weak self] point in
-            guard let strongSelf = self, let attributedString = strongSelf.textNodeOrView.currentText else {
-                return
-            }
-            
-            strongSelf.dismissSelection()
-            
-            let mappedPoint = strongSelf.view.convert(point, to: strongSelf.textNodeOrView.view)
-            var resultRange: NSRange?
-            if let stringIndex = strongSelf.textNodeOrView.attributesAtPoint(mappedPoint, orNearest: false)?.0 {
-                let string = attributedString.string as NSString
-                
-                let inputRange = CFRangeMake(0, string.length)
-                let flag = UInt(kCFStringTokenizerUnitWord)
-                let locale = CFLocaleCopyCurrent()
-                let tokenizer = CFStringTokenizerCreate(kCFAllocatorDefault, string as CFString, inputRange, flag, locale)
-                var tokenType = CFStringTokenizerAdvanceToNextToken(tokenizer)
-                
-                while !tokenType.isEmpty {
-                    let currentTokenRange = CFStringTokenizerGetCurrentTokenRange(tokenizer)
-                    if currentTokenRange.location <= stringIndex && currentTokenRange.location + currentTokenRange.length > stringIndex {
-                        resultRange = NSRange(location: currentTokenRange.location, length: currentTokenRange.length)
-                        break
-                    }
-                    tokenType = CFStringTokenizerAdvanceToNextToken(tokenizer)
-                }
-                if resultRange == nil {
-                    resultRange = NSRange(location: stringIndex, length: 1)
-                }
-            }
-            
-            strongSelf.currentRange = resultRange.flatMap {
-                ($0.lowerBound, $0.upperBound)
-            }
-            strongSelf.updateSelection(range: resultRange, animateIn: true)
-            strongSelf.displayMenu()
-            strongSelf.recognizer?.isSelecting = true
-            strongSelf.updateIsActive(true)
+            self?.beginSelection(at: point)
         }
         recognizer.clearSelection = { [weak self] in
             self?.dismissSelection()
@@ -434,6 +401,47 @@ public final class TextSelectionNode: ASDisplayNode {
         self.view.addGestureRecognizer(recognizer)
     }
     
+    /// Selects the word at `point` (in this node's coordinates) and shows the menu, as a long press on the text does.
+    public func beginSelection(at point: CGPoint) {
+        guard let attributedString = self.textNodeOrView.currentText else {
+            return
+        }
+        
+        self.dismissSelection()
+        
+        let mappedPoint = self.view.convert(point, to: self.textNodeOrView.view)
+        var resultRange: NSRange?
+        if let stringIndex = self.textNodeOrView.attributesAtPoint(mappedPoint, orNearest: false)?.0 {
+            let string = attributedString.string as NSString
+            
+            let inputRange = CFRangeMake(0, string.length)
+            let flag = UInt(kCFStringTokenizerUnitWord)
+            let locale = CFLocaleCopyCurrent()
+            let tokenizer = CFStringTokenizerCreate(kCFAllocatorDefault, string as CFString, inputRange, flag, locale)
+            var tokenType = CFStringTokenizerAdvanceToNextToken(tokenizer)
+            
+            while !tokenType.isEmpty {
+                let currentTokenRange = CFStringTokenizerGetCurrentTokenRange(tokenizer)
+                if currentTokenRange.location <= stringIndex && currentTokenRange.location + currentTokenRange.length > stringIndex {
+                    resultRange = NSRange(location: currentTokenRange.location, length: currentTokenRange.length)
+                    break
+                }
+                tokenType = CFStringTokenizerAdvanceToNextToken(tokenizer)
+            }
+            if resultRange == nil {
+                resultRange = NSRange(location: stringIndex, length: 1)
+            }
+        }
+        
+        self.currentRange = resultRange.flatMap {
+            ($0.lowerBound, $0.upperBound)
+        }
+        self.updateSelection(range: resultRange, animateIn: true)
+        self.displayMenu()
+        self.recognizer?.isSelecting = true
+        self.updateIsActive(true)
+    }
+
     public func updateLayout() {
         if let currentRange = self.currentRange {
             let updatedMin = currentRange.0
@@ -829,7 +837,8 @@ public final class TextSelectionNode: ASDisplayNode {
             } else {
                 actions.append(selectAllAction)
             }
-        } else if self.enableShare {
+        }
+        if self.enableShare && (range == realFullRange || self.enableShareForPartialSelection) {
             actions.append(ContextMenuAction(content: .text(title: self.strings.Conversation_ContextMenuShare, accessibilityLabel: self.strings.Conversation_ContextMenuShare), action: { [weak self] in
                 self?.performAction(string, .share)
                 self?.cancelSelection()

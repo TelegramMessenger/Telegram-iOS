@@ -23,6 +23,7 @@ import OpenInExternalAppUI
 import GalleryUI
 import TextFormat
 import UrlWhitelist
+import TextSelectionNode
 
 final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDelegate {
     private let context: AccountContext
@@ -55,7 +56,8 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     fileprivate let scrollNode: ASScrollNode
     private let scrollNodeFooter: ASDisplayNode
     private var linkHighlightingNode: LinkHighlightingNode?
-    private var textSelectionNode: LinkHighlightingNode?
+    private var textSelectionNode: TextSelectionNode?
+    private var textSelectionAdapter: InstantPageMultiTextAdapter?
     
     var currentLayout: InstantPageLayout?
     var currentLayoutTiles: [InstantPageTile] = []
@@ -226,6 +228,10 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     }
     
     func tapActionAtPoint(_ point: CGPoint) -> TapLongTapOrDoubleTapGestureRecognizerAction {
+        if self.textSelectionNode != nil {
+            // The selection node takes the touches while a selection is shown.
+            return .fail
+        }
         if let currentLayout = self.currentLayout {
             for item in currentLayout.items {
                 let frame = self.effectiveFrameForItem(item)
@@ -518,6 +524,8 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         guard let (size, insets, _) = self.containerLayout, let (webPage, instantPage) = self.resolvedWebPage() else {
             return
         }
+        // A selection holds the previous layout's text items and frames.
+        self.endTextSelection(animated: false)
 
         let band = self.pageBand(size: size, insets: insets)
         let currentLayout = instantPageLayoutForWebPage(webPage, instantPage: instantPage, userLocation: self.sourceLocation.userLocation, boundingWidth: band.width, sideInset: 17.0, safeInset: band.safeInset, strings: self.presentationData.strings, theme: self.theme, dateTimeFormat: self.presentationData.dateTimeFormat, webEmbedHeights: self.currentWebEmbedHeights, cachedMessageSyntaxHighlight: self.codeHighlight)
@@ -1731,13 +1739,8 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
                                     })
                                 ])])
                                 self.present(actionSheet, nil)
-                            } else if let (item, parentOffset) = self.textItemAtLocation(location) {
-                                let textFrame = item.frame
-                                var itemRects = item.lineRects()
-                                for i in 0 ..< itemRects.count {
-                                    itemRects[i] = itemRects[i].offsetBy(dx: parentOffset.x + textFrame.minX, dy: parentOffset.y + textFrame.minY).insetBy(dx: -2.0, dy: -2.0)
-                                }
-                                self.updateTextSelectionRects(itemRects, text: item.plainText())
+                            } else if self.textItemAtLocation(location) != nil {
+                                self.beginTextSelection(at: location)
                             }
                         default:
                             break
@@ -1748,28 +1751,109 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         }
     }
     
-    private func updateTextSelectionRects(_ rects: [CGRect], text: String?) {
-        if let text = text, !rects.isEmpty {
-            let textSelectionNode: LinkHighlightingNode
-            if let current = self.textSelectionNode {
-                textSelectionNode = current
-            } else {
-                textSelectionNode = LinkHighlightingNode(color: UIColor.lightGray.withAlphaComponent(0.4))
-                textSelectionNode.isUserInteractionEnabled = false
-                self.textSelectionNode = textSelectionNode
-                self.scrollNode.addSubnode(textSelectionNode)
+    /// Starts a selection at the word under `location` (scroll content coordinates). The selection spans the page's
+    /// whole text, so its handles extend it within a paragraph and across paragraphs, tables and expanded details. While
+    /// it is shown the selection node covers the page and takes its touches: a tap ends it, scrolling keeps it.
+    private func beginTextSelection(at location: CGPoint) {
+        self.endTextSelection(animated: false)
+        
+        guard let currentLayout = self.currentLayout else {
+            return
+        }
+        let entries = instantPageSelectableTextEntries(
+            items: currentLayout.items,
+            effectiveFrame: { self.effectiveFrameForItem($0) },
+            scrollableContentOffset: { self.scrollableContentOffset(item: $0) },
+            detailsNode: { self.nodeForDetailsItem($0) }
+        )
+        guard !entries.isEmpty else {
+            return
+        }
+        
+        let contentFrame = CGRect(origin: CGPoint(), size: self.scrollNode.view.contentSize)
+        let adapter = InstantPageMultiTextAdapter(entries: entries)
+        adapter.frame = contentFrame
+        self.scrollNode.addSubnode(adapter)
+        self.textSelectionAdapter = adapter
+        
+        let theme = self.presentationData.theme
+        let textSelectionNode = TextSelectionNode(
+            theme: TextSelectionTheme(selection: theme.list.itemAccentColor.withMultipliedAlpha(0.2), knob: theme.list.itemAccentColor, isDark: theme.overallDarkAppearance),
+            strings: self.presentationData.strings,
+            textNodeOrView: .node(adapter),
+            updateIsActive: { [weak self] isActive in
+                if !isActive {
+                    self?.endTextSelection(animated: true)
+                }
+            },
+            present: { [weak self] c, a in
+                self?.present(c, a)
+            },
+            rootView: { [weak self] in
+                return self?.wrapperNode.view
+            },
+            performAction: { [weak self] text, action in
+                self?.performTextSelectionAction(text: text.string, action: action)
             }
-            textSelectionNode.frame = CGRect(origin: CGPoint(), size: self.scrollNode.bounds.size)
-            textSelectionNode.updateRects(rects)
-            
-            var coveringRect = rects[0]
-            for i in 1 ..< rects.count {
-                coveringRect = coveringRect.union(rects[i])
+        )
+        textSelectionNode.enableShareForPartialSelection = true
+        textSelectionNode.frame = contentFrame
+        // Above the tiles, which are opaque, and the item nodes; it must not take the touches of what it covers.
+        textSelectionNode.highlightAreaNode.isUserInteractionEnabled = false
+        textSelectionNode.highlightAreaNode.frame = contentFrame
+        self.scrollNode.addSubnode(textSelectionNode.highlightAreaNode)
+        self.scrollNode.addSubnode(textSelectionNode)
+        self.textSelectionNode = textSelectionNode
+        
+        textSelectionNode.beginSelection(at: location)
+    }
+    
+    private func endTextSelection(animated: Bool) {
+        guard let textSelectionNode = self.textSelectionNode else {
+            return
+        }
+        self.textSelectionNode = nil
+        let adapter = self.textSelectionAdapter
+        self.textSelectionAdapter = nil
+        
+        if animated {
+            // Called from the selection node's own gesture and menu callbacks: leave them before removing it, and let
+            // the highlight finish fading out.
+            DispatchQueue.main.async {
+                textSelectionNode.removeFromSupernode()
+                adapter?.removeFromSupernode()
             }
-            
-            let context = self.context
-            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-            let strings = self.presentationData.strings
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                textSelectionNode.highlightAreaNode.removeFromSupernode()
+            }
+        } else {
+            textSelectionNode.cancelSelection()
+            textSelectionNode.removeFromSupernode()
+            textSelectionNode.highlightAreaNode.removeFromSupernode()
+            adapter?.removeFromSupernode()
+        }
+    }
+    
+    private func performTextSelectionAction(text: String, action: TextSelectionAction) {
+        let context = self.context
+        let presentationData = self.presentationData
+        let strings = presentationData.strings
+        switch action {
+        case .copy:
+            UIPasteboard.general.string = text
+            self.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: strings.Conversation_TextCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
+        case .share:
+            if let (webPage, _) = self.webPage, case let .Loaded(content) = webPage.content {
+                self.present(context.sharedContext.makeShareScreen(context: context, params: ShareControllerParams(subject: .quote(text: text, url: content.url))), nil)
+            }
+        case .lookup:
+            let controller = UIReferenceLibraryViewController(term: text)
+            if let window = self.window {
+                controller.popoverPresentationController?.sourceView = window
+                controller.popoverPresentationController?.sourceRect = CGRect(origin: CGPoint(x: window.bounds.width / 2.0, y: window.bounds.size.height - 1.0), size: CGSize(width: 1.0, height: 1.0))
+                window.rootViewController?.present(controller, animated: true)
+            }
+        case .translate:
             let _ = (context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings])
             |> take(1)
             |> deliverOnMainQueue).start(next: { [weak self] sharedData in
@@ -1779,60 +1863,26 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
                 } else {
                     translationSettings = TranslationSettings.defaultSettings
                 }
-                
-                var actions: [ContextMenuAction] = [ContextMenuAction(content: .text(title: strings.Conversation_ContextMenuCopy, accessibilityLabel: strings.Conversation_ContextMenuCopy), action: { [weak self] in
-                    UIPasteboard.general.string = text
-                    
-                    if let strongSelf = self {
-                        strongSelf.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: strings.Conversation_TextCopied), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
+                let (_, language) = canTranslateText(context: context, text: text, showTranslate: translationSettings.showTranslate, showTranslateIfTopical: false, ignoredLanguages: translationSettings.ignoredLanguages)
+                Task { @MainActor [weak self] in
+                    guard let self else {
+                        return
                     }
-                }), ContextMenuAction(content: .text(title: strings.Conversation_ContextMenuShare, accessibilityLabel: strings.Conversation_ContextMenuShare), action: { [weak self] in
-                    if let strongSelf = self, let (webPage, _) = strongSelf.webPage, case let .Loaded(content) = webPage.content {
-                        strongSelf.present(strongSelf.context.sharedContext.makeShareScreen(context: strongSelf.context, params: ShareControllerParams(subject: .quote(text: text, url: content.url))), nil)
-                    }
-                })]
-                
-                let (canTranslate, language) = canTranslateText(context: context, text: text, showTranslate: translationSettings.showTranslate, showTranslateIfTopical: false, ignoredLanguages: translationSettings.ignoredLanguages)
-                if canTranslate {
-                    actions.append(ContextMenuAction(content: .text(title: strings.Conversation_ContextMenuTranslate, accessibilityLabel: strings.Conversation_ContextMenuTranslate), action: { [weak self] in
-                        Task { @MainActor [weak self] in
-                            guard let self else {
-                                return
-                            }
-                            let controller = await TextProcessingScreen(
-                                context: context,
-                                mode: .translate(fromLanguage: language, applyResult: nil),
-                                inputText: .plain(text: text, entities: []),
-                                copyResult: { [weak self] text in
-                                    storeComposedRichMessageInPasteboard(text)
-                                    self?.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: strings.Conversation_TextCopied), elevatedLayout: true, animateInAsReplacement: false, action: { _ in return false }), nil)
-                                },
-                                translateChat: nil
-                            )
-                            self.present(controller, nil)
-                        }
-                    }))
+                    let controller = await TextProcessingScreen(
+                        context: context,
+                        mode: .translate(fromLanguage: language, applyResult: nil),
+                        inputText: .plain(text: text, entities: []),
+                        copyResult: { [weak self] text in
+                            storeComposedRichMessageInPasteboard(text)
+                            self?.present(UndoOverlayController(presentationData: presentationData, content: .copy(text: strings.Conversation_TextCopied), elevatedLayout: true, animateInAsReplacement: false, action: { _ in return false }), nil)
+                        },
+                        translateChat: nil
+                    )
+                    self.present(controller, nil)
                 }
-                
-                let controller = makeContextMenuController(actions: actions)
-                controller.dismissed = { [weak self] in
-                    self?.updateTextSelectionRects([], text: nil)
-                }
-                self?.present(controller, ContextMenuControllerPresentationArguments(sourceNodeAndRect: { [weak self] in
-                    if let strongSelf = self {
-                        return (strongSelf.scrollNode, coveringRect.insetBy(dx: -3.0, dy: -3.0), strongSelf.wrapperNode, strongSelf.wrapperNode.bounds)
-                    } else {
-                        return nil
-                    }
-                }))
             })
-            
-            textSelectionNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.18)
-        } else if let textSelectionNode = self.textSelectionNode {
-            self.textSelectionNode = nil
-            textSelectionNode.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.18, removeOnCompletion: false, completion: { [weak textSelectionNode] _ in
-                textSelectionNode?.removeFromSupernode()
-            })
+        case .speak, .quote:
+            break
         }
     }
     

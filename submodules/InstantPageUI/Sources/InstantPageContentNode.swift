@@ -448,8 +448,12 @@ public final class InstantPageContentNode : ASDisplayNode, InstantPageExternalMe
         }
         return nil
     }
-    
-    
+
+    func selectableTextEntries() -> [InstantPageMultiTextAdapter.Entry] {
+        return instantPageSelectableTextEntries(items: self.currentLayout.items, effectiveFrame: { self.effectiveFrameForItem($0) }, scrollableContentOffset: { self.scrollableContentOffset(item: $0) }, detailsNode: { self.nodeForDetailsItem($0) })
+    }
+
+
     func tapActionAtPoint(_ point: CGPoint) -> TapLongTapOrDoubleTapGestureRecognizerAction {
         for item in self.currentLayout.items {
             let frame = self.effectiveFrameForItem(item)

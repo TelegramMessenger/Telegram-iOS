@@ -182,4 +182,8 @@ final class InstantPageScrollableFormulaItem: InstantPageScrollableItem {
     func textItemAtLocation(_ location: CGPoint) -> (InstantPageTextItem, CGPoint)? {
         return nil
     }
+
+    func selectableTextItems() -> [(item: InstantPageTextItem, origin: CGPoint)] {
+        return []
+    }
 }

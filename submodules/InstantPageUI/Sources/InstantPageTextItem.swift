@@ -816,6 +816,11 @@ final class InstantPageScrollableTextItem: InstantPageScrollableItem {
         }
         return nil
     }
+
+    func selectableTextItems() -> [(item: InstantPageTextItem, origin: CGPoint)] {
+        // `InstantPageScrollableNode` draws the content `horizontalInset` in, and `drawInTile` the text at its frame.
+        return [(item: self.item, origin: CGPoint(x: self.horizontalInset + self.item.frame.minX, y: self.item.frame.minY))]
+    }
 }
 
 /// True when `text` draws nothing but custom emoji (whitespace aside), used to decide whether a

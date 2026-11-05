@@ -175,7 +175,21 @@ public final class InstantPageDetailsNode: ASDisplayNode, InstantPageNode {
         }
         return nil
     }
-    
+
+    /// The title's text and, while expanded, the content's, in this node's coordinates (`instantPageSelectableTextEntries`).
+    public func selectableTextEntries() -> [InstantPageMultiTextAdapter.Entry] {
+        var result: [InstantPageMultiTextAdapter.Entry] = []
+        for case let item as InstantPageTextItem in self.item.titleItems {
+            result.append(InstantPageMultiTextAdapter.Entry(item: item, frameOrigin: self.titleTileNode.frame.origin.offsetBy(dx: item.frame.minX, dy: item.frame.minY)))
+        }
+        if self.expanded {
+            for entry in self.contentNode.selectableTextEntries() {
+                result.append(InstantPageMultiTextAdapter.Entry(item: entry.item, frameOrigin: entry.frameOrigin.offsetBy(dx: self.contentNode.frame.minX, dy: self.contentNode.frame.minY)))
+            }
+        }
+        return result
+    }
+
     public func tapActionAtPoint(_ point: CGPoint) -> TapLongTapOrDoubleTapGestureRecognizerAction {
         if self.titleTileNode.frame.contains(point) {
             if self.item.linkSelectionRects(at: point).isEmpty {

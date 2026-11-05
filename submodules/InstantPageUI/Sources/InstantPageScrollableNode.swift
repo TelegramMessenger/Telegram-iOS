@@ -11,6 +11,8 @@ public protocol InstantPageScrollableItem: AnyObject, InstantPageItem {
     var isRTL: Bool { get }
     
     func textItemAtLocation(_ location: CGPoint) -> (InstantPageTextItem, CGPoint)?
+    /// The text items this block draws, in reading order, each with its origin in the block's unscrolled frame.
+    func selectableTextItems() -> [(item: InstantPageTextItem, origin: CGPoint)]
 }
 
 private final class InstantPageScrollableContentNodeParameters: NSObject {
