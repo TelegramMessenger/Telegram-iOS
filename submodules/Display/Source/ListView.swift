@@ -112,9 +112,21 @@ public let listViewAccessibilityFocusPeek: CGFloat = 22.0
 /// stays. VoiceOver's swipe only moves to an element that is on screen, and a list is not a scroll view it could scroll
 /// itself, so the row comes into view between `visibleMinY` and `visibleMaxY` (the content area, inside the insets) with
 /// `peekAfter` of the band left for the next row when moving `forward`, `peekBefore` for the previous one otherwise
-/// (zero at the first or last row). A row taller than the band shows its far edge in the direction of travel.
-public func listViewAccessibilityFocusScrollPosition(itemFrame: CGRect, visibleMinY: CGFloat, visibleMaxY: CGFloat, forward: Bool, peekBefore: CGFloat = listViewAccessibilityFocusPeek, peekAfter: CGFloat = listViewAccessibilityFocusPeek) -> ListViewScrollPosition? {
+/// (zero at the first or last row). A row taller than the band shows its far edge in the direction of travel, or, when
+/// VoiceOver focused an element inside it (`focusedFrame`, in list space; an inline button under a long post), that
+/// element with what follows it in the row or after it, the position still naming the row.
+public func listViewAccessibilityFocusScrollPosition(itemFrame: CGRect, focusedFrame: CGRect? = nil, visibleMinY: CGFloat, visibleMaxY: CGFloat, forward: Bool, peekBefore: CGFloat = listViewAccessibilityFocusPeek, peekAfter: CGFloat = listViewAccessibilityFocusPeek) -> ListViewScrollPosition? {
     let fits = itemFrame.height <= visibleMaxY - visibleMinY - peekBefore - peekAfter
+    if !fits, let focusedFrame, focusedFrame.height <= visibleMaxY - visibleMinY - 2.0 * listViewAccessibilityFocusPeek {
+        switch listViewAccessibilityFocusScrollPosition(itemFrame: focusedFrame, visibleMinY: visibleMinY, visibleMaxY: visibleMaxY, forward: forward) {
+        case let .top(offset):
+            return .top(offset - (focusedFrame.minY - itemFrame.minY))
+        case let .bottom(offset):
+            return .bottom(offset + (itemFrame.maxY - focusedFrame.maxY))
+        default:
+            return nil
+        }
+    }
     if fits {
         let minY = visibleMinY + (forward ? 0.0 : peekBefore)
         let maxY = visibleMaxY - (forward ? peekAfter : 0.0)
@@ -5289,10 +5301,11 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     
     private var lastAccessibilityFocusedIndex: Int?
 
-    /// VoiceOver focused `node` (`ListViewItemNode.accessibilityElementDidBecomeFocused`): scrolls it into view with the
-    /// row after it, in the direction VoiceOver is moving, showing at the edge, so the next swipe has an element on screen
-    /// to move to. The direction is guessed from the previously focused row.
-    public func ensureItemNodeVisibleForAccessibilityFocus(_ node: ListViewItemNode) {
+    /// VoiceOver focused `node` (`ListViewItemNode.accessibilityElementDidBecomeFocused`), or `focusedFrame` (window
+    /// coordinates) inside it: scrolls it into view with the row after it, in the direction VoiceOver is moving, showing at
+    /// the edge, so the next swipe has an element on screen to move to. The direction is guessed from the previously
+    /// focused row.
+    public func ensureItemNodeVisibleForAccessibilityFocus(_ node: ListViewItemNode, focusedFrame: CGRect?) {
         guard let index = node.index else {
             return
         }
@@ -5300,6 +5313,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         self.lastAccessibilityFocusedIndex = index
         guard let position = listViewAccessibilityFocusScrollPosition(
             itemFrame: node.apparentFrame,
+            focusedFrame: focusedFrame.flatMap { self.view.convert($0, from: nil) },
             visibleMinY: self.insets.top,
             visibleMaxY: self.visibleSize.height - self.insets.bottom,
             forward: forward,

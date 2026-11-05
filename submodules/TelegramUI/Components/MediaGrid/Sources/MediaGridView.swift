@@ -485,6 +485,8 @@ public final class MediaGridView: UIView {
 
     public func reloadData() {
         self.accessibilityItemElements.removeAll()
+        self.accessibilityElementsCache = nil
+        self.lastAccessibilityFocusedIndex = nil
         self.stopScrollAnimation()
         self.endInteraction()
         self.rotationAnchor = nil
@@ -2293,9 +2295,16 @@ public final class MediaGridView: UIView {
 
     /// VoiceOver: how the item at an index reads, or nil to leave it out. The cells are layers, so without it the grid's
     /// items are not in the accessibility tree at all.
-    public var accessibilityItem: ((Int) -> AccessibilityItem?)?
+    public var accessibilityItem: ((Int) -> AccessibilityItem?)? {
+        didSet {
+            self.accessibilityElementsCache = nil
+        }
+    }
     private var accessibilityItemElements: [Int: MediaGridAccessibilityElement] = [:]
     private var lastAccessibilityFocusedIndex: Int?
+    /// The last answer, for the rest of the run loop turn at the same offset and size: UIKit asks for the whole list
+    /// once per `accessibilityElementCount` / `accessibilityElementAtIndex:`.
+    private var accessibilityElementsCache: (offset: CGFloat, size: CGSize, elements: [Any])?
 
     /// The part of the grid VoiceOver reads, in view coordinates: inside the insets the host covers, and on screen.
     private func accessibilityVisibleRect(_ layout: MediaGridLayout) -> CGRect? {
@@ -2318,7 +2327,11 @@ public final class MediaGridView: UIView {
         get {
             guard let accessibilityItem = self.accessibilityItem, let layout = self.gridLayout, self.transition == nil, layout.count > 0, let visibleRect = self.accessibilityVisibleRect(layout) else {
                 self.accessibilityItemElements.removeAll()
+                self.accessibilityElementsCache = nil
                 return super.accessibilityElements
+            }
+            if let cache = self.accessibilityElementsCache, cache.offset == self.engine.offset, cache.size == self.bounds.size {
+                return cache.elements
             }
             let host = self.engine.contentHost.frame
             var contentRect = visibleRect.offsetBy(dx: -host.minX, dy: self.engine.offset - host.minY)
@@ -2335,7 +2348,7 @@ public final class MediaGridView: UIView {
             }
             var validIndices = Set<Int>()
             for index in layout.indexRange(intersecting: contentRect) {
-                guard let frame = self.frameForItem(at: index), let description = accessibilityItem(index) else {
+                guard let frame = self.frameForItem(at: index), accessibilityItem(index) != nil else {
                     continue
                 }
                 validIndices.insert(index)
@@ -2343,17 +2356,8 @@ public final class MediaGridView: UIView {
                 if let current = self.accessibilityItemElements[index] {
                     element = current
                 } else {
-                    element = MediaGridAccessibilityElement(accessibilityContainer: self)
+                    element = MediaGridAccessibilityElement(grid: self, index: index)
                     self.accessibilityItemElements[index] = element
-                }
-                element.accessibilityLabel = description.label
-                element.accessibilityValue = description.value
-                element.accessibilityTraits = description.traits
-                element.accessibilityCustomActions = description.customActions.isEmpty ? nil : description.customActions
-                element.accessibilityFrameInContainerSpace = frame
-                element.activate = description.activate
-                element.focused = { [weak self] in
-                    self?.accessibilityItemDidBecomeFocused(index)
                 }
                 elements.append((frame, element))
             }
@@ -2366,7 +2370,12 @@ public final class MediaGridView: UIView {
                 }
                 return lhs.frame.minX < rhs.frame.minX
             })
-            return elements.map(\.element)
+            let result = elements.map(\.element)
+            self.accessibilityElementsCache = (self.engine.offset, self.bounds.size, result)
+            RunLoop.main.perform { [weak self] in
+                self?.accessibilityElementsCache = nil
+            }
+            return result
         } set(value) {
             super.accessibilityElements = value
         }
@@ -2374,7 +2383,7 @@ public final class MediaGridView: UIView {
 
     /// VoiceOver focused an item: its row comes fully into view with the row after it, in the direction VoiceOver is
     /// moving, showing at the edge, so the next swipe has an element on screen to move to.
-    private func accessibilityItemDidBecomeFocused(_ index: Int) {
+    fileprivate func accessibilityItemDidBecomeFocused(_ index: Int) {
         guard let layout = self.gridLayout, !self.isZooming, let visibleRect = self.accessibilityVisibleRect(layout), let viewFrame = self.frameForItem(at: index) else {
             return
         }
@@ -2413,7 +2422,8 @@ public final class MediaGridView: UIView {
             guard let element = element as? MediaGridAccessibilityElement else {
                 return false
             }
-            return visibleRect.contains(CGPoint(x: element.accessibilityFrameInContainerSpace.midX, y: element.accessibilityFrameInContainerSpace.midY))
+            let frame = element.accessibilityFrameInContainerSpace
+            return visibleRect.contains(CGPoint(x: frame.midX, y: frame.midY))
         })
         UIAccessibility.post(notification: .layoutChanged, argument: first)
         return true
@@ -2486,16 +2496,76 @@ private final class MediaGridPinchDelegate: NSObject, UIGestureRecognizerDelegat
     }
 }
 
+/// One grid item for VoiceOver. Everything is read from the grid when asked, so the element follows the item: its
+/// selection right after an activation picks it, its frame right after a focus scroll.
 private final class MediaGridAccessibilityElement: UIAccessibilityElement {
-    var activate: (() -> Bool)?
-    var focused: (() -> Void)?
+    private weak var grid: MediaGridView?
+    private let index: Int
+
+    init(grid: MediaGridView, index: Int) {
+        self.grid = grid
+        self.index = index
+        super.init(accessibilityContainer: grid)
+    }
+
+    private var item: MediaGridView.AccessibilityItem? {
+        return self.grid?.accessibilityItem?(self.index)
+    }
+
+    override var accessibilityLabel: String? {
+        get {
+            return self.item?.label
+        } set(value) {
+        }
+    }
+
+    override var accessibilityValue: String? {
+        get {
+            return self.item?.value
+        } set(value) {
+        }
+    }
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get {
+            return self.item?.traits ?? .none
+        } set(value) {
+        }
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            guard let actions = self.item?.customActions, !actions.isEmpty else {
+                return nil
+            }
+            return actions
+        } set(value) {
+        }
+    }
+
+    override var accessibilityFrameInContainerSpace: CGRect {
+        get {
+            return self.grid?.frameForItem(at: self.index) ?? .zero
+        } set(value) {
+        }
+    }
+
+    override var accessibilityFrame: CGRect {
+        get {
+            guard let grid = self.grid, let frame = grid.frameForItem(at: self.index) else {
+                return .zero
+            }
+            return UIAccessibility.convertToScreenCoordinates(frame, in: grid)
+        } set(value) {
+        }
+    }
 
     override func accessibilityActivate() -> Bool {
-        return self.activate?() ?? false
+        return self.item?.activate() ?? false
     }
 
     override func accessibilityElementDidBecomeFocused() {
         super.accessibilityElementDidBecomeFocused()
-        self.focused?()
+        self.grid?.accessibilityItemDidBecomeFocused(self.index)
     }
 }

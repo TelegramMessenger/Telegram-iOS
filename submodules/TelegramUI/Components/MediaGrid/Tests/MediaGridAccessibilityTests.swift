@@ -84,17 +84,30 @@ final class MediaGridAccessibilityTests: XCTestCase {
         XCTAssertGreaterThan(view.contentOffset, 0.0)
     }
 
-    func testActivationCallsDescription() {
+    /// Activation picks the item, and the same element reads it as selected at once: VoiceOver re-reads the focused
+    /// element, not the list.
+    func testActivationUpdatesTheFocusedElement() {
         let view = self.makeView(count: 30)
-        var activated: [Int] = []
+        var selected = Set<Int>()
         view.accessibilityItem = { index in
-            return MediaGridView.AccessibilityItem(label: "item \(index)", activate: {
-                activated.append(index)
+            return MediaGridView.AccessibilityItem(label: "item \(index)", traits: selected.contains(index) ? [.button, .selected] : .button, activate: {
+                selected.insert(index)
                 return true
             })
         }
-        let elements = self.itemElements(view)
-        XCTAssertTrue(elements[4].accessibilityActivate())
-        XCTAssertEqual(activated, [4])
+        let element = self.itemElements(view)[4]
+        XCTAssertFalse(element.accessibilityTraits.contains(.selected))
+        XCTAssertTrue(element.accessibilityActivate())
+        XCTAssertEqual(selected, [4])
+        XCTAssertTrue(element.accessibilityTraits.contains(.selected))
+    }
+
+    /// An element's frame follows its item when the grid scrolls (a focus scroll moves the item under VoiceOver's cursor).
+    func testElementFrameFollowsScrolling() {
+        let view = self.makeView(count: 100)
+        let element = self.itemElements(view)[0]
+        let before = element.accessibilityFrameInContainerSpace
+        view.setContentOffset(100.0)
+        XCTAssertEqual(element.accessibilityFrameInContainerSpace.minY, before.minY - 100.0, accuracy: 0.001)
     }
 }

@@ -1709,7 +1709,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     private var lastAccessibilityFocusedIndex: Int?
     private weak var lastAccessibilityFocusedNode: ListViewItemNode?
 
-    func accessibilityItemNodeDidBecomeFocused(_ node: ListViewItemNode) {
+    func accessibilityItemNodeDidBecomeFocused(_ node: ListViewItemNode, focusedFrame: CGRect?) {
         guard let index = self.loadedIndex(of: node), let frame = self.loadedFrame(of: node) else {
             return
         }
@@ -1718,6 +1718,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         self.lastAccessibilityFocusedNode = node
         guard let position = listViewAccessibilityFocusScrollPosition(
             itemFrame: frame,
+            focusedFrame: focusedFrame.flatMap { self.coreList.convert($0, from: nil) },
             visibleMinY: self.currentInsets.top,
             visibleMaxY: self.currentSize.height - self.currentInsets.bottom,
             forward: forward,

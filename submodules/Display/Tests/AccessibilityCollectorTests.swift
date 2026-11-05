@@ -238,7 +238,7 @@ final class AccessibilityCollectorTests: XCTestCase {
         XCTAssertEqual(self.labels(of: listView.view), self.visibleAndEdgeRowLabels(listView))
     }
 
-    /// Focusing the exposed row below the bottom edge scrolls it into view (`ensureItemNodeVisible`), and the row after
+    /// Focusing the exposed row below the bottom edge scrolls it into view (`ensureItemNodeVisibleForAccessibilityFocus`), and the row after
     /// it becomes the new edge row in the tree.
     func testFocusingEdgeRowScrollsItIntoView() {
         let listView = self.makeListView(rowCount: 20)
@@ -306,6 +306,12 @@ final class AccessibilityCollectorTests: XCTestCase {
         XCTAssertEqual(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: 100.0, width: 400.0, height: 500.0), visibleMinY: band.0, visibleMaxY: band.1, forward: true), .bottom(-22.0))
         XCTAssertEqual(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: -400.0, width: 400.0, height: 500.0), visibleMinY: band.0, visibleMaxY: band.1, forward: false), .top(22.0))
         XCTAssertNil(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: -300.0, width: 400.0, height: 500.0), visibleMinY: band.0, visibleMaxY: band.1, forward: true))
+        // An element inside a row taller than the band (a button under a long post): that element comes in with what
+        // follows it, and the position names the row (its bottom 38 pt below the band puts the button's bottom at 278).
+        let tallRow = CGRect(x: 0.0, y: -400.0, width: 400.0, height: 1000.0)
+        XCTAssertEqual(listViewAccessibilityFocusScrollPosition(itemFrame: tallRow, focusedFrame: CGRect(x: 0.0, y: 500.0, width: 400.0, height: 40.0), visibleMinY: band.0, visibleMaxY: band.1, forward: false), .bottom(38.0))
+        XCTAssertEqual(listViewAccessibilityFocusScrollPosition(itemFrame: tallRow, focusedFrame: CGRect(x: 0.0, y: -300.0, width: 400.0, height: 40.0), visibleMinY: band.0, visibleMaxY: band.1, forward: true), .top(-78.0))
+        XCTAssertNil(listViewAccessibilityFocusScrollPosition(itemFrame: tallRow, focusedFrame: CGRect(x: 0.0, y: 100.0, width: 400.0, height: 40.0), visibleMinY: band.0, visibleMaxY: band.1, forward: true))
         // No row before the first one: nothing to show above it.
         XCTAssertNil(listViewAccessibilityFocusScrollPosition(itemFrame: CGRect(x: 0.0, y: 0.0, width: 400.0, height: 76.0), visibleMinY: band.0, visibleMaxY: band.1, forward: false, peekBefore: 0.0))
     }

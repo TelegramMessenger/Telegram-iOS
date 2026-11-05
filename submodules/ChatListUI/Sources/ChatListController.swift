@@ -7542,7 +7542,7 @@ private final class ChatListLocationContext {
     
     /// VoiceOver: the connection status the title shows ("Connecting...", "Updating...", "Waiting for network...") is
     /// announced once it has lasted two seconds, so the short "Updating..." after every return to the app stays quiet;
-    /// a status is announced once until the app is back online. The title reads it too.
+    /// the same status is not announced twice in a row until the app is back online. The title reads it too.
     private func updateNetworkStatusAnnouncement(status: String?) {
         if status == self.pendingNetworkStatusAnnouncement {
             return
