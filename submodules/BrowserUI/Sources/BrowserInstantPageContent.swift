@@ -483,6 +483,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
             }
             updateVisibleItems = true
             self.updateTextSelectionFrames()
+            self.updateTextSelectionHighlightArea()
         }
         
         if resetContentOffset {
@@ -751,7 +752,9 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
                         self.visibleItemsWithNodes[itemIndex] = newNode
                         itemNode = newNode
                         self.configureExternalMediaDimensionsUpdates(for: newNode)
-                        self.textSelectionItemNodeUpdated(newNode)
+                        if newNode is InstantPageDetailsNode {
+                            self.textSelectionItemNodeUpdated()
+                        }
                         
                         if let itemNode = itemNode as? InstantPageDetailsNode {
                             itemNode.requestLayoutUpdate = { [weak self] animated in
@@ -850,7 +853,14 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
             if !visibleItemIndices.contains(index) {
                 removeItemIndices.append(index)
                 itemNode.removeFromSupernode()
-                self.textSelectionItemNodeUpdated(itemNode)
+                if let scrollableNode = itemNode as? InstantPageScrollableNode {
+                    // It comes back at its initial scroll, where an unloaded block is measured.
+                    if scrollableNode.contentOffset != instantPageScrollableInitialContentOffset(scrollableNode.item) {
+                        self.textSelectionItemNodeUpdated()
+                    }
+                } else if itemNode is InstantPageDetailsNode {
+                    self.textSelectionItemNodeUpdated()
+                }
             } else {
                 var itemFrame = itemNode.frame
                 let itemThreshold: CGFloat = 200.0
@@ -1853,10 +1863,10 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         textSelectionNode.highlightAreaNode.frame = contentFrame
     }
     
-    /// A table or details node loading or unloading moves the text it holds (a table's horizontal scroll, a details
-    /// block's real height): the selection is re-measured at the end of this `updateVisibleItems`.
-    private func textSelectionItemNodeUpdated(_ itemNode: InstantPageNode) {
-        if self.textSelectionNode != nil, itemNode is InstantPageScrollableNode || itemNode is InstantPageDetailsNode {
+    /// A details node loading or unloading, or a scrolled table unloading, moves the text it holds (a details block's
+    /// real height, a table's horizontal scroll): the selection is re-measured at the end of this `updateVisibleItems`.
+    private func textSelectionItemNodeUpdated() {
+        if self.textSelectionNode != nil {
             self.textSelectionNeedsRelayout = true
         }
     }
