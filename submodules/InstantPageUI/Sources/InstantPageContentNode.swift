@@ -363,7 +363,7 @@ public final class InstantPageContentNode : ASDisplayNode, InstantPageExternalMe
     }
     
     func scrollableContentOffset(item: InstantPageScrollableItem) -> CGPoint {
-        var contentOffset = CGPoint()
+        var contentOffset = instantPageScrollableInitialContentOffset(item)
         for (_, itemNode) in self.visibleItemsWithNodes {
             if let itemNode = itemNode as? InstantPageScrollableNode, itemNode.item === item {
                 contentOffset = itemNode.contentOffset
@@ -450,7 +450,7 @@ public final class InstantPageContentNode : ASDisplayNode, InstantPageExternalMe
     }
 
     func selectableTextEntries() -> [InstantPageMultiTextAdapter.Entry] {
-        return instantPageSelectableTextEntries(items: self.currentLayout.items, effectiveFrame: { self.effectiveFrameForItem($0) }, scrollableContentOffset: { self.scrollableContentOffset(item: $0) }, detailsNode: { self.nodeForDetailsItem($0) })
+        return instantPageSelectableTextEntries(items: self.currentLayout.items, effectiveFrame: { self.effectiveFrameForItem($0) }, scrollableContentOffset: { self.scrollableContentOffset(item: $0) }, detailsNode: { self.nodeForDetailsItem($0) }, isDetailsExpanded: { self.currentExpandedDetails?[$0.index] ?? $0.initiallyExpanded })
     }
 
 

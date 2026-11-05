@@ -291,6 +291,10 @@ public final class TextSelectionNode: ASDisplayNode {
     /// Share is offered for any selection, not only the whole text: for a host whose text is a page rather than a
     /// message, which has no other way to share an excerpt.
     public var enableShareForPartialSelection: Bool = false
+    /// The area, in this node's coordinates, whose part of the selection is drawn; nil draws all of it. The highlight is
+    /// one bitmap spanning the rects it draws, so a host whose text is far taller than the screen (a page) limits it to
+    /// around the visible area and calls `updateHighlightArea()` when that moves.
+    public var highlightArea: (() -> CGRect?)?
     public var enableAutomaticScrolling: Bool = true
     public var cancelSelectionOnOutsideTap: Bool = false
     
@@ -672,7 +676,7 @@ public final class TextSelectionNode: ASDisplayNode {
                 self.highlightAreaNode.addSubnode(highlightOverlay)
             }
             highlightOverlay.frame = self.bounds
-            highlightOverlay.updateRects(rects)
+            highlightOverlay.updateRects(self.drawnHighlightRects(rects))
             if let image = self.leftKnob.image {
                 self.leftKnob.frame = CGRect(origin: CGPoint(x: floor(startEdge.x - image.size.width / 2.0), y: startEdge.y - self.theme.knobDiameter), size: CGSize(width: image.size.width, height: self.theme.knobDiameter + startEdge.height))
                 self.rightKnob.frame = CGRect(origin: CGPoint(x: floor(endEdge.x - image.size.width / 2.0), y: endEdge.y), size: CGSize(width: image.size.width, height: self.theme.knobDiameter + endEdge.height))
@@ -710,6 +714,19 @@ public final class TextSelectionNode: ASDisplayNode {
             self.leftKnob.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.18)
             self.rightKnob.alpha = 0.0
             self.rightKnob.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.18)
+        }
+    }
+    
+    private func drawnHighlightRects(_ rects: [CGRect]) -> [CGRect] {
+        guard let area = self.highlightArea?() else {
+            return rects
+        }
+        return rects.filter { $0.intersects(area) }
+    }
+    
+    public func updateHighlightArea() {
+        if let highlightOverlay = self.highlightOverlay, let currentRects = self.currentRects {
+            highlightOverlay.updateRects(self.drawnHighlightRects(currentRects))
         }
     }
     

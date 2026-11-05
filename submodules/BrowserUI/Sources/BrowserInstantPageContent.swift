@@ -58,6 +58,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     private var linkHighlightingNode: LinkHighlightingNode?
     private var textSelectionNode: TextSelectionNode?
     private var textSelectionAdapter: InstantPageMultiTextAdapter?
+    private var textSelectionHighlightArea: CGRect?
     
     var currentLayout: InstantPageLayout?
     var currentLayoutTiles: [InstantPageTile] = []
@@ -874,6 +875,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         self.updateVisibleItems(visibleBounds: self.scrollNode.view.bounds)
+        self.updateTextSelectionHighlightArea()
         self.updateScrollingOffset(isReset: false, transition: .immediate)
     }
     
@@ -925,7 +927,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     }
     
     private func scrollableContentOffset(item: InstantPageScrollableItem) -> CGPoint {
-        var contentOffset = CGPoint()
+        var contentOffset = instantPageScrollableInitialContentOffset(item)
         for (_, itemNode) in self.visibleItemsWithNodes {
             if let itemNode = itemNode as? InstantPageScrollableNode, itemNode.item === item {
                 contentOffset = itemNode.contentOffset
@@ -1764,13 +1766,15 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
             items: currentLayout.items,
             effectiveFrame: { self.effectiveFrameForItem($0) },
             scrollableContentOffset: { self.scrollableContentOffset(item: $0) },
-            detailsNode: { self.nodeForDetailsItem($0) }
+            detailsNode: { self.nodeForDetailsItem($0) },
+            isDetailsExpanded: { self.currentExpandedDetails?[$0.index] ?? $0.initiallyExpanded }
         )
         guard !entries.isEmpty else {
             return
         }
         
-        let contentFrame = CGRect(origin: CGPoint(), size: self.scrollNode.view.contentSize)
+        let contentSize = self.scrollNode.view.contentSize
+        let contentFrame = CGRect(origin: CGPoint(), size: contentSize)
         let adapter = InstantPageMultiTextAdapter(entries: entries)
         adapter.frame = contentFrame
         self.scrollNode.addSubnode(adapter)
@@ -1782,7 +1786,8 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
             strings: self.presentationData.strings,
             textNodeOrView: .node(adapter),
             updateIsActive: { [weak self] isActive in
-                if !isActive {
+                // A long press that found no character under it selects nothing but still reports itself active.
+                if !isActive || self?.textSelectionNode?.getSelection() == nil {
                     self?.endTextSelection(animated: true)
                 }
             },
@@ -1797,7 +1802,12 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
             }
         )
         textSelectionNode.enableShareForPartialSelection = true
-        textSelectionNode.frame = contentFrame
+        textSelectionNode.highlightArea = { [weak self] in
+            return self?.textSelectionHighlightArea
+        }
+        self.textSelectionHighlightArea = self.currentTextSelectionHighlightArea()
+        // Down through the footer too, so that a tap below a short page also ends the selection.
+        textSelectionNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: contentSize.width, height: contentSize.height + self.scrollNode.bounds.height))
         // Above the tiles, which are opaque, and the item nodes; it must not take the touches of what it covers.
         textSelectionNode.highlightAreaNode.isUserInteractionEnabled = false
         textSelectionNode.highlightAreaNode.frame = contentFrame
@@ -1808,11 +1818,32 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         textSelectionNode.beginSelection(at: location)
     }
     
+    /// Three screens around the visible one: the highlight is a bitmap spanning what it draws, so selecting a whole long
+    /// article would otherwise allocate one the size of the article.
+    private func currentTextSelectionHighlightArea() -> CGRect {
+        let bounds = self.scrollNode.view.bounds
+        return bounds.insetBy(dx: 0.0, dy: -bounds.height)
+    }
+    
+    private func updateTextSelectionHighlightArea() {
+        guard let textSelectionNode = self.textSelectionNode else {
+            return
+        }
+        // Redrawn once the visible area nears the edge of the drawn one, not on every scroll step.
+        let bounds = self.scrollNode.view.bounds
+        if let area = self.textSelectionHighlightArea, area.contains(bounds.insetBy(dx: 0.0, dy: -bounds.height * 0.5)) {
+            return
+        }
+        self.textSelectionHighlightArea = self.currentTextSelectionHighlightArea()
+        textSelectionNode.updateHighlightArea()
+    }
+    
     private func endTextSelection(animated: Bool) {
         guard let textSelectionNode = self.textSelectionNode else {
             return
         }
         self.textSelectionNode = nil
+        self.textSelectionHighlightArea = nil
         let adapter = self.textSelectionAdapter
         self.textSelectionAdapter = nil
         
