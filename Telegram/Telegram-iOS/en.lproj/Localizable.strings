@@ -6250,6 +6250,12 @@ Sorry for the inconvenience.";
 "VoiceOver.ChatList.Muted" = "Muted";
 "VoiceOver.ChatList.UnreadMentions" = "Unread mentions";
 "VoiceOver.ChatList.UnreadReactions" = "Unread reactions";
+"VoiceOver.Chat.GoToBottom" = "Go to bottom";
+"VoiceOver.Chat.NextResult" = "Next result";
+"VoiceOver.Chat.PreviousResult" = "Previous result";
+"VoiceOver.Chat.NextMention" = "Next mention";
+"VoiceOver.Chat.NextReaction" = "Next reaction";
+"VoiceOver.Chat.NextPollVote" = "Next poll vote";
 "VoiceOver.ChatList.ShowStoriesHint" = "Double tap to show stories";
 
 "VoiceOver.Chat.Profile" = "Profile";
