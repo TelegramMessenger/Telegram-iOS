@@ -162,7 +162,7 @@ runs over SCTP:
 | 10.0.0 | `InstanceV2ReferenceImpl` | no |
 | **11.0.0** | `InstanceV2ReferenceImpl` | yes |
 | **12.0.0, 13.0.0** | `InstanceV2Impl` | yes, unless `network_signaling_nosctp` |
-| **14.0.0** | `InstanceV2CompatImpl` | yes, unless `network_signaling_nosctp` (on `dev/android`, always) |
+| 14.0.0 | `InstanceV2CompatImpl` | no: 8.0.0's framing (`network_kcp_experiment` moves it onto SCTP); `dev/android`'s CompatImpl still runs 13.0.0's framing without SCTP |
 | **18.0.0, 19.0.0** | `CallCoreHost` | yes |
 
 Mind the names: `InstanceV2ReferenceImpl`'s "V2" signaling is the SCTP one, `InstanceV2Impl`'s
@@ -189,8 +189,9 @@ arrive 0.4 s, then every 0.75 s.
 
 `network_signaling_nosctp` drops the SCTP layer altogether (`ExternalSignalingConnection`, same
 gzip + `encryptRawPacket` framing). It changes the wire, so every engine that speaks 13.0.0's
-signaling must honour it: until 2026-10-27 `InstanceV2CompatImpl` ignored it, and a 14.0.0 ↔ 13.0.0
-call under the flag never connected (one side sent SCTP INITs the other could not parse).
+signaling must honour it: `InstanceV2CompatImpl` does wherever it runs that framing (13.0.0, or any
+version under `network_kcp_experiment`); a side that ignored it sent SCTP INITs its peer could not
+parse.
 
 Key files:
 - `tgcalls/v2/CustomDcSctpSocket.h/.cpp` — patched `DcSctpSocket` copy
@@ -200,41 +201,53 @@ Key files:
 
 A 13.0.0-protocol endpoint whose media engine is a WebRTC PeerConnection. It speaks `InstanceV2Impl`'s
 signaling (`InitialSetupMessage`, `NegotiateChannelsMessage`, `CandidatesMessage`, `MediaStateMessage`)
-and interoperates with itself and with `InstanceV2Impl` under the **same call version**: constructed
-as 7.0.0, 8.0.0, 9.0.0, 12.0.0 or 13.0.0 it talks to an unchanged client of that version (since
-2026-10-27; before that it always used 13.0.0's framing, and 7.0.0/8.0.0/9.0.0 peers rejected every
-packet). Rewritten 2026-10-11, when it carried two-way media in no pairing (design record:
-telegram-ios `docs/superpowers/specs/2026-10-11-tgcalls-compatimpl-v2-protocol-design.md`).
+and interoperates with itself and with `InstanceV2Impl`. Under **its own version, 14.0.0, it speaks
+8.0.0's wire**: the server serves 14.0.0 to one end of a call and 8.0.0 (`InstanceV2Impl`) to the
+other, an A/B of this engine against unchanged 8.0.0 clients. Constructed as 7.0.0, 8.0.0, 9.0.0,
+12.0.0 or 13.0.0 (the CLI's `compat:` versions) it talks to an unchanged client of that version.
+Design record: telegram-ios `docs/superpowers/specs/2026-10-11-tgcalls-compatimpl-v2-protocol-design.md`.
 
-### Legacy call versions: the framing is chosen by `descriptor.version`
+### The framing is chosen by `descriptor.version`
 
 Only the signaling framing differs between `InstanceV2Impl`'s versions (`_signalingProtocolVersion`
 is its one version-dependent branch); messages, channel protocol and glare rules are the same since
 2022-03, before 8.0.0 existed, and the message parser is unchanged since 8.0.0 shipped (2022-05)
-apart from the rotation-field fix and the empty-ssrc-group check. CompatImpl mirrors the map:
+apart from the rotation-field fix and the empty-ssrc-group check. CompatImpl mirrors the map, and
+gives its own version the framing of the peer it is served against
+(`tgcalls/v2/CompatSignalingFraming.h`, pinned by `//submodules/TgVoipWebrtc:compat_signaling_framing_test`):
 
 | version | framing | transport |
 |---|---|---|
 | 7.0.0 | `encryptRawPacket`, no gzip | `ExternalSignalingConnection` |
-| 8.0.0, 9.0.0 | EncryptedConnection's reliable messages (`prepareForSendingRawMessage(msg, true)` / `handleIncomingRawPacket`, seq + acks + resends after 3–5 s), no gzip | `ExternalSignalingConnection` |
-| anything else (12.0.0, 13.0.0, **14.0.0**) | gzip + `encryptRawPacket` | SCTP, or bare under `network_signaling_nosctp` |
+| 8.0.0, 9.0.0, **14.0.0** | EncryptedConnection's reliable messages (`prepareForSendingRawMessage(msg, true)` / `handleIncomingRawPacket`, seq + acks + resends after 3–5 s), no gzip | `ExternalSignalingConnection` |
+| anything else (12.0.0, 13.0.0) | gzip + `encryptRawPacket` | SCTP, or bare under `network_signaling_nosctp` |
 
-`network_kcp_experiment` moves any version to the last row, as in `InstanceV2Impl`. **Unlike
-`InstanceV2Impl`'s map, an unknown version is V3, not V2**: copying its default would move every
-14.0.0 call to V2. 9.0.0 was SCTP-framed from 2022-05 to 2023-04, so a 9.0.0 client built in that
-window speaks V3 and will not interoperate (with `InstanceV2Impl` either).
+`network_kcp_experiment` moves any version to the last row, as in `InstanceV2Impl`; both ends get
+the same custom parameters, so it is how a 14.0.0 end talks to a 13.0.0 one. An unknown version is
+V3 here and V2 in `InstanceV2Impl`. 9.0.0 was SCTP-framed from 2022-05 to 2023-04, so a 9.0.0
+client built in that window speaks V3 and will not interoperate (with `InstanceV2Impl` either).
 
-**Routing is the server's and the registry's.** The server returns one version for both ends and
-`Meta::Create` builds whatever the client registered for it; `Meta::RegisterOne` keeps the *first*
-registration per version. Today the app registers `InstanceV2Impl` first and CompatImpl's
-`GetVersions` lists only 14.0.0, so an 8.0.0 call gets `InstanceV2Impl` until the registration says
-otherwise. The CLI runs CompatImpl under a version with `--version compat:8.0.0`.
+**Each end frames by its own version, and nothing in-band names the peer's.** Each end builds
+`library_versions[0]` of the `phoneCall` the server sends *it* (`CallSessionManager.swift`), and
+the server may send the two ends different versions, as its v8 + v14 A/B does. So a version's
+framing must be the framing of the peer it is served against. `Meta::Create` builds whatever the
+client registered for the version, and `Meta::RegisterOne` keeps the *first* registration: the app
+registers `InstanceV2Impl` first and CompatImpl's `GetVersions` lists only 14.0.0, so 8.0.0 always
+gets `InstanceV2Impl`. The CLI runs CompatImpl under another version with `--version compat:8.0.0`.
+
+**A 14.0.0 build without `CompatSignalingFraming.h` speaks 13.0.0's framing** (gzip over SCTP).
+Against an 8.0.0 end no message crosses either way: its side logs `DcSctpTransport…OnError(error=PARSE_FAILED`
+for every peer packet, the 8.0.0 side `ERROR! Bad incoming data hash.`, and the call ends
+not_inited whatever the network (every call of the 2026-11-06 production sample,
+`getlogstgcalls/analysis/FINDINGS-v14-v8.md`). It fails the same way against a 14.0.0 build that
+has the map. Serve 14.0.0 only to builds that have it: tgcalls `d96e244` or a cherry-pick of it.
 
 **The target is "compat + 8.0.0 no worse than 8.0.0 + 8.0.0"**, against clients that cannot change.
 `tools/cli/run-parity-tests.sh` measures exactly that (CompatImpl as caller and as callee against
-8 ↔ 8, per scenario: failures with a Fisher p, first audio and first video per side). Two
-CompatImpl defects stood between the framing alone and parity; both are fixed, and both are V2-only,
-so 14.0.0 is unchanged:
+8 ↔ 8, per scenario: failures with a Fisher p, first audio and first video per side); `-c 14.0.0`
+runs the served pairing, 14.0.0 against 8.0.0. Two CompatImpl defects stood between the framing
+alone and parity; both are fixed, and both are V2-only, so they apply to 14.0.0 and not to 12.0.0
+or 13.0.0:
 
 - **A message sent with nothing queued had no resend timer.** `EncryptedConnection` arms its 5 s
   resend timer only from a packet sent while an earlier message still waits for its ack
@@ -357,14 +370,17 @@ after a callee glare rollback), two signalled audio receive streams, no `Descrip
 `OPEN_ACK`, media state and frames both ways.
 
 ```bash
-# every pairing, join-time and mid-call cameras (callee at 3 s, caller at 5 s)
-tgcalls_cli --mode p2p --version 14.0.0 --version2 13.0.0 --duration 10 --video-late --log-file …
-tgcalls_cli --mode p2p --version 13.0.0 --version2 14.0.0 --duration 10 --video --log-file …
+# the served pairing, both roles, join-time and mid-call cameras (callee at 3 s, caller at 5 s)
+tgcalls_cli --mode p2p --version 14.0.0 --version2 8.0.0 --duration 10 --video-late --log-file …
+tgcalls_cli --mode p2p --version 8.0.0 --version2 14.0.0 --duration 10 --video --log-file …
+# against 13.0.0 (13.0.0's framing: compat:13.0.0, or 14.0.0 with network_kcp_experiment on both ends)
+tgcalls_cli --mode p2p --version compat:13.0.0 --version2 13.0.0 --duration 10 --video-late --log-file …
 # lossy signaling
 tgcalls_cli --mode p2p --version 14.0.0 --duration 25 --drop-rate 0.3 --delay 50-200 --video-late
 ```
 
-Measured 2026-10-11 (8 runs each): field-like delay (`--delay 100-300`) 8/8 in all six
+Measured 2026-10-11, when 14.0.0 ran 13.0.0's framing (the 14.0.0 ↔ 13.0.0 pairings are
+`compat:13.0.0` today; 8 runs each): field-like delay (`--delay 100-300`) 8/8 in all six
 pairing/video combinations; 30% loss with `--video`, audio-only, and 14 ↔ 14 `--video-late` 8/8;
 `network_use_mtproto` on both ends works in all three pairings (data channel included, zero DTLS
 handshakes). **Not exercised: the caller's ICE restart**, and with it every path that only a
@@ -391,9 +407,10 @@ is already true for a hostname with a port, so the gate it lifts never dropped a
 Ported 2026-10-27, from the other engines:
 
 - **13.0.0's signaling options**: `network_sctp_t1_init_ms` / `_t1_cookie_ms` / `_max_backoff_ms`
-  and `network_signaling_nosctp` (see "SCTP Signaling" above). With `--drop-rate 1.0` and the
-  timers set to 1500/3000 the caller's INITs now go out at 0, 1.5, 4.5, 7.5 s, as 13.0.0's do
-  (before: 0, 0.4, 1.17, 1.91 s, the defaults).
+  and `network_signaling_nosctp` (see "SCTP Signaling" above), read wherever CompatImpl runs 13.0.0's
+  framing (`compat:13.0.0`, or 14.0.0 under `network_kcp_experiment`; 14.0.0 alone has no SCTP).
+  With `--drop-rate 1.0` and the timers set to 1500/3000 the caller's INITs go out at 0, 1.5, 4.5,
+  7.5 s, as 13.0.0's do (the defaults: 0, 0.4, 1.17, 1.91 s).
 - **Mute stops the audio send stream** (`applyOutgoingAudioMuteState`, the sender's
   `encodings[0].active`), as 13.0.0's `OutgoingAudioChannel::setIsMuted` does and as
   `GroupInstanceReferenceImpl` was fixed to on 2026-09-15. A disabled track alone kept encoding and
@@ -409,7 +426,7 @@ Ported 2026-10-27, from the other engines:
   first `SetLocalDescription`, and the re-sent offer applies them to a new SSRC, whatever the mute
   state is by then. A callee that unmuted between its first offer and a glare stayed **silent for the
   rest of the call** (a callee muted in that window would send again). Reproduce:
-  13.0.0 → 14.0.0, `--delay 0-1200 --mute-participants 1 --unmute-after 3`, caller camera swept with
+  13.0.0 → compat:13.0.0, `--delay 0-1200 --mute-participants 1 --unmute-after 3`, caller camera swept with
   `--video-late-caller-ms 1000…4000` (the 13.0.0 caller's camera offer crosses the callee's first
   audio offer in ~27 of 31 runs): without the re-apply the callee's last audio SSRC never logs
   `AudioSendStream::Start` in 1, 17 and 11 of 31 runs for an unmute at 2, 3 and 4 s; with it, 0.
@@ -418,7 +435,7 @@ Ported 2026-10-27, from the other engines:
   to a screen share while its first offer was pending went out with the camera's encoding (1228800 bps, no
   frame-rate cap) for the rest of the call once a glare rolled that offer back. Each step reads the sender's
   encoding back and logs `a negotiation step reset the outgoing video encoding … applying it again` when it
-  differs. Reproduce: 13.0.0 → 14.0.0, `--delay 300-300 --video-late-caller-ms 4000 --video-late-callee-ms
+  differs. Reproduce: 13.0.0 → compat:13.0.0, `--delay 300-300 --video-late-caller-ms 4000 --video-late-callee-ms
   4000 --video-screen-callee-ms 4100` (the two camera offers cross): without the re-apply every later step
   reads 1228800 back, 5 of 5 runs (switch at 4050…4250 ms); with it, one reset right after the rollback and
   2000000 (the screen capture's cap) from then on. Camera-only and screen-only calls never log it.

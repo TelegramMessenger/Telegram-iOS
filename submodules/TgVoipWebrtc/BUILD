@@ -518,6 +518,19 @@ cc_test(
     deps = [":tgcalls_core"],
 )
 
+# InstanceV2CompatImpl's wire framing per call version (header-only, no WebRTC).
+cc_test(
+    name = "compat_signaling_framing_test",
+    srcs = [
+        "tgcalls/tgcalls/v2/CompatSignalingFramingTest.cpp",
+        "tgcalls/tgcalls/v2/CompatSignalingFraming.h",
+    ],
+    copts = [
+        "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
+        "-std=c++17",
+    ],
+)
+
 cc_test(
     name = "signaling_sctp_options_test",
     srcs = ["tgcalls/tgcalls/v2/SignalingSctpOptionsTest.cpp"],
