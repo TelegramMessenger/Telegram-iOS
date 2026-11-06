@@ -198,7 +198,8 @@ opaque action becomes `.disabled` (`Document.convertingUnsupportedButtonActions(
     becomes an empty paragraph; after a list the paragraph's own `\sa` counts too (WebKit drops a list's margin).
     `.blankLines` for the legacy composer's flattening paste, `.blankLinesBetweenBodyParagraphs` (none beside a heading
     or code block, decided once headings are known) for `RTFConversion.fragment(fromRTF:)`
-    (`RTFImportParagraphSpacingTests`). Both modes then `normalizeBlankLines`: no blank line right under a heading
+    (`RTFImportParagraphSpacingTests`), except RTF beside one of the host's `hostCopyPasteboardTypes` (Telegram's own
+    copy), which the canvas pastes `.ignored`. Both modes then `normalizeBlankLines`: no blank line right under a heading
     or label line ("Комплектация:", `isLabelLine`), never two in a row, none at either end (the rule is shared with
     TextFormat's paste paths; docs/richtext-composer.md §7).
   - In iOS-scaled RTF (`\cocoatextscaling1`; Safari writes a copied page's body at 20–23pt) headings are read

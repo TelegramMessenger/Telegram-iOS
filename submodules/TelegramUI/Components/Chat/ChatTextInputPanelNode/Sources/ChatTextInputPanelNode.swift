@@ -6103,7 +6103,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
 
         var attributedString: NSAttributedString?
-        if let data = pasteboard.data(forPasteboardType: "private.telegramtext"), let value = chatInputStateStringFromAppSpecificString(data: data) {
+        if let data = pasteboard.data(forPasteboardType: telegramTextPasteboardType), let value = chatInputStateStringFromAppSpecificString(data: data) {
             attributedString = value
         } else if let data = pasteboard.data(forPasteboardType: "public.rtf") {
             // A list-bearing RTF: iOS's NSAttributedString RTF import flattens lists (no NSTextList), so render

@@ -604,7 +604,10 @@ takes every gap: `legacyChatInputAttributedString(fromRTF:)` through `RTFImport.
 .blankLines)`, `chatInputStateStringFromRTF(_:type:paragraphSpacingAsBlankLines: true)` through
 `attributedStringWithParagraphSpacingAsBlankLines` (`TextFormat/PastedRichTextParagraphGaps.swift`). The native
 editors' RTF paste (`RTFConversion.fragment(fromRTF:)`) takes `.blankLinesBetweenBodyParagraphs`, the markdown rule
-above: none beside a heading or code block. (In iOS-scaled RTF, RTFImport reads headings against the page's body size, so a Safari copy,
+above: none beside a heading or code block. Telegram's own copy is not a page and is never tidied: the legacy field reads
+its `private.telegramtext` (`telegramTextPasteboardType`) before any RTF, and the canvas editor, which reads only the RTF,
+takes it `.ignored` when that type is beside it (`RichTextEditorView.hostCopyPasteboardTypes`, set by both hosts from
+`richTextEditorHostCopyPasteboardTypes`). (In iOS-scaled RTF, RTFImport reads headings against the page's body size, so a Safari copy,
 whose body is 20–23pt, is not read as headings throughout.) Media captions and `TextFieldComponent` fields keep pasted paragraphs one
 line apart, so a Word document (8pt after each paragraph) does not gain blank lines there. The engine editor ("Input
 V3") reads RTF through its own engine and is not covered.

@@ -312,15 +312,24 @@ public func chatInputStateStringFromAppSpecificString(data: Data) -> NSAttribute
     return chatInputStateStringWithAppliedEntities(string.text, entities: string.entities)
 }
 
-public func storeMessageTextInPasteboard(_ text: String, entities: [MessageTextEntity]?) {
+/// The type Telegram writes beside the RTF of its own copy of a text (`storeMessageTextInPasteboard`): the text with its
+/// entities, exactly.
+public let telegramTextPasteboardType = "private.telegramtext"
+
+/// The pasteboard item `storeMessageTextInPasteboard` writes.
+public func messageTextPasteboardItem(_ text: String, entities: [MessageTextEntity]?) -> [String: Any] {
     var items: [String: Any] = [:]
     items[UTType.utf8PlainText.identifier] = text
     
     if let entities = entities {
         items[UTType.rtf.identifier] = rtfStringWithAppliedEntities(text, entities: entities)
-        items["private.telegramtext"] = appSpecificStringWithAppliedEntities(text, entities: entities)
+        items[telegramTextPasteboardType] = appSpecificStringWithAppliedEntities(text, entities: entities)
     }
-    UIPasteboard.general.items = [items]
+    return items
+}
+
+public func storeMessageTextInPasteboard(_ text: String, entities: [MessageTextEntity]?) {
+    UIPasteboard.general.items = [messageTextPasteboardItem(text, entities: entities)]
 }
 
 public func storeAttributedTextInPasteboard(_ text: NSAttributedString) {
