@@ -1870,6 +1870,9 @@ public protocol ChatSendMessageActionSheetControllerSourceSendButtonNode: ASDisp
     var sendButtonGlassTintColor: UIColor? { get }
     /// Where that glass is, in the node's own coordinates, so the copy keeps its size and place.
     var sendButtonGlassFrame: CGRect? { get }
+    /// The scale the button is drawn at now (a long press presses it in), so the copy starts from the size it has; nil
+    /// for a source that does not report it, whose copy starts pressed in.
+    var sendButtonDisplayScale: CGFloat? { get }
 }
 
 public extension ChatSendMessageActionSheetControllerSourceSendButtonNode {
@@ -1878,6 +1881,10 @@ public extension ChatSendMessageActionSheetControllerSourceSendButtonNode {
     }
     
     var sendButtonGlassFrame: CGRect? {
+        return nil
+    }
+    
+    var sendButtonDisplayScale: CGFloat? {
         return nil
     }
 }

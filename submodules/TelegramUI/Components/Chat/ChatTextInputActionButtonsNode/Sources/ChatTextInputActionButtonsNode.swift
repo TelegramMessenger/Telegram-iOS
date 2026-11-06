@@ -179,6 +179,11 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
     public var sendButtonLongPressed: ((ASDisplayNode, ContextGesture) -> Void)?
     
     private var gestureRecognizer: ContextGesture?
+    // From the long press opening the send menu until the finger lifts, the button stays pressed in, although the
+    // gesture cancels its touch: the menu opens only once its data has loaded, up to a few frames later, and its copy
+    // of the button takes over from the pressed-in size. Released at once, the button would grow back meanwhile and the
+    // copy then jump back down.
+    private var holdsSendButtonPress = false
     public var sendButtonLongPressEnabled = false {
         didSet {
             self.gestureRecognizer?.isEnabled = self.sendButtonLongPressEnabled
@@ -272,8 +277,8 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
                 } else {
                     if highlighted {
                         strongSelf.sendContainerNode.layer.animateScale(from: 1.0, to: 0.75, duration: 0.4, removeOnCompletion: false)
-                    } else if let presentationLayer = strongSelf.sendContainerNode.layer.presentation() {
-                        strongSelf.sendContainerNode.layer.animateScale(from: CGFloat((presentationLayer.value(forKeyPath: "transform.scale.y") as? NSNumber)?.floatValue ?? 1.0), to: 1.0, duration: 0.25, removeOnCompletion: false)
+                    } else if !strongSelf.holdsSendButtonPress {
+                        strongSelf.animateSendButtonPressOut()
                     }
                 }
             }
@@ -315,13 +320,34 @@ public final class ChatTextInputActionButtonsNode: ASDisplayNode, ChatSendMessag
             guard let strongSelf = self else {
                 return
             }
+            strongSelf.holdsSendButtonPress = true
             strongSelf.sendButtonLongPressed?(strongSelf, recognizer)
+        }
+        // After activation the gesture reports `.ended` once, when the finger lifts or the gesture is cancelled.
+        gestureRecognizer.activationProgress = { [weak self] _, transition in
+            guard let self, case .ended = transition, self.holdsSendButtonPress else {
+                return
+            }
+            self.holdsSendButtonPress = false
+            self.animateSendButtonPressOut()
         }
         
         self.micButtonPointerInteraction = PointerInteraction(view: self.micButton, style: .circle(36.0))
         self.sendButtonPointerInteraction = PointerInteraction(view: self.sendButton.view, customInteractionView: self.sendButtonBackgroundView, style: .lift)
     }
     
+    private func animateSendButtonPressOut() {
+        guard let presentationLayer = self.sendContainerNode.layer.presentation() else {
+            return
+        }
+        self.sendContainerNode.layer.animateScale(from: CGFloat((presentationLayer.value(forKeyPath: "transform.scale.y") as? NSNumber)?.floatValue ?? 1.0), to: 1.0, duration: 0.25, removeOnCompletion: false)
+    }
+
+    public var sendButtonDisplayScale: CGFloat? {
+        let layer = self.sendContainerNode.layer.presentation() ?? self.sendContainerNode.layer
+        return ((layer.value(forKeyPath: "transform.scale.y") as? NSNumber)?.doubleValue).flatMap { CGFloat($0) }
+    }
+
     public func updateTheme(theme: PresentationTheme, wallpaper: TelegramWallpaper) {
         self.micButton.updateTheme(theme: theme)
         self.expandMediaInputButtonIcon.tintColor = theme.chat.inputPanel.panelControlColor
