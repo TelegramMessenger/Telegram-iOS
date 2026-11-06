@@ -49,6 +49,26 @@ public enum ChatInputDictationSheen {
         return ((vectors[0].0, vectors[1].0), (vectors[0].1, vectors[1].1))
     }()
 
+    /// The sheens for drawing on layers, without a per-frame `sample`: `front` gives where one's front is along the way.
+    static var layerPasses: [(period: Double, duration: Double, delay: Double, lean: CGFloat, strength: CGFloat)] {
+        return ChatInputDictationSheen.passes.map { ($0.period, $0.duration, $0.delay, $0.lean, $0.strength) }
+    }
+
+    /// Where a sheen's front is in a field `width` wide, `progress` (0...1) of the way through a crossing.
+    static func front(progress: CGFloat, width: CGFloat) -> CGFloat {
+        let eased = progress * 0.55 + progress * progress * (3.0 - 2.0 * progress) * 0.45
+        return -ChatInputDictationSheen.margin + (width + 2.0 * ChatInputDictationSheen.margin) * eased
+    }
+
+    /// How lit a point is `distance` ahead of a front (negative: in its wake), without the faint glow around it.
+    static func intensity(distance: CGFloat) -> CGFloat {
+        if distance >= 0.0 {
+            return exp(-distance * distance / (2.0 * 11.0 * 11.0))
+        } else {
+            return 0.6 * exp(distance / 55.0) + 0.4 * exp(-distance * distance / (2.0 * 7.0 * 7.0))
+        }
+    }
+
     /// The light at `point` (in the field, from its top left corner) in a field of `size`, `time` seconds after it came
     /// on. With `once`, only the first sheen crosses, once.
     public static func sample(at point: CGPoint, size: CGSize, time: Double, once: Bool = false) -> Sample {

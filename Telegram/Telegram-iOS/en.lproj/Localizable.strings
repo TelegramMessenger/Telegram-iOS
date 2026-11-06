@@ -17362,3 +17362,15 @@ Error: %8$@";
 "ChatList.ContextShowUnread" = "Show Unread";
 "ChatList.UnreadOnlyPanel.ShowAll" = "Show All Chats";
 "ChatList.UnreadOnlyPanel.Info" = "only unread chats shown";
+
+"TextProcessing.AlwaysUse" = "Always use in this chat";
+"TextProcessing.AlwaysUseFooter" = "Every message you send in this chat will be rewritten with these settings.";
+"TextProcessing.AlwaysUseSummary" = "→ %@";
+"TextProcessing.AlwaysUseSummaryStyledLanguage" = "%1$@ %2$@";
+"TextProcessing.AlwaysUseSummaryWithEmoji" = "%@ + emoji";
+"TextProcessing.AlwaysUseSummaryEmoji" = "Emoji";
+"TextProcessing.AlwaysUseSummaryFix" = "Fix grammar";
+
+"Chat.AlwaysUseAI.ErrorLimit" = "You've reached the AI limit, so the message wasn't sent. Tap Send to send it as it is.";
+"Chat.AlwaysUseAI.ErrorTooLong" = "The message is too long for AI, so it wasn't sent. Tap Send to send it as it is.";
+"Chat.AlwaysUseAI.ErrorGeneric" = "Couldn't rewrite the message, so it wasn't sent. Tap Send to send it as it is.";
