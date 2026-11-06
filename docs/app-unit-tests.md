@@ -90,13 +90,15 @@ copies the chosen photo's downloaded sizes to the returned photo's files (the re
 `TelegramUser.photo` from the returned photo, because the result's user list does not carry it for the account itself;
 otherwise every avatar downloads the photo again.
 
-`//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests` covers
-`chatSendStarsShownTopPeers`, the paid-reaction sheet's "Top Senders": the message's top reactors, most Stars first, cut
-to three only after dropping a sender whose peer is not stored locally (it has no name or avatar to draw); an anonymous
-sender needs no stored peer. The server sends only the top three plus the account's own entry, so a dropped sender
-leaves the sheet with two: what keeps three is the reactions poll (`AccountViewTracker.updateReactionsForMessageIds`)
-storing the users and chats it returns, since a sender who reached the leaderboard after the message was stored is known
-only from that response. No test covers that networked path.
+`//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests` covers the paid-reaction sheet's
+"Top Senders" (`ChatSendStarsTopPeers.swift`): the message's top reactors, most Stars first, with the account's own entry
+merged in and only then cut to three (`chatSendStarsLeaderboard`, the view's merge). Cutting before the merge lost a row
+when the own entry could not be drawn. An anonymous sender needs no stored peer, the account's own included ("Show me in
+Top Senders" off), whatever peer id it carries. The server sends only the top three plus the account's own entry, so a
+sender to name whose peer is not stored would leave the sheet with two: `chatSendStarsMissingTopPeerIds` names them, and
+`ChatSendStarsScreen.initialData` then refetches the message's reactions (`TelegramEngine.Messages.refreshMessageReactions`,
+which stores the response's users and chats, as the throttled poll of visible messages does) before building the list.
+No test covers that networked path.
 
 `//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests` covers the taps of a
 channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behaves as a text field: a tap places the
