@@ -7332,6 +7332,7 @@ public class GiftViewScreen: ViewControllerComponentContainer {
                 
         if let arguments = self.subject.arguments, let resellAmounts = self.subject.arguments?.resellAmounts, !resellAmounts.isEmpty {
             if case let .unique(uniqueGift) = arguments.gift, case .peerId(self.context.account.peerId) = uniqueGift.owner {
+            } else if case let .unique(uniqueGift) = arguments.gift, isUniqueGiftOwnedByMyWallet(context: self.context, gift: uniqueGift) {
             } else {
                 self.showBalance = true
             }
@@ -7404,6 +7405,16 @@ public class GiftViewScreen: ViewControllerComponentContainer {
         if self.showBalance {
             let context = self.context
             let insets = layout.insets(options: .statusBar)
+            // A Fragment lot is paid from the built-in wallet, so its balance is the one that matters here.
+            var isOnchainSale = false
+            if case let .unique(uniqueGift) = self.subject.arguments?.gift, uniqueGift.flags.contains(.isOnchainSale) {
+                isOnchainSale = true
+            }
+            let walletBalance: Signal<Int64, NoError>? = isOnchainSale ? context.walletContext.flatMap { walletContext in
+                walletContext.state
+                |> map { $0.balance.currentValue ?? 0 }
+                |> distinctUntilChanged
+            } : nil
             let balanceSize = self.balanceOverlay.update(
                 transition: .immediate,
                 component: AnyComponent(
@@ -7412,8 +7423,14 @@ public class GiftViewScreen: ViewControllerComponentContainer {
                         peerId: context.account.peerId,
                         theme: context.sharedContext.currentPresentationData.with { $0 }.theme,
                         currency: self.balanceCurrency,
+                        tonBalance: walletBalance,
                         action: { [weak self] in
                             guard let self, let starsContext = context.starsContext, let navigationController = self.navigationController as? NavigationController else {
+                                return
+                            }
+                            if isOnchainSale {
+                                navigationController.pushViewController(context.sharedContext.makeWalletScreen(context: context, opensCollectibles: false))
+                                self.dismissAnimated()
                                 return
                             }
                             switch self.balanceCurrency {

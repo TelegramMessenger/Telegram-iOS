@@ -259,9 +259,17 @@ public func buyStarGiftOnchainImpl(
         }
         return
     }
-    guard context.walletContext != nil else {
+    guard let walletContext = context.walletContext else {
         if let controller = getController() {
             presentGiftOnchainSaleError(context: context, error: .server(.walletUnavailable), controller: controller)
+        }
+        return
+    }
+    // The lot is paid from the built-in wallet, not the account's TON balance: compare against it before asking the
+    // server for the transaction. Fees are checked again when the transaction is prepared.
+    if let balance = walletContext.stateValue.balance.currentValue, balance < price {
+        if let controller = getController() {
+            presentGiftOnchainSaleError(context: context, error: .wallet(.insufficientBalance(required: price)), controller: controller)
         }
         return
     }
