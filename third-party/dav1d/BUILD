@@ -121,6 +121,40 @@ cc_library(
     srcs = [":Public/dav1d/lib/lib" + x + ".a" for x in libs]
 )
 
+# The same library under the include path WebRTC's own dav1d decoder uses
+# ("third_party/dav1d/libdav1d/include/dav1d/dav1d.h"), so its source builds unpatched.
+dav1d_api_headers = [
+    "picture.h",
+    "version.h",
+    "data.h",
+    "headers.h",
+    "common.h",
+    "dav1d.h",
+]
+
+genrule(
+    name = "dav1d_webrtc_headers",
+    srcs = [":Public/dav1d/" + x for x in dav1d_api_headers],
+    cmd_bash = "\n".join([
+        "cp -f $(location :Public/dav1d/{}) $(location third_party/dav1d/libdav1d/include/dav1d/{})".format(x, x) for x in dav1d_api_headers
+    ]),
+    outs = ["third_party/dav1d/libdav1d/include/dav1d/" + x for x in dav1d_api_headers],
+)
+
+cc_library(
+    name = "dav1d_webrtc",
+    hdrs = [":third_party/dav1d/libdav1d/include/dav1d/" + x for x in dav1d_api_headers],
+    includes = [
+        ".",
+    ],
+    deps = [
+        ":dav1d_lib",
+    ],
+    visibility = [
+        "//visibility:public",
+    ],
+)
+
 cc_library(
     name = "dav1d",
     hdrs = [":Public/" + x for x in generated_headers],

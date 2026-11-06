@@ -137,6 +137,69 @@ final class ScreencastSourceArbiterTests: XCTestCase {
         arbiter.stop(sink: s2)
         XCTAssertEqual(a.stopCount, 1)
     }
+
+    func testALoserThatBecameActiveWhileDetachedIsStoppedOnTheNextAttach() {
+        // With no sink the arbiter holds no source, so its stop of a loser does nothing then.
+        let a = FakeScreencastFrameSource()
+        let b = FakeScreencastFrameSource()
+        let arbiter = ScreencastSourceArbiter(sources: [a, b], log: { _ in })
+        let s1 = FakeScreencastVideoSink()
+        arbiter.attach(sink: s1, audioData: { _ in })
+        a.setActive(true)
+        arbiter.detach(sink: s1)
+
+        b.setActive(true)
+        XCTAssertEqual(b.stopCount, 0)
+
+        let s2 = FakeScreencastVideoSink()
+        arbiter.attach(sink: s2, audioData: { _ in })
+        XCTAssertEqual(b.stopCount, 1)
+        a.deliverFrame()
+        b.deliverFrame()
+        XCTAssertEqual(s2.frameCount, 1)
+    }
+
+    func testALoserStillActiveWhenTheWinnerEndsTakesOver() {
+        // A source whose stop has no effect keeps sharing; once the winner ends it is the share.
+        let a = FakeScreencastFrameSource()
+        let b = FakeScreencastFrameSource()
+        b.ignoresStop = true
+        var logLines: [String] = []
+        let arbiter = ScreencastSourceArbiter(sources: [a, b], log: { logLines.append($0) })
+        let sink = FakeScreencastVideoSink()
+        var received: [Data] = []
+        arbiter.attach(sink: sink, audioData: { received.append($0) })
+        let recorder = ActiveRecorder(arbiter.isActive)
+
+        a.setActive(true)
+        b.setActive(true)
+        XCTAssertEqual(b.stopCount, 1)
+        a.setActive(false)
+
+        XCTAssertEqual(recorder.values, [false, true])
+        b.deliverFrame()
+        b.deliverAudio(Data([2]))
+        XCTAssertEqual(sink.frameCount, 1)
+        XCTAssertEqual(received, [Data([2])])
+        XCTAssertTrue(logLines.contains("frame source 1 takes over the share"))
+
+        arbiter.stop(sink: sink)
+        XCTAssertEqual(b.stopCount, 2)
+    }
+
+    func testALoserThatStoppedDoesNotTakeOver() {
+        let a = FakeScreencastFrameSource()
+        let b = FakeScreencastFrameSource()
+        let arbiter = ScreencastSourceArbiter(sources: [a, b], log: { _ in })
+        let sink = FakeScreencastVideoSink()
+        arbiter.attach(sink: sink, audioData: { _ in })
+        let recorder = ActiveRecorder(arbiter.isActive)
+
+        a.setActive(true)
+        b.setActive(true)
+        a.setActive(false)
+        XCTAssertEqual(recorder.values, [false, true, false])
+    }
 }
 
 private final class ActiveRecorder {
@@ -185,6 +248,8 @@ private final class FakeScreencastFrameSource: ScreencastFrameSource {
     private var currentSink: ScreencastVideoSink?
     private var audioData: ((Data) -> Void)?
     private(set) var stopCount = 0
+    /// A source whose share keeps running when told to stop (the stop is still counted).
+    var ignoresStop = false
 
     var hasSink: Bool {
         return self.currentSink != nil
@@ -217,7 +282,9 @@ private final class FakeScreencastFrameSource: ScreencastFrameSource {
     func stop(sink: ScreencastVideoSink) {
         if self.currentSink === sink {
             self.stopCount += 1
-            self.setActive(false)
+            if !self.ignoresStop {
+                self.setActive(false)
+            }
         }
     }
 }

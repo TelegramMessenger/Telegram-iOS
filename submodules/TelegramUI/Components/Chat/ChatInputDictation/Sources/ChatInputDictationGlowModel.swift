@@ -161,6 +161,8 @@ final class ChatInputDictationGlowModel {
     /// When the sheens of the AI style being applied started out (`CACurrentMediaTime()`), so the text can light up
     /// with them.
     var processingStartTime: Double?
+    /// The glow comes up at once for what has just been tapped, instead of easing in.
+    var risesQuickly: Bool = false
     private(set) var presence: CGFloat = 0.0
     private(set) var processing: CGFloat = 0.0
 
@@ -174,6 +176,15 @@ final class ChatInputDictationGlowModel {
     /// Nothing is visible and nothing will change by itself.
     var isIdle: Bool {
         return !self.isListening && !self.isProcessing && self.presence <= 0.001 && self.processing <= 0.001 && self.waveStartTime == nil
+    }
+
+    /// All light is gone from now on, without fading.
+    func goOut() {
+        self.isListening = false
+        self.isProcessing = false
+        self.presence = 0.0
+        self.processing = 0.0
+        self.waveStartTime = nil
     }
 
     /// The lights start from `outlinePosition` (where the outline is closest to the wave's origin) and run both ways
@@ -208,14 +219,15 @@ final class ChatInputDictationGlowModel {
         self.level += (self.targetLevel - self.level) * CGFloat(min(1.0, dt * levelRate))
 
         let presenceTarget: CGFloat = (self.isListening || self.isProcessing) ? 1.0 : 0.0
-        let presenceRate = presenceTarget > self.presence ? 5.0 : 2.4
+        let presenceRate = presenceTarget > self.presence ? (self.risesQuickly ? 20.0 : 5.0) : 2.4
         self.presence += (presenceTarget - self.presence) * CGFloat(min(1.0, dt * presenceRate))
         if abs(self.presence - presenceTarget) < 0.002 {
             self.presence = presenceTarget
         }
 
         let processingTarget: CGFloat = self.isProcessing ? 1.0 : 0.0
-        self.processing += (processingTarget - self.processing) * CGFloat(min(1.0, dt * 4.0))
+        let processingRate = processingTarget > self.processing && self.risesQuickly ? 20.0 : 4.0
+        self.processing += (processingTarget - self.processing) * CGFloat(min(1.0, dt * processingRate))
         if abs(self.processing - processingTarget) < 0.002 {
             self.processing = processingTarget
         }

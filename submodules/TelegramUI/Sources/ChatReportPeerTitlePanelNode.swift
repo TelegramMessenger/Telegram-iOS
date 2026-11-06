@@ -383,7 +383,8 @@ final class ChatReportPeerTitlePanelNode: ChatTitleAccessoryPanelNode {
             }
         }
         
-        if buttonsUpdated {
+        // The buttons are coloured when they are made: a theme change remakes them.
+        if buttonsUpdated || themeUpdated {
             for (_, view) in self.buttons {
                 view.removeFromSuperview()
             }

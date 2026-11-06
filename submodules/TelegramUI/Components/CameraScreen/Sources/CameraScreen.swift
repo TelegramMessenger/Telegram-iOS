@@ -5273,11 +5273,19 @@ public class CameraScreenImpl: ViewController, CameraScreen {
 
             additionalPreviewView.frame = additionalPreviewInnerFrame
                               
+            var leftDimFrame = CGRect(origin: .zero, size: CGSize(width: viewfinderFrame.minX, height: viewfinderFrame.height))
+            var rightDimFrame = CGRect(origin: CGPoint(x: viewfinderFrame.maxX, y: 0.0), size: CGSize(width: viewfinderFrame.minX + 1.0, height: viewfinderFrame.height))
+            if isTablet && controller.mode.kind == .chat {
+                leftDimFrame.size.width = min(panelWidth, 88.0)
+                let rightDimWidth = min(panelWidth, 185.0) + layout.safeInsets.right
+                rightDimFrame = CGRect(origin: CGPoint(x: layout.size.width - rightDimWidth, y: 0.0), size: CGSize(width: rightDimWidth, height: viewfinderFrame.height))
+            }
+
             self.previewFrameLeftDimView.isHidden = !isTablet
-            transition.setFrame(view: self.previewFrameLeftDimView, frame: CGRect(origin: .zero, size: CGSize(width: viewfinderFrame.minX, height: viewfinderFrame.height)))
-            
+            transition.setFrame(view: self.previewFrameLeftDimView, frame: leftDimFrame)
+
             self.previewFrameRightDimView.isHidden = !isTablet
-            transition.setFrame(view: self.previewFrameRightDimView, frame: CGRect(origin: CGPoint(x: viewfinderFrame.maxX, y: 0.0), size: CGSize(width: viewfinderFrame.minX + 1.0, height: viewfinderFrame.height)))
+            transition.setFrame(view: self.previewFrameRightDimView, frame: rightDimFrame)
             
             // The strip rounds the left corners of the screen the camera pushes aside (the chat list) as the screen's own
             // left corners are rounded: on iPhone Duo's folded screen they differ from the right ones (8pt on the hinge

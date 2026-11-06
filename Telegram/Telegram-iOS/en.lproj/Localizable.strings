@@ -1654,6 +1654,9 @@
 "Channel.Setup.PublicNoLink" = "Please choose a link for your public channel, so that people can find it in search and share with others.\n\nIf you're not interested, we suggest creating a private channel instead.";
 
 "Channel.Edit.PrivatePublicLinkAlert" = "Please note that if you choose a public link for your channel, anyone will be able to find it in search and join.\n\nDo not create this link if you want your channel to stay private.";
+"Channel.Edit.PrivateConfirmation.Title" = "Make Channel Private?";
+"Channel.Edit.PrivateConfirmation.Text" = "Your channel's public link t.me/%@ will be removed, and this username will become available to anyone. Continue?";
+"Channel.Edit.PrivateConfirmation.Continue" = "Continue";
 
 "Channel.Info.Description" = "description";
 
@@ -6268,6 +6271,12 @@ Sorry for the inconvenience.";
 "VoiceOver.ChatList.Muted" = "Muted";
 "VoiceOver.ChatList.UnreadMentions" = "Unread mentions";
 "VoiceOver.ChatList.UnreadReactions" = "Unread reactions";
+"VoiceOver.Chat.GoToBottom" = "Go to bottom";
+"VoiceOver.Chat.NextResult" = "Next result";
+"VoiceOver.Chat.PreviousResult" = "Previous result";
+"VoiceOver.Chat.NextMention" = "Next mention";
+"VoiceOver.Chat.NextReaction" = "Next reaction";
+"VoiceOver.Chat.NextPollVote" = "Next poll vote";
 "VoiceOver.ChatList.ShowStoriesHint" = "Double tap to show stories";
 
 "VoiceOver.Chat.Profile" = "Profile";
@@ -7266,6 +7275,9 @@ Sorry for the inconvenience.";
 "VoiceChat.DiscussionGroup" = "discussion group";
 
 "Group.Edit.PrivatePublicLinkAlert" = "Please note that if you choose a public link for your group, anyone will be able to find it in search and join.\n\nDo not create this link if you want your group to stay private.";
+"Group.Edit.PrivateConfirmation.Title" = "Make Group Private?";
+"Group.Edit.PrivateConfirmation.Text" = "Your group's public link t.me/%@ will be removed, and this username will become available to anyone. Continue?";
+"Group.Edit.PrivateConfirmation.Continue" = "Continue";
 
 "Conversation.CopyProtectionInfoGroup" = "Admins restricted members to copy or forward content from this group.";
 "Conversation.CopyProtectionInfoChannel" = "Copying and forwarding is not allowed in this channel.";
@@ -17383,3 +17395,15 @@ Error: %8$@";
 "ChatList.ContextShowUnread" = "Show Unread";
 "ChatList.UnreadOnlyPanel.ShowAll" = "Show All Chats";
 "ChatList.UnreadOnlyPanel.Info" = "only unread chats shown";
+
+"TextProcessing.AlwaysUse" = "Always use in this chat";
+"TextProcessing.AlwaysUseFooter" = "Every message you send in this chat will be rewritten with these settings.";
+"TextProcessing.AlwaysUseSummary" = "→ %@";
+"TextProcessing.AlwaysUseSummaryStyledLanguage" = "%1$@ %2$@";
+"TextProcessing.AlwaysUseSummaryWithEmoji" = "%@ + emoji";
+"TextProcessing.AlwaysUseSummaryEmoji" = "Emoji";
+"TextProcessing.AlwaysUseSummaryFix" = "Fix grammar";
+
+"Chat.AlwaysUseAI.ErrorLimit" = "You've reached the AI limit, so the message wasn't sent. Tap Send to send it as it is.";
+"Chat.AlwaysUseAI.ErrorTooLong" = "The message is too long for AI, so it wasn't sent. Tap Send to send it as it is.";
+"Chat.AlwaysUseAI.ErrorGeneric" = "Couldn't rewrite the message, so it wasn't sent. Tap Send to send it as it is.";

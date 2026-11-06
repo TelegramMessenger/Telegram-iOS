@@ -11,8 +11,9 @@ protocol ScreencastContext: AnyObject {
 
 protocol ScreencastIPCContext: AnyObject {
     var isActive: Signal<Bool, NoError> { get }
-    
-    func requestScreencast() -> Signal<(String, UInt32), NoError>?
+
+    /// Starts the share's connection, on the engine `engineSelection` gives an in-app share (nil: the custom engine).
+    func requestScreencast(engineSelection: GroupCallEngineSelection?) -> Signal<(String, UInt32), NoError>?
     func setJoinResponse(clientParams: String)
     func disableScreencast(account: Account)
     /// The call is over: ends a share still running at its source, also one that never reached a
@@ -24,7 +25,7 @@ final class ScreencastInProcessIPCContext: ScreencastIPCContext {
     private let isConference: Bool
     private let e2eContext: ConferenceCallE2EContext?
     /// The source includes the in-app capture: the instance encodes hardware H264 at level 5.2, up to 60
-    /// fps, 3 Mbit/s (`.screencastInApp`). Without it (the ReplayKit broadcast only) it encodes as before.
+    /// fps, 2 Mbit/s (`.screencastInApp`). Without it (the ReplayKit broadcast only) it encodes as before.
     private let capturesInApp: Bool
 
     private let source: ScreencastFrameSource
@@ -57,7 +58,19 @@ final class ScreencastInProcessIPCContext: ScreencastIPCContext {
         self.source.detach(sink: self.screencastCapturer)
     }
     
-    func requestScreencast() -> Signal<(String, UInt32), NoError>? {
+    /// The capturer the in-app capture feeds, for a call that sends the screen as its camera video
+    /// (`GroupCallEngineSelection.sendsScreenAsCamera`); nil without the in-app capture.
+    var inAppCaptureVideoCapturer: OngoingCallVideoCapturer? {
+        return self.capturesInApp ? self.screencastCapturer : nil
+    }
+
+    /// Ends the share at its source when it went out as the camera video: there is no share connection for
+    /// `disableScreencast` to stop.
+    func stopSourceForScreenAsCamera() {
+        self.source.stop(sink: self.screencastCapturer)
+    }
+
+    func requestScreencast(engineSelection: GroupCallEngineSelection?) -> Signal<(String, UInt32), NoError>? {
         if self.screencastCallContext == nil {
             var encryptionContext: OngoingGroupCallEncryptionContext?
             if let e2eContext = self.e2eContext {
@@ -78,7 +91,7 @@ final class ScreencastInProcessIPCContext: ScreencastIPCContext {
                     enableNoiseSuppression: false,
                     disableAudioInput: true,
                     enableSystemMute: false,
-                    useReferenceImpl: false,
+                    useReferenceImpl: engineSelection?.shareUsesReferenceEngine(capturesInApp: self.capturesInApp) ?? false,
                     prioritizeVP8: false,
                     logPath: "",
                     onMutedSpeechActivityDetected: { _ in },
@@ -131,7 +144,8 @@ final class ScreencastEmbeddedIPCContext: ScreencastIPCContext {
         self.serverContext = IpcGroupCallEmbeddedAppContext(basePath: basePath + "/embedded-broadcast-coordination")
     }
     
-    func requestScreencast() -> Signal<(String, UInt32), NoError>? {
+    func requestScreencast(engineSelection: GroupCallEngineSelection?) -> Signal<(String, UInt32), NoError>? {
+        // The extension runs its own instance, always the custom engine.
         if let id = self.serverContext.startScreencast() {
             return self.serverContext.joinPayload
             |> filter { joinPayload -> Bool in

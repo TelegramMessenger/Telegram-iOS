@@ -45,6 +45,7 @@ final class MediaPickerTitleView: UIView {
         didSet {
             if self.title != oldValue {
                 self.titleNode.attributedText = NSAttributedString(string: self.title, font: Font.with(size: 17.0, design: .regular, weight: .semibold, traits: [.monospacedNumbers]), textColor: self.isDark ? .white : self.theme.rootController.navigationBar.primaryTextColor)
+                self.updateAccessibility()
                 self.setNeedsLayout()
             }
         }
@@ -54,6 +55,7 @@ final class MediaPickerTitleView: UIView {
         didSet {
             if self.subtitle != oldValue {
                 self.subtitleNode.attributedText = NSAttributedString(string: self.subtitle, font: Font.regular(12.0), textColor: self.isDark ? .white.withAlphaComponent(0.5) : self.theme.rootController.navigationBar.secondaryTextColor)
+                self.updateAccessibility()
                 self.setNeedsLayout()
             }
         }
@@ -63,9 +65,19 @@ final class MediaPickerTitleView: UIView {
         didSet {
             self.buttonNode.isUserInteractionEnabled = self.isEnabled
             self.arrowNode.isHidden = !self.isEnabled
+            self.updateAccessibility()
             
             self.setNeedsLayout()
         }
+    }
+    
+    // VoiceOver: the button over the title reads it (the album, "Recents"), a heading, and a button while it opens the
+    // album menu; it covers the title and subtitle, so they are not read again. Hidden while the segments show.
+    private func updateAccessibility() {
+        self.buttonNode.isAccessibilityElement = self.segmentsHidden
+        self.buttonNode.accessibilityLabel = self.title
+        self.buttonNode.accessibilityValue = self.subtitle.isEmpty ? nil : self.subtitle
+        self.buttonNode.accessibilityTraits = self.isEnabled ? [.button, .header] : .header
     }
     
     public func updateIsDark(isDark: Bool, animated: Bool) {
@@ -160,6 +172,7 @@ final class MediaPickerTitleView: UIView {
                 transition.updateAlpha(node: self.segmentedControlNode, alpha: self.segmentsHidden ? 0.0 : 1.0)
                 self.segmentedControlNode.isUserInteractionEnabled = !self.segmentsHidden
                 self.buttonNode.isUserInteractionEnabled = self.isEnabled && self.segmentsHidden
+                self.updateAccessibility()
             }
         }
     }
@@ -239,6 +252,8 @@ final class MediaPickerTitleView: UIView {
         self.addSubnode(self.segmentedControlNode)
         
         self.buttonNode.addTarget(self, action: #selector(self.buttonPressed), forControlEvents: .touchUpInside)
+        
+        self.updateAccessibility()
     }
     
     required public init?(coder aDecoder: NSCoder) {

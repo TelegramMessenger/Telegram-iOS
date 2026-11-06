@@ -74,9 +74,13 @@ final class PlayButtonNode: ASDisplayNode {
     fileprivate let playPauseIconNode: PlayPauseIconNode
     let durationLabel: MediaPlayerTimeTextNode
     
+    private var theme: PresentationTheme
+    
     var pressed: () -> Void = {}
     
     init(theme: PresentationTheme) {
+        self.theme = theme
+        
         self.backgroundView = UIImageView()
         self.backgroundView.isUserInteractionEnabled = true
         self.backgroundView.clipsToBounds = true
@@ -117,6 +121,12 @@ final class PlayButtonNode: ASDisplayNode {
     }
     
     func update(theme: PresentationTheme, size: CGSize, transition: ContainedViewLayoutTransition) {
+        if self.theme !== theme {
+            self.theme = theme
+            self.playPauseIconNode.customColor = theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.7)
+            self.durationLabel.textColor = theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.7)
+        }
+        
         var buttonSize = CGSize(width: 63.0, height: 22.0)
         if size.width < 70.0 {
             buttonSize.width = 27.0
@@ -400,6 +410,7 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
         let waveformBackgroundFrame = CGRect(origin: CGPoint(x: 3.0, y: 3.0), size: CGSize(width: width - 3.0 * 2.0, height: 40.0 - 3.0 * 2.0))
         
         if self.presentationInterfaceState != interfaceState {
+            let themeUpdated = self.presentationInterfaceState?.theme !== interfaceState.theme
             var updateWaveform = false
             if self.presentationInterfaceState?.interfaceState.mediaDraftState != interfaceState.interfaceState.mediaDraftState {
                 updateWaveform = true
@@ -424,11 +435,16 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
                         view.removeFromSuperview()
                     }
                     
-                    if updateWaveform {
+                    if updateWaveform || themeUpdated {
                         self.waveformNode.waveformNode.setup(color: interfaceState.theme.chat.inputPanel.panelControlColor.withMultipliedAlpha(0.4), gravity: .center, waveform: audio.waveform)
                         self.waveformNode.foregroundWaveformNode.setup(color: interfaceState.theme.list.itemCheckColors.foregroundColor.withMultipliedAlpha(0.5), gravity: .center, waveform: audio.waveform)
                         self.tintWaveformNode.setup(color: UIColor(white: 0.0, alpha: 0.5), gravity: .center, waveform: audio.waveform)
                         self.waveformForegroundNode.setup(color: interfaceState.theme.list.itemCheckColors.foregroundColor, gravity: .center, waveform: audio.waveform)
+                    }
+                    if themeUpdated {
+                        self.waveformBackgroundNodeImpl.image = generateStretchableFilledCircleImage(diameter: 40.0 - 2.0 * 2.0, color: interfaceState.theme.list.itemCheckColors.fillColor)
+                    }
+                    if updateWaveform {
                         if self.mediaPlayer != nil {
                             self.mediaPlayer?.pause()
                         }

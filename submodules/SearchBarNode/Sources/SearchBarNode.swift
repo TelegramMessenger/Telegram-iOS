@@ -190,6 +190,8 @@ private final class TokenNode: ASDisplayNode {
         self.isCollapsed = isCollapsed
         
         if theme !== self.theme || isSelected != wasSelected {
+            self.theme = theme
+
             let backgroundColor: UIColor
             if isSelected {
                 backgroundColor = self.theme.accent
@@ -1143,6 +1145,19 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
             self.iconNode.image = icon
             self.textField.keyboardAppearance = theme.keyboard.keyboardAppearance
             self.textField.tintColor = theme.accent
+            self.textField.theme = theme
+            self.textField.layoutTokens()
+            
+            // Callers build the placeholder once, in the theme's placeholder colour.
+            if let previousTheme = self.theme, let placeholderString = self.placeholderString {
+                let updatedPlaceholderString = NSMutableAttributedString(attributedString: placeholderString)
+                updatedPlaceholderString.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: updatedPlaceholderString.length)) { value, range, _ in
+                    if let color = value as? UIColor, color.isEqual(previousTheme.placeholder) {
+                        updatedPlaceholderString.addAttribute(.foregroundColor, value: theme.placeholder, range: range)
+                    }
+                }
+                self.placeholderString = updatedPlaceholderString
+            }
             
             if let activityIndicator = self.activityIndicator {
                 activityIndicator.type = .custom(theme.inputIcon, 13.0, 1.0, false)

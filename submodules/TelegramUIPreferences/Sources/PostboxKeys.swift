@@ -14,6 +14,7 @@ private enum ApplicationSpecificPreferencesKeyValues: Int32 {
     case qrStudioPeerLook = 25
     case messageWidgetStorageIndex = 26
     case dictationLanguageUsage = 27
+    case textProcessingAlwaysUse = 28
 }
 
 public struct ApplicationSpecificPreferencesKeys {
@@ -39,6 +40,14 @@ public struct ApplicationSpecificPreferencesKeys {
     public static func textProcessingEditingState(peerId: EnginePeer.Id) -> EngineDataBuffer {
         let key = EngineDataBuffer(length: 4 + 8)
         key.setInt32(0, value: ApplicationSpecificPreferencesKeyValues.textProcessingEditingState.rawValue)
+        key.setInt64(4, value: peerId.toInt64())
+        return key
+    }
+    
+    /// The AI Editor's "Always use in this chat": the parameters a chat's messages are rewritten with before they go.
+    public static func textProcessingAlwaysUse(peerId: EnginePeer.Id) -> EngineDataBuffer {
+        let key = EngineDataBuffer(length: 4 + 8)
+        key.setInt32(0, value: ApplicationSpecificPreferencesKeyValues.textProcessingAlwaysUse.rawValue)
         key.setInt64(4, value: peerId.toInt64())
         return key
     }

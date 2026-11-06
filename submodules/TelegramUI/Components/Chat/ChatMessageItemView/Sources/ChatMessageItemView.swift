@@ -686,6 +686,12 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     open var resizeAnchor: ListViewItemResizeAnchor? {
         return nil
     }
+
+    /// While a streamed message's text is still arriving or being revealed: the chat list then lets it grow below the
+    /// screen rather than pushing what is on screen up (`CoreListItemView.growsTowardTopEdge`).
+    open var isStreamingContent: Bool {
+        return false
+    }
     
     private var fetchEffectDisposable: Disposable?
     
