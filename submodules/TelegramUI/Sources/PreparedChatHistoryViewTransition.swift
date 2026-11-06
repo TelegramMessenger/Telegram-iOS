@@ -30,6 +30,29 @@ func chatHistoryListIndex(ofMessageId messageId: EngineMessage.Id, in view: Chat
     return nil
 }
 
+// The list index and id of the history's newest message, past the sponsored messages shown after it, and whether it is a
+// live draft (a streamed reply still coming in). Nil when the newest entry that is not a sponsored message is not a message.
+func chatHistoryNewestMessageListIndex(in view: ChatHistoryView) -> (index: Int, id: EngineMessage.Id, isLiveDraft: Bool)? {
+    var index = 0
+    for entry in view.filteredEntries.reversed() {
+        switch entry {
+        case let .MessageEntry(message, _, _, _, _, _):
+            if message.adAttribute == nil {
+                return (index, message.id, message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false }))
+            }
+        case let .MessageGroupEntry(_, messages, _):
+            if let message = messages.first?.0 {
+                return (index, message.id, false)
+            }
+            return nil
+        default:
+            return nil
+        }
+        index += 1
+    }
+    return nil
+}
+
 func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toView: ChatHistoryView, reason: ChatHistoryViewTransitionReason, reverse: Bool, chatLocation: ChatLocation, source: ChatHistoryListSource, controllerInteraction: ChatControllerInteraction, scrollPosition: ChatHistoryViewScrollPosition?, scrollAnimationCurve: ListViewAnimationCurve?, initialData: EngineInitialMessageHistoryData?, keyboardButtonsMessage: EngineRawMessage?, cachedData: EngineCachedPeerData?, cachedDataMessages: [EngineMessage.Id: EngineRawMessage]?, readStateData: [EnginePeer.Id: ChatHistoryCombinedInitialReadStateData]?, flashIndicators: Bool, updatedMessageSelection: Bool, messageTransitionNode: ChatMessageTransitionNodeImpl?, allUpdated: Bool) -> ChatHistoryViewTransition {
     var mergeResult: (deleteIndices: [Int], indicesAndItems: [(Int, ChatHistoryEntry, Int?)], updateIndices: [(Int, ChatHistoryEntry, Int)])
     let allUpdated = allUpdated || (fromView?.associatedData != toView.associatedData)
@@ -301,6 +324,19 @@ func preparedChatHistoryViewTransition(from fromView: ChatHistoryView?, to toVie
                             break
                         }
                         index += 1
+                    }
+                }
+                
+                if case .upperBound = scrollIndex.index, case .bottom = position, scrollToItem != nil, let newestMessage = chatHistoryNewestMessageListIndex(in: toView) {
+                    if newestMessage.isLiveDraft {
+                        // Aimed at the newest message's top before it was loaded, which turns out to be a streamed reply
+                        // still coming in: the end of the history, where it grows (`chatHistoryEndScrollLandsAtNewestMessageTop`).
+                        scrollToItem = ListViewScrollToItem(index: 0, position: .top(0.0), animated: animated, curve: curve, directionHint: directionHint)
+                    } else {
+                        // The go-down button's scroll to the top of a tall newest message
+                        // (`ChatHistoryListNodeImpl.scrollToEndOfHistory(startOfTallLastMessage:)`): that message, not a
+                        // sponsored message shown after it.
+                        scrollToItem = ListViewScrollToItem(index: newestMessage.index, position: position, animated: animated, curve: curve, directionHint: directionHint)
                     }
                 }
         }
