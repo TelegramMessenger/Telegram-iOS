@@ -207,16 +207,57 @@ public func doesViewTreeDisableInteractiveTransitionGestureRecognizer(_ view: UI
 
 // With a hardware keyboard, iPadOS posts a keyboard frame for its minimized keyboard bar as soon as a text input becomes
 // first responder: full width, 68.5pt high on an iPad Air 11" (iOS 27 simulator), while all it draws is a small button in
-// the bottom corner, which hides itself, with no notification, once the user types. Taken as the keyboard, it lifted the
-// chat's input panel and left an empty gap below it. No software keyboard on an iPad is anywhere near 100pt high (337pt
-// on the same iPad), so a shorter frame is the bar, unless the first responder has an input (accessory) view: that is
-// drawn across the bottom with a hardware keyboard too, and its frame is as short. A phone posts a zero-height frame for
-// a hardware keyboard.
+// the bottom corner, which hides itself, with no notification, once the user types. Taken as the keyboard, it lifts the
+// chat's input panel and leaves an empty gap below it; `hardwareKeyboardBarLiftsInput` says why that is accepted. No
+// software keyboard on an iPad is anywhere near 100pt high (337pt on the same iPad), so a shorter frame is the bar, unless
+// the first responder has an input (accessory) view: that is drawn across the bottom with a hardware keyboard too, and
+// its frame is as short. A phone posts a zero-height frame for a hardware keyboard.
 func isHardwareKeyboardBar(keyboardFrame: CGRect, deviceType: DeviceType, responderHasInputViews: Bool) -> Bool {
     if case .tablet = deviceType, !responderHasInputViews, keyboardFrame.height > 0.0, keyboardFrame.height < 100.0 {
         return true
     }
     return false
+}
+
+// Whether the hardware-keyboard bar's frame is taken as the input height. It is: the same frame is posted whether the
+// bar is expanded (the shortcut bar with a paste suggestion, the language and dictation, drawn exactly 68.5pt high
+// across the bottom on a device, where it covered the chat's input field when ignored) or minimized to the corner button
+// (on the simulator), and the keyboard UI is hosted out of process, so the app cannot tell which is drawn. Lifting the
+// input above a corner button leaves an empty strip below it; ignoring an expanded bar hides the field being typed in.
+// Should a device turn out to post a narrower frame for the expanded bar, ignoring only a full-width frame at the bottom
+// is: `return keyboardFrame.width < screenBounds.width - 1.0 || keyboardFrame.maxY < screenBounds.maxY - 1.0`. (In a
+// full-screen window an iPad's frame floating more than 5pt above the bottom already counts as no keyboard.)
+func hardwareKeyboardBarLiftsInput(keyboardFrame: CGRect, screenBounds: CGRect) -> Bool {
+    return true
+}
+
+private var keyboardFrameLogger: ((() -> String) -> Void)?
+
+// The keyboard frames Window1 receives, for the app's log (Logger, written only while logging is enabled).
+public func setKeyboardFrameLogger(_ f: @escaping (() -> String) -> Void) {
+    keyboardFrameLogger = f
+}
+
+private func keyboardFrameLog(_ what: @escaping @autoclosure () -> String) {
+    keyboardFrameLogger?(what)
+}
+
+func keyboardFrameLogDescription(_ frame: CGRect) -> String {
+    return "(\(frame.minX), \(frame.minY), \(frame.width), \(frame.height))"
+}
+
+func keyboardFrameLogLine(name: String, keyboardFrame: CGRect, screenBounds: CGRect, windowSize: CGSize, isHardwareKeyboardBar: Bool, inputHeight: CGFloat) -> String {
+    let bottomGap = screenBounds.maxY - keyboardFrame.maxY
+    let bottom: String
+    if keyboardFrame.minY >= screenBounds.maxY - 1.0 {
+        bottom = "offscreen"
+    } else if abs(bottomGap) < 1.0 {
+        bottom = "attached"
+    } else {
+        bottom = "floating(\(bottomGap))"
+    }
+    let width = keyboardFrame.width >= windowSize.width - 1.0 ? "full" : "\(keyboardFrame.width)/\(windowSize.width)"
+    return "\(name) frame=\(keyboardFrameLogDescription(keyboardFrame)) screen=(\(screenBounds.width), \(screenBounds.height)) window=(\(windowSize.width), \(windowSize.height)) bottom=\(bottom) width=\(width) bar=\(isHardwareKeyboardBar) inputHeight=\(inputHeight)"
 }
 
 public func getFirstResponderAndAccessoryHeight(_ view: UIView, _ accessoryHeight: CGFloat? = nil) -> (UIView?, CGFloat?) {
@@ -684,6 +725,7 @@ public class Window1 {
                 
                 var keyboardFrame: CGRect = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? CGRect()
                 if isTablet && keyboardFrame.isEmpty {
+                    keyboardFrameLog("\(notification.name.rawValue) frame=\(keyboardFrameLogDescription(keyboardFrame)) ignored=empty")
                     return
                 }
                 
@@ -785,11 +827,16 @@ public class Window1 {
                 }
                 
                 if let keyboardFrameEnd = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+                    let screenBounds = (notification.object as? UIScreen)?.bounds ?? UIScreen.main.bounds
                     let firstResponder = getFirstResponderAndAccessoryHeight(strongSelf.hostView.eventView).0
                     let responderHasInputViews = firstResponder?.inputView != nil || firstResponder?.inputAccessoryView != nil
-                    if isHardwareKeyboardBar(keyboardFrame: keyboardFrameEnd, deviceType: strongSelf.deviceMetrics.type, responderHasInputViews: responderHasInputViews) {
+                    let isBar = isHardwareKeyboardBar(keyboardFrame: keyboardFrameEnd, deviceType: strongSelf.deviceMetrics.type, responderHasInputViews: responderHasInputViews)
+                    if isBar && !hardwareKeyboardBarLiftsInput(keyboardFrame: keyboardFrameEnd, screenBounds: screenBounds) {
                         keyboardHeight = 0.0
                     }
+                    let windowSize = strongSelf.windowLayout.size
+                    let inputHeight = keyboardHeight
+                    keyboardFrameLog(keyboardFrameLogLine(name: notification.name.rawValue, keyboardFrame: keyboardFrameEnd, screenBounds: screenBounds, windowSize: windowSize, isHardwareKeyboardBar: isBar, inputHeight: inputHeight))
                 }
                 
                 var duration: Double = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0.0
@@ -825,6 +872,8 @@ public class Window1 {
                 return
             }
             let _ = self
+            let keyboardFrameEnd = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? CGRect()
+            keyboardFrameLog("\(notification.name.rawValue) frame=\(keyboardFrameLogDescription(keyboardFrameEnd))")
         })
         
         if #available(iOSApplicationExtension 11.0, iOS 11.0, *) {
