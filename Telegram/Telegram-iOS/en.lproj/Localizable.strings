@@ -13374,6 +13374,8 @@ Sorry for the inconvenience.";
 "PeerInfo.Permissions.EmojiStatus" = "Emoji Status";
 "PeerInfo.Permissions.Geolocation" = "Geolocation";
 "PeerInfo.Permissions.Biometry" = "Biometry";
+"PeerInfo.Permissions.Camera" = "Camera";
+"PeerInfo.Permissions.Microphone" = "Microphone";
 
 "Stars.Transaction.Subscription" = "Subscription";
 "Stars.Transaction.Subscription.Bot" = "Bot";
@@ -13406,6 +13408,13 @@ Sorry for the inconvenience.";
 "WebApp.LocationPermission.Decline" = "Decline";
 "WebApp.LocationPermission.Succeed" = "**%@** can now have access to your location.";
 "WebApp.LocationPermission.Undo" = "Undo";
+
+"WebApp.CameraPermission.Text" = "**%1$@** requests access to your **camera**. You will be able to revoke this access in the profile page of **%2$@**.";
+"WebApp.CameraPermission.Succeed" = "**%@** can now have access to your camera.";
+"WebApp.MicrophonePermission.Text" = "**%1$@** requests access to your **microphone**. You will be able to revoke this access in the profile page of **%2$@**.";
+"WebApp.MicrophonePermission.Succeed" = "**%@** can now have access to your microphone.";
+"WebApp.CameraMicrophonePermission.Text" = "**%1$@** requests access to your **camera** and **microphone**. You will be able to revoke this access in the profile page of **%2$@**.";
+"WebApp.CameraMicrophonePermission.Succeed" = "**%@** can now have access to your camera and microphone.";
 
 "WebApp.Download.Photo" = "Download Photo";
 "WebApp.Download.Video" = "Download Video";
@@ -16150,6 +16159,29 @@ Error: %8$@";
 "Gift.Store.ShowStarsListings" = "Show listings for stars only";
 "Gift.Store.AllListings" = "All Listings";
 "Gift.Store.StarsOnlyListings" = "For Stars Only";
+"Gift.Store.Filter.Stars" = "For Stars";
+"Gift.Store.Filter.Ton" = "For Grams";
+"Gift.Store.Filter.Fragment" = "From Fragment";
+
+"Gift.Onchain.Buy.Sent" = "Purchase sent. **%@** will appear in your wallet once the network confirms it.";
+"Gift.Onchain.List.Sent" = "**%@** will be listed for sale once the network confirms it.";
+"Gift.Onchain.Unlist.Sent" = "**%@** will be removed from sale once the network confirms it.";
+"Gift.Onchain.WalletRequired.Text" = "Fragment listings are paid for and sold from your Telegram wallet.";
+"Gift.Onchain.WalletCreating.Text" = "Your wallet is still being created. Please try again in a moment.";
+"Gift.Onchain.OpenWallet" = "Open Wallet";
+"Gift.Onchain.InsufficientBalance.Text" = "Not enough Grams in your wallet. This requires **%@** including network fees.";
+"Gift.Onchain.Error.SaleDisabled" = "Fragment listings are unavailable right now.";
+"Gift.Onchain.Error.NotForSale" = "This gift is no longer for sale.";
+"Gift.Onchain.Error.SelfPurchase" = "You can't buy your own listing.";
+"Gift.Onchain.Error.PriceInvalid" = "This price is outside the allowed range.";
+"Gift.Onchain.Error.NotMinted" = "This gift isn't on the blockchain yet.";
+"Gift.Onchain.Error.NotOwner" = "This gift isn't in your wallet.";
+"Gift.Onchain.Error.SaleActive" = "This gift is still listed. Wait for the previous transaction to complete and try again.";
+"Gift.Onchain.Error.SaleInactive" = "This gift isn't listed for sale.";
+"Gift.Onchain.Error.OnlyForSelf" = "Fragment listings can only be bought for yourself.";
+"Gift.Onchain.Error.CancellationPending" = "Your gift was removed from sale, but the network hasn't confirmed it yet. Set the new price once it's confirmed.";
+"Gift.Onchain.Error.RelistFailed" = "Your gift was removed from sale, but listing it at the new price failed: %@";
+"Gift.Onchain.WalletCannotSign.Text" = "Your wallet can't sign transactions on this device. Open the wallet to restore access.";
 
 "MessagePoll.ViewVotes" = "View Votes (%@)";
 "MessagePoll.ViewVote_1" = "%@ vote >";

@@ -811,9 +811,23 @@ public final class WebAppController: ViewController, AttachmentContainable {
         func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
             if self.controller?.isVerifyAgeBot == true && type == .camera {
                 decisionHandler(.grant)
-            } else {
-                decisionHandler(.prompt)
+                return
             }
+            let kind: WebAppMediaPermissionKind
+            switch type {
+            case .camera:
+                kind = .camera
+            case .microphone:
+                kind = .microphone
+            case .cameraAndMicrophone:
+                kind = .cameraAndMicrophone
+            @unknown default:
+                decisionHandler(.deny)
+                return
+            }
+            self.requestMediaCaptureAccess(kind: kind, completion: { granted in
+                decisionHandler(granted ? .grant : .deny)
+            })
         }
                 
         func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
@@ -3323,7 +3337,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
                         
                         if !byOutsideTap {
                             let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: botId) { current in
-                                return WebAppPermissionsState(location: current?.location, emojiStatus: WebAppPermissionsState.EmojiStatus(isRequested: true))
+                                var state = current ?? .empty
+                                state.emojiStatus = WebAppPermissionsState.EmojiStatus(isRequested: true)
+                                return state
                             }.startStandalone()
                         }
                     }
@@ -3509,6 +3525,149 @@ public final class WebAppController: ViewController, AttachmentContainable {
             })
         }
         
+        /// A mini app's camera / microphone access: asked per bot with our own alert (instead of WebKit's per-origin
+        /// prompt) until allowed, remembered in `WebAppPermissionsState` and switchable in the bot's profile. `completion`
+        /// is called once.
+        fileprivate func requestMediaCaptureAccess(kind: WebAppMediaPermissionKind, completion: @escaping (Bool) -> Void) {
+            guard let controller = self.controller else {
+                completion(false)
+                return
+            }
+            let context = self.context
+            let botId = controller.botId
+            let _ = (webAppPermissionsState(context: context, peerId: botId)
+            |> take(1)
+            |> deliverOnMainQueue).start(next: { [weak self] state in
+                guard let self else {
+                    completion(false)
+                    return
+                }
+                
+                // Anything not allowed is asked again, a denial (in the alert or in the bot's profile) included: only
+                // an allowed access skips the alert.
+                let requestCamera = kind.includesCamera && state?.camera?.isAllowed != true
+                let requestMicrophone = kind.includesMicrophone && state?.microphone?.isAllowed != true
+                
+                let pendingKind: WebAppMediaPermissionKind
+                switch (requestCamera, requestMicrophone) {
+                case (true, true):
+                    pendingKind = .cameraAndMicrophone
+                case (true, false):
+                    pendingKind = .camera
+                case (false, true):
+                    pendingKind = .microphone
+                case (false, false):
+                    self.authorizeSystemMediaAccess(kind: kind, completion: completion)
+                    return
+                }
+                
+                let _ = (context.engine.data.get(
+                    TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
+                    TelegramEngine.EngineData.Item.Peer.Peer(id: botId)
+                )
+                |> deliverOnMainQueue).start(next: { [weak self] accountPeer, botPeer in
+                    guard let self, let controller = self.controller, let accountPeer, let botPeer else {
+                        completion(false)
+                        return
+                    }
+                    let alertController = webAppMediaPermissionAlertController(
+                        context: context,
+                        accountPeer: accountPeer,
+                        botPeer: botPeer,
+                        kind: pendingKind,
+                        completion: { [weak self] result in
+                            let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: botId) { current in
+                                var state = current ?? .empty
+                                if pendingKind.includesCamera {
+                                    state.camera = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: result)
+                                }
+                                if pendingKind.includesMicrophone {
+                                    state.microphone = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: result)
+                                }
+                                return state
+                            }.startStandalone()
+                            
+                            guard let self, result else {
+                                completion(false)
+                                return
+                            }
+                            self.presentMediaAccessGrantedToast(kind: pendingKind, botPeer: botPeer)
+                            self.authorizeSystemMediaAccess(kind: kind, completion: completion)
+                        }
+                    )
+                    controller.present(alertController, in: .window(.root))
+                })
+            })
+        }
+        
+        private func presentMediaAccessGrantedToast(kind: WebAppMediaPermissionKind, botPeer: EnginePeer) {
+            guard let controller = self.controller else {
+                return
+            }
+            let context = self.context
+            let botId = botPeer.id
+            let text: String
+            switch kind {
+            case .camera:
+                text = self.presentationData.strings.WebApp_CameraPermission_Succeed(botPeer.compactDisplayTitle).string
+            case .microphone:
+                text = self.presentationData.strings.WebApp_MicrophonePermission_Succeed(botPeer.compactDisplayTitle).string
+            case .cameraAndMicrophone:
+                text = self.presentationData.strings.WebApp_CameraMicrophonePermission_Succeed(botPeer.compactDisplayTitle).string
+            }
+            let resultController = UndoOverlayController(
+                presentationData: self.presentationData,
+                content: .invitedToVoiceChat(context: context, peer: botPeer, title: nil, text: text, action: self.presentationData.strings.WebApp_LocationPermission_Undo, duration: 5.0),
+                elevatedLayout: true,
+                action: { action in
+                    if case .undo = action {
+                        let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: botId) { current in
+                            var state = current ?? .empty
+                            if kind.includesCamera {
+                                state.camera = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: false)
+                            }
+                            if kind.includesMicrophone {
+                                state.microphone = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: false)
+                            }
+                            return state
+                        }.startStandalone()
+                    }
+                    return true
+                }
+            )
+            controller.present(resultController, in: .window(.root))
+        }
+        
+        /// The system's own camera / microphone authorization, after the bot has been allowed: camera first, then microphone.
+        private func authorizeSystemMediaAccess(kind: WebAppMediaPermissionKind, completion: @escaping (Bool) -> Void) {
+            let context = self.context
+            let present: (ViewController, Any?) -> Void = { [weak self] c, a in
+                self?.controller?.present(c, in: .window(.root), with: a)
+            }
+            let openSettings: () -> Void = {
+                context.sharedContext.applicationBindings.openSettings()
+            }
+            if kind.includesCamera {
+                DeviceAccess.authorizeAccess(to: .camera(.video), presentationData: self.presentationData, present: present, openSettings: openSettings, { [weak self] granted in
+                    guard let self, granted else {
+                        completion(false)
+                        return
+                    }
+                    if kind.includesMicrophone {
+                        self.authorizeSystemMediaAccess(kind: .microphone, completion: completion)
+                    } else {
+                        completion(true)
+                    }
+                })
+            } else if kind.includesMicrophone {
+                DeviceAccess.authorizeAccess(to: .microphone(.video), presentationData: self.presentationData, present: present, openSettings: openSettings, { granted in
+                    completion(granted)
+                })
+            } else {
+                completion(false)
+            }
+        }
+        
         fileprivate func checkLocation() {
             guard let controller = self.controller else {
                 return
@@ -3622,7 +3781,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                             action: { action in
                                                 if case .undo = action {
                                                     let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: botId) { current in
-                                                        return WebAppPermissionsState(location: WebAppPermissionsState.Location(isRequested: true, isAllowed: false), emojiStatus: current?.emojiStatus)
+                                                        var state = current ?? .empty
+                                                        state.location = WebAppPermissionsState.Location(isRequested: true, isAllowed: false)
+                                                        return state
                                                     }.startStandalone()
                                                 }
                                                 return true
@@ -3639,7 +3800,9 @@ public final class WebAppController: ViewController, AttachmentContainable {
                                         self.webView?.sendEvent(name: "location_requested", data: JSON(dictionary: data)?.string)
                                     }
                                     let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: botId) { current in
-                                        return WebAppPermissionsState(location: WebAppPermissionsState.Location(isRequested: true, isAllowed: result), emojiStatus: current?.emojiStatus)
+                                        var state = current ?? .empty
+                                        state.location = WebAppPermissionsState.Location(isRequested: true, isAllowed: result)
+                                        return state
                                     }.start()
                                 }
                             )

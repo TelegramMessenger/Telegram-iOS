@@ -822,6 +822,7 @@ private final class WalletScreenComponent: Component {
         private var loadMoreRequestId: Int?
         private let gramTooltipDisposable = MetaDisposable()
         private let signingAccessDisposable = MetaDisposable()
+        private let tonConnectAccessDisposable = MetaDisposable()
         private let peerAddressDisposable = MetaDisposable()
         private var restorationSession: PasscodeSession?
         private var restorationGeneration = 0
@@ -994,6 +995,7 @@ private final class WalletScreenComponent: Component {
             self.gramTooltipDisposable.dispose()
             self.gramTooltipTimer?.invalidate()
             self.signingAccessDisposable.dispose()
+            self.tonConnectAccessDisposable.dispose()
             self.peerAddressDisposable.dispose()
         }
 
@@ -2464,7 +2466,9 @@ private final class WalletScreenComponent: Component {
                 if WalletContext.isTonConnectUrl(value) {
                     Queue.mainQueue().after(0.15) {
                         scanner?.dismiss()
-                        component.walletContext.processTonConnectUrl(value)
+                        self.withTonConnectSigningAccess { walletContext in
+                            walletContext.processTonConnectUrl(value)
+                        }
                     }
                 } else if let recipient = WalletContext.transferRecipient(from: value) {
                     Queue.mainQueue().after(0.15) {
@@ -2696,10 +2700,39 @@ private final class WalletScreenComponent: Component {
         }
 
         private func openWalletApps() {
+            // Disconnecting signs with session keys derived from the wallet secret, so the screen needs the phrase too.
+            self.withTonConnectSigningAccess { [weak self] _ in
+                guard let self, let component = self.component, let controller = self.environment?.controller() else {
+                    return
+                }
+                controller.push(component.context.sharedContext.makeWalletAppsScreen(context: component.context))
+            }
+        }
+
+        /// TON Connect derives its session keys from the wallet secret: restores the phrase first when it is not on
+        /// this device (2FA password for a server backup, otherwise recovery-phrase entry).
+        private func withTonConnectSigningAccess(_ action: @escaping (WalletContext) -> Void) {
             guard let component = self.component, let controller = self.environment?.controller() else {
                 return
             }
-            controller.push(component.context.sharedContext.makeWalletAppsScreen(context: component.context))
+            let walletContext = component.walletContext
+            self.tonConnectAccessDisposable.set(requestWalletSigningAccess(
+                context: component.context,
+                walletContext: walletContext,
+                updatedPresentationData: self.currentPresentationData(for: component),
+                present: { [weak controller] alert in
+                    controller?.present(alert, in: .window(.root))
+                },
+                push: { [weak controller] screen in
+                    controller?.push(screen)
+                },
+                completion: { [weak self] granted in
+                    guard granted, let self, self.component?.walletContext === walletContext else {
+                        return
+                    }
+                    action(walletContext)
+                }
+            ))
         }
 
         private func openAccountProtection() {

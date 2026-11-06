@@ -235,9 +235,16 @@ public final class GiftStoreContentComponent: Component {
                             color: ribbonColor
                         )
                                                 
+                        let priceString: String
+                        if uniqueGift.resellAmounts?.contains(where: { $0.currency == .stars }) != true, let tonAmount = uniqueGift.resellAmounts?.first(where: { $0.currency == .ton }) {
+                            // A Fragment lot may be priced in TON alone.
+                            priceString = formatTonAmountText(tonAmount.amount.value, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: nil, formatString: component.strings.Currency_Grams)
+                        } else {
+                            priceString = "# \(presentationStringsFormattedNumber(Int32(uniqueGift.resellAmounts?.first(where: { $0.currency == .stars })?.amount.value ?? 0), component.dateTimeFormat.groupingSeparator))"
+                        }
                         let subject: GiftItemComponent.Subject = .uniqueGift(
                             gift: uniqueGift,
-                            price: "# \(presentationStringsFormattedNumber(Int32(uniqueGift.resellAmounts?.first(where: { $0.currency == .stars })?.amount.value ?? 0), component.dateTimeFormat.groupingSeparator))"
+                            price: priceString
                         )
                         let _ = visibleItem.update(
                             transition: itemTransition,
@@ -276,6 +283,10 @@ public final class GiftStoreContentComponent: Component {
                                                 updateIsBalanceVisible: { _ in },
                                                 completion: { [weak self] in
                                                     if let self, let component = self.component {
+                                                        if uniqueGift.flags.contains(.isOnchainSale) {
+                                                            // Bought from the wallet, not through the context's buyStarGift.
+                                                            self.starGiftsContext?.removeStarGift(gift: .unique(uniqueGift))
+                                                        }
                                                         component.completion?(uniqueGift)
                                                     }
                                                 }
@@ -497,13 +508,31 @@ public final class GiftStoreContentComponent: Component {
             }
         }
         
-        func updateStarsOnly(_ starsOnly: Bool) {
+        func updateCurrencyFilter(_ currencyFilter: ResaleGiftsContext.CurrencyFilter) {
             guard let component = self.component else {
                 return
             }
             self.showLoading = true
-            component.resaleGiftsContext.updateStarsOnly(starsOnly)
+            component.resaleGiftsContext.updateCurrencyFilter(currencyFilter)
             component.scrollToTop()
+        }
+        
+        /// Toggles one listing category. The empty filter is the server default, stars and TON, so it shows those two as
+        /// checked; unchecking one of them from there keeps the other.
+        func toggleCurrencyFilter(_ item: ResaleGiftsContext.CurrencyFilter) {
+            guard let component = self.component else {
+                return
+            }
+            var filter = displayedCurrencyFilter(component.resaleGiftsContext.currentState?.currencyFilter ?? [])
+            if filter.contains(item) {
+                filter.remove(item)
+            } else {
+                filter.insert(item)
+            }
+            if filter == [.stars, .ton] {
+                filter = []
+            }
+            self.updateCurrencyFilter(filter)
         }
         
         func openSortContextMenu(sourceView: UIView) {
@@ -549,18 +578,24 @@ public final class GiftStoreContentComponent: Component {
             })))
             
             items.append(.separator)
-            items.append(.action(ContextMenuActionItem(text: presentationData.strings.Gift_Store_AllListings, icon: { theme in
-                return component.resaleGiftsContext.currentState?.starsOnly == false ? generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor) : UIImage()
-            }, action: { [weak self] _, f in
-                f(.default)
-                self?.updateStarsOnly(false)
-            })))
-            items.append(.action(ContextMenuActionItem(text: presentationData.strings.Gift_Store_StarsOnlyListings, icon: { theme in
-                return component.resaleGiftsContext.currentState?.starsOnly == true ? generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor) : UIImage()
-            }, action: { [weak self] _, f in
-                f(.default)
-                self?.updateStarsOnly(true)
-            })))
+            let displayedFilter = displayedCurrencyFilter(component.resaleGiftsContext.currentState?.currencyFilter ?? [])
+            var filterItems: [(ResaleGiftsContext.CurrencyFilter, String)] = [
+                (.stars, presentationData.strings.Gift_Store_Filter_Stars),
+                (.ton, presentationData.strings.Gift_Store_Filter_Ton)
+            ]
+            let starsConfiguration = StarsSubscriptionConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with { $0 })
+            if starsConfiguration.starGiftFragmentResaleEnabled && !component.resaleGiftsContext.forCrafting {
+                filterItems.append((.fragment, presentationData.strings.Gift_Store_Filter_Fragment))
+            }
+            for (item, title) in filterItems {
+                let isChecked = displayedFilter.contains(item)
+                items.append(.action(ContextMenuActionItem(text: title, icon: { theme in
+                    return isChecked ? generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor) : UIImage()
+                }, action: { [weak self] _, f in
+                    f(.default)
+                    self?.toggleCurrencyFilter(item)
+                })))
+            }
             
             let contextController = makeContextController(presentationData: presentationData, source: .reference(GiftStoreReferenceContentSource(controller: controller, sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), gesture: nil)
             contextController.dismissed = { [weak self] in
@@ -1522,12 +1557,12 @@ final class GiftStoreScreenComponent: Component {
                 let starsFilterSize = self.starsFilter.update(
                     transition: transition,
                     component: AnyComponent(
-                        StarsFilterComponent(theme: theme, text: environment.strings.Gift_Store_ShowStarsListings, isSelected: component.resaleGiftsContext.currentState?.starsOnly ?? false, selectionUpdated: { [weak self] starsOnly in
+                        StarsFilterComponent(theme: theme, text: environment.strings.Gift_Store_ShowStarsListings, isSelected: component.resaleGiftsContext.currentState?.currencyFilter == [.stars], selectionUpdated: { [weak self] starsOnly in
                             guard let self else {
                                 return
                             }
                             if let contentView = self.content.view as? GiftStoreContentComponent.View {
-                                contentView.updateStarsOnly(starsOnly)
+                                contentView.updateCurrencyFilter(starsOnly ? [.stars] : [])
                             }
                         })
                     ),
@@ -1595,7 +1630,10 @@ public class GiftStoreScreen: ViewControllerComponentContainer {
         self.context = context
         self.overNavigationContainer = SparseContainerView()
         
-        let resaleGiftsContext = ResaleGiftsContext(account: self.context.account, giftId: gift.id, forCrafting: false)
+        // With Fragment resale enabled the catalog opens with every category on, Fragment lots included.
+        let starsConfiguration = StarsSubscriptionConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
+        let initialCurrencyFilter: ResaleGiftsContext.CurrencyFilter = starsConfiguration.starGiftFragmentResaleEnabled ? [.stars, .ton, .fragment] : []
+        let resaleGiftsContext = ResaleGiftsContext(account: self.context.account, giftId: gift.id, forCrafting: false, currencyFilter: initialCurrencyFilter)
         
         super.init(context: context, component: GiftStoreScreenComponent(
             context: context,
@@ -1656,4 +1694,9 @@ private final class GiftStoreReferenceContentSource: ContextReferenceContentSour
     func transitionInfo() -> ContextControllerReferenceViewInfo? {
         return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
     }
+}
+
+/// The categories a filter shows checked: the empty filter is the server default, stars and TON listings.
+private func displayedCurrencyFilter(_ filter: ResaleGiftsContext.CurrencyFilter) -> ResaleGiftsContext.CurrencyFilter {
+    return filter.isEmpty ? [.stars, .ton] : filter
 }

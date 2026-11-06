@@ -2941,13 +2941,15 @@ final class TruthSessionDriver {
             return self.folderClock
         }
         let result = filters
-        self.fixture.transaction { transaction -> Void in
+        // The app's folders and the stored base are read in the write's own transaction: the folders' sync answers on
+        // the server's queue, and a read of its own could come after the sync applied the server's copy (a folder
+        // deleted elsewhere gone again), logging and recording that instead of the change made here.
+        let (app, base) = (self.fixture.transaction { transaction -> ([TruthChatFolder], [TruthChatFolder]) in
             _internal_updateChatListFiltersInteractively(transaction: transaction, { _ in result })
-        }
-        let app = self.appChatFolders()
-        let base = (self.fixture.transaction { transaction -> [TruthChatFolder] in
-            return (_internal_currentChatListFiltersState(transaction: transaction).remoteFilters ?? []).compactMap(TruthSessionDriver.truthChatFolder)
-        }) ?? []
+            let app = _internal_currentChatListFilters(transaction: transaction).compactMap(TruthSessionDriver.truthChatFolder)
+            let base = (_internal_currentChatListFiltersState(transaction: transaction).remoteFilters ?? []).compactMap(TruthSessionDriver.truthChatFolder)
+            return (app, base)
+        }) ?? ([], [])
         self.withWorld {
             if let touched {
                 self.folderEdits.append(TruthChatFolderEdit(kind: .folder(id: touched, app.first(where: { $0.id == touched })), clock: clock, local: true, baseCopy: .some(base.first(where: { $0.id == touched }))))
