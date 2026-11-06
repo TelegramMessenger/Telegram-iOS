@@ -243,7 +243,15 @@ extension UpdateInterpreter {
         } else if let topMsgId {
             threadId = Int64(topMsgId)
         }
-        updatedState.addUpdateChatInputState(peerId: peer.peerId, threadId: threadId, state: inputState)
+        // The server's date of the draft, so the replay applies it only over an older local draft (M6b, "newer wins").
+        let date: Int32?
+        switch draft {
+        case let .draftMessage(draftMessageData):
+            date = draftMessageData.date
+        case let .draftMessageEmpty(draftMessageEmptyData):
+            date = draftMessageEmptyData.date
+        }
+        updatedState.addUpdateChatInputState(peerId: peer.peerId, threadId: threadId, state: inputState, date: date)
     }
     
     mutating func applyMessagePoll(_ updateMessagePollData: Api.Update.Cons_updateMessagePoll) {

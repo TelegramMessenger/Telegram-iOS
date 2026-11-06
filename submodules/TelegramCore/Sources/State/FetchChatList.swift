@@ -240,13 +240,40 @@ struct FetchedChatList {
     var folderSummaries: [PeerGroupId: PeerGroupUnreadCountersSummary]
     var peerGroupIds: [PeerId: PeerGroupId]
     var threadInfos: [PeerAndBoundThreadId: StoreMessageHistoryThreadData]
+    /// The drafts of the monoforum threads `resolveForumThreads` fetched for the page (the truth server's drafts, finding
+    /// A; owner, 2026-11-05: "Apply it (Recommended)"), applied with `inputStates`' guard.
+    var threadInputStates: [(PeerAndBoundThreadId, Api.DraftMessage)] = []
     var inputStates: [(PeerId, Api.DraftMessage)]
     /// The forum topics the answers carried in full (`threadDataOfFullForumTopics`): `resolveForumThreads` moves a
     /// missing one into `threadInfos` instead of requesting it.
     var answerThreadInfos: [PeerAndBoundThreadId: StoreMessageHistoryThreadData] = [:]
 }
 
-func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, location: FetchChatListLocation, upperBound: MessageIndex, hash: Int64, limit: Int32) -> Signal<FetchedChatList?, NoError> {
+/// How many dialogs a chat-list hole's page asks for (M7a, the owner: "Make it 50 then the rest", on both paths): the
+/// root list's top hole (no offset peer: the first page, with the pinned chats) 50, so the top of the chat list is stored
+/// sooner; every later page and the archive's 100, as before.
+let chatListFirstPageLimit: Int32 = 50
+
+func chatListPageLimit(location: FetchChatListLocation, upperBound: MessageIndex) -> Int32 {
+    if case .general = location, upperBound.id.peerId.namespace == Namespaces.Peer.Empty {
+        return chatListFirstPageLimit
+    }
+    return 100
+}
+
+func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, location: FetchChatListLocation, upperBound: MessageIndex, hash: Int64, limit: Int32, resolvesEmoji: Bool = true) -> Signal<FetchedChatList?, NoError> {
+    return fetchChatListAttempt(accountPeerId: accountPeerId, postbox: postbox, network: network, location: location, upperBound: upperBound, hash: hash, limit: limit, retries: true, resolvesEmoji: resolvesEmoji)
+    |> `catch` { _ -> Signal<FetchedChatList?, NoError> in
+        // With retries no request fails: every error is retried.
+        return .complete()
+    }
+}
+
+/// `fetchChatList`'s page: with `retries`, every request retried until it answers (`retryRequest`, the pinned chats'
+/// `retryRequestIfNotFrozen`), as `fetchChatList`; without, each request is sent once and its error ends the page
+/// (the core path's chat-list machine owns the retries, M4), the pinned chats' FROZEN_METHOD_INVALID still a missing
+/// answer. `resolvesEmoji` false (the core path, M7b): the page's unknown custom emoji are follow-ups, not fetched first.
+func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Network, location: FetchChatListLocation, upperBound: MessageIndex, hash: Int64, limit: Int32, retries: Bool, resolvesEmoji: Bool = true) -> Signal<FetchedChatList?, MTRpcError> {
     return postbox.stateView()
     |> mapToSignal { view -> Signal<AuthorizedAccountState, NoError> in
         if let state = view.state as? AuthorizedAccountState {
@@ -256,7 +283,8 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
         }
     }
     |> take(1)
-    |> mapToSignal { _ -> Signal<FetchedChatList?, NoError> in
+    |> castError(MTRpcError.self)
+    |> mapToSignal { _ -> Signal<FetchedChatList?, MTRpcError> in
         let offset: Signal<(Int32, Int32, Api.InputPeer), NoError>
         if upperBound.id.peerId.namespace == Namespaces.Peer.Empty {
             offset = single((0, 0, Api.InputPeer.inputPeerEmpty), NoError.self)
@@ -269,8 +297,9 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
         }
         
         return offset
-        |> mapToSignal { (timestamp, id, peer) -> Signal<FetchedChatList?, NoError> in
-            let additionalPinnedChats: Signal<Api.messages.PeerDialogs?, NoError>
+        |> castError(MTRpcError.self)
+        |> mapToSignal { (timestamp, id, peer) -> Signal<FetchedChatList?, MTRpcError> in
+            let additionalPinnedChats: Signal<Api.messages.PeerDialogs?, MTRpcError>
             if case .inputPeerEmpty = peer, timestamp == 0 {
                 let folderId: Int32
                 switch location {
@@ -279,8 +308,21 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                     case let .group(groupId):
                         folderId = groupId.rawValue
                 }
-                additionalPinnedChats = network.request(Api.functions.messages.getPinnedDialogs(folderId: folderId))
-                |> retryRequestIfNotFrozen
+                let pinnedRequest = network.request(Api.functions.messages.getPinnedDialogs(folderId: folderId))
+                if retries {
+                    additionalPinnedChats = pinnedRequest
+                    |> retryRequestIfNotFrozen
+                    |> castError(MTRpcError.self)
+                } else {
+                    additionalPinnedChats = pinnedRequest
+                    |> map(Optional.init)
+                    |> `catch` { error -> Signal<Api.messages.PeerDialogs?, MTRpcError> in
+                        if error.errorDescription == "FROZEN_METHOD_INVALID" {
+                            return .single(nil)
+                        }
+                        return .fail(error)
+                    }
+                }
             } else {
                 additionalPinnedChats = .single(nil)
             }
@@ -295,11 +337,11 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                     flags |= 1 << 0
                     requestFolderId = groupId.rawValue
             }
-            let requestChats = network.request(Api.functions.messages.getDialogs(flags: flags, folderId: requestFolderId, offsetDate: timestamp, offsetId: id, offsetPeer: peer, limit: limit, hash: hash))
-            |> retryRequest
+            let dialogsRequest = network.request(Api.functions.messages.getDialogs(flags: flags, folderId: requestFolderId, offsetDate: timestamp, offsetId: id, offsetPeer: peer, limit: limit, hash: hash))
+            let requestChats: Signal<Api.messages.Dialogs, MTRpcError> = retries ? (dialogsRequest |> retryRequest |> castError(MTRpcError.self)) : dialogsRequest
             
             return combineLatest(requestChats, additionalPinnedChats)
-            |> mapToSignal { remoteChats, pinnedChats -> Signal<FetchedChatList?, NoError> in
+            |> mapToSignal { remoteChats, pinnedChats -> Signal<FetchedChatList?, MTRpcError> in
                 if case .dialogsNotModified = remoteChats {
                     return .single(nil)
                 }
@@ -317,12 +359,12 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                     combinedReferencedFolders.formUnion(Set(parsedPinnedChats.referencedFolders.keys))
                 }
                 
-                var folderSignals: [Signal<(PeerGroupId, ParsedDialogs), NoError>] = []
+                var folderSignals: [Signal<(PeerGroupId, ParsedDialogs), MTRpcError>] = []
                 if case .general = location {
                     for groupId in combinedReferencedFolders {
                         let flags: Int32 = 1 << 1
-                        let requestFeed = network.request(Api.functions.messages.getDialogs(flags: flags, folderId: groupId.rawValue, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 32, hash: 0))
-                        |> retryRequest
+                        let feedRequest = network.request(Api.functions.messages.getDialogs(flags: flags, folderId: groupId.rawValue, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 32, hash: 0))
+                        let requestFeed = (retries ? (feedRequest |> retryRequest |> castError(MTRpcError.self)) : feedRequest)
                         |> map { result -> (PeerGroupId, ParsedDialogs) in
                             let extractedData = extractDialogsData(dialogs: result)
                             let parsedChats = parseDialogs(accountPeerId: accountPeerId, apiDialogs: extractedData.apiDialogs, apiMessages: extractedData.apiMessages, apiChats: extractedData.apiChats, apiUsers: extractedData.apiUsers, apiTopics: extractedData.apiTopics, apiIsAtLowestBoundary: extractedData.apiIsAtLowestBoundary)
@@ -333,7 +375,7 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                 }
                 
                 return combineLatest(folderSignals)
-                |> mapToSignal { folders -> Signal<FetchedChatList?, NoError> in
+                |> mapToSignal { folders -> Signal<FetchedChatList?, MTRpcError> in
                     var peers = AccumulatedPeers()
                     var notificationSettings: [PeerId: PeerNotificationSettings] = [:]
                     var ttlPeriods: [PeerId: CachedPeerAutoremoveTimeout] = [:]
@@ -452,7 +494,7 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                         inputStates: parsedRemoteChats.inputStates + (parsedPinnedChats?.inputStates ?? []),
                         answerThreadInfos: answerThreadInfos
                     )
-                    return resolveUnknownEmojiFiles(postbox: postbox, source: .network(network), messages: storeMessages, reactions: [], result: result)
+                    return resolveUnknownEmojiFiles(postbox: postbox, source: .network(network), messages: resolvesEmoji ? storeMessages : [], reactions: [], result: result)
                     |> mapToSignal { result in
                         if let result = result {
                             return resolveForumThreads(accountPeerId: accountPeerId, postbox: postbox, source: .network(network), fetchedChatList: result)
@@ -461,6 +503,7 @@ func fetchChatList(accountPeerId: PeerId, postbox: Postbox, network: Network, lo
                             return .single(result)
                         }
                     }
+                    |> castError(MTRpcError.self)
                 }
             }
         }

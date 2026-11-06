@@ -836,6 +836,26 @@ public final class CoreVirtualListView: UIView {
     func crossingCarryView(identity: AnyHashable) -> UIView? {
         crossingCarries[identity]?.view
     }
+
+    /// A run's attachment carried out of the loaded window with the row under it (`carryAttachments(of:…)`).
+    private struct CrossingAttachmentCarry {
+        let departure: AttachmentDeparture
+        /// The crossing carry it moves with, and leaves with.
+        let rowIdentity: AnyHashable
+        /// Its settled content y less its row's, kept as the row's carry is retargeted.
+        let offsetFromRow: CGFloat
+    }
+    private var crossingAttachmentCarries: [UInt64: CrossingAttachmentCarry] = [:]
+
+    /// Screen y of an attachment carried with a crossing row. Test affordance, derived as
+    /// `attachmentScreenY(serial:)` is for a loaded one.
+    func crossingAttachmentScreenY(serial: UInt64) -> CGFloat? {
+        guard let carry = crossingAttachmentCarries[serial] else { return nil }
+        let now = animationController.now()
+        return carry.departure.view.layer.position.y
+            + (animationController.positionOffset(owner: .attachment(serial), at: now) ?? 0)
+            - (engine.offset + animationController.viewportOffset(at: now))
+    }
     private let ghostLedger = GhostBlockLedger()
     private var ghostRenders: [GhostBlockID: GhostBlockRender] = [:]
     var ghostBlockSnapshots: [GhostBlockSnapshot] { ghostLedger.snapshots }
@@ -1804,6 +1824,13 @@ public final class CoreVirtualListView: UIView {
         let newLoadedIdentities = newWindow.items.map { effectiveItems[$0.index].identity }
         let promotedCrossingIdentities = Set(crossingCarries.keys)
             .intersection(newLoadedIdentities)
+        // A run the new window has again takes over from its carried attachment, from where that one is drawn.
+        let returnedAttachments = takeReturningAttachmentCarries(
+            newWindow: newWindow,
+            items: effectiveItems,
+            viewportY: oldBoundsOriginY + currentViewportCorrection,
+            at: transactionTime
+        )
         for identity in promotedCrossingIdentities {
             crossingCarries.removeValue(forKey: identity)
         }
@@ -1907,8 +1934,16 @@ public final class CoreVirtualListView: UIView {
         // `oldAttachmentState` are both already in scope at this point.
         let attachmentDepartures = classifyAttachmentDepartures(newItems: effectiveItems)
         pendingAttachmentDepartures.removeAll()
+        // A run that left the loaded window while its rows are carried across its edge (a row that grew pushed them
+        // out) is still on screen with them: it goes with them, below, once their carries exist.
+        var departuresOfCarriedRows: [AttachmentDeparture] = []
         for departure in attachmentDepartures.silent {
-            dropAttachmentSilently(departure)
+            if !isCarouselScroll,
+               departure.run.memberIdentities.contains(where: outgoingCrossingIdentities.contains) {
+                departuresOfCarriedRows.append(departure)
+            } else {
+                dropAttachmentSilently(departure)
+            }
         }
         var departingRuns: [[SettledLiveItem]] = []
         let departingStates = oldRenderedState.values
@@ -1998,6 +2033,11 @@ public final class CoreVirtualListView: UIView {
                 removeCrossingCarry(identity: identity, removeLiveOwner: true)
             }
         }
+        // Rows promoted back into the window or departing for good above take their carried attachments with them.
+        releaseCrossingAttachmentCarriesWithoutRows()
+        carryAttachments(of: departuresOfCarriedRows,
+                         oldState: oldAttachmentState,
+                         rowStates: oldRenderedState)
         let newViews = Set(newWindow.items.map { ObjectIdentifier($0.view) })
         for oldItem in oldWindow.items where !newViews.contains(ObjectIdentifier(oldItem.view)) {
             let identity = oldItems[oldItem.index].identity
@@ -2489,7 +2529,18 @@ public final class CoreVirtualListView: UIView {
                               new: newAttachmentState,
                               transition: transition,
                               transactionTime: transactionTime,
-                              fadesInSerials: fadingIn)
+                              fadesInSerials: fadingIn.subtracting(returnedAttachments.keys))
+        for (serial, returned) in returnedAttachments {
+            guard let state = newAttachmentState[serial] else { continue }
+            animationController.transitionPosition(
+                owner: .attachment(serial),
+                layer: state.view.layer,
+                oldSettledY: returned.screenY,
+                newSettledY: state.screenY,
+                transition: transition,
+                transactionTime: transactionTime
+            )
+        }
 
         let carriesBeforePass = viewportCarries.count
         if let track = viewportTrack, let viewportFrom = transitionViewportFrom {
@@ -2677,18 +2728,48 @@ public final class CoreVirtualListView: UIView {
                 isMoveParticipant: indices.isMoveParticipant
             )
         }.sorted { $0.newIndex < $1.newIndex }
+        var incomingPlans: [AnyHashable: CrossingEndpointPlan] = [:]
         for plan in CrossingSurvivorPlanner.infer(
             endpoints: incomingEndpoints,
             samples: sharedDisplacementSamples,
             band: oldCrossingBand
         ) {
             guard let new = newState[plan.identity] else { continue }
+            incomingPlans[plan.identity] = plan
             transitionIncomingCrossingSurvivor(
                 new,
                 plan: plan,
                 transition: transition,
                 transactionTime: transactionTime
             )
+        }
+        // A run that came into the window with rows sliding in across its edge (a row that shrank pulled them in)
+        // slides in with the row it lies over, rather than waiting at its place for its rows: the same track.
+        if !incomingPlans.isEmpty {
+            for attachment in activeWindow.attachments where oldAttachmentState[attachment.serial] == nil
+                && returnedAttachments[attachment.serial] == nil {
+                guard let state = newAttachmentState[attachment.serial] else { continue }
+                let rows = attachment.memberRange.compactMap { index -> (row: SettledLiveItem, plan: CrossingEndpointPlan)? in
+                    guard effectiveItems.indices.contains(index) else { return nil }
+                    let identity = effectiveItems[index].identity
+                    guard let plan = incomingPlans[identity], let row = newState[identity] else { return nil }
+                    return (row, plan)
+                }
+                // The overlap, or minus the gap when there is none.
+                func closeness(_ row: SettledLiveItem) -> CGFloat {
+                    min(state.contentY + state.size.height, row.contentY + row.size.height)
+                        - max(state.contentY, row.contentY)
+                }
+                guard let follow = rows.max(by: { closeness($0.row) < closeness($1.row) }) else { continue }
+                animationController.transitionPosition(
+                    owner: .attachment(attachment.serial),
+                    layer: attachment.view.layer,
+                    oldSettledY: follow.plan.oldY,
+                    newSettledY: follow.plan.newY,
+                    transition: transition,
+                    transactionTime: transactionTime
+                )
+            }
         }
 
         for identity in oldIDs.intersection(newIDs) {
@@ -2886,6 +2967,7 @@ public final class CoreVirtualListView: UIView {
         ghostLedger.reset()
         ghostRenders.removeAll()
         crossingCarries.removeAll()
+        crossingAttachmentCarries.removeAll()
         activeWindow = Window()
         container.subviews.forEach { $0.removeFromSuperview() }
         crossingOverlay.subviews.forEach { $0.removeFromSuperview() }
@@ -3364,6 +3446,15 @@ public final class CoreVirtualListView: UIView {
         // window had not seen. `priorItems` is still `_items` here (the collection did not change),
         // so the witness rule resolves against the very window being replaced.
         resolveAttachments(in: &window, sourceWindow: activeWindow)
+        // A run scrolled back into the window while carried takes over from its carried attachment, below.
+        let returnTime = animationController.now()
+        let returnedAttachments = takeReturningAttachmentCarries(
+            newWindow: window,
+            items: _items,
+            viewportY: engine.offset + animationController.viewportOffset(at: returnTime),
+            at: returnTime
+        )
+        releaseCrossingAttachmentCarriesWithoutRows()
         drainAttachmentDeparturesSilently()
         activeWindow = window
         priorItems = _items
@@ -3380,6 +3471,21 @@ public final class CoreVirtualListView: UIView {
             if !preRebalanceIdentities.contains(identity) {
                 attachLive(identity: identity, layer: item.view.layer)
             }
+        }
+        // A scroll has no transition of its own: the attachment moves from where the carried one was drawn to its
+        // place in the time the carried one's move had left, as its rows still slide in on their tracks.
+        for (serial, returned) in returnedAttachments where returned.remaining > 0 {
+            guard let attachment = activeWindow.attachments.first(where: { $0.serial == serial }) else { continue }
+            let screenY = attachmentContainer.frame.minY + attachment.view.frame.minY
+                - (engine.offset + animationController.viewportOffset(at: returnTime))
+            animationController.transitionPosition(
+                owner: .attachment(serial),
+                layer: attachment.view.layer,
+                oldSettledY: returned.screenY,
+                newSettledY: screenY,
+                transition: .easeInOut(duration: returned.remaining),
+                transactionTime: returnTime
+            )
         }
     }
 
@@ -4149,6 +4255,19 @@ public final class CoreVirtualListView: UIView {
                                       generation: generation,
                                       view: view)
         }
+        // The attachments carried with this row make the same move: the same settled shift, the same track.
+        for (serial, attachment) in crossingAttachmentCarries where attachment.rowIdentity == old.identity {
+            let layer = attachment.departure.view.layer
+            layer.position.y = newSettledContentY + attachment.offsetFromRow
+            animationController.transitionPosition(
+                owner: .attachment(serial),
+                layer: layer,
+                oldSettledY: plan.oldY,
+                newSettledY: plan.newY,
+                transition: transition,
+                transactionTime: transactionTime
+            )
+        }
         switch mutation {
         case let .started(track):
             guard var current = crossingCarries[old.identity],
@@ -4281,6 +4400,7 @@ public final class CoreVirtualListView: UIView {
         crossingCarries.removeValue(forKey: identity)
         animationController.unbind(identity: identity, layer: view.layer)
         view.removeFromSuperview()
+        releaseCrossingAttachmentCarriesWithoutRows()
         reportEndedDepartures()
     }
 
@@ -4291,7 +4411,97 @@ public final class CoreVirtualListView: UIView {
             animationController.unbind(identity: identity, layer: carry.view.layer)
         }
         carry.view.removeFromSuperview()
+        releaseCrossingAttachmentCarriesWithoutRows()
         reportEndedDepartures()
+    }
+
+    /// Carries each departed run's attachment with the carried member row it lies over (or the nearest one), so it
+    /// leaves with its rows rather than in the frame of the pass. The attachment keeps its owner and its running
+    /// track, and moves to `exitOverlay` at its settled content y: it is drawn where it was. The row's carry gives
+    /// it its move (`installOutgoingCrossingCarry`) and its end (`releaseCrossingAttachmentCarriesWithoutRows`).
+    /// A run with no carried member, or no sampled geometry, is dropped as any other run leaving the window.
+    private func carryAttachments(of departures: [AttachmentDeparture],
+                                  oldState: [UInt64: SettledAttachment],
+                                  rowStates: [AnyHashable: SettledLiveItem]) {
+        for departure in departures {
+            let serial = departure.run.serial
+            guard let state = oldState[serial] else {
+                dropAttachmentSilently(departure)
+                continue
+            }
+            let attachmentMinY = state.contentY + state.positionOffset
+            let attachmentMaxY = attachmentMinY + state.size.height
+            let rows = departure.run.memberIdentities.compactMap { identity -> SettledLiveItem? in
+                crossingCarries[identity] == nil ? nil : rowStates[identity]
+            }
+            // The overlap, or minus the gap when there is none: the row it lies over wins, else the nearest.
+            func closeness(_ row: SettledLiveItem) -> CGFloat {
+                let rowMinY = row.contentY + row.positionOffset
+                return min(attachmentMaxY, rowMinY + row.visualHeight) - max(attachmentMinY, rowMinY)
+            }
+            guard let row = rows.max(by: { closeness($0) < closeness($1) }) else {
+                dropAttachmentSilently(departure)
+                continue
+            }
+            let view = departure.view
+            view.onContentDidChange = nil
+            // `state` is solved at the live offset, where a flight's keyframe has already brought it; and only the
+            // window's attachments get their flight tracks replaced or removed (`installAttachmentFlightTracks`).
+            view.layer.removeAnimation(forKey: Self.attachmentFlightKey)
+            view.layer.anchorPoint = CGPoint(x: 0, y: 0)
+            view.frame = CGRect(x: state.contentX,
+                                y: state.contentY,
+                                width: state.size.width,
+                                height: state.size.height)
+            exitOverlay.addSubview(view)
+            crossingAttachmentCarries[serial] = CrossingAttachmentCarry(
+                departure: departure,
+                rowIdentity: row.identity,
+                offsetFromRow: state.contentY - row.contentY
+            )
+        }
+    }
+
+    /// Drops the carried attachments whose row is no longer carried: its carry ended, was released, or the row came
+    /// back into the window or left the collection.
+    private func releaseCrossingAttachmentCarriesWithoutRows() {
+        for (serial, attachment) in crossingAttachmentCarries where crossingCarries[attachment.rowIdentity] == nil {
+            crossingAttachmentCarries.removeValue(forKey: serial)
+            dropAttachmentSilently(attachment.departure)
+        }
+    }
+
+    /// The carried attachments whose run `newWindow` has again (its key, on any of its members): each is dropped, and
+    /// hands the run's attachment in the window, by serial, the screen y it is drawn at (`viewportY` being the
+    /// rendered viewport it is drawn under) and the logical time its move had left. One date, going on from where it
+    /// is, also when only part of the run came back and the row the carried one went with is still carried.
+    private func takeReturningAttachmentCarries(newWindow: Window,
+                                                items: [CoreListItem],
+                                                viewportY: CGFloat,
+                                                at time: TimeInterval)
+        -> [UInt64: (screenY: CGFloat, remaining: TimeInterval)] {
+        var result: [UInt64: (screenY: CGFloat, remaining: TimeInterval)] = [:]
+        guard !crossingAttachmentCarries.isEmpty else { return result }
+        for attachment in newWindow.attachments {
+            let members = Set(attachment.memberRange.compactMap { index -> AnyHashable? in
+                items.indices.contains(index) ? items[index].identity : nil
+            })
+            guard let (serial, carry) = crossingAttachmentCarries.first(where: { _, carry in
+                carry.departure.run.key == attachment.key
+                    && !members.isDisjoint(with: carry.departure.run.memberIdentities)
+            }) else { continue }
+            let owner = ListAnimationOwner.attachment(serial)
+            let presentedY = carry.departure.view.layer.position.y
+                + (animationController.positionOffset(owner: owner, at: time) ?? 0)
+            var remaining: TimeInterval = 0
+            if let track = animationController.model.track(for: owner, property: .positionY) {
+                remaining = max(0, track.startTime + track.duration - time) / max(track.durationFactor, 1e-9)
+            }
+            result[attachment.serial] = (presentedY - viewportY, remaining)
+            crossingAttachmentCarries.removeValue(forKey: serial)
+            dropAttachmentSilently(carry.departure)
+        }
+        return result
     }
 
     private func makeGhostBlock(from items: [SettledLiveItem],
@@ -5084,14 +5294,24 @@ public final class CoreVirtualListView: UIView {
         let crossingViews = Set(crossingCarries.values.map { ObjectIdentifier($0.view) })
         let ghostWrappers = Set(ghostRenders.values.map { ObjectIdentifier($0.wrapper) })
         let fadingAttachments = Set(fadingAttachmentViews.allObjects.map { ObjectIdentifier($0) })
+        let crossingAttachments = Set(crossingAttachmentCarries.values.map {
+            ObjectIdentifier($0.departure.view)
+        })
 
         for view in exitOverlay.subviews + carouselExitOverlay.subviews {
             let key = ObjectIdentifier(view)
             if carriedViews.contains(key)
                 || ghostWrappers.contains(key)
-                || fadingAttachments.contains(key) { continue }
-            assertionFailure("exitOverlay holds a view owned by no viewport carry, ghost block or "
-                + "fading attachment — it will never be removed and will render above live rows")
+                || fadingAttachments.contains(key)
+                || crossingAttachments.contains(key) { continue }
+            assertionFailure("exitOverlay holds a view owned by no viewport carry, ghost block, "
+                + "fading or carried attachment — it will never be removed and will render above live rows")
+        }
+        for attachment in crossingAttachmentCarries.values {
+            assert(crossingCarries[attachment.rowIdentity] != nil,
+                   "a carried attachment outlived the crossing carry it moves with")
+            assert(attachment.departure.view.superview === exitOverlay,
+                   "a carried attachment is not in exitOverlay")
         }
         for view in crossingOverlay.subviews {
             if crossingViews.contains(ObjectIdentifier(view)) { continue }

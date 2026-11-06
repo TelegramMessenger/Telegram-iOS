@@ -1,0 +1,169 @@
+diff --git a/submodules/DebugSettingsUI/Sources/DebugController.swift b/submodules/DebugSettingsUI/Sources/DebugController.swift
+index 77f520b82c..9548a09ea3 100644
+--- a/submodules/DebugSettingsUI/Sources/DebugController.swift
++++ b/submodules/DebugSettingsUI/Sources/DebugController.swift
+@@ -767,6 +767,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
+     case rustMTProtoEngine(Bool)
+     case networkEngineInfo(String)
+     case ptsTotalLimitOverride(Int32?)
++    case useLeanSyncCore(Bool)
+     case restorePurchases(PresentationTheme)
+     case removeDownloadedModels
+     case logTranslationRecognition(Bool)
+@@ -800,7 +801,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
+             return DebugControllerSection.experiments.rawValue
+         case .logTranslationRecognition, .resetTranslationStates:
+             return DebugControllerSection.translation.rawValue
+-        case .disableVideoAspectScaling, .enableNetworkFramework, .enableNetworkExperiments, .rustMTProtoEngine, .networkEngineInfo, .ptsTotalLimitOverride:
++        case .disableVideoAspectScaling, .enableNetworkFramework, .enableNetworkExperiments, .rustMTProtoEngine, .networkEngineInfo, .ptsTotalLimitOverride, .useLeanSyncCore:
+             return DebugControllerSection.videoExperiments2.rawValue
+         case .versionInfo:
+             return DebugControllerSection.appInfo.rawValue
+@@ -977,6 +978,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
+             // Appended right after `networkEngineInfo`, in the same section: the id must sort after 108 there
+             // (see `inputDecTextBackend`). 109 is `hostInfo`, 111 and 112 are taken.
+             return 110
++        case .useLeanSyncCore:
++            // Appended right after `ptsTotalLimitOverride`, in the same section: after 110 there; 111-113 are taken.
++            return 114
+         case .hostInfo:
+             return 109
+         case .versionInfo:
+@@ -1822,6 +1826,17 @@ private enum DebugControllerEntry: ItemListNodeEntry {
+                 ])
+                 arguments.presentController(actionSheet, nil)
+             })
++        case let .useLeanSyncCore(value):
++            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Lean sync core [Restart App]", value: value, sectionId: self.section, style: .blocks, updated: { value in
++                guard let context = arguments.context else {
++                    return
++                }
++                let _ = updateStateSyncDebugSettings(engine: context.engine, { settings in
++                    var settings = settings
++                    settings.useLeanSyncCore = value
++                    return settings
++                }).start()
++            })
+         case .restorePurchases:
+             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Restore Purchases", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                 arguments.context?.inAppPurchaseManager?.restorePurchases(completion: { state in
+@@ -2123,6 +2138,8 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
+             #if DEBUG
+             // TelegramCore honours the override only in DEBUG builds (`currentPtsTotalLimit`).
+             entries.append(.ptsTotalLimitOverride(stateSyncDebugSettings.ptsTotalLimitOverride))
++            // Read when the account is built (`accountWithId`, DEBUG builds only): takes effect at the next launch.
++            entries.append(.useLeanSyncCore(stateSyncDebugSettings.useLeanSyncCore ?? false))
+             #endif
+         }
+     }
+diff --git a/submodules/TelegramCore/Sources/Account/Account.swift b/submodules/TelegramCore/Sources/Account/Account.swift
+index 510cb79180..059458518c 100644
+--- a/submodules/TelegramCore/Sources/Account/Account.swift
++++ b/submodules/TelegramCore/Sources/Account/Account.swift
+@@ -358,9 +358,17 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
+                         
+                         let appConfig = transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue
+                         
+-                        return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), appConfig)
++                        // Debug Settings ▸ "Lean sync core": the account's state sync on the Lean sync core (DEBUG builds only;
++                        // read here, so a change takes effect at the next launch).
++                        #if DEBUG
++                        let useLeanSyncCore = transaction.getPreferencesEntry(key: PreferencesKeys.stateSyncDebugSettings)?.get(StateSyncDebugSettings.self)?.useLeanSyncCore ?? false
++                        #else
++                        let useLeanSyncCore = false
++                        #endif
++                        
++                        return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), appConfig, useLeanSyncCore)
+                     }
+-                    |> mapToSignal { (accountState, localizationSettings, proxySettings, networkSettings, appConfig) -> Signal<AccountResult, NoError> in
++                    |> mapToSignal { (accountState, localizationSettings, proxySettings, networkSettings, appConfig, useLeanSyncCore) -> Signal<AccountResult, NoError> in
+                         let keychain = makeExclusiveKeychain(id: id, postbox: postbox)
+                         
+                         var useRequestTimeoutTimers: Bool = true
+@@ -384,7 +392,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
+                                     |> mapToSignal { phoneNumber in
+                                         return initializedNetwork(accountId: id, arguments: networkArguments, supplementary: supplementary, datacenterId: Int(authorizedState.masterDatacenterId), keychain: keychain, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, languageCode: localizationSettings?.primaryComponent.languageCode, proxySettings: proxySettings, networkSettings: networkSettings, networkEngine: networkEngine, phoneNumber: phoneNumber, useRequestTimeoutTimers: useRequestTimeoutTimers, appConfiguration: appConfig)
+                                         |> map { network -> AccountResult in
+-                                            return .authorized(Account(accountManager: accountManager, id: id, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, postbox: postbox, network: network, networkArguments: networkArguments, peerId: authorizedState.peerId, auxiliaryMethods: auxiliaryMethods, supplementary: supplementary, isSupportUser: isSupportUser))
++                                            return .authorized(Account(accountManager: accountManager, id: id, basePath: path, testingEnvironment: authorizedState.isTestingEnvironment, postbox: postbox, network: network, networkArguments: networkArguments, peerId: authorizedState.peerId, auxiliaryMethods: auxiliaryMethods, supplementary: supplementary, isSupportUser: isSupportUser, useLeanSyncCore: useLeanSyncCore))
+                                         }
+                                     }
+                                 case _:
+@@ -1323,7 +1331,7 @@ public class Account {
+     public let filteredStorySubscriptionsContext: StorySubscriptionsContext?
+     public let hiddenStorySubscriptionsContext: StorySubscriptionsContext?
+     
+-    public init(accountManager: AccountManager<TelegramAccountManagerTypes>, id: AccountRecordId, basePath: String, testingEnvironment: Bool, postbox: Postbox, network: Network, networkArguments: NetworkInitializationArguments, peerId: PeerId, auxiliaryMethods: AccountAuxiliaryMethods, supplementary: Bool, isSupportUser: Bool) {
++    public init(accountManager: AccountManager<TelegramAccountManagerTypes>, id: AccountRecordId, basePath: String, testingEnvironment: Bool, postbox: Postbox, network: Network, networkArguments: NetworkInitializationArguments, peerId: PeerId, auxiliaryMethods: AccountAuxiliaryMethods, supplementary: Bool, isSupportUser: Bool, useLeanSyncCore: Bool = false) {
+         self.accountManager = accountManager
+         self.id = id
+         self.basePath = basePath
+@@ -1355,7 +1363,7 @@ public class Account {
+         
+         self.mediaReferenceRevalidationContext = MediaReferenceRevalidationContext()
+         
+-        self.stateManager = AccountStateManager(accountPeerId: self.peerId, accountManager: accountManager, postbox: self.postbox, network: self.network, callSessionManager: self.callSessionManager, shouldKeepOnlinePresence: self.shouldKeepOnlinePresence.get(), peerInputActivityManager: self.peerInputActivityManager, auxiliaryMethods: auxiliaryMethods, ignoresShortSentMessages: supplementary)
++        self.stateManager = AccountStateManager(accountPeerId: self.peerId, accountManager: accountManager, postbox: self.postbox, network: self.network, callSessionManager: self.callSessionManager, shouldKeepOnlinePresence: self.shouldKeepOnlinePresence.get(), peerInputActivityManager: self.peerInputActivityManager, auxiliaryMethods: auxiliaryMethods, ignoresShortSentMessages: supplementary, useLeanSyncCore: useLeanSyncCore)
+         
+         self.viewTracker = AccountViewTracker(account: self)
+         self.viewTracker.resetPeerHoleManagement = { [weak self] peerId in
+diff --git a/submodules/TelegramCore/Sources/State/StateSyncDebugSettings.swift b/submodules/TelegramCore/Sources/State/StateSyncDebugSettings.swift
+index 0770b0cffc..12540c72fa 100644
+--- a/submodules/TelegramCore/Sources/State/StateSyncDebugSettings.swift
++++ b/submodules/TelegramCore/Sources/State/StateSyncDebugSettings.swift
+@@ -10,25 +10,32 @@ public struct StateSyncDebugSettings: Codable, Equatable {
+     /// configuration decides. Below 1: no limit. Otherwise the limit sent; a small value (10) makes a short offline
+     /// gap answer `updates.differenceTooLong`, so a test account goes through a real reset on a simulator.
+     public var ptsTotalLimitOverride: Int32?
++    /// Runs the account's state sync on the Lean sync core (`AccountStateManager.init(…, useLeanSyncCore:)`, the core
++    /// path in `docs/state-sync.md`), read when the account is built (`accountWithId`), so a change takes effect at the
++    /// next launch. nil (old data too) and false: the old path.
++    public var useLeanSyncCore: Bool?
+ 
+     public static var defaultSettings: StateSyncDebugSettings {
+-        return StateSyncDebugSettings(ptsTotalLimitOverride: nil)
++        return StateSyncDebugSettings(ptsTotalLimitOverride: nil, useLeanSyncCore: nil)
+     }
+ 
+-    public init(ptsTotalLimitOverride: Int32?) {
++    public init(ptsTotalLimitOverride: Int32?, useLeanSyncCore: Bool? = nil) {
+         self.ptsTotalLimitOverride = ptsTotalLimitOverride
++        self.useLeanSyncCore = useLeanSyncCore
+     }
+ 
+     public init(from decoder: Decoder) throws {
+         let container = try decoder.container(keyedBy: StringCodingKey.self)
+ 
+         self.ptsTotalLimitOverride = try container.decodeIfPresent(Int32.self, forKey: "ptsTotalLimitOverride")
++        self.useLeanSyncCore = try container.decodeIfPresent(Bool.self, forKey: "useLeanSyncCore")
+     }
+ 
+     public func encode(to encoder: Encoder) throws {
+         var container = encoder.container(keyedBy: StringCodingKey.self)
+ 
+         try container.encodeIfPresent(self.ptsTotalLimitOverride, forKey: "ptsTotalLimitOverride")
++        try container.encodeIfPresent(self.useLeanSyncCore, forKey: "useLeanSyncCore")
+     }
+ }
+ 
+diff --git a/submodules/TelegramCore/Tests/StateSync/PtsTotalLimitDebugOverrideTests.swift b/submodules/TelegramCore/Tests/StateSync/PtsTotalLimitDebugOverrideTests.swift
+index 37b7a8ed8e..e78600dcf3 100644
+--- a/submodules/TelegramCore/Tests/StateSync/PtsTotalLimitDebugOverrideTests.swift
++++ b/submodules/TelegramCore/Tests/StateSync/PtsTotalLimitDebugOverrideTests.swift
+@@ -94,4 +94,16 @@ final class StateSyncDebugSettingsCodingTests: XCTestCase {
+             XCTAssertEqual(PreferencesEntry(settings)?.get(StateSyncDebugSettings.self), settings, "override \(String(describing: value))")
+         }
+     }
++
++    /// The Lean sync core switch (`useLeanSyncCore`): settings stored before it existed decode without it (nil, the old
++    /// path); each value round-trips.
++    func testUseLeanSyncCoreRoundTripsAndDefaultsToNil() {
++        let old = PreferencesEntry(StateSyncDebugSettings(ptsTotalLimitOverride: 10))?.get(StateSyncDebugSettings.self)
++        XCTAssertEqual(old?.ptsTotalLimitOverride, 10)
++        XCTAssertNil(old?.useLeanSyncCore)
++        for value in [nil, false, true] as [Bool?] {
++            let settings = StateSyncDebugSettings(ptsTotalLimitOverride: nil, useLeanSyncCore: value)
++            XCTAssertEqual(PreferencesEntry(settings)?.get(StateSyncDebugSettings.self)?.useLeanSyncCore, value, "useLeanSyncCore \(String(describing: value))")
++        }
++    }
+ }

@@ -73,8 +73,8 @@ class StateSyncTestCase: XCTestCase {
 
     /// Builds the manager and subscribes the recorders BEFORE `reset()`, so `isUpdating` records its
     /// initial `true` and no event can be missed. Does not call `reset()`.
-    func makeStateManager(shouldKeepOnlinePresence: Signal<Bool, NoError> = .single(false), ignoresShortSentMessages: Bool = false) {
-        let stateManager = self.fixture.makeStateManager(network: self.network, shouldKeepOnlinePresence: shouldKeepOnlinePresence, ignoresShortSentMessages: ignoresShortSentMessages)
+    func makeStateManager(shouldKeepOnlinePresence: Signal<Bool, NoError> = .single(false), applicationInForeground: Signal<Bool, NoError>? = nil, ignoresShortSentMessages: Bool = false) {
+        let stateManager = self.fixture.makeStateManager(network: self.network, shouldKeepOnlinePresence: shouldKeepOnlinePresence, applicationInForeground: applicationInForeground, ignoresShortSentMessages: ignoresShortSentMessages)
         self.stateManager = stateManager
         self.isUpdating = self.fixture.observe(stateManager.isUpdating)
         self.notifications = self.fixture.observe(stateManager.notificationMessages)
@@ -145,6 +145,23 @@ class StateSyncTestCase: XCTestCase {
     func drainOperationQueue(file: StaticString = #filePath, line: UInt = #line) {
         self.server.flush()
         let _ = self.fixture.wait(self.stateManager.addCustomOperation(Signal<Void, NoError>.single(Void())), file: file, line: line)
+        if StateSyncFixture.useLeanSyncCore {
+            // The channel machine works beside the operation queue (M3): its work, then what it handed back to the
+            // account (a reset context's end), twice, as one may start the other. A request the test holds keeps
+            // the channel machine busy: the drain then stops waiting for it.
+            for _ in 0 ..< 2 {
+                let settled = Atomic<Bool>(value: false)
+                let disposable = self.stateManager.channelWorkSettled().start(next: { _ in
+                    let _ = settled.swap(true)
+                })
+                self.fixture.eventually(file: file, line: line) {
+                    return settled.with { $0 } || !self.server.heldNames.isEmpty
+                }
+                disposable.dispose()
+                self.server.flush()
+                let _ = self.fixture.wait(self.stateManager.addCustomOperation(Signal<Void, NoError>.single(Void())), file: file, line: line)
+            }
+        }
     }
 
     /// Returns after the manager queue has run every block already queued on it (a subscription to

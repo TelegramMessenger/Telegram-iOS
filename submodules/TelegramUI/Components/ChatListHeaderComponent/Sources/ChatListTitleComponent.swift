@@ -7,10 +7,13 @@ import TelegramPresentationData
 import AccountContext
 import ChatListTitleView
 import NavigationBarComponent
+import StoryPeerListComponent
 
 /// The chat list's title (`ChatListTitleView`: network status, lock, emoji status) as a row-filling
 /// `NavigationBarComponent` title. While the stories are collapsed into the title (`sideContentFraction` 1), it
-/// slides left to keep clear of the right buttons.
+/// stands between the bar's buttons as the story list's title does (`StoryPeerListTitleLayout`): centred while it is
+/// clear of both sides, else moved toward the middle of the band between them; its text is shortened only when the
+/// band is too narrow for it.
 final class ChatListTitleComponent: Component {
     typealias EnvironmentType = NavigationBarTitleEnvironment
 
@@ -64,7 +67,11 @@ final class ChatListTitleComponent: Component {
 
         func update(component: ChatListTitleComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<NavigationBarTitleEnvironment>, transition: ComponentTransition) -> CGSize {
             self.component = component
-            let rightButtonsExtent = environment[NavigationBarTitleEnvironment.self].value.rightButtonsExtent
+            let titleEnvironment = environment[NavigationBarTitleEnvironment.self].value
+            // The band the story list's title stands in (`NavigationBarComponent.View.primaryCenterContentInsets`): 4 pt
+            // clear of either side's buttons.
+            let minTitleX = titleEnvironment.leftButtonsExtent + 4.0
+            let maxTitleX = availableSize.width - titleEnvironment.rightButtonsExtent - 4.0
 
             var titleTransition = transition
             let titleView: ChatListTitleView
@@ -81,8 +88,8 @@ final class ChatListTitleComponent: Component {
             titleView.theme = component.theme
             titleView.strings = component.strings
             titleView.setTitle(component.title, animated: false)
-            let titleContentRect = titleView.updateLayoutInternal(size: availableSize, transition: transition.containedViewLayoutTransition)
-            let centerContentOffsetX = -max(0.0, titleContentRect.maxX - 2.0 - (availableSize.width - rightButtonsExtent))
+            let titleContentRect = titleView.updateLayoutInternal(size: availableSize, maxContentWidth: StoryPeerListTitleLayout.availableContentWidth(minX: minTitleX, maxX: maxTitleX), transition: transition.containedViewLayoutTransition)
+            let centerContentOffsetX = StoryPeerListTitleLayout.contentOrigin(naturalOrigin: titleContentRect.minX, contentWidth: titleContentRect.width, minX: minTitleX, maxX: maxTitleX) - titleContentRect.minX
 
             titleView.openStatusSetup = { [weak self] sourceView in
                 guard let self else {
@@ -97,12 +104,7 @@ final class ChatListTitleComponent: Component {
                 self.component?.toggleIsLocked()
             }
 
-            let titleOffset: CGFloat
-            if component.title.activity {
-                titleOffset = 0.0
-            } else {
-                titleOffset = centerContentOffsetX * component.sideContentFraction
-            }
+            let titleOffset = floorToScreenPixels(centerContentOffsetX * component.sideContentFraction)
             titleTransition.setFrame(view: titleView, frame: CGRect(origin: CGPoint(x: titleOffset, y: 0.0), size: availableSize))
 
             return availableSize

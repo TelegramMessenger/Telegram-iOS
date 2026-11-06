@@ -9,13 +9,17 @@ public final class MessageReadMetricsTracker {
         public let visibleBottomPx: CGFloat
         public let postHeightPx: CGFloat
         public let viewportHeightPx: CGFloat
+        public let attribution: EngineFeedAttribution?
+        public let visibleRanges: [Range<CGFloat>]?
 
-        public init(messageId: EngineMessage.Id, visibleTopPx: CGFloat, visibleBottomPx: CGFloat, postHeightPx: CGFloat, viewportHeightPx: CGFloat) {
+        public init(messageId: EngineMessage.Id, visibleTopPx: CGFloat, visibleBottomPx: CGFloat, postHeightPx: CGFloat, viewportHeightPx: CGFloat, attribution: EngineFeedAttribution? = nil, visibleRanges: [Range<CGFloat>]? = nil) {
             self.messageId = messageId
             self.visibleTopPx = visibleTopPx
             self.visibleBottomPx = visibleBottomPx
             self.postHeightPx = postHeightPx
             self.viewportHeightPx = viewportHeightPx
+            self.attribution = attribution
+            self.visibleRanges = visibleRanges
         }
     }
 
@@ -35,12 +39,14 @@ public final class MessageReadMetricsTracker {
     private struct TrackingPhase {
         let viewId: Int64
         let messageId: EngineMessage.Id
+        let attribution: EngineFeedAttribution?
         var state: PhaseState
 
         var totalViewTimeMs: Int = 0
         var activeViewTimeMs: Int = 0
         var seenTopPx: CGFloat = CGFloat.greatestFiniteMagnitude
         var seenBottomPx: CGFloat = 0.0
+        var seenRanges: [Range<CGFloat>]?
         var postHeightPx: CGFloat = 0.0
         var viewportHeightPx: CGFloat = 0.0
 
@@ -52,20 +58,32 @@ public final class MessageReadMetricsTracker {
         var stateBeforePause: PhaseState?
         var graceRemainingAtPause: Double?
 
-        init(messageId: EngineMessage.Id) {
+        init(messageId: EngineMessage.Id, attribution: EngineFeedAttribution?) {
             self.viewId = Int64.random(in: Int64.min ... Int64.max)
             self.messageId = messageId
+            self.attribution = attribution
             self.state = .graceStart
             let now = CFAbsoluteTimeGetCurrent()
             self.phaseStartTime = now
             self.lastTickTime = now
         }
 
-        mutating func updateSeenRange(visibleTopPx: CGFloat, visibleBottomPx: CGFloat, postHeightPx: CGFloat, viewportHeightPx: CGFloat) {
-            self.seenTopPx = min(self.seenTopPx, visibleTopPx)
-            self.seenBottomPx = max(self.seenBottomPx, visibleBottomPx)
-            self.postHeightPx = postHeightPx
-            self.viewportHeightPx = viewportHeightPx
+        mutating func updateSeenRange(_ entry: VisibleMessageEntry) {
+            self.seenTopPx = min(self.seenTopPx, entry.visibleTopPx)
+            self.seenBottomPx = max(self.seenBottomPx, entry.visibleBottomPx)
+            if let visibleRanges = entry.visibleRanges {
+                var merged: [Range<CGFloat>] = []
+                for range in ((self.seenRanges ?? []) + visibleRanges).sorted(by: { $0.lowerBound < $1.lowerBound }) {
+                    if let last = merged.last, last.upperBound >= range.lowerBound {
+                        merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+                    } else {
+                        merged.append(range)
+                    }
+                }
+                self.seenRanges = merged
+            }
+            self.postHeightPx = entry.postHeightPx
+            self.viewportHeightPx = entry.viewportHeightPx
         }
 
         mutating func flushTime(now: CFAbsoluteTime, lastActivityTime: CFAbsoluteTime) {
@@ -90,17 +108,21 @@ public final class MessageReadMetricsTracker {
             self.lastTickTime = nil
         }
 
-        func buildMetric() -> TelegramMessageReadMetric? {
+        func buildMetric(surface: EngineFeedSurface?) -> TelegramMessageReadMetric? {
             guard self.totalViewTimeMs >= kMinViewTimeMs else {
                 return nil
             }
-            guard self.postHeightPx > 0.0 && self.viewportHeightPx > 0.0 else {
+            let hasGeometry = self.postHeightPx > 0.0 && self.viewportHeightPx > 0.0
+            guard hasGeometry || surface == .feed || surface == .search else {
                 return nil
             }
-            let heightToViewportRatio = Double(self.postHeightPx / self.viewportHeightPx)
+            let heightToViewportRatio = hasGeometry ? Double(self.postHeightPx / self.viewportHeightPx) : 0
             var seenRangeRatio: Double = 0.0
-            if self.seenBottomPx > self.seenTopPx {
-                seenRangeRatio = min(1.0, max(0.0, Double((self.seenBottomPx - self.seenTopPx) / self.postHeightPx)))
+            if hasGeometry {
+                let seenHeight = self.seenRanges?.reduce(CGFloat.zero) { total, range in
+                    total + max(0, min(self.postHeightPx, range.upperBound) - range.lowerBound)
+                } ?? max(0, self.seenBottomPx - self.seenTopPx)
+                seenRangeRatio = min(1, Double(seenHeight / self.postHeightPx))
             }
             return TelegramMessageReadMetric(
                 id: self.viewId,
@@ -108,7 +130,9 @@ public final class MessageReadMetricsTracker {
                 timeInViewMs: self.totalViewTimeMs,
                 activeTimeInViewMs: self.activeViewTimeMs,
                 heightToViewportRatio: heightToViewportRatio,
-                seenRangeRatio: seenRangeRatio
+                seenRangeRatio: seenRangeRatio,
+                attribution: self.attribution,
+                surface: surface
             )
         }
     }
@@ -123,11 +147,20 @@ public final class MessageReadMetricsTracker {
     private var lastActivityTime: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
     private var heartbeatTimer: SwiftSignalKit.Timer?
 
-    public init() {
+    private let surface: EngineFeedSurface?
+
+    public init(surface: EngineFeedSurface? = nil) {
+        self.surface = surface
     }
 
     deinit {
+        self.finalizeAll()
+    }
+
+    public func finalizeAll() {
+
         self.heartbeatTimer?.invalidate()
+        self.heartbeatTimer = nil
         let now = CFAbsoluteTimeGetCurrent()
         for (_, phase) in self.phases {
             phase.graceTimer?.invalidate()
@@ -135,7 +168,7 @@ public final class MessageReadMetricsTracker {
             if phase.state == .tracking || phase.state == .graceStart {
                 phase.stopTicking(now: now, lastActivityTime: self.lastActivityTime)
             }
-            if let metric = phase.buildMetric() {
+            if let metric = phase.buildMetric(surface: self.surface) {
                 self.pipe.putNext(metric)
             }
         }
@@ -184,15 +217,15 @@ public final class MessageReadMetricsTracker {
         }
 
         for entry in entries {
+            if var phase = self.phases[entry.messageId], phase.attribution != entry.attribution {
+                phase.stopTicking(now: CFAbsoluteTimeGetCurrent(), lastActivityTime: self.lastActivityTime)
+                self.phases[entry.messageId] = phase
+                self.finalizePhase(messageId: entry.messageId)
+            }
             if var phase = self.phases[entry.messageId] {
                 switch phase.state {
                 case .graceStart, .tracking:
-                    phase.updateSeenRange(
-                        visibleTopPx: entry.visibleTopPx,
-                        visibleBottomPx: entry.visibleBottomPx,
-                        postHeightPx: entry.postHeightPx,
-                        viewportHeightPx: entry.viewportHeightPx
-                    )
+                    phase.updateSeenRange(entry)
                     self.phases[entry.messageId] = phase
                 case .graceEnd:
                     phase.graceTimer?.invalidate()
@@ -200,12 +233,7 @@ public final class MessageReadMetricsTracker {
                     phase.graceDeadline = nil
                     phase.state = .tracking
                     phase.lastTickTime = CFAbsoluteTimeGetCurrent()
-                    phase.updateSeenRange(
-                        visibleTopPx: entry.visibleTopPx,
-                        visibleBottomPx: entry.visibleBottomPx,
-                        postHeightPx: entry.postHeightPx,
-                        viewportHeightPx: entry.viewportHeightPx
-                    )
+                    phase.updateSeenRange(entry)
                     self.phases[entry.messageId] = phase
                     self.startHeartbeatIfNeeded()
                 case .paused:
@@ -308,13 +336,8 @@ public final class MessageReadMetricsTracker {
     }
 
     private func beginGraceStart(messageId: EngineMessage.Id, entry: VisibleMessageEntry) {
-        var phase = TrackingPhase(messageId: messageId)
-        phase.updateSeenRange(
-            visibleTopPx: entry.visibleTopPx,
-            visibleBottomPx: entry.visibleBottomPx,
-            postHeightPx: entry.postHeightPx,
-            viewportHeightPx: entry.viewportHeightPx
-        )
+        var phase = TrackingPhase(messageId: messageId, attribution: entry.attribution)
+        phase.updateSeenRange(entry)
         let now = CFAbsoluteTimeGetCurrent()
         phase.graceDeadline = now + MessageReadMetricsTracker.kGracePeriod
         let timer = SwiftSignalKit.Timer(timeout: MessageReadMetricsTracker.kGracePeriod, repeat: false, completion: { [weak self] in
@@ -395,12 +418,7 @@ public final class MessageReadMetricsTracker {
             phase.state = .tracking
             phase.lastTickTime = now
             phase.graceRemainingAtPause = nil
-            phase.updateSeenRange(
-                visibleTopPx: entry.visibleTopPx,
-                visibleBottomPx: entry.visibleBottomPx,
-                postHeightPx: entry.postHeightPx,
-                viewportHeightPx: entry.viewportHeightPx
-            )
+            phase.updateSeenRange(entry)
             self.phases[messageId] = phase
             self.startHeartbeatIfNeeded()
         case .graceStart:
@@ -413,24 +431,14 @@ public final class MessageReadMetricsTracker {
                 self?.graceStartCompleted(messageId: messageId)
             }, queue: Queue.mainQueue())
             phase.graceTimer = timer
-            phase.updateSeenRange(
-                visibleTopPx: entry.visibleTopPx,
-                visibleBottomPx: entry.visibleBottomPx,
-                postHeightPx: entry.postHeightPx,
-                viewportHeightPx: entry.viewportHeightPx
-            )
+            phase.updateSeenRange(entry)
             self.phases[messageId] = phase
             timer.start()
         case .graceEnd:
             phase.graceRemainingAtPause = nil
             phase.state = .tracking
             phase.lastTickTime = now
-            phase.updateSeenRange(
-                visibleTopPx: entry.visibleTopPx,
-                visibleBottomPx: entry.visibleBottomPx,
-                postHeightPx: entry.postHeightPx,
-                viewportHeightPx: entry.viewportHeightPx
-            )
+            phase.updateSeenRange(entry)
             self.phases[messageId] = phase
             self.startHeartbeatIfNeeded()
         case .paused:
@@ -441,7 +449,7 @@ public final class MessageReadMetricsTracker {
     private func finalizePhase(messageId: EngineMessage.Id) {
         guard let phase = self.phases.removeValue(forKey: messageId) else { return }
         phase.graceTimer?.invalidate()
-        if let metric = phase.buildMetric() {
+        if let metric = phase.buildMetric(surface: self.surface) {
             self.pipe.putNext(metric)
         }
         self.stopHeartbeatIfIdle()

@@ -1,0 +1,302 @@
+[
+ {
+  "id": "R1",
+  "title": "ReplayPolicy replaces replayFinalState's skipVerification and ignoreDate (seam 5, part 1)",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/StateReplay.swift",
+    "old": "    ignoreDate: Bool,\n    skipVerification: Bool\n) -> AccountReplayedFinalState? {\n    if !skipVerification {\n",
+    "new": "    policy: ReplayPolicy\n) -> AccountReplayedFinalState? {\n    if policy.verifiesTransaction {\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/StateReplay.swift",
+    "old": "if ignoreDate, let previousInnerState = currentState.state {",
+    "new": "if policy.keepsStoredDate, let previousInnerState = currentState.state {"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "ignoreDate: false,\n                        skipVerification: true\n",
+    "new": "policy: .unverifiedChannelReset\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "let replayedState = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)",
+    "new": "let replayedState = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: .verified)"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "\n                                let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)",
+    "new": "\n                                let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: .verified)"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "\n                    let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)",
+    "new": "\n                    let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: .verified)"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "\n                let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, ignoreDate: false, skipVerification: false)",
+    "new": "\n                let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: .verified)"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "ignoreDate: true,\n                                                skipVerification: false\n",
+    "new": "policy: .verifiedKeepingStoredDate\n"
+   }
+  ],
+  "newProdFiles": [
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/StateReplayPolicy.swift",
+    "code": "import Foundation\n\n/// How `replayFinalState` treats a final state (state-sync seam 5). It replaced two booleans, `skipVerification` and\n/// `ignoreDate`, of which three combinations were in use; the fourth (unverified, keeping the stored date) never was.\nenum ReplayPolicy {\n    /// The final state was built from a snapshot of the stored state: `verifyTransaction` runs first and the replay is\n    /// refused (nil, nothing written) unless every peer of the snapshot is present, the stored account state still\n    /// equals the snapshot's when the replay moves it, and each channel pts the replay moves still equals the\n    /// snapshot's. The account state is stored as the final state carries it. The operation queue's getDifference,\n    /// pushed update groups and asynchronously built states (`pollChannelOnce`, `standalonePollChannelOnce`).\n    case verified\n    /// As `.verified`, but an account state is stored with the stored `date` instead of the final state's. The\n    /// notification extension's getDifference (`standalonePollDifference`), which sends `date: Int32.max`.\n    case verifiedKeepingStoredDate\n    /// Not verified. The asynchronous channel reset (`checkChannelOperationsCompletion`): its per-channel states,\n    /// each built from its own snapshot when its reset started, merged and replayed after the difference chain ended.\n    case unverifiedChannelReset\n\n    /// Whether `replayFinalState` runs `verifyTransaction` first and returns nil when it fails.\n    var verifiesTransaction: Bool {\n        switch self {\n        case .verified, .verifiedKeepingStoredDate:\n            return true\n        case .unverifiedChannelReset:\n            return false\n        }\n    }\n\n    /// Whether an `.UpdateState` operation keeps the stored `date` instead of storing the final state's.\n    var keepsStoredDate: Bool {\n        switch self {\n        case .verifiedKeepingStoredDate:\n            return true\n        case .verified, .unverifiedChannelReset:\n            return false\n        }\n    }\n}\n"
+   }
+  ]
+ },
+ {
+  "id": "R2",
+  "title": "One FinalStateReplayer.applyReplay for the six replay sites (seam 5, part 2)",
+  "testReplacements": [],
+  "newTestFiles": [
+   {
+    "file": "submodules/TelegramCore/Tests/StateSync/FinalStateReplayerTests.swift",
+    "code": "import Foundation\nimport XCTest\nimport SwiftSignalKit\nimport Postbox\n@testable import TelegramCore\n\n/// `FinalStateReplayer.applyReplay` (state-sync seam 5), the one way a final state is replayed, driven directly over\n/// the harness's Postbox without a state manager. An applied replay records the messages it deleted in the\n/// `MessagesRemovedContext` it was given, inside its own transaction; a replay that `ReplayPolicy.verifiesTransaction`\n/// refuses writes nothing and records nothing, and the channel reset's policy replays the same state unverified.\nfinal class FinalStateReplayerTests: StateSyncTestCase {\n    private func makeReplayer(_ messagesRemovedContext: MessagesRemovedContext) -> FinalStateReplayer {\n        return FinalStateReplayer(accountManager: self.fixture.accountManager, postbox: self.fixture.postbox, accountPeerId: StateSyncFixture.accountPeerId, encryptionProvider: UnusedEncryptionProvider(), auxiliaryMethods: StateSyncFixture.makeAuxiliaryMethods(), messagesRemovedContext: messagesRemovedContext)\n    }\n\n    /// A final state built over a snapshot whose account state is `snapshot`: it deletes `id` and moves the account\n    /// state to the next pts.\n    private func finalState(snapshot: AuthorizedAccountState.State, deleting id: MessageId) -> AccountFinalState {\n        let initialState = AccountInitialState(state: snapshot, peerIds: Set(), peerIdsRequiringLocalChatState: Set(), channelStates: [:], peerChatInfos: [:], locallyGeneratedMessageTimestamps: [:], channelsToPollExplicitely: Set())\n        var state = AccountMutableState(initialState: initialState, initialPeers: [:], initialReferencedReplyMessageIds: ReferencedReplyMessageIds(), initialReferencedGeneralMessageIds: Set(), initialStoredMessages: Set(), initialStoredStories: [:], initialReadInboxMaxIds: [:], storedMessagesByPeerIdAndTimestamp: [:], initialSentScheduledMessageIds: Set())\n        state.deleteMessages([id])\n        state.updateState(AuthorizedAccountState.State(pts: snapshot.pts + 1, qts: snapshot.qts, date: snapshot.date, seq: snapshot.seq))\n        return AccountFinalState(state: state, shouldPoll: false, incomplete: false, discard: false)\n    }\n\n    func testAnAppliedReplayRecordsWhatItDeleted() {\n        self.fixture.seedAccount(state: self.state(pts: 100))\n        let channel = self.seedChannel(300, pts: 50, storedMessageId: 10)\n        let deletedId = self.messageId(channel, 10)\n        let removed = MessagesRemovedContext()\n        let replayer = self.makeReplayer(removed)\n        let finalState = self.finalState(snapshot: self.state(pts: 100), deleting: deletedId)\n\n        let deletedIds = self.fixture.transaction { transaction -> [DeletedMessageId]? in\n            return replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: [:], transaction: transaction)?.deletedMessageIds\n        } ?? nil\n\n        XCTAssertEqual(deletedIds, [DeletedMessageId.messageId(deletedId)])\n        XCTAssertNil(self.fixture.message(deletedId))\n        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 101)\n        XCTAssertEqual(removed.synchronouslyIsMessageDeletedRemotely(ids: [deletedId]), [deletedId])\n        XCTAssertEqual(removed.synchronouslyIsMessageDeletedInteractively(ids: [deletedId]), [deletedId])\n    }\n\n    func testAVerifiedReplayOfAStaleStateIsRefusedAndTheChannelResetPolicyReplaysIt() {\n        self.fixture.seedAccount(state: self.state(pts: 105))\n        let channel = self.seedChannel(300, pts: 50, storedMessageId: 10)\n        let deletedId = self.messageId(channel, 10)\n        let removed = MessagesRemovedContext()\n        let replayer = self.makeReplayer(removed)\n        // Built over pts 100; the stored account state has moved on to 105 since.\n        let finalState = self.finalState(snapshot: self.state(pts: 100), deleting: deletedId)\n\n        let refused = self.fixture.transaction { transaction -> Bool in\n            return replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: [:], transaction: transaction) == nil\n        }\n        XCTAssertEqual(refused, true)\n        XCTAssertNotNil(self.fixture.message(deletedId))\n        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 105)\n        XCTAssertEqual(removed.synchronouslyIsMessageDeletedRemotely(ids: [deletedId]), [])\n        XCTAssertEqual(removed.synchronouslyIsMessageDeletedInteractively(ids: [deletedId]), [])\n\n        let deletedIds = self.fixture.transaction { transaction -> [DeletedMessageId]? in\n            return replayer.applyReplay(finalState, policy: .unverifiedChannelReset, removePossiblyDeliveredMessagesUniqueIds: [:], transaction: transaction)?.deletedMessageIds\n        } ?? nil\n        XCTAssertEqual(deletedIds, [DeletedMessageId.messageId(deletedId)])\n        XCTAssertNil(self.fixture.message(deletedId))\n        XCTAssertEqual(removed.synchronouslyIsMessageDeletedRemotely(ids: [deletedId]), [deletedId])\n    }\n}\n"
+   }
+  ],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "        let messagesRemovedContext: MessagesRemovedContext\n",
+    "new": "        let messagesRemovedContext: MessagesRemovedContext\n\n        /// What every replay of this account's final states needs (seam 5, `FinalStateReplayer.applyReplay`). Built\n        /// from the constants above, so it is the same value whenever and wherever it is read.\n        private var replayer: FinalStateReplayer {\n            return FinalStateReplayer(accountManager: self.accountManager, postbox: self.postbox, accountPeerId: self.accountPeerId, encryptionProvider: self.network.encryptionProvider, auxiliaryMethods: self.auxiliaryMethods, messagesRemovedContext: self.messagesRemovedContext)\n        }\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "                let accountManager = self.accountManager\n                let postbox = self.postbox\n                let accountPeerId = self.accountPeerId\n                let mediaBox = self.postbox.mediaBox\n                let network = self.network\n                let auxiliaryMethods = self.auxiliaryMethods\n                let events = channelOperationsContext.events\n                let messagesRemovedContext = self.messagesRemovedContext\n                \n                let _ = (self.postbox.transaction { transaction -> AccountReplayedFinalState? in\n                    if let state = transaction.getState() as? AuthorizedAccountState {\n                        transaction.setState(state.withInvalidatedChannels([]))\n                    }\n                    \n                    let result = replayFinalState(\n                        accountManager: accountManager,\n                        postbox: postbox,\n                        accountPeerId: accountPeerId,\n                        mediaBox: mediaBox,\n                        encryptionProvider: network.encryptionProvider,\n                        transaction: transaction,\n                        auxiliaryMethods: auxiliaryMethods,\n                        finalState: AccountFinalState(\n                            state: finalMutableState,\n                            shouldPoll: false,\n                            incomplete: false,\n                            discard: false\n                        ),\n                        removePossiblyDeliveredMessagesUniqueIds: [:],\n                        policy: .unverifiedChannelReset\n                    )\n                    \n                    if let result = result, !result.deletedMessageIds.isEmpty {\n                        messagesRemovedContext.addIsMessagesDeletedInteractively(ids: result.deletedMessageIds)\n                        messagesRemovedContext.addIsMessagesDeletedRemotely(ids: result.deletedMessageIds)\n                    }\n                    \n                    return result\n",
+    "new": "                let replayer = self.replayer\n                let events = channelOperationsContext.events\n                \n                let _ = (self.postbox.transaction { transaction -> AccountReplayedFinalState? in\n                    if let state = transaction.getState() as? AuthorizedAccountState {\n                        transaction.setState(state.withInvalidatedChannels([]))\n                    }\n                    \n                    return replayer.applyReplay(\n                        AccountFinalState(\n                            state: finalMutableState,\n                            shouldPoll: false,\n                            incomplete: false,\n                            discard: false\n                        ),\n                        policy: .unverifiedChannelReset,\n                        removePossiblyDeliveredMessagesUniqueIds: [:],\n                        transaction: transaction\n                    )\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "                let accountManager = self.accountManager\n                let postbox = self.postbox\n                let network = self.network\n                let mediaBox = postbox.mediaBox\n                let accountPeerId = self.accountPeerId\n                let auxiliaryMethods = self.auxiliaryMethods\n                let messagesRemovedContext = self.messagesRemovedContext\n",
+    "new": "                let postbox = self.postbox\n                let network = self.network\n                let mediaBox = postbox.mediaBox\n                let accountPeerId = self.accountPeerId\n                let replayer = self.replayer\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "let startTime = CFAbsoluteTimeGetCurrent()\n                                                let replayedState = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: .verified)\n                                                let deltaTime = CFAbsoluteTimeGetCurrent() - startTime\n                                                if deltaTime > 1.0 {\n                                                    Logger.shared.log(\"State\", \"replayFinalState took \\(deltaTime)s\")\n                                                }\n",
+    "new": "let replayedState = replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction)\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "                                                    if !replayedState.deletedMessageIds.isEmpty {\n                                                        messagesRemovedContext.addIsMessagesDeletedInteractively(ids: replayedState.deletedMessageIds)\n                                                        messagesRemovedContext.addIsMessagesDeletedRemotely(ids: replayedState.deletedMessageIds)\n                                                    }\n                                                    \n",
+    "new": ""
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "                let accountManager = self.accountManager\n                let postbox = self.postbox\n                let network = self.network\n                let auxiliaryMethods = self.auxiliaryMethods\n                let accountPeerId = self.accountPeerId\n                let mediaBox = postbox.mediaBox\n                let queue = self.queue\n                let messagesRemovedContext = self.messagesRemovedContext\n",
+    "new": "                let postbox = self.postbox\n                let network = self.network\n                let accountPeerId = self.accountPeerId\n                let queue = self.queue\n                let replayer = self.replayer\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "                                let startTime = CFAbsoluteTimeGetCurrent()\n                                let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: .verified)\n                                \n                                if let result = result, !result.deletedMessageIds.isEmpty {\n                                    messagesRemovedContext.addIsMessagesDeletedInteractively(ids: result.deletedMessageIds)\n                                    messagesRemovedContext.addIsMessagesDeletedRemotely(ids: result.deletedMessageIds)\n                                }\n                                \n                                let deltaTime = CFAbsoluteTimeGetCurrent() - startTime\n                                if deltaTime > 1.0 {\n                                    Logger.shared.log(\"State\", \"replayFinalState took \\(deltaTime)s\")\n                                }\n                                return result\n",
+    "new": "                                return replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction)\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "                let accountPeerId = self.accountPeerId\n                let accountManager = self.accountManager\n                let postbox = self.postbox\n                let mediaBox = self.postbox.mediaBox\n                let network = self.network\n                let auxiliaryMethods = self.auxiliaryMethods\n                let removePossiblyDeliveredMessagesUniqueIds = self.removePossiblyDeliveredMessagesUniqueIds\n                let messagesRemovedContext = self.messagesRemovedContext\n                let signal = self.postbox.transaction { transaction -> AccountReplayedFinalState? in\n                    let startTime = CFAbsoluteTimeGetCurrent()\n                    let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: .verified)\n                    let deltaTime = CFAbsoluteTimeGetCurrent() - startTime\n                    if deltaTime > 1.0 {\n                        Logger.shared.log(\"State\", \"replayFinalState took \\(deltaTime)s\")\n                    }\n                    \n                    if let result = result, !result.deletedMessageIds.isEmpty {\n                        messagesRemovedContext.addIsMessagesDeletedInteractively(ids: result.deletedMessageIds)\n                        messagesRemovedContext.addIsMessagesDeletedRemotely(ids: result.deletedMessageIds)\n                    }\n                    \n                    return result\n",
+    "new": "                let replayer = self.replayer\n                let removePossiblyDeliveredMessagesUniqueIds = self.removePossiblyDeliveredMessagesUniqueIds\n                let signal = self.postbox.transaction { transaction -> AccountReplayedFinalState? in\n                    return replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction)\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "            let accountPeerId = self.accountPeerId\n            let accountManager = self.accountManager\n            let postbox = self.postbox\n            let mediaBox = self.postbox.mediaBox\n            let network = self.network\n            let auxiliaryMethods = self.auxiliaryMethods\n            let removePossiblyDeliveredMessagesUniqueIds = self.removePossiblyDeliveredMessagesUniqueIds\n            let messagesRemovedContext = self.messagesRemovedContext\n            \n            let signal = self.postbox.transaction { transaction -> AccountReplayedFinalState? in\n                let startTime = CFAbsoluteTimeGetCurrent()\n                let result = replayFinalState(accountManager: accountManager, postbox: postbox, accountPeerId: accountPeerId, mediaBox: mediaBox, encryptionProvider: network.encryptionProvider, transaction: transaction, auxiliaryMethods: auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: .verified)\n                \n                if let result = result, !result.deletedMessageIds.isEmpty {\n                    messagesRemovedContext.addIsMessagesDeletedInteractively(ids: result.deletedMessageIds)\n                    messagesRemovedContext.addIsMessagesDeletedRemotely(ids: result.deletedMessageIds)\n                }\n                \n                let deltaTime = CFAbsoluteTimeGetCurrent() - startTime\n                if deltaTime > 1.0 {\n                    Logger.shared.log(\"State\", \"replayFinalState took \\(deltaTime)s\")\n                }\n                return result\n",
+    "new": "            let replayer = self.replayer\n            let removePossiblyDeliveredMessagesUniqueIds = self.removePossiblyDeliveredMessagesUniqueIds\n            \n            let signal = self.postbox.transaction { transaction -> AccountReplayedFinalState? in\n                return replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction)\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "            let accountManager = self.accountManager\n            let postbox = self.postbox\n            let network = self.network\n            let mediaBox = postbox.mediaBox\n            let accountPeerId = self.accountPeerId\n            let auxiliaryMethods = self.auxiliaryMethods\n            let messagesRemovedContext = self.messagesRemovedContext\n",
+    "new": "            let postbox = self.postbox\n            let network = self.network\n            let mediaBox = postbox.mediaBox\n            let accountPeerId = self.accountPeerId\n            let replayer = self.replayer\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/AccountStateManager.swift",
+    "old": "let startTime = CFAbsoluteTimeGetCurrent()\n                                            let replayedState = replayFinalState(\n                                                accountManager: accountManager,\n                                                postbox: postbox,\n                                                accountPeerId: accountPeerId,\n                                                mediaBox: mediaBox,\n                                                encryptionProvider: network.encryptionProvider,\n                                                transaction: transaction,\n                                                auxiliaryMethods: auxiliaryMethods,\n                                                finalState: finalState,\n                                                removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds,\n                                                policy: .verifiedKeepingStoredDate\n                                            )\n                                            \n                                            if let replayedState = replayedState, !replayedState.deletedMessageIds.isEmpty {\n                                                messagesRemovedContext.addIsMessagesDeletedInteractively(ids: replayedState.deletedMessageIds)\n                                                messagesRemovedContext.addIsMessagesDeletedRemotely(ids: replayedState.deletedMessageIds)\n                                            }\n                                            \n                                            let deltaTime = CFAbsoluteTimeGetCurrent() - startTime\n                                            if deltaTime > 1.0 {\n                                                Logger.shared.log(\"State\", \"replayFinalState took \\(deltaTime)s\")\n                                            }\n",
+    "new": "let replayedState = replayer.applyReplay(finalState, policy: .verifiedKeepingStoredDate, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction)\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/StateReplayPolicy.swift",
+    "old": "import Foundation\n\n/// How `replayFinalState` treats a final state",
+    "new": "import Foundation\nimport Postbox\nimport EncryptionProvider\n\n/// How `replayFinalState` treats a final state"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/StateReplayPolicy.swift",
+    "old": "        case .verified, .unverifiedChannelReset:\n            return false\n        }\n    }\n}\n",
+    "new": "        case .verified, .unverifiedChannelReset:\n            return false\n        }\n    }\n}\n\n/// What a replay of a final state needs besides the state, the transaction and the delivered-message ids (seam 5): the\n/// account's constants and the record of deleted messages the replay feeds. `AccountStateManager.Impl` hands one out\n/// (`replayer`); it holds no reference to the manager, so a transaction closure that captures it keeps capturing only\n/// what it captured before.\nstruct FinalStateReplayer {\n    let accountManager: AccountManager<TelegramAccountManagerTypes>\n    let postbox: Postbox\n    let accountPeerId: PeerId\n    let encryptionProvider: EncryptionProvider\n    let auxiliaryMethods: AccountAuxiliaryMethods\n    let messagesRemovedContext: MessagesRemovedContext\n\n    /// Replays `finalState` in the caller's `transaction` under `policy` (`replayFinalState`, with the account's media\n    /// box), logs a replay that took more than a second, and records the messages it deleted in\n    /// `messagesRemovedContext` at once, inside the transaction, so a view that transaction updates already finds\n    /// them there. Every replay of a final state goes through here; whatever else a caller does in the same\n    /// transaction (the channel reset clears its invalidated-channel records first, a discarded batch replays\n    /// nothing) stays with the caller. nil: the replay was refused (`ReplayPolicy.verifiesTransaction`).\n    func applyReplay(_ finalState: AccountFinalState, policy: ReplayPolicy, removePossiblyDeliveredMessagesUniqueIds: [Int64: PeerId], transaction: Transaction) -> AccountReplayedFinalState? {\n        let startTime = CFAbsoluteTimeGetCurrent()\n        let result = replayFinalState(accountManager: self.accountManager, postbox: self.postbox, accountPeerId: self.accountPeerId, mediaBox: self.postbox.mediaBox, encryptionProvider: self.encryptionProvider, transaction: transaction, auxiliaryMethods: self.auxiliaryMethods, finalState: finalState, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, policy: policy)\n        let deltaTime = CFAbsoluteTimeGetCurrent() - startTime\n        if deltaTime > 1.0 {\n            Logger.shared.log(\"State\", \"replayFinalState took \\(deltaTime)s\")\n        }\n        if let result = result, !result.deletedMessageIds.isEmpty {\n            self.messagesRemovedContext.addIsMessagesDeletedInteractively(ids: result.deletedMessageIds)\n            self.messagesRemovedContext.addIsMessagesDeletedRemotely(ids: result.deletedMessageIds)\n        }\n        return result\n    }\n}\n"
+   }
+  ],
+  "newProdFiles": []
+ },
+ {
+  "id": "R3",
+  "title": "ChannelPollOutcome replaces pollChannel's (AccountMutableState, Bool, Int32?) (seam 6)",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "|> mapToSignal { (finalState, _, timeout) -> Signal<Int32, NoError> in\n",
+    "new": "|> mapToSignal { outcome -> Signal<Int32, NoError> in\n            let finalState = outcome.state\n            let timeout = outcome.timeout\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "|> mapToSignal { (finalState, _, timeout) -> Signal<Never, NoError> in\n",
+    "new": "|> mapToSignal { outcome -> Signal<Never, NoError> in\n            let finalState = outcome.state\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "func pollChannel(accountPeerId: PeerId, postbox: Postbox, network: Network, peer: Peer, state: AccountMutableState) -> Signal<(AccountMutableState, Bool, Int32?), NoError> {\n",
+    "new": "/// What `pollChannel` gives back for one channel (state-sync seam 6; it replaced an `(AccountMutableState, Bool, Int32?)`\n/// whose `Bool` was false only for an unavailable channel and whose `Int32?` was the answer's timeout).\nenum ChannelPollOutcome {\n    /// getChannelDifference answered (`channelDifference`, `channelDifferenceEmpty` or `channelDifferenceTooLong`): the\n    /// state carries what the answer applied, and `timeout` is the answer's, after which a view's poll repeats\n    /// (`pollChannelOnce`, 30 s when nil). The synchronous channel reset's state rides the same list in\n    /// SyncChannelRecovery as `.applied(_, timeout: nil)`.\n    case applied(AccountMutableState, timeout: Int32?)\n    /// CHANNEL_PRIVATE or CHANNEL_INVALID: the state comes back as it was given, and a pushed batch that polled the\n    /// channel asks for a getDifference afterwards (`AccountFinalState.shouldPoll`).\n    case channelUnavailable(AccountMutableState)\n    /// No input channel could be made for the peer, so nothing was requested: the state comes back as it was given.\n    case noInputChannel(AccountMutableState)\n\n    /// The state to merge or replay, whatever the outcome.\n    var state: AccountMutableState {\n        switch self {\n        case let .applied(state, _), let .channelUnavailable(state), let .noInputChannel(state):\n            return state\n        }\n    }\n\n    /// The answer's timeout; nil unless `.applied`.\n    var timeout: Int32? {\n        switch self {\n        case let .applied(_, timeout):\n            return timeout\n        case .channelUnavailable, .noInputChannel:\n            return nil\n        }\n    }\n}\n\nfunc pollChannel(accountPeerId: PeerId, postbox: Postbox, network: Network, peer: Peer, state: AccountMutableState) -> Signal<ChannelPollOutcome, NoError> {\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "|> mapToSignal { difference -> Signal<(AccountMutableState, Bool, Int32?), NoError> in\n",
+    "new": "|> mapToSignal { difference -> Signal<ChannelPollOutcome, NoError> in\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "return .single((state, false, nil))\n",
+    "new": "return .single(.channelUnavailable(state))\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "|> map { updatedState -> (AccountMutableState, Bool, Int32?) in\n                        return (updatedState, true, apiTimeout)\n",
+    "new": "|> map { updatedState -> ChannelPollOutcome in\n                        return .applied(updatedState, timeout: apiTimeout)\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "return .single((updatedState, true, apiTimeout))\n            case let .channelDifferenceTooLong(",
+    "new": "return .single(.applied(updatedState, timeout: apiTimeout))\n            case let .channelDifferenceTooLong("
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "|> mapToSignal { results -> Signal<(AccountMutableState, Bool, Int32?), NoError> in\n",
+    "new": "|> mapToSignal { results -> Signal<ChannelPollOutcome, NoError> in\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "return .single((updatedState, true, apiTimeout))\n                }\n",
+    "new": "return .single(.applied(updatedState, timeout: apiTimeout))\n                }\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/ChannelPolling.swift",
+    "old": "return single((state, true, nil), NoError.self)\n",
+    "new": "return single(ChannelPollOutcome.noInputChannel(state), NoError.self)\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/SyncChannelRecovery.swift",
+    "old": "var pollChannelSignals: [Signal<(AccountMutableState, Bool, Int32?), NoError>] = []",
+    "new": "var pollChannelSignals: [Signal<ChannelPollOutcome, NoError>] = []"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/SyncChannelRecovery.swift",
+    "old": "|> map { resultState -> (AccountMutableState, Bool, Int32?) in",
+    "new": "|> map { resultState -> ChannelPollOutcome in"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/SyncChannelRecovery.swift",
+    "old": "return (resultState, true, nil)",
+    "new": "return .applied(resultState, timeout: nil)"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/SyncChannelRecovery.swift",
+    "old": "finalState = states[0].0",
+    "new": "finalState = states[0].state"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/SyncChannelRecovery.swift",
+    "old": "for (state, success, _) in states {",
+    "new": "for outcome in states {"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/SyncChannelRecovery.swift",
+    "old": "finalState.merge(state)",
+    "new": "finalState.merge(outcome.state)"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/SyncChannelRecovery.swift",
+    "old": "if !success {",
+    "new": "if case .channelUnavailable = outcome {"
+   }
+  ],
+  "newProdFiles": []
+ },
+ {
+  "id": "R4",
+  "title": "AccountMutableState's branch initializer drops the three lists branch() always passed empty (audit R2 follow-up)",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "updatedOutgoingUniqueMessageIds: [Int64: Int32], displayAlerts: [(text: String, isDropAuth: Bool)], dismissBotWebViews: [Int64], joinChatWebViewDecisions: [JoinChatWebViewDecision], branchOperationIndex: Int) {\n",
+    "new": "updatedOutgoingUniqueMessageIds: [Int64: Int32], branchOperationIndex: Int) {\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "        self.updatedOutgoingUniqueMessageIds = updatedOutgoingUniqueMessageIds\n        self.displayAlerts = displayAlerts\n        self.dismissBotWebViews = dismissBotWebViews\n        self.joinChatWebViewDecisions = joinChatWebViewDecisions\n        self.branchOperationIndex = branchOperationIndex\n",
+    "new": "        self.updatedOutgoingUniqueMessageIds = updatedOutgoingUniqueMessageIds\n        self.branchOperationIndex = branchOperationIndex\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "    /// A copy of this state for one channel poll, joined back with `merge(_:)`. `merge` appends the\n    /// branch's operations from `branchOperationIndex` and its alerts, web-view results and pre-cached\n    /// resources whole, so those lists start empty here: each merged branch would otherwise repeat the\n    /// parent's.\n",
+    "new": "    /// A copy of this state for one channel poll, joined back with `merge(_:)`. `merge` appends the\n    /// branch's operations from `branchOperationIndex` and its alerts, web-view results and pre-cached\n    /// resources whole, so those lists start empty here (the initializer leaves them at their empty\n    /// defaults): each merged branch would otherwise repeat the parent's.\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "updatedOutgoingUniqueMessageIds: self.updatedOutgoingUniqueMessageIds, displayAlerts: [], dismissBotWebViews: [], joinChatWebViewDecisions: [], branchOperationIndex: self.operations.count)",
+    "new": "updatedOutgoingUniqueMessageIds: self.updatedOutgoingUniqueMessageIds, branchOperationIndex: self.operations.count)"
+   }
+  ],
+  "newProdFiles": []
+ },
+ {
+  "id": "R5",
+  "title": "namespacesWithHolesFromPreviousState becomes [PeerId: Set<MessageId.Namespace>]; HoleFromPreviousState goes",
+  "testReplacements": [],
+  "newTestFiles": [
+   {
+    "file": "submodules/TelegramCore/Tests/StateSync/HolesFromPreviousStateTests.swift",
+    "code": "import Foundation\nimport XCTest\nimport Postbox\n@testable import TelegramCore\n\n/// `AccountMutableState.namespacesWithHolesFromPreviousState`: the peer namespaces whose stored top gets a hole above it\n/// when the state is replayed. A channel poll on a branch marks its channel (`setNeedsHoleFromPreviousState`) and\n/// `merge(_:)` brings the marks back: each peer namespace once, whichever branch marked it and however often.\nfinal class HolesFromPreviousStateTests: XCTestCase {\n    private func channelPeerId(_ id: Int64) -> PeerId {\n        return PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(id))\n    }\n\n    private func makeState() -> AccountMutableState {\n        let initialState = AccountInitialState(state: AuthorizedAccountState.State(pts: 100, qts: 5, date: 1_700_000_000, seq: 10), peerIds: Set(), peerIdsRequiringLocalChatState: Set(), channelStates: [:], peerChatInfos: [:], locallyGeneratedMessageTimestamps: [:], channelsToPollExplicitely: Set())\n        return AccountMutableState(initialState: initialState, initialPeers: [:], initialReferencedReplyMessageIds: ReferencedReplyMessageIds(), initialReferencedGeneralMessageIds: Set(), initialStoredMessages: Set(), initialStoredStories: [:], initialReadInboxMaxIds: [:], storedMessagesByPeerIdAndTimestamp: [:], initialSentScheduledMessageIds: Set())\n    }\n\n    func testBranchesMergeBackEachMarkedNamespaceOnce() {\n        let first = self.channelPeerId(300)\n        let second = self.channelPeerId(301)\n        var parent = self.makeState()\n        parent.setNeedsHoleFromPreviousState(peerId: first, namespace: Namespaces.Message.Cloud)\n\n        // A branch starts with the parent's marks; marking a namespace again adds nothing.\n        var firstBranch = parent.branch()\n        firstBranch.setNeedsHoleFromPreviousState(peerId: first, namespace: Namespaces.Message.Cloud)\n        XCTAssertEqual(firstBranch.namespacesWithHolesFromPreviousState, [first: [Namespaces.Message.Cloud]])\n        var secondBranch = parent.branch()\n        secondBranch.setNeedsHoleFromPreviousState(peerId: second, namespace: Namespaces.Message.Cloud)\n        secondBranch.setNeedsHoleFromPreviousState(peerId: second, namespace: Namespaces.Message.Cloud)\n        secondBranch.setNeedsHoleFromPreviousState(peerId: second, namespace: Namespaces.Message.Local)\n\n        parent.merge(firstBranch)\n        parent.merge(secondBranch)\n\n        XCTAssertEqual(parent.namespacesWithHolesFromPreviousState, [\n            first: [Namespaces.Message.Cloud],\n            second: [Namespaces.Message.Cloud, Namespaces.Message.Local]\n        ])\n    }\n}\n"
+   }
+  ],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "/// A namespace of a peer that gets a hole above its stored top message when the state is replayed\n/// (`namespacesWithHolesFromPreviousState`, read by the replay in StateReplay.swift, which uses only the\n/// key). It carries nothing: the channel pts it used to hold was written and merged but never read.\nstruct HoleFromPreviousState {\n    func mergedWith(_ other: HoleFromPreviousState) -> HoleFromPreviousState {\n        return self\n    }\n}\n\n",
+    "new": ""
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "    var namespacesWithHolesFromPreviousState: [PeerId: [MessageId.Namespace: HoleFromPreviousState]]\n",
+    "new": "    /// The peer namespaces that get a hole above their stored top message when this state is replayed\n    /// (`setNeedsHoleFromPreviousState`; `replayFinalState` reads each top before it applies anything). Not persisted.\n    var namespacesWithHolesFromPreviousState: [PeerId: Set<MessageId.Namespace>]\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "namespacesWithHolesFromPreviousState: [PeerId: [MessageId.Namespace: HoleFromPreviousState]], updatedOutgoingUniqueMessageIds: [Int64: Int32]",
+    "new": "namespacesWithHolesFromPreviousState: [PeerId: Set<MessageId.Namespace>], updatedOutgoingUniqueMessageIds: [Int64: Int32]"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "        for (peerId, namespaces) in other.namespacesWithHolesFromPreviousState {\n            if self.namespacesWithHolesFromPreviousState[peerId] == nil {\n                self.namespacesWithHolesFromPreviousState[peerId] = [:]\n            }\n            for (namespace, namespaceState) in namespaces {\n                if self.namespacesWithHolesFromPreviousState[peerId]![namespace] == nil {\n                    self.namespacesWithHolesFromPreviousState[peerId]![namespace] = namespaceState\n                } else {\n                    self.namespacesWithHolesFromPreviousState[peerId]![namespace] = self.namespacesWithHolesFromPreviousState[peerId]![namespace]!.mergedWith(namespaceState)\n                }\n            }\n        }\n",
+    "new": "        for (peerId, namespaces) in other.namespacesWithHolesFromPreviousState {\n            self.namespacesWithHolesFromPreviousState[peerId, default: []].formUnion(namespaces)\n        }\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "    mutating func setNeedsHoleFromPreviousState(peerId: PeerId, namespace: MessageId.Namespace) {\n        if self.namespacesWithHolesFromPreviousState[peerId] == nil {\n            self.namespacesWithHolesFromPreviousState[peerId] = [:]\n        }\n        let namespaceState = HoleFromPreviousState()\n        if self.namespacesWithHolesFromPreviousState[peerId]![namespace] == nil {\n            self.namespacesWithHolesFromPreviousState[peerId]![namespace] = namespaceState\n        } else {\n            self.namespacesWithHolesFromPreviousState[peerId]![namespace] = self.namespacesWithHolesFromPreviousState[peerId]![namespace]!.mergedWith(namespaceState)\n        }\n    }\n",
+    "new": "    mutating func setNeedsHoleFromPreviousState(peerId: PeerId, namespace: MessageId.Namespace) {\n        self.namespacesWithHolesFromPreviousState[peerId, default: []].insert(namespace)\n    }\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/StateReplay.swift",
+    "old": "for (namespace, _) in namespaces {\n",
+    "new": "for namespace in namespaces {\n"
+   }
+  ],
+  "newProdFiles": []
+ }
+]

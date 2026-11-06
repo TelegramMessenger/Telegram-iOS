@@ -91,6 +91,9 @@ private final class VisualMediaItemNode: ASDisplayNode {
             }
             strongSelf.interaction.openMessageContextActions(item.0.message, strongSelf.containerNode, strongSelf.containerNode.bounds, gesture)
         }
+        
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = .button
     }
     
     deinit {
@@ -116,32 +119,80 @@ private final class VisualMediaItemNode: ASDisplayNode {
         if case .ended = recognizer.state {
             if let (gesture, _) = recognizer.lastRecognizedGestureAndLocation {
                 if case .tap = gesture {
-                    if let (item, _, _, _) = self.item {
-                        var media: EngineRawMedia?
-                        for value in item.message.effectiveMedia {
-                            if let image = value as? TelegramMediaImage {
-                                media = image
-                                break
-                            } else if let file = value as? TelegramMediaFile {
-                                media = file
-                                break
-                            }
-                        }
-                        
-                        if let media = media {
-                            if let file = media as? TelegramMediaFile {
-                                if isMediaStreamable(message: EngineMessage(item.message), media: file) {
-                                    self.interaction.openMessage(item.message)
-                                } else {
-                                    self.progressPressed()
-                                }
-                            } else {
-                                self.interaction.openMessage(item.message)
-                            }
-                        }
-                    }
+                    self.performTap()
                 }
             }
+        }
+    }
+    
+    private func performTap() {
+        if let (item, _, _, _) = self.item {
+            var media: EngineRawMedia?
+            for value in item.message.effectiveMedia {
+                if let image = value as? TelegramMediaImage {
+                    media = image
+                    break
+                } else if let file = value as? TelegramMediaFile {
+                    media = file
+                    break
+                }
+            }
+            
+            if let media = media {
+                if let file = media as? TelegramMediaFile {
+                    if isMediaStreamable(message: EngineMessage(item.message), media: file) {
+                        self.interaction.openMessage(item.message)
+                    } else {
+                        self.progressPressed()
+                    }
+                } else {
+                    self.interaction.openMessage(item.message)
+                }
+            }
+        }
+    }
+    
+    /// VoiceOver: activating does what a tap does; in selection mode it toggles the item, as the check does.
+    override func accessibilityActivate() -> Bool {
+        guard let (item, _, _, _) = self.item else {
+            return false
+        }
+        if let selectedMessageIds = self.interaction.selectedMessageIds {
+            self.interaction.toggleSelection(item.message.id, !selectedMessageIds.contains(item.message.id))
+        } else {
+            self.performTap()
+        }
+        return true
+    }
+    
+    private func updateAccessibility() {
+        guard let (item, _, _, _) = self.item else {
+            self.accessibilityLabel = nil
+            self.accessibilityValue = nil
+            self.accessibilityCustomActions = nil
+            return
+        }
+        let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
+        self.accessibilityLabel = presentationData.strings.Message_Animation
+        self.accessibilityValue = stringForMediumDate(timestamp: item.message.timestamp, strings: presentationData.strings, dateTimeFormat: presentationData.dateTimeFormat)
+        
+        var traits: UIAccessibilityTraits = .button
+        if let selectedMessageIds = self.interaction.selectedMessageIds, selectedMessageIds.contains(item.message.id) {
+            traits.insert(.selected)
+        }
+        self.accessibilityTraits = traits
+        
+        // The long-press menu, while the gesture is enabled (not in selection mode).
+        if self.interaction.selectedMessageIds == nil {
+            self.accessibilityCustomActions = [UIAccessibilityCustomAction(name: presentationData.strings.Common_More, actionHandler: { [weak self] _ in
+                guard let self, let (item, _, _, _) = self.item else {
+                    return false
+                }
+                self.interaction.openMessageContextActions(item.message, self.containerNode, self.containerNode.bounds, nil)
+                return true
+            })]
+        } else {
+            self.accessibilityCustomActions = nil
         }
     }
     
@@ -379,6 +430,7 @@ private final class VisualMediaItemNode: ASDisplayNode {
                 }
             }
         }
+        self.updateAccessibility()
     }
     
     func transitionNode() -> (ASDisplayNode, CGRect, () -> (UIView?, UIView?))? {

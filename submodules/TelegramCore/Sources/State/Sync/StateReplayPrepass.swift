@@ -39,6 +39,8 @@ struct ReplayPrepass {
                     transaction.setStory(id: id, value: entry)
                 }
             } else {
+                // Found missing: off its peer's active list too (owner, 2026-11-05: "Drop from list (Recommended)").
+                _internal_dropStoryFromActiveList(transaction: transaction, storyId: id)
                 transaction.setStory(id: id, value: CodableEntry(data: Data()))
             }
         }
@@ -46,12 +48,14 @@ struct ReplayPrepass {
         for (peerId, namespaces) in finalState.state.namespacesWithHolesFromPreviousState {
             for namespace in namespaces {
                 var topId: Int32?
-                if namespace == Namespaces.Message.Cloud, let channelState = transaction.getPeerChatState(peerId) as? ChannelState {
-                    if let synchronizedUntilMessageId = channelState.synchronizedUntilMessageId {
-                        topId = synchronizedUntilMessageId
-                    }
-                }
-                if topId == nil {
+                if namespace == Namespaces.Message.Cloud && peerId.namespace == Namespaces.Peer.CloudChannel {
+                    // A channel's too-long answer (F-1): the hole starts just above the channel's anchor, the newest id
+                    // known to have no gap below it, which only in-order updates, too-long answers, dialogs that set the
+                    // channel's state and fills that reach the top move. Without one it starts at 1: the newest stored
+                    // message is no anchor, since a thread's fill, the pinned list or a reply target may have stored
+                    // one newer than messages the channel missed (Lean: `tooLongStore`, `HInv.tooLong`).
+                    topId = (transaction.getPeerChatState(peerId) as? ChannelState)?.synchronizedUntilMessageId
+                } else {
                     topId = transaction.getTopPeerMessageId(peerId: peerId, namespace: namespace)?.id
                 }
 

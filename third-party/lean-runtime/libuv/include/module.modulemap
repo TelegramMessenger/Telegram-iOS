@@ -1,0 +1,5 @@
+// SwiftPM only (Package.swift): uv.h alone; the other platforms' headers stay out of the module.
+module LeanUV {
+    header "uv.h"
+    export *
+}

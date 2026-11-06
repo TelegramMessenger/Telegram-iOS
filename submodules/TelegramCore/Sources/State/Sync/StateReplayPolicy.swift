@@ -31,7 +31,8 @@ enum ReplayPolicy {
         }
     }
 
-    /// Whether an `.UpdateState` operation keeps the stored `date` instead of storing the final state's.
+    /// Whether an `.UpdateState` operation keeps the stored `date` and `seq` instead of storing the final state's (the
+    /// extension's: its date-max difference carries no update without pts).
     var keepsStoredDate: Bool {
         switch self {
         case .verifiedKeepingStoredDate:

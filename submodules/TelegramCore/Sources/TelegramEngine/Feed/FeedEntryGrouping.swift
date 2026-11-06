@@ -20,24 +20,26 @@ private struct FeedAlbumKey: Hashable {
     let groupingKey: Int64
 }
 
-private func makeFeedEntry(messages: [FeedPageMessage], groupingKey: Int64?) -> EngineFeedEntry {
+private func makeFeedEntry(messages: [FeedPageMessage], groupingKey: Int64?, recommendations: [MessageId: EngineFeedRecommendation]) -> EngineFeedEntry {
     var newest = messages[0]
     for message in messages.dropFirst() {
         if message.timestamp > newest.timestamp || (message.timestamp == newest.timestamp && message.id.id > newest.id.id) {
             newest = message
         }
     }
+    let attribution = messages.compactMap { recommendations[$0.id] }
     return EngineFeedEntry(
         position: EngineFeedPosition(date: newest.timestamp, peerId: newest.id.peerId, id: newest.id.id),
         messageIds: messages.map(\.id).sorted(),
-        groupingKey: groupingKey
+        groupingKey: groupingKey,
+        recommendations: attribution.isEmpty ? nil : attribution
     )
 }
 
 /// Builds items from one batch in the order given: an album's messages (same peer and grouping key) join
 /// the entry of its first message, a server group is one entry and joins the entry of any of its messages or
 /// albums already placed; repeated message ids are skipped.
-func forYouItems(from batch: [ForYouBatchElement]) -> [EngineForYouItem] {
+func forYouItems(from batch: [ForYouBatchElement], recommendations: [MessageId: EngineFeedRecommendation] = [:]) -> [EngineForYouItem] {
     enum Slot {
         case interests
         case group(Int)
@@ -95,7 +97,7 @@ func forYouItems(from batch: [ForYouBatchElement]) -> [EngineForYouItem] {
         case .interests:
             return .interests
         case let .group(index):
-            return .post(makeFeedEntry(messages: groups[index].messages, groupingKey: groups[index].groupingKey))
+            return .post(makeFeedEntry(messages: groups[index].messages, groupingKey: groups[index].groupingKey, recommendations: recommendations))
         }
     }
 }
@@ -119,10 +121,13 @@ private func feedEntriesOverlap(_ lhs: EngineFeedEntry, _ rhs: EngineFeedEntry) 
 }
 
 private func unionFeedEntries(_ lhs: EngineFeedEntry, _ rhs: EngineFeedEntry) -> EngineFeedEntry {
+    let existingIds = Set(lhs.recommendations?.map(\.messageId) ?? [])
+    let recommendations = (lhs.recommendations ?? []) + (rhs.recommendations ?? []).filter { !existingIds.contains($0.messageId) }
     return EngineFeedEntry(
         position: max(lhs.position, rhs.position),
         messageIds: Array(Set(lhs.messageIds).union(rhs.messageIds)).sorted(),
-        groupingKey: lhs.groupingKey ?? rhs.groupingKey
+        groupingKey: lhs.groupingKey ?? rhs.groupingKey,
+        recommendations: recommendations.isEmpty ? nil : recommendations
     )
 }
 

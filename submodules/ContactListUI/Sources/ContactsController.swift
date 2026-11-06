@@ -511,7 +511,8 @@ public class ContactsController: ViewController {
     }
     
     func presentSortMenu(sourceView: UIView, gesture: ContextGesture?) {
-        let items = contactsSortMenuItems(context: self.context, presentationData: self.presentationData, chosen: { [weak self] sortOrder in
+        // Under VoiceOver the list is sorted by name whatever the setting (`loadDisplayNode`).
+        let items = contactsSortMenuItems(context: self.context, presentationData: self.presentationData, displayedSortOrder: self.validLayout?.inVoiceOver == true ? .natural : nil, chosen: { [weak self] sortOrder in
             self?.sortOrderPromise.set(.single(sortOrder))
         })
         

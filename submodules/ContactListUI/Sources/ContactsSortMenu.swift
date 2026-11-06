@@ -83,8 +83,10 @@ public func contactsSortOrder(context: AccountContext) -> Signal<ContactsSortOrd
 }
 
 /// The sort menu's items: by last seen or by name, the current one checked. A choice is written to the settings
-/// (and `chosen` told), so every contact list follows it.
-public func contactsSortMenuItems(context: AccountContext, presentationData: PresentationData, chosen: ((ContactsSortOrder) -> Void)? = nil) -> Signal<[ContextMenuItem], NoError> {
+/// (and `chosen` told), so every contact list follows it. `displayedSortOrder` is the order the list shows when it
+/// differs from the setting (the contacts tab sorts by name under VoiceOver): VoiceOver reports that one as selected,
+/// while the check keeps following the setting.
+public func contactsSortMenuItems(context: AccountContext, presentationData: PresentationData, displayedSortOrder: ContactsSortOrder? = nil, chosen: ((ContactsSortOrder) -> Void)? = nil) -> Signal<[ContextMenuItem], NoError> {
     let updateSortOrder: (ContactsSortOrder) -> Void = { sortOrder in
         chosen?(sortOrder)
         let _ = updateContactSettingsInteractively(accountManager: context.sharedContext.accountManager, { current -> ContactSynchronizationSettings in
@@ -98,15 +100,16 @@ public func contactsSortMenuItems(context: AccountContext, presentationData: Pre
     }
     |> map { entry -> [ContextMenuItem] in
         let currentSettings = entry?.get(ContactSynchronizationSettings.self) ?? .defaultSettings
+        let accessibilitySortOrder = displayedSortOrder ?? currentSettings.sortOrder
         var items: [ContextMenuItem] = []
         items.append(.action(ContextMenuActionItem(text: presentationData.strings.Contacts_Sort_ByLastSeen, icon: { theme in return currentSettings.sortOrder == .presence ? generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor) : UIImage() }, action: { _, f in
             f(.default)
             updateSortOrder(.presence)
-        }, accessibilityIsSelected: currentSettings.sortOrder == .presence)))
+        }, accessibilityIsSelected: accessibilitySortOrder == .presence)))
         items.append(.action(ContextMenuActionItem(text: presentationData.strings.Contacts_Sort_ByName, icon: { theme in return currentSettings.sortOrder == .natural ? generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor) : UIImage() }, action: { _, f in
             f(.default)
             updateSortOrder(.natural)
-        }, accessibilityIsSelected: currentSettings.sortOrder == .natural)))
+        }, accessibilityIsSelected: accessibilitySortOrder == .natural)))
         return items
     }
 }

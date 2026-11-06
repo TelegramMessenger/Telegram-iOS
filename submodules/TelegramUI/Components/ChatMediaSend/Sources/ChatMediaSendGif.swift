@@ -162,6 +162,7 @@ public final class ChatMediaSendGifConverter: ChatMediaSendGifConverting {
     public func cachedGif(identifier: String) -> ChatMediaSendConvertedGif? {
         if let result = self.results.with({ $0[identifier] }) {
             if FileManager.default.fileExists(atPath: result.path) {
+                chatMediaSendMarkConvertedMediaUsed(path: result.path)
                 return result
             }
             let _ = self.results.modify { current in
@@ -221,6 +222,7 @@ private func chatMediaSendDefaultGifConversion(identifier: String) -> Signal<Cha
     let outputPath = chatMediaSendConvertedGifPath(identifier: identifier)
     return Signal<ChatMediaSendConvertedGif?, NoError> { subscriber in
         if let existing = chatMediaSendConvertedGifFromFile(path: outputPath) {
+            chatMediaSendMarkConvertedMediaUsed(path: outputPath)
             subscriber.putNext(existing)
             subscriber.putCompletion()
             return EmptyDisposable

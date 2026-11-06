@@ -31,6 +31,10 @@ over wired headphones, where it stays an item of its own.
 composer's Text Size metrics (`ChatTextInputFontMetrics.swift`) against a real `ChatInputTextView` measurement. The
 panel links into a test bundle only because `LegacyComponents` declares `MediaPlayer`.
 
+`//submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode:ChatMessageTextBubbleContentNodeTests`
+covers where a sent text's node starts its flight from the input field (`sendTransitionTextOffsetY`): past one line
+with its last line on the field's (bottom of the field), a single line crossfading with its first line on the field's.
+
 `//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests` covers
 `peerInfoMessageChatDestination`, the chat that shared-media "View in Chat" opens. It is the chat the media tab
 *lists* — neither the peer the profile describes (a secret chat's profile describes the user, so use `data.chatPeer`)
@@ -86,13 +90,20 @@ copies the chosen photo's downloaded sizes to the returned photo's files (the re
 `TelegramUser.photo` from the returned photo, because the result's user list does not carry it for the account itself;
 otherwise every avatar downloads the photo again.
 
-`//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests` covers
-`chatSendStarsShownTopPeers`, the paid-reaction sheet's "Top Senders": the message's top reactors, most Stars first, cut
-to three only after dropping a sender whose peer is not stored locally (it has no name or avatar to draw); an anonymous
-sender needs no stored peer. The server sends only the top three plus the account's own entry, so a dropped sender
-leaves the sheet with two: what keeps three is the reactions poll (`AccountViewTracker.updateReactionsForMessageIds`)
-storing the users and chats it returns, since a sender who reached the leaderboard after the message was stored is known
-only from that response. No test covers that networked path.
+`//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests` covers the paid-reaction sheet's
+"Top Senders" (`ChatSendStarsTopPeers.swift`): the message's top reactors, most Stars first, with the account's own entry
+merged in and only then cut to three (`chatSendStarsLeaderboard`, the view's merge). Cutting before the merge lost a row
+when the own entry could not be drawn. An anonymous sender needs no stored peer, the account's own included ("Show me in
+Top Senders" off), whatever peer id it carries. The server sends only the top three plus the account's own entry, so a
+sender to name whose peer is not stored would leave the sheet with two: `chatSendStarsMissingTopPeerIds` names them, and
+`ChatSendStarsScreen.initialData` then refetches the message's reactions (`TelegramEngine.Messages.refreshMessageReactions`,
+which stores the response's users and chats, as the throttled poll of visible messages does) before building the list.
+No test covers that networked path.
+
+`//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests` covers the taps of a
+channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behaves as a text field: a tap places the
+caret, a tap on the shown caret opens the Select / Select All menu (a tap that closes the menu does not reopen it), and
+"Select" takes the reaction right of the caret, or the last one at the end of the field.
 
 `//submodules/MediaPlayer:UniversalMediaPlayerTests` drives a real `ChunkMediaPlayerV2` (wait for
 `MediaPlayerNode.videoLayer`, which the node creates asynchronously, before constructing it) from an `.externalParts`
@@ -121,7 +132,9 @@ it. A gallery appears only once its first item is ready (up to 2 s), so it stays
 is on screen (at most 4 s); an open that reports nothing is released after 1 s, as before. It also covers
 `chatHistoryMaxVisibleReadIndex`, the newest message a chat reads from the rows on screen: a row under the top inset
 does not count, one starting up to 100 points above it does, and in a thread (a forum topic, a reply or monoforum
-thread) a row holding a non-cloud message is left out.
+thread) a row holding a non-cloud message is left out. And `chatHistoryEndScrollLandsAtNewestMessageTop`, where the
+go-down button lands: at the top of a newest message taller than the visible area (or not loaded yet), at the end once
+that top is reached, for one that fits, and for a live draft (a streamed reply still coming in).
 
 `//submodules/ReactionSelectionNode:ReactionContextGeometryTests` covers the reaction bar's pure geometry (`Geometry/`,
 linked without AccountContext), among it `reactionContextBackgroundContentBounds`, what the reaction panel's background
@@ -133,6 +146,11 @@ give the same bounds as before.
 the chat a split view's detail pane shows. When the split goes away (folding iPhone Duo) it clears the selection with no
 chat and progress 0; a progress without a chat must count as no selection in progress, or every row on screen takes
 `1 - 0` as its highlight and stays gray, and a pressed row shows none.
+
+`//submodules/PeerInfoUI:PeerInfoUITests` covers `channelVisibilityUsernameReleasedBySave`, which decides whether
+saving Channel/Group Type asks first: only a save that clears the chat's editable username (switching to Private, or
+emptying the link field) releases it for anyone to take; an already-private chat, private → public and a rename are not
+asked, and collectible usernames, only deactivated, are never named.
 
 `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests` covers `EntityKeyboardSideInsets.swift`, the
 emoji / stickers / GIFs keyboard's placement beside the Duo's side strip: the grid and the centred controls (group

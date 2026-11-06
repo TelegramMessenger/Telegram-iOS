@@ -167,4 +167,24 @@ final class MessageHistoryReadStateTableTests: XCTestCase {
         XCTAssertEqual(self.storedUnreadCount(), 0)
         XCTAssertEqual(operations.updatedPeerReadStateOperations[self.peer] ?? nil, .Validate)
     }
+
+    /// An incoming read older than the local mark, arriving while the chat's top message is outgoing and something is
+    /// unread, recounts the unread messages but keeps the local mark: lowering it lost the user's read (M6's truth
+    /// sessions; the queued push was replaced by a validation that found the server at the older mark).
+    func testAnOlderIncomingReadNeverLowersTheLocalMark() {
+        self.fixture.transaction { _, _ in
+            let _ = self.fixture.readStateTable.resetStates(self.peer, namespaces: [self.namespace: .idBased(maxIncomingReadId: 25, maxOutgoingReadId: 0, maxKnownId: 30, count: 1, markedUnread: false)])
+        }
+
+        let (state, _) = self.fixture.transaction { _, _ in
+            self.fixture.readStateTable.applyIncomingMaxReadId(MessageId(peerId: self.peer, namespace: self.namespace, id: 23), incomingStatsInRange: { _, _, _ in (0, false) }, topMessageId: (30, true))
+        }
+
+        guard case let .idBased(maxIncomingReadId, _, _, count, _)? = state?.states.first(where: { $0.0 == self.namespace })?.1 else {
+            XCTFail("no read state")
+            return
+        }
+        XCTAssertEqual(maxIncomingReadId, 25, "an older incoming read lowered the local mark")
+        XCTAssertEqual(count, 0)
+    }
 }

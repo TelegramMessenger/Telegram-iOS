@@ -39,9 +39,9 @@ extension ReplayContext {
                     switch currentState {
                     case let .idBased(localMaxIncomingReadId, _, _, localCount, localMarkedUnread):
                         if localReadMarkIsAheadOfServer(localMaxIncomingReadId: localMaxIncomingReadId, serverMaxIncomingReadId: maxIncomingReadId, serverCount: count, serverMarkedUnread: markedUnreadValue) {
-                            transaction.setNeedsIncomingReadStateSynchronization(peerId)
-
-                            transaction.resetIncomingReadStates([peerId: [namespace: .idBased(maxIncomingReadId: localMaxIncomingReadId, maxOutgoingReadId: maxOutgoingReadId, maxKnownId: maxKnownId, count: localCount, markedUnread: localMarkedUnread)]])
+                            // The local mark is kept and pushed (R-2): a validation queued before the reset was
+                            // cleared by it, and would only have found the server behind again.
+                            resetIncomingReadStates(transaction: transaction, [peerId: [namespace: .idBased(maxIncomingReadId: localMaxIncomingReadId, maxOutgoingReadId: maxOutgoingReadId, maxKnownId: maxKnownId, count: localCount, markedUnread: localMarkedUnread)]], pushingLocalMarksOf: [peerId])
 
                             Logger.shared.log("State", "not applying incoming read state for \(peerId): \(localMaxIncomingReadId) > \(maxIncomingReadId)")
                             ignore = true
@@ -77,11 +77,19 @@ extension ReplayContext {
         if ptsMatchesState {
             var updatedStates: [(MessageId.Namespace, PeerReadState)] = transaction.getPeerReadStates(peerId) ?? []
             var foundState = false
+            var keepsLocalMark = false
             for i in 0 ..< updatedStates.count {
                 if updatedStates[i].0 == namespace {
                     switch updatedStates[i].1 {
-                        case let .idBased(currentMaxIncomingReadId, maxOutgoingReadId, maxKnownId, _, markedUnread):
-                            updatedStates[i].1 = .idBased(maxIncomingReadId: max(currentMaxIncomingReadId, maxIncomingReadId), maxOutgoingReadId: maxOutgoingReadId, maxKnownId: max(maxKnownId, maxIncomingReadId), count: count, markedUnread: markedUnread)
+                        case let .idBased(currentMaxIncomingReadId, maxOutgoingReadId, maxKnownId, currentCount, markedUnread):
+                            if localReadMarkIsAheadOfServer(localMaxIncomingReadId: currentMaxIncomingReadId, serverMaxIncomingReadId: maxIncomingReadId, serverCount: count, serverMarkedUnread: markedUnread) {
+                                // The local mark, its count and its push are kept (R-2).
+                                updatedStates[i].1 = .idBased(maxIncomingReadId: currentMaxIncomingReadId, maxOutgoingReadId: maxOutgoingReadId, maxKnownId: max(maxKnownId, maxIncomingReadId), count: currentCount, markedUnread: markedUnread)
+                                keepsLocalMark = true
+                                Logger.shared.log("State", "not applying incoming read state for \(peerId): \(currentMaxIncomingReadId) > \(maxIncomingReadId)")
+                            } else {
+                                updatedStates[i].1 = .idBased(maxIncomingReadId: max(currentMaxIncomingReadId, maxIncomingReadId), maxOutgoingReadId: maxOutgoingReadId, maxKnownId: max(maxKnownId, maxIncomingReadId), count: count, markedUnread: markedUnread)
+                            }
                             foundState = true
                         case .indexBased:
                             assertionFailure()
@@ -95,7 +103,7 @@ extension ReplayContext {
                 invalidateGroupStats.insert(groupId)
             }
             let stateDict = Dictionary(updatedStates, uniquingKeysWith: { lhs, _ in lhs })
-            transaction.resetIncomingReadStates([peerId: stateDict])
+            resetIncomingReadStates(transaction: transaction, [peerId: stateDict], pushingLocalMarksOf: keepsLocalMark ? [peerId] : [])
         } else {
             transaction.applyIncomingReadMaxId(MessageId(peerId: peerId, namespace: namespace, id: maxIncomingReadId))
             transaction.setNeedsIncomingReadStateSynchronization(peerId)

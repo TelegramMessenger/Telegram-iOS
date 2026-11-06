@@ -363,7 +363,15 @@ immutable start time, duration and its own curve.
   while they are still on screen). When only that moves them (no `scrollTo` either), a row is carried only while its
   presented frame is on screen or within `preloadMargin` of it, and a carry that has left that band is released: such passes come every frame of a stream, faster than their
   animation, and a carry retargeted by each would never end (`testAGrowingRowCarriesTheRowsItPushesOutOfTheWindow`,
-  `testAShrinkingRowSlidesInTheRowsItPullsIntoTheWindow`, `testARowGrowingEveryFrameCarriesOnlyRowsOnScreen`). Nothing outside the
+  `testAShrinkingRowSlidesInTheRowsItPullsIntoTheWindow`, `testARowGrowingEveryFrameCarriesOnlyRowsOnScreen`). An
+  attachment run that leaves the loaded window with carried rows (a day's date pushed out with its messages) is carried with
+  the member row it lies over (`carryAttachments(of:…)`, in `exitOverlay` on its own `.attachment` owner): that row's
+  settled shift and track, released with that row's carry. Outside a carousel only; otherwise it drops with the window,
+  in one frame. The other way, a run that comes into the window with rows sliding in (a shrink pulled them in) gets the
+  track of the incoming row it lies over, so it arrives with them. A run a pass or a scroll brings back into the window
+  while its attachment is carried takes over from it (`takeReturningAttachmentCarries`): the carried one is dropped and
+  the window's goes on from its screen position, over the pass's transition, or after a scroll (which has none) over the
+  time the carried move had left (`CrossingAttachmentCarryTests`). Nothing outside the
   union is loaded or measured. With no eligible witness, contiguous unmoved survivors of one region share a
   boundary translation (the anchorward run edge clears both the retention threshold and the settled window
   extent; spacing preserved; per-identity ownership; never expands the window).

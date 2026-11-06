@@ -1,0 +1,5 @@
+// SwiftPM only (Package.swift): the C API alone.
+module LeanMimalloc {
+    header "mimalloc.h"
+    export *
+}

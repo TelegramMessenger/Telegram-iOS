@@ -971,6 +971,64 @@ def create_rsync_ignore_file(exclude_patterns: List[str] = []):
     
     return rsync_ignore_file.name
 
+def _guest_preamble() -> str:
+    # Since Xcode 26 the Metal toolchain is an optional download that only works while
+    # its cryptex DMG is mounted at /Volumes/MetalToolchainCryptex, and that mount does
+    # NOT survive a reboot -- so a freshly booted VM never has it, however the asset was
+    # installed into the image. Xcode remounts it lazily, which races when bazel starts
+    # ~17 MetalCompile actions at once: some `xcrun metal` calls succeed while others
+    # fail with "cannot execute tool 'metal' due to missing Metal Toolchain", breaking
+    # the build on a different shader each time. Mounting it once, serially, before
+    # bazel runs removes the race.
+    #
+    # Mounting alone is not enough for `metal` itself. Once the cryptex is mounted xcrun
+    # resolves every Metal tool inside it (metallib, air-lld, ...) -- except `metal`,
+    # which is shadowed by a stub of the same name in XcodeDefault.xctoolchain whose
+    # only behaviour is to print that error; it has no idea the cryptex exists. So the
+    # name is pointed at the real compiler. Both steps are best-effort: a VM whose image
+    # carries no Metal asset must still build everything that needs no shaders.
+    return '''
+        set -x
+        set -e
+
+        if [ ! -d /Volumes/MetalToolchainCryptex ]; then
+            METAL_DMG="$(ls -t /System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain/*.asset/AssetData/Restore/*.dmg 2>/dev/null | head -n 1)"
+            if [ -n "$METAL_DMG" ]; then
+                hdiutil attach "$METAL_DMG" -mountpoint /Volumes/MetalToolchainCryptex -nobrowse -quiet || true
+            fi
+        fi
+        METAL_REAL=/Volumes/MetalToolchainCryptex/Metal.xctoolchain/usr/bin/metal
+        if [ -x "$METAL_REAL" ] && ! xcrun metal --version >/dev/null 2>&1; then
+            sudo ln -sf "$METAL_REAL" "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/metal" || true
+        fi
+        xcrun metal --version || true
+        xcrun -f metallib || true
+
+        cd /Users/Shared/telegram-ios
+
+        python3 build-system/Make/ImportCertificates.py --path $HOME/telegram-build-input/certs
+    '''
+
+
+def _guest_cache_host_lines(bazel_cache_host) -> str:
+    """Exports CACHE_HOST in the guest for a remote cache (`@auto`: the host's address seen from the guest)."""
+    lines = ''
+    if bazel_cache_host is not None:
+        if bazel_cache_host.startswith("file://"):
+            pass
+        elif "@auto" in bazel_cache_host:
+            host_parts = bazel_cache_host.split("@auto")
+            host_left_part = host_parts[0]
+            host_right_part = host_parts[1]
+            guest_host_command = "export CACHE_HOST_IP=\"$(netstat -nr | grep default | head -n 1 | awk '{print $2}')\""
+            lines += guest_host_command + "\n"
+            guest_host_string = f"export CACHE_HOST=\"{host_left_part}$CACHE_HOST_IP{host_right_part}\""
+            lines += guest_host_string + "\n"
+        else:
+            lines += f"export CACHE_HOST=\"{bazel_cache_host}\"\n"
+    return lines
+
+
 def remote_build_tart(macos_version, bazel_cache_host, configuration, build_input_data_path, vm_image=None, override_xcode_version=False, ephemeral_vm=True, vm_cpu=None, vm_memory=None, embed_watch_app=False, watch_api_id=None, watch_api_hash=None, watch_signing_identity=None, watch_provisioning_profile_remote_path=None):
     require_vm_build_lock('remote_build_tart')
 
@@ -1043,56 +1101,8 @@ def remote_build_tart(macos_version, bazel_cache_host, configuration, build_inpu
         ]
         session.upload_directory(local_path=base_dir, remote_path="/Users/Shared/telegram-ios", exclude_patterns=source_exclude_patterns)
 
-        # Since Xcode 26 the Metal toolchain is an optional download that only works while
-        # its cryptex DMG is mounted at /Volumes/MetalToolchainCryptex, and that mount does
-        # NOT survive a reboot -- so a freshly booted VM never has it, however the asset was
-        # installed into the image. Xcode remounts it lazily, which races when bazel starts
-        # ~17 MetalCompile actions at once: some `xcrun metal` calls succeed while others
-        # fail with "cannot execute tool 'metal' due to missing Metal Toolchain", breaking
-        # the build on a different shader each time. Mounting it once, serially, before
-        # bazel runs removes the race.
-        #
-        # Mounting alone is not enough for `metal` itself. Once the cryptex is mounted xcrun
-        # resolves every Metal tool inside it (metallib, air-lld, ...) -- except `metal`,
-        # which is shadowed by a stub of the same name in XcodeDefault.xctoolchain whose
-        # only behaviour is to print that error; it has no idea the cryptex exists. So the
-        # name is pointed at the real compiler. Both steps are best-effort: a VM whose image
-        # carries no Metal asset must still build everything that needs no shaders.
-        guest_build_sh = '''
-            set -x
-            set -e
-
-            if [ ! -d /Volumes/MetalToolchainCryptex ]; then
-                METAL_DMG="$(ls -t /System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain/*.asset/AssetData/Restore/*.dmg 2>/dev/null | head -n 1)"
-                if [ -n "$METAL_DMG" ]; then
-                    hdiutil attach "$METAL_DMG" -mountpoint /Volumes/MetalToolchainCryptex -nobrowse -quiet || true
-                fi
-            fi
-            METAL_REAL=/Volumes/MetalToolchainCryptex/Metal.xctoolchain/usr/bin/metal
-            if [ -x "$METAL_REAL" ] && ! xcrun metal --version >/dev/null 2>&1; then
-                sudo ln -sf "$METAL_REAL" "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/metal" || true
-            fi
-            xcrun metal --version || true
-            xcrun -f metallib || true
-
-            cd /Users/Shared/telegram-ios
-
-            python3 build-system/Make/ImportCertificates.py --path $HOME/telegram-build-input/certs
-        '''
-
-        if bazel_cache_host is not None:
-            if bazel_cache_host.startswith("file://"):
-                pass
-            elif "@auto" in bazel_cache_host:
-                host_parts = bazel_cache_host.split("@auto")
-                host_left_part = host_parts[0]
-                host_right_part = host_parts[1]
-                guest_host_command = "export CACHE_HOST_IP=\"$(netstat -nr | grep default | head -n 1 | awk '{print $2}')\""
-                guest_build_sh += guest_host_command + "\n"
-                guest_host_string = f"export CACHE_HOST=\"{host_left_part}$CACHE_HOST_IP{host_right_part}\""
-                guest_build_sh += guest_host_string + "\n"
-            else:
-                guest_build_sh += f"export CACHE_HOST=\"{bazel_cache_host}\"\n"
+        guest_build_sh = _guest_preamble()
+        guest_build_sh += _guest_cache_host_lines(bazel_cache_host)
 
         guest_build_sh += 'python3 build-system/Make/Make.py \\'
         if override_xcode_version:
@@ -1143,6 +1153,99 @@ def remote_build_tart(macos_version, bazel_cache_host, configuration, build_inpu
         else:
             print('Telegram.ipa not found')
             sys.exit(1)
+
+
+def remote_test_tart(macos_version, bazel_cache_host, build_input_data_path, test_targets, host_test_targets, vm_image=None, override_xcode_version=False, ephemeral_vm=True, vm_cpu=None, vm_memory=None):
+    """Runs tests in a VM, as `remote_build_tart` builds: the host tests (`host_test_targets`, macOS bazel tests such as
+    the Lean sync core's proofs and `#guard`s) with the bazel binary Make.py fetched, then each of `test_targets` with
+    `Make.py test` (simulator tests, codesigned as a build). Every target runs even when one before it failed; the
+    test logs come back to build/test-artifacts. Exits 1 when any run failed."""
+    require_vm_build_lock('remote_test_tart')
+
+    base_dir = os.getcwd()
+
+    with open('versions.json') as file:
+        configuration_dict = json.load(file)
+        if configuration_dict['xcode'] is None:
+            raise Exception('Missing xcode version in versions.json')
+        xcode_version = configuration_dict['xcode']
+
+    mount_directories = {}
+    if bazel_cache_host is not None and bazel_cache_host.startswith("file://"):
+        mount_directories["bazel-cache"] = bazel_cache_host.replace("file://", "")
+
+    vm_target = vm_image if vm_image is not None else default_vm_image_name(macos_version, xcode_version)
+    if ephemeral_vm:
+        if vm_cpu is None:
+            vm_cpu = default_vm_cpu_count()
+        if vm_memory is None:
+            vm_memory = default_vm_memory_mb()
+        print('VM: ephemeral clone of {} ({} cpu, {} MB memory), deleted after the tests'.format(vm_target, vm_cpu, vm_memory))
+    else:
+        vm_cpu = None
+        vm_memory = None
+        print('VM: persistent {}, kept after the tests'.format(vm_target))
+
+    make_options = ''
+    if override_xcode_version:
+        make_options += ' --overrideXcodeVersion'
+    if bazel_cache_host is not None:
+        if bazel_cache_host.startswith("file://"):
+            make_options += ' --cacheDir="/Volumes/My Shared Files/bazel-cache"'
+        else:
+            make_options += ' --cacheHost="$CACHE_HOST"'
+
+    with teardown_signal_handlers(), \
+            TartBuild().session(macos_version=macos_version, xcode_version=xcode_version, mount_directories=mount_directories, image=vm_image, ephemeral=ephemeral_vm, cpu=vm_cpu, memory=vm_memory) as session:
+        print('Uploading data to VM...')
+        session.upload_directory(local_path=build_input_data_path, remote_path="telegram-build-input")
+        source_exclude_patterns = [
+            ".git/",
+            "/bazel-bin/",
+            "/bazel-out/",
+            "/bazel-testlogs/",
+            "/bazel-telegram-ios/",
+            "/buildbox/",
+            "/build/",
+            ".build/",
+            "/.claude/worktrees/"
+        ]
+        session.upload_directory(local_path=base_dir, remote_path="/Users/Shared/telegram-ios", exclude_patterns=source_exclude_patterns)
+
+        guest_test_sh = _guest_preamble()
+        guest_test_sh += _guest_cache_host_lines(bazel_cache_host)
+        guest_test_sh += 'set +e\nSTATUS=0\nmkdir -p build/test-artifacts\n'
+        for index, target in enumerate(test_targets):
+            guest_test_sh += 'python3 build-system/Make/Make.py{} test --configurationPath=$HOME/telegram-build-input/configuration.json --codesigningInformationPath=$HOME/telegram-build-input --target "{}" || STATUS=1\n'.format(make_options, target)
+            guest_test_sh += 'cp -R bazel-testlogs build/test-artifacts/testlogs-{} 2>/dev/null\n'.format(index)
+        if host_test_targets:
+            # Make.py fetched the bazel binary versions.json pins (with its checksum) for the runs above.
+            guest_test_sh += 'BAZEL="$(ls build-input/bazel-*-darwin-arm64 | head -n 1)"\n'
+            guest_test_sh += '"$BAZEL" test {} --test_output=errors || STATUS=1\n'.format(' '.join(host_test_targets))
+            guest_test_sh += 'cp -R bazel-testlogs build/test-artifacts/testlogs-host 2>/dev/null\n'
+        guest_test_sh += 'exit $STATUS\n'
+
+        guest_test_file_path = tempfile.mktemp()
+        with open(guest_test_file_path, 'w+') as file:
+            file.write(guest_test_sh)
+        session.upload_file(local_path=guest_test_file_path, remote_path='guest-test-telegram.sh')
+        os.unlink(guest_test_file_path)
+
+        print('Executing remote tests...')
+        started = time.time()
+        test_result = session.run(command='bash -l guest-test-telegram.sh')
+        print('Remote tests took {}'.format(format_duration(time.time() - started)))
+
+        artifacts_path = f'{base_dir}/build/test-artifacts'
+        if os.path.exists(artifacts_path):
+            shutil.rmtree(artifacts_path)
+        session.download_directory(remote_path='/Users/Shared/telegram-ios/build/test-artifacts', local_path=artifacts_path)
+
+        if test_result['status'] != 0:
+            print('Remote tests failed with exit code {}; logs at {}'.format(test_result['status'], artifacts_path))
+            sys.exit(1)
+        print('Remote tests passed; logs at {}'.format(artifacts_path))
+        sys.exit(0)
 
 
 def _ephemeral_vm_session(vm_image: str) -> TartBuildSessionContext:

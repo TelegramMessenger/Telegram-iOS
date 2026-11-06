@@ -141,7 +141,8 @@ extension ReplayContext {
     
     func applyResetForumTopic(_ topicId: PeerAndBoundThreadId, _ data: StoreMessageHistoryThreadData) {
         if finalState.state.resetForumTopicLists[topicId.peerId] == nil {
-            if let entry = StoredMessageHistoryThreadInfo(data.data) {
+            // A local read ahead of the server's is kept (M6's forum-topic read fixes).
+            if let entry = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedMessageHistoryThreadData(transaction: transaction, peerId: topicId.peerId, threadId: topicId.threadId), server: data.data)) {
                 transaction.setMessageHistoryThreadInfo(peerId: topicId.peerId, threadId: topicId.threadId, info: entry)
             } else {
                 assertionFailure()

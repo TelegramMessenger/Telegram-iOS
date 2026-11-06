@@ -281,6 +281,15 @@ public final class MediaNavigationAccessoryHeaderNode: ASDisplayNode, ASScrollVi
         
         self.addSubnode(self.rateButton)
         self.addSubnode(self.accessibilityAreaNode)
+        // The title opens the player, as the panel's tap does.
+        self.accessibilityAreaNode.accessibilityTraits = [.button]
+        self.accessibilityAreaNode.activate = { [weak self] in
+            guard let self, let tapAction = self.tapAction else {
+                return false
+            }
+            tapAction()
+            return true
+        }
         
         self.actionButton.addSubnode(self.playPauseIconNode)
         

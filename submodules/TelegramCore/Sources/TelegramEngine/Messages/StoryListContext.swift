@@ -3137,7 +3137,15 @@ public final class PeerExpiringStoryListContext {
     }
 }
 
-public func _internal_pollPeerStories(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, peerReference: PeerReference? = nil, stateManager: AccountStateManager? = nil) -> Signal<Never, NoError> {
+/// `retryingTransientErrors`: the peer-stories loop asks a transient error of `stories.getPeerStories` again with the
+/// account's backoff and ends on a definite answer, logged (M6's O-6); other callers poll once, as before.
+public func _internal_pollPeerStories(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, peerReference: PeerReference? = nil, stateManager: AccountStateManager? = nil, retryingTransientErrors: Bool = false) -> Signal<Never, NoError> {
+    return pollPeerStories(postbox: postbox, network: network, accountPeerId: accountPeerId, peerId: peerId, peerReference: peerReference, stateManager: stateManager, retryingTransientErrors: retryingTransientErrors, once: nil)
+}
+
+/// `_internal_pollPeerStories`; on the outbox's core path (`once`, M6b) `stories.getPeerStories` is sent once instead of
+/// retried (`SyncCoreOutboxAttempt`).
+func pollPeerStories(postbox: Postbox, network: Network, accountPeerId: PeerId, peerId: PeerId, peerReference: PeerReference?, stateManager: AccountStateManager?, retryingTransientErrors: Bool, once: SyncCoreOutboxAttempt?) -> Signal<Never, NoError> {
     let storyReactionContext = stateManager?.storyReactionContext
     let fullContext = stateManager?.storyRefreshContext
     let viewContext = stateManager?.storyViewRefreshContext
@@ -3151,7 +3159,13 @@ public func _internal_pollPeerStories(postbox: Postbox, network: Network, accoun
         }
         |> mapToSignal { prepared -> Signal<[InternalStoryUpdate], NoError> in
             guard let (inputPeer, lease) = prepared, !lifecycle.with({ $0.cancelled }) else { return .complete() }
-            return network.request(Api.functions.stories.getPeerStories(peer: inputPeer))
+            var request = network.request(Api.functions.stories.getPeerStories(peer: inputPeer))
+            if retryingTransientErrors {
+                request = requestRetryingTransientErrors(request, once: once, logTag: "SynchronizePeerStories", describe: {
+                    return "stories.getPeerStories \(peerId)"
+                })
+            }
+            return request
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.stories.PeerStories?, NoError> in .single(nil) }
             |> take(1)

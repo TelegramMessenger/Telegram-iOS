@@ -131,7 +131,9 @@ enum AccountStateMutationOperation {
     case UpdateMessageImpressionCount(MessageId, Int32)
     case UpdateInstalledStickerPacks(AccountStateUpdateStickerPacksOperation)
     case UpdateRecentGifs
-    case UpdateChatInputState(PeerId, Int64?, SynchronizeableChatInputState?)
+    /// A server draft (`updateDraftMessage`): the chat, its thread, the draft (nil: cleared) and the server's date of it,
+    /// nil when the update has none.
+    case UpdateChatInputState(PeerId, Int64?, SynchronizeableChatInputState?, Int32?)
     case UpdateCall(Api.PhoneCall)
     case AddCallSignalingData(Int64, Data)
     case UpdateLangPack(String, Api.LangPackDifference?)
@@ -259,6 +261,10 @@ struct AccountMutableState {
     
     var preCachedResources: [(MediaResource, Data)] = []
     var preCachedStories: [StoryId: Api.StoryItem] = [:]
+    /// The mark of the pinned lists' server writes when this state was read from the store (`initialStateWithPeerIds`),
+    /// for a pushed pinned order (`setServerPinnedItemIds(since:)`; owner, 2026-11-05: "Epoch guard, both
+    /// (Recommended)"). Nil for a state not read from the store.
+    var pinnedItemsWriteMark: Int64?
     
     var updatedMaxMessageId: Int32?
     var updatedQts: Int32?
@@ -675,8 +681,8 @@ struct AccountMutableState {
         self.addOperation(.UpdateRecentGifs)
     }
     
-    mutating func addUpdateChatInputState(peerId: PeerId, threadId: Int64?, state: SynchronizeableChatInputState?) {
-        self.addOperation(.UpdateChatInputState(peerId, threadId, state))
+    mutating func addUpdateChatInputState(peerId: PeerId, threadId: Int64?, state: SynchronizeableChatInputState?, date: Int32?) {
+        self.addOperation(.UpdateChatInputState(peerId, threadId, state, date))
     }
     
     mutating func addUpdateCall(_ call: Api.PhoneCall) {
@@ -920,7 +926,12 @@ struct AccountFinalState {
     var shouldPoll: Bool
     var incomplete: Bool
     var discard: Bool
-    
+    /// The channels `finalStateWithChannelRecovery` reset inline (`resetChannels`, one `getPeerDialogs`), with the pts
+    /// each was named with. Their resets ride in `state`: a refused replay drops them with it, so `applyDifferenceAnswer`
+    /// records them for the next poll (`invalidatedChannels`; old seed 1 of the iterate gate, owner, 2026-11-04:
+    /// "Record invalidated (Recommended)").
+    var inlineChannelResets: [(peerId: PeerId, pts: Int32?)] = []
+
     /// What `processBatch` does with a pushed batch's final state. Only that path reads it: the difference paths
     /// and the channel resets replay whatever the flags say (Q10).
     enum FollowUp {

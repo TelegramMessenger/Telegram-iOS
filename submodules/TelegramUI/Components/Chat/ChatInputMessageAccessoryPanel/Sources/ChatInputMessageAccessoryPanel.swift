@@ -33,9 +33,12 @@ private func generateCloseIcon() -> UIImage {
     })!.withRenderingMode(.alwaysTemplate)
 }
 
-private func textStringForForwardedMessage(_ message: EngineMessage, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat) -> (text: NSAttributedString, entities: [MessageTextEntity], isMedia: Bool) {
+private func textStringForForwardedMessage(_ message: EngineMessage, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, hideCaptions: Bool) -> (text: NSAttributedString, entities: [MessageTextEntity], isMedia: Bool) {
     if let richText = message.richText {
         return (richText.instantPage.previewAttributedText(strings: strings, dateTimeFormat: dateTimeFormat, associatedMedia: { message.associatedMedia[$0].map(EngineMedia.init) }), [], false)
+    }
+    if !hideCaptions, !message.text.isEmpty, message.media.contains(where: { $0 is TelegramMediaImage || $0 is TelegramMediaFile }) {
+        return (NSAttributedString(string: message.text), message._asMessage().textEntitiesAttribute?.entities ?? [], false)
     }
     for media in message.media {
         switch media {
@@ -755,7 +758,7 @@ public final class ChatInputMessageAccessoryPanel: Component {
                 
                 if self.messages.count == 1 {
                     title = environment.strings.Conversation_ForwardOptions_ForwardTitleSingle
-                    let (string, entities, _) = textStringForForwardedMessage(messages[0], strings: environment.strings, dateTimeFormat: environment.dateTimeFormat)
+                    let (string, entities, _) = textStringForForwardedMessage(messages[0], strings: environment.strings, dateTimeFormat: environment.dateTimeFormat, hideCaptions: forward.forwardOptionsState?.hideCaptions == true)
                     
                     text = NSMutableAttributedString(attributedString: NSAttributedString(string: "\(authors): ", font: Font.regular(14.0), textColor: secondaryTextColor))
                     

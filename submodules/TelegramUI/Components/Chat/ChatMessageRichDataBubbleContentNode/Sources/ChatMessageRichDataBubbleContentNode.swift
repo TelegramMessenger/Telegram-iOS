@@ -645,8 +645,18 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
     /// layout pass. Mirrors `ChatMessageTextBubbleContentNode.codeHighlightState`.
     private var codeHighlightState: (id: EngineMessage.Id, specs: [CachedMessageSyntaxHighlight.Spec], disposable: MetaDisposable)?
 
+    /// The highlights of this row's drafts, kept in memory. A live draft is not a stored message, so the
+    /// stored highlight (`asyncUpdateMessageSyntaxHighlight`) has nowhere to go: they come from
+    /// `asyncStanaloneSyntaxHighlight` (libprisma on its own queue) instead. A draft's code that grew since
+    /// shows the last draft's colours until its own arrive (`instantPageSyntaxHighlight(for:from:)`), and the
+    /// final message that takes over the row shows the last draft's until its stored highlight lands. Keyed by
+    /// the row (`stableId`): the final message keeps it.
+    private var draftCodeHighlight: (stableId: UInt32, value: CachedMessageSyntaxHighlight)?
+    private var draftCodeHighlightState: (stableId: UInt32, specs: [CachedMessageSyntaxHighlight.Spec], disposable: MetaDisposable)?
+
     deinit {
         self.codeHighlightState?.disposable.dispose()
+        self.draftCodeHighlightState?.disposable.dispose()
         self.linkProgressDisposable?.dispose()
         self.relativeDateTimer?.timer.invalidate()
         self.requestFullRichTextDisposable?.dispose()
@@ -668,6 +678,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
         let currentMaxGlyphCount: Int? = self.textRevealController?.currentGlyphCount
         let previousRevealCostMap = self.currentRevealCostMap
         let previousRevealLayout = self.currentRevealLayout
+        let currentDraftCodeHighlight = self.draftCodeHighlight
 
         return { [weak self] item, layoutConstants, _, _, _, _ in
             // Structural detector (model-only): does the effective rich page end with full-width
@@ -709,6 +720,8 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                 /// apply step can drive the async job from them.
                 var codeHighlightSpecs: [CachedMessageSyntaxHighlight.Spec] = []
                 var cachedMessageSyntaxHighlight: CachedMessageSyntaxHighlight?
+                // What the page is laid out with: the stored highlight, else this row's drafts' (above).
+                var layoutCodeHighlight: CachedMessageSyntaxHighlight?
                 var pageLayout: InstantPageV2Layout?
                 // A new draft or the final message laid out anew: the reveal position is carried to it by content.
                 var pageLayoutRebuilt = false
@@ -975,6 +988,8 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                                 }
                             }
                         }
+                        let rowDraftCodeHighlight = currentDraftCodeHighlight?.stableId == item.message.stableId ? currentDraftCodeHighlight?.value : nil
+                        layoutCodeHighlight = instantPageSyntaxHighlight(for: codeHighlightSpecs, from: [cachedMessageSyntaxHighlight, rowDraftCodeHighlight])
                     }
 
                     let presentationThemeIdentity = ObjectIdentifier(item.presentationData.theme.theme)
@@ -1000,7 +1015,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                        // node's. Without this clause a newly-arrived highlight could be computed,
                        // persisted, and never painted, because the node would keep serving the layout it
                        // cached before the job finished.
-                       current.codeHighlight == cachedMessageSyntaxHighlight,
+                       current.codeHighlight == layoutCodeHighlight,
                        current.containerStyle == containerStyle,
                        current.layout.formattedDateUpdatePeriod == nil {
                         // Reuse the cached layout only when it has no relative `textDate`. A relative
@@ -1021,7 +1036,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                             theme: pageTheme,
                             strings: item.presentationData.strings,
                             dateTimeFormat: item.presentationData.dateTimeFormat,
-                            cachedMessageSyntaxHighlight: cachedMessageSyntaxHighlight,
+                            cachedMessageSyntaxHighlight: layoutCodeHighlight,
                             expandedDetails: currentExpandedDetails,
                             expandedQuotePaths: currentExpandedQuotePaths,
                             fitToWidth: true,
@@ -1234,6 +1249,12 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                     boundingSize.height = max(boundingSize.height, 1.0 + frame.maxY + 6.0)
                 }
 
+                // Reactions under a trailing audio row take the music message's larger gap (8pt): the
+                // row brings no bottom padding of its own, so the 3pt inset meant to follow a text line
+                // left them ~4pt under the cover.
+                // Not when "Show more" follows the row: the status then trails the link's text line.
+                let reactionsFollowAudioRow = lastTextLineFrame == nil && (pageLayout.map(instantPageV2EndsWithAudioRow) ?? false)
+
                 var statusSuggestedWidthAndContinue: (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation) -> ChatMessageDateAndStatusNode))?
                 if let statusType = statusType {
                     var isReplyThread = false
@@ -1258,7 +1279,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                         dateLayoutInput = .standalone(reactionSettings: item.presentationData.isPreview ? nil : inlineReactionSettings)
                     } else {
                         let trailingWidthToMeasure: CGFloat = lastTextLineFrame.map { $0.maxX - pageLayoutHorizontalInset } ?? 10000.0
-                        dateLayoutInput = .trailingContent(contentWidth: trailingWidthToMeasure, reactionSettings: ChatMessageDateAndStatusNode.TrailingReactionSettings(displayInline: shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions), preferAdditionalInset: false))
+                        dateLayoutInput = .trailingContent(contentWidth: trailingWidthToMeasure, reactionSettings: ChatMessageDateAndStatusNode.TrailingReactionSettings(displayInline: shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions), preferAdditionalInset: reactionsFollowAudioRow))
                     }
 
                     statusSuggestedWidthAndContinue = statusLayout(ChatMessageDateAndStatusNode.Arguments(
@@ -1461,10 +1482,40 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                             self.statusNode?.pressed = nil
                         }
 
+                        // A live draft's code is highlighted in memory (`draftCodeHighlight`): it is not stored, so
+                        // the job below could not keep its answer. A newer draft replaces the job in flight; the
+                        // answer lays the row out again.
+                        let isDraft = item.message.attributes.contains(where: { $0 is TypingDraftMessageAttribute })
+                        let stableId = item.message.stableId
+                        if let draftCodeHighlight = self.draftCodeHighlight, draftCodeHighlight.stableId != stableId {
+                            self.draftCodeHighlight = nil
+                        }
+                        if let draftCodeHighlightState = self.draftCodeHighlightState, draftCodeHighlightState.stableId != stableId {
+                            draftCodeHighlightState.disposable.dispose()
+                            self.draftCodeHighlightState = nil
+                        }
+                        if isDraft, !codeHighlightSpecs.isEmpty {
+                            let draftHighlight = self.draftCodeHighlight?.value
+                            let isAnswered = codeHighlightSpecs.allSatisfy { draftHighlight?.values[$0] != nil }
+                            if !isAnswered, self.draftCodeHighlightState?.specs != codeHighlightSpecs {
+                                let disposable = self.draftCodeHighlightState?.disposable ?? MetaDisposable()
+                                self.draftCodeHighlightState = (stableId, codeHighlightSpecs, disposable)
+                                let specs = codeHighlightSpecs
+                                disposable.set((asyncStanaloneSyntaxHighlight(current: draftHighlight, specs: specs)
+                                |> deliverOnMainQueue).startStrict(next: { [weak self] value in
+                                    guard let self, self.draftCodeHighlightState?.specs == specs, self.item?.message.stableId == stableId else {
+                                        return
+                                    }
+                                    self.draftCodeHighlight = (stableId, value)
+                                    self.requestFullUpdate?(nil)
+                                }))
+                            }
+                        }
+
                         // Kick the highlight job for any spec set we do not already have an answer for.
                         // Persisting mutates the message, which re-lays-out this bubble into a cache hit.
                         // Mirrors ChatMessageTextBubbleContentNode's codeHighlightState loop.
-                        if !codeHighlightSpecs.isEmpty {
+                        if !codeHighlightSpecs.isEmpty, !isDraft {
                             if let current = self.codeHighlightState, current.id == item.message.id, current.specs == codeHighlightSpecs {
                             } else {
                                 if let codeHighlightState = self.codeHighlightState {
@@ -1493,7 +1544,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                                 (item.attributes.updatingMedia?.richText).map({ ObjectIdentifier($0) }),
                                 resolvedContent.key,
                                 showMoreExpanded,
-                                cachedMessageSyntaxHighlight,
+                                layoutCodeHighlight,
                                 containerStyle,
                                 pageLayout
                             )

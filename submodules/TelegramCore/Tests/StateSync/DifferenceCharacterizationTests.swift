@@ -528,13 +528,20 @@ final class NotificationExtensionPollCharacterizationTests: StateSyncTestCase {
             state: StateSyncApi.state(pts: 200, qts: 7, date: self.baseDate + 20, seq: 12)
         )))
 
-        XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), false)
-        XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), true)
+        if StateSyncFixture.useLeanSyncCore {
+            // The core path's extension pages the slice's rest itself: one poll, done (LeanSyncCoreExtensionTests).
+            XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), true)
+        } else {
+            XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), false)
+            XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), true)
+        }
 
         XCTAssertEqual(self.server.requestNames, [Name.getDifference, Name.getDifference])
         self.assertGetDifference(0, pts: 100, date: Int32.max, qts: 5)
         self.assertGetDifference(1, pts: 150, date: Int32.max, qts: 6)
-        XCTAssertEqual(self.fixture.accountState()?.state, self.state(pts: 200, qts: 7, date: self.baseDate, seq: 12))
+        // The extension keeps the stored seq as well as the date (the truth server's drafts, B; owner, 2026-11-05: its
+        // recommended fix, taken under the standing instruction): its date-max difference carries no update without pts.
+        XCTAssertEqual(self.fixture.accountState()?.state, self.state(pts: 200, qts: 7, date: self.baseDate, seq: 10))
         XCTAssertNotNil(self.fixture.message(self.messageId(user, 101)))
         XCTAssertNotNil(self.fixture.message(self.messageId(user, 102)))
         XCTAssertEqual(self.notifiedMessageIds(), [])

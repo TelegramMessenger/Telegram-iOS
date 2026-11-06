@@ -19,15 +19,16 @@ import TextFormat
 /// classifies as rich.
 ///
 /// The text is read as it was written, not as CommonMark (`MarkdownSourceLineBreaks.keep`): a reply copied from
-/// ChatGPT puts one "Key: value" per line, which CommonMark joins into one line. Its blank lines stay blank lines
-/// when `keepsBlankLines` (the chat composer) and the content is sent as text + entities; see
-/// `pastedMarkdownContentResolvingBlankLines`.
-public func chatInputContentFromPastedMarkdown(context: AccountContext, plainText: String, keepsBlankLines: Bool) -> ChatInputContent? {
+/// ChatGPT puts one "Key: value" per line, which CommonMark joins into one line. Its blank lines stay blank lines,
+/// in a rich message too, except where the renderer already spaces the blocks; see
+/// `pastedMarkdownContentResolvingBlankLines`, which `entityExpressibleOptions` is passed to: how the host sends, with no
+/// default, so a host that sends a quote as a rich message cannot forget to say so.
+public func chatInputContentFromPastedMarkdown(context: AccountContext, plainText: String, entityExpressibleOptions: ChatInputContent.EntityExpressibleOptions) -> ChatInputContent? {
     guard let attribute = inputRichTextAttributeFromText(context: context, text: plainText, lineBreaks: .keep) else {
         return nil
     }
     let parsed = chatInputContentStrippingSelfReferentialLinks(chatInputContent(fromInstantPage: attribute.instantPage))
-    let content = pastedMarkdownContentResolvingBlankLines(parsed, keepsBlankLines: keepsBlankLines)
+    let content = pastedMarkdownContentResolvingBlankLines(parsed, entityExpressibleOptions: entityExpressibleOptions)
     guard pastedMarkdownContentIsRicherThanPlain(content) else {
         return nil
     }

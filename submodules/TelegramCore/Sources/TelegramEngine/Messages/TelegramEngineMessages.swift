@@ -1,4 +1,5 @@
 import Foundation
+import MtProtoKit
 import SwiftSignalKit
 import Postbox
 internal import TelegramApi
@@ -74,15 +75,57 @@ public struct TelegramMessageReadMetric {
     public let activeTimeInViewMs: Int
     public let heightToViewportRatio: Double
     public let seenRangeRatio: Double
+    public let attribution: EngineFeedAttribution?
+    public let surface: EngineFeedSurface?
+    public let eventTime: Int32?
     
-    public init(id: Int64, messageId: EngineMessage.Id, timeInViewMs: Int, activeTimeInViewMs: Int, heightToViewportRatio: Double, seenRangeRatio: Double) {
+    public init(id: Int64, messageId: EngineMessage.Id, timeInViewMs: Int, activeTimeInViewMs: Int, heightToViewportRatio: Double, seenRangeRatio: Double, attribution: EngineFeedAttribution? = nil, surface: EngineFeedSurface? = nil, eventTime: Int32? = Int32(clamping: Int64(Date().timeIntervalSince1970))) {
         self.id = id
         self.messageId = messageId
         self.timeInViewMs = timeInViewMs
         self.activeTimeInViewMs = activeTimeInViewMs
         self.heightToViewportRatio = heightToViewportRatio
         self.seenRangeRatio = seenRangeRatio
+        self.attribution = attribution
+        self.surface = surface
+        self.eventTime = eventTime
     }
+}
+
+func requestPeerReadMetrics(
+    peer: Api.InputPeer,
+    metrics: [TelegramMessageReadMetric],
+    request: (NewsRPC<Api.Bool>) -> Signal<Api.Bool, MTRpcError>
+) -> Signal<Never, NoError> {
+    return request(Api.functions.messages.reportReadMetrics(
+        peer: peer,
+        metrics: metrics.map { metric in
+            let recommendation = metric.attribution?.recommendation
+            var flags: Int32 = 0
+            if recommendation?.id != nil { flags |= 1 << 0 }
+            if metric.surface != nil { flags |= (1 << 1) | (1 << 3) }
+            if metric.attribution != nil { flags |= (1 << 1) | (1 << 2) }
+            if metric.eventTime != nil { flags |= 1 << 4 }
+            return Api.InputMessageReadMetric.inputMessageReadMetric(Api.InputMessageReadMetric.Cons_inputMessageReadMetric(
+                msgId: metric.messageId.id,
+                viewId: metric.id,
+                timeInViewMs: Int32(metric.timeInViewMs),
+                activeTimeInViewMs: Int32(metric.activeTimeInViewMs),
+                heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
+                seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded()),
+                flags: flags,
+                recommendationId: recommendation?.id,
+                recommendationRank: recommendation?.rank ?? (metric.surface == nil ? nil : 0),
+                recommendationRole: metric.attribution?.role.rawValue,
+                surface: metric.surface?.rawValue,
+                eventTime: metric.eventTime
+            ))
+        }
+    ))
+    |> `catch` { _ -> Signal<Api.Bool, NoError> in
+        return .single(.boolFalse)
+    }
+    |> ignoreValues
 }
 
 final class StoryViewRefreshContext {
@@ -232,6 +275,21 @@ public extension TelegramEngine {
 
         public func deleteMessages(transaction: Transaction, ids: [MessageId]) {
             return _internal_deleteMessages(transaction: transaction, mediaBox: self.account.postbox.mediaBox, ids: ids, deleteMedia: true, manualAddMessageThreadStatsDifference: nil)
+        }
+
+        /// The resources of every outgoing message not sent yet (pending or failed, in all chats): a resend reads a
+        /// local resource from its source again, so a cleanup of local files keeps these.
+        public func unsentAndFailedMessageResources() -> Signal<[EngineMediaResource], NoError> {
+            return self.account.postbox.transaction { transaction -> [EngineMediaResource] in
+                var result: [EngineMediaResource] = []
+                for id in transaction.getAllUnsentAndFailedMessageIds() {
+                    guard let message = transaction.getMessage(id) else {
+                        continue
+                    }
+                    result.append(contentsOf: outgoingMessageMediaResources(media: message.media, attributes: message.attributes).map { EngineMediaResource($0) })
+                }
+                return result
+            }
         }
 
         public func deleteAllMessagesWithAuthor(peerId: PeerId, authorId: PeerId, namespace: MessageId.Namespace) -> Signal<Never, NoError> {
@@ -560,6 +618,16 @@ public extension TelegramEngine {
         
         public func forceSendPendingSendStarsReaction(id: EngineMessage.Id) {
             let _ = _internal_forceSendPendingSendStarsReaction(account: self.account, messageId: id).startStandalone()
+        }
+
+        /// Refetches the message's reactions now, storing the users and chats of its top paid reactors; completes once
+        /// they are stored (or at once on an error), unlike the throttled poll of visible messages.
+        public func refreshMessageReactions(id: EngineMessage.Id) -> Signal<Never, NoError> {
+            guard id.namespace == Namespaces.Message.Cloud else {
+                return .complete()
+            }
+            return _internal_refreshMessageReactions(account: self.account, peerId: id.peerId, messageIds: [id])
+            |> ignoreValues
         }
         
         public func forceSendPostponedPaidMessage(peerId: EnginePeer.Id) {
@@ -2009,23 +2077,9 @@ public extension TelegramEngine {
                 guard let inputPeer else {
                     return .complete()
                 }
-                return self.account.network.request(Api.functions.messages.reportReadMetrics(
-                    peer: inputPeer,
-                    metrics: metrics.map { metric in
-                        return Api.InputMessageReadMetric.inputMessageReadMetric(Api.InputMessageReadMetric.Cons_inputMessageReadMetric(
-                            msgId: metric.messageId.id,
-                            viewId: metric.id,
-                            timeInViewMs: Int32(metric.timeInViewMs),
-                            activeTimeInViewMs: Int32(metric.activeTimeInViewMs),
-                            heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
-                            seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded())
-                        ))
-                    }
-                ))
-                |> `catch` { _ -> Signal<Api.Bool, NoError> in
-                    return .single(.boolFalse)
-                }
-                |> ignoreValues
+                return requestPeerReadMetrics(peer: inputPeer, metrics: metrics, request: { request in
+                    self.account.network.request(request)
+                })
             }
         }
         
@@ -2202,4 +2256,45 @@ func _internal_monoforumPerformSuggestedPostAction(account: Account, id: EngineM
             return .complete()
         }
     }
+}
+
+// Every resource an outgoing message's media uploads from, including the media inside paid content and a rich
+// message's page media (sent with no message media, uploaded from `RichTextMessageAttribute`).
+func outgoingMessageMediaResources(media: [Media], attributes: [MessageAttribute]) -> [MediaResource] {
+    var result: [MediaResource] = []
+    func addFile(_ file: TelegramMediaFile) {
+        result.append(file.resource)
+        for representation in file.previewRepresentations {
+            result.append(representation.resource)
+        }
+    }
+    func add(_ media: Media) {
+        if let file = media as? TelegramMediaFile {
+            addFile(file)
+        } else if let image = media as? TelegramMediaImage {
+            for representation in image.representations {
+                result.append(representation.resource)
+            }
+            if let video = image.video {
+                addFile(video)
+            }
+        } else if let paidContent = media as? TelegramMediaPaidContent {
+            for case let .full(media) in paidContent.extendedMedia {
+                add(media)
+            }
+        }
+    }
+    for item in media {
+        add(item)
+    }
+    for attribute in attributes {
+        if let attribute = attribute as? RichTextMessageAttribute {
+            for page in [attribute.instantPage] + (attribute.fullInstantPage.flatMap { [$0] } ?? []) {
+                for item in page.rawMedia.values {
+                    add(item)
+                }
+            }
+        }
+    }
+    return result
 }

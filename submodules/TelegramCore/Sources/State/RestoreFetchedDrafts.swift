@@ -89,16 +89,30 @@ func _internal_synchronizeableChatInputState(accountPeerId: PeerId, peerId: Peer
 // fetch never clears a draft (clearing stays with the real-time updateDraftMessage path).
 func _internal_applyFetchedChatInputStates(transaction: Transaction, accountPeerId: PeerId, inputStates: [(PeerId, Api.DraftMessage)]) {
     for (peerId, apiDraft) in inputStates {
-        guard let parsed = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: apiDraft) else {
-            continue
-        }
-        var localTimestamp: Int32?
-        if let peerChatInterfaceState = transaction.getPeerChatInterfaceState(peerId), let data = peerChatInterfaceState.data {
-            localTimestamp = (try? AdaptedPostboxDecoder().decode(InternalChatInterfaceState.self, from: data))?.synchronizeableInputState?.timestamp
-        }
-        if let localTimestamp, parsed.timestamp <= localTimestamp {
-            continue
-        }
-        _internal_updateChatInputState(transaction: transaction, peerId: peerId, threadId: nil, inputState: parsed)
+        _internal_applyFetchedDialogDraft(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId, threadId: nil, draft: apiDraft)
     }
+}
+
+/// A fetched dialog's draft (a chat-list page's, an account reset's, and a `messages.getPeerDialogs` dialog's or a
+/// monoforum dialog's: the truth server's drafts, finding A; owner, 2026-11-05: "Apply it (Recommended)"), with the page's
+/// guard: only a non-empty draft, written only when the chat (or thread) has no local draft or this one is strictly newer
+/// than it, a local clear's time included (`localDraftTimestamp`, finding C').
+func _internal_applyFetchedDialogDraft(transaction: Transaction, accountPeerId: PeerId, peerId: PeerId, threadId: Int64?, draft apiDraft: Api.DraftMessage?) {
+    guard let apiDraft, case .draftMessage = apiDraft, let parsed = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: apiDraft) else {
+        return
+    }
+    let stored: StoredPeerChatInterfaceState?
+    if let threadId {
+        stored = transaction.getPeerChatThreadInterfaceState(peerId, threadId: threadId)
+    } else {
+        stored = transaction.getPeerChatInterfaceState(peerId)
+    }
+    var localTimestamp: Int32?
+    if let data = stored?.data {
+        localTimestamp = (try? AdaptedPostboxDecoder().decode(InternalChatInterfaceState.self, from: data))?.localDraftTimestamp
+    }
+    if let localTimestamp, parsed.timestamp <= localTimestamp {
+        return
+    }
+    _internal_updateChatInputState(transaction: transaction, peerId: peerId, threadId: threadId, inputState: parsed)
 }

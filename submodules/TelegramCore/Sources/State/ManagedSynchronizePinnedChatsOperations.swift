@@ -64,7 +64,23 @@ private func withTakenOperation(postbox: Postbox, tag: PeerOperationLogTag, peer
         } |> switchToLatest
 }
 
+/// On the core path (the Lean sync core on) the entries go to the outbox's machine, a folder's (or the saved chats') one
+/// slot after the tag's 2 s delay, merged against the oldest queued base (M6b); otherwise each runs here, 2 s late.
 func managedSynchronizePinnedChatsOperations(postbox: Postbox, network: Network, accountPeerId: PeerId, stateManager: AccountStateManager, tag: PeerOperationLogTag) -> Signal<Void, NoError> {
+    if stateManager.usesLeanSyncCore {
+        let outboxTag: SyncCoreOutboxTag = tag == OperationLogTags.SynchronizePinnedSavedChats ? .pinnedSavedChats : .pinnedChats
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: outboxTag, runner: SyncCoreOutboxRunner(pick: .oldest, run: { transaction, entries, _, attempt in
+            guard let entry = entries.first, let operation = entry.contents as? SynchronizePinnedChatsOperation else {
+                return .complete()
+            }
+            switch outboxTag {
+            case .pinnedSavedChats:
+                return synchronizePinnedSavedChats(transaction: transaction, postbox: postbox, network: network, accountPeerId: accountPeerId, stateManager: stateManager, operation: operation, once: attempt)
+            default:
+                return synchronizePinnedChats(transaction: transaction, postbox: postbox, network: network, accountPeerId: accountPeerId, stateManager: stateManager, groupId: PeerGroupId(rawValue: Int32(entry.peerId.id._internalGetInt64Value())), operation: operation, once: attempt)
+            }
+        }))
+    }
     return Signal { _ in
         let helper = Atomic<ManagedSynchronizePinnedChatsOperationsHelper>(value: ManagedSynchronizePinnedChatsOperationsHelper())
         
@@ -112,7 +128,7 @@ func managedSynchronizePinnedChatsOperations(postbox: Postbox, network: Network,
     }
 }
 
-private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, network: Network, accountPeerId: PeerId, stateManager: AccountStateManager, groupId: PeerGroupId, operation: SynchronizePinnedChatsOperation) -> Signal<Void, NoError> {
+private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, network: Network, accountPeerId: PeerId, stateManager: AccountStateManager, groupId: PeerGroupId, operation: SynchronizePinnedChatsOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     let initialRemoteItemIds = operation.previousItemIds
     let initialRemoteItemIdsWithoutSecretChats = initialRemoteItemIds.filter { item in
         switch item {
@@ -128,8 +144,11 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
         }
     }
     
-    return network.request(Api.functions.messages.getPinnedDialogs(folderId: groupId.rawValue))
-    |> retryRequestIfNotFrozen
+    // A transient error is asked again with the backoff; a definite answer (FROZEN_METHOD_INVALID among them) ends the
+    // operation, logged (M6's O-6: `retryRequestIfNotFrozen` asked every other definite answer again for ever).
+    return requestRetryingTransientErrorsEndingOnDefiniteAnswer(network.request(Api.functions.messages.getPinnedDialogs(folderId: groupId.rawValue)), once: once, logTag: "SynchronizePinnedChats", describe: {
+        return "messages.getPinnedDialogs \(groupId.rawValue)"
+    })
     |> mapToSignal { dialogs -> Signal<Void, NoError> in
         guard let dialogs else {
             return .complete()
@@ -138,6 +157,7 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
             var storeMessages: [StoreMessage] = []
             var readStates: [PeerId: [MessageId.Namespace: PeerReadState]] = [:]
             var channelStates: [PeerId: Int32] = [:]
+            var channelTopMessages: [PeerId: Int32] = [:]
             var notificationSettings: [PeerId: PeerNotificationSettings] = [:]
             var ttlPeriods: [PeerId: CachedPeerAutoremoveTimeout] = [:]
             
@@ -193,6 +213,9 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
                 
                 if let apiChannelPts = apiChannelPts {
                     channelStates[peerId] = apiChannelPts
+                    if apiTopMessage != 0 {
+                        channelTopMessages[peerId] = apiTopMessage
+                    }
                 }
                 
                 notificationSettings[peerId] = TelegramPeerNotificationSettings(apiSettings: apiNotificationSettings)
@@ -222,8 +245,13 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
                 resultingItemIds.append(contentsOf: remoteItemIds.filter { !locallyRemovedFromRemoteItemIds.contains($0) && !resultingItemIds.contains($0) })
             }
             
-            return postbox.transaction { transaction -> Signal<Void, NoError> in
-                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+            // What the top messages reference: resolved before the write on the old path, as its other pages do (asking a
+            // transient error again until the server answers; owner, 2026-11-03: "Fix old path too (Recommended)"); on the
+            // core path the write goes first and they are follow-ups registered in its transaction (M7b).
+            return withResolvedAssociatedMessagesOrStoringFirst(storesFirst: stateManager.usesLeanSyncCore, register: { transaction, messages in
+                stateManager.registerStoredReferences(transaction: transaction, messages: messages)
+            }, postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: parsedPeers, storeMessages: storeMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Signal<Void, NoError> in
+                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers.union(with: additionalPeers))
                 
                 transaction.setPinnedItemIds(groupId: groupId, itemIds: resultingItemIds)
                 
@@ -253,14 +281,17 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
                     }
                 }
                 let _ = transaction.addMessages(storeMessages, location: .UpperHistoryBlock)
+                let _ = transaction.addMessages(additionalMessages, location: .Random)
                 
-                transaction.resetIncomingReadStates(readStates)
+                // A local read the server has not got yet is kept, and pushed (R-3).
+                resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, readStates, context: "pinned chats sync")
                 
                 for (peerId, pts) in channelStates {
                     if let _ = transaction.getPeerChatState(peerId) as? ChannelState {
                         // skip changing state
                     } else {
-                        transaction.setPeerChatState(peerId, state: ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: nil))
+                        // The dialog's top is the channel's anchor (F-1).
+                        transaction.setPeerChatState(peerId, state: ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: channelTopMessages[peerId]))
                     }
                 }
                 
@@ -277,81 +308,95 @@ private func synchronizePinnedChats(transaction: Transaction, postbox: Postbox, 
                         }
                     }
                     
-                    return network.request(Api.functions.messages.reorderPinnedDialogs(flags: 1 << 0, folderId: groupId.rawValue, order: inputDialogPeers))
+                    return requestRetryingTransientErrors(network.request(Api.functions.messages.reorderPinnedDialogs(flags: 1 << 0, folderId: groupId.rawValue, order: inputDialogPeers)), once: once, logTag: "SynchronizePinnedChats", describe: { "messages.reorderPinnedDialogs" })
                     |> `catch` { _ -> Signal<Api.Bool, NoError> in
                         return .single(Api.Bool.boolFalse)
                     }
                     |> mapToSignal { result -> Signal<Void, NoError> in
                         return postbox.transaction { transaction -> Void in
+                            // The server holds this list now: a read of its pinned chats sent before is older (owner,
+                            // 2026-11-05: "Epoch guard, both (Recommended)"; `setServerPinnedItemIds(since:)`).
+                            if case .boolTrue = result {
+                                transaction.notePinnedItemsServerWrite(groupId: groupId, itemIds: resultingItemIds)
+                            }
                         }
                     }
                 }
-            }
+            })
             |> switchToLatest
         }
         |> switchToLatest
     }
 }
 
-private func synchronizePinnedSavedChats(transaction: Transaction, postbox: Postbox, network: Network, accountPeerId: PeerId, stateManager: AccountStateManager, operation: SynchronizePinnedChatsOperation) -> Signal<Void, NoError> {
-    return network.request(Api.functions.messages.getPinnedSavedDialogs())
-    |> map(Optional.init)
-    |> `catch` { _ -> Signal<Api.messages.SavedDialogs?, NoError> in
-        return .single(nil)
-    }
+private func synchronizePinnedSavedChats(transaction: Transaction, postbox: Postbox, network: Network, accountPeerId: PeerId, stateManager: AccountStateManager, operation: SynchronizePinnedChatsOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
+    // The entry's base: the saved chats' pinned order when it was queued (`addSynchronizePinnedSavedChatsOperation`).
+    let initialRemoteItemIds = operation.previousItemIds
+    // A transient error is asked again with the backoff; a definite answer ends the operation, logged (M6's O-2: any
+    // error hung the loop for good, `.never()`).
+    return requestRetryingTransientErrorsEndingOnDefiniteAnswer(network.request(Api.functions.messages.getPinnedSavedDialogs()), once: once, logTag: "SynchronizePinnedChats", describe: {
+        return "messages.getPinnedSavedDialogs"
+    })
     |> mapToSignal { dialogs -> Signal<Void, NoError> in
         guard let dialogs = dialogs else {
-            return .never()
+            return .complete()
         }
-        
-        let _ = dialogs
-        
-        /*return postbox.transaction { transaction -> Signal<Void, NoError> in
-            var storeMessages: [StoreMessage] = []
-            var remoteItemIds: [PeerId] = []
-            
+        // The server's order is applied, merged three-way against the entry's base as the root list's sync merges it
+        // (M6b): a local change since the base is kept and sent, the rest is the server's (the truth-server plan's
+        // decision 7; owner, 2026-11-03: "Fix the loop, both paths (Recommended)"). The answer was thrown away
+        // (`let _ = dialogs`): an order pinned elsewhere whose push was lost never reached the app. The dialogs' top
+        // messages are not stored, as before (the saved chats' own pages store them).
+        return postbox.transaction { transaction -> Signal<Void, NoError> in
+            let remoteItemIds: [PinnedItemId]
             let parsedPeers: AccumulatedPeers
-            
             switch dialogs {
-            case .savedDialogs(let dialogs, let messages, let chats, let users), .savedDialogs(_, let dialogs, let messages, let chats, let users):
-                parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
-                
-                loop: for dialog in dialogs {
-                    switch dialog {
-                    case let .savedDialog(savedDialogData):
-                        let peer = savedDialogData.peer
-                        remoteItemIds.append(peer.peerId)
-                    }
-                }
-                
-                for message in messages {
-                    var peerIsForum = false
-                    if let peerId = message.peerId, let peer = parsedPeers.get(peerId), peer.isForumOrMonoForum {
-                        peerIsForum = true
-                    }
-                    if let storeMessage = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peerIsForum) {
-                        storeMessages.append(storeMessage)
-                    }
-                }
+            case let .savedDialogs(data):
+                parsedPeers = AccumulatedPeers(transaction: transaction, chats: data.chats, users: data.users)
+                remoteItemIds = data.dialogs.compactMap(pinnedSavedDialogItemId)
+            case let .savedDialogsSlice(data):
+                parsedPeers = AccumulatedPeers(transaction: transaction, chats: data.chats, users: data.users)
+                remoteItemIds = data.dialogs.compactMap(pinnedSavedDialogItemId)
             case .savedDialogsNotModified:
-                parsedPeers = AccumulatedPeers(transaction: transaction, chats: [], users: [])
-            }
-            
-            let resultingItemIds: [PeerId] = remoteItemIds
-            
-            return postbox.transaction { transaction -> Signal<Void, NoError> in
-                updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
-                
-                transaction.setPeerPinnedThreads(peerId: accountPeerId, threadIds: resultingItemIds.map { $0.toInt64() })
-                
-                let _ = transaction.addMessages(storeMessages, location: .UpperHistoryBlock)
-                
                 return .complete()
             }
-            |> switchToLatest
+            updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+            let localItemIds = transaction.getPeerPinnedThreads(peerId: accountPeerId).map { PinnedItemId.peer(PeerId($0)) }
+            let resultingItemIds = mergedPinnedItemIds(base: initialRemoteItemIds, local: localItemIds, server: remoteItemIds)
+            if resultingItemIds != localItemIds {
+                transaction.setPeerPinnedThreads(peerId: accountPeerId, threadIds: resultingItemIds.compactMap { item -> Int64? in
+                    if case let .peer(peerId) = item {
+                        return peerId.toInt64()
+                    }
+                    return nil
+                })
+            }
+            if resultingItemIds == remoteItemIds {
+                return .complete()
+            }
+            var inputDialogPeers: [Api.InputDialogPeer] = []
+            for itemId in resultingItemIds {
+                if case let .peer(peerId) = itemId, let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
+                    inputDialogPeers.append(.inputDialogPeer(.init(peer: inputPeer)))
+                }
+            }
+            return requestRetryingTransientErrors(network.request(Api.functions.messages.reorderPinnedSavedDialogs(flags: 1 << 0, order: inputDialogPeers)), once: once, logTag: "SynchronizePinnedChats", describe: { "messages.reorderPinnedSavedDialogs" })
+            |> `catch` { _ -> Signal<Api.Bool, NoError> in
+                return .single(Api.Bool.boolFalse)
+            }
+            |> mapToSignal { _ -> Signal<Void, NoError> in
+                return .complete()
+            }
         }
-        |> switchToLatest*/
-        
-        return .complete()
+        |> switchToLatest
+    }
+}
+
+/// A pinned saved dialog's chat in `messages.getPinnedSavedDialogs`' answer (every dialog it lists is pinned).
+private func pinnedSavedDialogItemId(_ dialog: Api.SavedDialog) -> PinnedItemId? {
+    switch dialog {
+    case let .savedDialog(data):
+        return .peer(data.peer.peerId)
+    default:
+        return nil
     }
 }

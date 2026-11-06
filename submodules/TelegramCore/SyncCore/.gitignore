@@ -1,0 +1,5 @@
+.lake/
+lake-manifest.json
+.swiftpm-work/
+SwiftPMGenerated/
+.build/

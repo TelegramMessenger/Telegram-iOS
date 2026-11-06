@@ -5,6 +5,19 @@ internal import TelegramApi
 import MtProtoKit
 import EncryptionProvider
 
+/// How a commit treats what its messages reference (M7b, the plan's "M7b addendum").
+enum SyncReferencePolicy {
+    /// Every resolve stage before the commit (the old path).
+    case inline
+    /// Every resolve stage before the commit, the thread-info stage once (the core path's extension: it resolves inline,
+    /// A6, and C10 goes, A7).
+    case inlineOnce
+    /// Stored first (the core path's app): only the two exceptions resolve before the commit (A2), thread infos of a
+    /// topic not stored and chat infos needed for listing; the rest is registered as follow-ups in the replay's own
+    /// transaction (`syncCoreRegisterReferences`).
+    case storeFirst
+}
+
 /// The channels an update batch could not apply in place. `UpdateInterpreter` (Sync/UpdateInterpreter.swift)
 /// collects them while it interprets the batch, and `finalStateWithChannelRecovery` (below) recovers them: each is
 /// polled with getChannelDifference on the push path, or reset on the difference path.
@@ -77,8 +90,10 @@ struct ChannelRecoveryRequests {
 /// path the channels are reset (`resetChannels`), inline, or after the difference through `asyncResetChannels`
 /// when the caller passes it. Then forum threads, associated messages, associated stories and missing chat infos
 /// are resolved, in that order.
-func finalStateWithChannelRecovery(accountPeerId: PeerId, postbox: Postbox, network: Network, state updatedState: AccountMutableState, channelRecovery: ChannelRecoveryRequests, shouldPoll: Bool, missingUpdates: Bool, shouldResetChannels: Bool, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?) -> Signal<AccountFinalState, NoError> {
+func finalStateWithChannelRecovery(accountPeerId: PeerId, postbox: Postbox, network: Network, state updatedState: AccountMutableState, channelRecovery: ChannelRecoveryRequests, shouldPoll: Bool, missingUpdates: Bool, shouldResetChannels: Bool, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?, references: SyncReferencePolicy = .inline) -> Signal<AccountFinalState, NoError> {
     var pollChannelSignals: [Signal<ChannelPollOutcome, NoError>] = []
+    // The channels reset inline below, for `AccountFinalState.inlineChannelResets`.
+    var inlineChannelResets: [(peerId: PeerId, pts: Int32?)] = []
     if channelRecovery.isEmpty {
         pollChannelSignals = []
     } else if shouldResetChannels {
@@ -98,9 +113,18 @@ func finalStateWithChannelRecovery(accountPeerId: PeerId, postbox: Postbox, netw
             }))
         } else {
             if !channelPeers.isEmpty {
-                let resetSignal = resetChannels(accountPeerId: accountPeerId, postbox: postbox, network: network, peers: channelPeers, state: updatedState)
-                |> map { resultState -> ChannelPollOutcome in
-                    return .applied(resultState, timeout: nil)
+                inlineChannelResets = channelPeers.map { peer -> (peerId: PeerId, pts: Int32?) in
+                    return (peer.id, channelRecovery.ptsHint(for: peer.id))
+                }
+                // Recorded before the reset's request, dropped by the replay that applies it
+                // (`recordInlineChannelResetsAhead`): a poll that ends before then (the extension's time budget) leaves
+                // them to the app's next poll, which may no longer be told of them.
+                let resetSignal = recordInlineChannelResetsAhead(postbox: postbox, channels: inlineChannelResets)
+                |> mapToSignal { _ -> Signal<ChannelPollOutcome, NoError> in
+                    return resetChannels(accountPeerId: accountPeerId, postbox: postbox, network: network, peers: channelPeers, state: updatedState)
+                    |> map { resultState -> ChannelPollOutcome in
+                        return .applied(resultState, timeout: nil)
+                    }
                 }
                 pollChannelSignals = [resetSignal]
             } else {
@@ -117,6 +141,7 @@ func finalStateWithChannelRecovery(accountPeerId: PeerId, postbox: Postbox, netw
         }
     }
     
+    let resetInline = inlineChannelResets
     return combineLatest(pollChannelSignals)
     |> mapToSignal { states -> Signal<AccountFinalState, NoError> in
         var finalState: AccountMutableState = updatedState
@@ -139,13 +164,28 @@ func finalStateWithChannelRecovery(accountPeerId: PeerId, postbox: Postbox, netw
         
         return resolveForumThreads(accountPeerId: accountPeerId, postbox: postbox, source: .network(network), state: finalState)
         |> mapToSignal { finalState in
-            return resolveAssociatedMessages(accountPeerId: accountPeerId, postbox: postbox, network: network, state: finalState)
+            let associated: Signal<AccountMutableState, NoError>
+            switch references {
+            case .inline, .inlineOnce:
+                associated = resolveAssociatedMessages(accountPeerId: accountPeerId, postbox: postbox, network: network, state: finalState, repeatsThreads: references == .inline)
+            case .storeFirst:
+                associated = .single(finalState)
+            }
+            return associated
             |> mapToSignal { resultingState -> Signal<AccountFinalState, NoError> in
-                return resolveAssociatedStories(postbox: postbox, network: network, accountPeerId: accountPeerId, state: resultingState)
+                let stories: Signal<AccountMutableState, NoError>
+                if references == .storeFirst {
+                    stories = .single(resultingState)
+                } else {
+                    stories = resolveAssociatedStories(postbox: postbox, network: network, accountPeerId: accountPeerId, state: resultingState)
+                }
+                return stories
                 |> mapToSignal { resultingState -> Signal<AccountFinalState, NoError> in
                     return resolveMissingPeerChatInfos(accountPeerId: accountPeerId, network: network, state: resultingState)
                     |> map { resultingState, resolveError -> AccountFinalState in
-                        return AccountFinalState(state: resultingState, shouldPoll: shouldPoll || hadError || resolveError, incomplete: missingUpdates, discard: resolveError)
+                        var result = AccountFinalState(state: resultingState, shouldPoll: shouldPoll || hadError || resolveError, incomplete: missingUpdates, discard: resolveError)
+                        result.inlineChannelResets = resetInline
+                        return result
                     }
                 }
             }

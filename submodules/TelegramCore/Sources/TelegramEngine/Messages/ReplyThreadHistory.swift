@@ -3,6 +3,23 @@ import Postbox
 import SwiftSignalKit
 internal import TelegramApi
 
+/// Numbers the thread contexts on the core path (`ReplyThreadHistoryContextImpl.coreContext`).
+private let replyThreadCoreContexts = Atomic<Int>(value: 0)
+
+/// The hole a thread context fills: the first of `entries` in its thread, and of its peer when `matchesPeer` (the core
+/// path, H-f; the old path matches the thread id alone, so a thread of another chat with the same id counts).
+func replyThreadHoleEntry(_ entries: Set<MessageHistoryHolesViewEntry>, peerId: PeerId, threadId: Int64, matchesPeer: Bool) -> MessageHistoryHolesViewEntry? {
+    for entry in entries {
+        switch entry.hole {
+        case let .peer(hole):
+            if hole.threadId == threadId && (!matchesPeer || hole.peerId == peerId) {
+                return entry
+            }
+        }
+    }
+    return nil
+}
+
 private struct DiscussionMessage {
     var messageId: MessageId
     var channelMessageId: MessageId?
@@ -63,6 +80,11 @@ private class ReplyThreadHistoryContextImpl {
     
     private var initialStateDisposable: Disposable?
     private var holesDisposable: Disposable?
+    /// On the core path (`usesLeanSyncCore`) the thread's hole goes to the history machine (`showThreadHole`) under this
+    /// number, instead of being filled here.
+    private let coreContext: Int?
+    /// On the core path, the machine's commits of this thread (F-2): each reads the thread's stored holes again.
+    private var coreCommitsDisposable: Disposable?
     private var readStateDisposable: Disposable?
     private var updateInitialStateDisposable: Disposable?
     private let readDisposable = MetaDisposable()
@@ -82,6 +104,7 @@ private class ReplyThreadHistoryContextImpl {
 
         self.unreadCountValue = data.unreadCount
         self.unreadCount.set(.single(self.unreadCountValue))
+        self.coreContext = account.stateManager.usesLeanSyncCore ? replyThreadCoreContexts.modify { $0 + 1 } : nil
         
         self.initialStateDisposable = (account.postbox.transaction { transaction -> State in
             var indices = transaction.getThreadIndexHoles(peerId: data.peerId, threadId: data.threadId, namespace: Namespaces.Message.Cloud)
@@ -104,18 +127,14 @@ private class ReplyThreadHistoryContextImpl {
         })
         
         let threadId = self.threadId
+        let peerId = self.peerId
+        // On the core path the hole is matched by its peer too (H-f: a thread of another chat with the same id is not
+        // this one's).
+        let matchesPeer = self.coreContext != nil
         
         self.holesDisposable = (account.postbox.messageHistoryHolesView()
         |> map { view -> MessageHistoryHolesViewEntry? in
-            for entry in view.entries {
-                switch entry.hole {
-                case let .peer(hole):
-                    if hole.threadId == threadId {
-                        return entry
-                    }
-                }
-            }
-            return nil
+            return replyThreadHoleEntry(view.entries, peerId: peerId, threadId: threadId, matchesPeer: matchesPeer)
         }
         |> distinctUntilChanged
         |> deliverOn(self.queue)).start(next: { [weak self] entry in
@@ -124,6 +143,16 @@ private class ReplyThreadHistoryContextImpl {
             }
             strongSelf.setCurrentHole(entry: entry)
         })
+
+        if self.coreContext != nil {
+            // The machine fills the thread's holes, not this context, and the thread's view takes its holes from
+            // `state.holeIndices`: without reading them again after each commit the view kept showing the filled hole,
+            // which the machine asked again after every pause (F-2).
+            self.coreCommitsDisposable = (account.stateManager.historyThreadCommits(peerId: peerId, threadId: threadId)
+            |> deliverOn(self.queue)).start(next: { [weak self] _ in
+                self?.readStoredHoles()
+            })
+        }
         
         self.readStateDisposable = (account.stateManager.threadReadStateUpdates
         |> deliverOn(self.queue)).start(next: { [weak self] (_, outgoing) in
@@ -192,14 +221,28 @@ private class ReplyThreadHistoryContextImpl {
     }
     
     deinit {
+        if let coreContext = self.coreContext {
+            self.account.stateManager.showThreadHole(context: coreContext, entry: nil)
+        }
         self.initialStateDisposable?.dispose()
         self.holesDisposable?.dispose()
+        self.coreCommitsDisposable?.dispose()
         self.readStateDisposable?.dispose()
         self.readDisposable.dispose()
         self.updateInitialStateDisposable?.dispose()
     }
     
     func setCurrentHole(entry: MessageHistoryHolesViewEntry?) {
+        if let coreContext = self.coreContext {
+            // The core path: the machine fills the hole; the context's hole indices follow what the store keeps.
+            if self.currentHole?.0 != entry {
+                self.currentHole?.1.dispose()
+                self.currentHole = entry.map { ($0, EmptyDisposable) }
+                self.account.stateManager.showThreadHole(context: coreContext, entry: entry)
+                self.readStoredHoles()
+            }
+            return
+        }
         if self.currentHole?.0 != entry {
             self.currentHole?.1.dispose()
             if let entry = entry {
@@ -218,6 +261,22 @@ private class ReplyThreadHistoryContextImpl {
         }
     }
     
+    /// The core path: the context's hole indices narrowed to the thread's stored holes, which the machine's commits close.
+    private func readStoredHoles() {
+        let peerId = self.peerId
+        let threadId = self.threadId
+        let _ = (self.account.postbox.transaction { transaction -> IndexSet in
+            return transaction.getThreadIndexHoles(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud)
+        }
+        |> deliverOn(self.queue)).start(next: { [weak self] stored in
+            guard let self, var currentHoles = self.stateValue?.holeIndices[Namespaces.Message.Cloud] else {
+                return
+            }
+            currentHoles.formIntersection(stored)
+            self.stateValue?.holeIndices[Namespaces.Message.Cloud] = currentHoles
+        })
+    }
+
     private func fetchHole(entry: MessageHistoryHolesViewEntry) -> Signal<FetchMessageHistoryHoleResult?, NoError> {
         switch entry.hole {
         case let .peer(hole):
@@ -343,6 +402,10 @@ private class ReplyThreadHistoryContextImpl {
             }
 
             let inputPeer = transaction.getPeer(messageIndex.id.peerId).flatMap(apiInputPeer)
+            if inputPeer != nil {
+                // Kept until the server has it (R-6): `managedThreadReadPushes` sends it, where this sent it once.
+                addPendingThreadRead(transaction: transaction, peerId: peerId, threadId: threadId, maxId: messageIndex.id.id)
+            }
             let readCount = transaction.getThreadMessageCount(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, fromIdExclusive: fromIdExclusive, toIndex: toIndex)
             let topMessageId = transaction.getMessagesWithThreadId(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: threadId, from: MessageIndex.upperBound(peerId: peerId, namespace: Namespaces.Message.Cloud), includeFrom: false, to: MessageIndex.lowerBound(peerId: peerId, namespace: Namespaces.Message.Cloud), limit: 1).first?.id
             
@@ -388,22 +451,9 @@ private class ReplyThreadHistoryContextImpl {
                 }
             }
 
-            if let subPeerId {
-                let signal = strongSelf.account.network.request(Api.functions.messages.readSavedHistory(parentPeer: inputPeer, peer: subPeerId, maxId: messageIndex.id.id))
-                |> `catch` { _ -> Signal<Api.Bool, NoError> in
-                    return .single(.boolFalse)
-                }
-                |> ignoreValues
-                if revalidate {
-                }
-                strongSelf.readDisposable.set(signal.start())
-            } else {
-                var signal = strongSelf.account.network.request(Api.functions.messages.readDiscussion(peer: inputPeer, msgId: Int32(clamping: threadId), readMaxId: messageIndex.id.id))
-                |> `catch` { _ -> Signal<Api.Bool, NoError> in
-                    return .single(.boolFalse)
-                }
-                |> ignoreValues
-                if revalidate {
+            // The read itself is queued above and pushed by `managedThreadReadPushes` (R-6).
+            if subPeerId == nil && revalidate {
+                do {
                     let validateSignal = strongSelf.account.network.request(Api.functions.messages.getDiscussionMessage(peer: inputPeer, msgId: Int32(clamping: threadId)))
                     |> map { result -> (MessageId?, Int) in
                         switch result {
@@ -428,10 +478,12 @@ private class ReplyThreadHistoryContextImpl {
                         }
                     }
                     |> ignoreValues
-                    signal = signal
-                    |> then(validateSignal)
+                    // The revalidation still follows the read: it waits until the thread's queued read has gone.
+                    strongSelf.readDisposable.set((pendingThreadReadPushed(postbox: account.postbox, peerId: peerId, threadId: threadId)
+                    |> then(validateSignal)).start())
                 }
-                strongSelf.readDisposable.set(signal.start())
+            } else {
+                strongSelf.readDisposable.set(nil)
             }
         })
     }
@@ -770,6 +822,8 @@ private enum ReplyThreadParallelFill {
 private struct ReplyThreadTimeZero {
     var plan: ReplyThreadOpenPlan
     var commentsPeerId: PeerId?
+    /// The thread's id in the discussion group, when known before `getDiscussionMessage` answers.
+    var knownThreadId: Int64?
     var postIsMissing: Bool
 }
 
@@ -849,11 +903,44 @@ private func replyThreadTimeZero(transaction: Transaction, peer: Peer, messageId
     let plan = replyThreadOpenPlan(target: target, storedReplies: storedReplies, linkedCommentId: atMessageId, cachedWindowIsComplete: cachedWindowIsComplete)
     let postIsMissing = target == .channelPost(messageId) && subjectMessage == nil
     Logger.shared.log("ReplyThreadOpen", "probe thread=\(String(describing: probedThreadId)) complete=\(String(describing: cachedWindowIsComplete))")
-    return ReplyThreadTimeZero(plan: plan, commentsPeerId: commentsPeerId, postIsMissing: postIsMissing)
+    return ReplyThreadTimeZero(plan: plan, commentsPeerId: commentsPeerId, knownThreadId: knownThreadId, postIsMissing: postIsMissing)
+}
+
+/// Closes a thread's holes over `indices`, the ids its opening fill filled. An `IndexSet`'s ranges are half-open: the
+/// last id is `upperBound - 1` (M5b's decision 0, T-1: closing to `upperBound` closed the next comment's hole unloaded).
+func replyThreadCloseFilledHoles(transaction: Transaction, peerId: PeerId, threadId: Int64, indices: IndexSet) {
+    for range in indices.rangeView {
+        transaction.removeHole(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: Int32(range.lowerBound) ... Int32(range.upperBound - 1))
+    }
+}
+
+/// `getDiscussionMessage` on the core path (M5b, T-4): a transient error is asked again after a backoff (1 s, doubling, at
+/// most 60 s), for as long as it lasts; a definite one ends the open (nil).
+func replyThreadCoreDiscussionMessage(network: Network, inputPeer: Api.InputPeer, messageId: MessageId, attempt: Int = 0) -> Signal<Api.messages.DiscussionMessage?, NoError> {
+    return network.request(Api.functions.messages.getDiscussionMessage(peer: inputPeer, msgId: messageId.id))
+    |> map(Optional.init)
+    |> `catch` { error -> Signal<Api.messages.DiscussionMessage?, NoError> in
+        if historyFillRequestErrorIsDefinite(error) {
+            Logger.shared.log("ReplyThreadOpen", "getDiscussionMessage failed for good: \(error.errorCode) \(error.errorDescription ?? "")")
+            return .single(nil)
+        }
+        let wait = min(60.0, pow(2.0, Double(attempt)))
+        Logger.shared.log("ReplyThreadOpen", "getDiscussionMessage failed: \(error.errorCode) \(error.errorDescription ?? ""); asked again in \(wait) s")
+        return .single(Void())
+        |> delay(wait, queue: Queue.concurrentDefaultQueue())
+        |> mapToSignal { _ -> Signal<Api.messages.DiscussionMessage?, NoError> in
+            return replyThreadCoreDiscussionMessage(network: network, inputPeer: inputPeer, messageId: messageId, attempt: attempt + 1)
+        }
+    }
 }
 
 func _internal_fetchChannelReplyThreadMessage(account: Account, messageId: MessageId, atMessageId: MessageId.Id?) -> Signal<ChatReplyThreadMessage, FetchChannelReplyThreadMessageError> {
     let accountPeerId = account.peerId
+    // On the core path (M5b's decision 2) the opener's fill is the history machine's (`fillOpenerHole`, the opener
+    // source), guarded and closed by its commit (T-3); it goes beside `getDiscussionMessage` only for a thread known
+    // locally (`replyThreadCorePlan`, I-4), else after it (`.sequential`). `getDiscussionMessage`'s transient errors are
+    // asked again (T-4).
+    let core = account.stateManager.usesLeanSyncCore
 
     let emptyThreadResult = FetchMessageHistoryHoleResult(removedIndices: IndexSet(integersIn: 1 ..< Int(Int32.max - 1)), strictRemovedIndices: IndexSet(), actualPeerId: nil, actualThreadId: nil, ids: [])
 
@@ -876,7 +963,15 @@ func _internal_fetchChannelReplyThreadMessage(account: Account, messageId: Messa
                 return .single((FetchMessageHistoryHoleResult(removedIndices: IndexSet(), strictRemovedIndices: IndexSet(), actualPeerId: nil, actualThreadId: nil, ids: []), initialAnchor))
             }
 
-            return fetchMessageHistoryHole(accountPeerId: accountPeerId, source: .network(account.network), postbox: account.postbox, peerInput: .direct(peerId: commentsPeerId, threadId: threadId), namespace: Namespaces.Message.Cloud, direction: replyThreadFillDirection(peerId: commentsPeerId, anchor: anchor), space: .everywhere, count: 40, pendingReferences: account.viewTracker.pendingMessageReferences)
+            let fill: Signal<FetchMessageHistoryHoleResult?, NoError>
+            if core {
+                // The server reported comments (`maxMessage`): an empty page closes nothing (T-2).
+                let entry = MessageHistoryHolesViewEntry(hole: .peer(MessageHistoryViewPeerHole(peerId: commentsPeerId, namespace: Namespaces.Message.Cloud, threadId: threadId)), direction: replyThreadFillDirection(peerId: commentsPeerId, anchor: anchor), space: .everywhere, count: 40, userId: nil)
+                fill = account.stateManager.fillOpenerHole(entry, occupied: true)
+            } else {
+                fill = fetchMessageHistoryHole(accountPeerId: accountPeerId, source: .network(account.network), postbox: account.postbox, peerInput: .direct(peerId: commentsPeerId, threadId: threadId), namespace: Namespaces.Message.Cloud, direction: replyThreadFillDirection(peerId: commentsPeerId, anchor: anchor), space: .everywhere, count: 40, pendingReferences: account.viewTracker.pendingMessageReferences)
+            }
+            return fill
             |> castError(FetchChannelReplyThreadMessageError.self)
             |> mapToSignal { result -> Signal<(FetchMessageHistoryHoleResult?, ChatReplyThreadMessage.Anchor), FetchChannelReplyThreadMessageError> in
                 return account.postbox.transaction { transaction -> (FetchMessageHistoryHoleResult?, ChatReplyThreadMessage.Anchor) in
@@ -907,13 +1002,19 @@ func _internal_fetchChannelReplyThreadMessage(account: Account, messageId: Messa
             return .fail(.generic)
         }
         
-        let remoteDiscussionMessage: Signal<DiscussionMessage?, NoError> = account.network.request(Api.functions.messages.getDiscussionMessage(peer: inputPeer, msgId: messageId.id))
+        let discussionRequest: Signal<Api.messages.DiscussionMessage?, NoError>
+        if core {
+            discussionRequest = replyThreadCoreDiscussionMessage(network: account.network, inputPeer: inputPeer, messageId: messageId)
+        } else {
+            discussionRequest = account.network.request(Api.functions.messages.getDiscussionMessage(peer: inputPeer, msgId: messageId.id))
+            |> map(Optional.init)
+            |> `catch` { _ -> Signal<Api.messages.DiscussionMessage?, NoError> in
+                return .single(nil)
+            }
+        }
+        let remoteDiscussionMessage: Signal<DiscussionMessage?, NoError> = discussionRequest
         |> beforeStarted {
             Logger.shared.log("ReplyThreadOpen", "getDiscussionMessage sent peer=\(messageId.peerId.id._internalGetInt64Value()) msg=\(messageId.id)")
-        }
-        |> map(Optional.init)
-        |> `catch` { _ -> Signal<Api.messages.DiscussionMessage?, NoError> in
-            return .single(nil)
         }
         |> mapToSignal { result -> Signal<DiscussionMessage?, NoError> in
             guard let result = result else {
@@ -944,11 +1045,15 @@ func _internal_fetchChannelReplyThreadMessage(account: Account, messageId: Messa
                 maxReadOutgoingMessageId: MessageId(peerId: messageId.peerId, namespace: messageId.namespace, id: threadData.maxOutgoingReadId),
                 unreadCount: Int(threadData.incomingUnreadCount)
             )))
-            timeZero = .single(ReplyThreadTimeZero(plan: .sequential, commentsPeerId: nil, postIsMissing: false))
+            timeZero = .single(ReplyThreadTimeZero(plan: .sequential, commentsPeerId: nil, knownThreadId: nil, postIsMissing: false))
         } else {
             discussionMessagePromise.set(remoteDiscussionMessage)
             timeZero = account.postbox.transaction { transaction -> ReplyThreadTimeZero in
-                return replyThreadTimeZero(transaction: transaction, peer: peer, messageId: messageId, atMessageId: atMessageId)
+                var timeZero = replyThreadTimeZero(transaction: transaction, peer: peer, messageId: messageId, atMessageId: atMessageId)
+                if core {
+                    timeZero.plan = replyThreadCorePlan(timeZero.plan, commentsPeerId: timeZero.commentsPeerId, knownThreadId: timeZero.knownThreadId)
+                }
+                return timeZero
             }
         }
         
@@ -957,10 +1062,32 @@ func _internal_fetchChannelReplyThreadMessage(account: Account, messageId: Messa
         |> mapToSignal { timeZero -> Signal<ChatReplyThreadMessage, FetchChannelReplyThreadMessageError> in
             Logger.shared.log("ReplyThreadOpen", "plan=\(timeZero.plan) message=\(messageId) atMessage=\(String(describing: atMessageId))")
         
+            // A link to a post that is not cached fetches the post in the same turn, so the chat's
+            // preload finds it.
+            var post: Signal<Void, NoError> = .single(Void())
+            if timeZero.postIsMissing {
+                post = _internal_getMessagesLoadIfNecessary([messageId], postbox: account.postbox, network: account.network, accountPeerId: accountPeerId)
+                |> map { result -> Bool in
+                    if case .result = result {
+                        return true
+                    } else {
+                        return false
+                    }
+                }
+                |> `catch` { _ -> Signal<Bool, NoError> in
+                    return .single(true)
+                }
+                |> filter { $0 }
+                |> take(1)
+                |> map { _ -> Void in
+                    return Void()
+                }
+            }
+
             let filledHistory: Signal<(DiscussionMessage, (FetchMessageHistoryHoleResult?, ChatReplyThreadMessage.Anchor)), FetchChannelReplyThreadMessageError>
             switch timeZero.plan {
             case .sequential:
-                filledHistory = discussionMessagePromise.get()
+                let sequentialHistory: Signal<(DiscussionMessage, (FetchMessageHistoryHoleResult?, ChatReplyThreadMessage.Anchor)), FetchChannelReplyThreadMessageError> = discussionMessagePromise.get()
                 |> take(1)
                 |> castError(FetchChannelReplyThreadMessageError.self)
                 |> mapToSignal { discussionMessage -> Signal<(DiscussionMessage, (FetchMessageHistoryHoleResult?, ChatReplyThreadMessage.Anchor)), FetchChannelReplyThreadMessageError> in
@@ -973,43 +1100,41 @@ func _internal_fetchChannelReplyThreadMessage(account: Account, messageId: Messa
                         return (discussionMessage, filled)
                     }
                 }
+                if core && timeZero.postIsMissing {
+                    // On the core path an uncached post's open is sequential (its thread is unknown); the post still
+                    // goes in the same turn (M-1).
+                    filledHistory = combineLatest(sequentialHistory, post |> castError(FetchChannelReplyThreadMessageError.self))
+                    |> take(1)
+                    |> map { history, _ in
+                        return history
+                    }
+                } else {
+                    filledHistory = sequentialHistory
+                }
             case .discussionOnly, .parallel:
                 var fill: Signal<ReplyThreadParallelFill, NoError> = .single(.notSent)
                 if case let .parallel(target, anchor) = timeZero.plan {
-                    let peerInput: FetchMessageHistoryHoleThreadInput
-                    switch target {
-                    case let .channelPost(postId):
-                        peerInput = .threadFromChannel(channelMessageId: postId)
-                    case let .groupThread(peerId, threadId):
-                        peerInput = .direct(peerId: peerId, threadId: threadId)
+                    let request: Signal<FetchMessageHistoryHoleResult?, NoError>
+                    if core, case let .groupThread(peerId, threadId) = target {
+                        // The machine's fill of the thread known locally. Stored comments or a link: an empty page
+                        // closes nothing (T-2).
+                        let entry = MessageHistoryHolesViewEntry(hole: .peer(MessageHistoryViewPeerHole(peerId: peerId, namespace: Namespaces.Message.Cloud, threadId: threadId)), direction: replyThreadFillDirection(peerId: peerId, anchor: anchor), space: .everywhere, count: 40, userId: nil)
+                        request = account.stateManager.fillOpenerHole(entry, occupied: true)
+                    } else {
+                        let peerInput: FetchMessageHistoryHoleThreadInput
+                        switch target {
+                        case let .channelPost(postId):
+                            peerInput = .threadFromChannel(channelMessageId: postId)
+                        case let .groupThread(peerId, threadId):
+                            peerInput = .direct(peerId: peerId, threadId: threadId)
+                        }
+                        // A thread request reads only the ids of the direction's MessageIds.
+                        request = fetchMessageHistoryHole(accountPeerId: accountPeerId, source: .network(account.network), postbox: account.postbox, peerInput: peerInput, namespace: Namespaces.Message.Cloud, direction: replyThreadFillDirection(peerId: timeZero.commentsPeerId ?? messageId.peerId, anchor: anchor), space: .everywhere, count: 40, pendingReferences: account.viewTracker.pendingMessageReferences)
                     }
-                    // A thread request reads only the ids of the direction's MessageIds.
-                    fill = fetchMessageHistoryHole(accountPeerId: accountPeerId, source: .network(account.network), postbox: account.postbox, peerInput: peerInput, namespace: Namespaces.Message.Cloud, direction: replyThreadFillDirection(peerId: timeZero.commentsPeerId ?? messageId.peerId, anchor: anchor), space: .everywhere, count: 40, pendingReferences: account.viewTracker.pendingMessageReferences)
+                    fill = request
                     |> take(1)
                     |> map { result -> ReplyThreadParallelFill in
                         return .done(result)
-                    }
-                }
-
-                // A link to a post that is not cached fetches the post in the same turn, so the chat's
-                // preload finds it.
-                var post: Signal<Void, NoError> = .single(Void())
-                if timeZero.postIsMissing {
-                    post = _internal_getMessagesLoadIfNecessary([messageId], postbox: account.postbox, network: account.network, accountPeerId: accountPeerId)
-                    |> map { result -> Bool in
-                        if case .result = result {
-                            return true
-                        } else {
-                            return false
-                        }
-                    }
-                    |> `catch` { _ -> Signal<Bool, NoError> in
-                        return .single(true)
-                    }
-                    |> filter { $0 }
-                    |> take(1)
-                    |> map { _ -> Void in
-                        return Void()
                     }
                 }
 
@@ -1036,15 +1161,23 @@ func _internal_fetchChannelReplyThreadMessage(account: Account, messageId: Messa
                                 let matchesServerThread = replyThreadFillMatchesServerThread(target: target, actualPeerId: result.actualPeerId, actualThreadId: result.actualThreadId, serverPeerId: commentsPeerId, serverThreadId: threadId)
                                 outcome = .succeeded(usedAnchor: usedAnchor, matchesServerThread: matchesServerThread)
                                 if matchesServerThread {
-                                    // A `.threadFromChannel` fill could not close the holes itself (the thread
-                                    // was unknown); close what a `.direct` fill of the same answer closes.
-                                    for range in result.removedIndices.rangeView {
-                                        transaction.removeHole(peerId: commentsPeerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: Int32(range.lowerBound) ... Int32(range.upperBound - 1))
+                                    if !core {
+                                        // A `.threadFromChannel` fill could not close the holes itself (the thread
+                                        // was unknown); close what a `.direct` fill of the same answer closes.
+                                        for range in result.removedIndices.rangeView {
+                                            transaction.removeHole(peerId: commentsPeerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: Int32(range.lowerBound) ... Int32(range.upperBound - 1))
+                                        }
                                     }
                                     acceptedResult = result
                                 }
                             } else {
                                 outcome = .failed
+                                if core, discussionMessage.maxMessage != nil, case let .parallel(target, usedAnchor) = plan, usedAnchor == serverAnchor, replyThreadFillMatchesServerThread(target: target, actualPeerId: nil, actualThreadId: nil, serverPeerId: commentsPeerId, serverThreadId: threadId) {
+                                    // The machine's fill of the server's thread and anchor ended for good: a refill
+                                    // would ask the same entry again after its pause. Not available, as `.sequential`.
+                                    Logger.shared.log("ReplyThreadOpen", "reconcile=unavailable fill=\(outcome)")
+                                    return .single((discussionMessage, (nil, .automatic)))
+                                }
                             }
                         }
 
@@ -1078,10 +1211,9 @@ func _internal_fetchChannelReplyThreadMessage(account: Account, messageId: Messa
             |> mapToSignal { discussionMessage, filled -> Signal<ChatReplyThreadMessage, FetchChannelReplyThreadMessageError> in
                 let (initialFilledHoles, initialAnchor) = filled
                 return account.postbox.transaction { transaction -> ChatReplyThreadMessage in
-                    if let initialFilledHoles = initialFilledHoles {
-                        for range in initialFilledHoles.strictRemovedIndices.rangeView {
-                            transaction.removeHole(peerId: discussionMessage.messageId.peerId, threadId: Int64(discussionMessage.messageId.id), namespace: Namespaces.Message.Cloud, space: .everywhere, range: Int32(range.lowerBound) ... Int32(range.upperBound))
-                        }
+                    if let initialFilledHoles = initialFilledHoles, !core {
+                        // On the core path the machine's commit closed what the fill justified (T-3).
+                        replyThreadCloseFilledHoles(transaction: transaction, peerId: discussionMessage.messageId.peerId, threadId: Int64(discussionMessage.messageId.id), indices: initialFilledHoles.strictRemovedIndices)
                     }
 
                     return ChatReplyThreadMessage(

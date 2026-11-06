@@ -1241,7 +1241,8 @@ extension ChatControllerImpl {
                                 self.presentFormulaEditor(initialValue: initialValue, completion: completion)
                             },
                             pastedMarkdownParser: { context, text in
-                                return chatInputContentFromPastedMarkdown(context: context, plainText: text, keepsBlankLines: false)
+                                // This editor sends a quote as a rich message (`buildRichTextContent`).
+                                return chatInputContentFromPastedMarkdown(context: context, plainText: text, entityExpressibleOptions: [.quotesRequireRichContent])
                             }
                         )
                         completion(controller, controller.mediaPickerContext)

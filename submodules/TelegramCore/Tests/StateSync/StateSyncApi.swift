@@ -116,13 +116,23 @@ enum StateSyncApi {
         return .updateMessageWidgetData(.init(flags: flags, peer: self.peerUser(userId), msgId: msgId, publicData: publicData, publicDataHash: publicData == nil ? nil : (publicDataHash ?? 0), chatData: chatData, pts: pts, ptsCount: 1))
     }
 
-    /// A broadcast channel post: `post` flags.14, no `from_id`, `reply_to` flags.3.
-    static func channelPost(id: Int32, channelId: Int64, date: Int32, text: String = "post", replyToMessageId: Int32? = nil) -> Api.Message {
+    /// A broadcast channel post: `post` flags.14, `from_id` flags.8 only when `fromUserId` is set (a signed post),
+    /// `reply_to` flags.3.
+    static func channelPost(id: Int32, channelId: Int64, date: Int32, text: String = "post", replyToMessageId: Int32? = nil, fromUserId: Int64? = nil, pinned: Bool = false, editDate: Int32? = nil) -> Api.Message {
         var flags: Int32 = 1 << 14
+        if editDate != nil {
+            flags |= 1 << 15
+        }
+        if pinned {
+            flags |= 1 << 24
+        }
         if replyToMessageId != nil {
             flags |= 1 << 3
         }
-        return .message(.init(flags: flags, flags2: 0, id: id, fromId: nil, fromBoostsApplied: nil, fromRank: nil, peerId: self.peerChannel(channelId), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: replyToMessageId.flatMap { self.replyHeader(toMessageId: $0) }, date: date, message: text, media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+        if fromUserId != nil {
+            flags |= 1 << 8
+        }
+        return .message(.init(flags: flags, flags2: 0, id: id, fromId: fromUserId.flatMap { self.peerUser($0) }, fromBoostsApplied: nil, fromRank: nil, peerId: self.peerChannel(channelId), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: replyToMessageId.flatMap { self.replyHeader(toMessageId: $0) }, date: date, message: text, media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: editDate, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
     }
 
     /// `encryptedMessageService#23734b06`. `bytes` must be non-empty (MemoryBuffer(Buffer) mallocs
@@ -147,8 +157,9 @@ enum StateSyncApi {
 
     /// `updateChannelTooLong#f4e4e5a`: `pts` flags.0; never `last_msg_id`/`last_msg_date` (flags.1), which the client
     /// does not read.
-    static func updateChannelTooLong(channelId: Int64, pts: Int32?) -> Api.Update {
-        return .updateChannelTooLong(.init(flags: pts != nil ? (1 << 0) : 0, channelId: channelId, pts: pts, lastMsgId: nil, lastMsgDate: nil))
+    /// `updateChannelTooLong`: `pts` flags.0; `top` (the channel's newest message: `last_msg_id`, `last_msg_date`) flags.1.
+    static func updateChannelTooLong(channelId: Int64, pts: Int32?, top: (id: Int32, date: Int32)? = nil) -> Api.Update {
+        return .updateChannelTooLong(.init(flags: (pts != nil ? (1 << 0) : 0) | (top != nil ? (1 << 1) : 0), channelId: channelId, pts: pts, lastMsgId: top?.id, lastMsgDate: top?.date))
     }
 
     /// `updatePinnedForumTopics#def143d0`: without `order` (flags.0) the update only says the pinned topics changed;
@@ -300,7 +311,7 @@ enum StateSyncApi {
     }
 
     /// `dialog#fc89f7f3`: `pts` flags.0 (channels only), `pinned` flags.2 when asked.
-    static func dialog(peer: Api.Peer, topMessage: Int32, readInboxMaxId: Int32 = 0, readOutboxMaxId: Int32 = 0, unreadCount: Int32 = 0, pts: Int32? = nil, pinned: Bool = false) -> Api.Dialog {
+    static func dialog(peer: Api.Peer, topMessage: Int32, readInboxMaxId: Int32 = 0, readOutboxMaxId: Int32 = 0, unreadCount: Int32 = 0, pts: Int32? = nil, pinned: Bool = false, folderId: Int32? = nil) -> Api.Dialog {
         var flags: Int32 = 0
         if pts != nil {
             flags |= 1 << 0
@@ -308,7 +319,10 @@ enum StateSyncApi {
         if pinned {
             flags |= 1 << 2
         }
-        return .dialog(.init(flags: flags, peer: peer, topMessage: topMessage, readInboxMaxId: readInboxMaxId, readOutboxMaxId: readOutboxMaxId, unreadCount: unreadCount, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, notifySettings: self.emptyNotifySettings(), pts: pts, draft: nil, folderId: nil, ttlPeriod: nil))
+        if folderId != nil {
+            flags |= 1 << 4
+        }
+        return .dialog(.init(flags: flags, peer: peer, topMessage: topMessage, readInboxMaxId: readInboxMaxId, readOutboxMaxId: readOutboxMaxId, unreadCount: unreadCount, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, notifySettings: self.emptyNotifySettings(), pts: pts, draft: nil, folderId: folderId, ttlPeriod: nil))
     }
 
     /// Answer to `messages.getPeerDialogs` and `messages.getPinnedDialogs`; `topics` flags.0.

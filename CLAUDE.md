@@ -68,12 +68,14 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramCallsUI:TelegramCallsUITests`, `//submodules/TelegramVoip:TelegramVoipTests`,
 `//submodules/TelegramAudio:TelegramAudioTests`,
 `//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests`,
+`//submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode:ChatMessageTextBubbleContentNodeTests`,
 `//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests`,
 `//Telegram/NotificationService:NotificationServiceTests`,
 `//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests`,
 `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests`, `//submodules/MediaPlayer:UniversalMediaPlayerTests`,
 `//submodules/UndoUI:UndoUITests`, `//submodules/ShareItems:ShareItemsTests`,
 `//submodules/ContactsPeerItem:ContactsPeerItemTests`,
+`//submodules/PeerInfoUI:PeerInfoUITests`,
 `//submodules/TelegramUI/Components/ChatControllerInteraction:ChatControllerInteractionTests`,
 `//submodules/ReactionSelectionNode:ReactionContextGeometryTests`,
 `//submodules/PasswordSetupUI:PasswordSetupUITests`,
@@ -82,16 +84,29 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramUI/Components/ChatTitleView:ChatTitleViewTests`,
 `//submodules/TelegramUI/Components/InteractiveTextComponent:InteractiveTextComponentTests`,
 `//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests`,
+`//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests`,
 `//submodules/TelegramUI/Components/LegacyMessageInputPanel:LegacyMessageInputPanelTests`,
 `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests`,
 `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests`,
+`//submodules/TelegramUI/Components/MediaGrid:MediaGridAccessibilityTests`,
 `//submodules/TelegramPresentationData:TelegramPresentationDataTests`,
 `//submodules/TranslateUI:TranslateUITests`,
+`//submodules/TelegramUI/Components/ShareScreen:ShareScreenTests`,
 `//submodules/TelegramUI/Components/Chat/ChatCompanion:ChatCompanionTests`,
 `//submodules/MtProtoKit:MtProtoKitTests` (also `swift test` in `submodules/MtProtoKit` on macOS), and the targets the
 subsystem guides name. `PresentationStrings` cannot be built in a test process (it asserts without the app bundle's
 `PresentationStrings.data`), so keep a decision under test strings-free. The RichTextEditor SwiftPM package keeps its
 own suite (`swift test` / `Scripts/iostest.sh`). Most modules still have no tests.
+
+### Verification runs: minutes, and no release build for compiler crashes
+
+A change is verified with the debug build and the tests, not with a local `release_sim_arm64`, `-Osize`/WMO or
+`release_arm64` build whose only purpose is to catch a release-only compiler crash (such as the SimplifyCFG one
+below): CI's release build catches those, and a local one costs 15-25 minutes. Build release locally when the change
+is itself release-only: the framework export lists (a new extension, app library or framework; `Telegram/CLAUDE.md`),
+per-module `-O` code or anything measured at release optimization (size, timing), or a signed build for a device.
+Gates are sized to finish in minutes (seed counts of hundreds, not thousands; a 20-run loop only for an ordering
+change), and anything that needs no iOS runs natively on the Mac.
 
 ### Updating the running simulator after a rebuild (whole-`.app` copy)
 
@@ -221,6 +236,10 @@ subsystem from elsewhere.
   `submodules/TelegramCore/Sources/State/CLAUDE.md`, and the map [`docs/state-sync.md`](docs/state-sync.md). **The
   rule is that nothing in it gives up on an error** (logout aside; the guide names today's exceptions), and the
   notification extension never resets the account.
+- **Lean sync core** (Lean 4 compiled to C and linked into TelegramCore; its proofs, bindings generator, stdlib
+  shaker and vendored runtime): `submodules/TelegramCore/SyncCore/CLAUDE.md`; the design is
+  [`docs/superpowers/specs/2026-10-26-lean-sync-core-design.md`](docs/superpowers/specs/2026-10-26-lean-sync-core-design.md).
+  Every app build checks its proofs and its size budget; the first build downloads the pinned Lean release (562 MB).
 - **Rich-text messages, InstantPage V2**: `submodules/InstantPageUI/CLAUDE.md`,
   [`docs/instantpage-richtext.md`](docs/instantpage-richtext.md).
 - **Message widgets** (incl. `ChatMessageWidgetBubbleContentNode`):

@@ -10,6 +10,7 @@ import ContextUI
 import PhotoResources
 import TelegramUIPreferences
 import ItemListPeerItem
+import ItemListPeerActionItem
 import MergeLists
 import ItemListUI
 import ChatControllerInteraction
@@ -22,42 +23,85 @@ private struct GroupsInCommonListTransaction {
     let updates: [ListViewUpdateItem]
 }
 
-private struct GroupsInCommonListEntry: Comparable, Identifiable {
-    var index: Int
-    var peer: EnginePeer
+private enum GroupsInCommonListEntryStableId: Hashable {
+    case createGroup
+    case peer(EnginePeer.Id)
+}
 
-    var stableId: EnginePeer.Id {
-        return self.peer.id
+private enum GroupsInCommonListEntry: Comparable, Identifiable {
+    case createGroup(theme: PresentationTheme, title: String)
+    case peer(theme: PresentationTheme, index: Int, peer: EnginePeer)
+
+    var stableId: GroupsInCommonListEntryStableId {
+        switch self {
+        case .createGroup:
+            return .createGroup
+        case let .peer(_, _, peer):
+            return .peer(peer.id)
+        }
     }
 
     static func ==(lhs: GroupsInCommonListEntry, rhs: GroupsInCommonListEntry) -> Bool {
-        return lhs.peer == rhs.peer
+        switch lhs {
+        case let .createGroup(lhsTheme, lhsTitle):
+            if case let .createGroup(rhsTheme, rhsTitle) = rhs, lhsTheme === rhsTheme, lhsTitle == rhsTitle {
+                return true
+            } else {
+                return false
+            }
+        case let .peer(lhsTheme, _, lhsPeer):
+            if case let .peer(rhsTheme, _, rhsPeer) = rhs, lhsTheme === rhsTheme, lhsPeer == rhsPeer {
+                return true
+            } else {
+                return false
+            }
+        }
     }
     
     static func <(lhs: GroupsInCommonListEntry, rhs: GroupsInCommonListEntry) -> Bool {
-        return lhs.index < rhs.index
+        switch lhs {
+        case .createGroup:
+            if case .createGroup = rhs {
+                return false
+            } else {
+                return true
+            }
+        case let .peer(_, lhsIndex, _):
+            switch rhs {
+            case .createGroup:
+                return false
+            case let .peer(_, rhsIndex, _):
+                return lhsIndex < rhsIndex
+            }
+        }
     }
     
-    func item(context: AccountContext, presentationData: PresentationData, openPeer: @escaping (EnginePeer) -> Void, openPeerContextAction: @escaping (EnginePeer, ASDisplayNode, ContextGesture?) -> Void) -> ListViewItem {
-        let peer = self.peer
-        // The rows sit on the pane's rounded listBackgroundView (itemBlocksBackgroundColor). A plain row would paint
-        // plainBackgroundColor over it, which in dark themes is the profile's own background, hiding the panel.
-        return ItemListPeerItem(presentationData: ItemListPresentationData(presentationData), dateTimeFormat: presentationData.dateTimeFormat, nameDisplayOrder: presentationData.nameDisplayOrder, context: context, peer: self.peer, presence: nil, text: .none, label: .none, editing: ItemListPeerItemEditing(editable: false, editing: false, revealed: false), switchValue: nil, enabled: true, selectable: true, sectionId: 0, action: {
-            openPeer(peer)
-        }, setPeerIdWithRevealedOptions: { _, _ in
-        }, removePeer: { _ in
-        }, contextAction: { node, gesture in
-            openPeerContextAction(peer, node, gesture)
-        }, hasTopStripe: false, noInsets: true, noCorners: true, style: .plain, displayBackground: false)
+    func item(context: AccountContext, presentationData: PresentationData, createGroup: @escaping () -> Void, openPeer: @escaping (EnginePeer) -> Void, openPeerContextAction: @escaping (EnginePeer, ASDisplayNode, ContextGesture?) -> Void) -> ListViewItem {
+        switch self {
+        case let .createGroup(_, title):
+            return ItemListPeerActionItem(presentationData: ItemListPresentationData(presentationData), icon: PresentationResourcesItemList.createGroupIcon(presentationData.theme), title: title, alwaysPlain: true, sectionId: 0, height: .peerList, color: .accent, editing: false, action: {
+                createGroup()
+            })
+        case let .peer(_, _, peer):
+            // The rows sit on the pane's rounded listBackgroundView (itemBlocksBackgroundColor). A plain row would paint
+            // plainBackgroundColor over it, which in dark themes is the profile's own background, hiding the panel.
+            return ItemListPeerItem(presentationData: ItemListPresentationData(presentationData), dateTimeFormat: presentationData.dateTimeFormat, nameDisplayOrder: presentationData.nameDisplayOrder, context: context, peer: peer, presence: nil, text: .none, label: .none, editing: ItemListPeerItemEditing(editable: false, editing: false, revealed: false), switchValue: nil, enabled: true, selectable: true, sectionId: 0, action: {
+                openPeer(peer)
+            }, setPeerIdWithRevealedOptions: { _, _ in
+            }, removePeer: { _ in
+            }, contextAction: { node, gesture in
+                openPeerContextAction(peer, node, gesture)
+            }, hasTopStripe: false, noInsets: true, noCorners: true, style: .plain, displayBackground: false)
+        }
     }
 }
 
-private func preparedTransition(from fromEntries: [GroupsInCommonListEntry], to toEntries: [GroupsInCommonListEntry], context: AccountContext, presentationData: PresentationData, openPeer: @escaping (EnginePeer) -> Void, openPeerContextAction: @escaping (EnginePeer, ASDisplayNode, ContextGesture?) -> Void) -> GroupsInCommonListTransaction {
+private func preparedTransition(from fromEntries: [GroupsInCommonListEntry], to toEntries: [GroupsInCommonListEntry], context: AccountContext, presentationData: PresentationData, createGroup: @escaping () -> Void, openPeer: @escaping (EnginePeer) -> Void, openPeerContextAction: @escaping (EnginePeer, ASDisplayNode, ContextGesture?) -> Void) -> GroupsInCommonListTransaction {
     let (deleteIndices, indicesAndItems, updateIndices) = mergeListsStableWithUpdates(leftList: fromEntries, rightList: toEntries)
     
     let deletions = deleteIndices.map { ListViewDeleteItem(index: $0, directionHint: nil) }
-    let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, openPeer: openPeer, openPeerContextAction: openPeerContextAction), directionHint: nil) }
-    let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, openPeer: openPeer, openPeerContextAction: openPeerContextAction), directionHint: nil) }
+    let insertions = indicesAndItems.map { ListViewInsertItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, createGroup: createGroup, openPeer: openPeer, openPeerContextAction: openPeerContextAction), directionHint: nil) }
+    let updates = updateIndices.map { ListViewUpdateItem(index: $0.0, previousIndex: $0.2, item: $0.1.item(context: context, presentationData: presentationData, createGroup: createGroup, openPeer: openPeer, openPeerContextAction: openPeerContextAction), directionHint: nil) }
     
     return GroupsInCommonListTransaction(deletions: deletions, insertions: insertions, updates: updates)
 }
@@ -75,6 +119,7 @@ final class PeerInfoGroupsInCommonPaneNode: ASDisplayNode, PeerInfoPaneNode {
     private let listMaskView: UIImageView
     private let listNode: ListView
     private var state: GroupsInCommonState?
+    private var peer: EnginePeer?
     private var currentEntries: [GroupsInCommonListEntry] = []
     private var enqueuedTransactions: [GroupsInCommonListTransaction] = []
     
@@ -142,12 +187,16 @@ final class PeerInfoGroupsInCommonPaneNode: ASDisplayNode, PeerInfoPaneNode {
         self.addSubnode(self.listNode)
         self.view.addSubview(self.listMaskView)
         
-        self.disposable = (groupsInCommonContext.state
-        |> deliverOnMainQueue).startStrict(next: { [weak self] state in
+        self.disposable = (combineLatest(
+            groupsInCommonContext.state,
+            context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+        )
+        |> deliverOnMainQueue).startStrict(next: { [weak self] state, peer in
             guard let strongSelf = self else {
                 return
             }
             strongSelf.state = state
+            strongSelf.peer = peer
             if let (_, _, presentationData) = strongSelf.currentParams {
                 strongSelf.updatePeers(state: state, presentationData: presentationData)
             }
@@ -198,6 +247,7 @@ final class PeerInfoGroupsInCommonPaneNode: ASDisplayNode, PeerInfoPaneNode {
     
     func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition) {
         let isFirstLayout = self.currentParams == nil
+        let themeUpdated = self.currentParams.flatMap { $0.presentationData.theme !== presentationData.theme } ?? false
         self.currentParams = (size, isScrollingLockedAtTop, presentationData)
         
         self.ignoreListBackgroundUpdates = true
@@ -224,19 +274,26 @@ final class PeerInfoGroupsInCommonPaneNode: ASDisplayNode, PeerInfoPaneNode {
         self.listBackgroundView.tintColor = presentationData.theme.list.itemBlocksBackgroundColor
         self.listMaskView.tintColor = presentationData.theme.list.blocksBackgroundColor
 
-        if isFirstLayout, let state = self.state {
+        if isFirstLayout || themeUpdated, let state = self.state {
             self.updatePeers(state: state, presentationData: presentationData)
         }
     }
     
     private func updatePeers(state: GroupsInCommonState, presentationData: PresentationData) {
         var entries: [GroupsInCommonListEntry] = []
+        if let peer = self.peer, case let .user(user) = peer, user.botInfo == nil, !peer.isDeleted, peer.id != self.context.account.peerId {
+            entries.append(.createGroup(theme: presentationData.theme, title: presentationData.strings.PeerInfo_GroupsInCommon_CreateGroup(peer.compactDisplayTitle).string))
+        }
+        var index = 0
         for peer in state.peers {
             if let peer = peer.peer {
-                entries.append(GroupsInCommonListEntry(index: entries.count, peer: EnginePeer(peer)))
+                entries.append(.peer(theme: presentationData.theme, index: index, peer: EnginePeer(peer)))
+                index += 1
             }
         }
-        let transaction = preparedTransition(from: self.currentEntries, to: entries, context: self.context, presentationData: presentationData, openPeer: { [weak self] peer in
+        let transaction = preparedTransition(from: self.currentEntries, to: entries, context: self.context, presentationData: presentationData, createGroup: { [weak self] in
+            self?.openCreateGroup()
+        }, openPeer: { [weak self] peer in
             self?.chatControllerInteraction.openPeer(peer, .default, nil, .default)
         }, openPeerContextAction: { [weak self] peer, node, gesture in
             self?.openPeerContextAction(false, peer, node, gesture)
@@ -244,6 +301,11 @@ final class PeerInfoGroupsInCommonPaneNode: ASDisplayNode, PeerInfoPaneNode {
         self.currentEntries = entries
         self.enqueuedTransactions.append(transaction)
         self.dequeueTransaction()
+    }
+    
+    private func openCreateGroup() {
+        let controller = self.context.sharedContext.makeCreateGroupController(context: self.context, peerIds: [self.peerId], initialTitle: nil, mode: .generic, completion: nil)
+        self.parentController?.push(controller)
     }
     
     private func dequeueTransaction() {
