@@ -104,9 +104,50 @@ struct ScreencastFrameScheduler {
     }
 }
 
+/// The frame the capturer is converting (`injectSampleBuffer` until its completion), which holds the
+/// next one back: for at most `maxDuration`, so a completion that never arrives cannot freeze the share.
+/// All times are seconds on one clock.
+struct ScreencastFrameInFlight {
+    private let maxDuration: Double
+    private var sentAt: Double?
+    private var generation: UInt64 = 0
+
+    init(maxDuration: Double = 1.0) {
+        self.maxDuration = maxDuration
+    }
+
+    /// A frame went to the capturer at `now`; its completion passes the returned generation back.
+    mutating func sent(at now: Double) -> UInt64 {
+        self.generation += 1
+        self.sentAt = now
+        return self.generation
+    }
+
+    /// The capturer finished the frame of `generation`. Only the latest frame's completion counts: an older
+    /// frame completing late (a media-thread stall past `maxDuration`) leaves the newer one in flight.
+    mutating func completed(generation: UInt64) {
+        if generation == self.generation {
+            self.sentAt = nil
+        }
+    }
+
+    /// A new capture: nothing in flight, and no earlier frame's completion counts.
+    mutating func reset() {
+        self.generation += 1
+        self.sentAt = nil
+    }
+
+    func isInFlight(at now: Double) -> Bool {
+        guard let sentAt = self.sentAt else {
+            return false
+        }
+        return now - sentAt < self.maxDuration
+    }
+}
+
 /// The size captured frames are handed to the call at.
 enum ScreencastCaptureSize {
-    /// At most 1 Mpx: at the screencast's 3 Mbit/s and 60 fps, 1.5 times the camera's bits per pixel (a
+    /// At most 1 Mpx: at the screencast's 2 Mbit/s and 60 fps, about the camera's bits per pixel (a
     /// phone's screen is 2.5 to 5.7 Mpx); tgcalls sizes the lower layers from it.
     static let maxPixelCount: Double = 1_000_000
 

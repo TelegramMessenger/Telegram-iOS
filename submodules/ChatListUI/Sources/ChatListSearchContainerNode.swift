@@ -1273,7 +1273,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                 })))
             }
             
-            if !message._asMessage().isCopyProtected() {
+            if !message._asMessage().isCopyProtected() && !message.containsSecretMedia {
                 items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_ContextMenuForward, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor) }, action: { [weak self] c, _ in
                     c?.dismiss(completion: { [weak self] in
                         if let strongSelf = self {
@@ -1335,6 +1335,8 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                         })))
                         
                         if let peer = message.peers[message.id.peerId], peer.isCopyProtectionEnabled {
+                            
+                        } else if message.containsSecretMedia {
                             
                         } else {
                             items.append(.action(ContextMenuActionItem(text: strings.Conversation_ContextMenuForward, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor) }, action: { c, f in

@@ -4449,8 +4449,10 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     
                     var avatarFrame = CGRect(origin: CGPoint(x: leftInset - avatarLeftInset + editingOffset + avatarLeftEdgeInset + revealOffset, y: floor((itemHeight - avatarDiameter) / 2.0)), size: CGSize(width: avatarDiameter, height: avatarDiameter))
                     if item.isSideListCompactPeerRow {
-                        // Inline before the title, where a topic's icon sits in the inline list.
-                        avatarFrame = CGRect(origin: CGPoint(x: contentRect.origin.x, y: contentRect.origin.y + 1.0), size: CGSize(width: avatarDiameter, height: avatarDiameter))
+                        // Inline before the title, where a topic's icon sits in the inline list, centred on the title's
+                        // first line (the title sits at `contentRect.origin.y + UIScreenPixel`), whatever the text size.
+                        let titleLineHeight = ceil(titleFont.lineHeight)
+                        avatarFrame = CGRect(origin: CGPoint(x: contentRect.origin.x, y: contentRect.origin.y + UIScreenPixel + floorToScreenPixels((titleLineHeight - avatarDiameter) / 2.0)), size: CGSize(width: avatarDiameter, height: avatarDiameter))
                     }
                     var avatarScaleOffset: CGFloat = 0.0
                     var avatarScale: CGFloat = 1.0
@@ -4651,7 +4653,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         
                         let avatarIconFrame: CGRect
                         if item.interaction.isInlineMode {
-                            avatarIconFrame = CGRect(origin: CGPoint(x: contentRect.origin.x, y: contentRect.origin.y + 1.0), size: iconSize)
+                            // Centred on the title's first line, as the compact side-list avatar, whatever the text size.
+                            let titleLineHeight = ceil(titleFont.lineHeight)
+                            avatarIconFrame = CGRect(origin: CGPoint(x: contentRect.origin.x, y: contentRect.origin.y + UIScreenPixel + floorToScreenPixels((titleLineHeight - iconSize.height) / 2.0)), size: iconSize)
                         } else {
                             avatarIconFrame = CGRect(origin: CGPoint(x: editingOffset + params.leftInset + floor((leftInset - params.leftInset - iconSize.width) / 2.0) + revealOffset, y: contentRect.origin.y + 2.0), size: iconSize)
                         }

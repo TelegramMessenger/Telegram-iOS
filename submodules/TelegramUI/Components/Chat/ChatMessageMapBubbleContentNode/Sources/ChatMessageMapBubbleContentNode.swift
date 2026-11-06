@@ -80,16 +80,10 @@ public class ChatMessageMapBubbleContentNode: ChatMessageBubbleContentNode {
         
         return { [weak self] item, layoutConstants, preparePosition, _, constrainedSize, _ in
             var selectedMedia: TelegramMediaMap?
-            var activeLiveBroadcastingTimeout: Int32?
+            let activeLiveBroadcastingTimeout = activeLiveLocationBroadcastingTimeout(message: item.message, timestamp: Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970))
             for media in item.message.media {
                 if let telegramMap = media as? TelegramMediaMap {
                     selectedMedia = telegramMap
-                    if let liveBroadcastingTimeout = telegramMap.liveBroadcastingTimeout {
-                        let timestamp = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
-                        if item.message.timestamp != scheduleWhenOnlineTimestamp && (liveBroadcastingTimeout == liveLocationIndefinitePeriod || item.message.timestamp + liveBroadcastingTimeout > timestamp) {
-                            activeLiveBroadcastingTimeout = liveBroadcastingTimeout
-                        }
-                    }
                 } else if let poll = media as? TelegramMediaPoll, let telegramMap = poll.attachedMedia as? TelegramMediaMap {
                     selectedMedia = telegramMap
                 }

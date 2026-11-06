@@ -51,10 +51,7 @@ func _internal_markMessageContentAsConsumedInteractively(postbox: Postbox, messa
             for i in 0 ..< updatedAttributes.count {
                 if let attribute = updatedAttributes[i] as? AutoremoveTimeoutMessageAttribute {
                     if attribute.countdownBeginTime == nil || attribute.countdownBeginTime == 0 {
-                        var timeout = attribute.timeout
-                        if let duration = message.secretMediaDuration {
-                            timeout = max(timeout, Int32(duration))
-                        }
+                        let timeout = mediaTimerTimeoutOnOpening(timeout: attribute.timeout, mediaDuration: message.secretMediaDuration)
                         updatedAttributes[i] = AutoremoveTimeoutMessageAttribute(timeout: timeout, countdownBeginTime: timestamp)
                         updateMessage = true
                         
@@ -82,10 +79,7 @@ func _internal_markMessageContentAsConsumedInteractively(postbox: Postbox, messa
                     }
                 } else if let attribute = updatedAttributes[i] as? AutoclearTimeoutMessageAttribute {
                     if attribute.countdownBeginTime == nil || attribute.countdownBeginTime == 0 {
-                        var timeout = attribute.timeout
-                        if let duration = message.secretMediaDuration, timeout != viewOnceTimeout {
-                            timeout = max(timeout, Int32(duration))
-                        }
+                        let timeout = mediaTimerTimeoutOnOpening(timeout: attribute.timeout, mediaDuration: message.secretMediaDuration)
                         updatedAttributes[i] = AutoclearTimeoutMessageAttribute(timeout: timeout, countdownBeginTime: timestamp)
                         updateMessage = true
                         

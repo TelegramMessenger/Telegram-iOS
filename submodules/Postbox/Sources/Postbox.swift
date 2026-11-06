@@ -1522,6 +1522,21 @@ public final class Transaction {
         self.postbox!.reindexSavedMessagesCustomTagsWithTagsIfNeeded(peerId: peerId, threadId: threadId, tag: tag)
     }
     
+    /// Records that the live draft `id` at `location` ended at `timestamp` (server seconds): its author's message
+    /// replaced it, or a stop ended it. The server can still deliver an update for it afterwards, dated no later than
+    /// that; `isTypingDraftFinished` tells such an update from a new draft that reuses the id. Kept in memory for
+    /// `finishedTypingDraftLifetime`.
+    public func markTypingDraftFinished(location: PeerAndThreadId, id: Int64, timestamp: Int32) {
+        assert(!self.disposed)
+        self.postbox!.markTypingDraftFinished(location: location, id: id, timestamp: timestamp)
+    }
+
+    /// Whether an update of draft `id` dated `timestamp` belongs to a draft that has already ended.
+    public func isTypingDraftFinished(location: PeerAndThreadId, id: Int64, timestamp: Int32) -> Bool {
+        assert(!self.disposed)
+        return self.postbox!.isTypingDraftFinished(location: location, id: id, timestamp: timestamp)
+    }
+
     public func getCurrentTypingDraft(location: PeerAndThreadId) -> (id: Int64, stableId: UInt32, authorId: PeerId, timestamp: Int32, text: String, attributes: [MessageAttribute], isStopped: Bool)? {
         assert(!self.disposed)
         if let value = self.postbox!.currentTypingDrafts[location] {
@@ -1863,6 +1878,10 @@ final class PostboxImpl {
     }
     
     fileprivate(set) var currentTypingDrafts: [PeerAndThreadId: TypingDraft] = [:]
+    // Live drafts that have ended, by location: id -> when it ended (server seconds) and when that was recorded
+    // (`CFAbsoluteTimeGetCurrent`). Longer than the 60 s a draft update stays acceptable for (`UpdateInterpreter+Typing`).
+    private static let finishedTypingDraftLifetime: Double = 5.0 * 60.0
+    private var finishedTypingDraftIds: [PeerAndThreadId: [Int64: (endedAt: Int32, recordedAt: Double)]] = [:]
     private var currentUpdatedTypingDrafts: [PeerAndThreadId: TypingDraftUpdate] = [:]
     private var nextTypingDraftExpirationTimestamp: Double?
     private var nextTypingDraftExpirationTimer: SwiftSignalKit.Timer?
@@ -2641,6 +2660,23 @@ final class PostboxImpl {
         }
     }
     
+    fileprivate func markTypingDraftFinished(location: PeerAndThreadId, id: Int64, timestamp: Int32) {
+        let now = CFAbsoluteTimeGetCurrent()
+        for (key, ids) in self.finishedTypingDraftIds {
+            let current = ids.filter { now - $0.value.recordedAt < PostboxImpl.finishedTypingDraftLifetime }
+            self.finishedTypingDraftIds[key] = current.isEmpty ? nil : current
+        }
+        let endedAt = max(timestamp, self.finishedTypingDraftIds[location]?[id]?.endedAt ?? timestamp)
+        self.finishedTypingDraftIds[location, default: [:]][id] = (endedAt, now)
+    }
+
+    fileprivate func isTypingDraftFinished(location: PeerAndThreadId, id: Int64, timestamp: Int32) -> Bool {
+        guard let finished = self.finishedTypingDraftIds[location]?[id] else {
+            return false
+        }
+        return timestamp <= finished.endedAt && CFAbsoluteTimeGetCurrent() - finished.recordedAt < PostboxImpl.finishedTypingDraftLifetime
+    }
+
     fileprivate func combineTypingDrafts(locations: Set<PeerAndThreadId>, update: (PeerAndThreadId, (id: Int64, namespace: MessageId.Namespace, threadId: Int64?, authorId: PeerId, timestamp: Int32, text: String, attributes: [MessageAttribute], isStopped: Bool)?) -> (id: Int64, namespace: MessageId.Namespace, threadId: Int64?, authorId: PeerId, timestamp: Int32, text: String, attributes: [MessageAttribute], isStopped: Bool)?) {
         for location in locations {
             var updated: (id: Int64, namespace: MessageId.Namespace, threadId: Int64?, authorId: PeerId, timestamp: Int32, text: String, attributes: [MessageAttribute], isStopped: Bool)?

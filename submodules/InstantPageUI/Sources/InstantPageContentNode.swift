@@ -362,7 +362,7 @@ public final class InstantPageContentNode : ASDisplayNode, InstantPageExternalMe
         }
     }
     
-    func scrollableContentOffset(item: InstantPageScrollableItem) -> CGPoint {
+    public func scrollableContentOffset(item: InstantPageScrollableItem) -> CGPoint {
         var contentOffset = CGPoint()
         for (_, itemNode) in self.visibleItemsWithNodes {
             if let itemNode = itemNode as? InstantPageScrollableNode, itemNode.item === item {

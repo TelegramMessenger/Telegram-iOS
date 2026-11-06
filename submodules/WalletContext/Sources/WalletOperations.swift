@@ -4,6 +4,11 @@ import SwiftSignalKit
 import TelegramCore
 import WalletEngineFFI
 
+struct StarGiftContractTransfer: Sendable {
+    let sale: StarGiftOnchainSalePayload
+    let walletAddress: String
+}
+
 @available(macOS 10.15, *)
 final class WalletImportRequestState {
     private(set) var preserveCandidate: Bool
@@ -484,6 +489,22 @@ public extension WalletContext {
                 }
                 throw error
             }
+        }
+    }
+
+    func prepareStarGiftOnchainSaleTransfer(_ sale: StarGiftOnchainSalePayload, walletAddress: String) -> Signal<PreparedTransfer, WalletError> {
+        let contract = StarGiftContractTransfer(sale: sale, walletAddress: walletAddress)
+        return self.signal(
+            name: "preparing_star_gift_contract_transfer",
+            keepsTransferInBackground: true,
+            discardResult: { [impl = self.impl] prepared in
+                Task { await impl.discardPreparedTransfer(prepared) }
+            }
+        ) { impl, operationId in
+            try await impl.prepareTransfer(
+                address: sale.nftAddress, amount: sale.amount, sendAll: false,
+                comment: nil, commentEncrypted: false, contract: contract, operationId: operationId
+            )
         }
     }
 
@@ -1567,9 +1588,19 @@ extension WalletContextImpl {
         session: PasscodeSession? = nil,
         pendingRegistration: WalletContext.PendingTransferRegistration? = nil,
         estimatedFee: Int64? = nil,
+        contract: StarGiftContractTransfer? = nil,
         operationId: UUID
     ) async throws -> PreparedTransfer {
-        let resolved = try resolveTransferInput(address: address, amount: amount, comment: comment)
+        let resolved: ResolvedTransferInput
+        if let contract {
+            guard contract.sale.amount > 0 else { throw WalletError.invalidAmount }
+            let destination = try WalletTransferDestination(contract.sale.nftAddress, forceBounce: true)
+            let data = contract.sale.payload
+            let body: SendMessageBody = data.isEmpty ? .empty : .rawPayload(boc: data.base64EncodedString())
+            resolved = ResolvedTransferInput(destination: destination, amount: contract.sale.amount, hasLinkAmount: false, body: body, comment: nil, expiration: .engineDefault)
+        } else {
+            resolved = try resolveTransferInput(address: address, amount: amount, comment: comment)
+        }
         let encryptComment = commentEncrypted && resolved.comment?.isEmpty == false
         let activationGeneration = self.activationGeneration
         var encryptionPublicKey = recipientPublicKey
@@ -1612,6 +1643,9 @@ extension WalletContextImpl {
                   info.canSign else {
                 throw WalletError.unavailable
             }
+            if let contract, !WalletContext.isSelfTransfer(recipient: contract.walletAddress, walletAddress: info.address) {
+                throw WalletError.authorizationCancelled
+            }
             if let pendingRegistration {
                 try self.validatePendingTransferRegistration(
                     pendingRegistration, session: session, address: resolved.address, amount: resolved.amount,
@@ -1644,7 +1678,8 @@ extension WalletContextImpl {
             } else {
                 body = resolved.body
             }
-            let feesAreCovered = WalletContext.useWalletTransferApi
+            let allowsGasless = contract?.sale.gaslessAvailable ?? true
+            let feesAreCovered = WalletContext.useWalletTransferApi && allowsGasless
                 && !WalletContext.isSelfTransfer(recipient: resolved.address, walletAddress: info.address)
                 && WalletContext.isGaslessEligible(amount: resolved.amount, gaslessInfo: self.currentState.gaslessInfo.currentValue, minimumAmount: self.transferGaslessMinAmount)
             let resolvedSendAll = sendAll && !resolved.hasLinkAmount && !feesAreCovered
@@ -1675,7 +1710,7 @@ extension WalletContextImpl {
                 fee = estimatedFee
                 expiresAt = Int32(clamping: Int64(currentWalletTimestamp()) + 300)
             } else {
-                let previewIntent = feesAreCovered ? SendIntent(
+                let previewIntent = feesAreCovered && contract == nil ? SendIntent(
                     expiration: resolved.expiration,
                     messages: [resolved.destination.message(amount: .exact(nanograms: "0"), body: body)]
                 ) : intent
@@ -1734,7 +1769,8 @@ extension WalletContextImpl {
                 walletAddress: info.address,
                 transfer: transfer,
                 request: .send(intent),
-                sessionId: session?.id
+                sessionId: session?.id,
+                allowsGasless: allowsGasless
             )
             self.removeExpiredPreparedTransfers()
             return transfer

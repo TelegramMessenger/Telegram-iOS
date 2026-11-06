@@ -322,11 +322,16 @@ class ItemListWebsiteItemNode: ItemListRevealOptionsItemNode {
                     }
                     strongSelf.activateArea.accessibilityValue = value
                     
-                    if item.enabled {
-                        strongSelf.activateArea.accessibilityTraits = []
-                    } else {
-                        strongSelf.activateArea.accessibilityTraits = .notEnabled
+                    var accessibilityTraits: UIAccessibilityTraits = []
+                    if item.action != nil {
+                        accessibilityTraits.insert(.button)
                     }
+                    if !item.enabled {
+                        accessibilityTraits.insert(.notEnabled)
+                    }
+                    strongSelf.activateArea.accessibilityTraits = accessibilityTraits
+                    let accessibilityCustomActions = item.enabled ? strongSelf.revealOptionsAccessibilityCustomActions(peerRevealOptions) : []
+                    strongSelf.activateArea.view.accessibilityCustomActions = accessibilityCustomActions.isEmpty ? nil : accessibilityCustomActions
                     
                     if let _ = updatedTheme {
                         strongSelf.topStripeNode.backgroundColor = item.presentationData.theme.list.itemBlocksSeparatorColor
@@ -779,7 +784,14 @@ private final class ItemListConnectedBotSessionItemNode: ItemListRevealOptionsIt
                     accessibilityValue += "\n\(locationAttributedString.string)"
                 }
                 self.activateArea.accessibilityValue = accessibilityValue
-                self.activateArea.accessibilityTraits = item.enabled ? [] : .notEnabled
+                var accessibilityTraits: UIAccessibilityTraits = []
+                if item.action != nil {
+                    accessibilityTraits.insert(.button)
+                }
+                if !item.enabled {
+                    accessibilityTraits.insert(.notEnabled)
+                }
+                self.activateArea.accessibilityTraits = accessibilityTraits
                 
                 if let updatedTheme {
                     let _ = updatedTheme

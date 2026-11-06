@@ -34,6 +34,8 @@ func navigationBarButton(for item: UIBarButtonItem) -> NavigationBarComponent.Bu
         content = .node(node)
     } else if item.title == "___close" {
         content = .icon(imageName: "Navigation/Close")
+    } else if item.title == "___sort" {
+        content = .icon(imageName: "Navigation/Sort")
     } else if item.title == "___clear" {
         content = .icon(imageName: "Chat/Context Menu/Delete")
     } else if item.title == "___done" {

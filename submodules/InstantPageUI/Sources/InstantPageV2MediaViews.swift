@@ -35,7 +35,7 @@ final class MediaSpoilerDustOverlay {
     // which masks its supernode (this container) away in an expanding circle from the tap — clears blur +
     // dust TOGETHER and exposes the sharp media beneath, exactly like `ExtendedMediaOverlayNode`.
     let blurredImageNode: TransformImageNode?
-    // The media id the cover was built for; used so a positionally-reused view resets its reveal
+    // The media id the cover was built for; used so a reused view resets its reveal
     // state only when the underlying media actually changes (see `InstantPageV2MediaImageView`).
     let mediaId: EngineMedia.Id?
     private(set) var concealed: Bool = true

@@ -326,6 +326,14 @@ typedef NS_ENUM(int32_t, OngoingCallDataSavingWebrtc) {
 
 - (void)setIsMuted:(bool)isMuted;
 - (void)setIsLowBatteryLevel:(bool)isLowBatteryLevel;
+// Whether the device's power state lets this call send AV1 (call versions 10.0.0 and 11.0.0; other engines ignore it).
+- (void)setVideoSendAv1AllowedByPower:(bool)allowed;
+// Debug controls (the call screen's video debug overlay; call versions 10.0.0 and 11.0.0, other engines ignore them):
+// the camera sender's codec forced to `codecName` among the negotiated ones (nil or empty: the engine's own choice),
+// its bitrate cap in kbps (0: the default), and the engine's latest "video stats" line (nil before the first one).
+- (void)setVideoSendCodecOverride:(NSString * _Nullable)codecName;
+- (void)setVideoSendMaxBitrateKbps:(int32_t)kbps;
+- (NSString * _Nullable)videoStatsLine;
 - (void)setNetworkType:(OngoingCallNetworkTypeWebrtc)networkType;
 - (GroupCallDisposable * _Nonnull)addVideoOutputWithIsIncoming:(bool)isIncoming sink:(void (^_Nonnull)(CallVideoFrameData * _Nonnull))sink;
 - (void)makeIncomingVideoView:(void (^_Nonnull)(UIView<OngoingCallThreadLocalContextWebrtcVideoView> * _Nullable))completion;
@@ -379,8 +387,11 @@ typedef NS_ENUM(int32_t, OngoingGroupCallVideoContentType) {
     OngoingGroupCallVideoContentTypeGeneric,
     OngoingGroupCallVideoContentTypeScreencast,
     // A screencast captured in-app (ScreenCaptureKit, iOS 27): hardware H264 at level 5.2, up to 60 fps,
-    // 3 Mbit/s. Screencast (the ReplayKit broadcast) encodes as before.
+    // 2 Mbit/s. Screencast (the ReplayKit broadcast) encodes as before.
     OngoingGroupCallVideoContentTypeScreencastInApp,
+    // A main (camera) connection whose video is the in-app screen capture, encoded as ScreencastInApp
+    // is (the debug "screen share as camera"; GroupInstanceReferenceImpl only).
+    OngoingGroupCallVideoContentTypeGenericInAppScreenCapture,
 };
 
 typedef NS_ENUM(int32_t, OngoingGroupCallRequestedVideoQuality) {

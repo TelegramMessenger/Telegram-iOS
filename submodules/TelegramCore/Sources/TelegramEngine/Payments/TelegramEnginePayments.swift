@@ -220,6 +220,10 @@ public extension TelegramEngine {
             return _internal_getUniqueStarGift(account: self.account, slug: slug)
         }
         
+        public func requestStarGiftOnchainSalePayload(slug: String, action: StarGiftOnchainSaleAction) -> Signal<StarGiftOnchainSalePayload, StarGiftOnchainSaleError> {
+            return _internal_requestStarGiftOnchainSalePayload(account: self.account, slug: slug, action: action)
+        }
+
         public func cachedUniqueStarGift(slug: String) -> Signal<StarGift.UniqueGift?, NoError> {
             return _internal_cachedUniqueStarGift(account: self.account, slug: slug)
         }

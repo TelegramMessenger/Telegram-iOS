@@ -8,12 +8,13 @@ import TelegramUIPreferences
 import AccountContext
 import ContextUI
 
-/// The "Sort" bar button of a Display-bar screen (New Message): drawn as the glass bar draws its own text buttons
-/// (17 pt medium, the bar's primary colour, 12 pt at each side); a long press opens the sort menu as a context gesture.
+/// The "Sort" bar button of a Display-bar screen (New Message): the `Navigation/Sort` icon, drawn as the glass bar
+/// draws its own `___sort` icon buttons (tinted with the bar's primary colour, centred in at least 44 pt); a long press
+/// opens the sort menu as a context gesture.
 public final class ContactsSortButton: HighlightableButtonNode {
     private let referenceNode: ContextReferenceContentNode
     public let containerNode: ContextControllerSourceNode
-    private let textNode: ImmediateTextNode
+    private let iconNode: ASImageNode
 
     public var contextAction: ((ASDisplayNode, ContextGesture?) -> Void)?
 
@@ -21,13 +22,14 @@ public final class ContactsSortButton: HighlightableButtonNode {
         self.referenceNode = ContextReferenceContentNode()
         self.containerNode = ContextControllerSourceNode()
         self.containerNode.animateScale = false
-        self.textNode = ImmediateTextNode()
-        self.textNode.displaysAsynchronously = false
+        self.iconNode = ASImageNode()
+        self.iconNode.displaysAsynchronously = false
+        self.iconNode.isUserInteractionEnabled = false
 
         super.init()
 
         self.containerNode.addSubnode(self.referenceNode)
-        self.referenceNode.addSubnode(self.textNode)
+        self.referenceNode.addSubnode(self.iconNode)
         self.addSubnode(self.containerNode)
 
         self.containerNode.shouldBegin = { [weak self] _ in
@@ -51,22 +53,22 @@ public final class ContactsSortButton: HighlightableButtonNode {
         self.view.isOpaque = false
     }
 
-    private static let textInset: CGFloat = 12.0
+    private static let buttonSize = CGSize(width: 44.0, height: 44.0)
 
     public func update(theme: PresentationTheme, strings: PresentationStrings) {
-        self.textNode.attributedText = NSAttributedString(string: strings.Contacts_Sort, font: Font.medium(17.0), textColor: theme.rootController.navigationBar.primaryTextColor)
-        let size = self.textNode.updateLayout(CGSize(width: 100.0, height: 44.0))
-        self.textNode.frame = CGRect(origin: CGPoint(x: ContactsSortButton.textInset, y: floorToScreenPixels((44.0 - size.height) / 2.0)), size: size)
+        self.iconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Navigation/Sort"), color: theme.rootController.navigationBar.primaryTextColor)
+        let size = ContactsSortButton.buttonSize
+        let iconSize = self.iconNode.image?.size ?? CGSize()
+        self.iconNode.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - iconSize.width) / 2.0), y: floorToScreenPixels((size.height - iconSize.height) / 2.0)), size: iconSize)
 
-        self.containerNode.frame = CGRect(origin: CGPoint(), size: CGSize(width: size.width + ContactsSortButton.textInset * 2.0, height: 44.0))
+        self.containerNode.frame = CGRect(origin: CGPoint(), size: size)
         self.referenceNode.frame = self.containerNode.bounds
 
         self.accessibilityLabel = strings.Contacts_Sort
     }
 
     override public func calculateSizeThatFits(_ constrainedSize: CGSize) -> CGSize {
-        let size = self.textNode.updateLayout(CGSize(width: 100.0, height: 44.0))
-        return CGSize(width: max(44.0, size.width + ContactsSortButton.textInset * 2.0), height: 44.0)
+        return ContactsSortButton.buttonSize
     }
 }
 
@@ -81,8 +83,10 @@ public func contactsSortOrder(context: AccountContext) -> Signal<ContactsSortOrd
 }
 
 /// The sort menu's items: by last seen or by name, the current one checked. A choice is written to the settings
-/// (and `chosen` told), so every contact list follows it.
-public func contactsSortMenuItems(context: AccountContext, presentationData: PresentationData, chosen: ((ContactsSortOrder) -> Void)? = nil) -> Signal<[ContextMenuItem], NoError> {
+/// (and `chosen` told), so every contact list follows it. `displayedSortOrder` is the order the list shows when it
+/// differs from the setting (the contacts tab sorts by name under VoiceOver): VoiceOver reports that one as selected,
+/// while the check keeps following the setting.
+public func contactsSortMenuItems(context: AccountContext, presentationData: PresentationData, displayedSortOrder: ContactsSortOrder? = nil, chosen: ((ContactsSortOrder) -> Void)? = nil) -> Signal<[ContextMenuItem], NoError> {
     let updateSortOrder: (ContactsSortOrder) -> Void = { sortOrder in
         chosen?(sortOrder)
         let _ = updateContactSettingsInteractively(accountManager: context.sharedContext.accountManager, { current -> ContactSynchronizationSettings in
@@ -96,15 +100,16 @@ public func contactsSortMenuItems(context: AccountContext, presentationData: Pre
     }
     |> map { entry -> [ContextMenuItem] in
         let currentSettings = entry?.get(ContactSynchronizationSettings.self) ?? .defaultSettings
+        let accessibilitySortOrder = displayedSortOrder ?? currentSettings.sortOrder
         var items: [ContextMenuItem] = []
         items.append(.action(ContextMenuActionItem(text: presentationData.strings.Contacts_Sort_ByLastSeen, icon: { theme in return currentSettings.sortOrder == .presence ? generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor) : UIImage() }, action: { _, f in
             f(.default)
             updateSortOrder(.presence)
-        }, accessibilityIsSelected: currentSettings.sortOrder == .presence)))
+        }, accessibilityIsSelected: accessibilitySortOrder == .presence)))
         items.append(.action(ContextMenuActionItem(text: presentationData.strings.Contacts_Sort_ByName, icon: { theme in return currentSettings.sortOrder == .natural ? generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor) : UIImage() }, action: { _, f in
             f(.default)
             updateSortOrder(.natural)
-        }, accessibilityIsSelected: currentSettings.sortOrder == .natural)))
+        }, accessibilityIsSelected: accessibilitySortOrder == .natural)))
         return items
     }
 }

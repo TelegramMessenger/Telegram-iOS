@@ -18,6 +18,7 @@ import TelegramVoip
 import MetalEngine
 import DeviceAccess
 import LibYuvBinding
+import TelegramUIPreferences
 
 final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeProtocol {
     private struct PanGestureState {
@@ -93,7 +94,13 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
     private var notifyDismissedInteractivelyOnPanGestureApply: Bool = false
     
     private var signalQualityTimer: Foundation.Timer?
-    
+
+    // Debug Settings ▸ "Call video debug controls".
+    private var videoDebugOverlay: CallVideoDebugOverlayView?
+    private var videoDebugStatsLine: String?
+    private var videoDebugStatsDisposable: Disposable?
+    private var videoDebugOverlayArea: CGRect?
+
     init(
         sharedContext: SharedAccountContext,
         presentationData: PresentationData,
@@ -243,7 +250,25 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         })
         
         self.view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(self.panGesture(_:))))
-        
+
+        if sharedContext.immediateExperimentalUISettings.callVideoDebugControls, let callImpl = call as? PresentationCallImpl {
+            let videoDebugOverlay = CallVideoDebugOverlayView()
+            videoDebugOverlay.action = { [weak self] in
+                self?.presentVideoDebugControls()
+            }
+            self.videoDebugOverlay = videoDebugOverlay
+            self.containerView.addSubview(videoDebugOverlay)
+            self.updateVideoDebugOverlay()
+            self.videoDebugStatsDisposable = (callImpl.videoStatsLine()
+            |> deliverOnMainQueue).startStrict(next: { [weak self] line in
+                guard let self else {
+                    return
+                }
+                self.videoDebugStatsLine = line
+                self.updateVideoDebugOverlay()
+            })
+        }
+
         self.signalQualityTimer = Foundation.Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true, block: { [weak self] _ in
             guard let self else {
                 return
@@ -303,8 +328,85 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
         self.audioOutputCheckTimer?.invalidate()
         self.signalQualityTimer?.invalidate()
         self.applicationInForegroundDisposable?.dispose()
+        self.videoDebugStatsDisposable?.dispose()
     }
-    
+
+    private func updateVideoDebugOverlay() {
+        guard let videoDebugOverlay = self.videoDebugOverlay, let callImpl = self.call as? PresentationCallImpl else {
+            return
+        }
+        videoDebugOverlay.update(overrides: callImpl.videoSendOverrides, statsLine: self.videoDebugStatsLine)
+        if let area = self.videoDebugOverlayArea {
+            let height = videoDebugOverlay.layout(width: area.width)
+            videoDebugOverlay.frame = CGRect(origin: area.origin, size: CGSize(width: area.width, height: height))
+        }
+    }
+
+    // The controls apply to this phone's camera only; the peer decodes what arrives.
+    private func presentVideoDebugControls() {
+        guard let callImpl = self.call as? PresentationCallImpl else {
+            return
+        }
+        let presentationData = self.presentationData
+        let current = callImpl.videoSendOverrides
+        let actionSheet = ActionSheetController(presentationData: presentationData)
+        let bitrateTitle = current.maxBitrateKbps > 0 ? "\(current.maxBitrateKbps) kbps" : "default (1200)"
+        actionSheet.setItemGroups([
+            ActionSheetItemGroup(items: [
+                ActionSheetTextItem(title: "This phone's camera; call versions 10.0.0 and 11.0.0 only"),
+                ActionSheetButtonItem(title: "Codec: \(current.codec ?? "auto")", color: .accent, action: { [weak self, weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                    let options: [(String, OngoingCallVideoSendOverrides)] = ([nil, "AV1", "H265", "H264", "VP9", "VP8"] as [String?]).map { codec in
+                        var updated = current
+                        updated.codec = codec
+                        return (codec ?? "Auto", updated)
+                    }
+                    self?.presentVideoDebugChoices(title: "Send codec", options: options, current: current)
+                }),
+                ActionSheetButtonItem(title: "Max bitrate: \(bitrateTitle)", color: .accent, action: { [weak self, weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                    let options: [(String, OngoingCallVideoSendOverrides)] = ([0, 150, 300, 600, 1000, 1500, 2000, 3000, 5000] as [Int32]).map { kbps in
+                        var updated = current
+                        updated.maxBitrateKbps = kbps
+                        return (kbps > 0 ? "\(kbps) kbps" : "Default (1200 kbps)", updated)
+                    }
+                    self?.presentVideoDebugChoices(title: "Max send bitrate", options: options, current: current)
+                })
+            ]),
+            ActionSheetItemGroup(items: [
+                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                })
+            ])
+        ])
+        self.present?(actionSheet)
+    }
+
+    private func presentVideoDebugChoices(title: String, options: [(String, OngoingCallVideoSendOverrides)], current: OngoingCallVideoSendOverrides) {
+        let presentationData = self.presentationData
+        let actionSheet = ActionSheetController(presentationData: presentationData)
+        var items: [ActionSheetItem] = [ActionSheetTextItem(title: title)]
+        for (optionTitle, value) in options {
+            items.append(ActionSheetButtonItem(title: value == current ? "✓ \(optionTitle)" : optionTitle, color: .accent, action: { [weak self, weak actionSheet] in
+                actionSheet?.dismissAnimated()
+                guard let self, let callImpl = self.call as? PresentationCallImpl else {
+                    return
+                }
+                callImpl.setVideoSendOverrides(value)
+                self.updateVideoDebugOverlay()
+            }))
+        }
+        actionSheet.setItemGroups([
+            ActionSheetItemGroup(items: items),
+            ActionSheetItemGroup(items: [
+                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
+                    actionSheet?.dismissAnimated()
+                })
+            ])
+        ])
+        self.present?(actionSheet)
+    }
+
     func updateAudioOutputs(availableOutputs: [AudioSessionOutput], currentOutput: AudioSessionOutput?) {
         self.availableAudioOutputs = availableOutputs
         self.currentAudioOutput = currentOutput
@@ -855,7 +957,14 @@ final class CallControllerNodeV2: ViewControllerTracingNode, CallControllerNodeP
                 fold = division
             }
             self.callScreen.sideColumnBackButtonFrame = layout.sideColumnNavigationButtonFrame
-            self.callScreen.update(
+            if let videoDebugOverlay = self.videoDebugOverlay {
+                // Under the screen's top row (back button, title), across the band.
+                let sideInset: CGFloat = 16.0
+                self.videoDebugOverlayArea = CGRect(x: callScreenInsets.left + sideInset, y: callScreenInsets.top + 52.0, width: layout.size.width - callScreenInsets.left - callScreenInsets.right - sideInset * 2.0, height: 0.0)
+                self.updateVideoDebugOverlay()
+                self.containerView.bringSubviewToFront(videoDebugOverlay)
+            }
+self.callScreen.update(
                 size: layout.size,
                 insets: callScreenInsets,
                 interfaceOrientation: interfaceOrientation,

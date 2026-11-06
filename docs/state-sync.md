@@ -363,7 +363,16 @@ the latter. `replayFinalState` runs, in order:
    `addHolesFromPreviousState` adds, for each prepass start, a hole up to one below the batch's highest
    `.UpperHistoryBlock` id in that peer and namespace (`Int32.max` when the batch stored none there), in `.everywhere`
    and, from 1, in `.tag(.pinned)`; it adds none when that bound is below the start (the batch's top there is at or
-   below the start). `deletePossiblyDeliveredMessages` deletes for everyone each outgoing message that the final state
+   below the start). `applyLiveTypingDraftUpdates`: a message cancels its chat's live draft; when the draft was stored before the batch and
+   the message is by the draft's author, the message takes over its row (`withUpdatedCustomStableId`, in
+   `applyAddMessages`), also when the draft's last update comes in the same batch, and only one message per replay
+   does (`ReplayContext.liveTypingDraftStableIdsTakenByMessages`: a replay's messages can come in several add
+   operations). A message by the draft's author, or a stop (the local Stop button dates it by the server's clock),
+   ends the draft (`Transaction.markTypingDraftFinished`, in memory for 5 minutes, with the end's date plus 2 s after a
+   message, `liveTypingDraftMessageEndSlack`, or 5 s after a stop, `liveTypingDraftStopSlack`, which the local Stop button
+   records again when its request completes, stopping a draft that came back meanwhile); an update of an ended draft dated no later than that is dropped, and a
+   later one is a new draft (a bot can reuse a draft id). Recorded per key for the draft's own id, so a message in one topic does not
+   end another topic's draft (`LiveTypingDraftReplayTests`). `deletePossiblyDeliveredMessages` deletes for everyone each outgoing message that the final state
    confirmed (`updatedOutgoingUniqueMessageIds`) and whose unique id is in the caller's
    `removePossiblyDeliveredMessagesUniqueIds`. Fire-and-forget: `applyLangPackDifferences` and `applyUpdatedThemes`
    start account-manager transactions capturing copies (`[langPackDifferences = ...]`, `[updatedThemes = ...]`), never

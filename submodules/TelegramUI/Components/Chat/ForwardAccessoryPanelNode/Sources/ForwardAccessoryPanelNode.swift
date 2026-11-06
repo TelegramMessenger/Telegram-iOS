@@ -23,11 +23,14 @@ import AppBundle
 import ComponentFlow
 import AlertComponent
 
-func textStringForForwardedMessage(_ message: EngineRawMessage, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat) -> (text: NSAttributedString, entities: [MessageTextEntity], isMedia: Bool) {
+func textStringForForwardedMessage(_ message: EngineRawMessage, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, hideCaptions: Bool) -> (text: NSAttributedString, entities: [MessageTextEntity], isMedia: Bool) {
     for attribute in message.attributes {
         if let attribute = attribute as? RichTextMessageAttribute {
             return (attribute.instantPage.previewAttributedText(strings: strings, dateTimeFormat: dateTimeFormat, associatedMedia: { message.associatedMedia[$0].map(EngineMedia.init) }), [], false)
         }
+    }
+    if !hideCaptions, !message.text.isEmpty, message.media.contains(where: { $0 is TelegramMediaImage || $0 is TelegramMediaFile }) {
+        return (NSAttributedString(string: message.text), message.textEntitiesAttribute?.entities ?? [], false)
     }
     for media in message.media {
         switch media {
@@ -326,7 +329,7 @@ public final class ForwardAccessoryPanelNode: AccessoryPanelNode {
         var richAccessibilityText: String?
         if self.messages.count == 1 {
             title = self.strings.Conversation_ForwardOptions_ForwardTitleSingle
-            let (string, entities, _) = textStringForForwardedMessage(messages[0], strings: strings, dateTimeFormat: interfaceState.dateTimeFormat)
+            let (string, entities, _) = textStringForForwardedMessage(messages[0], strings: strings, dateTimeFormat: interfaceState.dateTimeFormat, hideCaptions: interfaceState.interfaceState.forwardOptionsState?.hideCaptions == true)
             if messages[0].attributes.contains(where: { $0 is RichTextMessageAttribute }) {
                 richAccessibilityText = "\(authors): \(instantPagePreviewPlainText(string))"
             }

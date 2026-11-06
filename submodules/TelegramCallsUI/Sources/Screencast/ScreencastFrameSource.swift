@@ -90,7 +90,9 @@ final class IpcScreencastFrameSource: ScreencastFrameSource {
 /// Lets several sources feed one screencast, one at a time: the first source to become active
 /// wins, a source that becomes active while another is winning is stopped, and only the
 /// winner's frames and audio reach the attached sink (two producers into one
-/// `addExternalAudioData` would garble the audio).
+/// `addExternalAudioData` would garble the audio). A loser that is still active (its stop had no
+/// effect) is stopped again whenever the arbiter takes the sources again, and takes over when the
+/// winner ends, so a running share never goes without a consumer.
 ///
 /// The arbiter attaches its own proxy sink to every source, which is what lets it stop a
 /// losing source. Activity changes are expected on the main queue; frames and audio may arrive
@@ -115,6 +117,8 @@ final class ScreencastSourceArbiter: ScreencastFrameSource {
 
     private struct State {
         var winnerIndex: Int?
+        /// The active sources, in the order they became active (the winner among them).
+        var activeIndices: [Int] = []
         var sink: ScreencastVideoSink?
         var audioData: ((Data) -> Void)?
     }
@@ -164,6 +168,15 @@ final class ScreencastSourceArbiter: ScreencastFrameSource {
             source.attach(sink: self.proxies[index], audioData: { [weak self] data in
                 self?.forwardAudio(data, fromSourceAt: index)
             })
+        }
+        // A loser that became active while the arbiter held no source was told to stop by a sink the
+        // source did not have, which did nothing; it is the proxy's again now.
+        let activeLosers = self.state.with { state in
+            return state.activeIndices.filter { $0 != state.winnerIndex }
+        }
+        for index in activeLosers {
+            self.log("frame source \(index) is still active while another share runs; stopping it")
+            self.sources[index].stop(sink: self.proxies[index])
         }
     }
 
@@ -239,37 +252,48 @@ final class ScreencastSourceArbiter: ScreencastFrameSource {
             case none
             case becameActive
             case becameInactive
+            /// The winner ended while another source was still active: that one is the share now.
+            case tookOver(Int)
             case refuse
         }
-        let action = self.state.with { state -> Action in
+        var action: Action = .none
+        let _ = self.state.modify { state in
+            var state = state
             if isActive {
-                if state.winnerIndex == nil {
-                    return .becameActive
-                } else if state.winnerIndex != sourceIndex {
-                    return .refuse
+                if !state.activeIndices.contains(sourceIndex) {
+                    state.activeIndices.append(sourceIndex)
                 }
-            } else if state.winnerIndex == sourceIndex {
-                return .becameInactive
+                if state.winnerIndex == nil {
+                    state.winnerIndex = sourceIndex
+                    action = .becameActive
+                } else if state.winnerIndex != sourceIndex {
+                    action = .refuse
+                }
+            } else {
+                state.activeIndices.removeAll(where: { $0 == sourceIndex })
+                if state.winnerIndex == sourceIndex {
+                    if let next = state.activeIndices.first {
+                        state.winnerIndex = next
+                        action = .tookOver(next)
+                    } else {
+                        state.winnerIndex = nil
+                        action = .becameInactive
+                    }
+                }
             }
-            return .none
+            return state
         }
         switch action {
         case .none:
             break
         case .becameActive:
-            let _ = self.state.modify { state in
-                var state = state
-                state.winnerIndex = sourceIndex
-                return state
-            }
             self.isActivePromise.set(true)
         case .becameInactive:
-            let _ = self.state.modify { state in
-                var state = state
-                state.winnerIndex = nil
-                return state
-            }
             self.isActivePromise.set(false)
+        case let .tookOver(index):
+            // A loser whose stop did not end its share (the extension kept broadcasting): its frames
+            // now reach the call instead of going nowhere, and the call's share goes on.
+            self.log("frame source \(index) takes over the share")
         case .refuse:
             self.log("frame source \(sourceIndex) became active while another share runs; stopping it")
             self.sources[sourceIndex].stop(sink: self.proxies[sourceIndex])
