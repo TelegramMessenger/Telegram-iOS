@@ -31,6 +31,10 @@ over wired headphones, where it stays an item of its own.
 composer's Text Size metrics (`ChatTextInputFontMetrics.swift`) against a real `ChatInputTextView` measurement. The
 panel links into a test bundle only because `LegacyComponents` declares `MediaPlayer`.
 
+`//submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode:ChatMessageTextBubbleContentNodeTests`
+covers where a sent text's node starts its flight from the input field (`sendTransitionTextOffsetY`): past one line
+with its last line on the field's (bottom of the field), a single line crossfading with its first line on the field's.
+
 `//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests` covers
 `peerInfoMessageChatDestination`, the chat that shared-media "View in Chat" opens. It is the chat the media tab
 *lists* — neither the peer the profile describes (a secret chat's profile describes the user, so use `data.chatPeer`)

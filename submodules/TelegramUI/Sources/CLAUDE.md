@@ -114,6 +114,11 @@ at once. Its text node draws off the main thread, after the frame it first appea
 the spot (`InteractiveTextNode.displayContentsImmediately()`), or a tall text flies in an empty bubble. A text of one
 line in the bubble still crossfades from the snapshot as it always has, also when the narrower input field wrapped it.
 The portal mirror above the input panel shows the same bubble at the same place, so it adds no copy of its own.
+Past one line the bubble's text also starts with its **last** line on the input field's last line (the bottom of the
+field, which a tall text is scrolled to), not its first on the field's first: the bubble's wider lines are fewer, so
+first lines kept together leave an empty band under the text, lines high for a tall text, that it slides down to
+close over the flight (`ChatMessageTextBubbleContentNode.sendTransitionTextOffsetY`). The one-line crossfade keeps the
+first lines together.
 
 **Invariant: the history list scrolls on the bubble's vertical curve**, or the new bubble drifts against its neighbours.
 - `ChatControllerLoadDisplayNode` passes the preset's `verticalListCurve` to `ListViewScrollToItem` (`.Custom` with the
