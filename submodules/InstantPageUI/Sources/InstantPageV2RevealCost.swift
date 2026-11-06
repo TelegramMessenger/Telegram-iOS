@@ -132,9 +132,14 @@ private func widthBudgetForCharCount(textItem: InstantPageTextItem, characterCou
 
 /// Table cells in the order `computeEntries` gives them their costs: rows top to bottom, cells left to right.
 private func tableCellsInRevealOrder(_ table: InstantPageV2TableItem) -> [InstantPageV2TableCell] {
-    let groupedByY = Dictionary(grouping: table.cells, by: { $0.frame.minY })
+    return tableCellIndicesInRevealOrder(table).map { table.cells[$0] }
+}
+
+/// The indices into `table.cells` of `tableCellsInRevealOrder`.
+private func tableCellIndicesInRevealOrder(_ table: InstantPageV2TableItem) -> [Int] {
+    let groupedByY = Dictionary(grouping: table.cells.indices, by: { table.cells[$0].frame.minY })
     return groupedByY.keys.sorted().flatMap { rowY in
-        (groupedByY[rowY] ?? []).sorted(by: { $0.frame.minX < $1.frame.minX })
+        (groupedByY[rowY] ?? []).sorted(by: { table.cells[$0].frame.minX < table.cells[$1].frame.minX })
     }
 }
 
@@ -240,14 +245,109 @@ public extension InstantPageV2RevealCostMap {
 }
 
 /// A streamed page's reveal position carried to its next layout. A new draft or the final message can be formatted or
-/// structured differently (bold that closes only at the end, lines that become a list), so the same count of
-/// ink-width points reveals different content; the position is carried by the characters of text it reveals, and
-/// what was shown stays shown. Within one layout it is the identity.
+/// structured differently (bold that closes only at the end, lines that become a list), and can add or drop blocks
+/// before the position (the final message quotes the prompt above the reply), so the same count of ink-width points
+/// reveals different content. What was shown stays shown, and nothing past it is shown at once but what was added
+/// before it:
+/// - when the item the position is in is continued in the new layout (`instantPageV2MatchItems`), the position is the
+///   same characters into that item, everything before the item revealed;
+/// - otherwise it is carried by the characters of text it reveals in reading order, and goes at least past the items
+///   before it that the new layout continues.
+///
+/// Within one layout it is the identity.
 public func instantPageV2RevealedCount(carrying revealedCount: Int, from previousMap: InstantPageV2RevealCostMap, layout previousLayout: InstantPageV2Layout, to map: InstantPageV2RevealCostMap, layout: InstantPageV2Layout) -> Int {
     let characters = previousMap.revealedCharacterCount(revealedCount: revealedCount, layout: previousLayout)
     // The progress into what follows the last whole character: part of a glyph, or of an item that is not text.
     let remainder = max(0, revealedCount - previousMap.revealedCount(forCharacterCount: characters, layout: previousLayout))
-    return min(map.total, map.revealedCount(forCharacterCount: characters, layout: layout) + remainder)
+    let byCharacters = min(map.total, map.revealedCount(forCharacterCount: characters, layout: layout) + remainder)
+    return min(map.total, revealedCountCarriedByItem(revealedCount, from: previousMap, layout: previousLayout, to: map, layout: layout, byCharacters: byCharacters))
+}
+
+private extension InstantPageV2RevealCostMap.Entry {
+    var range: (start: Int, end: Int) {
+        switch self {
+        case let .text(start, end), let .nonText(start, end), let .codeBlock(start, end):
+            return (start, end)
+        case let .details(start, end, _):
+            return (start, end)
+        case let .table(start, end, _, _):
+            return (start, end)
+        case let .thinking(start):
+            return (start, start)
+        }
+    }
+}
+
+private func revealedCountCarriedByItem(_ revealedCount: Int, from previousMap: InstantPageV2RevealCostMap, layout previousLayout: InstantPageV2Layout, to map: InstantPageV2RevealCostMap, layout: InstantPageV2Layout, byCharacters: Int) -> Int {
+    let oldItems = previousLayout.items
+    let newItems = layout.items
+    let oldEntries = previousMap.topLevelEntries
+    let newEntries = map.topLevelEntries
+    guard oldItems.count == oldEntries.count, newItems.count == newEntries.count else {
+        return byCharacters
+    }
+    // The item the position is in: the last one that costs anything and whose reveal has begun.
+    var cursorIndex: Int?
+    for i in 0 ..< oldEntries.count {
+        let range = oldEntries[i].range
+        if range.end > range.start && range.start < revealedCount {
+            cursorIndex = i
+        }
+    }
+    guard let cursorIndex else {
+        return byCharacters
+    }
+
+    var newIndexForOld: [Int?] = Array(repeating: nil, count: oldItems.count)
+    for (newIndex, oldIndex) in instantPageV2MatchItems(from: oldItems, to: newItems).enumerated() {
+        if let oldIndex {
+            newIndexForOld[oldIndex] = newIndex
+        }
+    }
+
+    // How far into the new item `newIndex` the reveal of old item `oldIndex` reaches, `progress` points into it; nil
+    // for a container, whose content the characters carry.
+    func carried(from oldIndex: Int, progress: Int, to newIndex: Int) -> Int? {
+        let oldRange = oldEntries[oldIndex].range
+        let newRange = newEntries[newIndex].range
+        let newCost = newRange.end - newRange.start
+        func inText(_ oldText: InstantPageTextItem, _ newText: InstantPageTextItem) -> Int {
+            let isComplete = progress >= oldRange.end - oldRange.start
+            let characters = isComplete ? textCharacterCount(oldText) : charCountForWidthBudget(textItem: oldText, widthBudget: progress)
+            let remainder = isComplete ? 0 : max(0, progress - widthBudgetForCharCount(textItem: oldText, characterCount: characters))
+            return min(newCost, widthBudgetForCharCount(textItem: newText, characterCount: characters) + remainder)
+        }
+        switch (oldItems[oldIndex], newItems[newIndex]) {
+        case let (.text(oldText), .text(newText)):
+            return inText(oldText.textItem, newText.textItem)
+        case let (.codeBlock(oldBlock), .codeBlock(newBlock)):
+            return inText(oldBlock.textItem, newBlock.textItem)
+        case (.details, _), (.table, _):
+            return nil
+        default:
+            return min(newCost, progress)
+        }
+    }
+
+    if let newIndex = newIndexForOld[cursorIndex] {
+        let newStart = newEntries[newIndex].range.start
+        if let within = carried(from: cursorIndex, progress: revealedCount - oldEntries[cursorIndex].range.start, to: newIndex) {
+            return newStart + within
+        }
+        return max(byCharacters, newStart)
+    }
+    // The item the position is in is gone: what was shown of the last item before it that the new layout continues
+    // stays shown.
+    for oldIndex in stride(from: cursorIndex - 1, through: 0, by: -1) {
+        guard let newIndex = newIndexForOld[oldIndex] else {
+            continue
+        }
+        let oldRange = oldEntries[oldIndex].range
+        let newStart = newEntries[newIndex].range.start
+        let within = carried(from: oldIndex, progress: oldRange.end - oldRange.start, to: newIndex) ?? 0
+        return max(byCharacters, newStart + within)
+    }
+    return byCharacters
 }
 
 public extension InstantPageV2Layout {
@@ -650,18 +750,20 @@ private func applyTableReveal(tableView: InstantPageV2TableView, start: Int, end
         }
     }
 
-    // Recurse into each cell sub-view (each non-nil cell map corresponds to a cellSubView,
-    // in the order they were registered when InstantPageV2TableView was constructed:
-    // cell-sub-views are added in iteration order of `item.cells` for cells with subLayout).
-    var cellSubViewIndex = 0
-    for row in rows {
-        for cellMap in row.cells {
-            if let cellMap, cellSubViewIndex < tableView.cellSubViews.count {
-                let cellSubView = tableView.cellSubViews[cellSubViewIndex]
-                cellSubView.applyReveal(revealedCount: revealedCount, costMap: cellMap, animated: animated)
-                cellSubViewIndex += 1
-            }
+    // Recurse into each cell's sub-view. The cell maps are in reveal order (`tableCellIndicesInRevealOrder`);
+    // the sub-views are in `item.cells` order, one per cell with a sub-layout. The two differ for a
+    // right-to-left table (its frames are flipped) and for a spanning cell (it is listed when its span ends),
+    // so each map goes to its own cell's view, not to the next view in line.
+    var viewIndexByCellIndex: [Int: Int] = [:]
+    for (cellIndex, cell) in tableView.item.cells.enumerated() where cell.subLayout != nil {
+        viewIndexByCellIndex[cellIndex] = viewIndexByCellIndex.count
+    }
+    let cellMaps = rows.flatMap { $0.cells }
+    for (cellIndex, cellMap) in zip(tableCellIndicesInRevealOrder(tableView.item), cellMaps) {
+        guard let cellMap, let viewIndex = viewIndexByCellIndex[cellIndex], viewIndex < tableView.cellSubViews.count else {
+            continue
         }
+        tableView.cellSubViews[viewIndex].applyReveal(revealedCount: revealedCount, costMap: cellMap, animated: animated)
     }
 
     // Apply the row-mask on contentView. The mask exposes rows [0 ... lastRevealedRowIndex].
