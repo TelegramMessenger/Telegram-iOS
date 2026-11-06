@@ -37,6 +37,13 @@ constants.
 - The fold cannot be driven from the command line (`simctl` has no posture command); unfolded checks need the
   Simulator window.
 
+While the app hides the status bar (context menus, the media and story viewers) the system reports the status corner
+without the status: only the camera's block (folded portrait: the live 84x174, the table's 84x170, becomes 84x82), and
+a status bar frame of zero. That report fits the posture too, and taking it moved the layout behind the overlay (#147).
+The window keeps what it had with the status bar shown instead, as other iPhones keep their table's insets: the last
+settled report for the posture (`IPhoneDuoShownStatusBarReports`, the table before there is one) and the status bar's
+height (`visibleStatusBarHeights`). Hosted layouts (`reservedCornersForHostedLayout`) share the main window's reports.
+
 ## Layout API (Display, ViewControllerComponent)
 
 - `layout.reservedCorners`, `layout.sideStrip(edge:)`: the blocks, and a side whose inset exists only because of them.
@@ -229,6 +236,6 @@ other device stays byte-identical; the band helpers above are built that way.
   (the story camera's dual-camera front preview: on UP a bottom corner keeps to the shutter, as where the 9:16
   viewfinder fits),
   `//submodules/Display:DisplayTests` (`CenteredAlertSideInsetsTests`:
-  a centred alert's band per posture),
+  a centred alert's band per posture; `DuoHiddenStatusBarTests`: the status corner kept while the status bar is hidden),
   `//submodules/TelegramCallsUI:TelegramCallsUITests` (`VideoChatParticipantsSideInsetsTests`: a group call's
   portrait participants column, video grid and rows, keeps each side's own inset beside folded portrait's strip, #140).

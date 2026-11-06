@@ -138,13 +138,13 @@ private func deviceSafeInsets(deviceMetrics: DeviceMetrics, windowSize: CGSize) 
 /// taken on its own, because the two sides need not be equal. Every other device keeps the per-model
 /// table, whose values the layout has been tuned against.
 /// Also carries the corner blocks (see `iPhoneDuoReservedArea`) and the fold.
-private func windowReservedArea(hostView: WindowHostView, deviceMetrics: DeviceMetrics, windowSize: CGSize, orientation: UIInterfaceOrientation) -> WindowReservedArea {
+private func windowReservedArea(hostView: WindowHostView, deviceMetrics: DeviceMetrics, windowSize: CGSize, orientation: UIInterfaceOrientation, shownStatusBarReports: IPhoneDuoShownStatusBarReports) -> WindowReservedArea {
     if DeviceMetrics.hasMultipleDisplays {
         // The system's insets and status block, while they describe the window's posture; the live values lag behind
         // rotations and folds, and the table's settled ones stand in meanwhile. Postures the table does not list keep
-        // the live insets.
+        // the live insets. While the app hides the status bar, the report it had shown stands in.
         let systemInsets = hostView.systemSafeAreaInsets
-        let duoArea = iPhoneDuoReservedArea(windowSize: windowSize, orientation: orientation, systemSafeInsets: systemInsets, systemOcclusions: iPhoneDuoSystemReportIsSettled ? hostView.activeOcclusions : [])
+        let duoArea = shownStatusBarReports.reservedArea(windowSize: windowSize, orientation: orientation, systemSafeInsets: systemInsets, systemOcclusions: hostView.activeOcclusions, isSettled: iPhoneDuoSystemReportIsSettled, time: CACurrentMediaTime())
         let safeInsets = duoArea.safeInsets ?? UIEdgeInsets(top: systemInsets.top, left: systemInsets.left, bottom: 0.0, right: systemInsets.right)
         return WindowReservedArea(safeInsets: safeInsets, reservedCorners: duoArea.corners, division: iPhoneDuoDivision(windowSize: windowSize, reported: hostView.activeDivision))
     }
@@ -347,7 +347,9 @@ public final class WindowHostView {
     
     /// The bounds of the display the window is currently on (they follow the interface orientation).
     fileprivate var currentScreenSize: CGSize? {
-        return self.eventView.window?.windowScene?.screen.bounds.size
+        // `eventView` is the window itself, whose `window` is nil. Read on multi-display devices only.
+        let window = (self.eventView as? UIWindow) ?? self.eventView.window
+        return window?.windowScene?.screen.bounds.size
     }
 }
 
@@ -466,6 +468,9 @@ public class Window1 {
     /// display and orientation (keyed by the display's current bounds), so the layout keeps the
     /// status bar's space while the app hides it, as the per-model table does on other devices.
     private var visibleStatusBarHeights: [ScreenBoundsKey: CGFloat] = [:]
+    /// Multi-display devices only: the status corner reported with the status bar shown, which the layout keeps while
+    /// the app hides it (`IPhoneDuoShownStatusBarReports`).
+    private let shownStatusBarReports: IPhoneDuoShownStatusBarReports
         
     private var shouldNotAnimateLikelyKeyboardAutocorrectionSwitch: Bool = false
     
@@ -553,7 +558,12 @@ public class Window1 {
         
         let isLandscape = boundsSize.width > boundsSize.height
         let orientation: UIInterfaceOrientation = self.hostView.currentInterfaceOrientation()
-        let reservedArea = windowReservedArea(hostView: self.hostView, deviceMetrics: self.deviceMetrics, windowSize: boundsSize, orientation: orientation)
+        let shownStatusBarReports = IPhoneDuoShownStatusBarReports()
+        self.shownStatusBarReports = shownStatusBarReports
+        if self.hostView.eventView === registeredMainWindow {
+            registeredMainWindowShownStatusBarReports = shownStatusBarReports
+        }
+        let reservedArea = windowReservedArea(hostView: self.hostView, deviceMetrics: self.deviceMetrics, windowSize: boundsSize, orientation: orientation, shownStatusBarReports: shownStatusBarReports)
         let onScreenNavigationHeight = windowOnScreenNavigationHeight(hostView: self.hostView, deviceMetrics: self.deviceMetrics, isLandscape: isLandscape)
         
         self.windowLayout = WindowLayout(size: boundsSize, metrics: layoutMetricsForWindowSize(size: boundsSize, orientation: orientation), statusBarHeight: statusBarHeight, forceInCallStatusBarText: self.forceInCallStatusBarText, inputHeight: 0.0, reservedArea: reservedArea, onScreenNavigationHeight: onScreenNavigationHeight, upperKeyboardInputPositionBound: nil, inVoiceOver: isVoiceOverRunningForLayout)
@@ -1121,7 +1131,7 @@ public class Window1 {
                 self?.updateSystemInsets()
             })
         }
-        self.updateLayout { $0.update(size: value, metrics: layoutMetricsForWindowSize(size: value, orientation: orientation), reservedArea: windowReservedArea(hostView: self.hostView, deviceMetrics: self.deviceMetrics, windowSize: value, orientation: self.hostView.currentInterfaceOrientation()), forceInCallStatusBarText: self.forceInCallStatusBarText, transition: transition, overrideTransition: true) }
+        self.updateLayout { $0.update(size: value, metrics: layoutMetricsForWindowSize(size: value, orientation: orientation), reservedArea: windowReservedArea(hostView: self.hostView, deviceMetrics: self.deviceMetrics, windowSize: value, orientation: self.hostView.currentInterfaceOrientation(), shownStatusBarReports: self.shownStatusBarReports), forceInCallStatusBarText: self.forceInCallStatusBarText, transition: transition, overrideTransition: true) }
         if let statusBarHost = self.statusBarHost, !statusBarHost.isApplicationInForeground {
             self.layoutSubviews(force: true)
         }
@@ -1141,7 +1151,7 @@ public class Window1 {
         // (measured: a 100% CPU hang on unfolding iPhone Duo). Only a real change may touch it.
         let current = self.updatingLayout?.layout ?? self.windowLayout
         let size = current.size
-        let reservedArea = windowReservedArea(hostView: self.hostView, deviceMetrics: self.deviceMetrics, windowSize: size, orientation: self.hostView.currentInterfaceOrientation())
+        let reservedArea = windowReservedArea(hostView: self.hostView, deviceMetrics: self.deviceMetrics, windowSize: size, orientation: self.hostView.currentInterfaceOrientation(), shownStatusBarReports: self.shownStatusBarReports)
         let onScreenNavigationHeight = windowOnScreenNavigationHeight(hostView: self.hostView, deviceMetrics: self.deviceMetrics, isLandscape: size.width > size.height)
         if reservedArea == current.reservedArea && onScreenNavigationHeight == current.onScreenNavigationHeight {
             return
@@ -1337,6 +1347,14 @@ public class Window1 {
             isHidden = statusBar.isHidden
         }
         
+        // Before the host applies it: the safe-area change that follows must find the layout keeping the shown report.
+        // Noted on every device; only multi-display devices read it.
+        if self.shownStatusBarReports.updateStatusBarHidden(isHidden, time: CACurrentMediaTime()), DeviceMetrics.hasMultipleDisplays {
+            // Shown again: the system's report trails the status bar by a layout pass; read it once it has settled.
+            DispatchQueue.main.asyncAfter(deadline: .now() + iPhoneDuoShownStatusBarSettleDelay + 0.05, execute: { [weak self] in
+                self?.updateSystemInsets()
+            })
+        }
         self.hostView.updateStatusBar(style, isHidden, transition)
     }
     
