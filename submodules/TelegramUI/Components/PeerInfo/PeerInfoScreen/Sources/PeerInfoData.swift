@@ -287,8 +287,6 @@ final class TelegramGlobalSettings {
     let notificationAuthorizationStatus: AccessType
     let notificationWarningSuppressed: Bool
     let notificationExceptions: NotificationExceptionsList?
-    /// Contacts access is off while contacts sync is on, and the warning was not dismissed: Settings ▸ Contacts shows
-    /// "!" (`contactsPermissionWarning`).
     let contactsWarning: Bool
     let inAppNotificationSettings: InAppNotificationSettings
     let privacySettings: AccountPrivacySettings?
@@ -863,8 +861,6 @@ private func peerInfoPersonalOrLinkedChannel(context: AccountContext, peerId: En
     |> distinctUntilChanged
 }
 
-/// Whether Settings ▸ Contacts shows "!": contacts access is neither allowed nor limited while contacts sync is on,
-/// and the permission warning has not been dismissed (it was the Contacts tab's badge).
 private func contactsPermissionWarning(context: AccountContext) -> Signal<Bool, NoError> {
     return combineLatest(
         DeviceAccess.authorizationStatus(subject: .contacts),
