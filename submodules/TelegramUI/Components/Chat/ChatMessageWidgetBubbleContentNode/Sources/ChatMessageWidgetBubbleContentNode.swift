@@ -321,6 +321,10 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
             let enabled = chatMessageWidgetRenderingEnabled()
             let renderable = enabled && !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let heightKey = AnyHashable(item.message.stableId)
+            // A standalone preview of a message not sent yet (a Mini App's Share Message sheet): the widget runs as an
+            // inline result's preview does (sdk-v1 §2.16), cut off at `MessageWidgetPreviewLayout.maximumBubbleHeight`.
+            // Every such message has the same made-up id, so it keeps no cached height and no storage of its own.
+            let isPreview = item.presentationData.isPreview
 
             var incoming = item.message.effectivelyIncoming(item.context.account.peerId)
             if let subject = item.associatedData.subject, case let .messageOptions(_, _, info) = subject, case .forward = info {
@@ -457,24 +461,31 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     registry.maxMessageLength = Int(item.context.userLimits.maxMessageLength)
                     // SDK v1 §2.9: the app's UI language (a code the runtime cannot read as BCP 47 becomes en-US).
                     registry.locale = item.presentationData.strings.baseLanguageCode
-                    // SDK v1 §2.8 and §5.4: the widget's storage is this message's, kept by the store and written into the
-                    // message's derived data; where the id is not the message's own (the admin log, a preview) it stays
-                    // in memory, apart from the message's. One sink per message (stable id), following its id from
-                    // pending to sent; set on every pass, for widgets made in it.
-                    let persists = messageWidgetStoragePersists(associatedData: item.associatedData, isPreview: item.presentationData.isPreview)
-                    let storageKey = MessageWidgetStorageStore.Key(accountPeerId: item.context.account.peerId, message: item.message.id, persists: persists)
-                    let storageWriter: MessageWidgetStorageWriter? = persists ? MessageWidgetEngineStorageWriter(engine: item.context.engine) : nil
-                    let storageSink: MessageWidgetStorageSink
-                    if let current = self?.storageSink, current.owner == heightKey {
-                        current.update(key: storageKey, writer: storageWriter)
-                        storageSink = current
+                    if isPreview {
+                        // SDK v1 §2.16: a preview's storage starts empty and is never kept (the runtime ignores both
+                        // anyway); nothing is preloaded under the made-up id and nothing commits.
+                        registry.storage = .empty
+                        registry.onStorageCommit = nil
                     } else {
-                        storageSink = MessageWidgetStorageSink(owner: heightKey, key: storageKey, writer: storageWriter)
-                        self?.storageSink = storageSink
-                    }
-                    registry.storage = MessageWidgetStorageStore.shared.preload(storageKey, storedAttributes: item.message.attributes)
-                    registry.onStorageCommit = { commit in
-                        storageSink.commit(commit)
+                        // SDK v1 §2.8 and §5.4: the widget's storage is this message's, kept by the store and written into
+                        // the message's derived data; where the id is not the message's own (the admin log, a forward or
+                        // reply preview) it stays in memory, apart from the message's. One sink per message (stable id),
+                        // following its id from pending to sent; set on every pass, for widgets made in it.
+                        let persists = messageWidgetStoragePersists(associatedData: item.associatedData, isPreview: false)
+                        let storageKey = MessageWidgetStorageStore.Key(accountPeerId: item.context.account.peerId, message: item.message.id, persists: persists)
+                        let storageWriter: MessageWidgetStorageWriter? = persists ? MessageWidgetEngineStorageWriter(engine: item.context.engine) : nil
+                        let storageSink: MessageWidgetStorageSink
+                        if let current = self?.storageSink, current.owner == heightKey {
+                            current.update(key: storageKey, writer: storageWriter)
+                            storageSink = current
+                        } else {
+                            storageSink = MessageWidgetStorageSink(owner: heightKey, key: storageKey, writer: storageWriter)
+                            self?.storageSink = storageSink
+                        }
+                        registry.storage = MessageWidgetStorageStore.shared.preload(storageKey, storedAttributes: item.message.attributes)
+                        registry.onStorageCommit = { commit in
+                            storageSink.commit(commit)
+                        }
                     }
                     // Another message's stable id (the node was recycled) destroys the runtime, and the requests its
                     // widget has in flight with it. SDK v1 §2.3, §2.4, §5.1: the chat's palette and its message text.
@@ -487,9 +498,17 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     // context, another widget: a forward's echo replaced by the server's message); its state is handed to the
                     // running widget as a change.
                     if let widget {
-                        let wallet = MessageWidgetWalletAvailability.isReady(accountId: item.context.account.peerId.id._internalGetInt64Value())
-                        registry.context = messageWidgetContext(widget: widget, chatPeer: item.message.peers[item.message.id.peerId].flatMap(EnginePeer.init), accountPeer: item.associatedData.accountPeer, accountPeerId: item.context.account.peerId, wallet: wallet)
-                        self?.laidOutWallet = wallet
+                        if isPreview {
+                            // As `MessageWidgetPreviewNode`'s: no viewer, no chat type, no wallet, its flags ignored. The
+                            // bridge's handlers below stay inert: the runtime lets a preview post only `ready`, and the
+                            // preview takes no touches.
+                            registry.context = MessageWidgetContext(isPreview: true)
+                            self?.laidOutWallet = nil
+                        } else {
+                            let wallet = MessageWidgetWalletAvailability.isReady(accountId: item.context.account.peerId.id._internalGetInt64Value())
+                            registry.context = messageWidgetContext(widget: widget, chatPeer: item.message.peers[item.message.id.peerId].flatMap(EnginePeer.init), accountPeer: item.associatedData.accountPeer, accountPeerId: item.context.account.peerId, wallet: wallet)
+                            self?.laidOutWallet = wallet
+                        }
                         registry.state = MessageWidgetState(chatData: widget.chatData, publicData: widget.publicData)
                     }
                     // Not asked when it may not run: the pass then ends with no widget, which destroys a running one
@@ -497,7 +516,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     if renderable {
                         // A fixed height is the most the widget's document may be, so a stopped widget's badge, at the
                         // document's bottom, stays inside the clip. Handed over on every pass, so an edit of the anchors reaches it.
-                        registry.maximumHeight = anchors.height > 0 ? MessageWidgetBubbleSize.height(anchors: anchors, reported: nil, cached: nil) : MessageWidgetBubbleSize.maximumHeight
+                        registry.maximumHeight = MessageWidgetPreviewLayout.bubbleHeightLimit(anchors.height > 0 ? MessageWidgetBubbleSize.height(anchors: anchors, reported: nil, cached: nil) : MessageWidgetBubbleSize.maximumHeight, isPreview: isPreview)
                         registry.contentSafeArea = contentSafeArea
                         if registry.size(path: ChatMessageWidgetBubbleContentNode.path, source: source, width: widgetWidth) != nil {
                             reported = registry.reportedHeight(path: ChatMessageWidgetBubbleContentNode.path, source: source)
@@ -507,10 +526,12 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                         }
                     }
                     registry.endPass()
-                    if anchors.height <= 0, let reported {
-                        MessageWidgetHeightCache.shared.set(reported, anchor: reportedAnchor, for: heightKey)
+                    if !isPreview {
+                        if anchors.height <= 0, let reported {
+                            MessageWidgetHeightCache.shared.set(reported, anchor: reportedAnchor, for: heightKey)
+                        }
+                        cached = MessageWidgetHeightCache.shared.height(for: heightKey)
                     }
-                    cached = MessageWidgetHeightCache.shared.height(for: heightKey)
                 }
                 let showsPill = !renderable || failedToStart
                 if failedToStart {
@@ -526,7 +547,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     isDark: presentationData.theme.theme.overallDarkAppearance
                 )
                 let pillLayout = UnsupportedContentPill.layout(strings: pillStrings, colors: pillColors, constrainedWidth: maximumWidgetWidth)
-                let widgetHeight = showsPill ? pillLayout.size.height : MessageWidgetBubbleSize.height(anchors: anchors, reported: reported, cached: cached)
+                let widgetHeight = showsPill ? pillLayout.size.height : MessageWidgetPreviewLayout.bubbleHeightLimit(MessageWidgetBubbleSize.height(anchors: anchors, reported: reported, cached: cached), isPreview: isPreview)
                 let showsPlaceholder = !showsPill && anchors.height <= 0 && reported == nil && cached == nil
 
                 let contentWidth = (showsPill ? pillLayout.size.width : widgetWidth) + bubbleInsets.left + bubbleInsets.right

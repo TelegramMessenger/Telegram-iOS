@@ -386,7 +386,8 @@ private final class WebAppMessagePreviewSheetComponent: CombinedComponent {
                     )),
                     style: .glass,
                     backgroundColor: .color(theme.list.blocksBackgroundColor),
-                    followContentSizeChanges: false,
+                    // A widget's preview changes height once the widget reports it.
+                    followContentSizeChanges: true,
                     clipsContent: true,
                     isScrollEnabled: false,
                     animateOut: animateOut

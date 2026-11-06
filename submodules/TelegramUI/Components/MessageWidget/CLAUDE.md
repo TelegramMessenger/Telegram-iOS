@@ -548,11 +548,18 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   - **Layout off main.** The gallery strip lays out off main (the vertical list on main, in CoreList's pass), so a row's
     layout uses only the anchors and the height passed in, and the widget boots in the item's apply. A height report arrives one main-queue turn after the pass, never inside
     a list's apply.
-  - **Elsewhere.** With the kill switch engaged, a widget result draws as any other result. The Mini App share preview
-    (`WebAppMessagePreviewScreen`) draws the message the result sends, in the chat's widget bubble with its text and
-    buttons. Its standalone item is outside any list, so it marks its message node visible itself and passes
-    `makeChatMessagePreviewItem(requestUpdate:)`, which the bubble's `requestMessageUpdate` (a new height) reaches; the
-    screen then lays the preview out again (a version bump makes the item unequal).
+  - **Elsewhere.** With the kill switch engaged, a widget result draws as any other result.
+  - **The Mini App share preview** (`WebAppMessagePreviewScreen`) draws the message the result sends, in the chat's
+    widget bubble with its text and buttons. The bubble runs any widget under `ChatPresentationData.isPreview` as a
+    preview: context `MessageWidgetContext(isPreview: true)` (the runtime lets it post only `ready`, gives it no input
+    and an empty storage it never keeps), no storage sink and no height cache, since every standalone preview message
+    has the same made-up id. A taller widget is cut off at `MessageWidgetPreviewLayout.maximumBubbleHeight` (240 pt),
+    never scaled (the user's call): the limit is the widget's `maximumHeight` too, so its document ends at the cut
+    (`bubbleHeightLimit`, `testAStandalonePreviewCutsATallWidgetOffAt240`). Its standalone item is outside any list, so
+    it marks its message node visible itself and passes `makeChatMessagePreviewItem(requestUpdate:)`, which the
+    bubble's `requestMessageUpdate` (a new height) reaches; the screen then lays the preview out again (a version bump
+    makes the item unequal) and the sheet follows its content's size (`followContentSizeChanges`). With the kill switch
+    engaged the bubble shows the pill.
   - **Tests.** Pinned by `ChatContextResultWidgetTests` (TelegramCore), `MessageWidgetPreviewLayoutTests` and
     `WidgetHarnessPreviewTests` (`Fixtures/preview/widget-preview.html`). The two panels live in TelegramUI, which has no
     test target.
