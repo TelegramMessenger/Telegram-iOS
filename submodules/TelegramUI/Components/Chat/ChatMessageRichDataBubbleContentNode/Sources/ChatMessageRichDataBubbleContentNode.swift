@@ -1249,6 +1249,12 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                     boundingSize.height = max(boundingSize.height, 1.0 + frame.maxY + 6.0)
                 }
 
+                // Reactions under a trailing audio row take the music message's larger gap (8pt): the
+                // row brings no bottom padding of its own, so the 3pt inset meant to follow a text line
+                // left them ~4pt under the cover.
+                // Not when "Show more" follows the row: the status then trails the link's text line.
+                let reactionsFollowAudioRow = lastTextLineFrame == nil && (pageLayout.map(instantPageV2EndsWithAudioRow) ?? false)
+
                 var statusSuggestedWidthAndContinue: (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation) -> ChatMessageDateAndStatusNode))?
                 if let statusType = statusType {
                     var isReplyThread = false
@@ -1273,7 +1279,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
                         dateLayoutInput = .standalone(reactionSettings: item.presentationData.isPreview ? nil : inlineReactionSettings)
                     } else {
                         let trailingWidthToMeasure: CGFloat = lastTextLineFrame.map { $0.maxX - pageLayoutHorizontalInset } ?? 10000.0
-                        dateLayoutInput = .trailingContent(contentWidth: trailingWidthToMeasure, reactionSettings: ChatMessageDateAndStatusNode.TrailingReactionSettings(displayInline: shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions), preferAdditionalInset: false))
+                        dateLayoutInput = .trailingContent(contentWidth: trailingWidthToMeasure, reactionSettings: ChatMessageDateAndStatusNode.TrailingReactionSettings(displayInline: shouldDisplayInlineDateReactions(message: EngineMessage(item.message), isPremium: item.associatedData.isPremium, forceInline: item.associatedData.forceInlineReactions), preferAdditionalInset: reactionsFollowAudioRow))
                     }
 
                     statusSuggestedWidthAndContinue = statusLayout(ChatMessageDateAndStatusNode.Arguments(
