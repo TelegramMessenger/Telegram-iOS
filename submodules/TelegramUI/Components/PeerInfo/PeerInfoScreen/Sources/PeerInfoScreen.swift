@@ -1029,7 +1029,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                             })
                         })))
                         
-                        if message.isCopyProtected() || isCopyProtected {
+                        if message.isCopyProtected() || isCopyProtected || message.containsSecretMedia {
                             
                         } else if message.id.peerId.namespace != Namespaces.Peer.SecretChat {
                             items.append(.action(ContextMenuActionItem(text: strings.Conversation_ContextMenuForward, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Forward"), color: theme.contextMenu.primaryColor) }, action: { c, f in
@@ -2990,6 +2990,9 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 }
                 // The music strip arriving or leaving changes the header's height, and the page moves with it.
                 if self.hasProfileMusic(data: previousData) != self.hasProfileMusic(data: data) {
+                    infoUpdated = true
+                }
+                if previousData?.agentState != data.agentState {
                     infoUpdated = true
                 }
             }
@@ -5759,7 +5762,8 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                     wasAdded = true
                 }
                 
-                if wasAdded && transition.isAnimated && (self.isSettings || self.isMyProfile) && !self.state.isEditing {
+                let fadesIn = wasAdded && transition.isAnimated && (self.isSettings || self.isMyProfile || sectionId == AnyHashable(InfoSection.agentProviders)) && !self.state.isEditing
+                if fadesIn {
                     sectionNode.alpha = 0.0
                     transition.updateAlpha(node: sectionNode, alpha: self.underHeaderContentsAlpha, delay: 0.1)
                 }
@@ -5770,16 +5774,17 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                         contentHeight -= 16.0
                     }
                 }
-                let sectionHeight = sectionNode.update(context: self.context, width: sectionWidth, safeInsets: UIEdgeInsets(), hasCorners: !insets.left.isZero, presentationData: self.presentationData, items: sectionItems, transition: transition)
+                let sectionHeight = sectionNode.update(context: self.context, width: sectionWidth, safeInsets: UIEdgeInsets(), hasCorners: !insets.left.isZero, presentationData: self.presentationData, items: sectionItems, transition: fadesIn ? .immediate : transition)
                 let sectionFrame = CGRect(origin: CGPoint(x: insets.left, y: contentHeight), size: CGSize(width: sectionWidth, height: sectionHeight))
-                if additive {
+                if fadesIn {
+                    sectionNode.frame = sectionFrame
+                } else if additive {
                     transition.updateFrameAdditive(node: sectionNode, frame: sectionFrame)
                 } else {
                     transition.updateFrame(node: sectionNode, frame: sectionFrame)
                 }
                 
-                if wasAdded && transition.isAnimated && (self.isSettings || self.isMyProfile) && !self.state.isEditing {
-                } else {
+                if !fadesIn {
                     transition.updateAlpha(node: sectionNode, alpha: self.state.isEditing ? 0.0 : self.underHeaderContentsAlpha)
                 }
                 if !sectionHeight.isZero && !self.state.isEditing {

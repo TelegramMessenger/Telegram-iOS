@@ -196,16 +196,45 @@ public func chatListFilterPredicate(filter: ChatListFilterData, accountPeerId: E
     })
 }
 
-public func chatListViewForLocation(chatListLocation: ChatListControllerLocation, location: ChatListNodeLocation, account: Account, shouldLoadCanMessagePeer: Bool) -> Signal<ChatListNodeViewUpdate, NoError> {
+/// The chat list's temporary "Show Unread" mode: the chats of `base` (every chat of the group when nil) that have
+/// something unread, a mention included. A folder's own `excludeRead` cannot express it: a folder's included and pinned
+/// chats bypass its rules (`ChatListFilterPredicate.includes`), so the mode moves them into the `include` closure,
+/// where the unread rule applies to them too. Pinned chats lose their pinned place while the mode is on.
+func chatListUnreadOnlyFilterPredicate(base: ChatListFilterPredicate?) -> ChatListFilterPredicate {
+    let messageTagSummary = ChatListMessageTagSummaryResultCalculation(addCount: ChatListMessageTagSummaryResultComponent(tag: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud), subtractCount: ChatListMessageTagActionsSummaryResultComponent(type: PendingMessageActionType.consumeUnseenPersonalMessage, namespace: Namespaces.Message.Cloud))
+    return ChatListFilterPredicate(includePeerIds: Set(), excludePeerIds: base?.excludePeerIds ?? Set(), pinnedPeerIds: [], messageTagSummary: messageTagSummary, includeAdditionalPeerGroupIds: base?.includeAdditionalPeerGroupIds ?? [], include: { peer, isMuted, isUnread, isContact, messageTagSummaryResult in
+        if !isUnread && messageTagSummaryResult != true {
+            return false
+        }
+        guard let base else {
+            return true
+        }
+        let includePeerId: PeerId
+        if let associatedPeerId = peer.associatedPeerId, peer.associatedPeerOverridesIdentity {
+            includePeerId = associatedPeerId
+        } else {
+            includePeerId = peer.id
+        }
+        if base.pinnedPeerIds.contains(peer.id) || base.includePeerIds.contains(includePeerId) {
+            return true
+        }
+        return base.include(peer, isMuted, isUnread, isContact, messageTagSummaryResult)
+    })
+}
+
+public func chatListViewForLocation(chatListLocation: ChatListControllerLocation, location: ChatListNodeLocation, account: Account, shouldLoadCanMessagePeer: Bool, unreadOnly: Bool = false) -> Signal<ChatListNodeViewUpdate, NoError> {
     let accountPeerId = account.peerId
-    
+
     switch chatListLocation {
     case let .chatList(groupId):
-        let filterPredicate: ChatListFilterPredicate?
+        var filterPredicate: ChatListFilterPredicate?
         if let filter = location.filter, case let .filter(_, _, _, data) = filter {
             filterPredicate = chatListFilterPredicate(filter: data, accountPeerId: account.peerId)
         } else {
             filterPredicate = nil
+        }
+        if unreadOnly {
+            filterPredicate = chatListUnreadOnlyFilterPredicate(base: filterPredicate)
         }
         
         switch location {

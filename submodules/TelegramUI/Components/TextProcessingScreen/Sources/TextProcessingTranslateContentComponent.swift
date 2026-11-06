@@ -76,9 +76,23 @@ final class TextProcessingTranslateContentComponent: Component {
         var resultUpdated: (((language: String, text: ComposedRichMessage?, textCorrectionRanges: [Range<Int>])?) -> Void)?
         var promptTextUpdated: (() -> Void)?
         
-        fileprivate(set) var emojify: Bool = false
+        fileprivate(set) var emojify: Bool = false {
+            didSet {
+                if self.emojify != oldValue {
+                    self.parametersUpdated?()
+                }
+            }
+        }
         fileprivate(set) var isSourceTextExpanded: Bool = false
-        fileprivate(set) var style: TelegramComposeAIMessageMode.StyleReference = .neutral
+        fileprivate(set) var style: TelegramComposeAIMessageMode.StyleReference = .neutral {
+            didSet {
+                if self.style != oldValue {
+                    self.parametersUpdated?()
+                }
+            }
+        }
+        /// The style or the emoji choice changed, whether or not a result is being produced for it.
+        var parametersUpdated: (() -> Void)?
         var displayStyleTooltip: Bool = false
         
         fileprivate(set) var isProcessing: Bool = false {
@@ -99,7 +113,22 @@ final class TextProcessingTranslateContentComponent: Component {
         }
         var nonPremiumFloodTriggeredUpdated: ((Bool) -> Void)?
         
+        /// The language to translate to at first, instead of the one guessed from the text.
+        fileprivate(set) var initialLanguage: String?
+        
         init() {
+        }
+        
+        /// Starts from these parameters (a chat's saved "Always use in this chat" ones), before the content is first
+        /// laid out. A custom prompt is not restored: the field it is typed in starts empty.
+        func restore(language: String?, emojify: Bool, style: TelegramComposeAIMessageMode.StyleReference) {
+            self.initialLanguage = language
+            self.emojify = emojify
+            if case .prompt = style {
+                self.style = .neutral
+            } else {
+                self.style = style
+            }
         }
     }
 
@@ -282,7 +311,8 @@ final class TextProcessingTranslateContentComponent: Component {
                     self.processDisposable = (component.context.engine.messages.composeAIMessage(
                         text: component.inputText,
                         mode: mappedMode
-                    ) |> deliverOnMainQueue).startStrict(next: { [weak self] processedText in
+                    )
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] processedText in
                         guard let self, let component = self.component else {
                             return
                         }
@@ -387,11 +417,18 @@ final class TextProcessingTranslateContentComponent: Component {
                         }
                     }
                     
+                    if let initialLanguage = component.externalState.initialLanguage, !initialLanguage.isEmpty {
+                        toLanguage = initialLanguage
+                    }
                     component.externalState.result = (toLanguage, nil, [])
                     self.beginTranslationIfNecessary(reset: false, force: false)
                 case let .stylize(isComposeWithAI):
                     if isComposeWithAI {
                         component.externalState.result = ("", nil, [])
+                    } else if component.externalState.style != .neutral || component.externalState.emojify {
+                        // Restored parameters: the text is rewritten with them right away.
+                        component.externalState.result = ("", nil, [])
+                        self.beginTranslationIfNecessary(reset: false, force: false)
                     } else {
                         component.externalState.result = ("", component.inputText, [])
                     }

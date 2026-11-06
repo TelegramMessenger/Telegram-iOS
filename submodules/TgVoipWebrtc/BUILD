@@ -159,6 +159,17 @@ sources = glob([
     "tgcalls/tgcalls/desktop_capturer/**",
 ])
 
+# AV1 in InstanceV2ReferenceImpl: the SVT-AV1 encoder and its OBU helpers, in the app and in tgcalls_core. Bazel defines
+# TGCALLS_ENABLE_AV1 for both; Telegram-Mac's Package.swift build does not, and excludes these files.
+av1_sources = [
+    "tgcalls/tgcalls/av1/Av1DeviceGate.cpp",
+    "tgcalls/tgcalls/av1/Av1EncoderFallback.cpp",
+    "tgcalls/tgcalls/av1/Av1Obu.cpp",
+    "tgcalls/tgcalls/av1/Av1SendCodec.cpp",
+    "tgcalls/tgcalls/av1/Av1VideoCodecFactories.cpp",
+    "tgcalls/tgcalls/av1/SvtAv1Encoder.cpp",
+]
+
 sources = glob([
     "Sources/**/*.m",
     "Sources/**/*.mm",
@@ -217,11 +228,13 @@ sources = glob([
     "tgcalls/tgcalls/VideoCaptureInterfaceImpl.cpp",
 
     "tgcalls/tgcalls/group/GroupAudioCapturePostProcessor.cpp",
+    "tgcalls/tgcalls/group/GroupExternalAudio.cpp",
     "tgcalls/tgcalls/group/GroupFrameTransformer.cpp",
     "tgcalls/tgcalls/group/GroupInstanceCustomImpl.cpp",
     "tgcalls/tgcalls/group/GroupInstanceReferenceImpl.cpp",
     "tgcalls/tgcalls/group/GroupJoinPayloadInternal.cpp",
     "tgcalls/tgcalls/group/GroupNetworkManager.cpp",
+    "tgcalls/tgcalls/group/ScreencastSendParameters.cpp",
 
     "tgcalls/tgcalls/v2/ContentNegotiation.cpp",
     "tgcalls/tgcalls/v2/DirectNetworkingImpl.cpp",
@@ -230,6 +243,7 @@ sources = glob([
     "tgcalls/tgcalls/v2/InstanceV2CompatImpl.cpp",
     "tgcalls/tgcalls/v2/InstanceV2ReferenceImpl.cpp",
     "tgcalls/tgcalls/v2/MtProtoDtlsTransport.cpp",
+    "tgcalls/tgcalls/v2/VideoStatsLog.cpp",
     "tgcalls/tgcalls/v2wasm/ReferenceCallCore.cpp",
     "tgcalls/tgcalls/v2wasm/SignalingFraming.cpp",
     "tgcalls/tgcalls/v2wasm/CoreGzip.cpp",
@@ -249,7 +263,7 @@ sources = glob([
     "tgcalls/tgcalls/v2/SignalingSctpConnection.cpp",
     "tgcalls/tgcalls/v2/CustomDcSctpSocket.cpp",
     "tgcalls/tgcalls/v2/SignalingTranslator.cpp",
-]
+] + av1_sources
 
 # Broadcast audio (the broadcast-out-of-tgcalls work, Plan 3): outside tgcalls, compiled into the app and into the host
 # library `broadcast_audio_core` below. tgcalls never includes it.
@@ -302,6 +316,7 @@ objc_library(
         "-DWEBRTC_POSIX",
         "-DRTC_ENABLE_VP9",
         "-DTGVOIP_NAMESPACE=tgvoip_webrtc",
+        "-DTGCALLS_ENABLE_AV1=1",
         "-std=c++17",
         "-w",
         #"-Werror",
@@ -320,6 +335,7 @@ objc_library(
         "//third-party/libyuv",
         "//third-party/td:TdBinding",
         "//third-party/wamr:wamr",
+        "//third-party/svt-av1:svt_av1",
     ],
     sdk_frameworks = [
         "Foundation",
@@ -364,9 +380,123 @@ cc_test(
     deps = [":tgcalls_core"],
 )
 
+av1_test_copts = [
+    "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
+    "-Ithird-party/webrtc/webrtc",
+    "-Ithird-party/webrtc/dependencies",
+    "-Ithird-party/webrtc/absl",
+    "-Ithird-party/libyuv",
+    "-DRTC_ENABLE_VP9",
+    "-DTGCALLS_ENABLE_AV1=1",
+    "-DNDEBUG",
+    "-std=c++17",
+    "-w",
+] + select({
+    "@platforms//os:linux": ["-DWEBRTC_LINUX", "-DWEBRTC_POSIX"],
+    "//conditions:default": ["-DWEBRTC_MAC", "-DWEBRTC_POSIX"],
+})
+
+av1_test_linkopts = select({
+    "@platforms//os:linux": ["-lpthread", "-lm", "-ldl"],
+    "//conditions:default": ["-framework", "CoreFoundation", "-framework", "Security"],
+})
+
+cc_test(
+    name = "svt_av1_encoder_test",
+    srcs = ["tgcalls/tgcalls/av1/SvtAv1EncoderTest.cpp"],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "av1_round_trip_test",
+    srcs = ["tgcalls/tgcalls/av1/Av1RoundTripTest.cpp"],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    deps = [":tgcalls_core"],
+)
+
+# The VideoToolbox AV1 decoder's core for the host test; the app compiles the same file through the platform/darwin
+# glob above.
+cc_library(
+    name = "av1_videotoolbox_decoder",
+    srcs = ["tgcalls/tgcalls/platform/darwin/Av1VideoToolboxDecoder.cpp"],
+    hdrs = ["tgcalls/tgcalls/platform/darwin/Av1VideoToolboxDecoder.h"],
+    copts = av1_test_copts,
+    linkopts = [
+        "-framework", "VideoToolbox",
+        "-framework", "CoreMedia",
+        "-framework", "CoreVideo",
+        "-framework", "CoreFoundation",
+    ],
+    deps = [":tgcalls_core"],
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+cc_test(
+    name = "av1_videotoolbox_decoder_test",
+    srcs = ["tgcalls/tgcalls/av1/Av1VideoToolboxDecoderTest.cpp"],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    deps = [
+        ":av1_videotoolbox_decoder",
+        ":tgcalls_core",
+    ],
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
+cc_test(
+    name = "av1_encoder_fallback_test",
+    srcs = ["tgcalls/tgcalls/av1/Av1EncoderFallbackTest.cpp"],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "av1_platform_factories_test",
+    srcs = ["tgcalls/tgcalls/av1/Av1PlatformFactoriesTest.cpp"],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "av1_send_codec_test",
+    srcs = ["tgcalls/tgcalls/av1/Av1SendCodecTest.cpp"],
+    copts = av1_test_copts,
+    linkopts = av1_test_linkopts,
+    deps = [":tgcalls_core"],
+)
+
 cc_test(
     name = "content_negotiation_test",
     srcs = ["tgcalls/tgcalls/v2/ContentNegotiationTest.cpp"],
+    copts = [
+        "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
+        "-Ithird-party/webrtc/webrtc",
+        "-Ithird-party/webrtc/dependencies",
+        "-Ithird-party/webrtc/absl",
+        "-Ithird-party/libyuv",
+        "-DRTC_ENABLE_VP9",
+        "-DNDEBUG",
+        "-std=c++17",
+        "-w",
+    ] + select({
+        "@platforms//os:linux": ["-DWEBRTC_LINUX", "-DWEBRTC_POSIX"],
+        "//conditions:default": ["-DWEBRTC_MAC", "-DWEBRTC_POSIX"],
+    }),
+    linkopts = select({
+        "@platforms//os:linux": ["-lpthread", "-lm", "-ldl"],
+        "//conditions:default": ["-framework", "CoreFoundation", "-framework", "Security"],
+    }),
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "video_stats_log_test",
+    srcs = ["tgcalls/tgcalls/v2/VideoStatsLogTest.cpp"],
     copts = [
         "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
         "-Ithird-party/webrtc/webrtc",
@@ -413,8 +543,80 @@ cc_test(
 )
 
 cc_test(
+    name = "screencast_send_parameters_test",
+    srcs = ["tgcalls/tgcalls/group/ScreencastSendParametersTest.cpp"],
+    copts = [
+        "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
+        "-Ithird-party/webrtc/webrtc",
+        "-Ithird-party/webrtc/dependencies",
+        "-Ithird-party/webrtc/absl",
+        "-Ithird-party/libyuv",
+        "-DRTC_ENABLE_VP9",
+        "-DNDEBUG",
+        "-std=c++17",
+        "-w",
+    ] + select({
+        "@platforms//os:linux": ["-DWEBRTC_LINUX", "-DWEBRTC_POSIX"],
+        "//conditions:default": ["-DWEBRTC_MAC", "-DWEBRTC_POSIX"],
+    }),
+    linkopts = select({
+        "@platforms//os:linux": ["-lpthread", "-lm", "-ldl"],
+        "//conditions:default": ["-framework", "CoreFoundation", "-framework", "Security"],
+    }),
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
     name = "group_frame_transformer_test",
     srcs = ["tgcalls/tgcalls/group/GroupFrameTransformerTest.cpp"],
+    copts = [
+        "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
+        "-Ithird-party/webrtc/webrtc",
+        "-Ithird-party/webrtc/dependencies",
+        "-Ithird-party/webrtc/absl",
+        "-Ithird-party/libyuv",
+        "-DRTC_ENABLE_VP9",
+        "-DNDEBUG",
+        "-std=c++17",
+        "-w",
+    ] + select({
+        "@platforms//os:linux": ["-DWEBRTC_LINUX", "-DWEBRTC_POSIX"],
+        "//conditions:default": ["-DWEBRTC_MAC", "-DWEBRTC_POSIX"],
+    }),
+    linkopts = select({
+        "@platforms//os:linux": ["-lpthread", "-lm", "-ldl"],
+        "//conditions:default": ["-framework", "CoreFoundation", "-framework", "Security"],
+    }),
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "screencast_probing_test",
+    srcs = ["tgcalls/tgcalls/group/ScreencastProbingTest.cpp"],
+    copts = [
+        "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
+        "-Ithird-party/webrtc/webrtc",
+        "-Ithird-party/webrtc/dependencies",
+        "-Ithird-party/webrtc/absl",
+        "-Ithird-party/libyuv",
+        "-DRTC_ENABLE_VP9",
+        "-DNDEBUG",
+        "-std=c++17",
+        "-w",
+    ] + select({
+        "@platforms//os:linux": ["-DWEBRTC_LINUX", "-DWEBRTC_POSIX"],
+        "//conditions:default": ["-DWEBRTC_MAC", "-DWEBRTC_POSIX"],
+    }),
+    linkopts = select({
+        "@platforms//os:linux": ["-lpthread", "-lm", "-ldl"],
+        "//conditions:default": ["-framework", "CoreFoundation", "-framework", "Security"],
+    }),
+    deps = [":tgcalls_core"],
+)
+
+cc_test(
+    name = "group_external_audio_test",
+    srcs = ["tgcalls/tgcalls/group/GroupExternalAudioTest.cpp"],
     copts = [
         "-I{}/tgcalls/tgcalls".format("submodules/TgVoipWebrtc"),
         "-Ithird-party/webrtc/webrtc",
@@ -478,11 +680,13 @@ cc_library(
         "tgcalls/tgcalls/VideoCaptureInterfaceImpl.cpp",
 
         "tgcalls/tgcalls/group/GroupAudioCapturePostProcessor.cpp",
+        "tgcalls/tgcalls/group/GroupExternalAudio.cpp",
         "tgcalls/tgcalls/group/GroupFrameTransformer.cpp",
         "tgcalls/tgcalls/group/GroupInstanceCustomImpl.cpp",
         "tgcalls/tgcalls/group/GroupInstanceReferenceImpl.cpp",
         "tgcalls/tgcalls/group/GroupJoinPayloadInternal.cpp",
         "tgcalls/tgcalls/group/GroupNetworkManager.cpp",
+        "tgcalls/tgcalls/group/ScreencastSendParameters.cpp",
 
         "tgcalls/tgcalls/v2/ContentNegotiation.cpp",
         "tgcalls/tgcalls/v2/DirectNetworkingImpl.cpp",
@@ -491,6 +695,7 @@ cc_library(
         "tgcalls/tgcalls/v2/InstanceV2CompatImpl.cpp",
         "tgcalls/tgcalls/v2/InstanceV2ReferenceImpl.cpp",
         "tgcalls/tgcalls/v2/MtProtoDtlsTransport.cpp",
+        "tgcalls/tgcalls/v2/VideoStatsLog.cpp",
         "tgcalls/tgcalls/v2wasm/ReferenceCallCore.cpp",
         "tgcalls/tgcalls/v2wasm/SignalingFraming.cpp",
         "tgcalls/tgcalls/v2wasm/CoreGzip.cpp",
@@ -510,7 +715,7 @@ cc_library(
         "tgcalls/tgcalls/v2/SignalingSctpConnection.cpp",
         "tgcalls/tgcalls/v2/SignalingTranslator.cpp",
     "tgcalls/tgcalls/v2/CustomDcSctpSocket.cpp",
-    ],
+    ] + av1_sources,
     copts = [
         "-I{}/tgcalls/tgcalls".format(package_name()),
         "-Ithird-party/webrtc/webrtc",
@@ -529,6 +734,7 @@ cc_library(
         # so the harness can reproduce field failures. NEVER add this to the
         # objc_library: customParameters come from the server.
         "-DTGCALLS_ALLOW_TEST_KNOBS=1",
+        "-DTGCALLS_ENABLE_AV1=1",
         "-std=c++17",
         "-w",
     ] + select({
@@ -542,6 +748,7 @@ cc_library(
         "//third-party/rnnoise:rnnoise",
         "//third-party/libyuv",
         "//third-party/wamr:wamr",
+        "//third-party/svt-av1:svt_av1",
     ] + select({
         ":is_macos": ["//third-party/webrtc:webrtc_platform_helpers"],
         "//conditions:default": [],

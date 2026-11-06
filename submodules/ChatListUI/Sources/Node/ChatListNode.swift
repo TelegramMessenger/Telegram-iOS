@@ -1338,7 +1338,9 @@ public final class ChatListNode: ListViewImpl {
     var appliedChatListFilterSignal: Signal<ChatListFilter?, NoError> {
         return self.appliedChatListFilterValue.get()
     }
-    private let chatListLocation = ValuePromise<ChatListNodeLocation>()
+    private let chatListLocation = ValuePromise<ChatListNodeLocationRequest>()
+    /// The temporary "Show Unread" mode: only the chats of the current filter that have something unread.
+    public private(set) var isUnreadOnly: Bool = false
     private let chatListDisposable = MetaDisposable()
     private var activityStatusesDisposable: Disposable?
     
@@ -1970,8 +1972,9 @@ public final class ChatListNode: ListViewImpl {
         
         let chatListViewUpdate = self.chatListLocation.get()
         |> distinctUntilChanged
-        |> mapToSignal { listLocation -> Signal<(ChatListNodeViewUpdate, ChatListFilter?), NoError> in
-            return chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
+        |> mapToSignal { request -> Signal<(ChatListNodeViewUpdate, ChatListFilter?), NoError> in
+            let listLocation = request.location
+            return chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: request.unreadOnly)
             |> map { update in
                 return (update, listLocation.filter)
             }
@@ -3447,7 +3450,8 @@ public final class ChatListNode: ListViewImpl {
                     }
                     
                     var pinnedOverscroll = false
-                    if case .chatList = strongSelf.mode {
+                    // The side list doesn't colour its pinned rows, nor the header above them.
+                    if case .chatList = strongSelf.mode, !strongSelf.isSideList {
                         let entryCount = transition.chatListView.filteredEntries.count
                         if entryCount >= 1 {
                             for i in 0 ..< 3 {
@@ -3797,7 +3801,16 @@ public final class ChatListNode: ListViewImpl {
     
     private func setChatListLocation(_ location: ChatListNodeLocation) {
         self.currentLocation = location
-        self.chatListLocation.set(location)
+        self.chatListLocation.set(ChatListNodeLocationRequest(location: location, unreadOnly: self.isUnreadOnly))
+    }
+    
+    /// Turns the "Show Unread" mode on or off, reloading the list from its top.
+    public func setIsUnreadOnly(_ value: Bool) {
+        if self.isUnreadOnly == value {
+            return
+        }
+        self.isUnreadOnly = value
+        self.setChatListLocation(.initial(count: 50, filter: self.chatListFilter))
     }
     
     private func relativeUnreadChatListIndex(position: EngineChatList.RelativePosition) -> Signal<EngineChatList.Item.Index?, NoError> {
@@ -3940,7 +3953,7 @@ public final class ChatListNode: ListViewImpl {
                         shouldLoadCanMessagePeer = false
                     }
                     
-                    let _ = (chatListViewForLocation(chatListLocation: .chatList(groupId: groupId), location: .initial(count: 10, filter: filter), account: self.context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer)
+                    let _ = (chatListViewForLocation(chatListLocation: .chatList(groupId: groupId), location: .initial(count: 10, filter: filter), account: self.context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: self.isUnreadOnly)
                     |> take(1)
                     |> deliverOnMainQueue).startStandalone(next: { update in
                         let items = update.list.items
@@ -4377,6 +4390,11 @@ func chatListItemTags(location: ChatListControllerLocation, accountPeerId: Engin
 }
 
 /// The account's premium for the rows, and the chat side list's parent peer for its "All Messages" row.
+private struct ChatListNodeLocationRequest: Equatable {
+    let location: ChatListNodeLocation
+    let unreadOnly: Bool
+}
+
 private struct ChatListNodeAccountPeerState: Equatable {
     var isPremium: Bool
     var parentPeer: EngineRenderedPeer?

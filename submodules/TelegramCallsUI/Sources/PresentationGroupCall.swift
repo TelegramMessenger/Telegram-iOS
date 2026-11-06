@@ -576,6 +576,21 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
 
     private var screencastIPCContext: ScreencastIPCContext?
+    /// This call's handle on the in-app ScreenCaptureKit capture (iOS 27, killswitch on), fixed at init. A
+    /// private call upgraded to this conference hands its running share to it.
+    private(set) var screencastCaptureKitSource: ScreencastCaptureKitSource?
+    /// The screen share is captured in-app with ScreenCaptureKit; the entry points present its picker.
+    var usesScreenCaptureKit: Bool {
+        return self.screencastCaptureKitSource != nil
+    }
+    /// The last isActive of the screencast source, so a share that became this call's before it had its
+    /// call info can start once it has.
+    private var isScreencastSourceActive: Bool = false
+    /// The engines of the main connection and of an in-app share, set when the main connection is created.
+    private var engineSelection: GroupCallEngineSelection?
+    /// The running share goes out as the main connection's camera video (`GroupCallEngineSelection
+    /// .sendsScreenAsCamera`), not on a share connection.
+    private var isSharingScreenAsCamera: Bool = false
 
     private struct SsrcMapping {
         var peerId: EnginePeer.Id
@@ -1151,19 +1166,31 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             }
         }
 
+        let appConfiguration = self.accountContext.currentAppConfiguration.with({ $0 })
         var useIPCContext = false
-        if let data = self.accountContext.currentAppConfiguration.with({ $0 }).data, let value = data["ios_use_inprocess_screencast"] as? Double {
+        if let data = appConfiguration.data, let value = data["ios_use_inprocess_screencast"] as? Double {
             useIPCContext = value != 0.0
         }
-        
+
         let embeddedBroadcastImplementationTypePath = self.accountContext.sharedContext.basePath + "/broadcast-coordination-type-v2"
-        
+
         let screencastIPCContext: ScreencastIPCContext
-        if useIPCContext {
+        if ScreencastCaptureKit.isEnabled(appConfiguration: appConfiguration), let captureKitSource = ScreencastCaptureKit.makeSource() {
+            // In-app capture. A broadcast from the extension (if iOS still offers one) arrives through the
+            // shared buffer, so it is listened to as well; the arbiter lets one of them run at a time. There
+            // is no extension-side instance on this path, whatever ios_use_inprocess_screencast says.
+            self.screencastCaptureKitSource = captureKitSource
+            let source = ScreencastSourceArbiter(sources: [
+                captureKitSource,
+                IpcScreencastFrameSource(basePath: self.accountContext.sharedContext.basePath + "/broadcast-coordination")
+            ])
+            screencastIPCContext = ScreencastInProcessIPCContext(source: source, capturesInApp: true, isConference: self.isConference, e2eContext: self.e2eContext)
+            let _ = try? "legacy".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
+        } else if useIPCContext {
             screencastIPCContext = ScreencastEmbeddedIPCContext(basePath: self.accountContext.sharedContext.basePath)
             let _ = try? "ipc".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
         } else {
-            screencastIPCContext = ScreencastInProcessIPCContext(basePath: self.accountContext.sharedContext.basePath, isConference: self.isConference, e2eContext: self.e2eContext)
+            screencastIPCContext = ScreencastInProcessIPCContext(source: IpcScreencastFrameSource(basePath: self.accountContext.sharedContext.basePath + "/broadcast-coordination"), capturesInApp: false, isConference: self.isConference, e2eContext: self.e2eContext)
             let _ = try? "legacy".write(toFile: embeddedBroadcastImplementationTypePath, atomically: true, encoding: .utf8)
         }
         self.screencastIPCContext = screencastIPCContext
@@ -1174,6 +1201,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
             guard let self else {
                 return
             }
+            self.isScreencastSourceActive = isActive
             if isActive {
                 self.requestScreencast()
             } else {
@@ -1811,18 +1839,32 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     
                     // The PeerConnection-based GroupInstanceReferenceImpl is opt-in through
                     // Debug Settings ▸ "Group calls: reference engine" (any build); the
-                    // ios_calls_group_reference_impl app-config flag can turn it on as well.
-                    var useReferenceImpl = self.accountContext.sharedContext.immediateExperimentalUISettings.groupCallReferenceEngine
+                    // ios_calls_group_reference_impl app-config flag can turn it on as well. A large voice chat's
+                    // listener on the reference engine plays broadcast through the listener session all the same;
+                    // that pairing has not been run on a real call. Rules: GroupCallEngineSelection.
+                    var appConfigReferenceEngine = false
                     if let data = self.accountContext.currentAppConfiguration.with({ $0 }).data, let value = data["ios_calls_group_reference_impl"] as? Double, value != 0.0 {
-                        useReferenceImpl = true
+                        appConfigReferenceEngine = true
                     }
-                    // Stream-audio calls (an RTC live story's viewer; RTMP streams have no engine) keep the custom
-                    // engine whatever the debug default above or the server flag say: the reference engine has no
-                    // connection modes (its `setConnectionMode` does nothing), and a stream's viewer is always a
-                    // broadcast listener. A large voice chat's listener on the reference engine plays broadcast through
-                    // the listener session all the same; that pairing has not been run on a real call.
-                    if self.isStream {
-                        useReferenceImpl = false
+                    let experimentalSettings = self.accountContext.sharedContext.immediateExperimentalUISettings
+                    let engineSelection = GroupCallEngineSelection.resolve(
+                        debugReferenceEngine: experimentalSettings.groupCallReferenceEngine,
+                        appConfigReferenceEngine: appConfigReferenceEngine,
+                        debugScreenAsCamera: experimentalSettings.groupCallScreenShareAsCamera,
+                        isStream: self.isStream
+                    )
+                    self.engineSelection = engineSelection
+                    let useReferenceImpl = engineSelection.usesReferenceEngine
+                    let mainVideoContentType: OngoingGroupCallContext.VideoContentType
+                    if !self.isVideoEnabled {
+                        mainVideoContentType = .none
+                    } else if engineSelection.sendsScreenAsCamera && self.usesScreenCaptureKit {
+                        mainVideoContentType = .genericInAppScreenCapture
+                    } else {
+                        mainVideoContentType = .generic
+                    }
+                    if engineSelection.usesReferenceEngine {
+                        Logger.shared.log("GroupCall", "engine: reference\(engineSelection.sendsScreenAsCamera ? ", screen share as camera" : "")")
                     }
 
                     genericCallContext = .call(OngoingGroupCallContext(audioSessionActive: contextAudioSessionActive, video: self.videoCapturer, requestMediaChannelDescriptions: { [weak self] ssrcs, completion in
@@ -1843,7 +1885,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                                 self.requestCall(movingFromBroadcastToRtc: false)
                             }
                         }
-                    }, outgoingAudioBitrateKbit: outgoingAudioBitrateKbit,videoContentType: self.isVideoEnabled ? .generic : .none, enableNoiseSuppression: false, disableAudioInput: self.isStream, enableSystemMute: self.accountContext.sharedContext.immediateExperimentalUISettings.experimentalCallMute, useReferenceImpl: useReferenceImpl, prioritizeVP8: prioritizeVP8, logPath: allocateCallLogPath(account: self.account), onMutedSpeechActivityDetected: { [weak self] value in
+                    }, outgoingAudioBitrateKbit: outgoingAudioBitrateKbit,videoContentType: mainVideoContentType, enableNoiseSuppression: false, disableAudioInput: self.isStream, enableSystemMute: self.accountContext.sharedContext.immediateExperimentalUISettings.experimentalCallMute, useReferenceImpl: useReferenceImpl, prioritizeVP8: prioritizeVP8, logPath: allocateCallLogPath(account: self.account), onMutedSpeechActivityDetected: { [weak self] value in
                         Queue.mainQueue().async {
                             guard let self else {
                                 return
@@ -2259,6 +2301,14 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         default:
             if case let .established(callInfo, _, _, _, initialState) = internalState {
                 self.summaryInfoState.set(.single(SummaryInfoState(info: callInfo)))
+
+                if self.usesScreenCaptureKit && self.isScreencastSourceActive && !self.hasScreencast {
+                    // The in-app share became this call's before it had its call info (handed over by
+                    // the private call this conference was upgraded from, or started before the join
+                    // completed): requestScreencast returned then, and the source stays active, so it
+                    // would never be asked again.
+                    self.requestScreencast()
+                }
                 
                 var stateValue = self.stateValue
                 
@@ -2916,6 +2966,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
 
         self.genericCallContext?.stop(account: self.account, reportCallId: nil, debugLog: self.debugLog)
         self.screencastIPCContext?.disableScreencast(account: self.account)
+        self.screencastIPCContext?.invalidate()
 
         self._canBeRemoved.set(.single(true))
         
@@ -3430,9 +3481,21 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         guard let callInfo = self.internalState.callInfo else {
             return
         }
-        
+
+        if let engineSelection = self.engineSelection, engineSelection.sendsScreenAsCamera, let screenCapturer = (self.screencastIPCContext as? ScreencastInProcessIPCContext)?.inAppCaptureVideoCapturer {
+            // Debug: the share goes out as this connection's camera video (the main connection was created
+            // with `.genericInAppScreenCapture`), with no share connection of its own.
+            if !self.isSharingScreenAsCamera {
+                self.isSharingScreenAsCamera = true
+                self.hasScreencast = true
+                Logger.shared.log("GroupCall", "screen share as camera: sending the share as the camera video")
+                self.requestVideo(capturer: screenCapturer)
+            }
+            return
+        }
+
         self.hasScreencast = true
-        if let screencastIPCContext = self.screencastIPCContext, let joinPayload = screencastIPCContext.requestScreencast() {
+        if let screencastIPCContext = self.screencastIPCContext, let joinPayload = screencastIPCContext.requestScreencast(engineSelection: self.engineSelection) {
             self.screencastJoinDisposable.set((joinPayload
             |> take(1)
             |> deliverOnMainQueue).start(next: { [weak self] joinPayload in
@@ -3457,7 +3520,19 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
         }
     }
 
+    /// Presents the ScreenCaptureKit picker for a share in this call (when `usesScreenCaptureKit`).
+    func presentScreencastCaptureKitPicker() {
+        self.screencastCaptureKitSource?.presentPicker()
+    }
+
     public func disableScreencast() {
+        if self.isSharingScreenAsCamera {
+            self.isSharingScreenAsCamera = false
+            self.hasScreencast = false
+            (self.screencastIPCContext as? ScreencastInProcessIPCContext)?.stopSourceForScreenAsCamera()
+            self.disableVideo()
+            return
+        }
         self.hasScreencast = false
         self.screencastIPCContext?.disableScreencast(account: self.account)
         

@@ -749,6 +749,10 @@ public final class MessageInputPanelComponent: Component {
             }
         }
         
+        public var inputTextView: UITextView? {
+            return (self.textField.view as? TextFieldComponent.View)?.inputTextView
+        }
+
         public func getSendMessageInput(applyAutocorrection: Bool = true) -> SendMessageInput {
             if let inputPanelView = self.inputPanel?.view as? ChatTextInputPanelComponent.View {
                 let _ = inputPanelView

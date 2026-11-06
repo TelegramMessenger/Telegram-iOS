@@ -52,10 +52,11 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     private var initialState: InstantPageStoredState?
     
     private let wrapperNode: ASDisplayNode
-    fileprivate let scrollNode: ASScrollNode
+    let scrollNode: ASScrollNode
     private let scrollNodeFooter: ASDisplayNode
     private var linkHighlightingNode: LinkHighlightingNode?
     private var textSelectionNode: LinkHighlightingNode?
+    var searchState: BrowserInstantPageSearchState?
     
     var currentLayout: InstantPageLayout?
     var currentLayoutTiles: [InstantPageTile] = []
@@ -421,15 +422,19 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     }
         
     func setSearch(_ query: String?, completion: ((Int) -> Void)?) {
-        
+        // Closing search passes no completion, and `completion?(self.updateSearch(…))` would then not search at all.
+        let count = self.updateSearch(query: query)
+        completion?(count)
     }
     
     func scrollToPreviousSearchResult(completion: ((Int, Int) -> Void)?) {
-        
+        let (index, count) = self.moveToSearchResult(offset: -1)
+        completion?(index, count)
     }
     
     func scrollToNextSearchResult(completion: ((Int, Int) -> Void)?) {
-        
+        let (index, count) = self.moveToSearchResult(offset: 1)
+        completion?(index, count)
     }
     
     func scrollToTop() {
@@ -580,6 +585,8 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         
         self.scrollNode.view.contentSize = currentLayout.contentSize
         self.scrollNodeFooter.frame = CGRect(origin: CGPoint(x: 0.0, y: currentLayout.contentSize.height), size: CGSize(width: band.width, height: 2000.0))
+        
+        self.updateSearchAfterPageLayout()
     }
 
     private func updateCodeHighlight() {
@@ -837,6 +844,8 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         for index in removeItemIndices {
             self.visibleItemsWithNodes.removeValue(forKey: index)
         }
+        
+        self.updateSearchHighlights()
     }
     
     private func getPreloadedResource(_ url: String) -> Data? {
@@ -916,7 +925,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         self.updateScrollingOffset(isReset: true, transition: .spring(duration: 0.4))
     }
     
-    private func scrollableContentOffset(item: InstantPageScrollableItem) -> CGPoint {
+    func scrollableContentOffset(item: InstantPageScrollableItem) -> CGPoint {
         var contentOffset = CGPoint()
         for (_, itemNode) in self.visibleItemsWithNodes {
             if let itemNode = itemNode as? InstantPageScrollableNode, itemNode.item === item {
@@ -927,7 +936,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         return contentOffset
     }
     
-    private func nodeForDetailsItem(_ item: InstantPageDetailsItem) -> InstantPageDetailsNode? {
+    func nodeForDetailsItem(_ item: InstantPageDetailsItem) -> InstantPageDetailsNode? {
         for (_, itemNode) in self.visibleItemsWithNodes {
             if let detailsNode = itemNode as? InstantPageDetailsNode, detailsNode.item === item {
                 return detailsNode
@@ -957,7 +966,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         return CGRect(origin: origin, size: tile.frame.size)
     }
     
-    private func effectiveFrameForItem(_ item: InstantPageItem) -> CGRect {
+    func effectiveFrameForItem(_ item: InstantPageItem) -> CGRect {
         let layoutOrigin = item.frame.origin
         var origin = layoutOrigin
         
@@ -1965,7 +1974,7 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
         }
     }
     
-    private func updateDetailsExpanded(_ index: Int, _ expanded: Bool, animated: Bool = true) {
+    func updateDetailsExpanded(_ index: Int, _ expanded: Bool, animated: Bool = true) {
         if var currentExpandedDetails = self.currentExpandedDetails {
             currentExpandedDetails[index] = expanded
             self.currentExpandedDetails = currentExpandedDetails

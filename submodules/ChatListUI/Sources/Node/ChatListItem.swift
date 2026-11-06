@@ -532,7 +532,7 @@ public class ChatListItem: ListViewItem {
     public var neighborDescriptor: AnyEquatable {
         return AnyEquatable(ChatListItemNeighborDescriptor(
             headerId: self.header?.id,
-            isPinned: self.isPinned,
+            isPinned: self.appearsPinned,
             hasActiveRevealControls: self.hasActiveRevealControls,
             sideListHighlightKey: self.sideListHighlightKey
         ))
@@ -550,6 +550,11 @@ public class ChatListItem: ListViewItem {
             return .thread(peerId: peerData.peer.peerId, threadId: threadInfo.id)
         }
         return self.content.chatLocation.flatMap(ChatListSideListHighlightKey.location)
+    }
+
+    /// Pinned rows get their own background and a full-width separator after the last one, except in the side list.
+    var appearsPinned: Bool {
+        return self.isPinned && !self.interaction.isSideListMode
     }
 
     public var isPinned: Bool {
@@ -2366,7 +2371,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             
             if let item = self.item, case .chatList = item.index {
                 self.onlineNode.setImage(PresentationResourcesChatList.recentStatusOnlineIcon(item.presentationData.theme, state: .highlighted, voiceChat: self.onlineIsVoiceChat), color: nil, transition: transition)
-                let baseColor = item.isPinned ? item.presentationData.theme.chatList.pinnedItemBackgroundColor : item.presentationData.theme.chatList.itemBackgroundColor
+                let baseColor = item.appearsPinned ? item.presentationData.theme.chatList.pinnedItemBackgroundColor : item.presentationData.theme.chatList.itemBackgroundColor
                 let highlightColor = self.highlightedBackgroundNode.backgroundColor ?? item.presentationData.theme.chatList.itemHighlightedBackgroundColor
                 self.starView?.setOutlineColor(highlightColor.mixedWith(baseColor, alpha: 1.0 - self.highlightedBackgroundNode.alpha), transition: transition)
             }
@@ -2378,7 +2383,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             if let item = self.item {
                 let onlineIcon: UIImage?
                 let effectiveBackgroundColor: UIColor
-                if item.isPinned {
+                if item.appearsPinned {
                     onlineIcon = PresentationResourcesChatList.recentStatusOnlineIcon(item.presentationData.theme, state: .pinned, voiceChat: self.onlineIsVoiceChat)
                     effectiveBackgroundColor = item.presentationData.theme.chatList.pinnedItemBackgroundColor
                 } else {
@@ -2393,7 +2398,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         if let item = self.item {
             if let avatarLiveBadge = self.avatarLiveBadge {
                 let effectiveBackgroundColor: UIColor
-                if item.isPinned {
+                if item.appearsPinned {
                     effectiveBackgroundColor = item.presentationData.theme.chatList.pinnedItemBackgroundColor
                 } else {
                     effectiveBackgroundColor = item.presentationData.theme.chatList.itemBackgroundColor
@@ -2781,6 +2786,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                                     switch recentPeer.value {
                                     case let .builtin(value):
                                         messageText = item.presentationData.strings.ChatList_UserReacted(value).string
+                                        // The entities, spoilers and custom emoji ranges belong to the
+                                        // message text, not to this string.
+                                        messageEntities = []
+                                        spoilers = nil
+                                        customEmojiRanges = nil
                                         richTextPreview = nil
                                     case .custom:
                                         break
@@ -4439,8 +4449,10 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     
                     var avatarFrame = CGRect(origin: CGPoint(x: leftInset - avatarLeftInset + editingOffset + avatarLeftEdgeInset + revealOffset, y: floor((itemHeight - avatarDiameter) / 2.0)), size: CGSize(width: avatarDiameter, height: avatarDiameter))
                     if item.isSideListCompactPeerRow {
-                        // Inline before the title, where a topic's icon sits in the inline list.
-                        avatarFrame = CGRect(origin: CGPoint(x: contentRect.origin.x, y: contentRect.origin.y + 1.0), size: CGSize(width: avatarDiameter, height: avatarDiameter))
+                        // Inline before the title, where a topic's icon sits in the inline list, centred on the title's
+                        // first line (the title sits at `contentRect.origin.y + UIScreenPixel`), whatever the text size.
+                        let titleLineHeight = ceil(titleFont.lineHeight)
+                        avatarFrame = CGRect(origin: CGPoint(x: contentRect.origin.x, y: contentRect.origin.y + UIScreenPixel + floorToScreenPixels((titleLineHeight - avatarDiameter) / 2.0)), size: CGSize(width: avatarDiameter, height: avatarDiameter))
                     }
                     var avatarScaleOffset: CGFloat = 0.0
                     var avatarScale: CGFloat = 1.0
@@ -4641,7 +4653,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         
                         let avatarIconFrame: CGRect
                         if item.interaction.isInlineMode {
-                            avatarIconFrame = CGRect(origin: CGPoint(x: contentRect.origin.x, y: contentRect.origin.y + 1.0), size: iconSize)
+                            // Centred on the title's first line, as the compact side-list avatar, whatever the text size.
+                            let titleLineHeight = ceil(titleFont.lineHeight)
+                            avatarIconFrame = CGRect(origin: CGPoint(x: contentRect.origin.x, y: contentRect.origin.y + UIScreenPixel + floorToScreenPixels((titleLineHeight - iconSize.height) / 2.0)), size: iconSize)
                         } else {
                             avatarIconFrame = CGRect(origin: CGPoint(x: editingOffset + params.leftInset + floor((leftInset - params.leftInset - iconSize.width) / 2.0) + revealOffset, y: contentRect.origin.y + 2.0), size: iconSize)
                         }
@@ -4672,7 +4686,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         transition.updateFrame(view: avatarLiveBadge.outline, frame: liveBadgeFrame.insetBy(dx: -outlineInset, dy: -outlineInset))
                         
                         let effectiveBackgroundColor: UIColor
-                        if item.isPinned {
+                        if item.appearsPinned {
                             effectiveBackgroundColor = item.presentationData.theme.chatList.pinnedItemBackgroundColor
                         } else {
                             effectiveBackgroundColor = item.presentationData.theme.chatList.itemBackgroundColor
@@ -4692,7 +4706,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     if strongSelf.reallyHighlighted {
                         onlineIcon = PresentationResourcesChatList.recentStatusOnlineIcon(item.presentationData.theme, state: .highlighted, voiceChat: onlineIsVoiceChat)
                         effectiveBackgroundColor = item.presentationData.theme.chatList.itemHighlightedBackgroundColor
-                    } else if case let .chatList(index) = item.index, index.pinningIndex != nil {
+                    } else if case .chatList = item.index, item.appearsPinned {
                         onlineIcon = PresentationResourcesChatList.recentStatusOnlineIcon(item.presentationData.theme, state: .pinned, voiceChat: onlineIsVoiceChat)
                         effectiveBackgroundColor = item.presentationData.theme.chatList.pinnedItemBackgroundColor
                     } else {
@@ -5620,7 +5634,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     } else if item.useCommunityViewLayout {
                         leftSeparatorInset = editingOffset + leftInset + rawContentRect.origin.x
                         rightSeparatorInset = contentRightSeparatorInset
-                    } else if (!nextIsPinned && isPinned) || last {
+                    } else if (!nextIsPinned && isPinned && item.appearsPinned) || last {
                         leftSeparatorInset = params.leftInset
                         rightSeparatorInset = fullWidthRightSeparatorInset
                     } else {
@@ -5654,7 +5668,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     if item.selected {
                         backgroundColor = theme.itemSelectedBackgroundColor
                         highlightedBackgroundColor = theme.itemHighlightedBackgroundColor
-                    } else if isPinned {
+                    } else if isPinned && item.appearsPinned {
                         if case let .groupReference(groupReferenceData) = item.content, groupReferenceData.hiddenByDefault {
                             backgroundColor = groupReferenceData.appearsPinned ? theme.pinnedItemBackgroundColor : theme.itemBackgroundColor
                             highlightedBackgroundColor = groupReferenceData.appearsPinned ? theme.pinnedItemHighlightedBackgroundColor : theme.itemHighlightedBackgroundColor
