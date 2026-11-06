@@ -136,12 +136,14 @@ func makeMessage(
     author: Peer?,
     timestamp: Int32 = 1000,
     isOutgoing: Bool = false,
+    extraFlags: MessageFlags = [],
+    localTags: LocalMessageTags = LocalMessageTags(),
     attributes: [MessageAttribute] = [],
     media: [Media] = [],
     forwardInfo: MessageForwardInfo? = nil,
     extraPeers: [Peer] = []
 ) -> Message {
-    var flags = MessageFlags()
+    var flags = extraFlags
     if !isOutgoing {
         flags.insert(.Incoming)
     }
@@ -167,7 +169,7 @@ func makeMessage(
         flags: flags,
         tags: MessageTags(),
         globalTags: GlobalMessageTags(),
-        localTags: LocalMessageTags(),
+        localTags: localTags,
         customTags: [],
         forwardInfo: forwardInfo,
         author: author,
