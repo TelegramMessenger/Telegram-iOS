@@ -655,6 +655,9 @@ public final class NavigateToChatControllerParams {
     /// Whether the chat's back button shows the unread chats Back returns to. Off for a chat opened from
     /// News, whose Back returns to the feed.
     public let showsUnreadChatsBackBadge: Bool
+    /// A channel opened from a recommended post: its reads carry the recommendation. Any other way into the chat
+    /// (nil) ends a visit it had.
+    public let feedRecommendationVisit: EngineFeedRecommendationVisit?
 
     public init(
         navigationController: NavigationController,
@@ -690,7 +693,8 @@ public final class NavigateToChatControllerParams {
         forceOpenChat: Bool = false,
         customChatNavigationStack: [EnginePeer.Id]? = nil,
         skipAgeVerification: Bool = false,
-        showsUnreadChatsBackBadge: Bool = true
+        showsUnreadChatsBackBadge: Bool = true,
+        feedRecommendationVisit: EngineFeedRecommendationVisit? = nil
     ) {
         self.navigationController = navigationController
         self.chatController = chatController
@@ -726,6 +730,7 @@ public final class NavigateToChatControllerParams {
         self.customChatNavigationStack = customChatNavigationStack
         self.skipAgeVerification = skipAgeVerification
         self.showsUnreadChatsBackBadge = showsUnreadChatsBackBadge
+        self.feedRecommendationVisit = feedRecommendationVisit
     }
     
     public func withSkipAgeVerification(_ skipAgeVerification: Bool) -> NavigateToChatControllerParams {
@@ -763,7 +768,8 @@ public final class NavigateToChatControllerParams {
             forceOpenChat: self.forceOpenChat,
             customChatNavigationStack: self.customChatNavigationStack,
             skipAgeVerification: skipAgeVerification,
-            showsUnreadChatsBackBadge: self.showsUnreadChatsBackBadge
+            showsUnreadChatsBackBadge: self.showsUnreadChatsBackBadge,
+            feedRecommendationVisit: self.feedRecommendationVisit
         )
     }
 }

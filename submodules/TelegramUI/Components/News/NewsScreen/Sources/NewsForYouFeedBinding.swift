@@ -146,6 +146,19 @@ final class NewsForYouFeedBinding {
         })
     }
 
+    /// The recommendation a post's message came with.
+    func recommendation(for messageId: EngineMessage.Id) -> EngineFeedRecommendation? {
+        guard let state = self.state else {
+            return nil
+        }
+        for item in state.items {
+            if case let .post(entry) = item, let recommendation = entry.recommendations?.first(where: { $0.messageId == messageId }) {
+                return recommendation
+            }
+        }
+        return nil
+    }
+
     /// The feed's posts in order, with their channels, for the "Post hidden" flow.
     var feedbackPosts: [(post: AnyHashable, channel: EnginePeer.Id)] {
         guard let state = self.state else {

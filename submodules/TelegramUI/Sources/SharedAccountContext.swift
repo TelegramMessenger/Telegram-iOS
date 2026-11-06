@@ -5013,6 +5013,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         }
         screen.canSendInHighQuality = params.canSendInHighQuality
         screen.actionCompleted = params.actionCompleted
+        screen.externalShareStarted = params.externalShareStarted
         screen.sent = { ids in
             shared = true
             params.completed?(ids)

@@ -97,7 +97,7 @@ Compiler-invisible rules:
 ## Parking an API: the news feed and the agent
 
 The news feed API (`feed.*`, `feedPosition`, `updateReadFeed`, `channels.editChannelNews`, `channels.joinChannel`'s
-`for_news`) and the agent API (`agent.*`, `updateAgentSettings`) each sit behind a condition, `TELEGRAM_NEWS_FEED_API`
+`for_news`, `inputFeedEvent` and `messages.reportFeedEvents`) and the agent API (`agent.*`, `updateAgentSettings`) each sit behind a condition, `TELEGRAM_NEWS_FEED_API`
 and `TELEGRAM_AGENT_API`, so that either can be parked when a server layer drops it: TelegramCore wraps only the lines
 that name one of their Api symbols. Both conditions are on (`submodules/TelegramCore/BUILD`, `Package.swift`). None of
 this shows up as a build error:

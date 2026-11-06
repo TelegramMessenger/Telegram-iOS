@@ -4959,6 +4959,7 @@ extension ChatControllerImpl {
     }
     
     func setupChatHistoryNode(historyNode: ChatHistoryListNodeImpl) {
+        historyNode.feedRecommendationVisit = self.feedRecommendationVisit
         self.historyStateDisposable?.dispose()
         self.historyStateDisposable = historyNode.historyState.get().startStrict(next: { [weak self] state in
             if let strongSelf = self {

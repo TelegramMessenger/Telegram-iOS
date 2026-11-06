@@ -262,6 +262,8 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
                     }
                     
                     controller.purposefulAction = params.purposefulAction
+                    // Entering the chat by any way but a recommendation ends the visit it had.
+                    controller.feedRecommendationVisit = params.feedRecommendationVisit
                     if let activateInput = params.activateInput {
                         if case let .replyThread(replyThread) = params.chatLocation, (replyThread.isForumPost || replyThread.isMonoforumPost) {
                         } else {
@@ -321,6 +323,7 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
             }
             
             controller.purposefulAction = params.purposefulAction
+            controller.feedRecommendationVisit = params.feedRecommendationVisit
             if let search = params.activateMessageSearch {
                 controller.activateSearch(domain: search.0, query: search.1)
             }

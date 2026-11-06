@@ -122,10 +122,22 @@ func requestPeerReadMetrics(
             ))
         }
     ))
-    |> `catch` { _ -> Signal<Api.Bool, NoError> in
+    |> `catch` { error -> Signal<Api.Bool, NoError> in
+        Logger.shared.log("ReadMetrics", "reportReadMetrics: \(error.errorDescription ?? "error")")
         return .single(.boolFalse)
     }
     |> ignoreValues
+}
+
+extension TelegramMessageReadMetric {
+    /// For the log: the post, its times, the two ratios in permille, then where and for which recommendation it was read.
+    var logDescription: String {
+        var result = "\(self.messageId.id) \(self.timeInViewMs)/\(self.activeTimeInViewMs)ms \(Int((self.heightToViewportRatio * 1000.0).rounded()))/\(Int((self.seenRangeRatio * 1000.0).rounded()))‰ \(self.surface?.rawValue ?? "-")"
+        if let attribution = self.attribution {
+            result += " \(attribution.recommendation.id.flatMap { "\($0)" } ?? "-")#\(attribution.recommendation.rank) \(attribution.role.rawValue)"
+        }
+        return result
+    }
 }
 
 final class StoryViewRefreshContext {
@@ -2077,6 +2089,7 @@ public extension TelegramEngine {
                 guard let inputPeer else {
                     return .complete()
                 }
+                Logger.shared.log("ReadMetrics", "reportReadMetrics(\(peerId.id._internalGetInt64Value())): \(metrics.map(\.logDescription).joined(separator: ", "))")
                 return requestPeerReadMetrics(peer: inputPeer, metrics: metrics, request: { request in
                     self.account.network.request(request)
                 })

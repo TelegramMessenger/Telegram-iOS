@@ -58,6 +58,37 @@ public struct EngineFeedAttribution: Equatable {
     }
 }
 
+/// A recommended post's channel opened from News: until the user enters that channel some other way, opens another
+/// recommendation, or comes back after more than `backgroundLimit` in the background, its reads carry the
+/// recommendation, as `opened` for the post and `neighbour` for the channel's other posts.
+public struct EngineFeedRecommendationVisit: Equatable {
+    public static let backgroundLimit: Double = 5.0 * 60.0
+
+    public let peerId: EnginePeer.Id
+    /// The recommended post: an album's messages all count as the post.
+    public let messageIds: [EngineMessage.Id]
+    public let recommendation: EngineFeedRecommendation
+
+    public init(peerId: EnginePeer.Id, messageIds: [EngineMessage.Id], recommendation: EngineFeedRecommendation) {
+        self.peerId = peerId
+        self.messageIds = messageIds
+        self.recommendation = recommendation
+    }
+
+    /// A read's attribution: nil outside the visit's channel.
+    public func attribution(for messageId: EngineMessage.Id) -> EngineFeedAttribution? {
+        guard messageId.peerId == self.peerId else {
+            return nil
+        }
+        return EngineFeedAttribution(recommendation: self.recommendation, role: self.messageIds.contains(messageId) ? .opened : .neighbour)
+    }
+
+    /// Whether the visit is still on after the app spent `duration` seconds in the background.
+    public static func survivesBackground(duration: Double) -> Bool {
+        return duration <= EngineFeedRecommendationVisit.backgroundLimit
+    }
+}
+
 public enum EngineFeedSurface: String, Codable {
     case channel
     case discussion
