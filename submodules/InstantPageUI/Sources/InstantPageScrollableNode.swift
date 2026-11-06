@@ -15,6 +15,15 @@ public protocol InstantPageScrollableItem: AnyObject, InstantPageItem {
     func textItemsWithOffsets() -> [(InstantPageTextItem, CGPoint)]
 }
 
+/// Where a scrollable block starts scrolled: at its leading edge, the far end for right-to-left content. Also what a
+/// host assumes for a block whose node is not loaded.
+public func instantPageScrollableInitialContentOffset(_ item: InstantPageScrollableItem) -> CGPoint {
+    if item.isRTL {
+        return CGPoint(x: item.contentSize.width + item.horizontalInset * 2.0 - item.frame.width, y: 0.0)
+    }
+    return CGPoint()
+}
+
 private final class InstantPageScrollableContentNodeParameters: NSObject {
     let item: InstantPageScrollableItem
     
@@ -71,9 +80,7 @@ public final class InstantPageScrollableNode: ASScrollNode, InstantPageNode, UIS
         self.isOpaque = false
         self.contentNode.frame = CGRect(origin: CGPoint(x: item.horizontalInset, y: 0.0), size: item.contentSize)
         self.view.contentSize = CGSize(width: item.contentSize.width + item.horizontalInset * 2.0, height: item.contentSize.height)
-        if item.isRTL {
-            self.view.contentOffset = CGPoint(x: self.view.contentSize.width - item.frame.width, y: 0.0)
-        }
+        self.view.contentOffset = instantPageScrollableInitialContentOffset(item)
         self.view.alwaysBounceVertical = false
         self.view.showsHorizontalScrollIndicator = false
         self.view.showsVerticalScrollIndicator = false
