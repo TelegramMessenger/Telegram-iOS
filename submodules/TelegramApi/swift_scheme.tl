@@ -2426,7 +2426,11 @@ agent.providers#872297f2 hash:long providers:Vector<agent.Provider> = agent.Prov
 
 agent.providerKey#784d7e10 provider:string key_last4:string date_connected:int = agent.ProviderKey;
 
-agent.settings#fcc362b5 flags:# keys:Vector<agent.ProviderKey> active_provider:flags.0?string = agent.Settings;
+agentModel#d5d43c2a flags:# effort_supported:flags.2?true id:string name:string description:flags.0?string icon_emoji_id:flags.1?long = agent.Model;
+
+agent.models#32d50b38 flags:# models:Vector<agent.Model> next_offset:flags.0?string = agent.Models;
+
+agent.settings#41ff3dd7 flags:# effort_supported:flags.4?true keys:Vector<agent.ProviderKey> active_provider:flags.0?string model:flags.1?string model_name:flags.2?string effort:flags.3?string = agent.Settings;
 
 payments.starGiftOnchainSalePayload#3d1356f0 flags:# gasless_available:flags.0?true nft_address:string amount:long payload:bytes = payments.StarGiftOnchainSalePayload;
 
@@ -3342,6 +3346,9 @@ feed.dislikePost#4d70175c peer:InputPeer msg_id:int = Bool;
 
 agent.getProviders#ce0e7413 hash:long = agent.Providers;
 agent.getSettings#fb0f9757 = agent.Settings;
+agent.getModels#e8d52912 flags:# provider:string query:flags.0?string offset:flags.1?string limit:int = agent.Models;
+agent.setModel#217e5447 model:string = agent.Settings;
+agent.setEffort#78f1d2c7 effort:string = agent.Settings;
 agent.connect#ff2471ec provider:string key:string = agent.Settings;
 agent.disconnect#9abcf719 provider:string = agent.Settings;
 agent.setActiveProvider#bcb25188 provider:string = agent.Settings;
