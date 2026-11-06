@@ -224,6 +224,33 @@ final class PastedMarkdownGateTests: XCTestCase {
         XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(content), content)
     }
 
+    /// A plain line that ends with ":" is not a label however short ("What you need to bring with you:", 32 characters):
+    /// the source's blank line under it stays, before a list and as text + entities alike. The same line in bold is one.
+    func test_aShortPlainLineEndingWithAColon_keepsItsBlankLine() {
+        let bullet = ChatInputListMembership(marker: .bullet, level: 0)
+        let beforeAList = ChatInputContent(blocks: [
+            para([ChatInputRun(text: "What you need to bring with you:")]),
+            blankLine,
+            para([ChatInputRun(text: "Passport.")], list: bullet)
+        ])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(beforeAList), beforeAList)
+        let textAndEntities = ChatInputContent(blocks: [
+            para([ChatInputRun(text: "Расписание:")]),
+            blankLine,
+            para([ChatInputRun(text: "Пн 10:00")])
+        ])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(textAndEntities), textAndEntities)
+        let boldLabel = ChatInputContent(blocks: [
+            para([ChatInputRun(text: "What you need to bring with you:", attributes: bold)]),
+            blankLine,
+            para([ChatInputRun(text: "Passport.")], list: bullet)
+        ])
+        XCTAssertEqual(pastedMarkdownContentResolvingBlankLines(boldLabel), ChatInputContent(blocks: [
+            para([ChatInputRun(text: "What you need to bring with you:", attributes: bold)]),
+            para([ChatInputRun(text: "Passport.")], list: bullet)
+        ]))
+    }
+
     /// Text + entities: never two blank lines in a row, none at either end.
     func test_textAndEntities_blankLinesCollapseAndAreNotKeptAtTheEdges() {
         let content = ChatInputContent(blocks: [blankLine, para([ChatInputRun(text: "one")]), blankLine, blankLine, para([ChatInputRun(text: "two")]), blankLine])

@@ -121,7 +121,7 @@ public func attributedStringWithParagraphSpacingAsBlankLines(_ string: NSAttribu
 }
 
 /// A paragraph a pasted blank line under it is dropped for: one line (no U+2028) that is a label — it ends with ":"
-/// and is bold throughout or short (32 characters) — or bold throughout at a heading size (18pt or more, a page's
+/// and is bold throughout — or bold throughout at a heading size (18pt or more, a page's
 /// `<h1>`–`<h3>`) other than the body's (a bold sentence on a large-type page is not a heading). A list item never
 /// is. Keep in step with `pastedParagraphIsLabelLine`.
 func pastedRichTextParagraphIsHeadingLike(_ string: NSAttributedString, range: NSRange, bodyPointSize: CGFloat?) -> Bool {
@@ -151,7 +151,7 @@ func pastedRichTextParagraphIsHeadingLike(_ string: NSAttributedString, range: N
             isBoldThroughout = false
         }
     }
-    if trimmed.count > 1, trimmed.hasSuffix(":"), isBoldThroughout || trimmed.count <= 32 {
+    if trimmed.count > 1, trimmed.hasSuffix(":"), isBoldThroughout {
         return true
     }
     return isBoldThroughout && largestPointSize >= 18.0 && largestPointSize != bodyPointSize

@@ -81,6 +81,20 @@ final class PastedRichTextParagraphGapsTests: XCTestCase {
         XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(string).string, "Комплектация:\nФорма для льда\n\nИнструкция:\nНалейте воду в форму.\n\nThey should have a good understanding of:\n\nFormal table setting.")
     }
 
+    /// A plain line that ends with ":" is not a label however short ("What you need to bring with you:", 32 characters):
+    /// its gap is a blank line as any paragraph's. The same line in bold is one.
+    func test_shortPlainLineEndingWithAColon_keepsTheBlankLineUnderIt() {
+        let regular = UIFont.systemFont(ofSize: 16.0)
+        let bold = UIFont.boldSystemFont(ofSize: 16.0)
+        func line(_ text: String, font: UIFont) -> (text: String, attributes: [NSAttributedString.Key: Any]) {
+            let style = NSMutableParagraphStyle()
+            style.paragraphSpacing = 16.0
+            return (text, [.paragraphStyle: style, .font: font])
+        }
+        XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(joined([line("What you need to bring with you:", font: regular), line("Passport.", font: regular)])).string, "What you need to bring with you:\n\nPassport.")
+        XCTAssertEqual(attributedStringWithParagraphSpacingAsBlankLines(joined([line("What you need to bring with you:", font: bold), line("Passport.", font: regular)])).string, "What you need to bring with you:\nPassport.")
+    }
+
     func test_insertedBlankLine_carriesNoInlineFormatting() {
         let style = NSMutableParagraphStyle()
         style.paragraphSpacing = 15.0

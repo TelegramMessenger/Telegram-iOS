@@ -357,13 +357,13 @@ final class CanvasClipboardTests: XCTestCase {
         XCTAssertEqual(paragraphTexts(frag), ["Расписание:", "", "Пн 10:00", "", "", "Вт 11:00"])
     }
 
-    /// Without the marker the same RTF is read as a copied page's: no blank line under a label, never two in a row.
+    /// Without the marker the same RTF is read as a copied page's: never two blank lines in a row.
     func test_rtfWithoutAHostCopyMarker_isTidiedAsACopiedPage() throws {
         let (v, pb) = canvas()
         v.hostCopyPasteboardTypes = ["private.hostcopy"]
         pb.items = try hostCopyPasteboardItems(markerType: "private.othercopy")
         let frag = try XCTUnwrap(v.fragment(fromPasteboard: pb))
-        XCTAssertEqual(paragraphTexts(frag), ["Расписание:", "Пн 10:00", "", "Вт 11:00"])
+        XCTAssertEqual(paragraphTexts(frag), ["Расписание:", "", "Пн 10:00", "", "Вт 11:00"])
     }
 }
 #endif

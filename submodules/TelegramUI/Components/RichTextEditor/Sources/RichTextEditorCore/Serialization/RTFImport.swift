@@ -9,7 +9,7 @@ public enum RTFImport {
         /// Paragraphs follow each other.
         case ignored
         /// Every such gap is an empty paragraph: a paste that flattens to text (the legacy composer).
-        /// Both modes then tidy the pasted blank lines: none right under a heading or a label line ("Комплектация:"),
+        /// Both modes then tidy the pasted blank lines: none right under a heading or a bold label line ("Комплектация:"),
         /// never two in a row, none at either end (`normalizeBlankLines`).
         case blankLines
         /// As `blankLines`, but only between two body paragraphs, list items included: a heading or a code block is
@@ -167,14 +167,15 @@ final class RTFDocumentParser {
         blocks = result
     }
 
-    /// One line of text that ends with ":" and is bold throughout or short: "Комплектация:", "**Position:**" — a
-    /// label its content follows. Keep in step with TextFormat's `pastedParagraphIsLabelLine`.
+    /// One line of text that ends with ":" and is bold throughout: "**Комплектация:**", "**Position:**" — a label its
+    /// content follows. A plain line that ends with ":", however short, is the author's text and keeps the blank line
+    /// under it. Keep in step with TextFormat's `pastedParagraphIsLabelLine`.
     static func isLabelLine(_ runs: [TextRun]) -> Bool {
         let text = runs.map(\.text).joined()
         guard !text.contains("\n"), !text.contains("\u{2028}") else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count > 1, trimmed.hasSuffix(":") else { return false }
-        return isBoldThroughout(runs) || trimmed.count <= 32
+        return isBoldThroughout(runs)
     }
 
     static func isBoldThroughout(_ runs: [TextRun]) -> Bool {

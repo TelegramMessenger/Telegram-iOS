@@ -200,7 +200,7 @@ opaque action becomes `.disabled` (`Document.convertingUnsupportedButtonActions(
     or code block, decided once headings are known) for `RTFConversion.fragment(fromRTF:)`
     (`RTFImportParagraphSpacingTests`), except RTF beside one of the host's `hostCopyPasteboardTypes` (Telegram's own
     copy), which the canvas pastes `.ignored`. Both modes then `normalizeBlankLines`: no blank line right under a heading
-    or label line ("Комплектация:", `isLabelLine`), never two in a row, none at either end (the rule is shared with
+    or bold label line ("Комплектация:", `isLabelLine`), never two in a row, none at either end (the rule is shared with
     TextFormat's paste paths; docs/richtext-composer.md §7).
   - In iOS-scaled RTF (`\cocoatextscaling1`; Safari writes a copied page's body at 20–23pt) headings are read
     against the body size: when the size most of the text is set in (counted run by run) is ≥ 18pt and either holds

@@ -585,9 +585,10 @@ entity-expressible fragment's blank lines beside a code block or quote stay and 
 `Tests/ComposerHarness/Tests/HarnessChatGPTPasteTests.swift`.
 
 **No blank line under a heading or label (MR !136 review).** Every paste path above and below tidies the pasted blank
-lines the same way: none right under a heading or a label line (one line ending with ":", bold throughout or at most
-32 characters: "**Комплектация:**"), whose content follows it directly as WhatsApp shows a reply; never two in a row;
-none at either end. A long sentence ending with ":" is not a label. Each module keeps its copy of the rule:
+lines the same way: none right under a heading or a label line (one line ending with ":" and bold throughout:
+"**Комплектация:**"), whose content follows it directly as WhatsApp shows a reply; never two in a row; none at either
+end. Its formatting marks a label, as a heading's does: a plain line ending with ":", however short ("What you need to
+bring with you:"), is the author's text and keeps its blank line. Each module keeps its copy of the rule:
 `pastedParagraphIsLabelLine` / `pastedMarkdownContentResolvingBlankLines` (TextFormat, markdown) and
 `pastedRichTextParagraphIsHeadingLike` (TextFormat, the legacy field's NSAttributedString RTF route), and
 `RTFDocumentParser.normalizeBlankLines` (RichTextEditorCore, RTF with a list and the native editors). The two RTF

@@ -118,7 +118,7 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
     /// WebKit keeps a `<li>`'s own margins but drops the list's: the paragraph after a list of plain `<li>`s has no
     /// space before it, only its own space after. Leaving a list into a paragraph that is spaced like that is a gap.
     func test_paragraphAfterAListOfPlainItems_isSetApart() {
-        XCTAssertEqual(lines("{\\rtf1\\ansi\\pard\\sa300 Kit:\\\n\\pard\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Mold\\\n\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Lid\\\n\\pard\\sa300 Steps:\\\n\\pard More\\\n}"), [
+        XCTAssertEqual(lines("{\\rtf1\\ansi\\pard\\sa300 \\b Kit:\\b0\\\n\\pard\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Mold\\\n\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Lid\\\n\\pard\\sa300 \\b Steps:\\b0\\\n\\pard More\\\n}"), [
             "Kit:", "• Mold", "• Lid", "", "Steps:", "More"
         ])
         XCTAssertEqual(lines("{\\rtf1\\ansi\\pard Kit:\\\n\\pard\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Mold\\\n\\pard Steps:\\\n}"), [
@@ -212,12 +212,13 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
         \\fs30 \\
         \\ls1\\ilvl0\\fs46 {\\listtext\t\\uc0\\u8226 \t}Handling and care of silverware, china, crystal.
         \\fs30 \\
-        \\pard\\pardeftab720\\sa300\\f0\\fs46 Instruction:\\
-        \\f1 We are looking for a candidate.\\
+        \\pard\\pardeftab720\\sa300\\f0\\b\\fs46 Instruction:\\
+        \\f1\\b0 We are looking for a candidate.\\
         }
         """
         XCTAssertEqual(blocks(rtf), [
             "They should know:",
+            "",
             "• Formal table setting and dining etiquette for every course.",
             "• Silver Service techniques at a formal dinner party.",
             "• Handling and care of silverware, china, crystal.",
@@ -245,7 +246,7 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
     /// Scaled text with a 20pt body: the 18pt list items under it are body text, not headings.
     func test_scaledCopy_listItemsSmallerThanTheBody_areBodyText() {
         let rtf = "{\\rtf1\\ansi\\cocoatextscaling1\\pard\\sa300\\fs40 They should know the following:\\\n\\pard\\ls1\\ilvl0\\fs36 {\\listtext\t\\u8226 \t}Table setting\\\n\\ls1\\ilvl0 {\\listtext\t\\u8226 \t}Silver service\\\n}"
-        XCTAssertEqual(blocks(rtf), ["They should know the following:", "• Table setting", "• Silver service"])
+        XCTAssertEqual(blocks(rtf), ["They should know the following:", "", "• Table setting", "• Silver service"])
     }
 
     /// Dmitry's Claude reply as a web page writes it (2569 / 2570): each bold "Key:" label has the page's paragraph
@@ -293,6 +294,16 @@ final class RTFImportParagraphSpacingTests: XCTestCase {
     func test_headingThenParagraph_noBlankLine_blankLinesCollapse() {
         XCTAssertEqual(lines("{\\rtf1\\ansi\\pard\\sa300\\fs24 Body before.\\\n\\b\\fs40 Title\\\n\\b0\\fs24 Body after.\\\n}"), ["Body before.", "", "Title", "Body after."])
         XCTAssertEqual(lines("{\\rtf1\\ansi\\pard\\\n\\\none\\\n\\\n\\\n\\\ntwo\\\n\\\n\\\n}"), ["one", "", "two"])
+    }
+
+    /// A plain line that ends with ":" is not a label however short ("What you need to bring with you:", 32 characters):
+    /// the gap under it is a blank line, in both modes. The same line in bold is one.
+    func test_shortPlainLineEndingWithAColon_keepsTheBlankLineUnderIt() {
+        let plain = "{\\rtf1\\ansi\\pard\\sa300 What you need to bring with you:\\\nPassport.\\\n}"
+        let bold = "{\\rtf1\\ansi\\pard\\sa300 \\b What you need to bring with you:\\b0\\\nPassport.\\\n}"
+        XCTAssertEqual(lines(plain), ["What you need to bring with you:", "", "Passport."])
+        XCTAssertEqual(lines(plain, spacing: .blankLinesBetweenBodyParagraphs), ["What you need to bring with you:", "", "Passport."])
+        XCTAssertEqual(lines(bold), ["What you need to bring with you:", "Passport."])
     }
 
     /// A bold sentence at the body size of a scaled Safari copy is body text, not a heading: the gap after it stays.

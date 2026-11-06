@@ -91,10 +91,10 @@ public func pastedMarkdownContentResolvingBlankLines(_ content: ChatInputContent
     return ChatInputContent(schemaVersion: content.schemaVersion, blocks: blocks)
 }
 
-/// One line of text that ends with ":" and is bold throughout or short ("**Комплектация:**", "Ingredients:"): a
-/// label that its content follows directly, so a pasted blank line under it is dropped. A sentence that happens to
-/// end with ":" ("They should have a good understanding of:") is not one. Keep in step with RichTextEditorCore's
-/// `RTFDocumentParser.isLabelLine`.
+/// One line of text that ends with ":" and is bold throughout ("**Комплектация:**"): a label that its content follows
+/// directly, so a pasted blank line under it is dropped. Its formatting marks it, as a heading's does; a plain line
+/// that ends with ":" ("What you need to bring with you:"), however short, is the author's text and keeps the blank line
+/// under it. Keep in step with RichTextEditorCore's `RTFDocumentParser.isLabelLine`.
 public func pastedParagraphIsLabelLine(_ runs: [ChatInputRun]) -> Bool {
     let text = runs.map(\.text).joined()
     guard !text.contains("\n"), !text.contains("\u{2028}") else {
@@ -104,6 +104,5 @@ public func pastedParagraphIsLabelLine(_ runs: [ChatInputRun]) -> Bool {
     guard trimmed.count > 1, trimmed.hasSuffix(":") else {
         return false
     }
-    let isBoldThroughout = runs.allSatisfy { $0.attributes.bold || $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    return isBoldThroughout || trimmed.count <= 32
+    return runs.allSatisfy { $0.attributes.bold || $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }

@@ -5,7 +5,7 @@ import ChatRichTextEditorComposer
 
 /// Telegram's own copy of a text (`storeMessageTextInPasteboard`) pasted into the canvas editor (#70 review): the copy
 /// carries a type `richTextEditorHostCopyPasteboardTypes` names beside its RTF, so the editor reads that RTF as written
-/// and keeps the author's blank lines, which the copied-page reading drops. The item is read as built: in this hostless test
+/// and keeps the author's blank lines, which the copied-page reading collapses. The item is read as built: in this hostless test
 /// process a write to the general pasteboard does not land.
 final class TelegramCopyRTFPasteTests: XCTestCase {
     func testTelegramsOwnCopyIsMarkedAsAHostCopyAndItsRTFKeepsItsBlankLines() throws {
@@ -23,6 +23,6 @@ final class TelegramCopyRTFPasteTests: XCTestCase {
             }
         }
         XCTAssertEqual(try paragraphs(.ignored), ["Расписание:", "", "Пн 10:00", "", "", "Вт 11:00"])
-        XCTAssertEqual(try paragraphs(.blankLinesBetweenBodyParagraphs), ["Расписание:", "Пн 10:00", "", "Вт 11:00"])
+        XCTAssertEqual(try paragraphs(.blankLinesBetweenBodyParagraphs), ["Расписание:", "", "Пн 10:00", "", "Вт 11:00"])
     }
 }
