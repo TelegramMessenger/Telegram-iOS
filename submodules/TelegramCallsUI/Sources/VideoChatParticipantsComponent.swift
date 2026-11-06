@@ -472,6 +472,11 @@ final class VideoChatParticipantsComponent: Component {
         let listFrame: CGRect
         let separateVideoGridFrame: CGRect
         let scrollClippingFrame: CGRect
+        /// The part of `scrollClippingFrame` whose rows take touches. The list scrolls on beneath the screen's controls
+        /// (the main column's bottom inset, under the bottom shadow), where a row is a backdrop only: a tap on a control
+        /// that lets it through (a disabled one, such as the speaker button with a single audio output) or between
+        /// controls must not open a row hidden behind them. A drag there still scrolls the list.
+        let listTouchFrame: CGRect
         let separateVideoScrollClippingFrame: CGRect
 
         init(containerSize: CGSize, layout: Layout, isUIHidden: Bool, expandedInsets: UIEdgeInsets, safeInsets: UIEdgeInsets, gridItemCount: Int, listItemCount: Int, listItemHeight: CGFloat, listTrailingItemHeights: [CGFloat]) {
@@ -550,6 +555,10 @@ final class VideoChatParticipantsComponent: Component {
                 self.separateVideoGridFrame = CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: 0.0, height: containerSize.height))
                 self.separateVideoScrollClippingFrame = CGRect(origin: CGPoint(x: self.separateVideoGridFrame.minX, y: layout.mainColumn.insets.top), size: CGSize(width: self.separateVideoGridFrame.width, height: containerSize.height - layout.mainColumn.insets.top))
             }
+            
+            var listTouchFrame = self.scrollClippingFrame
+            listTouchFrame.size.height = max(0.0, listTouchFrame.height - layout.mainColumn.insets.bottom)
+            self.listTouchFrame = listTouchFrame
         }
 
         func contentHeight() -> CGFloat {
@@ -801,6 +810,15 @@ final class VideoChatParticipantsComponent: Component {
             return nil
         }
         
+        private func listHitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            let clippingPoint = self.convert(point, to: self.scrollViewClippingContainer)
+            if let itemLayout = self.itemLayout, !itemLayout.listTouchFrame.contains(point) {
+                // Beneath the controls the list still scrolls (and the screen's pan finds it), but no row takes the touch.
+                return self.scrollViewClippingContainer.bounds.contains(clippingPoint) ? self.scrollView : nil
+            }
+            return self.scrollViewClippingContainer.hitTest(clippingPoint, with: event)
+        }
+        
         override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
             guard let component = self.component else {
                 return nil
@@ -812,7 +830,7 @@ final class VideoChatParticipantsComponent: Component {
                 }
                 
                 if component.layout.videoColumn != nil {
-                    if let result = self.scrollViewClippingContainer.hitTest(self.convert(point, to: self.scrollViewClippingContainer), with: event) {
+                    if let result = self.listHitTest(point, with: event) {
                         return result
                     }
                 }
@@ -823,7 +841,7 @@ final class VideoChatParticipantsComponent: Component {
                 
                 return self
             } else {
-                if let result = self.scrollViewClippingContainer.hitTest(self.convert(point, to: self.scrollViewClippingContainer), with: event) {
+                if let result = self.listHitTest(point, with: event) {
                     return result
                 } else if let result = self.separateVideoScrollViewClippingContainer.hitTest(self.convert(point, to: self.separateVideoScrollViewClippingContainer), with: event) {
                     return result
