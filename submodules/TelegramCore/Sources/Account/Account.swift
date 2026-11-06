@@ -485,8 +485,8 @@ public struct TwoStepAuthData {
     public let loginEmailPattern: String?
 }
 
-func _internal_twoStepAuthData(_ network: Network) -> Signal<TwoStepAuthData, MTRpcError> {
-    return network.request(Api.functions.account.getPassword())
+func _internal_twoStepAuthData(_ network: Network, automaticFloodWait: Bool = true) -> Signal<TwoStepAuthData, MTRpcError> {
+    return network.request(Api.functions.account.getPassword(), automaticFloodWait: automaticFloodWait)
     |> map { config -> TwoStepAuthData in
         switch config {
             case let .password(passwordData):

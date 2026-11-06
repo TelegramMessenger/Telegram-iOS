@@ -137,6 +137,10 @@ public extension TelegramEngine {
             return StarsContext(account: self.account, ton: true)
         }
         
+        public func withdrawTonRevenueToWallet(password: String) -> Signal<Void, WithdrawTonRevenueToWalletError> {
+            return _internal_withdrawTonRevenueToWallet(account: self.account, password: password)
+        }
+
         public func peerStarsRevenueContext(peerId: EnginePeer.Id, ton: Bool) -> StarsRevenueStatsContext {
             return StarsRevenueStatsContext(account: self.account, peerId: peerId, ton: ton)
         }
