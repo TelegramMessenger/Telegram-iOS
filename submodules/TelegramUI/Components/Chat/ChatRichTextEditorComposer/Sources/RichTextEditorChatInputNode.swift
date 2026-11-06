@@ -227,6 +227,8 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
             translate: self.strings.Conversation_ContextMenuTranslate,
             share: self.strings.Conversation_ContextMenuShare
         )
+        // Telegram's own copies paste as written. The engine editor's RTF paste never goes through RTFImport.
+        (self.editorView as? RichTextEditorView)?.hostCopyPasteboardTypes = richTextEditorHostCopyPasteboardTypes
         // The composer sits over the input panel's own background — clear the editor's document "page"
         // background (`.systemBackground`, opaque white in light mode) so the panel shows through. `nil`
         // (no background) rather than `.clear`: same transparency, but signals "unset" and avoids an

@@ -560,7 +560,7 @@ Pasting **plain text that parses as CommonMark markdown** inserts it as rich con
 string — `**bold**` becomes bold, `# Heading` / `- list` / a `|`-table become real blocks. Clipboard paste
 only (no drag-&-drop, programmatic insert, or share-extension prefill). Always-on; undo is the escape hatch.
 
-**Pipeline (reuses the send-path parser).** `chatInputContentFromPastedMarkdown(context:plainText:keepsBlankLines:)`
+**Pipeline (reuses the send-path parser).** `chatInputContentFromPastedMarkdown(context:plainText:entityExpressibleOptions:)`
 (`BrowserUI/Sources/PastedMarkdownConversion.swift`) runs the same CommonMark parser the rich-message *send*
 path uses — `inputRichTextAttributeFromText` (`BrowserUI/BrowserMarkdown.swift`, Apple `NSAttributedString(markdown:)`,
 read with `lineBreaks: .keep`, below) → `InstantPage` → `chatInputContent(fromInstantPage:)` → `ChatInputContent`. A pure gate
@@ -572,18 +572,45 @@ plain paste; CommonMark's paired-delimiter rules mean a stray `*`/`-` never trig
 `lineBreaks: .keep` (`MarkdownSourceLineBreaks`): a single newline stays a line break (CommonMark's soft break
 joined a ChatGPT reply's "**Key:** value" lines into one), and a blank line between two top-level blocks comes back
 as an empty paragraph (source positions, iOS 16+; a `---` between sections becomes that paragraph, since the composer
-has no divider). `pastedMarkdownContentResolvingBlankLines` keeps those only in the chat composer, inline and
-expanded (`keepsBlankLines: true`), and only when the pasted content is sent as text + entities; content that needs a rich
-message (heading, list, table, …) drops them and the renderer spaces its blocks, as do the article editor's pastes
-(decided for #70; keeping them in rich messages too was the alternative). The decision looks at the pasted fragment,
-not the message it lands in: pasted into a native field that already holds rich content, the blank lines stay and add
-to the renderer's spacing. The send path and `.md` documents keep CommonMark (`.commonMark`). Tests:
-`TextFormat/Tests/PastedMarkdownSourceLinesTests.swift`, `Tests/ComposerHarness/Tests/HarnessChatGPTPasteTests.swift`.
+has no divider). `pastedMarkdownContentResolvingBlankLines` keeps them in every host (#70, reopened 2026-11-02: the
+sent message shows the source's gaps, as WhatsApp does). Content sent as text + entities keeps one between any two blocks. Content that
+needs a rich message (heading, list, table, …) keeps those between two body paragraphs, list items included, where the
+V2 renderer leaves almost no gap (1pt between paragraphs, the item spacing next to a list); it drops one beside a
+heading, code block, quote, display formula or other block the renderer already sets apart (it would double the gap),
+and one between two items of one list (it would split the list). "Sent as text + entities" is the host's reading: the
+attachment menu's editor passes `.quotesRequireRichContent`, as it sends a quote as a rich message. The decision looks
+at the pasted fragment, not the message it lands in: pasted into a native field that already holds rich content, an
+entity-expressible fragment's blank lines beside a code block or quote stay and add to the renderer's spacing. The send path and `.md` documents keep CommonMark (`.commonMark`). Tests:
+`TextFormat/Tests/PastedMarkdownSourceLinesTests.swift`, `TextFormat/Tests/PastedMarkdownGateTests.swift`,
+`Tests/ComposerHarness/Tests/HarnessChatGPTPasteTests.swift`.
 
-**RTF paste: paragraph spacing is not a blank line.** A copied web page (a ChatGPT reply in Safari) separates its
-paragraphs with margins only (`\saN`/`\sbN` in the RTF). Every editor pastes them one line apart: the legacy field as
-the native editors do, so the same paste reads the same whichever editor takes it. (#70 had the legacy field alone turn
-gaps of 8pt or more into blank lines; removed 2026-10-30.)
+**No blank line under a heading or label (MR !136 review).** Every paste path above and below tidies the pasted blank
+lines the same way: none right under a heading or a label line (one line ending with ":", bold throughout or at most
+32 characters: "**Комплектация:**"), whose content follows it directly as WhatsApp shows a reply; never two in a row;
+none at either end. A long sentence ending with ":" is not a label. Each module keeps its copy of the rule:
+`pastedParagraphIsLabelLine` / `pastedMarkdownContentResolvingBlankLines` (TextFormat, markdown) and
+`pastedRichTextParagraphIsHeadingLike` (TextFormat, the legacy field's NSAttributedString RTF route), and
+`RTFDocumentParser.normalizeBlankLines` (RichTextEditorCore, RTF with a list and the native editors). The two RTF
+routes also count a paragraph bold throughout at a heading size (18pt or more) as a heading, unless it is at the page's
+body size (RTFImport: in iOS-scaled text whose body size it read; the NSAttributedString route: the size most regular
+text is set in, or all text when it is all bold): a bold sentence on a large-type Safari page is body text, its smaller `<h3>` a heading. A
+whitespace-only spacer (not in a monospace font) is a blank line at any size.
+
+**RTF paste keeps paragraph gaps (#70).** A copied web page (a ChatGPT or Claude reply) separates its paragraphs with
+margins only, `\saN`/`\sbN` in the RTF. A gap of ≥ 8pt between two paragraphs with text (never between two list
+items, never beside a whitespace-only spacer such as `<p>&nbsp;</p>`) becomes a blank line; leaving a list, the next
+paragraph's own space after counts too, since WebKit drops a list's margin. The legacy composer flattens to text and
+takes every gap: `legacyChatInputAttributedString(fromRTF:)` through `RTFImport.document(fromRTF:paragraphSpacing:
+.blankLines)`, `chatInputStateStringFromRTF(_:type:paragraphSpacingAsBlankLines: true)` through
+`attributedStringWithParagraphSpacingAsBlankLines` (`TextFormat/PastedRichTextParagraphGaps.swift`). The native
+editors' RTF paste (`RTFConversion.fragment(fromRTF:)`) takes `.blankLinesBetweenBodyParagraphs`, the markdown rule
+above: none beside a heading or code block. Telegram's own copy is not a page and is never tidied: the legacy field reads
+its `private.telegramtext` (`telegramTextPasteboardType`) before any RTF, and the canvas editor, which reads only the RTF,
+takes it `.ignored` when that type is beside it (`RichTextEditorView.hostCopyPasteboardTypes`, set by both hosts from
+`richTextEditorHostCopyPasteboardTypes`). (In iOS-scaled RTF, RTFImport reads headings against the page's body size, so a Safari copy,
+whose body is 20–23pt, is not read as headings throughout.) Media captions and `TextFieldComponent` fields keep pasted paragraphs one
+line apart, so a Word document (8pt after each paragraph) does not gain blank lines there. The engine editor ("Input
+V3") reads RTF through its own engine and is not covered.
 
 **Self-referential links are stripped BEFORE that gate (load-bearing — a pasted URL must stay plain).** Apple's
 `NSAttributedString(markdown:)` applies the **GFM autolink extension**, so a bare `https://…` — and also a bare

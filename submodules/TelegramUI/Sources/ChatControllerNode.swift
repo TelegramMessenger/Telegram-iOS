@@ -1255,7 +1255,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self?.paste(data)
         }
         self.textInputPanelNode?.pastedMarkdownParser = { context, text in
-            return chatInputContentFromPastedMarkdown(context: context, plainText: text, keepsBlankLines: true)
+            return chatInputContentFromPastedMarkdown(context: context, plainText: text, entityExpressibleOptions: [])
         }
         self.textInputPanelNode?.displayAttachmentMenu = { [weak self] in
             self?.displayAttachmentMenu()
@@ -5233,9 +5233,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     self.controller?.presentFormulaEditor(initialValue: initialValue, completion: completion)
                 },
                 pastedMarkdownParser: { context, text in
-                    // The expanded composer keeps a pasted reply's blank lines as the inline one does: it sends the same
-                    // text + entities whenever the content allows.
-                    return chatInputContentFromPastedMarkdown(context: context, plainText: text, keepsBlankLines: true)
+                    return chatInputContentFromPastedMarkdown(context: context, plainText: text, entityExpressibleOptions: [])
                 }
             )
             editorScreen.navigationPresentation = .modal

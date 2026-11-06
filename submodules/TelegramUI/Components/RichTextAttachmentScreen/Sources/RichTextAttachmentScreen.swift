@@ -1540,6 +1540,8 @@ final class RichTextAttachmentScreenComponent: Component {
                     translate: environment.strings.Conversation_ContextMenuTranslate,
                     share: environment.strings.Conversation_ContextMenuShare
                 )
+                // Telegram's own copies paste as written. The engine editor's RTF paste never goes through RTFImport.
+                (editor as? RichTextEditorView)?.hostCopyPasteboardTypes = richTextEditorHostCopyPasteboardTypes
                 
                 // The screen paints `list.plainBackgroundColor` (below); clear the editor's opaque default
                 // `.systemBackground` so that themed surface shows through.
