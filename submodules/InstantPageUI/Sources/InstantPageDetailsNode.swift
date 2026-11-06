@@ -177,14 +177,16 @@ public final class InstantPageDetailsNode: ASDisplayNode, InstantPageNode {
     }
 
     /// The title's text and, while expanded, the content's, in this node's coordinates (`instantPageSelectableTextEntries`).
+    /// From the item's geometry, which `layout()` gives the title tile and the content node: this runs for a node made in the
+    /// same pass, before it is laid out.
     public func selectableTextEntries() -> [InstantPageMultiTextAdapter.Entry] {
         var result: [InstantPageMultiTextAdapter.Entry] = []
         for case let item as InstantPageTextItem in self.item.titleItems {
-            result.append(InstantPageMultiTextAdapter.Entry(item: item, frameOrigin: self.titleTileNode.frame.origin.offsetBy(dx: item.frame.minX, dy: item.frame.minY)))
+            result.append(InstantPageMultiTextAdapter.Entry(item: item, frameOrigin: self.titleTile.frame.origin.offsetBy(dx: item.frame.minX, dy: item.frame.minY)))
         }
         if self.expanded {
             for entry in self.contentNode.selectableTextEntries() {
-                result.append(InstantPageMultiTextAdapter.Entry(item: entry.item, frameOrigin: entry.frameOrigin.offsetBy(dx: self.contentNode.frame.minX, dy: self.contentNode.frame.minY)))
+                result.append(InstantPageMultiTextAdapter.Entry(item: entry.item, frameOrigin: entry.frameOrigin.offsetBy(dx: 0.0, dy: self.item.titleHeight)))
             }
         }
         return result
