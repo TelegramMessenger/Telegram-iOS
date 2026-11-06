@@ -94,6 +94,11 @@ leaves the sheet with two: what keeps three is the reactions poll (`AccountViewT
 storing the users and chats it returns, since a sender who reached the leaderboard after the message was stored is known
 only from that response. No test covers that networked path.
 
+`//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests` covers the taps of a
+channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behaves as a text field: a tap places the
+caret, a tap on the shown caret opens the Select / Select All menu (a tap that closes the menu does not reopen it), and
+"Select" takes the reaction right of the caret, or the last one at the end of the field.
+
 `//submodules/MediaPlayer:UniversalMediaPlayerTests` drives a real `ChunkMediaPlayerV2` (wait for
 `MediaPlayerNode.videoLayer`, which the node creates asynchronously, before constructing it) from an `.externalParts`
 promise. With no parts the player stays buffering, so the clock only moves on a seek; a part backed by an empty
