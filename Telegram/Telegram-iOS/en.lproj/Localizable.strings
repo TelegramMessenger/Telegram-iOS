@@ -17386,3 +17386,5 @@ Error: %8$@";
 "Chat.AlwaysUseAI.ErrorLimit" = "You've reached the AI limit, so the message wasn't sent. Tap Send to send it as it is.";
 "Chat.AlwaysUseAI.ErrorTooLong" = "The message is too long for AI, so it wasn't sent. Tap Send to send it as it is.";
 "Chat.AlwaysUseAI.ErrorGeneric" = "Couldn't rewrite the message, so it wasn't sent. Tap Send to send it as it is.";
+
+"PeerInfo.GroupsInCommon.CreateGroup" = "Create Group with %@";
