@@ -999,6 +999,7 @@ extension ChatControllerImpl {
             guard let strongSelf = self else {
                 return
             }
+            strongSelf.companionNoteOutgoing(messages)
 
             var correlationIds: [Int64] = []
             for message in messages {
@@ -1379,6 +1380,8 @@ extension ChatControllerImpl {
                 if let messageId = self.contentData?.historyNavigationStack.removeLast() {
                     self.navigateToMessage(from: nil, to: .id(messageId.id, NavigateToMessageParams(timestamp: nil, quote: nil)), rememberInStack: false)
                 } else {
+                    // The user asked for the newest message: a streamed reply's prompt stops holding the list.
+                    self.chatDisplayNode.historyNode.releaseBottomEdgePin()
                     if case .known = self.chatDisplayNode.historyNode.visibleContentOffset() {
                         self.chatDisplayNode.historyNode.scrollToEndOfHistory()
                     } else if case .peer = self.chatLocation {
@@ -5128,6 +5131,7 @@ extension ChatControllerImpl {
                                 transition: .spring(duration: 0.4)
                             )
                             strongSelf.chatDisplayNode.overlayTitleActivities = titleActivities
+                            strongSelf.chatDisplayNode.updateCompanionTypingTargets()
                             
                             strongSelf.peerInputActivitiesPromise.set(.single(activities))
                             
@@ -5654,7 +5658,10 @@ extension ChatControllerImpl {
             }
         }
         
-        if self.didAppear {
+        // On screen now, not merely appeared once (`didAppear` never resets): a chat that has disappeared since, or that a
+        // tapped notification's read hold found covered, binds its current history node when it is on screen again
+        // (viewDidAppear, inFocusUpdated). This runs after a topic switch's synchronous swap, which binds the same way.
+        if self.isOnScreen {
             historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
         }
     }

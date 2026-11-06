@@ -160,6 +160,7 @@ func resetChannels(accountPeerId: PeerId, postbox: Postbox, network: Network, pe
                     let (dialogs, messages, chats, users) = (peerDialogsData.dialogs, peerDialogsData.messages, peerDialogsData.chats, peerDialogsData.users)
                     dialogsChats.append(contentsOf: chats)
                     dialogsUsers.append(contentsOf: users)
+                    updatedState.addAnswerForumTopics(peerDialogsData.topics)
                     
                     loop: for dialog in dialogs {
                         let apiPeer: Api.Peer
@@ -401,6 +402,7 @@ func pollChannel(accountPeerId: PeerId, postbox: Postbox, network: Network, peer
                 
                 updatedState.mergeChats(chats)
                 updatedState.mergeUsers(users)
+                updatedState.addAnswerForumTopics(channelDifferenceData.topics)
                 
                 var forumThreadIds = Set<MessageId>()
                 
@@ -546,6 +548,7 @@ func pollChannel(accountPeerId: PeerId, postbox: Postbox, network: Network, peer
                 var apiTimeout: Int32?
                 
                 apiTimeout = timeout
+                updatedState.addAnswerForumTopics(channelDifferenceTooLongData.topics)
                 
                 var parameters: (peer: Api.Peer, pts: Int32, topMessage: Int32, readInboxMaxId: Int32, readOutboxMaxId: Int32, unreadCount: Int32, unreadMentionsCount: Int32, unreadReactionsCount: Int32, unreadPollVoteCount: Int32, ttlPeriod: Int32?)?
                 

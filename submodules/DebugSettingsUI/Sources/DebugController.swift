@@ -27,6 +27,7 @@ import ContextUI
 import ImageObjectSeparation
 import ImageInpainting
 import FaceScanScreen
+import ChatInputDictation
 
 @objc private final class DebugControllerMailComposeDelegate: NSObject, MFMailComposeViewControllerDelegate {
     public func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?) {
@@ -737,6 +738,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case coreListChatBackend(Bool)
     case coreListScrollTrace(Bool)
     case springSendAnimation(Bool)
+    case chatCompanion(Bool)
     case fakeWalletTransfers(Bool)
     case chatMediaEditorLegacy(Bool)
     case insertWidgetConformanceSet
@@ -759,9 +761,10 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case checkSerializedData(Bool)
     case enableQuickReactionSwitch(Bool)
     case disableReloginTokens(Bool)
-    case liveStreamV2(Bool)
     case experimentalCallMute(Bool)
     case groupCallReferenceEngine(Bool)
+    case callVideoDebugControls(Bool)
+    case groupCallScreenShareAsCamera(Bool)
     case playerV2(Bool)
     case devRequests(Bool)
     case enableUpdates(Bool)
@@ -798,9 +801,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.resetApp.rawValue
         case .experimentsHeader, .keepChatNavigationStack, .skipReadHistory, .alwaysDisplayTyping, .debugRatingLayout, .crashOnSlowQueries, .crashOnMemoryPressure:
             return DebugControllerSection.experiments.rawValue
-        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .liveStreamV2, .experimentalCallMute, .groupCallReferenceEngine, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
+        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallReferenceEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
             return DebugControllerSection.experiments.rawValue
-        case .inputDecTextBackend, .springSendAnimation, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow:
+        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
@@ -933,12 +936,14 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return 58
         case .enableQuickReactionSwitch:
             return 59
-        case .liveStreamV2:
-            return 60
         case .experimentalCallMute:
             return 61
         case .groupCallReferenceEngine:
             return 62
+        case .callVideoDebugControls:
+            return 114
+        case .groupCallScreenShareAsCamera:
+            return 115
         case .playerV2:
             return 63
         case .devRequests:
@@ -965,6 +970,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return 75
         case .insertWidgetConformanceSet:
             return 76
+        case .chatCompanion:
+            // Appended right after `insertWidgetConformanceSet`; see the ordering note above.
+            return 77
         case .insertWidgetGames:
             return 78
         case .mediaGridLegacy:
@@ -1356,6 +1364,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 removeDownloadedCutoutModel()
                 removeDownloadedImageInpaintingModel()
                 removeDownloadedAgeVerificationModels()
+                ChatInputDictationLanguageIdentification.removeDownloadedModel()
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
                 arguments.presentController(OverlayStatusController(theme: presentationData.theme, type: .success), nil)
             })
@@ -1551,6 +1560,16 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
                         settings.springSendAnimation = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .chatCompanion(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Chat: companion", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.chatCompanion = value
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -1775,16 +1794,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .liveStreamV2(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Live Stream V2", value: value, sectionId: self.section, style: .blocks, updated: { value in
-                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
-                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
-                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
-                        settings.liveStreamV2 = value
-                        return EnginePreferencesEntry(settings)
-                    })
-                }).start()
-            })
         case let .experimentalCallMute(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "[WIP] OS mic mute", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
@@ -1801,6 +1810,26 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
                         settings.groupCallReferenceEngine = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .callVideoDebugControls(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Call video debug controls", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.callVideoDebugControls = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .groupCallScreenShareAsCamera(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Group calls: screen share as camera", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.groupCallScreenShareAsCamera = value
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -2177,7 +2206,6 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         
         entries.append(.checkSerializedData(experimentalSettings.checkSerializedData))
         entries.append(.enableQuickReactionSwitch(!experimentalSettings.disableQuickReaction))
-        entries.append(.liveStreamV2(experimentalSettings.liveStreamV2))
         entries.append(.experimentalCallMute(experimentalSettings.experimentalCallMute))
         entries.append(.groupCallReferenceEngine(experimentalSettings.groupCallReferenceEngine))
         
@@ -2211,6 +2239,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         }
         entries.append(.chatMediaEditorLegacy(experimentalSettings.chatMediaEditorLegacy))
         entries.append(.insertWidgetConformanceSet)
+        entries.append(.chatCompanion(experimentalSettings.chatCompanion))
         entries.append(.insertWidgetGames)
         entries.append(.mediaGridLegacy(experimentalSettings.mediaGridLegacy))
         entries.append(.sharedMediaGridLegacy(experimentalSettings.sharedMediaGridLegacy))
@@ -2222,7 +2251,10 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         #if DEBUG
         entries.append(.showWidgetWalletWindow)
         #endif
-        
+        // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114 and 115 are the highest.
+        entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
+        entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))
+
         entries.append(.logTranslationRecognition(experimentalSettings.logLanguageRecognition))
         entries.append(.resetTranslationStates)
     }

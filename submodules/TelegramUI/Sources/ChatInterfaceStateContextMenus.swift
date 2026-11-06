@@ -1201,7 +1201,16 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 })
             })))
         }
-        
+
+        if messages.count == 1, canStopOwnLiveLocation(message: message, timestamp: Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)) {
+            actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Map_StopLiveLocation, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/LocationOff"), color: theme.actionSheet.primaryTextColor)
+            }, action: { _, f in
+                f(.dismissWithoutContent)
+                context.liveLocationManager?.cancelLiveLocation(peerId: message.id.peerId)
+            })))
+        }
+
         if data.messageActions.options.contains(.sendGift), !message.id.peerId.isTelegramNotifications {
             let sendGiftTitle: String
             var isIncoming = message.effectivelyIncoming(context.account.peerId)
@@ -1230,7 +1239,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         
         if WalletConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 }).isAvailable,
            let peerAddress = message.media.lazy.compactMap({ media -> String? in
-               if let action = media as? TelegramMediaAction, case let .gramTransfer(_, peerAddress, _, _, _) = action.action {
+               if let action = media as? TelegramMediaAction, case let .gramTransfer(_, peerAddress, _, _, _, _) = action.action {
                    return peerAddress
                }
                return nil

@@ -69,3 +69,6 @@ ios_unit_test(
         "//visibility:public",
     ],
 )
+
+# An fMP4 with H.264 and AAC the broadcast stream player's tests read too (TelegramCallsUITests).
+exports_files(["Tests/Fixtures/fragment.mp4"])

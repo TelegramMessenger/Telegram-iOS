@@ -2028,19 +2028,24 @@ public class GiftCraftScreen: ViewControllerComponentContainer {
 
 
 
-private struct GiftCraftConfiguration {
+struct GiftCraftConfiguration {
     static var defaultValue: GiftCraftConfiguration {
         return GiftCraftConfiguration(
-            craftAttributePermilles: [[90], [80, 200], [70, 190, 460], [60, 180, 450, 1000]]
+            craftAttributePermilles: [[90], [80, 200], [70, 190, 460], [60, 180, 450, 1000]],
+            craftMintedFirstSource: false
         )
     }
     
     let craftAttributePermilles: [[Int32]]
+    /// Whether a minted (on-chain) gift can be used as the first gift for crafting.
+    let craftMintedFirstSource: Bool
         
     fileprivate init(
-        craftAttributePermilles: [[Int32]]
+        craftAttributePermilles: [[Int32]],
+        craftMintedFirstSource: Bool
     ) {
         self.craftAttributePermilles = craftAttributePermilles
+        self.craftMintedFirstSource = craftMintedFirstSource
     }
     
     static func with(appConfiguration: AppConfiguration) -> GiftCraftConfiguration {
@@ -2055,7 +2060,8 @@ private struct GiftCraftConfiguration {
             }
             
             return GiftCraftConfiguration(
-                craftAttributePermilles: craftAttributePermilles
+                craftAttributePermilles: craftAttributePermilles,
+                craftMintedFirstSource: (data["stargifts_craft_minted_first_source"] as? Bool) ?? false
             )
         } else {
             return .defaultValue

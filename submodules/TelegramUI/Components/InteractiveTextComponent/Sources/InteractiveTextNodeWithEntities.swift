@@ -217,7 +217,7 @@ public final class InteractiveTextNodeWithEntities {
                 let animation: ListViewItemUpdateAnimation = applyArguments.applyArguments.animation
                 
                 var crossfadeSourceView: UIView?
-                if let maybeNode, applyArguments.applyArguments.animation.transition.isAnimated, let animator = applyArguments.applyArguments.animation.animator as? ControlledTransition.LegacyAnimator, animator.transition.isAnimated, maybeNode.textNode.bounds.size != layout.size {
+                if let maybeNode, applyArguments.applyArguments.crossfadeContents != nil, applyArguments.applyArguments.animation.transition.isAnimated, let animator = applyArguments.applyArguments.animation.animator as? ControlledTransition.LegacyAnimator, animator.transition.isAnimated, maybeNode.textNode.bounds.size != layout.size {
                     crossfadeSourceView = maybeNode.textNode.view.snapshotView(afterScreenUpdates: false)
                 }
                 

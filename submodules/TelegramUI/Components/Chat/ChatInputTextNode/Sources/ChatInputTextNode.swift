@@ -385,20 +385,50 @@ private final class ChatInputLegacyLayoutManager: NSLayoutManager {
         return true
     }
     
+    /// Colors drawn over character ranges (sorted, not overlapping) without touching the text storage, so they
+    /// cost a redraw and never a layout. See `ChatInputTextView.setTransientTextColors`.
+    var transientColorRuns: [(range: NSRange, color: UIColor)] = []
+    private var overrideColor: UIColor?
+
     override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
-        guard let context = UIGraphicsGetCurrentContext() else {
+        guard UIGraphicsGetCurrentContext() != nil, !self.transientColorRuns.isEmpty else {
             super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
             return
         }
-        let _ = context
-        /*for i in glyphsToShow.lowerBound ..< glyphsToShow.upperBound {
-            let rect = self.lineFragmentRect(forGlyphAt: i, effectiveRange: nil, withoutAdditionalLayout: true)
-            context.setAlpha(max(0.0, min(1.0, rect.minY / 200.0)))
-            let location = self.location(forGlyphAt: i)
-            super.drawGlyphs(forGlyphRange: NSRange(location: i, length: 1), at: location)
+        // Draw the range in pieces: plain text as is, painted runs with their color.
+        var cursor = glyphsToShow.location
+        let end = NSMaxRange(glyphsToShow)
+        for run in self.transientColorRuns {
+            if cursor >= end {
+                break
+            }
+            let glyphRange = self.glyphRange(forCharacterRange: run.range, actualCharacterRange: nil)
+            let range = NSIntersectionRange(glyphRange, NSRange(location: cursor, length: end - cursor))
+            if range.length == 0 {
+                continue
+            }
+            if range.location > cursor {
+                super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: range.location - cursor), at: origin)
+            }
+            self.overrideColor = run.color
+            super.drawGlyphs(forGlyphRange: range, at: origin)
+            self.overrideColor = nil
+            cursor = NSMaxRange(range)
         }
-        context.setAlpha(1.0)*/
-        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        if cursor < end {
+            super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: end - cursor), at: origin)
+        }
+    }
+
+    override func showCGGlyphs(_ glyphs: UnsafePointer<CGGlyph>, positions: UnsafePointer<CGPoint>, count glyphCount: Int, font: UIFont, textMatrix: CGAffineTransform, attributes: [NSAttributedString.Key: Any] = [:], in context: CGContext) {
+        if let overrideColor = self.overrideColor {
+            var attributes = attributes
+            attributes[.foregroundColor] = overrideColor
+            context.setFillColor(overrideColor.cgColor)
+            super.showCGGlyphs(glyphs, positions: positions, count: glyphCount, font: font, textMatrix: textMatrix, attributes: attributes, in: context)
+        } else {
+            super.showCGGlyphs(glyphs, positions: positions, count: glyphCount, font: font, textMatrix: textMatrix, attributes: attributes, in: context)
+        }
     }
 }
 
@@ -1193,6 +1223,40 @@ public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate,
         }
     }
     
+    /// Paints `runs` (character ranges, sorted and not overlapping) over the text without changing it: the
+    /// glyphs are redrawn in those colors, nothing is laid out or stored. An empty array clears them.
+    public func setTransientTextColors(_ runs: [(range: NSRange, color: UIColor)]) {
+        guard let layoutManager = (self.displayInternal as? ChatInputTextLegacyInternal)?.customLayoutManager else {
+            return
+        }
+        let length = self.textStorage.length
+        let fullRange = NSRange(location: 0, length: length)
+        let previous = layoutManager.transientColorRuns
+        var updated: [(range: NSRange, color: UIColor)] = []
+        for run in runs {
+            let range = NSIntersectionRange(run.range, fullRange)
+            if range.length > 0 {
+                updated.append((range, run.color))
+            }
+        }
+        if previous.isEmpty && updated.isEmpty {
+            return
+        }
+        layoutManager.transientColorRuns = updated
+
+        var lower = Int.max
+        var upper = Int.min
+        for run in previous + updated {
+            lower = min(lower, run.range.location)
+            upper = max(upper, NSMaxRange(run.range))
+        }
+        lower = max(0, lower)
+        upper = min(length, upper)
+        if upper > lower {
+            layoutManager.invalidateDisplay(forCharacterRange: NSRange(location: lower, length: upper - lower))
+        }
+    }
+
     public init(disableTiling: Bool) {
         self.displayInternal = ChatInputTextLegacyInternal()
         self.measureInternal = ChatInputTextLegacyInternal()

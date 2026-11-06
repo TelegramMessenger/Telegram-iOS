@@ -15,12 +15,16 @@ final class VoiceChatShareScreenContextItem: ContextMenuCustomItem {
     fileprivate let text: String
     fileprivate let icon: (PresentationTheme) -> UIImage?
     fileprivate let action: (ContextControllerProtocol, @escaping (ContextMenuActionResult) -> Void) -> Void
-    
-    init(context: AccountContext, text: String, icon: @escaping (PresentationTheme) -> UIImage?, action: @escaping (ContextControllerProtocol, @escaping (ContextMenuActionResult) -> Void) -> Void) {
+    /// Presents the in-app capture's picker (ScreenCaptureKit) on tap; nil = the broadcast extension's
+    /// picker view over the row, as before iOS 27.
+    fileprivate let presentCaptureKitPicker: (() -> Void)?
+
+    init(context: AccountContext, text: String, icon: @escaping (PresentationTheme) -> UIImage?, action: @escaping (ContextControllerProtocol, @escaping (ContextMenuActionResult) -> Void) -> Void, presentCaptureKitPicker: (() -> Void)?) {
         self.context = context
         self.text = text
         self.icon = icon
         self.action = action
+        self.presentCaptureKitPicker = presentCaptureKitPicker
     }
     
     func node(presentationData: PresentationData, getController: @escaping () -> ContextControllerProtocol?, actionSelected: @escaping (ContextMenuActionResult) -> Void) -> ContextMenuCustomNode {
@@ -66,7 +70,7 @@ private final class VoiceChatShareScreenContextItemNode: ASDisplayNode, ContextM
         self.textNode.attributedText = NSAttributedString(string: item.text, font: textFont, textColor: presentationData.theme.contextMenu.primaryColor)
         self.textNode.maximumNumberOfLines = 1
     
-        if #available(iOS 12.0, *) {
+        if item.presentCaptureKitPicker == nil, #available(iOS 12.0, *) {
             let broadcastPickerView = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 50, height: 52.0))
             broadcastPickerView.alpha = 0.02
             broadcastPickerView.preferredExtension = "\(item.context.sharedContext.applicationBindings.appBundleId).BroadcastUpload"
@@ -160,22 +164,33 @@ private final class VoiceChatShareScreenContextItemNode: ASDisplayNode, ContextM
     }
     
     func canBeHighlighted() -> Bool {
-        return false
+        // The extension's picker view takes the taps itself; the in-app picker is a menu action.
+        return self.item.presentCaptureKitPicker != nil
     }
-    
+
     func updateIsHighlighted(isHighlighted: Bool) {
         self.setIsHighlighted(isHighlighted)
     }
-    
+
     func performAction() {
         guard let controller = self.getController() else {
+            return
+        }
+        if let presentCaptureKitPicker = self.item.presentCaptureKitPicker {
+            // The system picker may not make the app resign active, so the menu cannot wait for that.
+            presentCaptureKitPicker()
+            controller.dismiss(completion: nil)
             return
         }
         self.item.action(controller, { [weak self] result in
             self?.actionSelected(result)
         })
     }
-    
+
     func setIsHighlighted(_ value: Bool) {
+        guard self.item.presentCaptureKitPicker != nil else {
+            return
+        }
+        self.backgroundNode.backgroundColor = value ? self.presentationData.theme.contextMenu.itemHighlightedBackgroundColor : self.presentationData.theme.contextMenu.itemBackgroundColor
     }
 }

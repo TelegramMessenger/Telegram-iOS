@@ -693,7 +693,12 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                     case let .channelFull(channelFullData):
                                         let notifySettings = channelFullData.notifySettings
                                         transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: notifySettings)])
-                                    case .chatFull, .communityFull:
+                                    case let .communityFull(communityFullData):
+                                        // Optional (flags.3): without it the stored settings stay as they are.
+                                        if let notifySettings = communityFullData.notifySettings {
+                                            transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: notifySettings)])
+                                        }
+                                    case .chatFull:
                                         break
                                     }
                                     

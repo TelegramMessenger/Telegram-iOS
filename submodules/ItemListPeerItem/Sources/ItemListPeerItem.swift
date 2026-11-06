@@ -1914,7 +1914,7 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                         customAvatarIconView.removeFromSuperview()
                     }
                     
-                    strongSelf.backgroundNode.isHidden = !item.displayDecorations
+                    strongSelf.backgroundNode.isHidden = !item.displayDecorations || !item.displayBackground
                     
                     strongSelf.updateLayout(size: layout.contentSize, leftInset: params.leftInset, rightInset: params.rightInset)
                     

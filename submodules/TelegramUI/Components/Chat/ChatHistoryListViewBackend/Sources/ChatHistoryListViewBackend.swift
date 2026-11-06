@@ -147,6 +147,8 @@ public protocol ChatHistoryListViewBackend: ASDisplayNode {
     var isHoldingScrollTarget: Bool { get }
     /// Ends the hold without scrolling.
     func releaseScrollHold()
+    /// Lets go of a row pinned to the bottom edge (a streamed reply's prompt) without scrolling, as a drag does.
+    func releaseBottomEdgePin()
     var displayedItemRange: ListViewDisplayedItemRange { get }
     var opaqueTransactionState: Any? { get }
 
@@ -156,6 +158,12 @@ public protocol ChatHistoryListViewBackend: ASDisplayNode {
     var endedInteractiveDragging: (CGPoint) -> Void { get set }
     var didEndScrolling: ((Bool) -> Void)? { get set }
     var didEndScrollingWithOverscroll: (() -> Void)? { get set }
+    /// The list's momentum hit its newest or oldest edge: the content's speed there, in screen points per second,
+    /// downward positive. Fired when the content reaches the edge. CoreList only; `ListViewImpl` never fires it.
+    var edgeBumped: ((CGFloat) -> Void)? { get set }
+    /// The chat's scroll sway at a time (about -0.5…0.5, a spring driven by the content's speed, downward
+    /// positive), as the chat's diamonds tilt by it. Each frame of a consumer samples it. nil on `ListViewImpl`.
+    var scrollSway: ((CFTimeInterval) -> Float)? { get }
     // Consulted once at each interactive release, with the release velocity, BEFORE the backend decides
     // whether momentum follows; `true` releases the list as if the finger had come to rest, while an
     // overscrolled release still springs back. Pre-existing on `ListViewImpl`
@@ -313,6 +321,14 @@ extension ListViewImpl: ChatHistoryListViewBackend {
 
     public var holdsOverscrollActionDuringDrag: Bool { return false }
 
+    public var edgeBumped: ((CGFloat) -> Void)? {
+        get { return nil }
+        set {}
+    }
+    public var scrollSway: ((CFTimeInterval) -> Float)? {
+        return nil
+    }
+
     // The one backend where the pan and the list share a view: `ListView.swift:526` adds
     // `scroller.panGestureRecognizer` to `self.view`.
     public var scrollGestureHostView: UIView {
@@ -347,6 +363,11 @@ extension ListViewImpl: ChatHistoryListViewBackend {
         return false
     }
     public func releaseScrollHold() {
+    }
+    // `ListViewImpl`'s latch: a scroll to the pinned row sets `experimentalSnapScrollToPinnedItem`, every later pass
+    // without a scroll of its own goes back to that row, and only a drag clears it (`ListView.swift`).
+    public func releaseBottomEdgePin() {
+        self.experimentalSnapScrollToPinnedItem = false
     }
 
     public func chatHistoryTransaction(

@@ -648,7 +648,7 @@ private final class CameraContext {
         }
     }
     
-    func takePhoto() -> Signal<PhotoCaptureResult, NoError> {
+    func takePhoto(orientation captureOrientation: CameraVideoOrientation?) -> Signal<PhotoCaptureResult, NoError> {
         guard let mainDeviceContext = self.mainDeviceContext else {
             #if targetEnvironment(simulator)
             return simulatorSyntheticPhoto(position: self.positionValue)
@@ -656,7 +656,7 @@ private final class CameraContext {
             return .complete()
             #endif
         }
-        let orientation = self.simplePreviewView?.videoPreviewLayer.connection?.videoOrientation ?? .portrait
+        let orientation = captureOrientation?.avCaptureVideoOrientation ?? self.simplePreviewView?.videoPreviewLayer.connection?.videoOrientation ?? .portrait
         if let additionalDeviceContext = self.additionalDeviceContext {
             let dualPosition = self.positionValue
             return combineLatest(
@@ -683,7 +683,7 @@ private final class CameraContext {
         }
     }
     
-    func startRecording() -> Signal<CameraRecordingData, CameraRecordingError> {
+    func startRecording(orientation captureOrientation: CameraVideoOrientation?) -> Signal<CameraRecordingData, CameraRecordingError> {
         guard let mainDeviceContext = self.mainDeviceContext else {
             return .complete()
         }
@@ -697,10 +697,11 @@ private final class CameraContext {
         self.lastSnapshotTimestamp = timestamp
         self.lastAdditionalSnapshotTimestamp = timestamp
         
-        let orientation = self.simplePreviewView?.videoPreviewLayer.connection?.videoOrientation ?? .portrait
+        let previewOrientation = self.simplePreviewView?.videoPreviewLayer.connection?.videoOrientation ?? .portrait
         if self.initialConfiguration.isRoundVideo {
-            return mainDeviceContext.output.startRecording(mode: .roundVideo, orientation: cameraRecordsRoundVideoInPreviewOrientation ? orientation : .portrait, additionalOutput: self.additionalDeviceContext?.output)
+            return mainDeviceContext.output.startRecording(mode: .roundVideo, orientation: cameraRecordsRoundVideoInPreviewOrientation ? previewOrientation : .portrait, additionalOutput: self.additionalDeviceContext?.output)
         } else {
+            let orientation = captureOrientation?.avCaptureVideoOrientation ?? previewOrientation
             if let additionalDeviceContext = self.additionalDeviceContext {
                 return combineLatest(
                     mainDeviceContext.output.startRecording(mode: .dualCamera, position: self.positionValue, orientation: orientation),
@@ -821,6 +822,7 @@ final class LegacyCamera: CameraProtocol {
     private var contextRef: Unmanaged<CameraContext>?
 
     private weak var previewView: LegacyCameraPreviewView?
+    private let captureOrientation = Atomic<CameraVideoOrientation?>(value: nil)
     
     let metrics: Camera.Metrics
     
@@ -981,12 +983,17 @@ final class LegacyCamera: CameraProtocol {
         }
     }
     
+    func setCaptureOrientation(_ orientation: CameraVideoOrientation?) {
+        let _ = self.captureOrientation.swap(orientation)
+    }
+
     func takePhoto() -> Signal<PhotoCaptureResult, NoError> {
         return Signal { subscriber in
             let disposable = MetaDisposable()
+            let orientation = self.captureOrientation.with { $0 }
             self.queue.async {
                 if let context = self.contextRef?.takeUnretainedValue() {
-                    disposable.set(context.takePhoto().start(next: { value in
+                    disposable.set(context.takePhoto(orientation: orientation).start(next: { value in
                         subscriber.putNext(value)
                     }, completed: {
                         subscriber.putCompletion()
@@ -1000,9 +1007,10 @@ final class LegacyCamera: CameraProtocol {
     func startRecording() -> Signal<CameraRecordingData, CameraRecordingError> {
         return Signal { subscriber in
             let disposable = MetaDisposable()
+            let orientation = self.captureOrientation.with { $0 }
             self.queue.async {
                 if let context = self.contextRef?.takeUnretainedValue() {
-                    disposable.set(context.startRecording().start(next: { value in
+                    disposable.set(context.startRecording(orientation: orientation).start(next: { value in
                         subscriber.putNext(value)
                     }, completed: {
                         subscriber.putCompletion()
@@ -1017,6 +1025,7 @@ final class LegacyCamera: CameraProtocol {
         return Signal { subscriber in
             let disposable = MetaDisposable()
             let started = CameraOneShot()
+            let orientation = self.captureOrientation.with { $0 }
             self.queue.async {
                 guard let context = self.contextRef?.takeUnretainedValue() else {
                     subscriber.putCompletion()
@@ -1027,7 +1036,7 @@ final class LegacyCamera: CameraProtocol {
                         subscriber.putCompletion()
                         return
                     }
-                    disposable.set(context.startRecording().start(next: { value in
+                    disposable.set(context.startRecording(orientation: orientation).start(next: { value in
                         subscriber.putNext(value)
                     }, completed: {
                         subscriber.putCompletion()

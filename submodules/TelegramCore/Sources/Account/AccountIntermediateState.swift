@@ -245,6 +245,10 @@ struct AccountMutableState {
     var sentScheduledMessageIds: Set<MessageId>
     
     var resetForumTopicLists: [PeerId: StateResetForumTopics] = [:]
+    /// The forum topics the answers this state was built from carried in full (`addAnswerForumTopics`: a difference,
+    /// a channel difference, a channel reset's dialogs). `resolveForumThreads` takes a missing topic's info from here
+    /// instead of requesting it. A branch starts with its parent's; `merge` takes the branch's. Not persisted.
+    var answerForumTopics: [PeerAndBoundThreadId: StoreMessageHistoryThreadData] = [:]
     
     var storedMessagesByPeerIdAndTimestamp: [PeerId: Set<MessageIndex>]
     var displayAlerts: [(text: String, isDropAuth: Bool)] = []
@@ -307,7 +311,10 @@ struct AccountMutableState {
     /// resources whole, so those lists start empty here (the initializer leaves them at their empty
     /// defaults): each merged branch would otherwise repeat the parent's.
     func branch() -> AccountMutableState {
-        return AccountMutableState(initialState: self.initialState, operations: self.operations, state: self.state, peers: self.peers, apiChats: self.apiChats, channelStates: self.channelStates, peerChatInfos: self.peerChatInfos, referencedReplyMessageIds: self.referencedReplyMessageIds, referencedGeneralMessageIds: self.referencedGeneralMessageIds, storedMessages: self.storedMessages, storedStories: self.storedStories, sentScheduledMessageIds: self.sentScheduledMessageIds, readInboxMaxIds: self.readInboxMaxIds, storedMessagesByPeerIdAndTimestamp: self.storedMessagesByPeerIdAndTimestamp, namespacesWithHolesFromPreviousState: self.namespacesWithHolesFromPreviousState, updatedOutgoingUniqueMessageIds: self.updatedOutgoingUniqueMessageIds, branchOperationIndex: self.operations.count)
+        var branch = AccountMutableState(initialState: self.initialState, operations: self.operations, state: self.state, peers: self.peers, apiChats: self.apiChats, channelStates: self.channelStates, peerChatInfos: self.peerChatInfos, referencedReplyMessageIds: self.referencedReplyMessageIds, referencedGeneralMessageIds: self.referencedGeneralMessageIds, storedMessages: self.storedMessages, storedStories: self.storedStories, sentScheduledMessageIds: self.sentScheduledMessageIds, readInboxMaxIds: self.readInboxMaxIds, storedMessagesByPeerIdAndTimestamp: self.storedMessagesByPeerIdAndTimestamp, namespacesWithHolesFromPreviousState: self.namespacesWithHolesFromPreviousState, updatedOutgoingUniqueMessageIds: self.updatedOutgoingUniqueMessageIds, branchOperationIndex: self.operations.count)
+        // The branch's operations start with the parent's, whose topics it resolves too.
+        branch.answerForumTopics = self.answerForumTopics
+        return branch
     }
     
     mutating func merge(_ other: AccountMutableState) {
@@ -345,6 +352,12 @@ struct AccountMutableState {
         self.joinChatWebViewDecisions.append(contentsOf: other.joinChatWebViewDecisions)
         
         self.resetForumTopicLists.merge(other.resetForumTopicLists, uniquingKeysWith: { lhs, _ in lhs })
+        self.answerForumTopics.merge(other.answerForumTopics, uniquingKeysWith: { _, rhs in rhs })
+    }
+    
+    /// Keeps the forum topics an answer carries in full (`threadDataOfFullForumTopics`) for `resolveForumThreads`.
+    mutating func addAnswerForumTopics(_ topics: [Api.ForumTopic]?) {
+        self.answerForumTopics.merge(threadDataOfFullForumTopics(topics), uniquingKeysWith: { _, rhs in rhs })
     }
     
     mutating func addPreCachedResource(_ resource: MediaResource, data: Data) {

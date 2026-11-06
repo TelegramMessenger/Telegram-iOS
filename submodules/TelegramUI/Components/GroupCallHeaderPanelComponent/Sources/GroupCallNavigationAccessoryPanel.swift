@@ -666,6 +666,8 @@ final class GroupCallNavigationAccessoryPanel: ASDisplayNode {
         }
         
         self.joinButtonTitleNode.attributedText = NSAttributedString(string: joinText, font: Font.with(size: 15.0, design: .round, weight: .semibold, traits: [.monospacedNumbers]), textColor: isScheduled ? .white : self.theme.chat.inputPanel.actionControlForegroundColor)
+        self.joinButton.accessibilityLabel = joinText
+        self.joinButton.accessibilityTraits = [.button]
         
         let joinButtonTitleSize = self.joinButtonTitleNode.updateLayout(CGSize(width: 150.0, height: .greatestFiniteMagnitude))
         let joinButtonSize = CGSize(width: joinButtonTitleSize.width + 20.0, height: 28.0)
@@ -709,6 +711,9 @@ final class GroupCallNavigationAccessoryPanel: ASDisplayNode {
             isMuted = false
         }
         self.micButtonForegroundNode.update(state: VoiceChatMicrophoneNode.State(muted: isMuted, filled: false, color: UIColor.white), animated: transition.isAnimated)
+        // A tap toggles the microphone: the label names what it does next.
+        self.micButton.accessibilityLabel = isMuted ? self.strings.VoiceChat_Unmute : self.strings.Conversation_Mute
+        self.micButton.accessibilityTraits = [.button]
         
         if isMuted != self.micButtonBackgroundNodeIsMuted {
             self.micButtonBackgroundNodeIsMuted = isMuted
@@ -725,6 +730,10 @@ final class GroupCallNavigationAccessoryPanel: ASDisplayNode {
         self.titleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(15.0), textColor: self.theme.chat.inputPanel.primaryTextColor)
         
         self.textNode.attributedText = NSAttributedString(string: text, font: Font.regular(13.0), textColor: self.theme.chat.inputPanel.secondaryTextColor)
+        
+        self.tapButton.accessibilityLabel = title
+        self.tapButton.accessibilityValue = text
+        self.tapButton.accessibilityTraits = [.button]
         
         var constrainedWidth = size.width - leftInset - rightInset - 32.0 - joinButtonSize.width - 60.0
         if isScheduled {

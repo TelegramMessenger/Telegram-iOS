@@ -45,6 +45,13 @@
 - (UIView<TGModernConversationInputMicButtonDecoration> *)micButtonDecoration;
 - (UIView<TGModernConversationInputMicButtonLock> *)micButtonLock;
 
+// A third target for the recording, up and to the left of the button, between locking (up) and cancelling (left).
+// Asked for on every recording; nil offers none. Its lockness follows a drag towards it, and a drag past it (or a
+// flick towards it) calls -micButtonInteractionDictate, which returns whether the host took the recording over
+// (if not, the recording is locked instead).
+- (UIView<TGModernConversationInputMicButtonLock> *)micButtonDictationTarget;
+- (bool)micButtonInteractionDictate;
+
 @end
 
 @interface TGModernConversationInputMicPallete : NSObject
@@ -85,6 +92,9 @@
 // Set while the host animates the decoration out itself (flying it into the sent message): -animateOut: then
 // leaves the decoration alone and does not dismiss the presentation; the host calls -dismiss when it is done.
 @property (nonatomic) bool decorationAnimatesOutExternally;
+// How fast the finger was going (points per second, in this button) when the drag reached the dictation target: the
+// target's circle flies on with it.
+@property (nonatomic, readonly) CGPoint dictationCommitVelocity;
 
 - (void)animateIn;
 - (void)animateOut:(BOOL)toSmallSize;

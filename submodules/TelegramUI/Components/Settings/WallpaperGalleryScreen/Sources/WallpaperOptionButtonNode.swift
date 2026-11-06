@@ -266,13 +266,30 @@ public final class WallpaperOptionButtonNode: HighlightTrackingButtonNode {
                 self._value = .colors(newValue, colors)
             }
             self.checkNode.setSelected(newValue, animated: false)
+            self.updateAccessibility()
         }
     }
     
     public var title: String {
         didSet {
             self.textNode.attributedText = NSAttributedString(string: title, font: Font.medium(13), textColor: self.dark ? .white : .black)
+            self.updateAccessibility()
         }
+    }
+    
+    private var isOptionEnabled = true
+    
+    /// VoiceOver: the option reads its title, selected while checked (or, for a colours option, while its panel is open).
+    private func updateAccessibility() {
+        self.accessibilityLabel = self.title
+        var traits: UIAccessibilityTraits = .button
+        if self.isSelected {
+            traits.insert(.selected)
+        }
+        if !self.isOptionEnabled {
+            traits.insert(.notEnabled)
+        }
+        self.accessibilityTraits = traits
     }
     
     public var dark: Bool = false {
@@ -323,6 +340,9 @@ public final class WallpaperOptionButtonNode: HighlightTrackingButtonNode {
         self.backgroundNode.contentView.addSubnode(self.checkNode)
         self.backgroundNode.contentView.addSubnode(self.textNode)
         self.backgroundNode.contentView.addSubnode(self.colorNode)
+        
+        self.isAccessibilityElement = true
+        self.updateAccessibility()
     }
     
     public var color: UIColor? {
@@ -391,6 +411,7 @@ public final class WallpaperOptionButtonNode: HighlightTrackingButtonNode {
             self._value = .colors(selected, colors)
         }
         self.checkNode.setSelected(selected, animated: animated)
+        self.updateAccessibility()
     }
     
     public func setEnabled(_ enabled: Bool) {
@@ -399,6 +420,8 @@ public final class WallpaperOptionButtonNode: HighlightTrackingButtonNode {
         self.colorNode.alpha = alpha
         self.textNode.alpha = alpha
         self.isUserInteractionEnabled = enabled
+        self.isOptionEnabled = enabled
+        self.updateAccessibility()
     }
     
     public override func measure(_ constrainedSize: CGSize) -> CGSize {

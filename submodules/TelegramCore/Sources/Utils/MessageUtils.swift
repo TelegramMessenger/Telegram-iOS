@@ -575,18 +575,7 @@ public extension Message {
             return nil
         }
         
-        for media in self.media {
-            switch media {
-            case _ as TelegramMediaImage:
-                return nil
-            case let file as TelegramMediaFile:
-                return file.duration
-            default:
-                break
-            }
-        }
-        
-        return nil
+        return mediaTimerDuration(media: self.media)
     }
 }
 

@@ -139,3 +139,15 @@ Dropped frames and worst frame from the demo's HUD, on a real device. Fill in be
 | Store fill time (local, then network) | | — |
 | Empty stored photos per frame, L1 / 3 / 5 / 15 / 31 | | |
 | Cold launch: first grid frame, empty cells, launch wait | | — |
+
+## VoiceOver
+
+The cells are layers, so the grid is empty to VoiceOver unless its host sets `accessibilityItem` (label, value, traits,
+custom actions, activation per index; the picker and the profile's Media pane do). The grid then lists an element per
+item on screen plus one row beyond each edge, among the header, camera and accessory views, by frame. Focusing one
+scrolls its row inside the uncovered band (`geometryInsets.top`, the layout's bottom inset) with 22 pt of the next row
+in the direction of travel showing, since VoiceOver only moves to elements on screen and the engine is no scroll view;
+`accessibilityScroll` pages. `MediaGridAccessibilityTests` is a Bazel target (`Make.py test --target
+//submodules/TelegramUI/Components/MediaGrid:MediaGridAccessibilityTests`, hosted by `MediaGridTestHost`); it also runs
+in the xcodegen suite.
+

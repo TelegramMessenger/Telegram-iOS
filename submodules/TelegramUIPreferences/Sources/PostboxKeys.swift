@@ -13,6 +13,8 @@ private enum ApplicationSpecificPreferencesKeyValues: Int32 {
     case qrStudioLook = 24
     case qrStudioPeerLook = 25
     case messageWidgetStorageIndex = 26
+    case dictationLanguageUsage = 27
+    case textProcessingAlwaysUse = 28
 }
 
 public struct ApplicationSpecificPreferencesKeys {
@@ -26,6 +28,7 @@ public struct ApplicationSpecificPreferencesKeys {
     public static let qrStudioLook: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.qrStudioLook.rawValue)
     /// The messages whose derived data holds a message widget's storage (MessageWidgetStorage), for "Clear cache".
     public static let messageWidgetStorageIndex: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.messageWidgetStorageIndex.rawValue)
+    public static let dictationLanguageUsage: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificPreferencesKeyValues.dictationLanguageUsage.rawValue)
     
     public static func qrStudioPeerLook(peerId: EnginePeer.Id) -> EngineDataBuffer {
         let key = EngineDataBuffer(length: 4 + 8)
@@ -37,6 +40,14 @@ public struct ApplicationSpecificPreferencesKeys {
     public static func textProcessingEditingState(peerId: EnginePeer.Id) -> EngineDataBuffer {
         let key = EngineDataBuffer(length: 4 + 8)
         key.setInt32(0, value: ApplicationSpecificPreferencesKeyValues.textProcessingEditingState.rawValue)
+        key.setInt64(4, value: peerId.toInt64())
+        return key
+    }
+    
+    /// The AI Editor's "Always use in this chat": the parameters a chat's messages are rewritten with before they go.
+    public static func textProcessingAlwaysUse(peerId: EnginePeer.Id) -> EngineDataBuffer {
+        let key = EngineDataBuffer(length: 4 + 8)
+        key.setInt32(0, value: ApplicationSpecificPreferencesKeyValues.textProcessingAlwaysUse.rawValue)
         key.setInt64(4, value: peerId.toInt64())
         return key
     }
@@ -67,6 +78,7 @@ private enum ApplicationSpecificSharedDataKeyValues: Int32 {
     case updateSettings = 21
     case chatSettings = 22
     case newsFeedSettings = 23
+    case companionSettings = 24
 }
 
 public struct ApplicationSpecificSharedDataKeys {
@@ -94,6 +106,7 @@ public struct ApplicationSpecificSharedDataKeys {
     public static let updateSettings: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificSharedDataKeyValues.updateSettings.rawValue)
     public static let chatSettings: EngineDataBuffer = applicationSpecificPreferencesKey(ApplicationSpecificSharedDataKeyValues.chatSettings.rawValue)
     public static let newsFeedSettings: EngineDataBuffer = applicationSpecificSharedDataKey(ApplicationSpecificSharedDataKeyValues.newsFeedSettings.rawValue)
+    public static let companionSettings: EngineDataBuffer = applicationSpecificSharedDataKey(ApplicationSpecificSharedDataKeyValues.companionSettings.rawValue)
 }
 
 private enum ApplicationSpecificItemCacheCollectionIdValues: Int8 {

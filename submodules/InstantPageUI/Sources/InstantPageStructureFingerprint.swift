@@ -4,10 +4,10 @@ import TelegramCore
 /// Content fingerprint of an `InstantPage`: the block tree's **case tags, child counts,
 /// optional-child presence, and every string the user reads**.
 ///
-/// Two pages with the same fingerprint render the same content, so `InstantPageV2View`'s positional
-/// item-view reuse (`InstantPageV2StableItemId.positional`) carries state between them safely. A
-/// different fingerprint means a reused view would show different content, which is what the
-/// bubble's whole-content crossfade exists to dissolve rather than snap.
+/// Two pages with the same fingerprint render the same content, so `InstantPageV2View`'s item-view
+/// reuse (`instantPageV2MatchItems`) carries state between them safely. A different fingerprint means
+/// a reused view would show different content, which is what the bubble's whole-content crossfade
+/// exists to dissolve rather than snap.
 ///
 /// **The inclusion rule: strings the user reads are in, identities are out.** In:  every `RichText`
 /// leaf, its wrapper case tags (so adding bold counts), link urls, emails, phones, custom-emoji

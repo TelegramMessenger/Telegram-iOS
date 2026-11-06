@@ -37,6 +37,13 @@ constants.
 - The fold cannot be driven from the command line (`simctl` has no posture command); unfolded checks need the
   Simulator window.
 
+While the app hides the status bar (context menus, the media and story viewers) the system reports the status corner
+without the status: only the camera's block (folded portrait: the live 84x174, the table's 84x170, becomes 84x82), and
+a status bar frame of zero. That report fits the posture too, and taking it moved the layout behind the overlay (#147).
+The window keeps what it had with the status bar shown instead, as other iPhones keep their table's insets: the last
+settled report for the posture (`IPhoneDuoShownStatusBarReports`, the table before there is one) and the status bar's
+height (`visibleStatusBarHeights`). Hosted layouts (`reservedCornersForHostedLayout`) share the main window's reports.
+
 ## Layout API (Display, ViewControllerComponent)
 
 - `layout.reservedCorners`, `layout.sideStrip(edge:)`: the blocks, and a side whose inset exists only because of them.
@@ -142,8 +149,8 @@ These are the user's decisions; a screen that follows them is correct, one that 
    sheets that rise with scrolling slide their top-right control clear by the row's current position.
 5. **Full-screen viewers** (browser documents, full-screen mini apps) fill the screen beside the island.
 6. **Per-corner radii** follow the screen: sheets' bottom corners, inner clips inside them, and in-progress
-   navigation transitions (and the story camera sliding the chat list aside) use `screenCornerRadii`, not one uniform
-   radius.
+   navigation transitions (and the story camera sliding the chat list aside, and the video chat screen while it
+   slides open, minimizes or is swiped down) use `screenCornerRadii`, not one uniform radius.
 7. **Unfolded landscape is a regular-width phone**: check `deviceMetrics.type == .tablet`, not
    `widthClass == .regular`, for anything meant for iPads; it also refuses programmatic rotation requests. Modals see
    compact metrics there (`forOptionalFloatingPresentation`). The story viewer is the exception the other way: on the
@@ -229,4 +236,6 @@ other device stays byte-identical; the band helpers above are built that way.
   (the story camera's dual-camera front preview: on UP a bottom corner keeps to the shutter, as where the 9:16
   viewfinder fits),
   `//submodules/Display:DisplayTests` (`CenteredAlertSideInsetsTests`:
-  a centred alert's band per posture).
+  a centred alert's band per posture; `DuoHiddenStatusBarTests`: the status corner kept while the status bar is hidden),
+  `//submodules/TelegramCallsUI:TelegramCallsUITests` (`VideoChatParticipantsSideInsetsTests`: a group call's
+  portrait participants column, video grid and rows, keeps each side's own inset beside folded portrait's strip, #140).

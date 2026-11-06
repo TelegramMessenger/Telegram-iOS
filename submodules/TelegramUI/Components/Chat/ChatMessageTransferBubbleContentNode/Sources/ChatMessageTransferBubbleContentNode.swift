@@ -1777,7 +1777,7 @@ public final class ChatMessageTransferBubbleContentNode: ChatMessageBubbleConten
                         return (CGSize(), { _, _, _ in })
                     })
                 }
-                guard case let .gramTransfer(amount, peerAddress, transactionId, comment, commentEncrypted) = action.action else {
+                guard case let .gramTransfer(amount, peerAddress, transactionId, comment, commentEncrypted, _) = action.action else {
                     return (0.0, { _ in
                         return (CGSize(), { _, _, _ in })
                     })
