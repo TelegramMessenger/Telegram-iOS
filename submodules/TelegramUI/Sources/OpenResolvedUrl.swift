@@ -613,7 +613,9 @@ func openResolvedUrlImpl(
             })
         case let .localization(identifier):
             dismissInput()
-            present(LanguageLinkPreviewController(context: context, identifier: identifier), nil)
+            presentLanguageLinkPreview(context: context, identifier: identifier, present: { controller in
+                present(controller, nil)
+            })
         case let .proxy(host, port, username, password, secret):
             let server: ProxyServerSettings
             if let secret = secret {
@@ -1186,7 +1188,7 @@ func openResolvedUrlImpl(
             }
             if let tonConnectUrl {
                 dismissInput()
-                context.walletContext?.processTonConnectUrl(tonConnectUrl)
+                openWalletTonConnect(context: context) { $0.processTonConnectUrl(tonConnectUrl) }
                 return
             }
             guard let walletContext = context.walletContext, let navigationController else {
