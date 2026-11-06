@@ -106,9 +106,20 @@ public final class ChatInputDictationTextEffect {
     private static let lightWakeShare: CGFloat = 0.6
 
     /// How long a word stays drawn over the text before the field's own takes over.
-    private static let focusDuration: Double = 0.32
+    private var focusDuration: Double {
+        return self.isQuick ? 0.14 : 0.32
+    }
     private static let handOverDuration: Double = 0.1
-    private static let coolDuration: Double = 0.8
+    private var coolDuration: Double {
+        return self.isQuick ? 0.1 : 0.8
+    }
+    /// A whole text is coming in for a message about to be sent (`playQuickReveal`): its glyphs stay hidden and its
+    /// words, drawn over them, do everything on the render server, so that nothing is redrawn per frame.
+    private var isQuick = false
+    /// How long a burst of words takes to come in, however many there are, in place of the speaker's pace.
+    private var burstDuration: Double?
+    /// The light on the letters drawn on layers instead of by painting them (`startQuickProcessingLight`).
+    private var lightLayer: CALayer?
     private static let overlayBlurRadius: CGFloat = 7.0
 
     public init() {
@@ -160,7 +171,10 @@ public final class ChatInputDictationTextEffect {
             let words = ChatInputDictationTextEffect.words(in: updated, from: prefix)
             // A burst (what was said before the recognizer caught up, or while the stop button was on its way) comes
             // in word after word, at about a quick speaker's pace, all of it within a second and a half.
-            let stagger = words.count > 1 ? min(0.12, 1.5 / Double(words.count)) : 0.0
+            var stagger = words.count > 1 ? min(0.12, 1.5 / Double(words.count)) : 0.0
+            if let burstDuration = self.burstDuration {
+                stagger = burstDuration / Double(max(1, words.count))
+            }
             var wordIndex = 0
             var currentBirth = now
             for i in prefix ..< updated.length {
@@ -226,8 +240,130 @@ public final class ChatInputDictationTextEffect {
         self.startIfNeeded()
     }
 
+    /// `startProcessingLight` for a rewrite that has to be quick: the same sheens, over a copy of the letters colored by
+    /// gradients that the render server moves, so that the text is not redrawn for every frame of them.
+    public func startQuickProcessingLight(text: String, location: Int, startTime: Double) {
+        self.resetText(text, location: location)
+        self.removeLightLayer()
+        guard let textView = self.textView, let fieldView = self.fieldView, textView.window != nil, textView.window === fieldView.window, let image = self.renderVisibleText(in: textView) else {
+            return
+        }
+        let fieldOrigin = textView.convert(CGPoint(), from: fieldView)
+        let fieldSize = fieldView.bounds.size
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let container = SimpleLayer()
+        container.frame = image.frame
+        let mask = SimpleLayer()
+        mask.frame = container.bounds
+        mask.contents = image.image
+        container.mask = mask
+        for pass in ChatInputDictationSheen.layerPasses {
+            container.addSublayer(self.makeSheenLayer(pass: pass, startTime: startTime, fieldOrigin: CGPoint(x: fieldOrigin.x - image.frame.minX, y: fieldOrigin.y - image.frame.minY), fieldSize: fieldSize))
+        }
+        self.ensureOverlayContainer(in: textView).addSublayer(container)
+        container.animateAlpha(from: 0.0, to: 1.0, duration: 0.12)
+        CATransaction.commit()
+        self.lightLayer = container
+    }
+
+    private func makeSheenLayer(pass: (period: Double, duration: Double, delay: Double, lean: CGFloat, strength: CGFloat), startTime: Double, fieldOrigin: CGPoint, fieldSize: CGSize) -> CALayer {
+        // From deep in its wake to just ahead of its front.
+        let wake: CGFloat = 220.0
+        let ahead: CGFloat = 50.0
+        let steps = 18
+        var colors: [CGColor] = []
+        var locations: [NSNumber] = []
+        for i in 0 ... steps {
+            let t = CGFloat(i) / CGFloat(steps)
+            let distance = -wake + (wake + ahead) * t
+            let chroma = max(-1.0, min(1.0, distance / 22.0))
+            let color = chroma >= 0.0 ? self.accentColor.mixedWith(self.sheenLeadColor, alpha: chroma) : self.accentColor.mixedWith(self.sheenWakeColor, alpha: -chroma)
+            colors.append(color.withAlphaComponent(min(1.0, ChatInputDictationSheen.intensity(distance: distance) * pass.strength) * 0.88).cgColor)
+            locations.append(NSNumber(value: Float(t)))
+        }
+        let layer = CAGradientLayer()
+        layer.colors = colors
+        layer.locations = locations
+        layer.startPoint = CGPoint(x: 0.0, y: 0.5)
+        layer.endPoint = CGPoint(x: 1.0, y: 0.5)
+        layer.anchorPoint = CGPoint(x: wake / (wake + ahead), y: 0.5)
+        layer.bounds = CGRect(origin: CGPoint(), size: CGSize(width: wake + ahead, height: fieldSize.height * 2.0 + 200.0))
+        layer.transform = CATransform3DMakeRotation(atan(pass.lean), 0.0, 0.0, 1.0)
+        let outside = fieldOrigin.x - 2.0 * wake
+        layer.position = CGPoint(x: outside, y: fieldOrigin.y + fieldSize.height * 0.5)
+
+        // Across the field in `duration` of each `period`, and out of the way for the rest of it.
+        var values: [NSNumber] = []
+        var keyTimes: [NSNumber] = []
+        let samples = 24
+        for i in 0 ... samples {
+            let progress = CGFloat(i) / CGFloat(samples)
+            values.append(NSNumber(value: Float(fieldOrigin.x + ChatInputDictationSheen.front(progress: progress, width: fieldSize.width))))
+            keyTimes.append(NSNumber(value: Double(progress) * pass.duration / pass.period))
+        }
+        values.append(NSNumber(value: Float(outside)))
+        keyTimes.append(NSNumber(value: min(0.9999, pass.duration / pass.period + 0.0001)))
+        values.append(NSNumber(value: Float(outside)))
+        keyTimes.append(1.0)
+        let animation = CAKeyframeAnimation(keyPath: "position.x")
+        animation.values = values
+        animation.keyTimes = keyTimes
+        animation.calculationMode = .linear
+        animation.duration = pass.period
+        animation.repeatCount = .infinity
+        animation.beginTime = layer.convertTime(startTime + pass.delay, from: nil)
+        animation.fillMode = .backwards
+        layer.add(animation, forKey: "front")
+        return layer
+    }
+
+    /// The letters the text view shows now as an image to mask with, in its coordinates (scrolling with it).
+    private func renderVisibleText(in textView: UITextView) -> (image: CGImage, frame: CGRect)? {
+        let layoutManager = textView.layoutManager
+        let textContainer = textView.textContainer
+        let inset = textView.textContainerInset
+        layoutManager.ensureLayout(for: textContainer)
+        let visible = textView.bounds
+        let used = layoutManager.usedRect(for: textContainer).offsetBy(dx: inset.left, dy: inset.top)
+        let frame = used.insetBy(dx: -2.0, dy: -2.0).intersection(visible).integral
+        guard frame.width > 0.5, frame.height > 0.5 else {
+            return nil
+        }
+        let glyphRange = layoutManager.glyphRange(forBoundingRect: frame.offsetBy(dx: -inset.left, dy: -inset.top), in: textContainer)
+        guard glyphRange.length > 0 else {
+            return nil
+        }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = UIScreenScale
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: frame.size, format: format).image { _ in
+            layoutManager.drawGlyphs(forGlyphRange: glyphRange, at: CGPoint(x: inset.left - frame.minX, y: inset.top - frame.minY))
+        }
+        guard let cgImage = image.cgImage else {
+            return nil
+        }
+        return (cgImage, frame)
+    }
+
+    private func removeLightLayer(fadeDuration: Double? = nil) {
+        guard let lightLayer = self.lightLayer else {
+            return
+        }
+        self.lightLayer = nil
+        if let fadeDuration {
+            lightLayer.opacity = 0.0
+            lightLayer.animateAlpha(from: 1.0, to: 0.0, duration: fadeDuration, completion: { [weak lightLayer] _ in
+                lightLayer?.removeFromSuperlayer()
+            })
+        } else {
+            lightLayer.removeFromSuperlayer()
+        }
+    }
+
     /// The style is applied (or failed): no more light comes, and what it lit cools down.
     public func stopProcessingLight() {
+        self.removeLightLayer(fadeDuration: 0.25)
         guard let light = self.light, !light.once else {
             return
         }
@@ -302,7 +438,31 @@ public final class ChatInputDictationTextEffect {
         guard lastBirth.isFinite else {
             return CACurrentMediaTime()
         }
-        return lastBirth + ChatInputDictationTextEffect.focusDuration + ChatInputDictationTextEffect.coolDuration
+        // A quick word has lost its glow by the time it is in focus (`addSettledWord`).
+        return lastBirth + self.focusDuration + (self.isQuick ? 0.0 : self.coolDuration)
+    }
+
+    /// A whole text, already in the field, comes in word after word within `duration` for a message about to be sent.
+    /// Its glyphs stay hidden, painted once; the words drawn over them settle on the render server, into exactly what
+    /// the glyphs look like, and `clear()` then hands over in one frame. Nothing is redrawn per frame, and only `clear()`
+    /// ends it.
+    public func playQuickReveal(text: String, location: Int, duration: Double) {
+        self.removeLightLayer()
+        self.removeOverlays()
+        self.location = location
+        self.text = ""
+        self.births = []
+        self.volatility = []
+        self.light = nil
+        self.lightGlow = []
+        self.lightChroma = []
+        self.isQuick = true
+        self.burstDuration = duration
+        self.setText(text, volatileLength: 0, location: location)
+        self.burstDuration = nil
+        let runs = [ChatInputDictationTextColorRun(range: NSRange(location: location, length: (text as NSString).length), color: .clear)]
+        self.lastAppliedRuns = runs
+        self.apply?(runs)
     }
 
     /// Adopts the text as already shown (nothing animates for it).
@@ -319,6 +479,9 @@ public final class ChatInputDictationTextEffect {
 
     /// Removes every painted color and stops.
     public func clear() {
+        self.isQuick = false
+        self.burstDuration = nil
+        self.removeLightLayer()
         self.light = nil
         self.lightGlow = []
         self.lightChroma = []
@@ -417,7 +580,7 @@ public final class ChatInputDictationTextEffect {
                 continue
             }
             let fieldRange = NSRange(location: self.location + word.range.location, length: word.range.length)
-            var rendered: (frame: CGRect, images: [CGImage])?
+            var rendered: (frame: CGRect, images: [CGImage], settled: CGImage?)?
             if NSMaxRange(fieldRange) <= storage.length && (storage.string as NSString).substring(with: fieldRange) == self.text.substring(with: word.range) {
                 rendered = self.renderWord(textView: textView, range: fieldRange)
             }
@@ -438,11 +601,32 @@ public final class ChatInputDictationTextEffect {
             layer.contents = rendered.images.last
             container.addSublayer(layer)
             self.animateWord(layer: layer, images: rendered.images, birth: word.birth, now: now)
+            if let settled = rendered.settled {
+                self.addSettledWord(to: layer, image: settled, birth: word.birth, now: now)
+            }
             self.overlays.append(WordOverlay(range: word.range, birth: word.birth, layer: layer, origin: rendered.frame.origin))
             self.wordAppeared?()
             processed += 1
         }
         self.pendingWords.removeFirst(processed)
+    }
+
+    /// Over a word that stays drawn over the text: the same word in the text color, coming in as its glow cools down,
+    /// done as it comes into focus: nothing is left to wait for after that.
+    private func addSettledWord(to layer: CALayer, image: CGImage, birth: Double, now: Double) {
+        let settled = SimpleLayer()
+        settled.contentsScale = UIScreenScale
+        settled.frame = layer.bounds
+        settled.contents = image
+        layer.addSublayer(settled)
+        let cool = CABasicAnimation(keyPath: "opacity")
+        cool.fromValue = 0.0 as NSNumber
+        cool.toValue = 1.0 as NSNumber
+        cool.duration = self.coolDuration
+        cool.beginTime = settled.convertTime(max(birth, now) + self.focusDuration - self.coolDuration, from: nil)
+        cool.fillMode = .both
+        cool.isRemovedOnCompletion = false
+        settled.add(cool, forKey: "cool")
     }
 
     /// Moves the pending words from `index` on (and their characters) `delay` later.
@@ -461,13 +645,14 @@ public final class ChatInputDictationTextEffect {
 
     /// Out of focus and out of place to sharp and settled, stray glyphs resolving into the word's own.
     private func animateWord(layer: CALayer, images: [CGImage], birth: Double, now: Double) {
-        let duration = ChatInputDictationTextEffect.focusDuration + ChatInputDictationTextEffect.handOverDuration
+        let duration = self.focusDuration + ChatInputDictationTextEffect.handOverDuration
         let beginTime = layer.convertTime(max(birth, now), from: nil)
 
         let contents = CAKeyframeAnimation(keyPath: "contents")
         contents.values = images
-        let step = 0.18 / Double(max(1, images.count - 1))
-        contents.keyTimes = (0 ..< images.count).map { NSNumber(value: min(1.0, Double($0) * step / duration)) }
+        let step = min(0.18, self.focusDuration * 0.7) / Double(max(1, images.count - 1))
+        // Discrete: one key time more than there are values, or the last value is never shown.
+        contents.keyTimes = (0 ..< images.count).map { NSNumber(value: min(1.0, Double($0) * step / duration)) } + [1.0]
         contents.calculationMode = .discrete
         contents.duration = duration
         contents.beginTime = beginTime
@@ -476,8 +661,9 @@ public final class ChatInputDictationTextEffect {
         layer.add(contents, forKey: "contents")
 
         let opacity = CAKeyframeAnimation(keyPath: "opacity")
-        opacity.values = [0.0, 1.0, 1.0, 0.0] as [NSNumber]
-        opacity.keyTimes = [0.0, 0.1 / duration, ChatInputDictationTextEffect.focusDuration / duration, 1.0] as [NSNumber]
+        // A word that stays over the text does not hand over to its glyphs.
+        opacity.values = (self.isQuick ? [0.0, 1.0, 1.0, 1.0] : [0.0, 1.0, 1.0, 0.0]) as [NSNumber]
+        opacity.keyTimes = [0.0, 0.1 / duration, self.focusDuration / duration, 1.0] as [NSNumber]
         opacity.duration = duration
         opacity.beginTime = beginTime
         opacity.fillMode = .both
@@ -489,7 +675,7 @@ public final class ChatInputDictationTextEffect {
         from = CATransform3DScale(from, 0.96, 0.96, 1.0)
         offset.fromValue = NSValue(caTransform3D: from)
         offset.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-        offset.duration = ChatInputDictationTextEffect.focusDuration
+        offset.duration = self.focusDuration
         offset.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.3, 1.0)
         offset.beginTime = beginTime
         offset.fillMode = .backwards
@@ -500,9 +686,9 @@ public final class ChatInputDictationTextEffect {
             layer.filters = [blur]
             let focus = CAKeyframeAnimation(keyPath: "filters.gaussianBlur.inputRadius")
             focus.values = [ChatInputDictationTextEffect.overlayBlurRadius, ChatInputDictationTextEffect.overlayBlurRadius * 0.45, 0.0] as [NSNumber]
-            focus.keyTimes = [0.0, 0.14 / ChatInputDictationTextEffect.focusDuration, 1.0] as [NSNumber]
+            focus.keyTimes = [0.0, min(0.7, 0.14 / self.focusDuration), 1.0] as [NSNumber]
             focus.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeOut)]
-            focus.duration = ChatInputDictationTextEffect.focusDuration
+            focus.duration = self.focusDuration
             focus.beginTime = beginTime
             focus.fillMode = .both
             focus.isRemovedOnCompletion = false
@@ -512,7 +698,7 @@ public final class ChatInputDictationTextEffect {
 
     /// The word's glyphs exactly where the field draws them, in the glow color: first with every glyph swapped for
     /// a stray one, then resolving from left to right, the last image being the word itself.
-    private func renderWord(textView: UITextView, range: NSRange) -> (frame: CGRect, images: [CGImage])? {
+    private func renderWord(textView: UITextView, range: NSRange) -> (frame: CGRect, images: [CGImage], settled: CGImage?)? {
         let layoutManager = textView.layoutManager
         let textContainer = textView.textContainer
         let storage = textView.textStorage
@@ -579,10 +765,10 @@ public final class ChatInputDictationTextEffect {
         let strayColor = glowColor.withMultipliedAlpha(0.85)
 
         // Stray, stray again, half resolved, the word.
-        let frames: [(resolved: CGFloat, strayIndex: Int)] = [(0.0, 0), (0.0, 1), (0.5, 0), (1.0, 0)]
-        var images: [CGImage] = []
-        for (resolved, strayIndex) in frames {
-            let image = renderer.image { rendererContext in
+        // A quick text takes as few of them as will do: they are drawn on the main thread, one word per frame.
+        let frames: [(resolved: CGFloat, strayIndex: Int)] = self.isQuick ? [(0.0, 0), (1.0, 0)] : [(0.0, 0), (0.0, 1), (0.5, 0), (1.0, 0)]
+        func draw(resolved: CGFloat, strayIndex: Int, color: UIColor) -> CGImage? {
+            return renderer.image { rendererContext in
                 let context = rendererContext.cgContext
                 context.textMatrix = .identity
                 context.translateBy(x: 0.0, y: height)
@@ -592,18 +778,16 @@ public final class ChatInputDictationTextEffect {
                     let isResolved = index < resolvedCount
                     var glyph = isResolved ? item.glyph : item.stray[strayIndex]
                     var position = CGPoint(x: item.position.x, y: height - item.position.y)
-                    context.setFillColor((isResolved ? glowColor : strayColor).cgColor)
+                    context.setFillColor((isResolved ? color : strayColor).cgColor)
                     CTFontDrawGlyphs(item.font, &glyph, &position, 1, context)
                 }
-            }
-            if let cgImage = image.cgImage {
-                images.append(cgImage)
-            }
+            }.cgImage
         }
+        let images = frames.compactMap { draw(resolved: $0.resolved, strayIndex: $0.strayIndex, color: glowColor) }
         guard images.count == frames.count else {
             return nil
         }
-        return (frame, images)
+        return (frame, images, self.isQuick ? draw(resolved: 1.0, strayIndex: 0, color: self.baseColor) : nil)
     }
 
     /// A glyph to flicker in place of `character` before it resolves: a letter of the same script or a symbol of
@@ -626,7 +810,7 @@ public final class ChatInputDictationTextEffect {
 
     /// Moves the words still drawn over the text to where the field now lays them out, and drops finished ones.
     private func updateOverlays(now: Double) {
-        let lifetime = ChatInputDictationTextEffect.focusDuration + ChatInputDictationTextEffect.handOverDuration + 0.05
+        let lifetime = self.focusDuration + ChatInputDictationTextEffect.handOverDuration + 0.05
         self.overlays.removeAll(where: { overlay in
             if now - overlay.birth > lifetime {
                 overlay.layer.removeFromSuperlayer()
@@ -691,6 +875,13 @@ public final class ChatInputDictationTextEffect {
         self.lastFrameTime = now
 
         self.processPendingWords(now: now)
+        if self.isQuick {
+            if self.pendingWords.isEmpty {
+                self.displayLink?.invalidate()
+                self.displayLink = nil
+            }
+            return
+        }
         self.updateOverlays(now: now)
 
         let length = self.text.length
@@ -702,7 +893,7 @@ public final class ChatInputDictationTextEffect {
 
         // With words drawn over the text, the field's own come in only as those finish; without, right away.
         let hasOverlays = self.textView != nil
-        let revealDelay = hasOverlays ? ChatInputDictationTextEffect.focusDuration : 0.0
+        let revealDelay = hasOverlays ? self.focusDuration : 0.0
         let revealDuration = hasOverlays ? ChatInputDictationTextEffect.handOverDuration : 0.22
 
         let volatilityRate = CGFloat(min(1.0, dt * 9.0))
@@ -722,7 +913,7 @@ public final class ChatInputDictationTextEffect {
             var glow: CGFloat = 0.0
 
             let age = now - self.births[i] - revealDelay
-            if age < ChatInputDictationTextEffect.coolDuration {
+            if age < self.coolDuration {
                 isAnimating = true
                 if age < 0.0 {
                     alpha = 0.0
@@ -730,7 +921,7 @@ public final class ChatInputDictationTextEffect {
                 } else {
                     let appear = min(1.0, age / revealDuration)
                     alpha = CGFloat(1.0 - pow(1.0 - appear, 2.0))
-                    let cool = min(1.0, age / ChatInputDictationTextEffect.coolDuration)
+                    let cool = min(1.0, age / self.coolDuration)
                     glow = CGFloat(1.0 - cool * cool)
                 }
             }

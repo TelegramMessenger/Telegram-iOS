@@ -4,6 +4,7 @@ import UIKit
 import Display
 import AsyncDisplayKit
 import SwiftSignalKit
+import TelegramUIPreferences
 import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
@@ -386,6 +387,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
 
     private var dictationStorage: ChatTextInputPanelDictation?
+    /// The chat whose "Always use in this chat" AI parameters are followed.
+    private var alwaysAIPeerId: EnginePeer.Id?
+    private let alwaysAIDisposable = MetaDisposable()
     var dictation: ChatTextInputPanelDictation {
         if let current = self.dictationStorage {
             return current
@@ -1186,6 +1190,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.agentSelectionDisposable.dispose()
         self.agentMenuCooldown.cancel()
         self.dictationLanguageUsageDisposable.dispose()
+        self.alwaysAIDisposable.dispose()
         self.tooltipController?.dismiss()
         self.currentEmojiSuggestion?.disposable.dispose()
     }
@@ -1814,6 +1819,35 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if let tooltipController = self.tooltipController, self.view.window != nil {
             tooltipController.location = .point(location, .bottom)
         }
+    }
+    
+    /// Follows the chat's "Always use in this chat" AI parameters (the AI Editor's switch): with them, a send rewrites
+    /// the message first. The dictation controller does that; it is made only once a chat has them.
+    private func updateAlwaysAI(peerId: EnginePeer.Id?) {
+        if self.alwaysAIPeerId == peerId {
+            return
+        }
+        self.alwaysAIPeerId = peerId
+        guard let peerId, let context = self.context else {
+            self.alwaysAIDisposable.set(nil)
+            self.dictationStorage?.alwaysAISettingsUpdated(nil)
+            return
+        }
+        self.alwaysAIDisposable.set((context.engine.data.subscribe(
+            TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.textProcessingAlwaysUse(peerId: peerId))
+        )
+        |> map { entry -> TextProcessingAlwaysUseSettings? in
+            return entry?.get(TextProcessingAlwaysUseSettings.self)
+        }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
+            guard let self else {
+                return
+            }
+            if settings != nil || self.dictationStorage != nil {
+                self.dictation.alwaysAISettingsUpdated(settings)
+            }
+        }))
     }
     
     public func requestLayout(transition: ContainedViewLayoutTransition = .immediate) {
@@ -3531,6 +3565,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 self.textInputContainerBackgroundView.contentView.insertSubview(slowmodePlaceholderNode.view, aboveSubview: self.textPlaceholderNode.view)
             }
             let placeholderFrame = CGRect(origin: CGPoint(x: actualTextInputViewInternalInsets.left, y: textFieldInsets.top + actualTextInputViewInternalInsets.top + textInputViewRealInsets.top + UIScreenPixel + textFieldTopContentOffset), size: CGSize(width: width - leftInset - rightInset - textFieldInsets.left - textFieldInsets.right - actualTextInputViewInternalInsets.left - actualTextInputViewInternalInsets.right - accessoryButtonsWidth, height: 30.0))
+            slowmodePlaceholderNode.updateTheme(interfaceState.theme)
             slowmodePlaceholderNode.updateState(slowmodeState)
             if slowmodePlaceholderNode.bounds.isEmpty {
                 slowmodePlaceholderNode.frame = placeholderFrame
@@ -3693,7 +3728,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 textLockIconNode = ASImageNode()
                 self.textLockIconNode = textLockIconNode
                 self.textPlaceholderNode.addSubnode(textLockIconNode)
-                
+            }
+            if textLockIconNode.image == nil || themeUpdated {
                 textLockIconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/TextLockIcon"), color: interfaceState.theme.chat.inputPanel.inputPlaceholderColor)
             }
             
@@ -3783,6 +3819,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateTransformScale(node: self.mediaActionButtons, scale: mediaActionButtonsScale)
         actionButtonsTransition.updatePosition(node: self.mediaActionButtons, position: mediaActionButtonsFrame.offsetBy(dx: -actionButtonsOffset.x, dy: -actionButtonsOffset.y).center)
         transition.updateBounds(node: self.mediaActionButtons, bounds: CGRect(origin: CGPoint(), size: mediaActionButtonsFrame.size))
+        self.updateAlwaysAI(peerId: interfaceState.chatLocation.peerId)
         if let dictation = self.dictationStorage {
             dictation.updateLayout(fieldFrame: textInputContainerBackgroundFrame, cornerRadius: floor(minimalInputHeight * 0.5), accessoryFrame: dictationAccessoryFrame, transition: transition)
         }
@@ -4495,7 +4532,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
         var hasTracking = false
         var hasTrackingView = false
-        if richTextInputNode.selectedRange.length == 0, richTextInputNode.selectedRange.location > 0, let attributedText = richTextInputNode.attributedText {
+        // A message being rewritten on its way out, ending with an emoji, asks for no suggestions over it.
+        if !(self.dictationStorage?.isRewritingToSend ?? false), richTextInputNode.selectedRange.length == 0, richTextInputNode.selectedRange.location > 0, let attributedText = richTextInputNode.attributedText {
             let selectedSubstring = attributedText.attributedSubstring(from: NSRange(location: 0, length: min(attributedText.length, richTextInputNode.selectedRange.location)))
             if let lastCharacter = selectedSubstring.string.last, String(lastCharacter).isSingleEmoji {
                 let queryLength = (String(lastCharacter) as NSString).length

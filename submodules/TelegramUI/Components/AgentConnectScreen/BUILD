@@ -20,7 +20,7 @@ swift_library(
         "//submodules/Components/BundleIconComponent",
         "//submodules/Components/ActivityIndicatorComponent",
         "//submodules/ActivityIndicator",
-        "//submodules/Components/SheetComponent",
+        "//submodules/Components/ResizableSheetComponent",
         "//submodules/TelegramPresentationData",
         "//submodules/AccountContext",
         "//submodules/ItemListUI",

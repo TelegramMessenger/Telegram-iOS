@@ -1249,9 +1249,12 @@ released-state defect, and the three approaches already known not to fix it are 
 slack-only mechanism.
 
 **The chat arms the latch exactly once per streamed answer.**
-`ChatHistoryListNode.swift:2238-2253` watches the view for a `TypingDraftMessageAttribute`, names the
+`ChatHistoryListNode`'s view update watches the view for a `TypingDraftMessageAttribute`, names the
 last outgoing Cloud message before it as `pinToTopStableId`, and sets `scrollToPinToTopStableId` **only
-when that stableId changes**. `:2521-2530` turns that into a `.top(0.0)` scroll, and
+when that stableId changes**. In an agent's chat (`chatIsAgentChat`: the server's `agent_bot_ids` or the hardcoded
+Agent bot) the newest outgoing message is pinned as soon as it is being sent from here (`.Unsent`), without waiting for
+the first draft; the send transition's scroll to the newest row then arms the latch on it, or the held latch moves to
+it. The pin only moves to a newer message, so a draft of an earlier answer still streaming does not take it back. `:2521-2530` turns that into a `.top(0.0)` scroll, and
 `pointOffset(for:index:height:view:)` (`:369-372`) replaces the requested position wholesale for a
 lowest-pin-to-edge index — `ListViewImpl` does the same at `ListView.swift:3146-3170`, and the chat
 relies on the list to know better. CoreList engages `holdsPinnedRow` when a `scrollTo` names
@@ -1267,6 +1270,12 @@ new pinned message does. That is `ListViewImpl`'s behaviour, and it is why nothi
 The held jump is not: `ListViewImpl` keeps no jump (the chat never sets `experimentalSnapScrollToItem`), so there the
 next pass after any jump re-snaps to the pin. Here a held jump ends it (the user, 2026-10-29: while a scrolled-to
 message is held, a widget resizing keeps its own edge, which a pin pulling the list back would undo).
+
+**A streaming message grows below the screen, not by pushing the screen up.** While a message is a draft or its reveal
+runs (`ChatMessageItemView.isStreamingContent`), the host view reports `growsTowardTopEdge`, so a pass anchored on it
+keeps its far (older) edge: once the content is taller than the screen, what the reader sees holds still and the new
+text extends past the newest edge, with the scroll-to-bottom button showing; content that still fits stays on the
+newest edge. With the prompt pinned, the latch already holds it.
 
 **The slack still has to be computed inside the pass, and that is why it lives in CoreList.** It
 depends on the measured heights of the rows above the pin, which change on every streamed token — and

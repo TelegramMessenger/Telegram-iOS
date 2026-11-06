@@ -79,8 +79,8 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     
     public var rootTabController: TabBarController?
     
-    /// The Contacts screen `openContacts()` pushed; `getContactsController()` returns it while it is open.
-    private weak var contactsController: ContactsController?
+    public var contactsController: ContactsController?
+    private weak var pushedContactsController: ContactsController?
     public var callListController: CallListController?
     public var chatListController: ChatListController?
     public var accountSettingsController: PeerInfoScreen?
@@ -155,7 +155,10 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
     }
     
     public func getContactsController() -> ViewController? {
-        return self.contactsController
+        if let contactsController = self.contactsController, let rootTabController = self.rootTabController, rootTabController.controllers.contains(where: { $0 === contactsController }) {
+            return contactsController
+        }
+        return self.pushedContactsController
     }
     
     public func getChatsController() -> ViewController? {
@@ -214,6 +217,14 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         
         var controllers: [ViewController] = []
         
+        let contactsController = ContactsController(context: self.context)
+        contactsController.switchToChatsController = {  [weak self] in
+            self?.openChatsController(activateSearch: false)
+        }
+        if !showNewsTab {
+            controllers.append(contactsController)
+        }
+        
         if showCallsTab {
             controllers.append(callListController)
         }
@@ -244,6 +255,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         let chatsIndex = controllers.firstIndex(where: { $0 === chatListController }) ?? 0
         tabBarController.setControllers(controllers, selectedIndex: restoreSettignsController != nil ? (controllers.count - 1) : chatsIndex)
         
+        self.contactsController = contactsController
         self.callListController = callListController
         self.newsController = newsController
         self.chatListController = chatListController
@@ -257,6 +269,9 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
             return
         }
         var controllers: [ViewController] = []
+        if !showNewsTab {
+            controllers.append(self.contactsController!)
+        }
         if showCallsTab {
             controllers.append(self.callListController!)
         }
@@ -266,7 +281,7 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         controllers.append(self.chatListController!)
         controllers.append(self.accountSettingsController!)
 
-        // A removed selected tab would otherwise fall back to index 0: select Chats instead.
+        // A removed selected tab would otherwise fall back to index 0 (Contacts): select Chats instead.
         var selectedIndex: Int?
         if let currentController = rootTabController.currentController, !controllers.contains(where: { $0 === currentController }) {
             selectedIndex = controllers.firstIndex(where: { $0 === self.chatListController })
@@ -906,7 +921,6 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         }
     }
     
-    /// Contacts has no tab: the Settings tab, with the screen Settings ▸ Contacts pushes over it.
     public func openContacts() {
         guard let rootTabController = self.rootTabController else {
             return
@@ -914,12 +928,16 @@ public final class TelegramRootController: NavigationController, TelegramRootCon
         
         self.popToRoot(animated: false)
     
+        if let index = rootTabController.controllers.firstIndex(where: { $0 is ContactsController }) {
+            rootTabController.selectedIndex = index
+            return
+        }
+        
         if let index = rootTabController.controllers.firstIndex(where: { $0 is PeerInfoScreenImpl }) {
             rootTabController.selectedIndex = index
         }
-        
-        let contactsController = ContactsController(context: self.context)
-        self.contactsController = contactsController
+        let contactsController = ContactsController(context: self.context, mode: .navigation)
+        self.pushedContactsController = contactsController
         self.pushViewController(contactsController)
     }
         

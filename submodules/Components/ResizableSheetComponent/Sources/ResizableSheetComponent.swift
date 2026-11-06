@@ -1305,7 +1305,12 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
             self.containerView.layer.maskedCorners = isCentered ? [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner] : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             self.itemLayout = ItemLayout(containerSize: layoutSize, containerInset: containerInset, containerCornerRadius: containerCornerRadius, containerBottomCornerRadii: containerBottomCornerRadii, bottomInset: sheetEnvironment.safeInsets.bottom, topInset: topInset, fillingSize: fillingSize, isTablet: sheetEnvironment.metrics.isTablet, isCentered: isCentered)
 
-            transition.setFrame(view: self.scrollContentView, frame: CGRect(origin: CGPoint(x: 0.0, y: topInset + containerInset), size: CGSize(width: layoutSize.width, height: contentHeight)))
+            // Position and bounds, not the frame: a frame read back from position and bounds can be off in its last
+            // bit, so an update without animation that asked for the same frame mid-animation did not match, set it
+            // again and cut the animation short: the content jumped to its end while the background still moved.
+            let scrollContentFrame = CGRect(origin: CGPoint(x: 0.0, y: topInset + containerInset), size: CGSize(width: layoutSize.width, height: contentHeight))
+            transition.setPosition(view: self.scrollContentView, position: scrollContentFrame.center)
+            transition.setBounds(view: self.scrollContentView, bounds: CGRect(origin: CGPoint(), size: scrollContentFrame.size))
 
             transition.setPosition(layer: self.backgroundLayer, position: CGPoint(x: backgroundCenterX, y: layoutSize.height / 2.0))
             transition.setBounds(layer: self.backgroundLayer, bounds: CGRect(origin: CGPoint(), size: CGSize(width: fillingSize, height: layoutSize.height)))

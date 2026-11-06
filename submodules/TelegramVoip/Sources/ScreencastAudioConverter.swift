@@ -6,7 +6,8 @@ import CoreMedia
 /// `.audio` output) into what `addExternalAudioData` takes: 48 kHz, mono, signed 16-bit,
 /// native-endian, packed.
 ///
-/// Accepts any linear PCM: integer or float, interleaved or not, any rate and channel count. One
+/// Accepts any linear PCM: integer or float, interleaved or not, any byte order, rate and channel count
+/// (several channels are mixed to their mean). One
 /// `AudioConverter` lives as long as the input format does, so resampling is continuous across
 /// buffers (a converter per buffer filters each buffer on its own and leaves a click at every
 /// boundary). Not thread-safe: use one instance per producing queue.
@@ -123,6 +124,15 @@ public final class ScreencastAudioConverter {
         // converter holding back its filter's trailing frames until the stream ends.
         var primeMethod = UInt32(kConverterPrimeMethod_None)
         AudioConverterSetProperty(converter, kAudioConverterPrimeMethod, UInt32(MemoryLayout<UInt32>.size), &primeMethod)
+        // Several channels into mono: the mean of all of them. Without a mix the converter keeps the
+        // first channel alone (a stereo share lost its right channel).
+        if format.mChannelsPerFrame > 1 {
+            var performDownmix: UInt32 = 1
+            if AudioConverterSetProperty(converter, kAudioConverterPropertyPerformDownmix, UInt32(MemoryLayout<UInt32>.size), &performDownmix) == noErr {
+                var mixMap = [Float32](repeating: 1.0 / Float32(format.mChannelsPerFrame), count: Int(format.mChannelsPerFrame))
+                AudioConverterSetProperty(converter, kAudioConverterPropertyChannelMixMap, UInt32(MemoryLayout<Float32>.size * mixMap.count), &mixMap)
+            }
+        }
 
         self.converter = converter
         self.inputFormat = format

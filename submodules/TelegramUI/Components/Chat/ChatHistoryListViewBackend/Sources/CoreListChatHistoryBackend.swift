@@ -101,7 +101,7 @@ private final class CoreListChatScrollMotion {
 //
 // Made through `makeCoreListChatHistoryBackend(rotated:scrollTrace:)`, the one public entry point: the chat's
 // history and the widget harness both host it.
-final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBackend {
+final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBackend, ListViewItemNodeAccessibilityFocusHost {
     // Matches ListViewImpl's rotation math: the wrapper (ChatHistoryListNodeImpl) applies the chat's
     // π rotation to itself, and each chat item node (ChatMessageItemView.init(rotated:)) applies its
     // own π rotation. Those two compose to upright content in a bottom-anchored inverted list (the
@@ -313,6 +313,11 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     func releaseScrollHold() {
         CoreListScrollTrace.log("RELEASE-SCROLL-HOLD \(self.traceLocation())")
         self.coreList.releaseScrollHold()
+    }
+
+    func releaseBottomEdgePin() {
+        CoreListScrollTrace.log("RELEASE-BOTTOM-EDGE-PIN \(self.traceLocation())")
+        self.coreList.releaseBottomEdgePin()
     }
 
     // MARK: - Tracking
@@ -1703,6 +1708,77 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         }
     }
 
+    // ListViewImpl.ensureItemNodeVisibleForAccessibilityFocus with this file's substitutions (index and list-space frame
+    // of a loaded row, currentSize/currentInsets): VoiceOver focused a row, so it comes into view with the next row in the
+    // direction of travel showing at the edge, which VoiceOver's next swipe can then reach.
+    private var lastAccessibilityFocusedIndex: Int?
+    private weak var lastAccessibilityFocusedNode: ListViewItemNode?
+
+    func accessibilityItemNodeDidBecomeFocused(_ node: ListViewItemNode, focusedFrame: CGRect?) {
+        guard let index = self.loadedIndex(of: node), let frame = self.loadedFrame(of: node) else {
+            return
+        }
+        let forward = self.lastAccessibilityFocusedIndex.flatMap({ index >= $0 }) ?? true
+        self.lastAccessibilityFocusedIndex = index
+        self.lastAccessibilityFocusedNode = node
+        guard let position = listViewAccessibilityFocusScrollPosition(
+            itemFrame: frame,
+            focusedFrame: focusedFrame.flatMap { self.coreList.convert($0, from: nil) },
+            visibleMinY: self.currentInsets.top,
+            visibleMaxY: self.currentSize.height - self.currentInsets.bottom,
+            forward: forward,
+            peekBefore: index > 0 ? listViewAccessibilityFocusPeek : 0.0,
+            peekAfter: index < self.entries.count - 1 ? listViewAccessibilityFocusPeek : 0.0
+        ) else {
+            return
+        }
+        self.chatHistoryTransaction(
+            deleteIndices: [],
+            insertIndicesAndItems: [],
+            updateIndicesAndItems: [],
+            options: ListViewDeleteAndInsertOptions(),
+            scrollToItem: ListViewScrollToItem(index: index, position: position, animated: false, curve: .Default(duration: nil), directionHint: forward ? .Down : .Up),
+            additionalScrollDistance: 0.0,
+            updateSizeAndInsets: nil,
+            stationaryItemRange: nil,
+            customAnimationTransition: nil,
+            updateOpaqueState: nil,
+            completion: { _ in }
+        )
+    }
+
+    // VoiceOver's three-finger swipe: a page, as ListViewImpl.accessibilityScroll; focus moves to the row now where the
+    // focused one was.
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        let distance = floor(self.currentSize.height - self.currentInsets.top - self.currentInsets.bottom)
+        let scrollDirection: ListViewScrollDirection
+        switch direction {
+        case .down:
+            scrollDirection = self.rotated ? .up : .down
+        default:
+            scrollDirection = self.rotated ? .down : .up
+        }
+        let focusedFrame = self.lastAccessibilityFocusedNode.flatMap { self.loadedFrame(of: $0) }
+        guard self.scrollWithDirection(scrollDirection, distance: distance) else {
+            return false
+        }
+        var target: ListViewItemNode?
+        if let focusedFrame {
+            for hostView in self.itemNodeHostViews {
+                if let itemNode = hostView.itemNode, self.listFrame(of: hostView).intersects(focusedFrame) {
+                    target = itemNode
+                    break
+                }
+            }
+        }
+        if let target {
+            UIAccessibility.post(notification: .layoutChanged, argument: target.view)
+        } else {
+            UIAccessibility.post(notification: .pageScrolled, argument: nil)
+        }
+        return true
+    }
+
     // Parity with ListViewImpl.updateVisibleItemRange (ListView.swift:4673): recompute, and fire
     // displayedItemRangeChanged only when the range actually changed (or when forced). This is the one
     // place displayedItemRange is written. The mirror is committed before the callback fires, so a
@@ -2048,6 +2124,15 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
     // `layoutInsets.top` and the node carries its own π, so under a rotated chat the header's
     // reservation is the node's TOP inset even though it renders at the visual bottom.
     private let rotated: Bool
+
+    // The chat's top edge is its newest edge (the list is rotated): a message still streaming grows past it, below the
+    // screen, instead of pushing up what the reader is reading.
+    var growsTowardTopEdge: Bool {
+        guard self.rotated, let itemNode = self.itemNode as? ChatMessageItemView else {
+            return false
+        }
+        return itemNode.isStreamingContent
+    }
 
     var attachmentBandTrim: CGFloat {
         guard let itemNode = self.itemNode else {

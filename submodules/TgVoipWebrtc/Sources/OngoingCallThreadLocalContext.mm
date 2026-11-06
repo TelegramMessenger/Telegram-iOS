@@ -975,26 +975,8 @@ static std::atomic<bool> sharedCallAudioDeviceLegacyBehavior{false};
 
 @end
 
-@interface IsProcessingCustomSampleBufferFlag : NSObject
-
-@property (nonatomic) bool value;
-
-@end
-
-@implementation IsProcessingCustomSampleBufferFlag
-
-- (instancetype)init {
-    self = [super init];
-    if (self != nil) {
-    }
-    return self;
-}
-
-@end
-
 @interface OngoingCallThreadLocalContextVideoCapturer () {
     std::shared_ptr<tgcalls::VideoCaptureInterface> _interface;
-    IsProcessingCustomSampleBufferFlag *_isProcessingCustomSampleBuffer;
 }
 
 @end
@@ -1400,7 +1382,6 @@ private:
     self = [super init];
     if (self != nil) {
         _interface = interface;
-        _isProcessingCustomSampleBuffer = [[IsProcessingCustomSampleBufferFlag alloc] init];
         _croppingBuffer = std::make_shared<std::vector<uint8_t>>();
         _sinks = [[NSMutableDictionary alloc] init];
     }
@@ -1464,17 +1445,11 @@ tgcalls::VideoCaptureInterfaceObject *GetVideoCaptureAssumingSameThread(tgcalls:
         break;
     }
 
-    /*if (_isProcessingCustomSampleBuffer.value) {
-        if (completion) {
-            completion();
-        }
-        return;
-    }*/
-    _isProcessingCustomSampleBuffer.value = true;
-
+    // `completion` runs once the frame has been converted; holding the next frame back until then is the
+    // caller's choice (the in-app screen capture does).
     void (^capturedCompletion)() = [completion copy];
-    
-    tgcalls::StaticThreads::getThreads()->getMediaThread()->PostTask([interface = _interface, sampleBuffer = CFRetain(sampleBuffer), croppingBuffer = _croppingBuffer, videoRotation = videoRotation, isProcessingCustomSampleBuffer = _isProcessingCustomSampleBuffer, capturedCompletion]() {
+
+    tgcalls::StaticThreads::getThreads()->getMediaThread()->PostTask([interface = _interface, sampleBuffer = CFRetain(sampleBuffer), croppingBuffer = _croppingBuffer, videoRotation = videoRotation, capturedCompletion]() {
         auto capture = GetVideoCaptureAssumingSameThread(interface.get());
         auto source = capture->source();
         if (source) {
@@ -1483,8 +1458,7 @@ tgcalls::VideoCaptureInterfaceObject *GetVideoCaptureAssumingSameThread(tgcalls:
             [CustomExternalCapturer passPixelBuffer:pixelBuffer sampleBufferReference:(CMSampleBufferRef)sampleBuffer rotation:videoRotation toSource:source croppingBuffer:*croppingBuffer];
         }
         CFRelease(sampleBuffer);
-        isProcessingCustomSampleBuffer.value = false;
-        
+
         if (capturedCompletion) {
             capturedCompletion();
         }
@@ -2336,6 +2310,35 @@ static void (*InternalVoipLoggingFunction)(NSString *) = NULL;
     }
 }
 
+- (void)setVideoSendAv1AllowedByPower:(bool)allowed {
+    if (_tgVoip) {
+        _tgVoip->setVideoSendAv1AllowedByPower(allowed);
+    }
+}
+
+- (void)setVideoSendCodecOverride:(NSString * _Nullable)codecName {
+    if (_tgVoip) {
+        _tgVoip->setVideoSendCodecOverride(codecName.length != 0 ? std::string(codecName.UTF8String) : std::string());
+    }
+}
+
+- (void)setVideoSendMaxBitrateKbps:(int32_t)kbps {
+    if (_tgVoip) {
+        _tgVoip->setVideoSendMaxBitrateKbps((int)kbps);
+    }
+}
+
+- (NSString * _Nullable)videoStatsLine {
+    if (!_tgVoip) {
+        return nil;
+    }
+    const std::string line = _tgVoip->getVideoStatsLine();
+    if (line.empty()) {
+        return nil;
+    }
+    return [NSString stringWithUTF8String:line.c_str()];
+}
+
 - (void)setNetworkType:(OngoingCallNetworkTypeWebrtc)networkType {
     if (_networkType != networkType) {
         _networkType = networkType;
@@ -2565,6 +2568,11 @@ useReferenceImpl:(bool)useReferenceImpl {
                 iosInAppScreencast = true;
                 break;
             }
+            case OngoingGroupCallVideoContentTypeGenericInAppScreenCapture: {
+                _videoContentType = tgcalls::VideoContentType::Generic;
+                iosInAppScreencast = true;
+                break;
+            }
             case OngoingGroupCallVideoContentTypeNone: {
                 _videoContentType = tgcalls::VideoContentType::None;
                 break;
@@ -2765,15 +2773,13 @@ useReferenceImpl:(bool)useReferenceImpl {
             .e2eEncryptDecrypt = mappedEncryptDecrypt,
             .isConference = isConference
         };
-        if (_videoContentType == tgcalls::VideoContentType::Screencast && !useReferenceImpl) {
+        if (_videoContentType == tgcalls::VideoContentType::Screencast) {
             // The screencast context has no microphone. Its audio is the app-audio stream
-            // handed over by the broadcast extension (addExternalAudioData), which
-            // GroupInstanceCustomImpl consumes through its FakeAudioDeviceModule — and it
-            // only creates that module when no audio device hook is supplied. A real
-            // AudioDeviceModuleIOS with recording disabled never delivers capture frames,
-            // so with the hooks set the injected samples were buffered and never sent
-            // (bugs.telegram.org/c/22966). GroupInstanceReferenceImpl has no such branch and
-            // ignores external audio altogether, so this applies to the custom impl only.
+            // (addExternalAudioData: the in-app capture or the broadcast extension), which both
+            // group engines consume through a FakeAudioDeviceModule — and they only create that
+            // module when no audio device hook is supplied. A real AudioDeviceModuleIOS with
+            // recording disabled never delivers capture frames, so with the hooks set the
+            // injected samples were buffered and never sent (bugs.telegram.org/c/22966).
             descriptor.createAudioDeviceModule = nullptr;
             descriptor.createWrappedAudioDeviceModule = nullptr;
         }

@@ -114,6 +114,8 @@ public final class ChatInputDictationGlowView: UIView {
 
     private var displayLink: SharedDisplayLinkDriver.Link?
     private var lastTimestamp: Double?
+    private var isFadingOut = false
+    private var fadeOutGeneration = 0
 
     override public init(frame: CGRect) {
         self.exteriorLayer = MetalEngineSubjectLayer()
@@ -185,12 +187,54 @@ public final class ChatInputDictationGlowView: UIView {
 
     /// An AI style is being applied: sheens of light run through the glass, setting out at `lightStartTime`
     /// (`CACurrentMediaTime()`), when the text starts lighting up with them (see `ChatInputDictationSheen`).
-    public func setProcessing(_ isProcessing: Bool, lightStartTime: Double? = nil) {
+    /// `risesQuickly`: the glow is up at once rather than easing in.
+    public func setProcessing(_ isProcessing: Bool, lightStartTime: Double? = nil, risesQuickly: Bool = false) {
+        if isProcessing {
+            self.cancelFadeOut()
+        }
         if isProcessing && (!self.model.isProcessing || lightStartTime != nil) {
             self.model.processingStartTime = lightStartTime ?? CACurrentMediaTime()
         }
+        self.model.risesQuickly = risesQuickly
         self.model.isProcessing = isProcessing
         self.updateDisplayLink()
+    }
+
+    /// All the light goes out gently over `duration`. The sheens keep running meanwhile; the fade is on the layers, so
+    /// that the render server carries it through any moment the main thread is busy.
+    public func fadeOut(duration: Double) {
+        self.cancelFadeOut()
+        self.fadeOutGeneration += 1
+        let generation = self.fadeOutGeneration
+        for layer in [self.exteriorLayer, self.interiorLayer] {
+            layer.animateAlpha(from: 1.0, to: 0.0, duration: duration, removeOnCompletion: false)
+        }
+        self.isFadingOut = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
+            guard let self, self.fadeOutGeneration == generation else {
+                return
+            }
+            self.model.goOut()
+            self.updateDisplayLink()
+            self.becameIdle?()
+            // The fade holds until the empty frame is drawn: the layers still hold the last lit one.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self, self.fadeOutGeneration == generation else {
+                    return
+                }
+                self.cancelFadeOut()
+            }
+        }
+    }
+
+    private func cancelFadeOut() {
+        guard self.isFadingOut else {
+            return
+        }
+        self.isFadingOut = false
+        self.fadeOutGeneration += 1
+        self.exteriorLayer.removeAnimation(forKey: "opacity")
+        self.interiorLayer.removeAnimation(forKey: "opacity")
     }
 
     /// The voice level, 0...1.
@@ -247,7 +291,8 @@ public final class ChatInputDictationGlowView: UIView {
         if isActive {
             if self.displayLink == nil {
                 self.lastTimestamp = nil
-                self.displayLink = SharedDisplayLinkDriver.shared.add { [weak self] _ in
+                // A send's light goes on beside what the render server moves at the screen's full rate.
+                self.displayLink = SharedDisplayLinkDriver.shared.add(framesPerSecond: self.model.risesQuickly ? .max : .fps(60)) { [weak self] _ in
                     self?.tick()
                 }
             }

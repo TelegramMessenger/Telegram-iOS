@@ -51,6 +51,8 @@ final class TextProcessingContentComponent: Component {
     let styles: [TextProcessingScreen.Style]
     let inputText: ComposedRichMessage
     let initialEditState: TextProcessingScreen.EditState?
+    let alwaysUsePeerId: EnginePeer.Id?
+    let initialAlwaysUse: TextProcessingAlwaysUseSettings?
     let ignoredTranslationLanguages: [String]
     let shouldDisplayStyleNotice: Bool
     let appliedPromptText: String?
@@ -71,6 +73,8 @@ final class TextProcessingContentComponent: Component {
         styles: [TextProcessingScreen.Style],
         inputText: ComposedRichMessage,
         initialEditState: TextProcessingScreen.EditState?,
+        alwaysUsePeerId: EnginePeer.Id?,
+        initialAlwaysUse: TextProcessingAlwaysUseSettings?,
         ignoredTranslationLanguages: [String],
         shouldDisplayStyleNotice: Bool,
         appliedPromptText: String?,
@@ -90,6 +94,8 @@ final class TextProcessingContentComponent: Component {
         self.previewIconFile = previewIconFile
         self.inputText = inputText
         self.initialEditState = initialEditState
+        self.alwaysUsePeerId = alwaysUsePeerId
+        self.initialAlwaysUse = initialAlwaysUse
         self.ignoredTranslationLanguages = ignoredTranslationLanguages
         self.shouldDisplayStyleNotice = shouldDisplayStyleNotice
         self.appliedPromptText = appliedPromptText
@@ -128,6 +134,13 @@ final class TextProcessingContentComponent: Component {
 
         private let modeTabs = ComponentView<Empty>()
         private let actionsSection = ComponentView<Empty>()
+        private let alwaysUseSection = ComponentView<Empty>()
+        
+        /// "Always use in this chat": the chat keeps the editor's parameters and rewrites what is sent there with them.
+        private var isAlwaysUseOn = false
+        /// The parameters last saved for the chat, or the ones the editor opened with: only a change is saved.
+        private var lastAlwaysUseSettings: TextProcessingAlwaysUseSettings?
+        private var isAlwaysUseTracking = false
         
         private var previewIcon: ComponentView<Empty>?
         private var previewTitle: ComponentView<Empty>?
@@ -188,6 +201,12 @@ final class TextProcessingContentComponent: Component {
             self.fixState.nonPremiumFloodTriggeredUpdated = { [weak self] _ in
                 self?.externalStatesUpdated()
             }
+            self.translateState.parametersUpdated = { [weak self] in
+                self?.alwaysUseParametersUpdated()
+            }
+            self.stylizeState.parametersUpdated = { [weak self] in
+                self?.alwaysUseParametersUpdated()
+            }
         }
         
         required init?(coder: NSCoder) {
@@ -227,6 +246,8 @@ final class TextProcessingContentComponent: Component {
             
             component.externalState.nonPremiumFloodTriggered = self.translateState.nonPremiumFloodTriggered || self.stylizeState.nonPremiumFloodTriggered || self.fixState.nonPremiumFloodTriggered
             
+            self.saveAlwaysUseIfChanged()
+            
             /*#if DEBUG
             component.externalState.nonPremiumFloodTriggered = true
             #endif*/
@@ -253,6 +274,124 @@ final class TextProcessingContentComponent: Component {
                 let _ = component.context.engine.preferences.update(id: ApplicationSpecificPreferencesKeys.textProcessingEditingState(peerId: saveRestoreStateId), { _ in
                     return EnginePreferencesEntry(state)
                 })
+            }
+        }
+        
+        /// The editor's parameters as they are now: the current tab with its language, style and emoji choice.
+        private func currentAlwaysUseSettings() -> TextProcessingAlwaysUseSettings? {
+            guard let component = self.component else {
+                return nil
+            }
+            switch self.currentMode {
+            case .translate:
+                guard let language = self.translateState.result?.language, !language.isEmpty else {
+                    return nil
+                }
+                return TextProcessingAlwaysUseSettings(kind: .translate, language: language, emojify: self.translateState.emojify, style: TextProcessingAlwaysUseSettings.Style(self.translateState.style))
+            case .stylize:
+                var style = self.stylizeState.style
+                if case .prompt = style {
+                    // The prompt is the one applied, not the one being typed.
+                    style = .prompt(component.appliedPromptText ?? "")
+                }
+                return TextProcessingAlwaysUseSettings(kind: .stylize, language: nil, emojify: self.stylizeState.emojify, style: TextProcessingAlwaysUseSettings.Style(style))
+            case .fix:
+                return TextProcessingAlwaysUseSettings(kind: .fix, language: nil, emojify: false, style: .neutral)
+            }
+        }
+        
+        /// What a message sent in this chat goes through with the current parameters, as one line: "→ Formal Spanish",
+        /// "→ Pirate + emoji", "→ Fix grammar".
+        private func alwaysUseSummary(strings: PresentationStrings) -> String? {
+            guard let component = self.component, let settings = self.currentAlwaysUseSettings() else {
+                return nil
+            }
+            let styleReference: TelegramComposeAIMessageMode.StyleReference
+            switch self.currentMode {
+            case .translate:
+                styleReference = self.translateState.style
+            case .stylize:
+                styleReference = self.stylizeState.style
+            case .fix:
+                styleReference = .neutral
+            }
+            var styleTitle: String?
+            switch settings.style {
+            case .standard, .custom:
+                styleTitle = component.styles.first(where: { $0.id == styleReference })?.title
+            case let .prompt(text):
+                let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                styleTitle = text.isEmpty ? nil : "«\(text)»"
+            case .neutral:
+                break
+            }
+
+            var result: String
+            switch settings.kind {
+            case .translate:
+                let language = localizedLanguageName(strings: strings, language: settings.language ?? "", kind: .neutral)
+                if let styleTitle {
+                    result = strings.TextProcessing_AlwaysUseSummaryStyledLanguage(styleTitle, language).string
+                } else {
+                    result = language
+                }
+            case .stylize:
+                if let styleTitle {
+                    result = styleTitle
+                } else if settings.emojify {
+                    return strings.TextProcessing_AlwaysUseSummary(strings.TextProcessing_AlwaysUseSummaryEmoji).string
+                } else {
+                    return nil
+                }
+            case .fix:
+                return strings.TextProcessing_AlwaysUseSummary(strings.TextProcessing_AlwaysUseSummaryFix).string
+            }
+            if settings.emojify {
+                result = strings.TextProcessing_AlwaysUseSummaryWithEmoji(result).string
+            }
+            return strings.TextProcessing_AlwaysUseSummary(result).string
+        }
+        
+        /// A style or emoji choice is saved (and shown under the switch) even when it produces no new result.
+        private func alwaysUseParametersUpdated() {
+            self.saveAlwaysUseIfChanged()
+            if !self.isUpdating {
+                self.state?.updated(transition: .immediate)
+            }
+        }
+        
+        private func storeAlwaysUse(_ settings: TextProcessingAlwaysUseSettings?) {
+            guard let component = self.component, let peerId = component.alwaysUsePeerId else {
+                return
+            }
+            let _ = component.context.engine.preferences.update(id: ApplicationSpecificPreferencesKeys.textProcessingAlwaysUse(peerId: peerId), { _ in
+                guard let settings else {
+                    return nil
+                }
+                return EnginePreferencesEntry(settings)
+            }).startStandalone()
+        }
+        
+        /// While the switch is on, the chat follows the editor: a new tab, language, style or emoji choice is saved.
+        private func saveAlwaysUseIfChanged() {
+            guard self.isAlwaysUseOn, self.isAlwaysUseTracking, let settings = self.currentAlwaysUseSettings(), settings != self.lastAlwaysUseSettings else {
+                return
+            }
+            self.lastAlwaysUseSettings = settings
+            self.storeAlwaysUse(settings)
+        }
+        
+        private func setAlwaysUse(_ isOn: Bool) {
+            self.isAlwaysUseOn = isOn
+            if isOn {
+                let settings = self.currentAlwaysUseSettings()
+                self.lastAlwaysUseSettings = settings
+                self.storeAlwaysUse(settings)
+            } else {
+                self.storeAlwaysUse(nil)
+            }
+            if !self.isUpdating {
+                self.state?.updated(transition: .spring(duration: 0.4))
             }
         }
         
@@ -583,6 +722,20 @@ final class TextProcessingContentComponent: Component {
                 switch component.mode {
                 case .edit, .generate:
                     self.currentMode = .stylize
+                    if case .edit = component.mode, let settings = component.initialAlwaysUse {
+                        // The chat's saved parameters: the editor opens on them.
+                        self.isAlwaysUseOn = true
+                        self.lastAlwaysUseSettings = settings
+                        switch settings.kind {
+                        case .translate:
+                            self.currentMode = .translate
+                            self.translateState.restore(language: settings.language, emojify: settings.emojify, style: settings.styleReference)
+                        case .stylize:
+                            self.stylizeState.restore(language: nil, emojify: settings.emojify, style: settings.styleReference)
+                        case .fix:
+                            self.currentMode = .fix
+                        }
+                    }
                 case let .preview(_, _, initialPreview, _, _):
                     self.currentMode = .stylize
                     self.currentStylePreview = initialPreview
@@ -1186,6 +1339,72 @@ final class TextProcessingContentComponent: Component {
                 }
             }
             
+            if case .edit = component.mode, component.alwaysUsePeerId != nil {
+                contentHeight += 24.0
+                var alwaysUseTitleItems: [AnyComponentWithIdentity<Empty>] = [
+                    AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(
+                            string: environment.strings.TextProcessing_AlwaysUse,
+                            font: Font.regular(17.0),
+                            textColor: theme.list.itemPrimaryTextColor
+                        )),
+                        maximumNumberOfLines: 1
+                    )))
+                ]
+                if let summary = self.alwaysUseSummary(strings: environment.strings) {
+                    alwaysUseTitleItems.append(AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(
+                            string: summary,
+                            font: Font.regular(14.0),
+                            textColor: theme.list.itemSecondaryTextColor
+                        )),
+                        truncationType: .end,
+                        maximumNumberOfLines: 1
+                    ))))
+                }
+                let alwaysUseSectionSize = self.alwaysUseSection.update(
+                    transition: transition,
+                    component: AnyComponent(ListSectionComponent(
+                        theme: theme,
+                        style: .glass,
+                        header: nil,
+                        footer: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: environment.strings.TextProcessing_AlwaysUseFooter,
+                                font: Font.regular(13.0),
+                                textColor: theme.list.freeTextColor
+                            )),
+                            maximumNumberOfLines: 0
+                        )),
+                        items: [
+                            AnyComponentWithIdentity(id: "alwaysUse", component: AnyComponent(ListActionItemComponent(
+                                theme: theme,
+                                style: .glass,
+                                title: AnyComponent(VStack(alwaysUseTitleItems, alignment: .left, spacing: 2.0)),
+                                accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: self.isAlwaysUseOn, action: { [weak self] _ in
+                                    guard let self else {
+                                        return
+                                    }
+                                    self.setAlwaysUse(!self.isAlwaysUseOn)
+                                })),
+                                action: nil
+                            )))
+                        ]
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: availableSize.height)
+                )
+                let alwaysUseSectionFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: alwaysUseSectionSize)
+                self.alwaysUseSection.parentState = state
+                if let alwaysUseSectionView = self.alwaysUseSection.view {
+                    if alwaysUseSectionView.superview == nil {
+                        self.addSubview(alwaysUseSectionView)
+                    }
+                    transition.setFrame(view: alwaysUseSectionView, frame: alwaysUseSectionFrame)
+                }
+                contentHeight += alwaysUseSectionSize.height
+            }
+            
             var actionsSectionItems: [AnyComponentWithIdentity<Empty>] = []
             if case .translate = component.mode {
                 if let copyTranslation = component.copyCurrentResult {
@@ -1291,6 +1510,14 @@ final class TextProcessingContentComponent: Component {
                 }
             }
 
+            if isFirstTime {
+                // What the editor opened with is not a change: a saved prompt style the editor cannot show stays saved.
+                if self.isAlwaysUseOn {
+                    self.lastAlwaysUseSettings = self.currentAlwaysUseSettings()
+                }
+                self.isAlwaysUseTracking = true
+            }
+
             return CGSize(width: availableSize.width, height: contentHeight)
         }
     }
@@ -1313,6 +1540,7 @@ private final class TextProcessingSheetComponent: Component {
     let initialStyles: [TextProcessingScreen.Style]
     let inputText: ComposedRichMessage
     let initialEditState: TextProcessingScreen.EditState?
+    let initialAlwaysUse: TextProcessingAlwaysUseSettings?
     let shouldDisplayStyleNotice: Bool
     let previewIconFile: TelegramMediaFile?
     let copyCurrentResult: ((ComposedRichMessage) -> Void)?
@@ -1325,6 +1553,7 @@ private final class TextProcessingSheetComponent: Component {
         initialStyles: [TextProcessingScreen.Style],
         inputText: ComposedRichMessage,
         initialEditState: TextProcessingScreen.EditState?,
+        initialAlwaysUse: TextProcessingAlwaysUseSettings?,
         shouldDisplayStyleNotice: Bool,
         previewIconFile: TelegramMediaFile?,
         copyCurrentResult: ((ComposedRichMessage) -> Void)?,
@@ -1336,6 +1565,7 @@ private final class TextProcessingSheetComponent: Component {
         self.initialStyles = initialStyles
         self.inputText = inputText
         self.initialEditState = initialEditState
+        self.initialAlwaysUse = initialAlwaysUse
         self.shouldDisplayStyleNotice = shouldDisplayStyleNotice
         self.previewIconFile = previewIconFile
         self.copyCurrentResult = copyCurrentResult
@@ -1753,6 +1983,13 @@ private final class TextProcessingSheetComponent: Component {
                         styles: self.styles,
                         inputText: component.inputText,
                         initialEditState: component.initialEditState,
+                        alwaysUsePeerId: {
+                            if case let .edit(saveRestoreStateId, _, _, sendContextActions) = component.mode, sendContextActions != nil {
+                                return saveRestoreStateId
+                            }
+                            return nil
+                        }(),
+                        initialAlwaysUse: component.initialAlwaysUse,
                         ignoredTranslationLanguages: component.ignoredTranslationLanguages,
                         shouldDisplayStyleNotice: component.shouldDisplayStyleNotice,
                         appliedPromptText: self.appliedPromptText,
@@ -2356,10 +2593,16 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
         }
         
         var initialEditState: EditState?
-        if case let .edit(saveRestoreStateId, _, _, _) = mode, let saveRestoreStateId {
+        var initialAlwaysUse: TextProcessingAlwaysUseSettings?
+        if case let .edit(saveRestoreStateId, _, _, sendContextActions) = mode, let saveRestoreStateId {
             initialEditState = await context.engine.data.get(
                 TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.textProcessingEditingState(peerId: saveRestoreStateId))
             ).get()?.get(EditState.self)
+            if sendContextActions != nil {
+                initialAlwaysUse = await context.engine.data.get(
+                    TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.textProcessingAlwaysUse(peerId: saveRestoreStateId))
+                ).get()?.get(TextProcessingAlwaysUseSettings.self)
+            }
         }
         
         let sharedDataEntries = await context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings]).get()
@@ -2379,6 +2622,7 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
                 initialStyles: styles,
                 inputText: inputText,
                 initialEditState: initialEditState,
+                initialAlwaysUse: initialAlwaysUse,
                 shouldDisplayStyleNotice: shouldDisplayStyleNotice,
                 previewIconFile: previewIconFile,
                 copyCurrentResult: copyResult,

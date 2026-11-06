@@ -17,6 +17,7 @@ import ContextUI
 import GlassBackgroundComponent
 import EmojiTextAttachmentView
 import AnimationCache
+import TelegramUIPreferences
 
 /// Dictation in the chat composer, out of a voice message being recorded. While the microphone is held, a target
 /// shows up and to the left of it, between locking (up) and cancelling (left); a drag there turns the recording into
@@ -28,6 +29,11 @@ import AnimationCache
 ///
 /// Afterwards an "Enhance" control floats over the field: it fixes the text up with AI or applies one of the
 /// account's AI styles from its menu (the app's context menu, growing out of the control's glass), and can undo that.
+///
+/// The same rewrite runs on send in a chat with the AI Editor's "Always use in this chat" on: magic sparkles sit on
+/// the send button there, and a tap on it rewrites the text with the chat's saved parameters (the plane takes off in
+/// the button with a light round its edge, the light goes through the glass and the letters, the new text is typed in
+/// word by word) and then sends it.
 final class ChatTextInputPanelDictation {
     private enum Phase {
         case starting
@@ -148,8 +154,47 @@ final class ChatTextInputPanelDictation {
         }
     }
 
+    /// A message being rewritten on send: the request, then the new text coming in, then it goes.
+    final class AISend {
+        /// What the user wrote, sent as it is when the rewrite fails and they tap send again.
+        let originalPlainText: String
+        let disposable = MetaDisposable()
+
+        init(originalPlainText: String) {
+            self.originalPlainText = originalPlainText
+        }
+
+        deinit {
+            self.disposable.dispose()
+        }
+    }
+
+    enum RewriteError {
+        case limitExceeded
+        case textTooLong
+        case generic
+    }
+
     private(set) weak var panel: ChatTextInputPanelNode?
     var typing: Typing?
+
+    /// The chat's "Always use in this chat" parameters (the AI Editor's switch), when they rewrite something.
+    var alwaysAISettings: TextProcessingAlwaysUseSettings?
+    var hasReceivedAlwaysAISettings = false
+    var sendSparkles: ChatInputDictationSendSparklesView?
+    /// The plane in flight on the send button while a message is rewritten on send (and while it lands or departs).
+    var sendFlight: ChatInputDictationSendFlightView?
+    var aiSend: AISend?
+    /// The rewrite failed: this text goes as it is on the next tap on send.
+    var aiSendBypassPlainText: String?
+    var isSendingRewritten = false
+    /// From the send tap until the message has left the field.
+    var isRewritingToSend = false
+    /// Dictation is on, or the send button is still turning back from its wave lines.
+    var isDictationOnSendButton: Bool {
+        return self.current != nil || self.sendWave != nil
+    }
+    var lastCornerRadius: CGFloat = 0.0
     /// While a text is being typed in: the text field's height it had before, which it keeps until the text needs
     /// more.
     var textFieldHeightFloor: CGFloat?
@@ -238,6 +283,8 @@ final class ChatTextInputPanelDictation {
     /// stop button does).
     func stopListening() {
         self.stop()
+        // Leaving the chat mid-rewrite: nothing is sent, the rewritten text (or the original) stays as the draft.
+        self.cancelAISend()
     }
 
     /// A light tick for each word as it comes into the field, the way chat assistants tick as their answers stream in.
@@ -508,7 +555,7 @@ final class ChatTextInputPanelDictation {
     /// The send button while dictating: the text goes once the recognizer has finished it. Returns true when handled.
     func sendTapped() -> Bool {
         guard let current = self.current else {
-            return false
+            return self.rewriteAndSendIfNeeded()
         }
         current.sendsWhenFinished = true
         self.stop()
@@ -547,6 +594,8 @@ final class ChatTextInputPanelDictation {
 
     /// The user typed or edited the text themselves.
     func userEditedText() {
+        // The user changed the message while it was being rewritten: it stays theirs and does not go.
+        self.cancelAISend()
         self.stopTyping()
         if self.panel?.inputTextState.content.plainText.isEmpty ?? true {
             // What is typed next is the user's own.
@@ -586,6 +635,7 @@ final class ChatTextInputPanelDictation {
         self.recordingTap = nil
         self.isHoldingText = false
         self.heldTranscript = nil
+        self.cancelAISend()
         self.stopTyping()
         self.textEffect.clear()
         self.enhance?.processingDisposable.set(nil)
@@ -856,6 +906,7 @@ final class ChatTextInputPanelDictation {
         }
         let previousFieldFrame = self.lastFieldFrame
         self.lastFieldFrame = fieldFrame
+        self.lastCornerRadius = cornerRadius
 
         let theme = interfaceState.theme
         let accentColor = theme.chat.inputPanel.panelControlAccentColor
@@ -864,23 +915,12 @@ final class ChatTextInputPanelDictation {
         let isActive = self.current != nil
         let fieldView = panel.textInputContainerBackgroundView
         self.textEffect.fieldView = fieldView
-        if isActive || self.glow != nil {
-            let glow: ChatInputDictationGlowView
-            if let current = self.glow {
-                glow = current
-            } else {
-                glow = ChatInputDictationGlowView()
-                glow.becameIdle = { [weak self] in
-                    self?.releaseGlowIfUnused()
-                }
-                self.glow = glow
-                fieldView.contentView.insertSubview(glow.interiorView, at: 0)
-                panel.view.insertSubview(glow, aboveSubview: panel.glassBackgroundContainer)
-                // It starts where the field was, and moves on with it.
-                self.layoutGlow(glow, fieldFrame: previousFieldFrame ?? fieldFrame, cornerRadius: cornerRadius, accentColor: accentColor, isDark: theme.overallDarkAppearance, transition: .immediate)
-            }
+        if isActive || self.glow != nil || self.aiSend != nil {
+            // It starts where the field was, and moves on with it.
+            let glow = self.makeGlowIfNeeded(fieldFrame: previousFieldFrame ?? fieldFrame, cornerRadius: cornerRadius, theme: theme)
             self.layoutGlow(glow, fieldFrame: fieldFrame, cornerRadius: cornerRadius, accentColor: accentColor, isDark: theme.overallDarkAppearance, transition: transition)
         }
+        self.updateSendButtonFace(interfaceState: interfaceState)
 
         if isActive {
             let stopButton: ChatInputDictationStopButton
@@ -942,10 +982,27 @@ final class ChatTextInputPanelDictation {
         glow.update(size: glowFrame.size, cornerRadius: cornerRadius, accentColor: accentColor, isDark: isDark, transition: transition)
     }
 
+    func makeGlowIfNeeded(fieldFrame: CGRect, cornerRadius: CGFloat, theme: PresentationTheme) -> ChatInputDictationGlowView {
+        if let current = self.glow {
+            return current
+        }
+        let glow = ChatInputDictationGlowView()
+        glow.becameIdle = { [weak self] in
+            self?.releaseGlowIfUnused()
+        }
+        self.glow = glow
+        if let panel = self.panel {
+            panel.textInputContainerBackgroundView.contentView.insertSubview(glow.interiorView, at: 0)
+            panel.view.insertSubview(glow, aboveSubview: panel.glassBackgroundContainer)
+        }
+        self.layoutGlow(glow, fieldFrame: fieldFrame, cornerRadius: cornerRadius, accentColor: theme.chat.inputPanel.panelControlAccentColor, isDark: theme.overallDarkAppearance, transition: .immediate)
+        return glow
+    }
+
     /// The light holds its Metal surfaces while it exists: once it has faded and nothing may light it again (no
     /// dictation, no Enhance control that could apply a style), it goes.
     func releaseGlowIfUnused() {
-        guard let glow = self.glow, glow.isIdle, self.current == nil, self.enhance == nil else {
+        guard let glow = self.glow, glow.isIdle, self.current == nil, self.enhance == nil, self.aiSend == nil else {
             return
         }
         self.glow = nil
@@ -984,7 +1041,7 @@ private func chatInputDictationOnScreenRect(_ rect: CGRect, of view: UIView, in 
 }
 
 /// The color the send button draws its glyph in (`PresentationResourcesChat.chatInputPanelSendIconImage`).
-private func chatInputDictationSendGlyphColor(theme: PresentationTheme) -> UIColor {
+func chatInputDictationSendGlyphColor(theme: PresentationTheme) -> UIColor {
     if [.day, .night].contains(theme.referenceTheme.baseTheme) && !theme.chat.message.outgoing.bubble.withWallpaper.hasSingleFillColor {
         return .white
     }
