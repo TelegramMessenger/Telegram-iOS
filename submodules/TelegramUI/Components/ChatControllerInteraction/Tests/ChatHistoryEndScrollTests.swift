@@ -16,6 +16,21 @@ final class ChatHistoryEndScrollTests: XCTestCase {
         return CGRect(x: 0.0, y: top - height, width: 320.0, height: height)
     }
 
+    // A streamed reply still coming in (a live draft) is read at the newest edge it grows past, not from its start: the
+    // button takes the reader there in one tap, as it does in an agent chat while the reply streams.
+    func testALiveDraftNewestMessageGoesToTheEnd() {
+        XCTAssertFalse(chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: self.row(top: 300.0, height: 900.0), newestMessageIsLiveDraft: true, visibleTop: self.visibleTop, visibleHeight: self.visibleHeight))
+        XCTAssertFalse(chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: nil, newestMessageIsLiveDraft: true, visibleTop: self.visibleTop, visibleHeight: self.visibleHeight))
+    }
+
+    // After a scroll aimed at the newest message's top before its height was known: a row that fits, or a live draft,
+    // goes on to the end.
+    func testTheLandingGoesOnToTheEndForARowThatFitsOrALiveDraft() {
+        XCTAssertTrue(chatHistoryEndScrollGoesOnToTheEnd(newestMessageHeight: 400.0, newestMessageIsLiveDraft: false, visibleHeight: self.visibleHeight))
+        XCTAssertFalse(chatHistoryEndScrollGoesOnToTheEnd(newestMessageHeight: 900.0, newestMessageIsLiveDraft: false, visibleHeight: self.visibleHeight))
+        XCTAssertTrue(chatHistoryEndScrollGoesOnToTheEnd(newestMessageHeight: 900.0, newestMessageIsLiveDraft: true, visibleHeight: self.visibleHeight))
+    }
+
     func testANewestMessageNotLoadedLandsAtItsTop() {
         XCTAssertTrue(self.landsAtTop(nil))
     }

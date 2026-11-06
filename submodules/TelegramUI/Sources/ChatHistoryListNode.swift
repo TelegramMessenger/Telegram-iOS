@@ -3969,7 +3969,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         }
         let frame = self.liveItemNode(containingMessageId: newestMessage.id).flatMap { self.listView.itemNodeFrame($0) }
         let visibleTop = self.listView.visibleSize.height - self.listView.insets.bottom
-        return chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: frame, visibleTop: visibleTop, visibleHeight: visibleTop - self.listView.insets.top)
+        return chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: frame, newestMessageIsLiveDraft: newestMessage.isLiveDraft, visibleTop: visibleTop, visibleHeight: visibleTop - self.listView.insets.top)
     }
     
     public func scrollToMessage(from fromIndex: MessageIndex, to toIndex: MessageIndex, animated: Bool, highlight: Bool = true, quote: (string: String, offset: Int?)? = nil, subject: EngineMessageReplyInnerSubject? = nil, scrollPosition: ListViewScrollPosition = .center(.bottom), setupReply: Bool = false) {
@@ -4894,9 +4894,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 if let scrollToItem = transition.scrollToItem, scrollToItem.index != 0, case .bottom = scrollToItem.position, let locationInput = transition.historyView.locationInput, case let .Scroll(subject, _, _, _, _, _, _) = locationInput.content, case .upperBound = subject.index, let newestMessage = chatHistoryNewestMessageListIndex(in: transition.historyView), newestMessage.index == scrollToItem.index, let itemNode = strongSelf.liveItemNode(containingMessageId: newestMessage.id), let frame = strongSelf.listView.itemNodeFrame(itemNode) {
                     // The go-down button aimed at the top of the newest message, past the sponsored message after it, before
                     // its height was known. One that fits the visible area goes on to the end, where the list's edge would
-                    // have stopped it without a row after it.
+                    // have stopped it without a row after it, and so does a live draft (`chatHistoryEndScrollGoesOnToTheEnd`).
                     let visibleHeight = strongSelf.listView.visibleSize.height - strongSelf.listView.insets.top - strongSelf.listView.insets.bottom
-                    if chatHistoryRowFitsVisibleArea(height: frame.height, visibleHeight: visibleHeight) {
+                    if chatHistoryEndScrollGoesOnToTheEnd(newestMessageHeight: frame.height, newestMessageIsLiveDraft: newestMessage.isLiveDraft, visibleHeight: visibleHeight) {
                         strongSelf.listView.chatHistoryTransaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous], scrollToItem: ListViewScrollToItem(index: 0, position: .top(0.0), animated: scrollToItem.animated, curve: scrollToItem.curve, directionHint: scrollToItem.directionHint), additionalScrollDistance: 0.0, updateSizeAndInsets: nil, stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
                     }
                 }

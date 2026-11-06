@@ -15,10 +15,21 @@ public func chatHistoryRowFitsVisibleArea(height: CGFloat, visibleHeight: CGFloa
 // row of the history's newest message when it is on screen, nil when it is not loaded: then it is below the screen and
 // its height is not known yet. On screen, it lands at the top only of a row taller than the visible area whose top is
 // still below the top of the visible area: once that top is there or above it (the first tap has landed, or the message is
-// being read), the button goes to the end.
-public func chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: CGRect?, visibleTop: CGFloat, visibleHeight: CGFloat) -> Bool {
+// being read), the button goes to the end. A live draft (a streamed reply still coming in) always goes to the end: it
+// grows past the newest edge, where its reader follows it.
+public func chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: CGRect?, newestMessageIsLiveDraft: Bool = false, visibleTop: CGFloat, visibleHeight: CGFloat) -> Bool {
+    if newestMessageIsLiveDraft {
+        return false
+    }
     guard let frame = newestMessageFrame else {
         return true
     }
     return frame.maxY < visibleTop - 1.0 && !chatHistoryRowFitsVisibleArea(height: frame.height, visibleHeight: visibleHeight)
+}
+
+// After a scroll aimed at the newest message's top before its height was known (it was not loaded): whether it goes on to
+// the end, where the list's edge would have stopped it without a row after it. So it does for a row that fits the visible
+// area, and for a live draft (`chatHistoryEndScrollLandsAtNewestMessageTop`).
+public func chatHistoryEndScrollGoesOnToTheEnd(newestMessageHeight: CGFloat, newestMessageIsLiveDraft: Bool, visibleHeight: CGFloat) -> Bool {
+    return newestMessageIsLiveDraft || chatHistoryRowFitsVisibleArea(height: newestMessageHeight, visibleHeight: visibleHeight)
 }
