@@ -13341,6 +13341,8 @@ Sorry for the inconvenience.";
 "PeerInfo.Permissions.EmojiStatus" = "Emoji Status";
 "PeerInfo.Permissions.Geolocation" = "Geolocation";
 "PeerInfo.Permissions.Biometry" = "Biometry";
+"PeerInfo.Permissions.Camera" = "Camera";
+"PeerInfo.Permissions.Microphone" = "Microphone";
 
 "Stars.Transaction.Subscription" = "Subscription";
 "Stars.Transaction.Subscription.Bot" = "Bot";
@@ -13373,6 +13375,13 @@ Sorry for the inconvenience.";
 "WebApp.LocationPermission.Decline" = "Decline";
 "WebApp.LocationPermission.Succeed" = "**%@** can now have access to your location.";
 "WebApp.LocationPermission.Undo" = "Undo";
+
+"WebApp.CameraPermission.Text" = "**%1$@** requests access to your **camera**. You will be able to revoke this access in the profile page of **%2$@**.";
+"WebApp.CameraPermission.Succeed" = "**%@** can now have access to your camera.";
+"WebApp.MicrophonePermission.Text" = "**%1$@** requests access to your **microphone**. You will be able to revoke this access in the profile page of **%2$@**.";
+"WebApp.MicrophonePermission.Succeed" = "**%@** can now have access to your microphone.";
+"WebApp.CameraMicrophonePermission.Text" = "**%1$@** requests access to your **camera** and **microphone**. You will be able to revoke this access in the profile page of **%2$@**.";
+"WebApp.CameraMicrophonePermission.Succeed" = "**%@** can now have access to your camera and microphone.";
 
 "WebApp.Download.Photo" = "Download Photo";
 "WebApp.Download.Video" = "Download Video";
