@@ -240,6 +240,16 @@ public final class Transaction {
         }
     }
     
+    // Every outgoing message not yet sent: pending (unsent) or failed, in all chats.
+    public func getAllUnsentAndFailedMessageIds() -> [MessageId] {
+        assert(!self.disposed)
+        if let postbox = self.postbox {
+            return postbox.allUnsentAndFailedMessageIds()
+        } else {
+            return []
+        }
+    }
+    
     public func deleteMessagesWithGlobalIds(_ ids: [Int32], forEachMedia: ((Media) -> Void)?) {
         assert(!self.disposed)
         if let postbox = self.postbox {
@@ -3126,6 +3136,10 @@ final class PostboxImpl {
     }
     fileprivate func failedMessageIds(for peerId: PeerId) -> [MessageId] {
         return self.messageHistoryFailedTable.get(peerId: peerId)
+    }
+    
+    fileprivate func allUnsentAndFailedMessageIds() -> [MessageId] {
+        return Array(Set(self.messageHistoryUnsentTable.get()).union(self.messageHistoryFailedTable.getAll()))
     }
     
     fileprivate func messageIdForGloballyUniqueMessageId(peerId: PeerId, id: Int64) -> MessageId? {

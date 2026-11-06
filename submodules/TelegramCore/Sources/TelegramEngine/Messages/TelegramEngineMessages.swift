@@ -234,6 +234,21 @@ public extension TelegramEngine {
             return _internal_deleteMessages(transaction: transaction, mediaBox: self.account.postbox.mediaBox, ids: ids, deleteMedia: true, manualAddMessageThreadStatsDifference: nil)
         }
 
+        /// The resources of every outgoing message not sent yet (pending or failed, in all chats): a resend reads a
+        /// local resource from its source again, so a cleanup of local files keeps these.
+        public func unsentAndFailedMessageResources() -> Signal<[EngineMediaResource], NoError> {
+            return self.account.postbox.transaction { transaction -> [EngineMediaResource] in
+                var result: [EngineMediaResource] = []
+                for id in transaction.getAllUnsentAndFailedMessageIds() {
+                    guard let message = transaction.getMessage(id) else {
+                        continue
+                    }
+                    result.append(contentsOf: outgoingMessageMediaResources(media: message.media, attributes: message.attributes).map { EngineMediaResource($0) })
+                }
+                return result
+            }
+        }
+
         public func deleteAllMessagesWithAuthor(peerId: PeerId, authorId: PeerId, namespace: MessageId.Namespace) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
                 _internal_deleteAllMessagesWithAuthor(transaction: transaction, mediaBox: self.account.postbox.mediaBox, peerId: peerId, authorId: authorId, namespace: namespace)
@@ -2212,4 +2227,45 @@ func _internal_monoforumPerformSuggestedPostAction(account: Account, id: EngineM
             return .complete()
         }
     }
+}
+
+// Every resource an outgoing message's media uploads from, including the media inside paid content and a rich
+// message's page media (sent with no message media, uploaded from `RichTextMessageAttribute`).
+func outgoingMessageMediaResources(media: [Media], attributes: [MessageAttribute]) -> [MediaResource] {
+    var result: [MediaResource] = []
+    func addFile(_ file: TelegramMediaFile) {
+        result.append(file.resource)
+        for representation in file.previewRepresentations {
+            result.append(representation.resource)
+        }
+    }
+    func add(_ media: Media) {
+        if let file = media as? TelegramMediaFile {
+            addFile(file)
+        } else if let image = media as? TelegramMediaImage {
+            for representation in image.representations {
+                result.append(representation.resource)
+            }
+            if let video = image.video {
+                addFile(video)
+            }
+        } else if let paidContent = media as? TelegramMediaPaidContent {
+            for case let .full(media) in paidContent.extendedMedia {
+                add(media)
+            }
+        }
+    }
+    for item in media {
+        add(item)
+    }
+    for attribute in attributes {
+        if let attribute = attribute as? RichTextMessageAttribute {
+            for page in [attribute.instantPage] + (attribute.fullInstantPage.flatMap { [$0] } ?? []) {
+                for item in page.rawMedia.values {
+                    add(item)
+                }
+            }
+        }
+    }
+    return result
 }
