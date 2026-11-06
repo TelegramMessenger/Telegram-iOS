@@ -1239,6 +1239,8 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     // How far below its place a pushed inline list starts: the header is still that much taller (an expanded stories
     // row), and collapses in the same transition.
     private var inlineStackContainerAppearanceOffset: CGFloat = 0.0
+    // A pushed inline list has not reported its pinned header fraction yet: the header keeps its colour until it does.
+    private var inlineStackContainerAwaitsPinnedFraction: Bool = false
     private var inlineContentPanRecognizer: InteractiveTransitionGestureRecognizer?
     var temporaryContentOffsetChangeTransition: ContainedViewLayoutTransition?
     
@@ -2478,8 +2480,22 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
     
     private func pinnedHeaderDisplayFractionUpdated(transition: ContainedViewLayoutTransition) {
+        var transition = transition
         var pinnedFraction: CGFloat = 0.0
         if let inlineStackContainerNode = self.inlineStackContainerNode, self.inlineStackContainerTransitionFraction != 0.0 {
+            if self.inlineStackContainerAwaitsPinnedFraction {
+                // Until its first layout the pushed list reads as having no pinned items. Mixing that in (the main list
+                // collapsing the stories row reports meanwhile) animated the header towards the wrong colour, which
+                // snapped to the real one when the animation ended.
+                if inlineStackContainerNode.contentOffset == nil {
+                    return
+                }
+                self.inlineStackContainerAwaitsPinnedFraction = false
+                // The first report arrives without animation while the list is still sliding in.
+                if !transition.isAnimated {
+                    transition = .animated(duration: 0.5, curve: .spring)
+                }
+            }
             pinnedFraction = (1.0 - self.inlineStackContainerTransitionFraction) * self.mainContainerNode.pinnedHeaderDisplayFraction + self.inlineStackContainerTransitionFraction * inlineStackContainerNode.pinnedHeaderDisplayFraction
         } else {
             pinnedFraction = self.mainContainerNode.pinnedHeaderDisplayFraction
@@ -2561,6 +2577,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 
                 self.inlineStackContainerNode = inlineStackContainerNode
                 self.inlineStackContainerTransitionFraction = 1.0
+                self.inlineStackContainerAwaitsPinnedFraction = true
                 
                 if let _ = self.containerLayout {
                     let transition: ContainedViewLayoutTransition = .animated(duration: 0.5, curve: .spring)
@@ -2587,6 +2604,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             if let inlineStackContainerNode = self.inlineStackContainerNode {
                 self.inlineStackContainerNode = nil
                 self.inlineStackContainerTransitionFraction = 0.0
+                self.inlineStackContainerAwaitsPinnedFraction = false
                 
                 if let _ = self.containerLayout {
                     let transition: ContainedViewLayoutTransition = .animated(duration: 0.4, curve: .spring)
