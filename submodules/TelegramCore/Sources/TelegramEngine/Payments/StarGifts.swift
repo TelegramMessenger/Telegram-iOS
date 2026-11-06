@@ -4278,12 +4278,14 @@ private final class ResaleGiftsContextImpl {
         queue: Queue,
         account: Account,
         giftId: Int64,
-        forCrafting: Bool
+        forCrafting: Bool,
+        currencyFilter: ResaleGiftsContext.CurrencyFilter
     ) {
         self.queue = queue
         self.account = account
         self.giftId = giftId
         self.forCrafting = forCrafting
+        self.currencyFilter = currencyFilter
         
         self.loadMore()
     }
@@ -4644,16 +4646,18 @@ public final class ResaleGiftsContext {
     
     public let forCrafting: Bool
     
+    /// `currencyFilter` is the filter the first page loads with.
     public init(
         account: Account,
         giftId: Int64,
-        forCrafting: Bool
+        forCrafting: Bool,
+        currencyFilter: ResaleGiftsContext.CurrencyFilter = []
     ) {
         self.forCrafting = forCrafting
         
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return ResaleGiftsContextImpl(queue: queue, account: account, giftId: giftId, forCrafting: forCrafting)
+            return ResaleGiftsContextImpl(queue: queue, account: account, giftId: giftId, forCrafting: forCrafting, currencyFilter: currencyFilter)
         })
     }
     

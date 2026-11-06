@@ -2114,6 +2114,7 @@ public struct StarsSubscriptionConfiguration {
             starGiftResaleMinTonAmount: 10000000,
             starGiftResaleMaxTonAmount: 1000000000000000,
             starGiftCommissionTonPermille: 800,
+            starGiftFragmentResaleEnabled: false,
             channelMessageSuggestionStarsCommissionPermille: 850,
             channelMessageSuggestionTonCommissionPermille: 850,
             channelMessageSuggestionMaxStarsAmount: 10000,
@@ -2134,6 +2135,8 @@ public struct StarsSubscriptionConfiguration {
     public let starGiftResaleMinTonAmount: Int64
     public let starGiftResaleMaxTonAmount: Int64
     public let starGiftCommissionTonPermille: Int32
+    /// `stargifts_fragment_resale_enabled`: the resale catalog may offer the "From Fragment" filter.
+    public let starGiftFragmentResaleEnabled: Bool
     public let channelMessageSuggestionStarsCommissionPermille: Int32
     public let channelMessageSuggestionTonCommissionPermille: Int32
     public let channelMessageSuggestionMaxStarsAmount: Int64
@@ -2153,6 +2156,7 @@ public struct StarsSubscriptionConfiguration {
         starGiftResaleMinTonAmount: Int64,
         starGiftResaleMaxTonAmount: Int64,
         starGiftCommissionTonPermille: Int32,
+        starGiftFragmentResaleEnabled: Bool,
         channelMessageSuggestionStarsCommissionPermille: Int32,
         channelMessageSuggestionTonCommissionPermille: Int32,
         channelMessageSuggestionMaxStarsAmount: Int64,
@@ -2171,6 +2175,7 @@ public struct StarsSubscriptionConfiguration {
         self.starGiftResaleMinTonAmount = starGiftResaleMinTonAmount
         self.starGiftResaleMaxTonAmount = starGiftResaleMaxTonAmount
         self.starGiftCommissionTonPermille = starGiftCommissionTonPermille
+        self.starGiftFragmentResaleEnabled = starGiftFragmentResaleEnabled
         self.channelMessageSuggestionStarsCommissionPermille = channelMessageSuggestionStarsCommissionPermille
         self.channelMessageSuggestionTonCommissionPermille = channelMessageSuggestionTonCommissionPermille
         self.channelMessageSuggestionMaxStarsAmount = channelMessageSuggestionMaxStarsAmount
@@ -2194,6 +2199,7 @@ public struct StarsSubscriptionConfiguration {
             let starGiftResaleMinTonAmount = (data["ton_stargift_resale_amount_min"] as? Double).flatMap(Int64.init) ?? StarsSubscriptionConfiguration.defaultValue.starGiftResaleMinTonAmount
             let starGiftResaleMaxTonAmount = (data["ton_stargift_resale_amount_max"] as? Double).flatMap(Int64.init) ?? StarsSubscriptionConfiguration.defaultValue.starGiftResaleMaxTonAmount
             let starGiftCommissionTonPermille = (data["ton_stargift_resale_commission_permille"] as? Double).flatMap(Int32.init) ?? StarsSubscriptionConfiguration.defaultValue.starGiftCommissionTonPermille
+            let starGiftFragmentResaleEnabled = (data["stargifts_fragment_resale_enabled"] as? Bool) ?? StarsSubscriptionConfiguration.defaultValue.starGiftFragmentResaleEnabled
             
             let channelMessageSuggestionStarsCommissionPermille = (data["stars_suggested_post_commission_permille"] as? Double).flatMap(Int32.init) ?? StarsSubscriptionConfiguration.defaultValue.channelMessageSuggestionStarsCommissionPermille
             let channelMessageSuggestionTonCommissionPermille = (data["ton_suggested_post_commission_permille"] as? Double).flatMap(Int32.init) ?? StarsSubscriptionConfiguration.defaultValue.channelMessageSuggestionTonCommissionPermille
@@ -2215,6 +2221,7 @@ public struct StarsSubscriptionConfiguration {
                 starGiftResaleMinTonAmount: starGiftResaleMinTonAmount,
                 starGiftResaleMaxTonAmount: starGiftResaleMaxTonAmount,
                 starGiftCommissionTonPermille: starGiftCommissionTonPermille,
+                starGiftFragmentResaleEnabled: starGiftFragmentResaleEnabled,
                 channelMessageSuggestionStarsCommissionPermille: channelMessageSuggestionStarsCommissionPermille,
                 channelMessageSuggestionTonCommissionPermille: channelMessageSuggestionTonCommissionPermille,
                 channelMessageSuggestionMaxStarsAmount: channelMessageSuggestionMaxStarsAmount,

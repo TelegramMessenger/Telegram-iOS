@@ -51,6 +51,22 @@ struct WalletTransferDestination {
     }
 }
 
+/// The one message a Fragment on-chain sale step (buy, list, cancel) sends: `amount` nanotons to the lot's contract, the
+/// server's payload as the body (none for a purchase). Always bounceable, whatever form the server gave the address in,
+/// so a call the contract refuses returns the TON.
+@available(macOS 10.15, *)
+func walletGiftOnchainSaleMessage(address: String, amount: Int64, payload: Data) throws -> SendMessage {
+    guard amount >= 0 else {
+        throw WalletContext.WalletError.invalidAmount
+    }
+    let destination = try WalletTransferDestination(address)
+    guard let bounceable = try? convertTonAddress(value: destination.address, format: .userFriendly(bounceable: true, testnet: false)) else {
+        throw WalletContext.WalletError.invalidAddress
+    }
+    let body: SendMessageBody = payload.isEmpty ? .empty : .rawPayload(boc: payload.base64EncodedString())
+    return SendMessage(destination: bounceable, amount: .exact(nanograms: String(amount)), body: body, bounce: true, stateInit: nil)
+}
+
 @available(macOS 10.15, *)
 func resolveTransferInput(address: String, amount: Int64, comment: String?) throws -> ResolvedTransferInput {
     let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)

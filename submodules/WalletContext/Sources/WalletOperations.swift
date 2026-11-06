@@ -556,6 +556,34 @@ public extension WalletContext {
         }
     }
 
+    /// The transaction for a Fragment on-chain sale step: `payload` from `buyStarGiftOnchain`,
+    /// `updateStarGiftOnchainPrice` or `cancelStarGiftOnchainSale`, sent to `address` (the lot's contract).
+    /// `collectible` marks an NFT the transaction moves out of the wallet; none of the Fragment steps does (a listing's lot
+    /// lives in the NFT itself), so callers pass nil and the transfer resolves by its message hash.
+    func prepareGiftOnchainSaleTransfer(
+        collectible: Collectible?,
+        address: String,
+        payload: Data,
+        amount: Int64,
+        allowsGasless: Bool
+    ) -> Signal<PreparedTransfer, WalletError> {
+        self.signal(
+            name: "preparing_transfer",
+            discardResult: { [impl = self.impl] prepared in
+                Task { await impl.discardPreparedTransfer(prepared) }
+            }
+        ) { impl, operationId in
+            try await impl.prepareGiftOnchainSaleTransfer(
+                collectible: collectible,
+                address: address,
+                payload: payload,
+                amount: amount,
+                allowsGasless: allowsGasless,
+                operationId: operationId
+            )
+        }
+    }
+
     func submitTransfer(
         _ prepared: PreparedTransfer,
         recipientPeerId: EnginePeer.Id? = nil,
@@ -1907,6 +1935,78 @@ extension WalletContextImpl {
                 request: .send(intent),
                 allowsGasless: false,
                 isGiftDeposit: true
+            )
+            self.removeExpiredPreparedTransfers()
+            return transfer
+        }
+    }
+
+    func prepareGiftOnchainSaleTransfer(
+        collectible: Collectible?,
+        address: String,
+        payload: Data,
+        amount: Int64,
+        allowsGasless: Bool,
+        operationId: UUID
+    ) async throws -> PreparedTransfer {
+        return try await self.performOperation(.preparingTransfer, operationId: operationId) {
+            guard case let .wallet(info) = self.currentState.phase, info.canSign else {
+                throw WalletError.unavailable
+            }
+            let message = try walletGiftOnchainSaleMessage(address: address, amount: amount, payload: payload)
+            let intent = SendIntent(expiration: .engineDefault, messages: [message])
+            if allowsGasless {
+                self.requestGaslessInfo()
+            }
+            let feesAreCovered = allowsGasless && WalletContext.useWalletTransferApi
+                && WalletContext.isGaslessEligible(amount: amount, gaslessInfo: self.currentState.gaslessInfo.currentValue, minimumAmount: self.transferGaslessMinAmount)
+            let previewIntent = feesAreCovered ? SendIntent(
+                expiration: .engineDefault,
+                messages: [try walletGiftOnchainSaleMessage(address: address, amount: 0, payload: payload)]
+            ) : intent
+            let activationGeneration = self.activationGeneration
+            let preview: SendPreview
+            do {
+                preview = try await self.runtime.previewSend(intent: previewIntent)
+            } catch {
+                // Right after a send (a re-listing follows a cancellation) the seqno may not have advanced yet.
+                try Task.checkCancellation()
+                guard !self.isShutdown, self.activationGeneration == activationGeneration else { throw WalletError.unavailable }
+                guard walletPreviewNeedsSeqnoRetry(error) else { throw error }
+                self.logger.log("event=wallet_preview_seqno_retry operation_id=\(operationId.uuidString.lowercased()) error_code=133 retry_delay_ms=1000")
+                try await Task.sleep(nanoseconds: 1_000_000_000)
+                try Task.checkCancellation()
+                guard !self.isShutdown, self.activationGeneration == activationGeneration else { throw WalletError.unavailable }
+                preview = try await self.runtime.previewSend(intent: previewIntent)
+            }
+            try Task.checkCancellation()
+            guard !self.isShutdown, self.activationGeneration == activationGeneration else { throw WalletError.unavailable }
+            guard !preview.emulation.isIncomplete else { throw WalletError.previewIncomplete }
+            guard let fee = Int64(preview.emulation.walletFeesNanograms) else { throw WalletError.previewFailed }
+            if let balance = self.currentState.balance.currentValue {
+                if feesAreCovered {
+                    if amount > balance {
+                        throw WalletError.insufficientBalance(required: amount)
+                    }
+                } else if amount > balance || fee > balance - amount {
+                    let (required, overflow) = amount.addingReportingOverflow(fee)
+                    throw WalletError.insufficientBalance(required: overflow ? Int64.max : required)
+                }
+            }
+            let transfer = PreparedTransfer(
+                id: UUID().uuidString.lowercased(),
+                recipient: message.destination,
+                amount: amount,
+                comment: nil,
+                collectible: collectible,
+                fee: fee,
+                expiresAt: Int32(clamping: preview.validUntil)
+            )
+            self.preparedTransfers[transfer.id] = PreparedEngineTransferRecord(
+                walletAddress: info.address,
+                transfer: transfer,
+                request: .send(intent),
+                allowsGasless: allowsGasless
             )
             self.removeExpiredPreparedTransfers()
             return transfer

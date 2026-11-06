@@ -507,6 +507,30 @@ final class UserAppearanceScreenComponent: Component {
                 return
             }
             
+            if uniqueGift.flags.contains(.isOnchainSale) {
+                // A Fragment lot is bought from the wallet and reaches the profile only once the network confirms it,
+                // so nothing is applied here.
+                buyStarGiftOnchainImpl(
+                    context: component.context,
+                    uniqueGift: uniqueGift,
+                    acceptedPrice: acceptedPrice.flatMap { $0.currency == .ton ? $0.amount.value : nil },
+                    skipConfirmation: skipConfirmation,
+                    getController: { [weak controller] in
+                        return controller
+                    },
+                    updateProgress: { [weak self] inProgress in
+                        guard let self else {
+                            return
+                        }
+                        self.isApplyingSettings = inProgress
+                        self.state?.updated()
+                    },
+                    updateIsBalanceVisible: { _ in },
+                    completion: {}
+                )
+                return
+            }
+            
             if self.starsTopUpOptionsDisposable == nil {
                 self.starsTopUpOptionsDisposable = (component.context.engine.payments.starsTopUpOptions()
                 |> deliverOnMainQueue).start(next: { [weak self] options in

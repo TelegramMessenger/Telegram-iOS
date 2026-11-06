@@ -24,6 +24,26 @@ public func buyStarGiftImpl(
     updateIsBalanceVisible: @escaping (Bool) -> Void,
     completion: @escaping () -> Void
 ) {
+    if uniqueGift.flags.contains(.isOnchainSale) {
+        // A Fragment lot cannot go through the resale invoice; it is bought from the user's wallet, for that wallet.
+        guard recipientPeerId == context.account.peerId else {
+            if let controller = getController() {
+                presentGiftOnchainSaleError(context: context, error: .onlyForSelf, controller: controller)
+            }
+            return
+        }
+        buyStarGiftOnchainImpl(
+            context: context,
+            uniqueGift: uniqueGift,
+            acceptedPrice: acceptedPrice.flatMap { $0.currency == .ton ? $0.amount.value : nil },
+            skipConfirmation: skipConfirmation,
+            getController: getController,
+            updateProgress: updateProgress,
+            updateIsBalanceVisible: updateIsBalanceVisible,
+            completion: completion
+        )
+        return
+    }
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                     
     let action: (CurrencyAmount.Currency, GiftMessageScreen.Result, @escaping () -> Void) -> Void = { currency, message, beforeCompletion in
