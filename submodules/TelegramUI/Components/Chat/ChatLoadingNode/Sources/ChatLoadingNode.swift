@@ -291,17 +291,21 @@ public final class ChatLoadingPlaceholderNode: ASDisplayNode {
     }
     
     private var bottomInset: (Int, CGFloat)?
-    public func setup(_ historyNode: ChatHistoryListNode, updating: Bool = false) {
+    /// `stacksAboveVisibleRows: false` lays it out over the whole history, ignoring the rows the list still shows: those
+    /// of a history being reloaded, which are about to go.
+    public func setup(_ historyNode: ChatHistoryListNode, updating: Bool = false, stacksAboveVisibleRows: Bool = true) {
         let listNode = historyNode
         
         var listItemNodes: [ASDisplayNode] = []
         var count = 0
         var inset: CGFloat = 0.0
-        listNode.forEachVisibleItemNode { itemNode in
-            inset += itemNode.frame.height
-            count += 1
-            
-            listItemNodes.append(itemNode)
+        if stacksAboveVisibleRows {
+            listNode.forEachVisibleItemNode { itemNode in
+                inset += itemNode.frame.height
+                count += 1
+                
+                listItemNodes.append(itemNode)
+            }
         }
         
         
@@ -360,6 +364,10 @@ public final class ChatLoadingPlaceholderNode: ASDisplayNode {
     }
         
     private var didAnimateOut = false
+    /// Whether it has started fading out into the history (`animateOut`); it is not shown again after that.
+    public var isHandingOver: Bool {
+        return self.didAnimateOut
+    }
     public func animateOut(_ historyNode: ChatHistoryListNode, completion: @escaping () -> Void = {}) {
         guard let (size, isSidebarOpen, insets, _) = self.validLayout else {
             return
@@ -377,18 +385,18 @@ public final class ChatLoadingPlaceholderNode: ASDisplayNode {
         var index = 0
         var skipCount = self.bottomInset?.0 ?? 0
         listNode.forEachVisibleItemNode { itemNode in
-            guard index < self.messageContainers.count, let listItemNode = itemNode as? ListViewItemNode else {
+            guard let listItemNode = itemNode as? ListViewItemNode else {
                 return
             }
-        
+
             let delayFactor = (listNode.itemNodeFrame(listItemNode)?.minY ?? 0.0) / heightNorm
             let delay = Double(delayFactor * 0.1)
-            
+
             if skipCount > 0 {
                 skipCount -= 1
                 return
             }
-            
+
             if let itemNode = itemNode as? ChatUnreadItemNode {
                 itemNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.15, delay: 0.0)
                 return
@@ -397,7 +405,16 @@ public final class ChatLoadingPlaceholderNode: ASDisplayNode {
                 itemNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.15, delay: 0.0)
                 return
             }
-            
+
+            // More rows than placeholder bubbles: the rest fade in rather than appear at once.
+            guard index < self.messageContainers.count else {
+                listItemNode.allowsGroupOpacity = true
+                listItemNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2, delay: delay, completion: { _ in
+                    listItemNode.allowsGroupOpacity = false
+                })
+                return
+            }
+
             let messageContainer = self.messageContainers[index]
             messageContainer.animateWith(listItemNode, delay: delay, transition: transition)
             
@@ -431,8 +448,10 @@ public final class ChatLoadingPlaceholderNode: ASDisplayNode {
             }
         }
         
+        // From where it is: a placeholder still fading in (shown again during a reload) does not flash to opaque.
+        let fromAlpha = CGFloat(self.layer.presentation()?.opacity ?? 1.0)
         self.alpha = 0.0
-        self.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.15, removeOnCompletion: false, completion: { _ in
+        self.layer.animateAlpha(from: fromAlpha, to: 0.0, duration: 0.15, removeOnCompletion: false, completion: { _ in
             completion()
         })
         
