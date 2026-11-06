@@ -70,6 +70,16 @@ constants.
   `layout.centeredListPlacement(base:)` for a list narrowed on both sides whose rows fill its width (their side
   insets then take no strip, which the margin already clears).
 - Legacy hosts: `reservedCornersForHostedLayout(size:orientation:)`; `LegacyComponentsContext.statusIslandTrailingInset`.
+- The legacy full-screen camera (`TGCameraController`, portrait-only; the attachment menu's camera when it is handed
+  the menu's camera tile or chat media editor V2 does not take it, the shortcut camera, avatar and Passport cameras) in
+  a landscape window on the inner screen, which unfolded landscape keeps because it refuses the rotation: a portrait
+  camera as tall as the window, centred on the band, the rest black (`applyLandscapeWindowCorrection`). Its width is
+  the one its height's layout row takes for a 3:4 photo preview between the panels (376pt), so the preview shows what
+  is captured. It stands upright in the window in both landscapes. The body's portrait is the inner screen's
+  landscape-left, so in landscape-right the body is upside down in it: the preview connection, the controls'
+  orientation and the mode/position switch snapshots are turned over there, and the captured media keeps the body's
+  orientation (`requestedCurrentInterfaceOrientation`). The preview's connection is back in portrait before the camera
+  hands it back to a tile. The cover screen turns its window to portrait for it, as other phones do.
 - Status bar style: `layout.coversStatusCorner(frame:)` tells whether a surface still overlaps the status corner block;
   `NavigationModalContainer.presentedCardFrame` is a card's frame including an interactive dismiss.
 - `deviceMetrics.isIPhoneDuoInnerScreen(size:)`: a full-screen layout on the unfolded screen (either orientation).
