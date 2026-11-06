@@ -49,6 +49,7 @@ final class ShareScreenPanelState {
     var height: CGFloat = 0.0
     var heightUpdated: (() -> Void)?
     var caption: () -> NSAttributedString = { NSAttributedString(string: "") }
+    var dismissEmojiSearch: () -> Void = {}
 }
 
 final class BottomPanelComponent: Component {
@@ -154,9 +155,12 @@ final class BottomPanelComponent: Component {
 
         private func toggleEmoji() {
             guard let component = self.component else { return }
+            self.emojiInput?.dismissSearchKeyboard()
             self.isEmoji = !self.isEmoji
             if self.isEmoji && self.emojiInput == nil {
-                self.emojiInput = ShareScreenEmojiInputView(context: component.context, metrics: component.metrics, deviceMetrics: component.deviceMetrics, insertText: { [weak self] text in self?.inputPanelExternalState.insertText(text) }, deleteBackward: { [weak self] in self?.inputPanelExternalState.deleteBackward() }, switchToText: { [weak self] in self?.toggleEmoji() })
+                self.emojiInput = ShareScreenEmojiInputView(context: component.context, metrics: component.metrics, deviceMetrics: component.deviceMetrics, captionTextView: { [weak self] in (self?.inputPanel.view as? MessageInputPanelComponent.View)?.inputTextView }, insertText: { [weak self] text in self?.inputPanelExternalState.insertText(text) }, deleteBackward: { [weak self] in self?.inputPanelExternalState.deleteBackward() }, switchToText: { [weak self] in self?.toggleEmoji() })
+                // The caption's text field component keeps the input view it was last given.
+                self.emojiInput?.captionInputViewsUpdated = { [weak self] in self?.state?.updated(transition: .immediate) }
             }
             self.state?.updated(transition: .immediate)
             (self.inputPanel.view as? MessageInputPanelComponent.View)?.activateInput()
@@ -204,6 +208,14 @@ final class BottomPanelComponent: Component {
             fatalError("init(coder:) has not been implemented")
         }
 
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            // The search field, in the keyboard's window, would otherwise keep the keyboard up after the sheet is gone.
+            if self.window == nil {
+                self.emojiInput?.dismissSearchKeyboard()
+            }
+        }
+
         func update(component: BottomPanelComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
             if self.component == nil {
                 self.inputPanelExternalState.initialText = component.panelState.initialCaption
@@ -224,6 +236,7 @@ final class BottomPanelComponent: Component {
                     self.state?.updated(transition: .easeInOut(duration: 0.2))
                 }
             }
+            component.panelState.dismissEmojiSearch = { [weak self] in self?.emojiInput?.dismissSearchKeyboard() }
             component.panelState.caption = { [weak self] in
                 guard let self, let view = self.inputPanel.view as? MessageInputPanelComponent.View else { return NSAttributedString(string: "") }
                 switch view.getSendMessageInput() { case let .text(text): return text }
@@ -327,7 +340,8 @@ final class BottomPanelComponent: Component {
                     bottomInset: 0.0,
                     isFormattingLocked: false,
                     hideKeyboard: false,
-                    customInputView: self.isEmoji ? self.emojiInput : nil,
+                    // While emoji search is typed in, the panel is the caption's accessory above the system keyboard.
+                    customInputView: self.isEmoji && self.emojiInput?.isAboveKeyboard != true ? self.emojiInput : nil,
                     // Visibility is animated by the enclosing panel, including its editing controls.
                     forceIsEditing: true,
                     disabledPlaceholder: nil,
@@ -371,6 +385,7 @@ final class BottomPanelComponent: Component {
                         guard let self, let component = self.component, (component.actionBadge ?? 0) == 0 || component.isSending else {
                             return
                         }
+                        self.emojiInput?.dismissSearchKeyboard()
                         (self.inputPanel.view as? MessageInputPanelComponent.View)?.deactivateInput(force: true)
                         // Deactivation can trigger another layout; use its latest state.
                         if let component = self.component {
