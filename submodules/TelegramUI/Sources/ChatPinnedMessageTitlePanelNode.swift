@@ -468,6 +468,8 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
                 attributedTitle = NSAttributedString(string: actionTitle, font: Font.with(size: 15.0, design: .round, weight: .semibold, traits: [.monospacedNumbers]), textColor:  interfaceState.theme.list.itemCheckColors.foregroundColor)
             }
             self.actionButtonTitleNode.attributedText = attributedTitle
+            self.actionButton.accessibilityLabel = actionTitle
+            self.actionButton.accessibilityTraits = [.button]
             
             var actionButtonTitleSize = self.actionButtonTitleNode.updateLayout(CGSize(width: actionIconFileId != nil ? 150.0 - ChatPinnedPanelActionButtonLayout.iconSize.width - ChatPinnedPanelActionButtonLayout.iconSpacing : 150.0, height: .greatestFiniteMagnitude))
             if actionTitle.isEmpty {
@@ -560,6 +562,15 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         }
         
         transition.updateFrame(node: self.closeButton, frame: CGRect(origin: CGPoint(x: buttonsContainerSize.width - closeButtonSize.width + 1.0, y: 19.0), size: closeButtonSize))
+        // closePressed unpins for a member who can manage pins, and hides the panel for everyone else.
+        if let controller = self.interfaceInteraction?.chatController() as? ChatControllerImpl, controller.canManagePin() {
+            self.closeButton.accessibilityLabel = interfaceState.strings.Conversation_Unpin
+        } else {
+            self.closeButton.accessibilityLabel = interfaceState.strings.Chat_PinnedListPreview_HidePinnedMessages
+        }
+        self.closeButton.accessibilityTraits = [.button]
+        self.listButton.accessibilityLabel = interfaceState.strings.Chat_PinnedListPreview_ShowAllMessages
+        self.listButton.accessibilityTraits = [.button]
         
         let listButtonSize = self.listButton.measure(CGSize(width: 100.0, height: 100.0))
         transition.updateFrame(node: self.listButton, frame: CGRect(origin: CGPoint(x: buttonsContainerSize.width - listButtonSize.width + 4.0, y: 13.0), size: listButtonSize))
@@ -682,8 +693,11 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         self.dustNode?.isHidden = false
         self.imageNodeContainer.isHidden = false
 
-        self.tapButton.accessibilityLabel = nil
-        self.tapButton.accessibilityValue = nil
+        // enqueueTransition has already labelled the button with the landed message.
+        if self.currentMessage == nil {
+            self.tapButton.accessibilityLabel = nil
+            self.tapButton.accessibilityValue = nil
+        }
         self.tapButton.accessibilityTraits = [.button]
     }
     
@@ -959,6 +973,19 @@ final class ChatPinnedMessageTitlePanelNode: ChatTitleAccessoryPanelNode {
         
         let strongSelf = self
         let _ = titleApply(animation != nil || fromSkeleton)
+        
+        strongSelf.tapButton.accessibilityLabel = titleStrings.map { segment -> String in
+            switch segment {
+            case let .text(_, string):
+                return string.string
+            case let .number(_, string):
+                return string.string
+            }
+        }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        strongSelf.tapButton.accessibilityValue = messageText.string
+        if !strongSelf.isSkeleton {
+            strongSelf.tapButton.accessibilityTraits = [.button]
+        }
         
         var textArguments: TextNodeWithEntities.Arguments?
         if let cache = strongSelf.animationCache, let renderer = strongSelf.animationRenderer {

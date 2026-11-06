@@ -1441,7 +1441,22 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             titleConstrainedSize.width -= 60.0
         }
         
-        let titleNodeLayout = self.titleNode.updateLayout(text: titleStringText, states: [
+        // VoiceOver reads the badge drawn beside the name, as a chat list row does (ChatListItem).
+        var titleAccessibilityText = titleStringText
+        switch credibilityIcon {
+        case .verified:
+            titleAccessibilityText += ", \(presentationData.strings.VoiceOver_Common_Verified)"
+        case .premium:
+            titleAccessibilityText += ", \(presentationData.strings.Premium_Premium)"
+        case .fake:
+            titleAccessibilityText += ", \(presentationData.strings.Message_FakeAccount)"
+        case .scam:
+            titleAccessibilityText += ", \(presentationData.strings.Message_ScamAccount)"
+        case .none, .emojiStatus:
+            break
+        }
+        
+        let titleNodeLayout = self.titleNode.updateLayout(attributedText: NSAttributedString(string: titleStringText), accessibilityText: titleAccessibilityText, states: [
             TitleNodeStateRegular: MultiScaleTextState(attributes: titleAttributes, constrainedSize: titleConstrainedSize),
             TitleNodeStateExpanded: MultiScaleTextState(attributes: smallTitleAttributes, constrainedSize: titleConstrainedSize)
         ], mainState: TitleNodeStateRegular)
@@ -1604,6 +1619,15 @@ final class PeerInfoHeaderNode: ASDisplayNode {
             transition.updateCornerRadius(node: subtitleBackgroundNode, cornerRadius: subtitleBackgroundFrame.height * 0.5)
             
             transition.updateFrame(node: subtitleBackgroundButton, frame: subtitleBackgroundFrame)
+            
+            // The button covers the status text and opens the forum: one element that reads the text, in place of
+            // the text's own elements (updateLayout above makes them elements again on every pass).
+            subtitleBackgroundButton.isAccessibilityElement = true
+            subtitleBackgroundButton.accessibilityLabel = subtitleStringText
+            subtitleBackgroundButton.accessibilityTraits = .button
+            for key in [TitleNodeStateRegular, TitleNodeStateExpanded] {
+                self.subtitleNode.stateNode(forKey: key)?.isAccessibilityElement = false
+            }
             
             if let arrowImage = subtitleArrowNode.image {
                 let scaleFactor: CGFloat = 0.8

@@ -13,19 +13,22 @@ final class ThemeColorsGridControllerItem: GridItem {
     let wallpaper: TelegramWallpaper
     let selected: Bool
     let interaction: ThemeColorsGridControllerInteraction
+    /// VoiceOver name of the tile ("Color 3").
+    let accessibilityLabel: String
     
     let section: GridSection? = nil
     
-    init(context: AccountContext, wallpaper: TelegramWallpaper, selected: Bool, interaction: ThemeColorsGridControllerInteraction) {
+    init(context: AccountContext, wallpaper: TelegramWallpaper, selected: Bool, interaction: ThemeColorsGridControllerInteraction, accessibilityLabel: String) {
         self.context = context
         self.wallpaper = wallpaper
         self.selected = selected
         self.interaction = interaction
+        self.accessibilityLabel = accessibilityLabel
     }
     
     func node(layout: GridNodeLayout, synchronousLoad: Bool) -> GridItemNode {
         let node = ThemeColorsGridControllerItemNode()
-        node.setup(context: self.context, wallpaper: self.wallpaper, selected: self.selected, interaction: self.interaction)
+        node.setup(context: self.context, wallpaper: self.wallpaper, selected: self.selected, interaction: self.interaction, accessibilityLabel: self.accessibilityLabel)
         return node
     }
     
@@ -34,7 +37,7 @@ final class ThemeColorsGridControllerItem: GridItem {
             assertionFailure()
             return
         }
-        node.setup(context: self.context, wallpaper: self.wallpaper, selected: self.selected, interaction: self.interaction)
+        node.setup(context: self.context, wallpaper: self.wallpaper, selected: self.selected, interaction: self.interaction, accessibilityLabel: self.accessibilityLabel)
     }
 }
 
@@ -52,6 +55,10 @@ final class ThemeColorsGridControllerItemNode: GridItemNode {
         self.clipsToBounds = true
 
         self.addSubnode(self.wallpaperNode)
+        
+        // VoiceOver: the tile is one button (its wallpaper node's own button is then not a separate, unnamed element).
+        self.isAccessibilityElement = true
+        self.accessibilityTraits = .button
     }
     
     override func didLoad() {
@@ -63,8 +70,11 @@ final class ThemeColorsGridControllerItemNode: GridItemNode {
         self.view.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
     }
     
-    func setup(context: AccountContext, wallpaper: TelegramWallpaper, selected: Bool, interaction: ThemeColorsGridControllerInteraction) {
+    func setup(context: AccountContext, wallpaper: TelegramWallpaper, selected: Bool, interaction: ThemeColorsGridControllerInteraction, accessibilityLabel: String) {
         self.interaction = interaction
+        
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityTraits = selected ? [.button, .selected] : .button
         
         if self.currentState == nil || self.currentState!.0 !== context || wallpaper != self.currentState!.1 || selected != self.currentState!.2 {
             self.currentState = (context, wallpaper, selected)
@@ -78,6 +88,14 @@ final class ThemeColorsGridControllerItemNode: GridItemNode {
                 self.interaction?.openWallpaper(wallpaper)
             }
         }
+    }
+    
+    override func accessibilityActivate() -> Bool {
+        guard let (_, wallpaper, _) = self.currentState, let interaction = self.interaction else {
+            return false
+        }
+        interaction.openWallpaper(wallpaper)
+        return true
     }
     
     override func layout() {

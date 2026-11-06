@@ -105,6 +105,11 @@ final class PlayButtonNode: ASDisplayNode {
         self.backgroundView.addSubview(self.durationLabel.view)
         
         self.playButton.addTarget(self, action: #selector(self.buttonPressed), forControlEvents: .touchUpInside)
+        self.playButton.accessibilityTraits = [.button, .startsMediaSession]
+    }
+    
+    func updateAccessibility(strings: PresentationStrings, isPlaying: Bool) {
+        self.playButton.accessibilityLabel = isPlaying ? strings.VoiceOver_Media_PlaybackPause : strings.VoiceOver_Media_PlaybackPlay
     }
     
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -412,6 +417,7 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
             }
             if self.presentationInterfaceState?.strings !== interfaceState.strings {
                 self.waveformButton.accessibilityLabel = interfaceState.strings.VoiceOver_Chat_RecordPreviewVoiceMessage
+                self.playButtonNodeImpl.updateAccessibility(strings: interfaceState.strings, isPlaying: self.statusValue != nil)
             }
             
             self.presentationInterfaceState = interfaceState
@@ -475,10 +481,16 @@ public final class ChatRecordingPreviewInputPanelNodeImpl: ChatInputPanelNode {
                                         self.ensureHasTimer()
                                     }
                                     self.playButtonNodeImpl.playPauseIconNode.enqueueState(.pause, animated: true)
+                                    if let strings = self.presentationInterfaceState?.strings {
+                                        self.playButtonNodeImpl.updateAccessibility(strings: strings, isPlaying: true)
+                                    }
                                 default:
                                     self.statusValue = nil
                                     self.stopTimer()
                                     self.playButtonNodeImpl.playPauseIconNode.enqueueState(.play, animated: true)
+                                    if let strings = self.presentationInterfaceState?.strings {
+                                        self.playButtonNodeImpl.updateAccessibility(strings: strings, isPlaying: false)
+                                    }
                                 }
                             }
                         }))
