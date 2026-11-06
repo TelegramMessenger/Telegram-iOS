@@ -322,7 +322,8 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         } else {
             title = self.presentationData.strings.Contacts_Title
             let sortButton = NavigationBarComponent.Button(id: "sort",
-                content: .text(title: self.presentationData.strings.Contacts_Sort, isBold: false),
+                content: .icon(imageName: "Navigation/Sort"),
+                overflow: NavigationBarComponent.OverflowInfo(title: self.presentationData.strings.Contacts_Sort, iconName: nil, priority: nil),
                 action: { [weak self] sourceView in
                     guard let self else {
                         return
@@ -341,14 +342,20 @@ final class ContactsControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                     self.controller?.addPressed()
                 }
             )
-            // The left is the back button's: Sort stands on the right, its own capsule beside Add.
-            leftButton = nil
-            rightButtons = [sortButton, addButton]
+            if self.controller?.mode == .navigation {
+                leftButton = nil
+                rightButtons = [sortButton, addButton]
+            } else {
+                leftButton = sortButton
+                rightButtons = [addButton]
+            }
         }
         
-        // Pushed (from Settings) the header has a back button.
-        let backPressed: (() -> Void)? = { [weak self] in
-            self?.controller?.navigationController?.popViewController(animated: true)
+        var backPressed: (() -> Void)?
+        if self.controller?.mode == .navigation {
+            backPressed = { [weak self] in
+                self?.controller?.navigationController?.popViewController(animated: true)
+            }
         }
         let primaryContent = ChatListHeaderComponent.Content(
             title: self.presentationData.strings.Contacts_Title,

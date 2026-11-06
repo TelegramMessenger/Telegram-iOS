@@ -38,7 +38,10 @@ public final class MediaNavigationAccessoryContainerNode: ASDisplayNode, ASGestu
         self.addSubnode(self.headerNode)
     }
     
-    func updatePresentationData(_ presentationData: PresentationData) {
+    public func updatePresentationData(_ presentationData: PresentationData) {
+        if self.presentationData.theme === presentationData.theme && self.presentationData.strings === presentationData.strings {
+            return
+        }
         self.presentationData = presentationData
 
         if self.displayBackground {

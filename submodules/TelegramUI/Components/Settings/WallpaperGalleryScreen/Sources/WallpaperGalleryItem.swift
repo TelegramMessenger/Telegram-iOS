@@ -279,6 +279,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
         self.patternButtonNode.addTarget(self, action: #selector(self.togglePattern), forControlEvents: .touchUpInside)
         self.colorsButtonNode.addTarget(self, action: #selector(self.toggleColors), forControlEvents: .touchUpInside)
         self.playButtonNode.addTarget(self, action: #selector(self.togglePlay), forControlEvents: .touchUpInside)
+        self.playButtonNode.accessibilityTraits = .button
         
         sliderValueChangedImpl = { [weak self] value in
             if let self {
@@ -660,8 +661,10 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
 
                     if file.settings.colors.count >= 3 {
                         self.playButtonNode.setIcon(self.playButtonPlayImage)
+                        self.playButtonNode.accessibilityLabel = self.presentationData.strings.VoiceOver_Media_PlaybackPlay
                     } else {
                         self.playButtonNode.setIcon(self.playButtonRotateImage)
+                        self.playButtonNode.accessibilityLabel = self.presentationData.strings.VoiceOver_MediaEditor_Rotate
                     }
                     isColor = true
                 } else if case let .gradient(gradient) = wallpaper {
@@ -671,8 +674,10 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
 
                     if gradient.colors.count >= 3 {
                         self.playButtonNode.setIcon(self.playButtonPlayImage)
+                        self.playButtonNode.accessibilityLabel = self.presentationData.strings.VoiceOver_Media_PlaybackPlay
                     } else {
                         self.playButtonNode.setIcon(self.playButtonRotateImage)
+                        self.playButtonNode.accessibilityLabel = self.presentationData.strings.VoiceOver_MediaEditor_Rotate
                     }
                     isColor = true
                 } else if case .color = wallpaper {
@@ -685,6 +690,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
                     self.nativeNode.isHidden = true
                     self.patternButtonNode.isSelected = false
                     self.playButtonNode.setIcon(self.playButtonRotateImage)
+                    self.playButtonNode.accessibilityLabel = self.presentationData.strings.VoiceOver_MediaEditor_Rotate
                 }
                 
                 if let settings = wallpaper.settings {
@@ -706,10 +712,12 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
                 self.nativeNode.isHidden = true
                 self.patternButtonNode.isSelected = false
                 self.playButtonNode.setIcon(self.playButtonRotateImage)
+                self.playButtonNode.accessibilityLabel = self.presentationData.strings.VoiceOver_MediaEditor_Rotate
             default:
                 self.nativeNode.isHidden = true
                 self.patternButtonNode.isSelected = false
                 self.playButtonNode.setIcon(self.playButtonRotateImage)
+                self.playButtonNode.accessibilityLabel = self.presentationData.strings.VoiceOver_MediaEditor_Rotate
             }
             
             self.patternButtonNode.backgroundNode.enableSaturation = isColor
@@ -1560,7 +1568,8 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
                 content: .animation(self.isDarkAppearance ? "anim_sun_reverse" : "anim_sun"),
                 action: { [weak self] in
                     self?.dayNightPressed()
-                }
+                },
+                accessibilityLabel: self.presentationData.strings.Appearance_NightTheme
             ))
         } else if topCanShare {
             rightControlItems.append(GlassControlGroupComponent.Item(
@@ -1568,7 +1577,8 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
                 content: .icon("Navigation/Share"),
                 action: { [weak self] in
                     self?.actionPressed()
-                }
+                },
+                accessibilityLabel: self.presentationData.strings.Gallery_VoiceOver_Share
             ))
         }
 

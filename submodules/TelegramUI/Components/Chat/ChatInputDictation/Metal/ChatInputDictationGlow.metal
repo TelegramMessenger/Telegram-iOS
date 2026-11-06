@@ -393,9 +393,11 @@ fragment half4 dictationGlowFragment(
                 float strength = sheen * (u.isDark > 0.5 ? 0.5 : 0.62);
                 color += dictationSheenColor(sheenChroma, u) * strength;
                 alpha += strength;
-                float glitter = dictationSheenGlitter(p, u.processingTime) * smoothstep(0.08, 0.48, sheen) * 0.9;
-                color += u.coreColor.rgb * glitter;
-                alpha += glitter;
+                if (sheen > 0.08) {
+                    float glitter = dictationSheenGlitter(p, u.processingTime) * smoothstep(0.08, 0.48, sheen) * 0.9;
+                    color += u.coreColor.rgb * glitter;
+                    alpha += glitter;
+                }
             }
         }
         return dictationPremultiplied(color * inside * presence, alpha * inside * presence);

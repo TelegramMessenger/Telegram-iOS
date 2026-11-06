@@ -560,6 +560,7 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
             self.warpView = controller.warpContentsOnEdges ? WarpView(frame: CGRect()) : nil
             if controller.usesMediaGridV2, let interaction = controller.interaction {
                 let initialTheme = controller.presentationData.theme
+                let initialPresentationData = controller.presentationData
                 self.gridHost = MediaPickerMediaGridHost(
                     interaction: interaction,
                     mode: mediaPickerGridModeConfiguration(controller.gridModeKind),
@@ -568,6 +569,9 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                     enableAnimations: controller.context.sharedContext.energyUsageSettings.fullTranslucency,
                     getTheme: { [weak controller] in
                         return controller?.presentationData.theme ?? initialTheme
+                    },
+                    getPresentationData: { [weak controller] in
+                        return controller?.presentationData ?? initialPresentationData
                     },
                     selectionPanBegan: { [weak controller] in
                         controller?.cancelPanGesture()

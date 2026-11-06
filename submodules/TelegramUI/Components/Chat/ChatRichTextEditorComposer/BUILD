@@ -53,6 +53,7 @@ swift_library(
         # chat attribute vocabulary (TextFormat). This is the one small target that can import both.
         "//submodules/AccountContext",
         "//submodules/TextFormat",
+        "//submodules/Pasteboard",
         "//submodules/TelegramUI/Components/RichTextEditor:RichTextEditorCore",
         "//submodules/TelegramUI/Components/RichTextEditorMessageConversion",
     ],

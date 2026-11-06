@@ -128,7 +128,10 @@ public func reservedCornersForHostedLayout(size: CGSize, orientation: UIInterfac
         return .none
     }
     // The system's report comes from the app's window when the hosted layout fills it and the report has settled, as
-    // for the window's own layout.
+    // for the window's own layout, and so does the shown status bar's report the window keeps while the app hides it.
+    if let window = registeredMainWindow, matchesSize(window.bounds.size, size), let reports = registeredMainWindowShownStatusBarReports {
+        return reports.reservedArea(windowSize: size, orientation: orientation, systemSafeInsets: window.safeAreaInsets, systemOcclusions: activeOcclusionFrames(in: window), isSettled: iPhoneDuoSystemReportIsSettled, time: CACurrentMediaTime()).corners
+    }
     var systemSafeInsets = UIEdgeInsets()
     var systemOcclusions: [CGRect] = []
     if iPhoneDuoSystemReportIsSettled, let window = registeredMainWindow, matchesSize(window.bounds.size, size) {
@@ -660,4 +663,61 @@ public func bandSideInsets(forBandFrom minY: CGFloat, to maxY: CGFloat, containe
 public func bottomEdgeSideInsets(safeInsets: UIEdgeInsets, reservedCorners: ContainerViewLayoutCorners) -> (left: CGFloat, right: CGFloat) {
     let height: CGFloat = 10000.0
     return bandSideInsets(forBandFrom: height - 1.0, to: height, containerHeight: height, safeInsets: safeInsets, reservedCorners: reservedCorners)
+}
+
+/// The main window's `IPhoneDuoShownStatusBarReports`, which `reservedCornersForHostedLayout` shares with it.
+weak var registeredMainWindowShownStatusBarReports: IPhoneDuoShownStatusBarReports?
+
+/// iPhone Duo: how long after the app shows the status bar again the system may still report the corner without it.
+/// Measured on the simulator: the status bar's frame is back in the first layout pass after it is shown, the corner's
+/// block in the next one, 8ms later.
+let iPhoneDuoShownStatusBarSettleDelay: Double = 0.3
+
+/// iPhone Duo: the status corner the window keeps while the app hides the status bar (a context menu, the media viewer,
+/// the story viewer). The system then reports the corner without the status, leaving only the camera's block (measured on
+/// the simulator, folded portrait: the 84x174 block becomes 84x82, the right inset stays), and that report still fits the
+/// posture. Taking it moved the layout behind the overlay: folded, the side column rose by the clock's height; unfolded
+/// in portrait, where the block is the top inset, the whole layout rose (#147). Other iPhones keep their
+/// insets with the status bar hidden (the per-model table); this keeps the report the system gave with it shown, per
+/// posture, and the table's settled sizes before there is one.
+final class IPhoneDuoShownStatusBarReports {
+    private struct Posture: Hashable {
+        let width: CGFloat
+        let height: CGFloat
+        let orientation: Int
+    }
+
+    private var reports: [Posture: (safeInsets: UIEdgeInsets?, corners: ContainerViewLayoutCorners)] = [:]
+    private var isStatusBarHidden = false
+    private var shownAgainSettlesAt: Double = 0.0
+
+    /// Notes whether the app hides the status bar, before the host applies it. True when it is shown again: the
+    /// caller reads the report again after `iPhoneDuoShownStatusBarSettleDelay`, until which the remembered one stands.
+    func updateStatusBarHidden(_ isHidden: Bool, time: Double) -> Bool {
+        if self.isStatusBarHidden == isHidden {
+            return false
+        }
+        self.isStatusBarHidden = isHidden
+        if !isHidden {
+            self.shownAgainSettlesAt = time + iPhoneDuoShownStatusBarSettleDelay
+        }
+        return !isHidden
+    }
+
+    /// `iPhoneDuoReservedArea` for the window's posture. A settled report with the status bar shown is taken and
+    /// remembered; with it hidden, or just shown again, the remembered one stands in.
+    func reservedArea(windowSize: CGSize, orientation: UIInterfaceOrientation, systemSafeInsets: UIEdgeInsets, systemOcclusions: [CGRect], isSettled: Bool, time: Double) -> (safeInsets: UIEdgeInsets?, corners: ContainerViewLayoutCorners) {
+        let posture = Posture(width: windowSize.width.rounded(), height: windowSize.height.rounded(), orientation: orientation.rawValue)
+        if self.isStatusBarHidden || time < self.shownAgainSettlesAt {
+            if let report = self.reports[posture] {
+                return report
+            }
+            return iPhoneDuoReservedArea(windowSize: windowSize, orientation: orientation, systemSafeInsets: systemSafeInsets, systemOcclusions: [])
+        }
+        let area = iPhoneDuoReservedArea(windowSize: windowSize, orientation: orientation, systemSafeInsets: systemSafeInsets, systemOcclusions: isSettled ? systemOcclusions : [])
+        if isSettled {
+            self.reports[posture] = area
+        }
+        return area
+    }
 }

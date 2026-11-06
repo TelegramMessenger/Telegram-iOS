@@ -15,12 +15,17 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
     private let sectionTitle = ComponentView<Empty>()
     private let emptyLabel = ComponentView<Empty>()
     private let activity = UIActivityIndicatorView(style: .medium)
+    // Avatar-grid placeholder shown while an embedded (Share Extension) screen waits for its
+    // first peer list; fades out when the real items arrive.
+    private var skeleton: UIView?
+    private var skeletonRowKey: (width: CGFloat, columns: Int, color: UIColor)?
     var visibleItems: [String: ComponentView<Empty>] = [:]
     private(set) var contentHeight: CGFloat = 0.0
     private var component: ShareScreenContentComponent?
     private var environment: ViewControllerComponentContainer.Environment?
     private var visibleBounds: CGRect = .zero
     private var pagePeers: [EnginePeer] = []
+    private var pageQuery: String?
     private var pageFilterId: Int32 = 0
     private var pageLoading = false
     private var isUpdating = false
@@ -40,14 +45,20 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         guard !self.isUpdating, let component = self.component, let environment = self.environment else { return }
-        self.update(component: component, environment: environment, availableWidth: self.bounds.width, visibleBounds: self.visibleBounds, peers: self.pagePeers, filterId: self.pageFilterId, isLoading: self.pageLoading, transition: .immediate)
+        self.update(component: component, environment: environment, availableWidth: self.bounds.width, visibleBounds: self.visibleBounds, peers: self.pagePeers, query: self.pageQuery ?? "", filterId: self.pageFilterId, isLoading: self.pageLoading, transition: .immediate)
+    }
+
+    // The next results shown start a new search session: they replace the previous session's without animation.
+    func resetResults() {
+        self.pageQuery = nil
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         self.recommendationsWillBeginDragging?()
     }
 
-    func update(component: ShareScreenContentComponent, environment: ViewControllerComponentContainer.Environment, availableWidth: CGFloat, visibleBounds: CGRect, peers: [EnginePeer], filterId: Int32, isLoading: Bool, transition: ComponentTransition) {
+    // `query` is the one `peers` answer, which is the previous query while a new one runs.
+    func update(component: ShareScreenContentComponent, environment: ViewControllerComponentContainer.Environment, availableWidth: CGFloat, visibleBounds: CGRect, peers: [EnginePeer], query: String, filterId: Int32, isLoading: Bool, transition: ComponentTransition) {
         self.isUpdating = true
         defer { self.isUpdating = false }
         let model = component.model
@@ -56,7 +67,12 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
         self.component = component
         self.environment = environment
         self.visibleBounds = visibleBounds
+        // New results (another query's, or the remote ones arriving late): rows that stay keep their views
+        // and move to their new places, the others fade in and out (#144).
+        let resultsChanged = self.pageQuery != nil && (self.pageQuery != query || self.pagePeers.map(\.id) != peers.map(\.id))
+        let resultsTransition: ComponentTransition? = model.isSearching && transition.animation.isImmediate && resultsChanged ? .spring(duration: 0.4) : nil
         self.pagePeers = peers
+        self.pageQuery = query
         self.pageFilterId = filterId
         self.pageLoading = isLoading
         let width = availableWidth
@@ -117,7 +133,22 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
         var y: CGFloat = 8.0
         if model.isSearching {
             y = 4.0
-            let showsRecents = model.query.isEmpty && filterId == 0
+            let showsRecents = query.isEmpty && filterId == 0
+            if resultsTransition != nil && self.recommendations.isHidden == showsRecents {
+                // The recent chats header fades along with the rows instead of popping.
+                for view in [self.recommendations, self.sectionTitle.view].compactMap({ $0 }) {
+                    if showsRecents {
+                        view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+                    } else if !view.isHidden, let snapshot = view.snapshotView(afterScreenUpdates: false) {
+                        snapshot.frame = view.frame
+                        snapshot.isUserInteractionEnabled = false
+                        self.insertSubview(snapshot, at: 0)
+                        snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak snapshot] _ in
+                            snapshot?.removeFromSuperview()
+                        })
+                    }
+                }
+            }
             self.recommendations.isHidden = !showsRecents
             if !showsRecents { self.sectionTitle.view?.isHidden = true }
             if showsRecents {
@@ -144,7 +175,9 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
                 let id = "list-\(peer.id)"
                 validIds.insert(id)
                 let item = self.visibleItems[id] ?? ComponentView<Empty>()
+                let isNewItem = item.view == nil
                 let itemTransition = makeItemTransition(item)
+                let frameTransition = isNewItem ? itemTransition : resultsTransition ?? itemTransition
                 self.visibleItems[id] = item
                 let isCommunity: Bool
                 if case .community = peer { isCommunity = true } else { isCommunity = false }
@@ -164,12 +197,15 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
                     titleColor: peer.id.namespace == Namespaces.Peer.SecretChat ? theme.chatList.secretTitleColor : nil,
                     peer: peer, avatarPeer: model.displayPeer(peer), avatarOverrideImage: peer.id == model.context.account.peerId ? .savedMessagesIcon : nil, subtitle: subtitle, subtitleAccessory: .none, presence: presence,
                     rightAccessory: (isCommunity || peer._asPeer().isForumOrMonoForum) && !model.selection.contains(peer.id) ? .disclosure : .none,
-                    selectionState: (isCommunity || peer._asPeer().isForumOrMonoForum) && !model.selection.contains(peer.id) || !model.query.isEmpty ? .none : .editing(isSelected: model.selection.contains(peer.id), isTinted: false), selectionPosition: .right, isEnabled: !model.messagingRequirement(for: peer).requiresPremium, hasNext: index != peers.count - 1,
+                    selectionState: (isCommunity || peer._asPeer().isForumOrMonoForum) && !model.selection.contains(peer.id) || !query.isEmpty ? .none : .editing(isSelected: model.selection.contains(peer.id), isTinted: false), selectionPosition: .right, isEnabled: !model.messagingRequirement(for: peer).requiresPremium, hasNext: index != peers.count - 1,
                     action: { [weak self] peer, _, _ in self?.component?.select(peer) }
                 )), theme: theme, requirement: model.messagingRequirement(for: peer))), environment: {}, containerSize: frame.size)
                 if let view = item.view {
                     if view.superview == nil { self.addSubview(view) }
-                    itemTransition.setFrame(view: view, frame: frame)
+                    frameTransition.setFrame(view: view, frame: frame)
+                    if isNewItem, resultsTransition != nil {
+                        view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+                    }
                     view.isAccessibilityElement = true
                     view.accessibilityLabel = peer.displayTitle(strings: strings, displayOrder: model.context.sharedContext.currentPresentationData.with { $0.nameDisplayOrder })
                     view.accessibilityTraits = model.selection.contains(peer.id) ? [.button, .selected] : .button
@@ -193,18 +229,88 @@ final class ShareScreenItemsView: UIView, UIScrollViewDelegate {
                     gridItem(id: "grid-\(item.0.map { String(describing: $0.id) } ?? "story")", peer: item.0, story: item.1, frame: frame, parent: self)
                 }
             }
+            let showsSkeleton = model.defersItemsUntilFirstLoad && !model.didCompleteFirstLoad
+            self.updateSkeleton(isVisible: showsSkeleton, theme: theme, width: width, top: y, columns: columns, cellWidth: cellWidth)
             y += CGFloat((itemCount + columns - 1) / columns) * 100.0
+        }
+        if model.isSearching {
+            self.updateSkeleton(isVisible: false, theme: theme, width: width, top: y, columns: columns, cellWidth: cellWidth)
         }
         self.activity.center = CGPoint(x: width * 0.5, y: shareScreenActivityCenterY(contentBottom: y, visibleBounds: visibleBounds, bottomInset: component.bottomInset))
         self.activity.color = theme.list.itemSecondaryTextColor
         if isLoading && peers.isEmpty && model.isSearching { self.activity.startAnimating() } else { self.activity.stopAnimating() }
+        let emptyLabelWasHidden = self.emptyLabel.view?.isHidden ?? true
         shareScreenUpdateText(self.emptyLabel, parent: self, string: strings.ChatList_Search_NoResults, font: Font.regular(17.0), color: theme.list.itemSecondaryTextColor, alignment: .center, maximumNumberOfLines: 0, frame: CGRect(x: 24.0, y: y + 24.0, width: width - 48.0, height: 60.0), isHidden: !peers.isEmpty || isLoading)
+        if resultsTransition != nil, emptyLabelWasHidden, let view = self.emptyLabel.view, !view.isHidden {
+            view.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+        }
         self.contentHeight = y + 16.0 + component.bottomInset
         self.bounds.size = CGSize(width: width, height: max(y + 100.0, self.contentHeight))
 
         for id in Array(self.visibleItems.keys) where !validIds.contains(id) {
-            self.visibleItems.removeValue(forKey: id)?.view?.removeFromSuperview()
+            guard let view = self.visibleItems.removeValue(forKey: id)?.view else { continue }
+            if resultsTransition != nil && view.superview === self {
+                view.isUserInteractionEnabled = false
+                view.accessibilityElementsHidden = true
+                view.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak view] _ in
+                    view?.removeFromSuperview()
+                })
+            } else {
+                view.removeFromSuperview()
+            }
         }
+    }
+}
+
+extension ShareScreenItemsView {
+    // One row of placeholder cells, tiled down by a pattern colour: the view can then be far taller
+    // than any screen for free, so it reaches the bottom whatever height the sheet settles at.
+    fileprivate func updateSkeleton(isVisible: Bool, theme: PresentationTheme, width: CGFloat, top: CGFloat, columns: Int, cellWidth: CGFloat) {
+        guard isVisible else {
+            if let skeleton = self.skeleton {
+                self.skeleton = nil
+                self.skeletonRowKey = nil
+                skeleton.layer.animateAlpha(from: skeleton.alpha, to: 0.0, duration: 0.25, removeOnCompletion: false, completion: { [weak skeleton] _ in
+                    skeleton?.removeFromSuperview()
+                })
+            }
+            return
+        }
+        let skeleton: UIView
+        if let current = self.skeleton {
+            skeleton = current
+        } else {
+            skeleton = UIView()
+            skeleton.isUserInteractionEnabled = false
+            skeleton.isAccessibilityElement = false
+            skeleton.accessibilityElementsHidden = true
+            self.skeleton = skeleton
+            self.insertSubview(skeleton, at: 0)
+        }
+        let color = theme.list.mediaPlaceholderColor
+        if let key = self.skeletonRowKey, key.width == width, key.columns == columns, key.color.isEqual(color) {
+        } else {
+            self.skeletonRowKey = (width, columns, color)
+            // Same cell geometry as ShareScreenPeerComponent: a 60pt avatar 4pt from the top and a
+            // one-line 11pt title 4pt below it.
+            let diameter = min(60.0, cellWidth - 10.0)
+            let titleHeight: CGFloat = 10.0
+            let titleWidth = min(48.0, cellWidth - 16.0)
+            let rowImage = generateImage(CGSize(width: width, height: 100.0), rotatedContext: { size, context in
+                context.clear(CGRect(origin: .zero, size: size))
+                context.setFillColor(color.cgColor)
+                for column in 0 ..< columns {
+                    let cellX = 10.0 + CGFloat(column) * cellWidth
+                    let avatarFrame = CGRect(x: cellX + floor((cellWidth - diameter) * 0.5), y: 4.0, width: diameter, height: diameter)
+                    context.fillEllipse(in: avatarFrame)
+                    let titleFrame = CGRect(x: cellX + floor((cellWidth - titleWidth) * 0.5), y: avatarFrame.maxY + 8.0, width: titleWidth, height: titleHeight)
+                    context.addPath(UIBezierPath(roundedRect: titleFrame, cornerRadius: titleHeight * 0.5).cgPath)
+                    context.fillPath()
+                }
+            })
+            skeleton.backgroundColor = rowImage.flatMap { UIColor(patternImage: $0) }
+        }
+        skeleton.frame = CGRect(x: 0.0, y: top, width: width, height: 3000.0)
     }
 }
 

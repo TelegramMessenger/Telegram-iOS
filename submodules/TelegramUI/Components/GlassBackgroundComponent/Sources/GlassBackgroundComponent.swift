@@ -576,10 +576,12 @@ public class GlassBackgroundView: UIView {
         nativeView.frame = CGRect(origin: CGPoint(), size: size)
         let clippingContext = ClippingShapeContext(view: nativeView)
         clippingContext.update(shape: shape, size: size, transition: .immediate)
+        // The new view goes into the window first: the content then moves without leaving the window, so a text field
+        // in it keeps the keyboard.
+        nativeParamsView.insertSubview(nativeView, aboveSubview: previous)
         for subview in previous.contentView.subviews {
             nativeView.contentView.addSubview(subview)
         }
-        nativeParamsView.insertSubview(nativeView, aboveSubview: previous)
         previous.removeFromSuperview()
         self.nativeView = nativeView
         self.nativeViewClippingContext = clippingContext

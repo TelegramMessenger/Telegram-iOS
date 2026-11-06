@@ -147,6 +147,8 @@ public protocol ChatHistoryListViewBackend: ASDisplayNode {
     var isHoldingScrollTarget: Bool { get }
     /// Ends the hold without scrolling.
     func releaseScrollHold()
+    /// Lets go of a row pinned to the bottom edge (a streamed reply's prompt) without scrolling, as a drag does.
+    func releaseBottomEdgePin()
     var displayedItemRange: ListViewDisplayedItemRange { get }
     var opaqueTransactionState: Any? { get }
 
@@ -361,6 +363,11 @@ extension ListViewImpl: ChatHistoryListViewBackend {
         return false
     }
     public func releaseScrollHold() {
+    }
+    // `ListViewImpl`'s latch: a scroll to the pinned row sets `experimentalSnapScrollToPinnedItem`, every later pass
+    // without a scroll of its own goes back to that row, and only a drag clears it (`ListView.swift`).
+    public func releaseBottomEdgePin() {
+        self.experimentalSnapScrollToPinnedItem = false
     }
 
     public func chatHistoryTransaction(

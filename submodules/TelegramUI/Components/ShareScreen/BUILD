@@ -38,6 +38,7 @@ swift_library(
         "//submodules/TelegramUI/Components/EmojiStatusComponent",
         "//submodules/ChatPresentationInterfaceState",
         "//submodules/TelegramUI/Components/ChatEntityKeyboardInputNode",
+        "//submodules/TelegramUI/Components/EntityKeyboard",
         "//submodules/TelegramUI/Components/Stories/PeerListItemComponent",
         "//submodules/TelegramUI/Components/Chat/ChatMessagePaymentAlertController",
         "//submodules/Components/SheetComponent",
@@ -73,6 +74,7 @@ swift_library(
     deps = [
         ":ShareScreen",
         "//submodules/TelegramCore",
+        "//submodules/SSignalKit/SwiftSignalKit",
     ],
 )
 

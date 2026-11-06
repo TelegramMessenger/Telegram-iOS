@@ -576,6 +576,16 @@ public extension TelegramEngine {
         public func forceSendPendingSendStarsReaction(id: EngineMessage.Id) {
             let _ = _internal_forceSendPendingSendStarsReaction(account: self.account, messageId: id).startStandalone()
         }
+
+        /// Refetches the message's reactions now, storing the users and chats of its top paid reactors; completes once
+        /// they are stored (or at once on an error), unlike the throttled poll of visible messages.
+        public func refreshMessageReactions(id: EngineMessage.Id) -> Signal<Never, NoError> {
+            guard id.namespace == Namespaces.Message.Cloud else {
+                return .complete()
+            }
+            return _internal_refreshMessageReactions(account: self.account, peerId: id.peerId, messageIds: [id])
+            |> ignoreValues
+        }
         
         public func forceSendPostponedPaidMessage(peerId: EnginePeer.Id) {
             let _ = _internal_forceSendPostponedPaidMessage(account: self.account, peerId: peerId).startStandalone()

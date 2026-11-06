@@ -244,7 +244,7 @@ struct ScrolledToMessageId: Equatable {
     var allowedReplacementDirection: AllowedReplacementDirections
 }
 
-public final class ChatControllerImpl: TelegramBaseController, ChatController, GalleryHiddenMediaTarget, UIDropInteractionDelegate {    
+public final class ChatControllerImpl: TelegramBaseController, ChatController, GalleryHiddenMediaTarget, UIDropInteractionDelegate, NotificationOpenHeldChat {    
     var validLayout: ContainerViewLayout?
     
     public weak var parentController: ViewController?
@@ -322,11 +322,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var sideListPanel: ChatSideListPanelNode?
     /// The layout the chat's container gave it, before a docked side list narrows it (`sideListDockedChatLayout`).
     var sideListFullLayout: ContainerViewLayout?
+    /// The narrowed layout last handed to `super`, which `ViewController` keeps and hands back from its own relayouts.
+    private var sideListAppliedChatLayout: ContainerViewLayout?
     var sideListOpenFraction: CGFloat = 0.0
     var sideListEdgePanHandler: ChatSideListEdgePanHandler?
     /// The list got its appearance calls: it is out, or on its way out (not just under a finger from the edge).
     var sideListAppeared = false
     var sideListButtonKind: ChatSideListKind?
+    var rightNavigationButtonsTheme: PresentationTheme?
     
     var historyStateDisposable: Disposable?
     
@@ -501,6 +504,17 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     var willAppear = false
     var didAppear = false
+    // A tapped notification holds chat reads until every chat on screen at the tap has left it
+    // (`AppDelegate.chatsOnScreen`, `NotificationOpenChatReadHold`). On screen: from viewDidAppear until viewWillDisappear
+    // has stopped the history's reads, except while such a hold finds it covered (`historyReadsSuspendedWhileCovered`).
+    private var isAppeared = false
+    private var notificationOpenHoldCount = 0
+    private var historyReadsSuspendedWhileCovered = false
+    private(set) var isOnScreen = false
+    private let isOnScreenPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
+    public var isOnScreenSignal: Signal<Bool, NoError> {
+        return self.isOnScreenPromise.get()
+    }
     var enableAnimations = false
     var scheduledActivateInput: ChatControllerActivateInput?
     
@@ -632,6 +646,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     var messageComposeController: MFMessageComposeViewController?
     
+    let sendStarsScreenInitialDataDisposable = MetaDisposable()
     weak var currentSendStarsUndoController: UndoOverlayController?
     var currentSendStarsUndoMessageId: EngineMessage.Id?
     var currentSendStarsUndoCount: Int = 0
@@ -7149,12 +7164,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
 
         
+        // `chatReadsHeld`: the app is opening a tapped notification, which may be for another chat.
         self.canReadHistoryDisposable = (combineLatest(
             context.sharedContext.applicationBindings.applicationInForeground,
             self.canReadHistory.get(),
-            self.hasBrowserOrAppInFront.get()
-        ) |> map { inForeground, globallyEnabled, hasBrowserOrWebAppInFront in
-            return inForeground && globallyEnabled && !hasBrowserOrWebAppInFront
+            self.hasBrowserOrAppInFront.get(),
+            context.sharedContext.applicationBindings.chatReadsHeld
+        ) |> map { inForeground, globallyEnabled, hasBrowserOrWebAppInFront, chatReadsHeld in
+            return inForeground && globallyEnabled && !hasBrowserOrWebAppInFront && !chatReadsHeld
         } |> deliverOnMainQueue).startStrict(next: { [weak self] value in
             if let strongSelf = self, strongSelf.canReadHistoryValue != value {
                 strongSelf.canReadHistoryValue = value
@@ -7226,6 +7243,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
 
     deinit {
+        self.isOnScreenPromise.set(false)
         let _ = ChatControllerCount.modify { value in
             return value - 1
         }
@@ -7286,6 +7304,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.shareStatusDisposable?.dispose()
         self.context.sharedContext.mediaManager.galleryHiddenMediaManager.removeTarget(self)
         self.updateSlowmodeStatusDisposable.dispose()
+        self.sendStarsScreenInitialDataDisposable.dispose()
         self.keepPeerInfoScreenDataHotDisposable.dispose()
         self.preloadAvatarDisposable.dispose()
         self.peekTimerDisposable.dispose()
@@ -8027,6 +8046,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         
         self.chatDisplayNode.historyNode.experimentalSnapScrollToItem = false
         self.chatDisplayNode.historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
+        self.isAppeared = true
+        self.historyReadsSuspendedWhileCovered = false
+        self.updateIsOnScreen()
         self.chatDisplayNode.historyNode.areContentAnimationsEnabled = true
         
         if !self.alwaysShowSearchResultsAsList {
@@ -8489,6 +8511,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
         
         self.chatDisplayNode.historyNode.canReadHistory.set(.single(false))
+        self.isAppeared = false
+        self.historyReadsSuspendedWhileCovered = false
+        self.updateIsOnScreen()
         self.saveInterfaceState()
         
         self.dismissAllTooltips()
@@ -8566,6 +8591,57 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     override public func inFocusUpdated(isInFocus: Bool) {
         self.disableStickerAnimationsPromise.set(!isInFocus)
         self.chatDisplayNode.inFocusUpdated(isInFocus: isInFocus)
+        
+        if !isInFocus {
+            if self.notificationOpenHoldCount > 0 {
+                self.suspendHistoryReadsWhileCovered()
+            }
+        } else if self.historyReadsSuspendedWhileCovered {
+            self.historyReadsSuspendedWhileCovered = false
+            if self.isAppeared {
+                self.chatDisplayNode.historyNode.canReadHistory.set(self.computedCanReadHistoryPromise.get())
+            }
+            self.updateIsOnScreen()
+        }
+    }
+    
+    private func updateIsOnScreen() {
+        let isOnScreen = self.isAppeared && !self.historyReadsSuspendedWhileCovered
+        self.isOnScreen = isOnScreen
+        self.isOnScreenPromise.set(isOnScreen)
+    }
+    
+    // A chat a tapped notification holds that a screen covers (the story viewer it opens, a sheet) must not read behind
+    // it once the hold ends: its history stops reading until the chat is in focus again, and it counts as having left.
+    private func suspendHistoryReadsWhileCovered() {
+        guard self.isAppeared, !self.historyReadsSuspendedWhileCovered else {
+            return
+        }
+        self.historyReadsSuspendedWhileCovered = true
+        self.chatDisplayNode.historyNode.canReadHistory.set(.single(false))
+        self.updateIsOnScreen()
+    }
+    
+    // Holds nest: a second tap's hold begins before the first one ends.
+    public func setHeldByNotificationOpen(_ isHeld: Bool) {
+        if isHeld {
+            self.notificationOpenHoldCount += 1
+            if !self.isInFocus {
+                self.suspendHistoryReadsWhileCovered()
+            }
+        } else {
+            self.notificationOpenHoldCount = max(0, self.notificationOpenHoldCount - 1)
+        }
+    }
+    
+    // Whether the history on screen is the given chat's (topic's): false while an in-place topic switch has not swapped
+    // its history node in yet, or did not switch.
+    func isShowingHistory(peerId: EnginePeer.Id, threadId: Int64?) -> Bool {
+        guard self.isNodeLoaded else {
+            return false
+        }
+        let chatLocation = self.chatDisplayNode.historyNode.chatLocation
+        return chatLocation.peerId == peerId && chatLocation.threadId == threadId
     }
     
     func canManagePin() -> Bool {
@@ -8616,9 +8692,17 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
+        var layout = layout
+        // `ViewController.requestLayout` and the navigation bar's relayout pass back the layout `super` was last given,
+        // the already narrowed one: narrowing it again would shrink the chat by a column on every such pass.
+        if let applied = self.sideListAppliedChatLayout, let full = self.sideListFullLayout, layout == applied {
+            layout = full
+        }
         self.sideListFullLayout = layout
         // A docked side list takes the right of the screen: the chat lays out in what is left.
-        self.chatContainerLayoutUpdated(self.sideListDockedChatLayout(layout), transition: transition)
+        let chatLayout = self.sideListDockedChatLayout(layout)
+        self.sideListAppliedChatLayout = chatLayout
+        self.chatContainerLayoutUpdated(chatLayout, transition: transition)
     }
 
     private func chatContainerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {

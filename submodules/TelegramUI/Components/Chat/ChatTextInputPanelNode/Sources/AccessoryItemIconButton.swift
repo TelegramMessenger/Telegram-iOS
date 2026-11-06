@@ -192,7 +192,11 @@ final class AccessoryItemIconButton: HighlightTrackingButton, GlassBackgroundVie
         let previousItem = self.item
         self.item = item
         
-        let (updatedImage, text, _, _, insets) = AccessoryItemIconButton.imageAndInsets(item: item, theme: self.theme, strings: self.strings)
+        let (updatedImage, text, accessibilityLabel, _, insets) = AccessoryItemIconButton.imageAndInsets(item: item, theme: self.theme, strings: self.strings)
+        
+        // The button is reused across values of one item kind (silent post on/off, keyboard/stickers), so the label
+        // follows the item here as the icon does.
+        self.accessibilityLabel = accessibilityLabel
         
         if let image = self.iconImageView.image {
             self.iconImageView.image = updatedImage

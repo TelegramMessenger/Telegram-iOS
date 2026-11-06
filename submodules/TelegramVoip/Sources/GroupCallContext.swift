@@ -346,6 +346,12 @@ public final class OngoingGroupCallContext {
         case none
         case generic
         case screencast
+        /// A screencast captured in-app (ScreenCaptureKit, iOS 27): hardware H264 at level 5.2, up to
+        /// 60 fps, 2 Mbit/s. `.screencast` (the ReplayKit broadcast) encodes as before.
+        case screencastInApp
+        /// A main (camera) connection whose video is the in-app screen capture, encoded as `.screencastInApp`
+        /// is: Debug Settings ▸ "Group calls: screen share as camera", reference engine only.
+        case genericInAppScreenCapture
     }
     
     public struct NetworkState: Equatable {
@@ -741,6 +747,10 @@ public final class OngoingGroupCallContext {
                 _videoContentType = .generic
             case .screencast:
                 _videoContentType = .screencast
+            case .screencastInApp:
+                _videoContentType = .screencastInApp
+            case .genericInAppScreenCapture:
+                _videoContentType = .genericInAppScreenCapture
             case .none:
                 _videoContentType = .none
             }
