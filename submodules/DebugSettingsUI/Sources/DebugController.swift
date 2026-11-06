@@ -776,6 +776,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case rustMTProtoEngine(Bool)
     case networkEngineInfo(String)
     case ptsTotalLimitOverride(Int32?)
+    case useLeanSyncCore(Bool?)
+    case exportSyncRecording
     case restorePurchases(PresentationTheme)
     case removeDownloadedModels
     case logTranslationRecognition(Bool)
@@ -807,7 +809,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
-        case .disableVideoAspectScaling, .enableNetworkFramework, .enableNetworkExperiments, .rustMTProtoEngine, .networkEngineInfo, .ptsTotalLimitOverride:
+        case .disableVideoAspectScaling, .enableNetworkFramework, .enableNetworkExperiments, .rustMTProtoEngine, .networkEngineInfo, .ptsTotalLimitOverride, .useLeanSyncCore, .exportSyncRecording:
             return DebugControllerSection.videoExperiments2.rawValue
         case .versionInfo:
             return DebugControllerSection.appInfo.rawValue
@@ -1003,6 +1005,14 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             // Appended right after `networkEngineInfo`, in the same section: the id must sort after 108 there
             // (see `inputDecTextBackend`). 109 is `hostInfo`, 111 and 112 are taken.
             return 110
+        case .useLeanSyncCore:
+            // Appended right after `ptsTotalLimitOverride`, in the same section: after 110 there; 111-115 are taken
+            // (114 and 115 by `callVideoDebugControls` and `groupCallScreenShareAsCamera`: two equal ids crash the
+            // list's merge, as opening Debug Settings did once both were merged).
+            return 116
+        case .exportSyncRecording:
+            // Right after `useLeanSyncCore`, in the same section.
+            return 117
         case .hostInfo:
             return 109
         case .versionInfo:
@@ -1962,6 +1972,70 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 )
                 arguments.presentController(controller, nil)
             })
+        case let .useLeanSyncCore(value):
+            let label: String
+            switch value {
+            case .none:
+                label = "Server key"
+            case .some(true):
+                label = "On"
+            case .some(false):
+                label = "Off"
+            }
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Lean sync core [Restart App]", label: label, sectionId: self.section, style: .blocks, action: {
+                guard let context = arguments.context else {
+                    return
+                }
+                let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
+                let actionSheet = ActionSheetController(presentationData: presentationData)
+                var items: [ActionSheetItem] = [
+                    ActionSheetTextItem(title: "The account's state sync on the Lean sync core, from the next launch (debug builds only). Server key: the app configuration's ios_lean_sync_core decides, as in release builds.", parseMarkdown: false)
+                ]
+                let options: [(title: String, value: Bool?)] = [
+                    ("Server key", nil),
+                    ("On", true),
+                    ("Off", false)
+                ]
+                for option in options {
+                    items.append(ActionSheetButtonItem(title: option.title, color: .accent, action: { [weak actionSheet] in
+                        actionSheet?.dismissAnimated()
+                        let _ = updateStateSyncDebugSettings(engine: context.engine, { settings in
+                            var settings = settings
+                            settings.useLeanSyncCore = option.value
+                            return settings
+                        }).start()
+                    }))
+                }
+                actionSheet.setItemGroups([
+                    ActionSheetItemGroup(items: items),
+                    ActionSheetItemGroup(items: [
+                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
+                            actionSheet?.dismissAnimated()
+                        })
+                    ])
+                ])
+                arguments.presentController(actionSheet, nil)
+            })
+        case .exportSyncRecording:
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Export sync recording", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                guard let context = arguments.context else {
+                    return
+                }
+                // The Lean sync core's last 4096 inputs and effects, structure only (no message, name or update).
+                let _ = (context.account.stateManager.syncCoreRecording()
+                |> take(1)
+                |> deliverOnMainQueue).start(next: { data in
+                    guard let data else {
+                        return
+                    }
+                    let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("sync-recording.json")
+                    guard let _ = try? data.write(to: url) else {
+                        return
+                    }
+                    let activityController = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                    arguments.getRootController()?.present(activityController, animated: true, completion: nil)
+                })
+            })
         case .restorePurchases:
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Restore Purchases", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
                 arguments.context?.inAppPurchaseManager?.restorePurchases(completion: { state in
@@ -2272,6 +2346,17 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
             #if DEBUG
             // TelegramCore honours the override only in DEBUG builds (`currentPtsTotalLimit`).
             entries.append(.ptsTotalLimitOverride(stateSyncDebugSettings.ptsTotalLimitOverride))
+            // Overrides `ios_lean_sync_core` when the account is opened (`storedUseLeanSyncCore`, DEBUG builds only):
+            // takes effect at the next launch.
+            entries.append(.useLeanSyncCore(stateSyncDebugSettings.useLeanSyncCore))
+            #endif
+            // The recording exists on the core path only: shown in DEBUG builds, and to the key's testers.
+            #if DEBUG
+            entries.append(.exportSyncRecording)
+            #else
+            if context.account.stateManager.usesLeanSyncCore {
+                entries.append(.exportSyncRecording)
+            }
             #endif
         }
     }

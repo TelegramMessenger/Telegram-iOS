@@ -8,6 +8,8 @@ private struct FetchedAccountReset {
     let chats: FetchedChatList
     /// When the reset sent its first request (`FetchedAnswerAge.now()`): no answer it writes is older.
     let fetchStartedAt: Double
+    /// The mark of the pinned lists' server writes when its requests went out (`setServerPinnedItemIds(since:)`).
+    let pinnedWriteMark: Int64
 }
 
 /// The account reset after `updates.differenceTooLong` (spec section 3 of the differenceTooLong design).
@@ -23,13 +25,27 @@ private struct FetchedAccountReset {
 /// transaction runs write nothing; then the reset starts again from the chat list (`FetchedAnswerAge`), after
 /// `FetchedAnswerAge.staleRestartDelay` for its place in the row (`staleRestarts`, which callers leave at 0). It
 /// never gives up.
-func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeerId: PeerId, pts: Int32, staleRestarts: Int = 0) -> Signal<Never, NoError> {
-    return deferred { () -> Signal<(fetchedChats: FetchedChatList?, fetchStartedAt: Double), NoError> in
+///
+/// The core path (M4): `keepsHigherStoredPts` keeps a stored pts that another writer (the notification extension) moved
+/// past `pts` while the reset was in flight, instead of lowering it (D-e), and likewise a channel's stored pts above its
+/// dialog's (the channel machine's commits; decision 3: no channel pts is lowered); `wroteChannels` is told, inside the
+/// transaction, which channels' states it moved, for the channel machine (`storeChanged`, M3's follow-up 4).
+/// `registerReferences` (the core path, M7b): the page is stored first and what its messages reference is registered as
+/// follow-ups in the reset's transaction; nil resolves it before the write.
+func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeerId: PeerId, pts: Int32, staleRestarts: Int = 0, keepsHigherStoredPts: Bool = false, wroteChannels: ((Set<PeerId>) -> Void)? = nil, registerReferences: ((Transaction, [StoreMessage]) -> Void)? = nil) -> Signal<Never, NoError> {
+    // The pinned lists' server writes so far, read before the requests go out (owner, 2026-11-05: "Epoch guard, both
+    // (Recommended)").
+    return postbox.transaction { transaction -> Int64 in
+        return transaction.pinnedItemsServerWriteMark()
+    }
+    |> mapToSignal { pinnedWriteMark -> Signal<(fetchedChats: FetchedChatList?, fetchStartedAt: Double, pinnedWriteMark: Int64), NoError> in
         // The page is several requests; none of their answers is older than this.
         let fetchStartedAt = FetchedAnswerAge.now()
-        return fetchChatList(accountPeerId: accountPeerId, postbox: postbox, network: network, location: .general, upperBound: .absoluteUpperBound(), hash: 0, limit: 100)
-        |> map { fetchedChats -> (fetchedChats: FetchedChatList?, fetchStartedAt: Double) in
-            return (fetchedChats: fetchedChats, fetchStartedAt: fetchStartedAt)
+        // The root list's first page (M7a, the owner: "Yes, make the reset 50 too", both paths): its lower bound becomes
+        // the next hole, filled by later pages of 100.
+        return fetchChatList(accountPeerId: accountPeerId, postbox: postbox, network: network, location: .general, upperBound: .absoluteUpperBound(), hash: 0, limit: chatListFirstPageLimit, resolvesEmoji: registerReferences == nil)
+        |> map { fetchedChats -> (fetchedChats: FetchedChatList?, fetchStartedAt: Double, pinnedWriteMark: Int64) in
+            return (fetchedChats: fetchedChats, fetchStartedAt: fetchStartedAt, pinnedWriteMark: pinnedWriteMark)
         }
     }
     |> mapToSignal { answer -> Signal<FetchedAccountReset, NoError> in
@@ -41,17 +57,24 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
             Logger.shared.log("State", "account reset got messages.dialogsNotModified, keeping the state; the next differenceTooLong retries the reset")
             return .complete()
         }
-        return .single(FetchedAccountReset(chats: fetchedChats, fetchStartedAt: fetchStartedAt))
+        return .single(FetchedAccountReset(chats: fetchedChats, fetchStartedAt: fetchStartedAt, pinnedWriteMark: answer.pinnedWriteMark))
     }
     |> mapToSignal { fetched -> Signal<Never, NoError> in
         let fetchedChats = fetched.chats
-        return withResolvedAssociatedMessages(postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Bool in
+        return withResolvedAssociatedMessagesOrStoringFirst(storesFirst: registerReferences != nil, register: registerReferences, postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Bool in
             // Answers older than the record of recent deletions keeps one may predate a deletion it has already
             // forgotten (FetchedAnswerAge): they write nothing, and the reset starts again below.
             if FetchedAnswerAge.isTooOldToStore(answeredAt: fetched.fetchStartedAt) {
                 Logger.shared.log("State", "account reset: the answers are \(Int(FetchedAnswerAge.now() - fetched.fetchStartedAt)) s old, older than the record of recent deletions keeps one; writing nothing, fetching the chat list again")
                 return false
             }
+            // The topics' records cleared below, kept for their local reads: a topic the answers list again keeps a local
+            // read ahead of the server's (`messageHistoryThreadDataKeepingLocalRead`), as the chats' marks are kept.
+            var storedThreadData: [PeerAndBoundThreadId: MessageHistoryThreadData] = [:]
+            // The root list's pinned chats as they stand, read before every chat is excluded below: a chat pinned locally
+            // whose pin is still queued keeps it even when the server's dialogs no longer list the chat (core flip seed
+            // 118, M7b; owner: "Fix on both paths (Recommended)").
+            let localRootPinnedItemIds = transaction.getPinnedItemIds(groupId: .root)
             for peerId in transaction.chatListGetAllPeerIds() {
                 if peerId.namespace != Namespaces.Peer.SecretChat {
                     transaction.updatePeerChatListInclusion(peerId, inclusion: .notIncluded)
@@ -65,6 +88,9 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
                     if let channel = transaction.getPeer(peerId) as? TelegramChannel, channel.isForumOrMonoForum {
                         transaction.setPeerPinnedThreads(peerId: peerId, threadIds: [])
                         for threadId in transaction.setMessageHistoryThreads(peerId: peerId) {
+                            if let data = storedMessageHistoryThreadData(transaction: transaction, peerId: peerId, threadId: threadId) {
+                                storedThreadData[PeerAndBoundThreadId(peerId: peerId, threadId: threadId)] = data
+                            }
                             transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: threadId, info: nil)
                             transaction.addHole(peerId: peerId, threadId: threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
                         }
@@ -79,9 +105,12 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
             
             updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: fetchedChats.peers.union(with: additionalPeers))
             _internal_applyFetchedChatInputStates(transaction: transaction, accountPeerId: accountPeerId, inputStates: fetchedChats.inputStates)
+            for (thread, draft) in fetchedChats.threadInputStates {
+                _internal_applyFetchedDialogDraft(transaction: transaction, accountPeerId: accountPeerId, peerId: thread.peerId, threadId: thread.threadId, draft: draft)
+            }
 
             for (threadMessageId, data) in fetchedChats.threadInfos {
-                if let entry = StoredMessageHistoryThreadInfo(data.data) {
+                if let entry = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedThreadData[threadMessageId], server: data.data)) {
                     transaction.setMessageHistoryThreadInfo(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, info: entry)
                 }
                 transaction.replaceMessageTagSummary(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: data.unreadMentionCount, maxId: data.topMessageId)
@@ -115,7 +144,8 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
                 let deletedIds = deleteStoredMessagesAsReceivedDeletion(transaction: transaction, mediaBox: postbox.mediaBox, ids: ghostTail)
                 Logger.shared.log("State", "account reset: deleted \(deletedIds.count) stored message(s) above the fetched top messages")
             }
-            transaction.resetIncomingReadStates(fetchedChats.readStates)
+            // A local read the server has not got yet is kept, and pushed (R-3).
+            resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, fetchedChats.readStates, context: "account reset")
             
             for (peerId, autoremoveValue) in fetchedChats.ttlPeriods {
                 transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
@@ -158,9 +188,14 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
             }
             transaction.addChatListHole(groupId: .group(1), hole: ChatListHole(index: MessageIndex(id: MessageId(peerId: PeerId(namespace: Namespaces.Peer.Empty, id: PeerId.Id._internalFromInt64Value(0)), namespace: Namespaces.Message.Cloud, id: 1), timestamp: Int32.max - 1)))
             
+            // A listed chat is included with no pinning index when the answers carry the pinned chats: the root list's pins
+            // are then set below from the server's list (or the merge, with a local change queued). Its stale pre-reset
+            // index kept a pin the server had dropped, which `setPinnedItemIds` could not take off once the chat list's
+            // entries were removed above (core flip seed 108, M7b; owner: "Fix on both paths (Recommended)").
             for peerId in fetchedChats.chatPeerIds {
                 if let peer = transaction.getPeer(peerId) {
-                    transaction.updatePeerChatListInclusion(peerId, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: transaction.getPeerChatListIndex(peerId)?.1.pinningIndex, minTimestamp: minTimestampForPeerInclusion(peer)))
+                    let pinningIndex: UInt16? = fetchedChats.pinnedItemIds == nil ? transaction.getPeerChatListIndex(peerId)?.1.pinningIndex : nil
+                    transaction.updatePeerChatListInclusion(peerId, inclusion: .ifHasMessagesOrOneOf(groupId: .root, pinningIndex: pinningIndex, minTimestamp: minTimestampForPeerInclusion(peer)))
                 } else {
                     assertionFailure()
                 }
@@ -174,9 +209,16 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
                 }
             }
             
+            var movedChannels = Set<PeerId>()
             for (peerId, channelPts) in fetchedChats.channelStates {
                 if let current = transaction.getPeerChatState(peerId) as? ChannelState {
+                    if keepsHigherStoredPts && current.pts > channelPts {
+                        // The core path: the channel machine committed past the page's pts while the reset ran; its
+                        // state is the newer one, never lowered (decision 3).
+                        continue
+                    }
                     if current.pts != channelPts {
+                        movedChannels.insert(peerId)
                         // The account reset skips the channel's own difference, so what is stored below the new
                         // pts is unverified: raising invalidatedPts makes the channel's history validation check
                         // it when the history is next shown. It never lowers it: an older page's lower pts would
@@ -185,12 +227,29 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
                         transaction.setPeerChatState(peerId, state: current.withUpdatedPts(channelPts).withUpdatedInvalidatedPts(max(current.invalidatedPts ?? channelPts, channelPts)))
                     }
                 } else {
-                    transaction.setPeerChatState(peerId, state: ChannelState(pts: channelPts, invalidatedPts: nil, synchronizedUntilMessageId: nil))
+                    movedChannels.insert(peerId)
+                    // The dialog's top is the channel's anchor: every message above it is newer than the dialog's pts
+                    // (F-1).
+                    transaction.setPeerChatState(peerId, state: ChannelState(pts: channelPts, invalidatedPts: nil, synchronizedUntilMessageId: fetchedChats.topMessageIds[peerId]?.id))
                 }
             }
+            wroteChannels?(movedChannels)
             
             if let replacePinnedItemIds = fetchedChats.pinnedItemIds {
-                transaction.setPinnedItemIds(groupId: .root, itemIds: replacePinnedItemIds.map(PinnedItemId.peer))
+                // A queued local pinned change is kept, its base moved to this list (M6b, "keep local, re-base"). The
+                // local list is the one read before the exclusion, less every chat the archive's page holds: a queued
+                // pin of a chat archived elsewhere is dropped, the later archive wins (an archived chat is not pinned in
+                // the root list; core flip seed 178, owner: "Reset sees the archive (Recommended)").
+                let localPinnedItemIds = localRootPinnedItemIds.filter { item in
+                    switch item {
+                    case let .peer(peerId):
+                        if let groupId = fetchedChats.peerGroupIds[peerId], groupId != .root {
+                            return false
+                        }
+                        return true
+                    }
+                }
+                setServerPinnedItemIds(transaction: transaction, groupId: .root, server: replacePinnedItemIds.map(PinnedItemId.peer), local: localPinnedItemIds, since: fetched.pinnedWriteMark)
             }
             
             for (peerId, summary) in fetchedChats.mentionTagSummaries {
@@ -217,7 +276,9 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
             
             transaction.reindexUnreadCounters()
             
-            if let currentState = transaction.getState() as? AuthorizedAccountState, let currentInnerState = currentState.state {
+            if keepsHigherStoredPts, let currentInnerState = (transaction.getState() as? AuthorizedAccountState)?.state, currentInnerState.pts > pts {
+                Logger.shared.log("State", "account reset: the stored pts \(currentInnerState.pts) is past the reset's \(pts) (another writer moved it), keeping it")
+            } else if let currentState = transaction.getState() as? AuthorizedAccountState, let currentInnerState = currentState.state {
                 // The pts differenceTooLong carried is the state to continue from (the constructor's own
                 // definition; tdlib and Android do the same). qts, date and seq stay, so the next getDifference
                 // fetches the gap's secret-chat messages and dated updates, which updates.getState skipped (G10).
@@ -233,7 +294,7 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
             let restarts = staleRestarts + 1
             let restartDelay = FetchedAnswerAge.staleRestartDelay(restarts)
             Logger.shared.log("State", "account reset: restart \(restarts) in a row after answers too old to store, waiting \(restartDelay) s first")
-            let restart = _internal_resetAccountState(postbox: postbox, network: network, accountPeerId: accountPeerId, pts: pts, staleRestarts: restarts)
+            let restart = _internal_resetAccountState(postbox: postbox, network: network, accountPeerId: accountPeerId, pts: pts, staleRestarts: restarts, keepsHigherStoredPts: keepsHigherStoredPts, wroteChannels: wroteChannels, registerReferences: registerReferences)
             if restartDelay > 0.0 {
                 // Inside this reset's subscription, so whoever holds it (the manager's `accountResetDisposable`)
                 // still cancels the wait.

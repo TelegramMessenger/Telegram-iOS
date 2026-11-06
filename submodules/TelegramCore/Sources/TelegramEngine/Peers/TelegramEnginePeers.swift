@@ -1176,11 +1176,25 @@ public extension TelegramEngine {
 
         public func setOpaqueChatInterfaceState(peerId: PeerId, threadId: Int64?, state: OpaqueChatInterfaceState) -> Signal<Never, NoError> {
             return self.account.postbox.transaction { transaction -> Void in
+                // A cleared draft keeps when it was cleared, by the device's clock as a draft's timestamp is (the truth
+                // server's drafts, finding C'; owner, 2026-11-05: "Timestamp clears (Recommended)"): a server draft older
+                // than the clear does not undo it. A draft that stays empty keeps its earlier clear.
+                let previousData = threadId.flatMap { transaction.getPeerChatThreadInterfaceState(peerId, threadId: $0)?.data } ?? (threadId == nil ? transaction.getPeerChatInterfaceState(peerId)?.data : nil)
+                let previousState = previousData.flatMap { try? AdaptedPostboxDecoder().decode(InternalChatInterfaceState.self, from: $0) }
+                var clearedAt: Int32?
+                if state.synchronizeableInputState == nil {
+                    if previousState?.synchronizeableInputState != nil {
+                        clearedAt = Int32(Date().timeIntervalSince1970)
+                    } else {
+                        clearedAt = previousState?.clearedAt
+                    }
+                }
                 guard let data = try? AdaptedPostboxEncoder().encode(InternalChatInterfaceState(
                     synchronizeableInputState: state.synchronizeableInputState,
                     historyScrollMessageIndex: state.historyScrollMessageIndex,
                     mediaDraftState: state.mediaDraftState,
-                    opaqueData: state.opaqueData
+                    opaqueData: state.opaqueData,
+                    clearedAt: clearedAt
                 )) else {
                     return
                 }

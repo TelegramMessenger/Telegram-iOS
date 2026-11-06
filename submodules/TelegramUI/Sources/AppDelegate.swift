@@ -1440,6 +1440,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                     #if DEBUG
                     if firstTime {
                         self.runCommentsCacheResetLaunchArguments(context: context.context)
+                        self.runStateSyncLaunchArguments(context: context.context)
                     }
                     #endif
                     
@@ -2649,6 +2650,41 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
 
     #if DEBUG
+    /// `-leanSyncCore on|off|key` sets Debug Settings' Lean sync core override (true, false, or nil: the server key), which
+    /// the next launch's account opens on; `-ptsTotalLimit <n>|none` sets the pts total limit override (a small one makes
+    /// a short offline gap answer differenceTooLong, a real reset). Either way the settings and this launch's path are
+    /// logged ("StateSyncDebug"). For checks on a simulator that nothing taps (M5's simulator check).
+    private func runStateSyncLaunchArguments(context: AccountContext) {
+        let arguments = ProcessInfo.processInfo.arguments
+        func value(after flag: String) -> String? {
+            guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else {
+                return nil
+            }
+            return arguments[index + 1]
+        }
+        let leanSyncCore = value(after: "-leanSyncCore")
+        let ptsTotalLimit = value(after: "-ptsTotalLimit")
+        let usesLeanSyncCore = context.account.stateManager.usesLeanSyncCore
+        let _ = (updateStateSyncDebugSettings(engine: context.engine, { settings in
+            var settings = settings
+            switch leanSyncCore {
+            case "on":
+                settings.useLeanSyncCore = true
+            case "off":
+                settings.useLeanSyncCore = false
+            case "key":
+                settings.useLeanSyncCore = nil
+            default:
+                break
+            }
+            if let ptsTotalLimit {
+                settings.ptsTotalLimitOverride = ptsTotalLimit == "none" ? nil : Int32(ptsTotalLimit)
+            }
+            Logger.shared.log("StateSyncDebug", "this launch runs on the Lean sync core: \(usesLeanSyncCore); override now \(String(describing: settings.useLeanSyncCore)), pts total limit override \(String(describing: settings.ptsTotalLimitOverride))")
+            return settings
+        })).start()
+    }
+
     /// `-resetCommentsCache designmdk/6860,contest/462` forgets those posts' stored comments before anything
     /// opens them (`-resetCommentsCacheDropPosts` forgets the posts too); `-resetForumCache twochannel` forgets
     /// those forums' stored messages; `-debugOpenUrl <url>` then opens a link through the universal-link path.

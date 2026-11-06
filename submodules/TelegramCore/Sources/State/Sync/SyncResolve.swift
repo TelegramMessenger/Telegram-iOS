@@ -95,7 +95,9 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
             } else {
                 var signals: [Signal<(Peer, FetchedForumThreads)?, NoError>] = []
                 for (peerId, threadIds) in missingForumThreadIds {
-                    guard let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) else {
+                    // The batch's own peers count (M7b's D5, both paths): a forum first seen in this batch is not
+                    // stored until its commit, and its topics were skipped, never asked again.
+                    guard let peer = transaction.getPeer(peerId) ?? state.peers[peerId], let inputPeer = apiInputPeer(peer) else {
                         Logger.shared.log("State", "can't fetch thread infos \(threadIds) for peer \(peerId): can't create inputPeer")
                         continue
                     }
@@ -116,7 +118,11 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                             return (peer, result)
                         }
                         |> `catch` { _ -> Signal<(Peer, FetchedForumThreads)?, NoError> in
-                            return .single(nil)
+                            // Not given up: asked again in the background until answered (`managedForumThreadInfoRetries`).
+                            return addPendingForumThreadInfos(postbox: postbox, peerId: peerId, threadIds: threadIds)
+                            |> map { _ -> (Peer, FetchedForumThreads)? in
+                                return nil
+                            }
                         }
                         signals.append(signal)
                     } else {
@@ -125,7 +131,11 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                             return (peer, FetchedForumThreads(forumTopics: result))
                         }
                         |> `catch` { _ -> Signal<(Peer, FetchedForumThreads)?, NoError> in
-                            return .single(nil)
+                            // Not given up: asked again in the background until answered (`managedForumThreadInfoRetries`).
+                            return addPendingForumThreadInfos(postbox: postbox, peerId: peerId, threadIds: threadIds)
+                            |> map { _ -> (Peer, FetchedForumThreads)? in
+                                return nil
+                            }
                         }
                         signals.append(signal)
                     }
@@ -167,7 +177,12 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                                 case let .savedDialog(savedDialog):
                                     switch savedDialog {
                                     case let .monoForumDialog(monoForumDialogData):
-                                        let (flags, peer, topMessage, readInboxMaxId, readOutboxMaxId, unreadCount, unreadReactionsCount, _) = (monoForumDialogData.flags, monoForumDialogData.peer, monoForumDialogData.topMessage, monoForumDialogData.readInboxMaxId, monoForumDialogData.readOutboxMaxId, monoForumDialogData.unreadCount, monoForumDialogData.unreadReactionsCount, monoForumDialogData.draft)
+                                        let (flags, peer, topMessage, readInboxMaxId, readOutboxMaxId, unreadCount, unreadReactionsCount, monoForumDraft) = (monoForumDialogData.flags, monoForumDialogData.peer, monoForumDialogData.topMessage, monoForumDialogData.readInboxMaxId, monoForumDialogData.readOutboxMaxId, monoForumDialogData.unreadCount, monoForumDialogData.unreadReactionsCount, monoForumDialogData.draft)
+                                        // The thread's draft, non-empty, applied when newer than the local one (finding A;
+                                        // owner, 2026-11-05: "Apply it (Recommended)").
+                                        if let monoForumDraft, case .draftMessage = monoForumDraft, let parsed = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: monoForumDraft) {
+                                            state.operations.append(.UpdateChatInputState(peerId, peer.peerId.toInt64(), parsed, parsed.timestamp))
+                                        }
                                         state.operations.append(.ResetForumTopic(
                                             topicId: PeerAndBoundThreadId(peerId: peerId, threadId: peer.peerId.toInt64()),
                                             data: StoreMessageHistoryThreadData(
@@ -259,7 +274,11 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                             return (peer, result)
                         }
                         |> `catch` { _ -> Signal<(Peer, FetchedForumThreads)?, NoError> in
-                            return .single(nil)
+                            // Not given up: asked again in the background until answered (`managedForumThreadInfoRetries`).
+                            return addPendingForumThreadInfos(postbox: postbox, peerId: peerId, threadIds: threadIds)
+                            |> map { _ -> (Peer, FetchedForumThreads)? in
+                                return nil
+                            }
                         }
                         signals.append(signal)
                     } else {
@@ -268,7 +287,11 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                             return (peer, FetchedForumThreads(forumTopics: result))
                         }
                         |> `catch` { _ -> Signal<(Peer, FetchedForumThreads)?, NoError> in
-                            return .single(nil)
+                            // Not given up: asked again in the background until answered (`managedForumThreadInfoRetries`).
+                            return addPendingForumThreadInfos(postbox: postbox, peerId: peerId, threadIds: threadIds)
+                            |> map { _ -> (Peer, FetchedForumThreads)? in
+                                return nil
+                            }
                         }
                         signals.append(signal)
                     }
@@ -276,77 +299,119 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                 
                 return combineLatest(signals)
                 |> mapToSignal { results -> Signal<Void, NoError> in
-                    return postbox.transaction { transaction in
-                        var chats: [Api.Chat] = []
-                        var users: [Api.User] = []
-                        var storeMessages: [StoreMessage] = []
-                        
-                        for maybeResult in results {
-                            if let (peer, result) = maybeResult {
-                                let peerIsForum = peer.isForum
-                                let peerId = peer.id
-                                
-                                chats.append(contentsOf: result.chats)
-                                users.append(contentsOf: result.users)
-                                
-                                for message in result.messages {
-                                    if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peerIsForum) {
-                                        storeMessages.append(message)
-                                    }
-                                }
-                                
-                                for item in result.items {
-                                    switch item {
-                                    case let .forum(topic):
-                                        storeFetchedForumTopic(transaction: transaction, peerId: peerId, topic: topic)
-                                    case let .savedDialog(savedDialog):
-                                        switch savedDialog {
-                                        case let .monoForumDialog(monoForumDialogData):
-                                            let (flags, peer, topMessage, readInboxMaxId, readOutboxMaxId, unreadCount, unreadReactionsCount, _) = (monoForumDialogData.flags, monoForumDialogData.peer, monoForumDialogData.topMessage, monoForumDialogData.readInboxMaxId, monoForumDialogData.readOutboxMaxId, monoForumDialogData.unreadCount, monoForumDialogData.unreadReactionsCount, monoForumDialogData.draft)
-                                            let data = MessageHistoryThreadData(
-                                                creationDate: 0,
-                                                isOwnedByMe: true,
-                                                author: accountPeerId,
-                                                info: EngineMessageHistoryThread.Info(
-                                                    title: "",
-                                                    icon: nil,
-                                                    iconColor: 0
-                                                ),
-                                                incomingUnreadCount: unreadCount,
-                                                isMarkedUnread: (flags & (1 << 3)) != 0,
-                                                maxIncomingReadId: readInboxMaxId,
-                                                maxKnownMessageId: topMessage,
-                                                maxOutgoingReadId: readOutboxMaxId,
-                                                isClosed: false,
-                                                isHidden: false,
-                                                notificationSettings: TelegramPeerNotificationSettings.defaultSettings,
-                                                isMessageFeeRemoved: (flags & (1 << 4)) != 0
-                                            )
-                                            if let entry = StoredMessageHistoryThreadInfo(data) {
-                                                transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: peer.peerId.toInt64(), info: entry)
-                                            }
-                                            
-                                            transaction.replaceMessageTagSummary(peerId: peerId, threadId: peer.peerId.toInt64(), tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: 0, maxId: topMessage)
-                                            transaction.replaceMessageTagSummary(peerId: peerId, threadId: peer.peerId.toInt64(), tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: unreadReactionsCount, maxId: topMessage)
-                                            transaction.replaceMessageTagSummary(peerId: peerId, threadId: peer.peerId.toInt64(), tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: 0, maxId: topMessage)
-                                        case .savedDialog:
-                                            break
-                                        }
-                                    }
-                                }
-                            }
+                    // The stories the threads' top messages show are resolved before they are stored, as a fill's own
+                    // messages' are (the truth server's stories wait, 2026-11-06).
+                    return resolveFetchedForumThreadsStories(postbox: postbox, source: source, accountPeerId: accountPeerId, results: results)
+                    |> mapToSignal { _ -> Signal<Void, NoError> in
+                        return postbox.transaction { transaction in
+                            storeFetchedForumThreads(transaction: transaction, accountPeerId: accountPeerId, results: results)
                         }
-                        
-                        let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
-                        updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
-                        
-                        let _ = transaction.addMessages(storeMessages, location: .Random)
                     }
                 }
             }
         }
         |> switchToLatest
     }
+}
+
+/// The stories the top messages of `results` (`getForumTopicsByID` / `getSavedDialogsByID` answers) show, resolved
+/// (`resolveAssociatedStories`): `storeFetchedForumThreads` stores those messages, and a story no longer live was
+/// otherwise never asked (the truth server's stories wait, 2026-11-06; the owner: "This is serious and needs to be
+/// resolved").
+func resolveFetchedForumThreadsStories(postbox: Postbox, source: FetchMessageHistoryHoleSource, accountPeerId: PeerId, results: [(Peer, FetchedForumThreads)?]) -> Signal<Void, NoError> {
+    return postbox.transaction { transaction -> ([StoreMessage], AccumulatedPeers) in
+        var chats: [Api.Chat] = []
+        var users: [Api.User] = []
+        var messages: [StoreMessage] = []
+        for case let (peer, result)? in results {
+            chats.append(contentsOf: result.chats)
+            users.append(contentsOf: result.users)
+            for message in result.messages {
+                if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peer.isForum) {
+                    messages.append(message)
+                }
+            }
+        }
+        return (messages, AccumulatedPeers(transaction: transaction, chats: chats, users: users))
+    }
+    |> mapToSignal { messages, peers -> Signal<Void, NoError> in
+        if messages.isEmpty {
+            return .single(Void())
+        }
+        return resolveAssociatedStories(postbox: postbox, source: source, accountPeerId: accountPeerId, messages: messages, additionalPeers: peers, result: Void())
+    }
+}
+
+/// The topic infos `getForumTopicsByID` / `getSavedDialogsByID` answered, written: each forum topic
+/// (`storeFetchedForumTopic`), each monoforum dialog, their peers and messages.
+func storeFetchedForumThreads(transaction: Transaction, accountPeerId: PeerId, results: [(Peer, FetchedForumThreads)?]) {
+    var chats: [Api.Chat] = []
+    var users: [Api.User] = []
+    var storeMessages: [StoreMessage] = []
+    
+    for maybeResult in results {
+        if let (peer, result) = maybeResult {
+            let peerIsForum = peer.isForum
+            let peerId = peer.id
+            
+            chats.append(contentsOf: result.chats)
+            users.append(contentsOf: result.users)
+            
+            for message in result.messages {
+                if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peerIsForum) {
+                    storeMessages.append(message)
+                }
+            }
+            
+            for item in result.items {
+                switch item {
+                case let .forum(topic):
+                    storeFetchedForumTopic(transaction: transaction, peerId: peerId, topic: topic)
+                case let .savedDialog(savedDialog):
+                    switch savedDialog {
+                    case let .monoForumDialog(monoForumDialogData):
+                        let (flags, peer, topMessage, readInboxMaxId, readOutboxMaxId, unreadCount, unreadReactionsCount, monoForumDraft) = (monoForumDialogData.flags, monoForumDialogData.peer, monoForumDialogData.topMessage, monoForumDialogData.readInboxMaxId, monoForumDialogData.readOutboxMaxId, monoForumDialogData.unreadCount, monoForumDialogData.unreadReactionsCount, monoForumDialogData.draft)
+                        // The thread's draft (finding A; owner, 2026-11-05: "Apply it (Recommended)").
+                        _internal_applyFetchedDialogDraft(transaction: transaction, accountPeerId: accountPeerId, peerId: peerId, threadId: peer.peerId.toInt64(), draft: monoForumDraft)
+                        let data = MessageHistoryThreadData(
+                            creationDate: 0,
+                            isOwnedByMe: true,
+                            author: accountPeerId,
+                            info: EngineMessageHistoryThread.Info(
+                                title: "",
+                                icon: nil,
+                                iconColor: 0
+                            ),
+                            incomingUnreadCount: unreadCount,
+                            isMarkedUnread: (flags & (1 << 3)) != 0,
+                            maxIncomingReadId: readInboxMaxId,
+                            maxKnownMessageId: topMessage,
+                            maxOutgoingReadId: readOutboxMaxId,
+                            isClosed: false,
+                            isHidden: false,
+                            notificationSettings: TelegramPeerNotificationSettings.defaultSettings,
+                            isMessageFeeRemoved: (flags & (1 << 4)) != 0
+                        )
+                        // A local read ahead of the server's is kept (M6's forum-topic read fixes).
+                        if let entry = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedMessageHistoryThreadData(transaction: transaction, peerId: peerId, threadId: peer.peerId.toInt64()), server: data)) {
+                            transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: peer.peerId.toInt64(), info: entry)
+                        }
+                        
+                        transaction.replaceMessageTagSummary(peerId: peerId, threadId: peer.peerId.toInt64(), tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: 0, maxId: topMessage)
+                        transaction.replaceMessageTagSummary(peerId: peerId, threadId: peer.peerId.toInt64(), tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: unreadReactionsCount, maxId: topMessage)
+                        transaction.replaceMessageTagSummary(peerId: peerId, threadId: peer.peerId.toInt64(), tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: 0, maxId: topMessage)
+                    case .savedDialog:
+                        break
+                    }
+                }
+            }
+        }
+    }
+    
+    let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
+    updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+    
+    let _ = transaction.addMessages(storeMessages, location: .Random)
 }
 
 func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchMessageHistoryHoleSource, fetchedChatList: FetchedChatList) -> Signal<FetchedChatList, NoError> {
@@ -406,7 +471,11 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                             return (peer, result)
                         }
                         |> `catch` { _ -> Signal<(Peer, FetchedForumThreads)?, NoError> in
-                            return .single(nil)
+                            // Not given up: asked again in the background until answered (`managedForumThreadInfoRetries`).
+                            return addPendingForumThreadInfos(postbox: postbox, peerId: peerId, threadIds: threadIds)
+                            |> map { _ -> (Peer, FetchedForumThreads)? in
+                                return nil
+                            }
                         }
                         signals.append(signal)
                     } else {
@@ -415,7 +484,11 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                             return (peer, FetchedForumThreads(forumTopics: result))
                         }
                         |> `catch` { _ -> Signal<(Peer, FetchedForumThreads)?, NoError> in
-                            return .single(nil)
+                            // Not given up: asked again in the background until answered (`managedForumThreadInfoRetries`).
+                            return addPendingForumThreadInfos(postbox: postbox, peerId: peerId, threadIds: threadIds)
+                            |> map { _ -> (Peer, FetchedForumThreads)? in
+                                return nil
+                            }
                         }
                         signals.append(signal)
                     }
@@ -450,8 +523,12 @@ func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchM
                                 case let .savedDialog(savedDialog):
                                     switch savedDialog {
                                     case let .monoForumDialog(monoForumDialogData):
-                                        let (flags, peer, topMessage, readInboxMaxId, readOutboxMaxId, unreadCount, unreadReactionsCount, _) = (monoForumDialogData.flags, monoForumDialogData.peer, monoForumDialogData.topMessage, monoForumDialogData.readInboxMaxId, monoForumDialogData.readOutboxMaxId, monoForumDialogData.unreadCount, monoForumDialogData.unreadReactionsCount, monoForumDialogData.draft)
+                                        let (flags, peer, topMessage, readInboxMaxId, readOutboxMaxId, unreadCount, unreadReactionsCount, monoForumDraft) = (monoForumDialogData.flags, monoForumDialogData.peer, monoForumDialogData.topMessage, monoForumDialogData.readInboxMaxId, monoForumDialogData.readOutboxMaxId, monoForumDialogData.unreadCount, monoForumDialogData.unreadReactionsCount, monoForumDialogData.draft)
 
+                                        // The thread's draft (finding A; owner, 2026-11-05: "Apply it (Recommended)").
+                                        if let monoForumDraft {
+                                            fetchedChatList.threadInputStates.append((PeerAndBoundThreadId(peerId: peerId, threadId: peer.peerId.toInt64()), monoForumDraft))
+                                        }
                                         fetchedChatList.threadInfos[PeerAndBoundThreadId(peerId: peerId, threadId: peer.peerId.toInt64())] = StoreMessageHistoryThreadData(
                                             data: MessageHistoryThreadData(
                                                 creationDate: 0,
@@ -543,6 +620,7 @@ func resolveStories<T>(postbox: Postbox, source: FetchMessageHistoryHoleSource, 
                                     updated = entry
                                 } else if parsed.missingIds.contains(id) {
                                     updated = CodableEntry(data: Data())
+                                    _internal_dropStoryFromActiveList(transaction: transaction, storyId: storyId)
                                 } else {
                                     continue
                                 }
@@ -577,18 +655,36 @@ func resolveAssociatedStories(postbox: Postbox, network: Network, accountPeerId:
             switch operation {
             case let .AddMessages(messages, _):
                 for message in messages {
-                    for media in message.media {
-                        for id in media.storyIds {
-                            if let existing = transaction.getStory(id: id), case .item = existing.get(Stories.StoredItem.self) {
-                            } else if state.preCachedStories[id] != nil {
-                            } else {
-                                missingStoryIds.insert(id)
-                            }
+                    // A story's media, and the story a reply names (the truth server's stories; owner, 2026-11-05:
+                    // "Resolve replies too (Recommended)", as the core and the history fills resolve it).
+                    let storyIds = message.media.flatMap { $0.storyIds } + message.attributes.flatMap { $0.associatedStoryIds }
+                    for id in storyIds {
+                        if let existing = transaction.getStory(id: id), case .item = existing.get(Stories.StoredItem.self) {
+                        } else if state.preCachedStories[id] != nil {
+                        } else {
+                            missingStoryIds.insert(id)
                         }
                     }
                 }
             default:
                 break
+            }
+        }
+        // And the top messages of the channels' reset topic lists, which the replay stores too
+        // (`applyForumTopicListResets`): a reset of a monoforum whose threads are known asks no thread info, so nothing
+        // else stores them, and a story no longer live was never asked (the truth server's stories wait, 2026-11-06).
+        for (_, topics) in state.resetForumTopicLists {
+            guard case let .result(result) = topics else {
+                continue
+            }
+            for message in result.messages {
+                for id in message.media.flatMap({ $0.storyIds }) + message.attributes.flatMap({ $0.associatedStoryIds }) {
+                    if let existing = transaction.getStory(id: id), case .item = existing.get(Stories.StoredItem.self) {
+                    } else if state.preCachedStories[id] != nil {
+                    } else {
+                        missingStoryIds.insert(id)
+                    }
+                }
             }
         }
         
@@ -606,12 +702,12 @@ func resolveAssociatedStories<T>(postbox: Postbox, source: FetchMessageHistoryHo
         var missingStoryIds = Set<StoryId>()
         
         for message in messages {
-            for media in message.media {
-                for id in media.storyIds {
-                    if let existing = transaction.getStory(id: id), case .item = existing.get(Stories.StoredItem.self) {
-                    } else {
-                        missingStoryIds.insert(id)
-                    }
+            // A story's media, and the story a reply names (owner, 2026-11-05: "Resolve replies too (Recommended)").
+            let storyIds = message.media.flatMap { $0.storyIds } + message.attributes.flatMap { $0.associatedStoryIds }
+            for id in storyIds {
+                if let existing = transaction.getStory(id: id), case .item = existing.get(Stories.StoredItem.self) {
+                } else {
+                    missingStoryIds.insert(id)
                 }
             }
         }
@@ -664,7 +760,7 @@ func extractEmojiFileIds(message: StoreMessage, fileIds: inout Set<Int64>) {
     }
 }
 
-private func messagesFromOperations(state: AccountMutableState) -> [StoreMessage] {
+func messagesFromOperations(state: AccountMutableState) -> [StoreMessage] {
     var messages: [StoreMessage] = []
     for operation in state.operations {
         switch operation {
@@ -693,13 +789,17 @@ private func reactionsFromState(_ state: AccountMutableState) -> [MessageReactio
     return result
 }
 
-func resolveAssociatedMessages(accountPeerId: PeerId, postbox: Postbox, network: Network, state: AccountMutableState) -> Signal<AccountMutableState, NoError> {
+/// `repeatsThreads`: the thread-info stage runs again after the emoji (C10); false on the core path's extension (A7).
+func resolveAssociatedMessages(accountPeerId: PeerId, postbox: Postbox, network: Network, state: AccountMutableState, repeatsThreads: Bool = true) -> Signal<AccountMutableState, NoError> {
     let missingReplyMessageIds = state.referencedReplyMessageIds.subtractingStoredIds(state.storedMessages)
     let missingGeneralMessageIds = state.referencedGeneralMessageIds.subtracting(state.storedMessages)
     
     if missingReplyMessageIds.isEmpty && missingGeneralMessageIds.isEmpty {
         return resolveUnknownEmojiFiles(postbox: postbox, source: .network(network), messages: messagesFromOperations(state: state), reactions: reactionsFromState(state), result: state)
-        |> mapToSignal { state in
+        |> mapToSignal { state -> Signal<AccountMutableState, NoError> in
+            if !repeatsThreads {
+                return .single(state)
+            }
             return resolveForumThreads(accountPeerId: accountPeerId, postbox: postbox, source: .network(network), state: state)
         }
     } else {
@@ -715,7 +815,15 @@ func resolveAssociatedMessages(accountPeerId: PeerId, postbox: Postbox, network:
                     }
                 }
                 if let signal = signal {
-                    signals.append(signal |> map { result in
+                    // Asked again after a transient failure until the server answers (M7b's D1; the owner, A1: both
+                    // paths): a reply target this left out was never asked again. A definite answer ends it, logged.
+                    let messageCount = messageIds.targetIdsBySourceId.count
+                    signals.append(requestRetryingTransientErrorsEndingOnDefiniteAnswer(signal, logTag: "State", describe: {
+                        return "reply targets of \(messageCount) messages in \(peerId)"
+                    }) |> map { result in
+                        guard let result else {
+                            return ([], [], [])
+                        }
                         switch result {
                             case let .messages(messagesData):
                                 let (messages, apiTopics, chats, users) = (messagesData.messages, messagesData.topics, messagesData.chats, messagesData.users)
@@ -732,8 +840,6 @@ func resolveAssociatedMessages(accountPeerId: PeerId, postbox: Postbox, network:
                             case .messagesNotModified:
                                 return ([], [], [])
                         }
-                    } |> `catch` { _ in
-                        return Signal<([Api.Message], [Api.Chat], [Api.User]), NoError>.single(([], [], []))
                     })
                 }
             }
@@ -749,7 +855,14 @@ func resolveAssociatedMessages(accountPeerId: PeerId, postbox: Postbox, network:
                     }
                 }
                 if let signal = signal {
-                    signals.append(signal |> map { result in
+                    // As the reply targets above (M7b's D1).
+                    let messageCount = messageIds.count
+                    signals.append(requestRetryingTransientErrorsEndingOnDefiniteAnswer(signal, logTag: "State", describe: {
+                        return "\(messageCount) referenced messages in \(peerId)"
+                    }) |> map { result in
+                        guard let result else {
+                            return ([], [], [])
+                        }
                         switch result {
                             case let .messages(messagesData):
                                 let (messages, chats, users) = (messagesData.messages, messagesData.chats, messagesData.users)
@@ -764,45 +877,67 @@ func resolveAssociatedMessages(accountPeerId: PeerId, postbox: Postbox, network:
                             case .messagesNotModified:
                                 return ([], [], [])
                         }
-                    } |> `catch` { _ in
-                        return Signal<([Api.Message], [Api.Chat], [Api.User]), NoError>.single(([], [], []))
                     })
                 }
             }
         }
         
-        let fetchMessages = combineLatest(signals)
-        
-        return fetchMessages
-        |> map { results in
-            var updatedState = state
-            for (messages, chats, users) in results {
-                if !chats.isEmpty {
-                    updatedState.mergeChats(chats)
-                }
-                if !users.isEmpty {
-                    updatedState.mergeUsers(users)
-                }
-                
-                if !messages.isEmpty {
-                    var storeMessages: [StoreMessage] = []
-                    for message in messages {
-                        var peerIsForum = false
-                        if let peerId = message.peerId {
-                            peerIsForum = updatedState.isPeerForum(peerId: peerId)
+        // The fetched messages pass the record of recent deletions and edits (M7b's D6, the owner's P1 ruling: a target
+        // the app deleted while its request was in flight stayed deleted nowhere else), timed from when the requests
+        // went out; answers older than the record keeps one are fetched again (`FetchedAnswerAge`).
+        func fetchFiltered() -> Signal<AccountMutableState, NoError> {
+            return deferred { () -> Signal<AccountMutableState, NoError> in
+                let sentAt = FetchedAnswerAge.now()
+                return combineLatest(signals)
+                |> mapToSignal { results -> Signal<AccountMutableState?, NoError> in
+                    return postbox.transaction { transaction -> AccountMutableState? in
+                        if FetchedAnswerAge.isTooOldToStore(answeredAt: sentAt) {
+                            Logger.shared.log("State", "referenced messages: the answers are older than the record of recent deletions keeps one; fetching them again")
+                            return nil
                         }
-                        if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peerIsForum) {
-                            storeMessages.append(message)
+                        var updatedState = state
+                        for (messages, chats, users) in results {
+                            if !chats.isEmpty {
+                                updatedState.mergeChats(chats)
+                            }
+                            if !users.isEmpty {
+                                updatedState.mergeUsers(users)
+                            }
+                            
+                            if !messages.isEmpty {
+                                var storeMessages: [StoreMessage] = []
+                                for message in messages {
+                                    var peerIsForum = false
+                                    if let peerId = message.peerId {
+                                        peerIsForum = updatedState.isPeerForum(peerId: peerId)
+                                    }
+                                    if let message = StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: peerIsForum) {
+                                        storeMessages.append(message)
+                                    }
+                                }
+                                let notDeleted = fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: storeMessages, logTag: "State", logPrefix: "referenced messages")
+                                updatedState.addMessages(fetchedMessagesWithRecentEdits(transaction: transaction, messages: notDeleted, since: sentAt, logTag: "State", logPrefix: "referenced messages"), location: .Random)
+                            }
                         }
+                        return updatedState
                     }
-                    updatedState.addMessages(storeMessages, location: .Random)
+                }
+                |> mapToSignal { updatedState -> Signal<AccountMutableState, NoError> in
+                    if let updatedState {
+                        return .single(updatedState)
+                    }
+                    return fetchFiltered()
                 }
             }
-            return updatedState
         }
+        
+        return fetchFiltered()
         |> mapToSignal { updatedState -> Signal<AccountMutableState, NoError> in
             return resolveUnknownEmojiFiles(postbox: postbox, source: .network(network), messages: messagesFromOperations(state: updatedState), reactions: reactionsFromState(updatedState), result: updatedState)
-            |> mapToSignal { state in
+            |> mapToSignal { state -> Signal<AccountMutableState, NoError> in
+                if !repeatsThreads {
+                    return .single(state)
+                }
                 return resolveForumThreads(accountPeerId: accountPeerId, postbox: postbox, source: .network(network), state: state)
             }
         }
@@ -828,13 +963,16 @@ func resolveMissingPeerChatInfos(accountPeerId: PeerId, network: Network, state:
         return .single((state, hadError))
     } else {
         Logger.shared.log("State", "will fetch chat info for \(missingPeers.count) peers")
-        let signal = network.request(Api.functions.messages.getPeerDialogs(peers: Array(missingPeers.values)))
-        |> map(Optional.init)
+        // Asked again after a transient failure until the server answers (truth seed 63, M7a round 5; the owner: "Find
+        // and fix"): a chat whose chat info this leaves out is never listed (its messages stored, no chat-list index),
+        // and nothing else asks again: the account reset unlists every chat below its page, whose hole never reaches a
+        // chat with a newer top. A definite answer ends it, logged.
+        let peerCount = missingPeers.count
+        let signal = requestRetryingTransientErrorsEndingOnDefiniteAnswer(network.request(Api.functions.messages.getPeerDialogs(peers: Array(missingPeers.values))), logTag: "State", describe: {
+            return "chat info for \(peerCount) peers (messages.getPeerDialogs)"
+        })
         
         return signal
-        |> `catch` { _ -> Signal<Api.messages.PeerDialogs?, NoError> in
-            return .single(nil)
-        }
         |> map { result -> (AccountMutableState, Bool) in
             guard let result = result else {
                 return (state, hadError)
@@ -858,6 +996,12 @@ func resolveMissingPeerChatInfos(accountPeerId: PeerId, network: Network, state:
                                 let peerId = peer.peerId
                                 
                                 updatedState.setNeedsHoleFromPreviousState(peerId: peerId, namespace: Namespaces.Message.Cloud)
+
+                                // The dialog's draft, non-empty, applied by the replay when newer than the local one (finding
+                                // A; owner, 2026-11-05: "Apply it (Recommended)").
+                                if let apiDraft = dialogData.draft, case .draftMessage = apiDraft, let parsed = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: apiDraft) {
+                                    updatedState.addUpdateChatInputState(peerId: peerId, threadId: nil, state: parsed, date: parsed.timestamp)
+                                }
                                 
                                 if topMessage != 0 {
                                     topMessageIds.insert(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: topMessage))
@@ -949,14 +1093,15 @@ func resolveMissingPeerChatInfos(accountPeerId: PeerId, network: Network, state:
     }
 }
 
-/// Stores a forum topic fetched from the server: its thread info and its unread mention, reaction and poll-vote
-/// summaries. A deleted topic stores nothing.
+/// Stores a forum topic fetched from the server: its thread info (keeping a local read ahead of the server's,
+/// `messageHistoryThreadDataKeepingLocalRead`) and its unread mention, reaction and poll-vote summaries. A deleted topic
+/// stores nothing.
 func storeFetchedForumTopic(transaction: Transaction, peerId: PeerId, topic: Api.ForumTopic) {
     switch topic {
     case let .forumTopic(forumTopicData):
         let threadId = Int64(forumTopicData.id)
         let thread = storeMessageHistoryThreadData(forumTopic: forumTopicData)
-        if let entry = StoredMessageHistoryThreadInfo(thread.data) {
+        if let entry = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedMessageHistoryThreadData(transaction: transaction, peerId: peerId, threadId: threadId), server: thread.data)) {
             transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: threadId, info: entry)
         }
         

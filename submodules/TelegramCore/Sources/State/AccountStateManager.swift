@@ -99,6 +99,10 @@ public final class AccountStateManager {
         return min(60.0, Double(1 << min(n - 2, 6)))
     }
 
+    /// On the core path, changes each write plan before its executor runs, so that `Tests/StateSync` can hand an
+    /// executor a plan the machine never makes; nil outside those tests.
+    static var syncCorePlanForTesting: ((SyncCoreWritePlan) -> SyncCoreWritePlan)?
+
     public final class IncomingCallUpdate {
         public let callId: Int64
         public let callAccessHash: Int64
@@ -131,7 +135,10 @@ public final class AccountStateManager {
         public let postbox: Postbox
         public let network: Network
         private let callSessionManager: CallSessionManager?
-        private let shouldKeepOnlinePresence: Signal<Bool, NoError>
+        let shouldKeepOnlinePresence: Signal<Bool, NoError>
+        /// The app in the foreground, for every account it runs (`shouldKeepOnlinePresence` is the primary account's
+        /// only).
+        let applicationInForeground: Signal<Bool, NoError>
         
         let auxiliaryMethods: AccountAuxiliaryMethods
         private let ignoresShortSentMessages: Bool
@@ -163,7 +170,7 @@ public final class AccountStateManager {
         /// The asynchronous channel resets of the running poll cycle (ChannelResetCoordinator.swift, state-sync spec
         /// 3.5). Built on first use, which is on the queue like every use, from the constants above and `replayer`;
         /// only this Impl holds it, and it holds this Impl only weakly (`cycleEnded`).
-        private lazy var channelResetCoordinator: ChannelResetCoordinator = ChannelResetCoordinator(
+        lazy var channelResetCoordinator: ChannelResetCoordinator = ChannelResetCoordinator(
             queue: self.queue,
             accountPeerId: self.accountPeerId,
             postbox: self.postbox,
@@ -184,13 +191,34 @@ public final class AccountStateManager {
         /// instead of resetting a torn-down account's storage. `reset()` leaves it running, because it keeps the
         /// running poll at the head of the queue and only the reset's completion removes that poll.
         let accountResetDisposable = MetaDisposable()
+        /// The account resets the core path has committed, counted inside each reset's transaction: a chat-list page
+        /// sent before one commits writes nothing (the reset put its holes back, possibly at the same index).
+        let chatListResetEpoch = Atomic<Int>(value: 0)
+        /// The channel commits on the core path that wrote a gap into a channel's history (too long, reset), counted
+        /// per channel inside each commit's transaction: a history page sent before one writes nothing (H-d).
+        let historyGapEpochs = Atomic<[PeerId: Int]>(value: [:])
 
         /// The getDifference chain being logged (DifferenceChainLog.swift); nil between poll cycles.
         var differenceChainLog: DifferenceChainLog?
         
         var removePossiblyDeliveredMessagesUniqueIds: [Int64: PeerId] = [:]
         
-        private let currentValidityMarker: Int64 = Int64.random(in: Int64.min ... Int64.max)
+        /// This launch's marker of its `invalidatedChannels` records; never `refusedReplayChannelResetMarker`, which its
+        /// polls must read.
+        let currentValidityMarker: Int64 = {
+            let marker = Int64.random(in: Int64.min ... Int64.max)
+            return marker == refusedReplayChannelResetMarker ? marker &+ 1 : marker
+        }()
+
+        /// The Lean sync core's host when the manager was built with `useLeanSyncCore` (the core path,
+        /// `docs/state-sync.md`); nil on the old path. Ingress then goes to it instead of the operation queue, which
+        /// stays empty.
+        let core: SyncCoreHost?
+        /// On the core path, the notification extension's core (`standalonePollDifference`, `.notificationExtension`),
+        /// made by its first poll and replaced after a poll disposed before its end.
+        var extensionCore: SyncCoreHost?
+        /// The runs `extensionCore` serves now (`syncCoreExtensionRun`): it is torn down with the last of them only.
+        private var extensionRuns = 0
         
         private var nextId: Int32 = 0
         func getNextId() -> Int32 {
@@ -211,11 +239,29 @@ public final class AccountStateManager {
         public var isUpdating: Signal<Bool, NoError> {
             return self.isUpdatingValue.get()
         }
+        /// On the core path, the priority machine's phase (M7 decision 4): true until the catch-up's first chat-list
+        /// page is current (`chatListCurrent`), then false; true again when the next chain starts.
+        private let chatListCatchingUpValue = ValuePromise<Bool>(true)
+        var currentChatListCatchingUp = true {
+            didSet {
+                if self.currentChatListCatchingUp != oldValue {
+                    self.chatListCatchingUpValue.set(self.currentChatListCatchingUp)
+                }
+            }
+        }
+        var chatListCatchingUp: Signal<Bool, NoError> {
+            return self.chatListCatchingUpValue.get()
+        }
         
         /// The account's event outputs (state-sync spec 3.4, AccountStateEventHub.swift): the pipes, promises and
         /// subscriber contexts every accessor below forwards to, unchanged, and the fan-out of a `dispatchEvents`
         /// operation. Built in `init` and held only here, so it lives exactly as long as this Impl.
         let eventHub: AccountStateEventHub
+        /// On the core path, each channel poll the channel machine got an answer to, with the answer's timeout (`?? 30`):
+        /// `AccountViewTracker` marks a watched channel polled for that long.
+        let channelPolled = ValuePipe<(PeerId, Int32)>()
+        /// On the core path, each thread a history commit wrote (F-2): `ReplyThreadHistoryContext` reads its holes again.
+        let historyThreadCommitted = ValuePipe<PeerAndBoundThreadId>()
         
         public var notificationMessages: Signal<[([Message], PeerGroupId, Bool, MessageHistoryThreadData?)], NoError> {
             return self.eventHub.notificationMessages
@@ -372,6 +418,7 @@ public final class AccountStateManager {
             network: Network,
             callSessionManager: CallSessionManager?,
             shouldKeepOnlinePresence: Signal<Bool, NoError>,
+            applicationInForeground: Signal<Bool, NoError>,
             peerInputActivityManager: PeerInputActivityManager?,
             auxiliaryMethods: AccountAuxiliaryMethods,
             ignoresShortSentMessages: Bool,
@@ -380,16 +427,20 @@ public final class AccountStateManager {
             messagesRemovedContext: MessagesRemovedContext,
             storyReactionContext: StoryReactionContext,
             storyRefreshContext: StoryRefreshContext,
-            storyViewRefreshContext: StoryViewRefreshContext
+            storyViewRefreshContext: StoryViewRefreshContext,
+            useLeanSyncCore: Bool,
+            refsSkeletons: SyncCoreRefsSkeletons
         ) {
             self.queue = queue
             self.gapWaitTimeout = gapWaitTimeout
+            self.core = useLeanSyncCore ? SyncCoreHost(queue: queue, gapWaitTimeout: gapWaitTimeout, refsSkeletons: refsSkeletons) : nil
             self.accountPeerId = accountPeerId
             self.accountManager = accountManager
             self.postbox = postbox
             self.network = network
             self.callSessionManager = callSessionManager
             self.shouldKeepOnlinePresence = shouldKeepOnlinePresence
+            self.applicationInForeground = applicationInForeground
             self.auxiliaryMethods = auxiliaryMethods
             self.ignoresShortSentMessages = ignoresShortSentMessages
             self.messagesRemovedContext = messagesRemovedContext
@@ -405,9 +456,12 @@ public final class AccountStateManager {
                 updateConfigRequested: updateConfigRequested,
                 isPremiumUpdated: isPremiumUpdated
             )
+            self.core?.impl = self
         }
         
         deinit {
+            self.core?.tearDown()
+            self.extensionCore?.tearDown()
             self.updateServiceDisposable.dispose()
             self.appliedQtsDisposable.dispose()
             self.accountResetDisposable.dispose()
@@ -424,8 +478,12 @@ public final class AccountStateManager {
                     }))
                     self.network.addUpdateSink(self.updateService!)
                 }
-                self.replaceOperations(with: .fetchDifference(self.getNextId(), AccountFinalStateEvents()))
-                self.startFirstOperation()
+                if let core = self.core {
+                    core.launch(foreground: self.applicationInForeground)
+                } else {
+                    self.replaceOperations(with: .fetchDifference(self.getNextId(), AccountFinalStateEvents()))
+                    self.startFirstOperation()
+                }
                 
                 let network = self.network
                 self.appliedQtsDisposable.set((combineLatest(queue: self.queue, self.shouldKeepOnlinePresence, self.appliedQtsPromise.get())
@@ -466,7 +524,9 @@ public final class AccountStateManager {
                     self.audioFileTranscriptionUpdatesPipe.putNext(result)
                 }
                 #endif
-                if self.operations.absorbUpdateGroups(groups) {
+                if let core = self.core {
+                    core.pushed(groups)
+                } else if self.operations.absorbUpdateGroups(groups) {
                     self.startFirstOperation()
                 } else {
                     self.addOperation(.batchUpdates(groups), position: .last)
@@ -477,6 +537,13 @@ public final class AccountStateManager {
         func addReplayAsynchronouslyBuiltFinalState(_ finalState: AccountFinalState) -> Signal<Bool, NoError> {
             return Signal { subscriber in
                 self.queue.async {
+                    if let core = self.core {
+                        core.addPrebuilt(finalState, completion: {
+                            subscriber.putNext(true)
+                            subscriber.putCompletion()
+                        })
+                        return
+                    }
                     self.addOperation(.replayPrebuilt(finalState, {
                         subscriber.putNext(true)
                         subscriber.putCompletion()
@@ -512,7 +579,11 @@ public final class AccountStateManager {
                     })
                 }
                 
-                self.addOperation(.custom(self.getNextId(), signal), position: .last)
+                if let core = self.core {
+                    core.addCustom(id: self.getNextId(), signal: signal)
+                } else {
+                    self.addOperation(.custom(self.getNextId(), signal), position: .last)
+                }
                 
                 return disposable
             } |> runOn(self.queue)
@@ -552,6 +623,10 @@ public final class AccountStateManager {
         /// idle (Q12), so `startFirstOperation` is true; a context with nothing to replay ends inside the
         /// `finishPollCycle` that handed it the chain's events, whose caller starts the queue.
         private func channelResetsEnded(events: AccountFinalStateEvents?, startsFirstOperation: Bool) {
+            if let core = self.core {
+                core.channelResetsEnded(events: events)
+                return
+            }
             self.finishPollCycle(events: events ?? AccountFinalStateEvents())
             if startsFirstOperation {
                 self.startFirstOperation()
@@ -654,33 +729,13 @@ public final class AccountStateManager {
                 // other app-configuration switches, and the getDifference request it starts sends it.
                 let ptsTotalLimitBox = Atomic<Int32?>(value: nil)
 
-                return postbox.transaction { transaction -> (AuthorizedAccountState?, [(peer: Peer, pts: Int32?)], Bool) in
-                    let state = transaction.getState() as? AuthorizedAccountState
-
-                    var disableParallelChannelReset = false
-                    if let appConfig = transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self), let data = appConfig.data {
-                        if let _ = data["ios_disable_parallel_channel_reset_v2"] {
-                            disableParallelChannelReset = true
-                        }
-                    }
-
-                    let _ = ptsTotalLimitBox.swap(currentPtsTotalLimit(transaction: transaction))
-
-                    var invalidatedChannels: [(peer: Peer, pts: Int32?)] = []
-                    if let state = state, !disableParallelChannelReset {
-                        for record in state.invalidatedChannels {
-                            if record.validityMarker != currentValidityMarker {
-                                if let peer = transaction.getPeer(record.peerId) {
-                                    invalidatedChannels.append((peer, record.pts))
-                                }
-                            }
-                        }
-                    }
-
-                    return (state, invalidatedChannels, disableParallelChannelReset)
+                return postbox.transaction { transaction -> (AuthorizedAccountState?, [(peer: Peer, pts: Int32?)], [(peer: Peer, pts: Int32?)], Bool) in
+                    let read = MainAppPollRead(transaction: transaction, currentValidityMarker: currentValidityMarker)
+                    let _ = ptsTotalLimitBox.swap(read.ptsTotalLimit)
+                    return (read.state, read.invalidatedChannels, read.recordedChannels, read.disablesParallelChannelReset)
                 }
                 |> deliverOn(self.queue)
-                |> mapToSignal { [weak self] state, invalidatedChannels, disableParallelChannelReset -> Signal<DifferenceOutcome, NoError> in
+                |> mapToSignal { [weak self] state, invalidatedChannels, recordedChannels, disableParallelChannelReset -> Signal<DifferenceOutcome, NoError> in
                     if let state = state, let authorizedState = state.state {
                         // pts_total_limit (audit Q14) goes with every getDifference, slices included: a gap larger than the
                         // limit answers differenceTooLong on the first call (`requestDifference` sends it with flags.0).
@@ -712,6 +767,17 @@ public final class AccountStateManager {
                             }, possiblyDeliveredMessagesUniqueIds: {
                                 return self?.removePossiblyDeliveredMessagesUniqueIds ?? Dictionary()
                             })
+                            |> mapToSignal { outcome -> Signal<DifferenceOutcome, NoError> in
+                                // With the parallel reset off, the channels a refused replay recorded are reset in a step
+                                // of their own after the difference (owner, 2026-11-04: "Own inline step (Recommended)").
+                                if recordedChannels.isEmpty {
+                                    return .single(outcome)
+                                }
+                                return resetRecordedChannelsInline(accountPeerId: accountPeerId, postbox: postbox, network: network, replayer: replayer, channels: recordedChannels)
+                                |> map { _ -> DifferenceOutcome in
+                                    return outcome
+                                }
+                            }
                         }
                     } else {
                         let appliedState = network.request(Api.functions.updates.getState())
@@ -774,7 +840,15 @@ public final class AccountStateManager {
             }
         }
 
+        /// The core path's poll of one channel by the notification extension (`syncCoreStandalonePollChannel`).
+        func standalonePollChannel(peerId: PeerId) -> Signal<Never, NoError> {
+            return self.syncCoreStandalonePollChannel(peerId: peerId)
+        }
+
         public func standalonePollDifference() -> Signal<Bool, NoError> {
+            if self.core != nil {
+                return self.syncCoreStandalonePoll()
+            }
             let queue = self.queue
 
             return self.fetchAndApplyDifference(policy: .notificationExtension)
@@ -805,6 +879,99 @@ public final class AccountStateManager {
             }
         }
         
+        /// The core path's extension poll: the extension's core polls to the cycle's end, paging a slice's rest itself,
+        /// so the answer is always done (true); the old path answers false after each slice and is called again.
+        /// Disposed before the end (the extension's time budget, `NotificationService`'s timeout), what runs is
+        /// cancelled (a commit is one Postbox transaction: written whole or not at all) and the next poll starts on a
+        /// new core.
+        private func syncCoreStandalonePoll() -> Signal<Bool, NoError> {
+            return self.syncCoreExtensionRun(value: true, { host, done in
+                // The cycle's end, then the channel resets its differences asked for (Task 8).
+                host.poll(completion: {
+                    host.whenChannelWorkSettled(includingTimers: true, done)
+                })
+            })
+        }
+
+        /// The core path's `standalonePollChannel`: the extension's core polls the channel once (as a too-long push
+        /// without a pts) and commits the answer guarded by the channel's state; done once its channel machine has
+        /// nothing left, a retry's backoff included. A too-long answer is the channel's own, never an account reset.
+        private func syncCoreStandalonePollChannel(peerId: PeerId) -> Signal<Never, NoError> {
+            return self.syncCoreExtensionRun(value: Void(), { [weak self] host, done in
+                guard let self else {
+                    done()
+                    return
+                }
+                self.syncCoreRequestChannelPolls(host, peerIds: [peerId])
+                host.whenChannelWorkSettled(includingTimers: true, done)
+            })
+            |> ignoreValues
+        }
+
+        /// Runs `start` on the extension's core (made on first use) and completes with `value` when it calls back.
+        /// Disposed before then (the extension's time budget, `NotificationService`'s timeout), what runs is cancelled
+        /// (a commit is one Postbox transaction: written whole or not at all) and the next run starts on a new core;
+        /// unless another run still uses the core (each notification has its own budget; M2b's minor M5, the owner,
+        /// 2026-11-03: "Then do the deferred core items"), which then runs on undisturbed and takes the core with it.
+        private func syncCoreExtensionRun<T>(value: T, _ start: @escaping (SyncCoreHost, @escaping () -> Void) -> Void) -> Signal<T, NoError> {
+            let queue = self.queue
+            let host: SyncCoreHost
+            if let current = self.extensionCore {
+                host = current
+            } else {
+                host = SyncCoreHost(queue: queue, gapWaitTimeout: self.gapWaitTimeout, kind: .notificationExtension)
+                host.impl = self
+                self.extensionCore = host
+            }
+            return Signal { [weak self, weak host] subscriber in
+                let finished = Atomic<Bool>(value: false)
+                // Whether this run counts among the core's runs (`extensionRuns`); it leaves once, finished or not.
+                let joined = Atomic<Bool>(value: false)
+                let leave: () -> Bool = { [weak self, weak host] in
+                    guard joined.swap(false), let self, let host, self.extensionCore === host else {
+                        return false
+                    }
+                    self.extensionRuns -= 1
+                    return self.extensionRuns == 0
+                }
+                queue.async {
+                    guard let host else {
+                        subscriber.putNext(value)
+                        subscriber.putCompletion()
+                        return
+                    }
+                    if let self, self.extensionCore === host {
+                        self.extensionRuns += 1
+                        let _ = joined.swap(true)
+                    }
+                    start(host, {
+                        if finished.swap(true) {
+                            return
+                        }
+                        let _ = leave()
+                        subscriber.putNext(value)
+                        subscriber.putCompletion()
+                    })
+                }
+                return ActionDisposable {
+                    queue.async {
+                        guard !finished.with({ $0 }), let host else {
+                            return
+                        }
+                        if !leave(), let self, self.extensionCore === host {
+                            Logger.shared.log("State", "SyncCoreHost: the extension's poll ended before its cycle did; another run keeps the core")
+                            return
+                        }
+                        Logger.shared.log("State", "SyncCoreHost: the extension's poll ended before its cycle did")
+                        host.tearDown()
+                        if let self, self.extensionCore === host {
+                            self.extensionCore = nil
+                        }
+                    }
+                }
+            }
+        }
+
         func insertDispatchEvents(_ events: AccountFinalStateEvents) {
             if !events.isEmpty {
                 self.operations.insertEvents(id: self.getNextId(), events: events)
@@ -821,6 +988,11 @@ public final class AccountStateManager {
             
             let updatedId: Int32 = self.getNextId()
             
+            if let core = self.core {
+                core.addBarrierSubscriber(id: updatedId, f)
+                return updatedId
+            }
+            
             if self.operations.addBarrierSubscriber(id: updatedId, f) {
                 return updatedId
             }
@@ -831,6 +1003,10 @@ public final class AccountStateManager {
         }
         
         private func removePollCompletion(_ id: Int32) {
+            if let core = self.core {
+                core.removeBarrierSubscriber(id: id)
+                return
+            }
             self.operations.removeBarrierSubscriber(id: id)
         }
         
@@ -957,6 +1133,8 @@ public final class AccountStateManager {
     private let impl: QueueLocalObject<Impl>
     
     public let accountPeerId: PeerId
+    /// The manager runs on the Lean sync core's path (`useLeanSyncCore`), fixed for its life.
+    public let usesLeanSyncCore: Bool
     public let postbox: Postbox
     public let network: Network
     let auxiliaryMethods: AccountAuxiliaryMethods
@@ -964,6 +1142,36 @@ public final class AccountStateManager {
     public var isUpdating: Signal<Bool, NoError> {
         return self.impl.signalWith { impl, subscriber in
             return impl.isUpdating.start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+        }
+    }
+
+    /// What the "Updating…" title waits for (`Account.networkState`): on the core path `isUpdating` until the
+    /// catch-up's first chat-list page is current (M7 decision 4: the remaining channel resets run unseen), on the old
+    /// path `isUpdating`.
+    public var isUpdatingChatList: Signal<Bool, NoError> {
+        if !self.usesLeanSyncCore {
+            return self.isUpdating
+        }
+        return self.impl.signalWith { impl, subscriber in
+            return (combineLatest(impl.isUpdating, impl.chatListCatchingUp)
+            |> map { isUpdating, catchingUp -> Bool in
+                return isUpdating && catchingUp
+            }
+            |> distinctUntilChanged).start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+        }
+    }
+
+    /// The core path's priority machine (M7), for `Tests/StateSync`: whether `background` is held now, its phase, and how
+    /// many holds the cap released.
+    func priorityProbe() -> Signal<(held: Bool, phase: String, capReleases: Int), NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            if let core = impl.core {
+                subscriber.putNext((core.priorityHeld, "\(core.priorityPhase)", core.priorityCapReleases))
+            } else {
+                subscriber.putNext((false, "none", 0))
+            }
+            subscriber.putCompletion()
+            return EmptyDisposable
         }
     }
     
@@ -1146,6 +1354,16 @@ public final class AccountStateManager {
     var isPremiumUpdated: (() -> Void)?
     
     let messagesRemovedContext = MessagesRemovedContext()
+    /// The core path's follow-up skeletons (M7b), shared with its host, for writers outside the host's commits.
+    let refsSkeletons = SyncCoreRefsSkeletons()
+
+    /// On the core path, what `messages`, just stored in this transaction by a writer outside the core's commits (the
+    /// pinned chats' sync), reference and the store lacks becomes a persisted follow-up (M7b). Nothing on the old path.
+    func registerStoredReferences(transaction: Transaction, messages: [StoreMessage]) {
+        if self.usesLeanSyncCore {
+            syncCoreRegisterReferences(transaction: transaction, messages: messages, openPeers: Set(), skeletons: self.refsSkeletons)
+        }
+    }
     let storyReactionContext = StoryReactionContext()
     let storyRefreshContext = StoryRefreshContext()
     let storyViewRefreshContext = StoryViewRefreshContext()
@@ -1164,19 +1382,23 @@ public final class AccountStateManager {
         network: Network,
         callSessionManager: CallSessionManager?,
         shouldKeepOnlinePresence: Signal<Bool, NoError>,
+        applicationInForeground: Signal<Bool, NoError>? = nil,
         peerInputActivityManager: PeerInputActivityManager?,
         auxiliaryMethods: AccountAuxiliaryMethods,
         ignoresShortSentMessages: Bool,
-        gapWaitTimeout: Double = AccountStateManager.defaultGapWaitTimeout
+        gapWaitTimeout: Double = AccountStateManager.defaultGapWaitTimeout,
+        useLeanSyncCore: Bool = false
     ) {
         let queue = Queue(name: "AccountStateManager")
         
         self.accountPeerId = accountPeerId
+        self.usesLeanSyncCore = useLeanSyncCore
         self.postbox = postbox
         self.network = network
         self.auxiliaryMethods = auxiliaryMethods
         
         let messagesRemovedContext = self.messagesRemovedContext
+        let refsSkeletons = self.refsSkeletons
         let storyReactionContext = self.storyReactionContext
         let storyRefreshContext = self.storyRefreshContext
         let storyViewRefreshContext = self.storyViewRefreshContext
@@ -1194,6 +1416,7 @@ public final class AccountStateManager {
                 network: network,
                 callSessionManager: callSessionManager,
                 shouldKeepOnlinePresence: shouldKeepOnlinePresence,
+                applicationInForeground: applicationInForeground ?? shouldKeepOnlinePresence,
                 peerInputActivityManager: peerInputActivityManager,
                 auxiliaryMethods: auxiliaryMethods,
                 ignoresShortSentMessages: ignoresShortSentMessages,
@@ -1206,7 +1429,9 @@ public final class AccountStateManager {
                 messagesRemovedContext: messagesRemovedContext,
                 storyReactionContext: storyReactionContext,
                 storyRefreshContext: storyRefreshContext,
-                storyViewRefreshContext: storyViewRefreshContext
+                storyViewRefreshContext: storyViewRefreshContext,
+                useLeanSyncCore: useLeanSyncCore,
+                refsSkeletons: refsSkeletons
             )
         })
         
@@ -1246,6 +1471,171 @@ public final class AccountStateManager {
         }
     }
     
+    /// On the core path, a view watches the channel: the channel machine polls it while any view does (the first poll
+    /// after 1 s, then every answer's `timeout ?? 30` s), and commits what it gets (M3 Task 7).
+    func channelWatched(_ peerId: PeerId) {
+        self.impl.with { impl in
+            impl.core?.feedChannel(.watched(channel: SyncCoreChannelId(peerId.id._internalGetInt64Value())))
+        }
+    }
+
+    /// On the core path, a channel chat is opened: a sighting (an excluded channel is the account's again) and a poll
+    /// at once.
+    func channelOpened(_ peerId: PeerId) {
+        self.impl.with { impl in
+            impl.core?.feedChannel(.opened(channel: SyncCoreChannelId(peerId.id._internalGetInt64Value())))
+        }
+    }
+
+    /// On the core path, the chat-list holes the views show now (`ManagedChatListHoles`): the chat-list machine fills
+    /// them, one page at a time, the highest first (M4).
+    func showChatListHoles(_ entries: [ChatListHolesEntry]) {
+        self.impl.with { impl in
+            impl.core?.showChatListHoles(entries)
+        }
+    }
+
+    /// On the core path, the topic-list holes the views show now (`managedForumTopicListHoles`): the topic lists'
+    /// machine fills them, one page per peer, at most three at once (M5c).
+    func showTopicListHoles(_ entries: [ForumTopicListHolesEntry]) {
+        self.impl.with { impl in
+            impl.core?.showTopicListHoles(entries)
+        }
+    }
+
+    /// On the core path, the read-state operations the store holds now, the chats' (`managedSynchronizePeerReadStates`)
+    /// or the threads' (`managedThreadReadPushes`, `threads`): the read state's machine runs them, at most three at once
+    /// (M6a).
+    func showReadStates(_ stored: [SyncCoreReadStateSlot: SyncCoreReadStateStored], threads: Bool) {
+        self.impl.with { impl in
+            impl.core?.showReadStates(stored, threads: threads)
+        }
+    }
+
+    /// On the core path, an operation log's entries as they stand, and the loop's request code (`syncCoreOutboxLoop`):
+    /// the outbox's machine runs them, at most three at once (M6b).
+    func showOutboxEntries(tag: SyncCoreOutboxTag, entries: [SyncCoreOutboxStoredEntry], flush: Bool, runner: SyncCoreOutboxRunner) {
+        self.impl.with { impl in
+            impl.core?.showOutboxEntries(tag: tag, entries: entries, flush: flush, runner: runner)
+        }
+    }
+
+    /// On the core path, an operation log's loop stopped: the outbox's machine forgets its slots (M6b).
+    func stopOutbox(tag: SyncCoreOutboxTag) {
+        self.impl.with { impl in
+            impl.core?.stopOutbox(tag: tag)
+        }
+    }
+
+    /// The account's `PendingMessageReferences` (`AccountViewTracker`): on the core path the reference follow-ups register
+    /// their skeletons there from the first commit on (M7b).
+    func setPendingMessageReferences(_ references: PendingMessageReferences) {
+        self.impl.with { impl in
+            impl.core?.setPendingMessageReferences(references)
+        }
+    }
+
+    /// On the core path, the history holes the views show now (`ManagedMessageHistoryHoles`): the history machine fills
+    /// them (M5).
+    func showHistoryHoles(_ entries: Set<MessageHistoryHolesViewEntry>, pendingReferences: PendingMessageReferences?) {
+        self.impl.with { impl in
+            impl.core?.showHistoryHoles(entries, pendingReferences: pendingReferences)
+        }
+    }
+
+    /// On the core path, a peer's history was cleared (`resetPeerHoles`): the history machine ends its entries' pauses
+    /// (M5, the final review's M-4), as the old path's `ManagedMessageHistoryHolesContext.resetPeer` forgets them.
+    func resetHistoryPeer(_ peerId: PeerId) {
+        self.impl.with { impl in
+            impl.core?.resetHistoryPeer(peerId)
+        }
+    }
+
+    /// On the core path, the preloader's holes now (`ChatHistoryPreloadManager`): the history machine fills them in its
+    /// three preload slots (M5, H-g).
+    func showPreloadHoles(_ entries: [MessageHistoryHolesViewEntry]) {
+        self.impl.with { impl in
+            impl.core?.showPreloadHoles(entries)
+        }
+    }
+
+    /// On the core path, an open thread's hole now (`ReplyThreadHistoryContext`, by its `context` number; nil when it has
+    /// none or closes): the history machine fills it for the thread source (M5, H-f).
+    func showThreadHole(context: Int, entry: MessageHistoryHolesViewEntry?) {
+        self.impl.with { impl in
+            impl.core?.showThreadHole(context: context, entry: entry)
+        }
+    }
+
+    /// On the core path, the thread opener's fill of `entry` by the history machine (M5b's decision 2): its result once
+    /// it commits, nil once it ends for good. `occupied`: the server reported comments in the thread (T-2).
+    func fillOpenerHole(_ entry: MessageHistoryHolesViewEntry, occupied: Bool) -> Signal<FetchMessageHistoryHoleResult?, NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            if let core = impl.core {
+                core.fillOpenerHole(entry, occupied: occupied, completion: { result in
+                    subscriber.putNext(result)
+                    subscriber.putCompletion()
+                })
+            } else {
+                subscriber.putNext(nil)
+                subscriber.putCompletion()
+            }
+            return EmptyDisposable
+        }
+    }
+
+    /// On the core path, the shared-media list's fill of `entry` by the history machine (M5b's decision 4, the sparse
+    /// source): its result once it commits, nil once it ends for good.
+    func fillSparseHole(_ entry: MessageHistoryHolesViewEntry) -> Signal<FetchMessageHistoryHoleResult?, NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            if let core = impl.core {
+                core.fillSparseHole(entry, completion: { result in
+                    subscriber.putNext(result)
+                    subscriber.putCompletion()
+                })
+            } else {
+                subscriber.putNext(nil)
+                subscriber.putCompletion()
+            }
+            return EmptyDisposable
+        }
+    }
+
+    /// On the core path, a channel view's revalidation batches now (`HistoryViewStateValidationContexts`, by its view id;
+    /// empty when the view goes): the history machine validates them for the validation source (M5b).
+    func showHistoryValidations(view: Int32, batches: [SyncCoreHistoryValidation]) {
+        self.impl.with { impl in
+            impl.core?.showHistoryValidations(view: view, batches: batches)
+        }
+    }
+
+    /// A view stops watching the channel; the last one's leaving stops its polls.
+    func channelUnwatched(_ peerId: PeerId) {
+        self.impl.with { impl in
+            impl.core?.feedChannel(.unwatched(channel: SyncCoreChannelId(peerId.id._internalGetInt64Value())))
+        }
+    }
+
+    /// On the core path, the channel machine's polls of `peerId` as they are answered: each answer's timeout.
+    func channelPolls(peerId: PeerId) -> Signal<Int32, NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            return (impl.channelPolled.signal()
+            |> filter { $0.0 == peerId }
+            |> map { $0.1 }).start(next: subscriber.putNext)
+        }
+    }
+
+    /// On the core path, the history machine's commits that wrote the thread `threadId` of `peerId`: its messages stored,
+    /// its holes closed (F-2). The thread's view takes its holes from `ReplyThreadHistoryContext`, which reads them again.
+    func historyThreadCommits(peerId: PeerId, threadId: Int64) -> Signal<Void, NoError> {
+        let thread = PeerAndBoundThreadId(peerId: peerId, threadId: threadId)
+        return self.impl.signalWith { impl, subscriber in
+            return (impl.historyThreadCommitted.signal()
+            |> filter { $0 == thread }
+            |> map { _ in Void() }).start(next: subscriber.putNext)
+        }
+    }
+
     func addReplayAsynchronouslyBuiltFinalState(_ finalState: AccountFinalState) -> Signal<Bool, NoError> {
         return self.impl.signalWith { impl, subscriber in
             return impl.addReplayAsynchronouslyBuiltFinalState(finalState).start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
@@ -1402,6 +1792,70 @@ public final class AccountStateManager {
         }
     }
     
+    /// On the core path, the app's core's recording (`SyncCoreRecorder`) as JSON, structure only, for a bug report;
+    /// nil on the old path.
+    public func syncCoreRecording() -> Signal<Data?, NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            subscriber.putNext(impl.core?.recorder.json())
+            subscriber.putCompletion()
+            return EmptyDisposable
+        }
+    }
+
+    /// On the core path, completes once the channel machine has no request, commit or read running and nothing queued
+    /// (at once on the old path): `Tests/StateSync`'s drain, as the channel machine works beside the operation queue.
+    /// `includingTimers`: a retry's backoff (and a view poll's wait) counts as work too.
+    func channelWorkSettled(includingTimers: Bool = false) -> Signal<Void, NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            if let core = impl.core {
+                core.whenChannelWorkSettled(includingTimers: includingTimers) {
+                    subscriber.putNext(Void())
+                    subscriber.putCompletion()
+                }
+            } else {
+                subscriber.putNext(Void())
+                subscriber.putCompletion()
+            }
+            return EmptyDisposable
+        }
+    }
+
+    /// Completes once a fill of `entry` by the history machine ends (its commit, applied, stale or guarded, or a definite
+    /// failure): `Tests/StateSync`.
+    /// On the old path, at once.
+    func historyFillEnded(_ entry: MessageHistoryHolesViewEntry) -> Signal<Void, NoError> {
+        return self.impl.signalWith { impl, subscriber in
+            if let core = impl.core {
+                core.whenHistoryFillEnded(entry) {
+                    subscriber.putNext(Void())
+                    subscriber.putCompletion()
+                }
+            } else {
+                subscriber.putNext(Void())
+                subscriber.putCompletion()
+            }
+            return EmptyDisposable
+        }
+    }
+
+    /// `f` with the app's core's recorder (nil on the old path), on the manager's queue: `Tests/StateSync`.
+    func withSyncCoreRecorder<R>(_ f: @escaping (SyncCoreRecorder?) -> R) -> R {
+        return self.impl.syncWith { impl in
+            return f(impl.core?.recorder)
+        }
+    }
+
+    /// The notification extension's poll of one channel: `standalonePollChannelOnce` on the old path; on the core path
+    /// the extension's core polls and commits it, never resetting the account (M3 Task 8).
+    public func standalonePollChannel(peerId: PeerId) -> Signal<Never, NoError> {
+        if !self.usesLeanSyncCore {
+            return standalonePollChannelOnce(accountPeerId: self.accountPeerId, postbox: self.postbox, network: self.network, peerId: peerId, stateManager: self)
+        }
+        return self.impl.signalWith { impl, subscriber in
+            return impl.standalonePollChannel(peerId: peerId).start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
+        }
+    }
+
     public func standalonePollDifference() -> Signal<Bool, NoError> {
         return self.impl.signalWith { impl, subscriber in
             return impl.standalonePollDifference().start(next: subscriber.putNext, error: subscriber.putError, completed: subscriber.putCompletion)
@@ -1657,5 +2111,35 @@ public func messagesForNotification(transaction: Transaction, id: MessageId, alw
         return (resultMessages, isUnread, sound, displayContents, threadData)
     } else {
         return (alwaysReturnMessage ? resultMessages : [], false, sound, displayContents, threadData)
+    }
+}
+
+/// The channels a refused difference replay recorded (`recordRefusedInlineChannelResets`), reset in a step of their own
+/// with `ios_disable_parallel_channel_reset_v2` set, where the main app's poll reads no other record and resets no channel
+/// in parallel: one `resetChannels` over a snapshot of them, replayed verified in its own transaction, which also drops
+/// their records. Refused (a channel moved meanwhile), it writes nothing and the records stay, so the next poll resets
+/// them again: nothing is given up. Old seed 1 of the iterate gate; owner, 2026-11-04: "Own inline step (Recommended)".
+/// The reset's events are not delivered (a channel reset's are its read state and messages, which views read from the
+/// store).
+func resetRecordedChannelsInline(accountPeerId: PeerId, postbox: Postbox, network: Network, replayer: FinalStateReplayer, channels: [(peer: Peer, pts: Int32?)]) -> Signal<Bool, NoError> {
+    let peers = channels.map { $0.peer }
+    let peerIds = Set(peers.map { $0.id })
+    return postbox.transaction { transaction -> AccountMutableState in
+        return initialStateWithPeerIds(transaction, peerIds: peerIds, activeChannelIds: Set(), referencedReplyMessageIds: ReferencedReplyMessageIds(), referencedGeneralMessageIds: Set(), peerIdsRequiringLocalChatState: Set(), locallyGeneratedMessageTimestamps: [:], storedStories: [:])
+    }
+    |> mapToSignal { state -> Signal<AccountMutableState, NoError> in
+        return resetChannels(accountPeerId: accountPeerId, postbox: postbox, network: network, peers: peers, state: state)
+    }
+    |> mapToSignal { state -> Signal<Bool, NoError> in
+        return postbox.transaction { transaction -> Bool in
+            let replayed = replayer.applyReplay(AccountFinalState(state: state, shouldPoll: false, incomplete: false, discard: false), policy: .verified, removePossiblyDeliveredMessagesUniqueIds: [:], transaction: transaction)
+            if replayed != nil, let accountState = transaction.getState() as? AuthorizedAccountState {
+                transaction.setState(accountState.withInvalidatedChannels(accountState.invalidatedChannels.filter { record in
+                    return !(record.validityMarker == refusedReplayChannelResetMarker && peerIds.contains(record.peerId))
+                }))
+            }
+            Logger.shared.log("State", "recorded channels \(peerIds.sorted()) reset inline: \(replayed != nil ? "applied" : "refused, kept for the next poll")")
+            return replayed != nil
+        }
     }
 }

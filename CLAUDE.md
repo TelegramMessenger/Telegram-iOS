@@ -98,6 +98,16 @@ subsystem guides name. `PresentationStrings` cannot be built in a test process (
 `PresentationStrings.data`), so keep a decision under test strings-free. The RichTextEditor SwiftPM package keeps its
 own suite (`swift test` / `Scripts/iostest.sh`). Most modules still have no tests.
 
+### Verification runs: minutes, and no release build for compiler crashes
+
+A change is verified with the debug build and the tests, not with a local `release_sim_arm64`, `-Osize`/WMO or
+`release_arm64` build whose only purpose is to catch a release-only compiler crash (such as the SimplifyCFG one
+below): CI's release build catches those, and a local one costs 15-25 minutes. Build release locally when the change
+is itself release-only: the framework export lists (a new extension, app library or framework; `Telegram/CLAUDE.md`),
+per-module `-O` code or anything measured at release optimization (size, timing), or a signed build for a device.
+Gates are sized to finish in minutes (seed counts of hundreds, not thousands; a 20-run loop only for an ordering
+change), and anything that needs no iOS runs natively on the Mac.
+
 ### Updating the running simulator after a rebuild (whole-`.app` copy)
 
 `simctl install` will NOT replace an already-installed app when the build number is unchanged (installd keeps a hard-link cache), so a rebuilt binary silently doesn't take effect. **Preferred fix: copy the whole freshly-built `.app` over the installed bundle in place.** This is more robust than swapping only the `Frameworks/TelegramUIFramework` binary (no risk of app↔framework version skew), and it preserves the account/login because the **data container is a separate path** (`.../data/Containers/Data/Application/<uuid>/`, keyed by bundle id) — only the **bundle** container is replaced, and the install-DB entry stays valid since the path + bundle id are unchanged.
@@ -226,6 +236,10 @@ subsystem from elsewhere.
   `submodules/TelegramCore/Sources/State/CLAUDE.md`, and the map [`docs/state-sync.md`](docs/state-sync.md). **The
   rule is that nothing in it gives up on an error** (logout aside; the guide names today's exceptions), and the
   notification extension never resets the account.
+- **Lean sync core** (Lean 4 compiled to C and linked into TelegramCore; its proofs, bindings generator, stdlib
+  shaker and vendored runtime): `submodules/TelegramCore/SyncCore/CLAUDE.md`; the design is
+  [`docs/superpowers/specs/2026-10-26-lean-sync-core-design.md`](docs/superpowers/specs/2026-10-26-lean-sync-core-design.md).
+  Every app build checks its proofs and its size budget; the first build downloads the pinned Lean release (562 MB).
 - **Rich-text messages, InstantPage V2**: `submodules/InstantPageUI/CLAUDE.md`,
   [`docs/instantpage-richtext.md`](docs/instantpage-richtext.md).
 - **Message widgets** (incl. `ChatMessageWidgetBubbleContentNode`):

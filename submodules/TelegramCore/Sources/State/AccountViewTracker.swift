@@ -462,10 +462,10 @@ public final class AccountViewTracker {
         self.account = account
         self.accountPeerId = account.peerId
         
-        self.historyViewStateValidationContexts = HistoryViewStateValidationContexts(queue: self.queue, postbox: account.postbox, network: account.network, accountPeerId: account.peerId)
+        self.historyViewStateValidationContexts = HistoryViewStateValidationContexts(queue: self.queue, postbox: account.postbox, network: account.network, accountPeerId: account.peerId, stateManager: account.stateManager)
         self.widgetPublicDataPolling = WidgetPublicDataPolling(queue: self.queue, postbox: account.postbox, network: account.network)
         
-        self.chatHistoryPreloadManager = ChatHistoryPreloadManager(postbox: account.postbox, network: account.network, accountPeerId: account.peerId, networkState: account.networkState, preloadItemsSignal: self.chatListPreloadItems.get() |> distinctUntilChanged |> map { Array($0) })
+        self.chatHistoryPreloadManager = ChatHistoryPreloadManager(postbox: account.postbox, network: account.network, accountPeerId: account.peerId, networkState: account.networkState, preloadItemsSignal: self.chatListPreloadItems.get() |> distinctUntilChanged |> map { Array($0) }, stateManager: account.stateManager)
         
         self.externallyUpdatedPeerIdDisposable.set((account.stateManager.externallyUpdatedPeerIds
         |> deliverOn(self.queue)).start(next: { [weak self] peerIds in
@@ -1913,7 +1913,29 @@ public final class AccountViewTracker {
                     self.channelPollingContexts[peerId] = context
                 }
                 
-                if context.subscribers.isEmpty {
+                if context.subscribers.isEmpty, let account = self.account, account.stateManager.usesLeanSyncCore {
+                    // The core path (M3 Task 7): opening the chat is a sighting (an excluded channel is the account's
+                    // again) and polls at once; then the channel machine polls the watched channel per answer's
+                    // timeout and commits each answer. Its answers mark the channel polled for their timeout, as
+                    // `keepPollingChannel`'s do.
+                    let queue = self.queue
+                    Logger.shared.log("AccountViewTracker", "polledChannel: \(peerId) open and watch")
+                    account.stateManager.channelOpened(peerId)
+                    account.stateManager.channelWatched(peerId)
+                    context.disposable.set((account.stateManager.channelPolls(peerId: peerId)
+                    |> deliverOn(queue)).start(next: { [weak context] timeout in
+                        guard let context = context else {
+                            return
+                        }
+                        context.isUpdated.set(
+                            .single(true)
+                            |> then(
+                                .single(false)
+                                |> delay(Double(timeout), queue: queue)
+                            )
+                        )
+                    }))
+                } else if context.subscribers.isEmpty {
                     if let account = self.account {
                         let queue = self.queue
                         Logger.shared.log("AccountViewTracker", "polledChannel: \(peerId) add keep polling")
@@ -1944,6 +1966,9 @@ public final class AccountViewTracker {
                             if context.subscribers.isEmpty {
                                 Logger.shared.log("AccountViewTracker", "polledChannel: \(peerId) remove keep polling")
                                 context.disposable.set(nil)
+                                if let account = self.account, account.stateManager.usesLeanSyncCore {
+                                    account.stateManager.channelUnwatched(peerId)
+                                }
                             }
                         }
                     }
@@ -2067,7 +2092,8 @@ public final class AccountViewTracker {
                             if isPeerHiddenByCollapsedCommunity(transaction: transaction, peerId: peerId) {
                                 return
                             }
-                            transaction.resetIncomingReadStates([peerId: [Namespaces.Message.Cloud: channelReadStateOnOpenOutsideChatList(peer: transaction.getPeer(peerId))]])
+                            // Nothing unread in it, so no local mark is kept over it, but the helper is every writer's (R-3).
+                            resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, [peerId: [Namespaces.Message.Cloud: channelReadStateOnOpenOutsideChatList(peer: transaction.getPeer(peerId))]], context: "channel opened outside the chat list")
                             if addHole {
                                 resetPeerHoleManagement?(peerId)
                                 transaction.addHole(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))

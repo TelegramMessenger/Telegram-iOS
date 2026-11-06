@@ -42,10 +42,10 @@ private func managedRecentMedia(postbox: Postbox, network: Network, collectionId
     } |> switchToLatest
 }
 
-func managedRecentStickers(postbox: Postbox, network: Network, forceFetch: Bool = false) -> Signal<Void, NoError> {
+/// `once`: the outbox's `.sync` on the core path (M6b, A3), the request sent once (a definite answer ends it).
+func managedRecentStickers(postbox: Postbox, network: Network, forceFetch: Bool = false, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     return managedRecentMedia(postbox: postbox, network: network, collectionId: Namespaces.OrderedItemList.CloudRecentStickers, extractItemId: { RecentMediaItemId($0).mediaId.id }, reverseHashOrder: false, forceFetch: forceFetch, fetch: { hash in
-        return network.request(Api.functions.messages.getRecentStickers(flags: 0, hash: hash))
-        |> retryRequestIfNotFrozen
+        return syncCoreRetryRequestIfNotFrozen(network.request(Api.functions.messages.getRecentStickers(flags: 0, hash: hash)), once: once, logTag: "ManagedRecentStickers", describe: { "messages.getRecentStickers" })
         |> mapToSignal { result -> Signal<[OrderedItemListEntry]?, NoError> in
             guard let result else {
                 return .single(nil)
@@ -69,10 +69,10 @@ func managedRecentStickers(postbox: Postbox, network: Network, forceFetch: Bool 
     })
 }
 
-func managedRecentGifs(postbox: Postbox, network: Network, forceFetch: Bool = false) -> Signal<Void, NoError> {
+/// `once`: the outbox's `.sync` on the core path (M6b, A3), the request sent once (a definite answer ends it).
+func managedRecentGifs(postbox: Postbox, network: Network, forceFetch: Bool = false, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     return managedRecentMedia(postbox: postbox, network: network, collectionId: Namespaces.OrderedItemList.CloudRecentGifs, extractItemId: { RecentMediaItemId($0).mediaId.id }, reverseHashOrder: false, forceFetch: forceFetch, fetch: { hash in
-        return network.request(Api.functions.messages.getSavedGifs(hash: hash))
-            |> retryRequestIfNotFrozen
+        return syncCoreRetryRequestIfNotFrozen(network.request(Api.functions.messages.getSavedGifs(hash: hash)), once: once, logTag: "ManagedRecentStickers", describe: { "messages.getSavedGifs" })
             |> mapToSignal { result -> Signal<[OrderedItemListEntry]?, NoError> in
                 guard let result else {
                     return .single(nil)
@@ -96,10 +96,10 @@ func managedRecentGifs(postbox: Postbox, network: Network, forceFetch: Bool = fa
     })
 }
 
-func managedSavedStickers(postbox: Postbox, network: Network, forceFetch: Bool = false) -> Signal<Void, NoError> {
+/// `once`: the outbox's `.sync` on the core path (M6b, A3), the request sent once (a definite answer ends it).
+func managedSavedStickers(postbox: Postbox, network: Network, forceFetch: Bool = false, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     return managedRecentMedia(postbox: postbox, network: network, collectionId: Namespaces.OrderedItemList.CloudSavedStickers, extractItemId: { RecentMediaItemId($0).mediaId.id }, reverseHashOrder: true, forceFetch: forceFetch, fetch: { hash in
-        return network.request(Api.functions.messages.getFavedStickers(hash: hash))
-            |> retryRequestIfNotFrozen
+        return syncCoreRetryRequestIfNotFrozen(network.request(Api.functions.messages.getFavedStickers(hash: hash)), once: once, logTag: "ManagedRecentStickers", describe: { "messages.getFavedStickers" })
             |> mapToSignal { result -> Signal<[OrderedItemListEntry]?, NoError> in
                 guard let result else {
                     return .single(nil)

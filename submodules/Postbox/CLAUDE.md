@@ -57,3 +57,12 @@ dereference as today, and a later real update for the same id revives it for eve
   entity.
 - Tests belong in `submodules/Postbox/Tests/` on `PostboxFixture` (two messages sharing one media, then an empty
   update).
+
+## A history view read inside a transaction tracks no holes
+
+`Transaction.getMessagesHistoryViewState` builds a real history view and disposes it before the transaction ends. It
+passes `trackHoles: false`: a tracked view's first hole still reached `messageHistoryHolesView` for that instant, and
+the hole managers took it for an open view's and filled it (TelegramCore's core path sent a 100-message fill beside
+every thread open's own, M5b). `isLoading` and the entries do not depend on `trackHoles`, which only gates
+`firstHole()`. Keep any other one-shot view read the same way (`TransactionHistoryViewStateHolesTests`).
+

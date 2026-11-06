@@ -64,7 +64,34 @@ private func withTakenOperation(postbox: Postbox, peerId: PeerId, tag: PeerOpera
         } |> switchToLatest
 }
 
+/// On the core path (the Lean sync core on) the entries go to the outbox's machine, the namespace's one slot merged
+/// against the oldest queued base once the account is not updating (M6b); otherwise each runs here.
 func managedSynchronizeInstalledStickerPacksOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager, namespace: SynchronizeInstalledStickerPacksOperationNamespace) -> Signal<Void, NoError> {
+    if stateManager.usesLeanSyncCore {
+        let outboxTag: SyncCoreOutboxTag
+        switch namespace {
+        case .stickers:
+            outboxTag = .installedStickers
+        case .masks:
+            outboxTag = .installedMasks
+        case .emoji:
+            outboxTag = .installedEmoji
+        }
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: outboxTag, runner: SyncCoreOutboxRunner(pick: .oldest, run: { _, entries, _, attempt in
+            guard let operation = entries.first?.contents as? SynchronizeInstalledStickerPacksOperation else {
+                return .complete()
+            }
+            return stateManager.isUpdating
+            |> filter { !$0 }
+            |> take(1)
+            |> mapToSignal { _ -> Signal<Void, NoError> in
+                return postbox.transaction { transaction -> Signal<Void, NoError> in
+                    return synchronizeInstalledStickerPacks(transaction: transaction, postbox: postbox, network: network, stateManager: stateManager, namespace: namespace, operation: operation, once: attempt)
+                }
+                |> switchToLatest
+            }
+        }))
+    }
     return Signal { _ in
         let tag: PeerOperationLogTag
         switch namespace {
@@ -142,9 +169,12 @@ private enum SynchronizeInstalledStickerPacksError {
     case frozen
 }
 
-private func fetchStickerPack(network: Network, info: StickerPackCollectionInfo) -> Signal<(StickerPackCollectionInfo, [ItemCollectionItem]), NoError> {
-    return network.request(Api.functions.messages.getStickerSet(stickerset: .inputStickerSetID(.init(id: info.id.id, accessHash: info.accessHash)), hash: 0))
-    |> map { result -> (StickerPackCollectionInfo, [ItemCollectionItem]) in
+/// A pack's info and items as the server has them; nil items when the request was definitely refused (a transient error
+/// is asked again, O-6), so the caller keeps the stored items (M6's O-5: a failed fetch wrote an empty item list over
+/// them).
+private func fetchStickerPack(network: Network, info: StickerPackCollectionInfo, once: SyncCoreOutboxAttempt? = nil) -> Signal<(StickerPackCollectionInfo, [ItemCollectionItem]?), NoError> {
+    return requestRetryingTransientErrors(network.request(Api.functions.messages.getStickerSet(stickerset: .inputStickerSetID(.init(id: info.id.id, accessHash: info.accessHash)), hash: 0)), once: once, logTag: "SynchronizeInstalledStickerPacks", describe: { "messages.getStickerSet" })
+    |> map { result -> (StickerPackCollectionInfo, [ItemCollectionItem]?) in
         var items: [ItemCollectionItem] = []
         var updatedInfo = info
         switch result {
@@ -201,18 +231,19 @@ private func fetchStickerPack(network: Network, info: StickerPackCollectionInfo)
         }
         return (updatedInfo, items)
     }
-    |> `catch` { _ -> Signal<(StickerPackCollectionInfo, [ItemCollectionItem]), NoError> in
-        return .single((info, []))
+    |> `catch` { error -> Signal<(StickerPackCollectionInfo, [ItemCollectionItem]?), NoError> in
+        Logger.shared.log("SynchronizeInstalledStickerPacks", "messages.getStickerSet \(info.id.id): \(error.errorCode) \(error.errorDescription ?? ""); the stored items are kept")
+        return .single((info, nil))
     }
 }
 
-private func resolveStickerPacks(network: Network, remoteInfos: [ItemCollectionId: (StickerPackCollectionInfo, Bool)], localInfos: [ItemCollectionId: StickerPackCollectionInfo]) -> Signal<[ItemCollectionId: [ItemCollectionItem]], NoError> {
-    var signals: [Signal<(ItemCollectionId, [ItemCollectionItem]), NoError>] = []
+private func resolveStickerPacks(network: Network, remoteInfos: [ItemCollectionId: (StickerPackCollectionInfo, Bool)], localInfos: [ItemCollectionId: StickerPackCollectionInfo], once: SyncCoreOutboxAttempt? = nil) -> Signal<[ItemCollectionId: [ItemCollectionItem]], NoError> {
+    var signals: [Signal<(ItemCollectionId, [ItemCollectionItem]?), NoError>] = []
     for (id, remoteInfoAndIsStale) in remoteInfos {
         let (remoteInfo, isStale) = remoteInfoAndIsStale
         let localInfo = localInfos[id]
         if localInfo == nil || localInfo!.hash != remoteInfo.hash || isStale {
-            signals.append(fetchStickerPack(network: network, info: remoteInfo)
+            signals.append(fetchStickerPack(network: network, info: remoteInfo, once: once)
             |> map { (info, items) in
                 return (info.id, items)
             })
@@ -222,7 +253,10 @@ private func resolveStickerPacks(network: Network, remoteInfos: [ItemCollectionI
         |> map { result -> [ItemCollectionId: [ItemCollectionItem]] in
             var dict: [ItemCollectionId: [ItemCollectionItem]] = [:]
             for (id, items) in result {
-                dict[id] = items
+                // A pack whose fetch failed is left out: its stored items are kept (O-5).
+                if let items = items {
+                    dict[id] = items
+                }
             }
             return dict
         }
@@ -238,10 +272,10 @@ private struct InstallRemoteStickerPacksResult {
     }
 }
 
-private func installRemoteStickerPacks(network: Network, infos: [StickerPackCollectionInfo]) -> Signal<InstallRemoteStickerPacksResult, NoError> {
+private func installRemoteStickerPacks(postbox: Postbox, network: Network, namespace: SynchronizeInstalledStickerPacksOperationNamespace, infos: [StickerPackCollectionInfo], once: SyncCoreOutboxAttempt? = nil) -> Signal<InstallRemoteStickerPacksResult, NoError> {
     var signals: [Signal<InstallRemoteStickerPacksResult, NoError>] = []
     for info in infos {
-        let install = network.request(Api.functions.messages.installStickerSet(stickerset: .inputStickerSetID(.init(id: info.id.id, accessHash: info.accessHash)), archived: .boolFalse))
+        let install = requestRetryingTransientErrors(network.request(Api.functions.messages.installStickerSet(stickerset: .inputStickerSetID(.init(id: info.id.id, accessHash: info.accessHash)), archived: .boolFalse)), once: once, logTag: "SynchronizeInstalledStickerPacks", describe: { "messages.installStickerSet" })
         |> map { result -> InstallRemoteStickerPacksResult in
             switch result {
             case .stickerSetInstallResultSuccess:
@@ -268,6 +302,18 @@ private func installRemoteStickerPacks(network: Network, infos: [StickerPackColl
                 return InstallRemoteStickerPacksResult(ids: archivedIds, archivedCount: archivedIds.count)
             }
         }
+        |> mapToSignal { result -> Signal<InstallRemoteStickerPacksResult, MTRpcError> in
+            // On the pending syncs' base at once (owner, 2026-11-04: "Store per answer (Recommended)"): the set is
+            // installed, and the sets the server archived to make room are not.
+            return postbox.transaction { transaction -> InstallRemoteStickerPacksResult in
+                noteSynchronizeInstalledStickerPacksAnswer(transaction: transaction, namespace: namespace, .installed(info.id))
+                if !result.ids.isEmpty {
+                    noteSynchronizeInstalledStickerPacksAnswer(transaction: transaction, namespace: namespace, .removed(Array(result.ids)))
+                }
+                return result
+            }
+            |> castError(MTRpcError.self)
+        }
         |> `catch` { _ -> Signal<InstallRemoteStickerPacksResult, NoError> in
             return .single(InstallRemoteStickerPacksResult(ids: Set(), archivedCount: 0))
         }
@@ -284,20 +330,28 @@ private func installRemoteStickerPacks(network: Network, infos: [StickerPackColl
     }
 }
 
-private func removeRemoteStickerPacks(network: Network, infos: [StickerPackCollectionInfo]) -> Signal<Void, NoError> {
+private func removeRemoteStickerPacks(postbox: Postbox, network: Network, namespace: SynchronizeInstalledStickerPacksOperationNamespace, infos: [StickerPackCollectionInfo], once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     if infos.count > 0 {
         if infos.count > 1 {
-            return network.request(Api.functions.messages.toggleStickerSets(flags: 1 << 0, stickersets: infos.map { .inputStickerSetID(.init(id: $0.id.id, accessHash: $0.accessHash)) }))
+            return requestRetryingTransientErrors(network.request(Api.functions.messages.toggleStickerSets(flags: 1 << 0, stickersets: infos.map { .inputStickerSetID(.init(id: $0.id.id, accessHash: $0.accessHash)) })), once: once, logTag: "SynchronizeInstalledStickerPacks", describe: { "messages.toggleStickerSets" })
             |> mapToSignal { _ -> Signal<Void, MTRpcError> in
-                return .single(Void())
+                // On the pending syncs' base at once (owner, 2026-11-04: "Store per answer (Recommended)").
+                return postbox.transaction { transaction -> Void in
+                    noteSynchronizeInstalledStickerPacksAnswer(transaction: transaction, namespace: namespace, .removed(infos.map { $0.id }))
+                }
+                |> castError(MTRpcError.self)
             }
             |> `catch` { _ -> Signal<Void, NoError> in
                 return .single(Void())
             }
         } else if let info = infos.first {
-            return network.request(Api.functions.messages.uninstallStickerSet(stickerset: .inputStickerSetID(.init(id: info.id.id, accessHash: info.accessHash))))
+            return requestRetryingTransientErrors(network.request(Api.functions.messages.uninstallStickerSet(stickerset: .inputStickerSetID(.init(id: info.id.id, accessHash: info.accessHash)))), once: once, logTag: "SynchronizeInstalledStickerPacks", describe: { "messages.uninstallStickerSet" })
             |> mapToSignal { _ -> Signal<Void, MTRpcError> in
-                return .single(Void())
+                // On the pending syncs' base at once (owner, 2026-11-04: "Store per answer (Recommended)").
+                return postbox.transaction { transaction -> Void in
+                    noteSynchronizeInstalledStickerPacksAnswer(transaction: transaction, namespace: namespace, .removed(infos.map { $0.id }))
+                }
+                |> castError(MTRpcError.self)
             }
             |> `catch` { _ -> Signal<Void, NoError> in
                 return .single(Void())
@@ -307,20 +361,28 @@ private func removeRemoteStickerPacks(network: Network, infos: [StickerPackColle
     return .single(Void())
 }
 
-private func archiveRemoteStickerPacks(network: Network, infos: [StickerPackCollectionInfo]) -> Signal<Void, NoError> {
+private func archiveRemoteStickerPacks(postbox: Postbox, network: Network, namespace: SynchronizeInstalledStickerPacksOperationNamespace, infos: [StickerPackCollectionInfo], once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     if infos.count > 0 {
         if infos.count > 1 {
-            return network.request(Api.functions.messages.toggleStickerSets(flags: 1 << 1, stickersets: infos.map { .inputStickerSetID(.init(id: $0.id.id, accessHash: $0.accessHash)) }))
+            return requestRetryingTransientErrors(network.request(Api.functions.messages.toggleStickerSets(flags: 1 << 1, stickersets: infos.map { .inputStickerSetID(.init(id: $0.id.id, accessHash: $0.accessHash)) })), once: once, logTag: "SynchronizeInstalledStickerPacks", describe: { "messages.toggleStickerSets" })
             |> mapToSignal { _ -> Signal<Void, MTRpcError> in
-                return .single(Void())
+                // On the pending syncs' base at once (owner, 2026-11-04: "Store per answer (Recommended)").
+                return postbox.transaction { transaction -> Void in
+                    noteSynchronizeInstalledStickerPacksAnswer(transaction: transaction, namespace: namespace, .removed(infos.map { $0.id }))
+                }
+                |> castError(MTRpcError.self)
             }
             |> `catch` { _ -> Signal<Void, NoError> in
                 return .single(Void())
             }
         } else if let info = infos.first {
-            return network.request(Api.functions.messages.installStickerSet(stickerset: .inputStickerSetID(.init(id: info.id.id, accessHash: info.accessHash)), archived: .boolTrue))
+            return requestRetryingTransientErrors(network.request(Api.functions.messages.installStickerSet(stickerset: .inputStickerSetID(.init(id: info.id.id, accessHash: info.accessHash)), archived: .boolTrue)), once: once, logTag: "SynchronizeInstalledStickerPacks", describe: { "messages.installStickerSet" })
             |> mapToSignal { _ -> Signal<Void, MTRpcError> in
-                return .single(Void())
+                // On the pending syncs' base at once (owner, 2026-11-04: "Store per answer (Recommended)").
+                return postbox.transaction { transaction -> Void in
+                    noteSynchronizeInstalledStickerPacksAnswer(transaction: transaction, namespace: namespace, .removed(infos.map { $0.id }))
+                }
+                |> castError(MTRpcError.self)
             }
             |> `catch` { _ -> Signal<Void, NoError> in
                 return .single(Void())
@@ -330,7 +392,7 @@ private func archiveRemoteStickerPacks(network: Network, infos: [StickerPackColl
     return .single(Void())
 }
 
-private func reorderRemoteStickerPacks(network: Network, namespace: SynchronizeInstalledStickerPacksOperationNamespace, ids: [ItemCollectionId]) -> Signal<Void, NoError> {
+private func reorderRemoteStickerPacks(postbox: Postbox, network: Network, namespace: SynchronizeInstalledStickerPacksOperationNamespace, ids: [ItemCollectionId], once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     var flags: Int32 = 0
     switch namespace {
         case .stickers:
@@ -340,7 +402,15 @@ private func reorderRemoteStickerPacks(network: Network, namespace: SynchronizeI
         case .emoji:
             flags |= (1 << 1)
     }
-    return network.request(Api.functions.messages.reorderStickerSets(flags: flags, order: ids.map { $0.id }))
+    return requestRetryingTransientErrors(network.request(Api.functions.messages.reorderStickerSets(flags: flags, order: ids.map { $0.id })), once: once, logTag: "SynchronizeInstalledStickerPacks", describe: { "messages.reorderStickerSets" })
+        |> mapToSignal { result -> Signal<Api.Bool, MTRpcError> in
+            // On the pending syncs' base at once (owner, 2026-11-04: "Store per answer (Recommended)").
+            return postbox.transaction { transaction -> Api.Bool in
+                noteSynchronizeInstalledStickerPacksAnswer(transaction: transaction, namespace: namespace, .reordered(ids))
+                return result
+            }
+            |> castError(MTRpcError.self)
+        }
         |> `catch` { _ -> Signal<Api.Bool, NoError> in
             return .single(.boolFalse)
         }
@@ -349,7 +419,7 @@ private func reorderRemoteStickerPacks(network: Network, namespace: SynchronizeI
         }
 }
 
-private func synchronizeInstalledStickerPacks(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, namespace: SynchronizeInstalledStickerPacksOperationNamespace, operation: SynchronizeInstalledStickerPacksOperation) -> Signal<Void, NoError> {
+private func synchronizeInstalledStickerPacks(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, namespace: SynchronizeInstalledStickerPacksOperationNamespace, operation: SynchronizeInstalledStickerPacksOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     let collectionNamespace: ItemCollectionId.Namespace
     switch namespace {
     case .stickers:
@@ -371,7 +441,8 @@ private func synchronizeInstalledStickerPacks(transaction: Transaction, postbox:
             network: network,
             stateManager: stateManager,
             namespace: namespace,
-            operation: operation
+            operation: operation,
+            once: once
         )
     }
     
@@ -384,13 +455,14 @@ private func synchronizeInstalledStickerPacks(transaction: Transaction, postbox:
             network: network,
             stateManager: stateManager,
             namespace: namespace,
-            operation: operation
+            operation: operation,
+            once: once
         )
     }
     
-    var fetchSignals: [Signal<(StickerPackCollectionInfo, [ItemCollectionItem]), NoError>] = []
+    var fetchSignals: [Signal<(StickerPackCollectionInfo, [ItemCollectionItem]?), NoError>] = []
     for info in locallyAddedInfos {
-        fetchSignals.append(fetchStickerPack(network: network, info: info))
+        fetchSignals.append(fetchStickerPack(network: network, info: info, once: once))
     }
     let fetchedPacks = combineLatest(fetchSignals)
     
@@ -399,6 +471,10 @@ private func synchronizeInstalledStickerPacks(transaction: Transaction, postbox:
         return postbox.transaction { transaction -> Signal<Void, NoError> in
             var currentInfos = transaction.getItemCollectionsInfos(namespace: collectionNamespace).map { $0.1 as! StickerPackCollectionInfo }
             for (info, items) in fetchedPacks {
+                // A pack whose fetch failed keeps its stored items (O-5).
+                guard let items = items else {
+                    continue
+                }
                 if let index = currentInfos.firstIndex(where: { $0.id == info.id }) {
                     currentInfos[index] = info
                     transaction.replaceItemCollectionItems(collectionId: info.id, items: items)
@@ -412,7 +488,8 @@ private func synchronizeInstalledStickerPacks(transaction: Transaction, postbox:
                 network: network,
                 stateManager: stateManager,
                 namespace: namespace,
-                operation: operation
+                operation: operation,
+                once: once
             )
         }
         |> switchToLatest
@@ -474,7 +551,7 @@ func debugFetchAllStickers(account: Account) -> Signal<Never, NoError> {
 
 #endif*/
 
-private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, namespace: SynchronizeInstalledStickerPacksOperationNamespace, operation: SynchronizeInstalledStickerPacksOperation) -> Signal<Void, NoError> {
+private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, namespace: SynchronizeInstalledStickerPacksOperationNamespace, operation: SynchronizeInstalledStickerPacksOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     let collectionNamespace: ItemCollectionId.Namespace
     switch namespace {
     case .stickers:
@@ -491,15 +568,20 @@ private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, 
     let request: Signal<Api.messages.AllStickers, MTRpcError>
     switch namespace {
     case .stickers:
-        request = network.request(Api.functions.messages.getAllStickers(hash: initialLocalHash))
+        request = requestRetryingTransientErrors(network.request(Api.functions.messages.getAllStickers(hash: initialLocalHash)), once: once, logTag: "SynchronizeInstalledStickerPacks", describe: { "messages.getAllStickers" })
     case .masks:
-        request = network.request(Api.functions.messages.getMaskStickers(hash: initialLocalHash))
+        request = requestRetryingTransientErrors(network.request(Api.functions.messages.getMaskStickers(hash: initialLocalHash)), once: once, logTag: "SynchronizeInstalledStickerPacks", describe: { "messages.getMaskStickers" })
     case .emoji:
-        request = network.request(Api.functions.messages.getEmojiStickers(hash: initialLocalHash))
+        request = requestRetryingTransientErrors(network.request(Api.functions.messages.getEmojiStickers(hash: initialLocalHash)), once: once, logTag: "SynchronizeInstalledStickerPacks", describe: { "messages.getEmojiStickers" })
     }
     
+    // `request` asks a transient error again with the backoff; a definite answer (FROZEN_METHOD_INVALID among them)
+    // ends the operation, logged (M6's O-6: `retryRequestIfNotFrozen` asked every other definite answer again for ever).
     let sequence = request
-    |> retryRequestIfNotFrozen
+    |> map(Optional.init)
+    |> `catch` { _ -> Signal<Api.messages.AllStickers?, NoError> in
+        return .single(nil)
+    }
     |> mapError { _ -> SynchronizeInstalledStickerPacksError in
     }
     |> mapToSignal { result -> Signal<Void, SynchronizeInstalledStickerPacksError> in
@@ -519,8 +601,11 @@ private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, 
             let localCollectionIds = Set(localCollectionOrder)
             
             var remoteCollectionInfos: [StickerPackCollectionInfo] = []
+            // Whether the answer lists the server's sets (not `allStickersNotModified`, which stands for the app's own).
+            var listsServerSets = false
             switch result {
                 case let .allStickers(allStickersData):
+                    listsServerSets = true
                     let sets = allStickersData.sets
                     for apiSet in sets {
                         let info = StickerPackCollectionInfo(apiSet: apiSet, namespace: collectionNamespace)
@@ -550,7 +635,7 @@ private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, 
                     for (id, info) in remoteInfos {
                         resolveRemoteInfos[id] = (info, false)
                     }
-                    return resolveStickerPacks(network: network, remoteInfos: resolveRemoteInfos, localInfos: localInfos)
+                    return resolveStickerPacks(network: network, remoteInfos: resolveRemoteInfos, localInfos: localInfos, once: once)
                     |> mapError { _ -> SynchronizeInstalledStickerPacksError in
                     }
                     |> mapToSignal { replaceItems -> Signal<Void, SynchronizeInstalledStickerPacksError> in
@@ -559,6 +644,7 @@ private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, 
                             if localCollectionIds.isEmpty {
                                 var incrementalSignal = postbox.transaction { transaction -> Void in
                                     transaction.replaceItemCollectionInfos(namespace: collectionNamespace, itemCollectionInfos: remoteCollectionInfos.map { ($0.id, $0) })
+                                    moveSynchronizeInstalledStickerPacksBase(transaction: transaction, namespace: namespace, to: remoteCollectionOrder)
                                     for id in localCollectionIds.subtracting(remoteCollectionIds) {
                                         transaction.replaceItemCollectionItems(collectionId: id, items: [])
                                     }
@@ -577,6 +663,7 @@ private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, 
                             } else {
                                 storeSignal = postbox.transaction { transaction -> Void in
                                     transaction.replaceItemCollectionInfos(namespace: collectionNamespace, itemCollectionInfos: remoteCollectionInfos.map { ($0.id, $0) })
+                                    moveSynchronizeInstalledStickerPacksBase(transaction: transaction, namespace: namespace, to: remoteCollectionOrder)
                                     for (id, items) in replaceItems {
                                         transaction.replaceItemCollectionItems(collectionId: id, items: items)
                                     }
@@ -613,6 +700,12 @@ private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, 
                     }
                 }
             } else {
+                // The answer on the pending syncs' base at once (owner, 2026-11-04: "Store at answer (Recommended)").
+                // Not when the app changed nothing (above): the store follows, and the base then still reads as the app's.
+                // Not for `allStickersNotModified`: its sets are the app's own copy, no word of the server's.
+                if listsServerSets {
+                    noteSynchronizeInstalledStickerPacksAnswer(transaction: transaction, namespace: namespace, .listed(remote: remoteCollectionOrder, local: localCollectionOrder))
+                }
                 let locallyRemovedCollectionIds = localInitialStateCollectionIds.subtracting(localCollectionIds)
                 let locallyAddedCollectionIds = localCollectionIds.subtracting(localInitialStateCollectionIds)
                 let remotelyAddedCollections = remoteCollectionInfos.filter { info in
@@ -665,20 +758,20 @@ private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, 
                     return !operation.archivedPacks.contains(info.id)
                 }
                 
-                let archivedOrRemovedIds = (combineLatest(archiveRemoteStickerPacks(network: network, infos: infosToArchive), removeRemoteStickerPacks(network: network, infos: infosToRemove))
+                let archivedOrRemovedIds = (combineLatest(archiveRemoteStickerPacks(postbox: postbox, network: network, namespace: namespace, infos: infosToArchive, once: once), removeRemoteStickerPacks(postbox: postbox, network: network, namespace: namespace, infos: infosToRemove, once: once))
                 |> mapToSignal { _ -> Signal<Void, NoError> in
                     return .complete()
                 }
                 |> then(Signal<Void, NoError>.single(Void())))
                 |> mapToSignal { _ -> Signal<Set<ItemCollectionId>, NoError> in
-                    return installRemoteStickerPacks(network: network, infos: addRemoteCollectionInfos)
+                    return installRemoteStickerPacks(postbox: postbox, network: network, namespace: namespace, infos: addRemoteCollectionInfos, once: once)
                     |> mapToSignal { result -> Signal<Set<ItemCollectionId>, NoError> in
                         let ids = result.ids
                         if result.archivedCount != 0 {
                             stateManager.installedStickerPacksArchived(count: result.archivedCount)
                         }
                         
-                        return (reorderRemoteStickerPacks(network: network, namespace: namespace, ids: resultingCollectionInfos.map({ $0.0.id }).filter({ !ids.contains($0) }))
+                        return (reorderRemoteStickerPacks(postbox: postbox, network: network, namespace: namespace, ids: resultingCollectionInfos.map({ $0.0.id }).filter({ !ids.contains($0) }), once: once)
                         |> then(Signal<Void, NoError>.single(Void())))
                         |> map { _ -> Set<ItemCollectionId> in
                             return ids
@@ -691,7 +784,7 @@ private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, 
                     resultingInfos[info.0.id] = info
                 }
                 
-                let resolvedItems = resolveStickerPacks(network: network, remoteInfos: resultingInfos, localInfos: localInfos)
+                let resolvedItems = resolveStickerPacks(network: network, remoteInfos: resultingInfos, localInfos: localInfos, once: once)
                 
                 return combineLatest(archivedOrRemovedIds, resolvedItems)
                 |> mapError { _ -> SynchronizeInstalledStickerPacksError in }
@@ -702,9 +795,13 @@ private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, 
                             return .fail(.restart)
                         }
                         
-                        transaction.replaceItemCollectionInfos(namespace: collectionNamespace, itemCollectionInfos: resultingCollectionInfos.filter({ info in
+                        let storedInfos = resultingCollectionInfos.filter({ info in
                             return !archivedOrRemovedIds.contains(info.0.id)
-                        }).map({ ($0.0.id, $0.0) }))
+                        })
+                        transaction.replaceItemCollectionInfos(namespace: collectionNamespace, itemCollectionInfos: storedInfos.map({ ($0.0.id, $0.0) }))
+                        // The server's sets once the calls above have run (owner, 2026-11-04: "Move base at store
+                        // (Recommended)").
+                        moveSynchronizeInstalledStickerPacksBase(transaction: transaction, namespace: namespace, to: storedInfos.map { $0.0.id })
                         for (id, items) in replaceItems {
                             if !archivedOrRemovedIds.contains(id) {
                                 transaction.replaceItemCollectionItems(collectionId: id, items: items)
@@ -740,7 +837,7 @@ private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, 
         |> switchToLatest
     }
     
-    return ((sequence
+    return (sequence
     |> `catch` { error -> Signal<Void, SynchronizeInstalledStickerPacksError> in
         switch error {
             case .frozen:
@@ -748,9 +845,19 @@ private func continueSynchronizeInstalledStickerPacks(transaction: Transaction, 
             case .done:
                 return .fail(.done)
             case .restart:
-                return .complete()
+                // The app's sets changed while the sync was out: it runs again from a fresh read of them and of the
+                // entry's current base (owner, 2026-11-05: "Fresh re-read, both (Recommended)"). A restart from the first
+                // read found the same change again and again (the old path asked getAllStickers for ever), and ending the
+                // run instead (the core path, a2a49297a3) lost a local change when the writer queued no entry (a pushed
+                // order, a sent message's packs moved up).
+                return postbox.transaction { transaction -> Signal<Void, NoError> in
+                    let current = currentSynchronizeInstalledStickerPacksOperation(transaction: transaction, namespace: namespace) ?? operation
+                    return synchronizeInstalledStickerPacks(transaction: transaction, postbox: postbox, network: network, stateManager: stateManager, namespace: namespace, operation: current, once: once)
+                }
+                |> switchToLatest
+                |> castError(SynchronizeInstalledStickerPacksError.self)
         }
-    }) |> restart) |> `catch` { _ -> Signal<Void, NoError> in
+    }) |> `catch` { _ -> Signal<Void, NoError> in
         return .complete()
     }
 }

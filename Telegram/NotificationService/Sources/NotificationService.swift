@@ -2027,13 +2027,7 @@ private final class NotificationServiceHandler {
                                     if peerId.namespace == Namespaces.Peer.CloudChannel {
                                         Logger.shared.log("NotificationService \(episode)", "Will poll channel \(peerId)")
 
-                                        unboundedPollSignal = standalonePollChannelOnce(
-                                            accountPeerId: stateManager.accountPeerId,
-                                            postbox: stateManager.postbox,
-                                            network: stateManager.network,
-                                            peerId: peerId,
-                                            stateManager: stateManager
-                                        )
+                                        unboundedPollSignal = stateManager.standalonePollChannel(peerId: peerId)
                                     } else {
                                         Logger.shared.log("NotificationService \(episode)", "Will perform non-specific getDifference")
                                         enum ControlError {

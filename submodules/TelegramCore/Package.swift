@@ -5,7 +5,7 @@ import PackageDescription
 
 let package = Package(
     name: "TelegramCore",
-    platforms: [.macOS(.v10_13)],
+    platforms: [.macOS(.v10_15)],
     products: [
         // Products define the executables and libraries a package produces, and make them visible to other packages.
         .library(
@@ -29,6 +29,8 @@ let package = Package(
         .package(name: "EncryptionProvider", path: "../EncryptionProvider"),
         .package(name: "Emoji", path: "../Emoji"),
         .package(name: "MediaPreuploadRegistry", path: "../MediaPreuploadRegistry"),
+        // The Lean sync core: run SyncCore/generate-swiftpm.sh first (its sources are generated).
+        .package(name: "LeanSyncCore", path: "./SyncCore"),
     ],
     targets: [
         // Targets are the basic building blocks of a package. A target can define a module or a test suite.
@@ -48,7 +50,8 @@ let package = Package(
                            .product(name: "FlatBuffers", package: "FlatBuffers", condition: nil),
                            .product(name: "FlatSerialization", package: "FlatSerialization", condition: nil),
                            .product(name: "EncryptionProvider", package: "EncryptionProvider", condition: nil),
-                           .product(name: "MediaPreuploadRegistry", package: "MediaPreuploadRegistry", condition: nil)],
+                           .product(name: "MediaPreuploadRegistry", package: "MediaPreuploadRegistry", condition: nil),
+                           .product(name: "LeanSyncCoreC", package: "LeanSyncCore", condition: nil)],
             path: "Sources",
             swiftSettings: [
                 .unsafeFlags(["-warnings-as-errors"]),

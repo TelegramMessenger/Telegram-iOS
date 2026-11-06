@@ -94,4 +94,16 @@ final class StateSyncDebugSettingsCodingTests: XCTestCase {
             XCTAssertEqual(PreferencesEntry(settings)?.get(StateSyncDebugSettings.self), settings, "override \(String(describing: value))")
         }
     }
+
+    /// The Lean sync core switch (`useLeanSyncCore`): settings stored before it existed decode without it (nil, the old
+    /// path); each value round-trips.
+    func testUseLeanSyncCoreRoundTripsAndDefaultsToNil() {
+        let old = PreferencesEntry(StateSyncDebugSettings(ptsTotalLimitOverride: 10))?.get(StateSyncDebugSettings.self)
+        XCTAssertEqual(old?.ptsTotalLimitOverride, 10)
+        XCTAssertNil(old?.useLeanSyncCore)
+        for value in [nil, false, true] as [Bool?] {
+            let settings = StateSyncDebugSettings(ptsTotalLimitOverride: nil, useLeanSyncCore: value)
+            XCTAssertEqual(PreferencesEntry(settings)?.get(StateSyncDebugSettings.self)?.useLeanSyncCore, value, "useLeanSyncCore \(String(describing: value))")
+        }
+    }
 }

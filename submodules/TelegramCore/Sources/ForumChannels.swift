@@ -487,23 +487,25 @@ public enum SetForumChannelTopicPinnedError {
     case limitReached(Int)
 }
 
+/// The saved chats' pinned order set here (a pin, an unpin or a reorder of the account's saved chats): stored, and queued
+/// for the pinned saved chats' sync, its base the order before it (the truth-server plan's decision 7; owner, 2026-11-03:
+/// "Fix the loop, both paths (Recommended)"). The sync merges it three-way with the server's order and sends the result,
+/// asking a transient error again, as the root list's pins go. It was sent here as the app's whole list
+/// (`reorderPinnedSavedDialogs` with `force`), the change's only carrier: a failed request left it unsent, and one sent
+/// before the app was told a pin made elsewhere unpinned that chat on the server (the truth server's pinned saved chats;
+/// a recommended option taken under the owner's standing instruction of 2026-11-05).
+func _internal_setSavedChatsPinnedThreads(postbox: Postbox, network: Network, accountPeerId: PeerId, threadIds: [Int64]) -> Signal<Never, SetForumChannelTopicPinnedError> {
+    return postbox.transaction { transaction -> Void in
+        addSynchronizePinnedSavedChatsOperation(transaction: transaction, accountPeerId: accountPeerId)
+        transaction.setPeerPinnedThreads(peerId: accountPeerId, threadIds: threadIds)
+    }
+    |> castError(SetForumChannelTopicPinnedError.self)
+    |> ignoreValues
+}
+
 func _internal_setForumChannelPinnedTopics(account: Account, id: EnginePeer.Id, threadIds: [Int64]) -> Signal<Never, SetForumChannelTopicPinnedError> {
     if id == account.peerId {
-        return account.postbox.transaction { transaction -> [Api.InputDialogPeer] in
-            transaction.setPeerPinnedThreads(peerId: id, threadIds: threadIds)
-            
-            return threadIds.compactMap { transaction.getPeer(PeerId($0)).flatMap(apiInputPeer).flatMap({ .inputDialogPeer(.init(peer: $0)) }) }
-        }
-        |> castError(SetForumChannelTopicPinnedError.self)
-        |> mapToSignal { inputPeers -> Signal<Never, SetForumChannelTopicPinnedError> in
-            return account.network.request(Api.functions.messages.reorderPinnedSavedDialogs(flags: 1 << 0, order: inputPeers))
-            |> mapError { _ -> SetForumChannelTopicPinnedError in
-                return .generic
-            }
-            |> mapToSignal { _ -> Signal<Never, SetForumChannelTopicPinnedError> in
-                return .complete()
-            }
-        }
+        return _internal_setSavedChatsPinnedThreads(postbox: account.postbox, network: account.network, accountPeerId: account.peerId, threadIds: threadIds)
     } else {
         return account.postbox.transaction { transaction -> Api.InputPeer? in
             guard let inputChannel = transaction.getPeer(id).flatMap(apiInputPeer) else {
@@ -561,6 +563,119 @@ func _internal_setChannelForumMode(postbox: Postbox, network: Network, stateMana
     }
 }
 
+/// A topic's whole record from the server, written over the stored one (both paths): while the stored record has read
+/// further than the server's (a local read whose push has not landed yet, or a read that arrived by update while the
+/// request was in flight), its incoming read id, unread count and unread mark stay, as `readStateKeepingLocalMark` keeps
+/// a chat's; everything else is the server's. Every writer of a topic's whole record from a server answer goes through it
+/// (the topic-list pages and the channel's topic reset, `.ResetForumTopic`, the fetched topics and monoforum dialogs, the
+/// chat-list page, the account reset), so a topic's local read never goes down (M6's forum-topic read fixes).
+func messageHistoryThreadDataKeepingLocalRead(stored: MessageHistoryThreadData?, server: MessageHistoryThreadData) -> MessageHistoryThreadData {
+    guard let stored, stored.maxIncomingReadId > server.maxIncomingReadId else {
+        return server
+    }
+    var merged = server
+    merged.maxIncomingReadId = stored.maxIncomingReadId
+    merged.incomingUnreadCount = stored.incomingUnreadCount
+    merged.isMarkedUnread = stored.isMarkedUnread
+    return merged
+}
+
+/// The stored record of a topic, read for `messageHistoryThreadDataKeepingLocalRead`.
+func storedMessageHistoryThreadData(transaction: Transaction, peerId: PeerId, threadId: Int64) -> MessageHistoryThreadData? {
+    return transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self)
+}
+
+/// A topic's record as a page has it, merged over the stored one (M5c's L-5, the core path): the local read kept
+/// (`messageHistoryThreadDataKeepingLocalRead`), and the outgoing read id and the top known id never go down either.
+/// Everything else is the page's.
+func mergedMessageHistoryThreadData(stored: MessageHistoryThreadData?, page: MessageHistoryThreadData) -> MessageHistoryThreadData {
+    guard let stored else {
+        return page
+    }
+    var merged = messageHistoryThreadDataKeepingLocalRead(stored: stored, server: page)
+    merged.maxOutgoingReadId = max(stored.maxOutgoingReadId, page.maxOutgoingReadId)
+    merged.maxKnownMessageId = max(stored.maxKnownMessageId, page.maxKnownMessageId)
+    return merged
+}
+
+/// A topic-list page written on the core path (the topic lists' machine's commit, M5c): as
+/// `applyLoadMessageHistoryThreadsResults` writes it, but its messages go through the recent deletions and edits (D2, as
+/// a history fill's), each topic's record is merged over the stored one (`mergedMessageHistoryThreadData`), and the
+/// topics its confirmation found deleted (`removed`) are removed first: their records, and for the account's saved
+/// messages their cloud messages too (a saved dialog is listed while any message of it is stored, its record being
+/// automatic; the server confirmed it has none).
+func applyLoadMessageHistoryThreadsResultMerging(accountPeerId: PeerId, transaction: Transaction, result: LoadMessageHistoryThreadsResult, removed: [Int64], fetchStartedAt: Double) {
+    let parsedPeers = AccumulatedPeers(transaction: transaction, chats: result.chats, users: result.users)
+    updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
+    
+    for threadId in removed {
+        transaction.setMessageHistoryThreadInfo(peerId: result.peerId, threadId: threadId, info: nil)
+    }
+    if result.peerId == accountPeerId && !removed.isEmpty {
+        // By id, not `clearHistory(threadId:)`, which also removes every hole of the whole chat: the saved messages' other
+        // dialogs not yet loaded would never be asked for again (found by the topic lists' truth sessions).
+        let removedThreads = Set(removed)
+        var ids: [MessageId] = []
+        transaction.withAllMessages(peerId: result.peerId, namespace: Namespaces.Message.Cloud, { message in
+            if let threadId = message.threadId, removedThreads.contains(threadId) {
+                ids.append(message.id)
+            }
+            return true
+        })
+        transaction.deleteMessages(ids, forEachMedia: nil)
+    }
+    
+    let notDeleted = fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: result.messages, logTag: "TopicList", logPrefix: "topic-list page")
+    let messages = fetchedMessagesWithRecentEdits(transaction: transaction, messages: notDeleted, since: fetchStartedAt, logTag: "TopicList", logPrefix: "topic-list page")
+    let _ = InternalAccountState.addMessages(transaction: transaction, messages: messages, location: .Random)
+    
+    for item in result.items {
+        let info: StoredMessageHistoryThreadInfo?
+        if let data = item.data {
+            let stored = transaction.getMessageHistoryThreadInfo(peerId: result.peerId, threadId: item.threadId)?.data.get(MessageHistoryThreadData.self)
+            info = StoredMessageHistoryThreadInfo(mergedMessageHistoryThreadData(stored: stored, page: data))
+        } else {
+            info = telegramPostboxSeedConfiguration.automaticThreadIndexInfo(result.peerId, item.threadId)
+        }
+        guard let info else {
+            continue
+        }
+        
+        transaction.setMessageHistoryThreadInfo(peerId: result.peerId, threadId: item.threadId, info: info)
+        
+        transaction.replaceMessageTagSummary(peerId: result.peerId, threadId: item.threadId, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: item.unreadMentionsCount, maxId: item.topMessage)
+        transaction.replaceMessageTagSummary(peerId: result.peerId, threadId: item.threadId, tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: item.unreadReactionsCount, maxId: item.topMessage)
+        transaction.replaceMessageTagSummary(peerId: result.peerId, threadId: item.threadId, tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: item.unreadPollVoteCount, maxId: item.topMessage)
+        
+        for message in messages {
+            if message.id.peerId == result.peerId && message.threadId == item.threadId {
+                if case let .Id(messageId) = message.id {
+                    for media in message.media {
+                        if let action = media as? TelegramMediaAction {
+                            if case .topicCreated = action.action {
+                                transaction.removeHole(peerId: messageId.peerId, threadId: item.threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... messageId.id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    if let pinnedThreadIds = result.pinnedThreadIds {
+        if result.peerId == accountPeerId {
+            // The saved chats' order: a local pin still queued is kept (decision 7, "keep local, re-base").
+            setServerSavedChatsPinnedThreads(transaction: transaction, accountPeerId: accountPeerId, server: pinnedThreadIds)
+        } else {
+            transaction.setPeerPinnedThreads(peerId: result.peerId, threadIds: pinnedThreadIds)
+        }
+    }
+    
+    if let entry = StoredPeerThreadCombinedState(result.combinedState) {
+        transaction.setPeerThreadCombinedState(peerId: result.peerId, state: entry)
+    }
+}
+
 struct LoadMessageHistoryThreadsResult {
     struct Item {
         var threadId: Int64
@@ -600,6 +715,9 @@ struct LoadMessageHistoryThreadsResult {
     var messages: [StoreMessage]
     var users: [Api.User]
     var chats: [Api.Chat]
+    /// A forum page's pts (`messages.forumTopics`): the old path drops it; the core path gives it to the channel machine
+    /// (M5c's L-7).
+    var pts: Int32?
     
     init(
         peerId: PeerId,
@@ -608,7 +726,8 @@ struct LoadMessageHistoryThreadsResult {
         pinnedThreadIds: [Int64]?,
         combinedState: PeerThreadCombinedState,
         users: [Api.User],
-        chats: [Api.Chat]
+        chats: [Api.Chat],
+        pts: Int32? = nil
     ) {
         self.peerId = peerId
         self.items = items
@@ -617,6 +736,7 @@ struct LoadMessageHistoryThreadsResult {
         self.combinedState = combinedState
         self.users = users
         self.chats = chats
+        self.pts = pts
     }
 }
 
@@ -773,7 +893,10 @@ func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Post
             ))
             |> `catch` { error -> Signal<Api.messages.SavedDialogs, LoadMessageHistoryThreadsError> in
                 if error.errorDescription == "SAVED_DIALOGS_UNSUPPORTED" {
-                    return .never()
+                    // The peer has no saved dialogs to list: an empty last page, so the list is complete. It answered
+                    // `.never()`, which left the fill, and a channel's topic reset combined with it, waiting for ever
+                    // (M5c's L-1).
+                    return .single(.savedDialogs(.init(dialogs: [], messages: [], chats: [], users: [])))
                 } else {
                     return .fail(.generic)
                 }
@@ -1099,7 +1222,18 @@ func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Post
                         chats: chats
                     ))
                 case .savedDialogsNotModified:
-                    return .complete()
+                    // Nothing to write, and the boundary stays: a page with no items. It completed with no value, so a
+                    // channel's topic reset combined with it never produced its result (M5c's L-2; unreachable while the
+                    // request sends no hash).
+                    return .single(LoadMessageHistoryThreadsResult(
+                        peerId: peerId,
+                        items: [],
+                        messages: [],
+                        pinnedThreadIds: nil,
+                        combinedState: PeerThreadCombinedState(validIndexBoundary: offsetIndex),
+                        users: [],
+                        chats: []
+                    ))
                 }
             }
             return signal
@@ -1161,7 +1295,6 @@ func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Post
                             return StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: true)
                         }
                         
-                        let _ = pts
                         var minIndex: StoredPeerThreadCombinedState.Index?
                         
                         for topic in topics {
@@ -1250,7 +1383,8 @@ func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Post
                             pinnedThreadIds: pinnedThreadIds,
                             combinedState: combinedState,
                             users: users,
-                            chats: chats
+                            chats: chats,
+                            pts: pts
                         ))
                     }
                 }
@@ -1262,6 +1396,8 @@ func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Post
     }
 }
 
+/// Topic-list pages written (the old path's pages, the channel's topic reset on both paths, the saved-messages rebuild):
+/// each topic's record is the server's, keeping a local read ahead of it (`messageHistoryThreadDataKeepingLocalRead`).
 func applyLoadMessageHistoryThreadsResults(accountPeerId: PeerId, transaction: Transaction, results: [LoadMessageHistoryThreadsResult]) {
     for result in results {
         let parsedPeers = AccumulatedPeers(transaction: transaction, chats: result.chats, users: result.users)
@@ -1272,7 +1408,7 @@ func applyLoadMessageHistoryThreadsResults(accountPeerId: PeerId, transaction: T
         for item in result.items {
             let info: StoredMessageHistoryThreadInfo?
             if let data = item.data {
-                info = StoredMessageHistoryThreadInfo(data)
+                info = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedMessageHistoryThreadData(transaction: transaction, peerId: result.peerId, threadId: item.threadId), server: data))
             } else {
                 info = telegramPostboxSeedConfiguration.automaticThreadIndexInfo(result.peerId, item.threadId)
             }
@@ -1306,7 +1442,12 @@ func applyLoadMessageHistoryThreadsResults(accountPeerId: PeerId, transaction: T
         }
         
         if let pinnedThreadIds = result.pinnedThreadIds {
-            transaction.setPeerPinnedThreads(peerId: result.peerId, threadIds: pinnedThreadIds)
+            if result.peerId == accountPeerId {
+                // The saved chats' order: a local pin still queued is kept (decision 7, "keep local, re-base").
+                setServerSavedChatsPinnedThreads(transaction: transaction, accountPeerId: accountPeerId, server: pinnedThreadIds)
+            } else {
+                transaction.setPeerPinnedThreads(peerId: result.peerId, threadIds: pinnedThreadIds)
+            }
         }
         
         if let entry = StoredPeerThreadCombinedState(result.combinedState) {

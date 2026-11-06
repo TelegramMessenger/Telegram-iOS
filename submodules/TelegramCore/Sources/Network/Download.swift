@@ -43,16 +43,19 @@ class Download: NSObject {
     let context: MTContext
     let session: NetworkEngineSession
     let requestService: NetworkEngineRequestService
+    /// Its network's gate (`NetworkRequestGate`): closed once the account is gone.
+    let requestGate: NetworkRequestGate
     let useRequestTimeoutTimers: Bool
     
     private var shouldKeepConnectionDisposable: Disposable?
     private var isUserOnlineDisposable: Disposable?
 
-    init(queue: Queue, engine: NetworkEngine, datacenterId: Int, isMedia: Bool, isCdn: Bool, context: MTContext, masterDatacenterId: Int, usageInfo: MTNetworkUsageCalculationInfo?, shouldKeepConnection: Signal<Bool, NoError>, isUserOnline: Signal<Bool, NoError>, useRequestTimeoutTimers: Bool) {
+    init(queue: Queue, engine: NetworkEngine, requestGate: NetworkRequestGate, datacenterId: Int, isMedia: Bool, isCdn: Bool, context: MTContext, masterDatacenterId: Int, usageInfo: MTNetworkUsageCalculationInfo?, shouldKeepConnection: Signal<Bool, NoError>, isUserOnline: Signal<Bool, NoError>, useRequestTimeoutTimers: Bool) {
         self.datacenterId = datacenterId
         self.isCdn = isCdn
         self.context = context
         self.useRequestTimeoutTimers = useRequestTimeoutTimers
+        self.requestGate = requestGate
         
         self.session = engine.makeSession(datacenterId: datacenterId, role: .worker(masterDatacenterId: masterDatacenterId, isMedia: isMedia, isCdn: isCdn), usageCalculationInfo: usageInfo, delegate: nil)
         self.requestService = self.session.requestService
@@ -83,7 +86,7 @@ class Download: NSObject {
     }
     
     private func addRequest(_ request: NetworkEngineRequest) -> Disposable {
-        let disposable = self.requestService.add(request)
+        let disposable = self.requestGate.add(request, to: self.requestService)
         return ActionDisposable {
             withExtendedLifetime(self) {
                 disposable.dispose()
@@ -345,7 +348,8 @@ class Download: NSObject {
     
     func rawRequest(_ data: (FunctionDescription, Buffer, (Buffer) -> Any?), automaticFloodWait: Bool = true, onFloodWaitError: ((String) -> Void)? = nil, failOnServerErrors: Bool = false, logPrefix: String = "", expectedResponseSize: Int32? = nil) -> Signal<(Any, NetworkResponseInfo), (MTRpcError, Double)> {
         let requestService = self.requestService
-        return Signal { [requestService] subscriber in
+        let requestGate = self.requestGate
+        return Signal { [requestService, requestGate] subscriber in
             let request = NetworkEngineRequest(
                 payload: data.1.makeData(),
                 metadata: WrappedRequestMetadata(metadata: WrappedFunctionDescription(data.0), tag: nil),
@@ -377,7 +381,7 @@ class Download: NSObject {
                 }
             )
             
-            return requestService.add(request)
+            return requestGate.add(request, to: requestService)
         }
     }
 }

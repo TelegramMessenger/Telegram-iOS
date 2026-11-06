@@ -117,6 +117,20 @@ public final class Transaction {
         assert(!self.disposed)
         return self.postbox!.messageHistoryThreadHoleIndexTable.closest(peerId: peerId, threadId: threadId, namespace: namespace, space: .everywhere, range: 1 ... (Int32.max - 1))
     }
+
+    /// The number of hole additions made so far (`holeAdded(peerId:namespace:intersecting:since:)` reads from it).
+    public func holeAdditionSequence() -> Int64 {
+        assert(!self.disposed)
+        return self.postbox?.holeAdditions.sequence ?? 0
+    }
+
+    /// Whether a hole was added since `sequence` over any id of `range` of the peer's namespace, in any space or
+    /// thread, by any writer, an addition over ids already in a hole included (the hole tables do not change then).
+    /// Kept in memory for the last additions only: a `sequence` older than that answers true.
+    public func holeAdded(peerId: PeerId, namespace: MessageId.Namespace, intersecting range: ClosedRange<MessageId.Id>, since sequence: Int64) -> Bool {
+        assert(!self.disposed)
+        return self.postbox?.holeAdditions.added(peerId: peerId, namespace: namespace, intersecting: range, since: sequence) ?? true
+    }
     
     /// The first hole of each space of the thread whose upper bound is strictly above `id`: like the hole
     /// index's `containing`, its range query excludes its start key, so a hole ending exactly at `id` is not
@@ -248,6 +262,51 @@ public final class Transaction {
         return self.postbox?.messageHistoryTable.wasDeletedRecently(id) ?? false
     }
 
+    /// Records that `peerId`'s chat-list folder changed now, by a local move or by the server's folder update (in
+    /// memory, per process; ChatListFolderChanges.swift). A chat-list page requested before (`chatListFolderChangeMark`
+    /// read then) writes no folder for it: its answer can predate the change.
+    public func noteChatListFolderChange(_ peerId: PeerId) {
+        assert(self.queue.isCurrent())
+        assert(!self.disposed)
+        self.postbox?.chatListFolderChanges.note(peerId)
+    }
+
+    /// Records that this process's sync of `groupId`'s pinned chats wrote `itemIds` on the server, its answer in now (in
+    /// memory, per process; PinnedItemsServerWrites.swift).
+    public func notePinnedItemsServerWrite(groupId: PeerGroupId, itemIds: [PinnedItemId]) {
+        assert(self.queue.isCurrent())
+        assert(!self.disposed)
+        self.postbox?.pinnedItemsServerWrites.note(groupId: groupId, itemIds: itemIds)
+    }
+
+    /// The mark of the pinned lists' server writes so far, read when a read of the server's pinned chats goes out.
+    public func pinnedItemsServerWriteMark() -> Int64 {
+        assert(self.queue.isCurrent())
+        assert(!self.disposed)
+        return self.postbox?.pinnedItemsServerWrites.mark ?? 0
+    }
+
+    /// The list this process's sync last wrote on the server for `groupId`, if that write was answered after `mark`.
+    public func pinnedItemsServerWrite(groupId: PeerGroupId, since mark: Int64) -> [PinnedItemId]? {
+        assert(self.queue.isCurrent())
+        assert(!self.disposed)
+        return self.postbox?.pinnedItemsServerWrites.written(groupId: groupId, since: mark)
+    }
+
+    /// The mark of the folder changes noted so far: a change noted later is after it (`chatListFolderChanged`).
+    public func chatListFolderChangeMark() -> Int64 {
+        assert(self.queue.isCurrent())
+        assert(!self.disposed)
+        return self.postbox?.chatListFolderChanges.mark ?? 0
+    }
+
+    /// Whether `peerId`'s folder change was noted after `mark` (`chatListFolderChangeMark`).
+    public func chatListFolderChanged(_ peerId: PeerId, since mark: Int64) -> Bool {
+        assert(self.queue.isCurrent())
+        assert(!self.disposed)
+        return self.postbox?.chatListFolderChanges.changed(peerId, since: mark) ?? false
+    }
+
     /// Forgets the deletions recorded for `peerId` (`wasMessageDeletedRecently` answers false for its messages
     /// again; global ids stay). Only for a removal that was local only, whose messages the server still has and
     /// the next fetch must store: a debug reset of a chat's cached history.
@@ -301,6 +360,18 @@ public final class Transaction {
     public func confirmSynchronizedIncomingReadState(_ peerId: PeerId) {
         assert(!self.disposed)
         self.postbox?.confirmSynchronizedIncomingReadState(peerId)
+    }
+    
+    /// The peer's queued read-state synchronization operation, this transaction's changes included.
+    public func getIncomingReadStateSynchronizationOperation(_ peerId: PeerId) -> PeerReadStateSynchronizationOperation? {
+        assert(!self.disposed)
+        return self.postbox?.getIncomingReadStateSynchronizationOperation(peerId)
+    }
+    
+    /// Queues a push of the peer's incoming read state (validated after when `thenSync`), replacing what is queued.
+    public func setNeedsIncomingReadStatePush(_ peerId: PeerId, thenSync: Bool) {
+        assert(!self.disposed)
+        self.postbox?.setNeedsIncomingReadStatePush(peerId, thenSync: thenSync)
     }
     
     public func applyIncomingReadMaxId(_ messageId: MessageId) {
@@ -1249,7 +1320,10 @@ public final class Transaction {
             view = next.0
         }, error: { _ in }, completed: {})
         
-        let disposable = postbox.syncAroundMessageHistoryViewForPeerId(subscriber: subscriber, peerIds: input, ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, count: count, trackHoles: true, clipHoles: clipHoles, anchor: anchor, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: Set(), tag: nil, appendMessagesFromTheSameGroup: false, namespaces: namespaces, orderStatistics: MessageHistoryViewOrderStatistics(), additionalData: [], useRootInterfaceStateForThread: false)
+        // A view read once and disposed in the transaction tracks no holes: a tracked one still reached the holes view
+        // for that instant, where the hole managers took it for an open view's and filled it (M5b). `isLoading` does
+        // not depend on it.
+        let disposable = postbox.syncAroundMessageHistoryViewForPeerId(subscriber: subscriber, peerIds: input, ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, count: count, trackHoles: false, clipHoles: clipHoles, anchor: anchor, fixedCombinedReadStates: nil, topTaggedMessageIdNamespaces: Set(), tag: nil, appendMessagesFromTheSameGroup: false, namespaces: namespaces, orderStatistics: MessageHistoryViewOrderStatistics(), additionalData: [], useRootInterfaceStateForThread: false)
         disposable.dispose()
         
         return view!
@@ -1324,6 +1398,26 @@ public final class Transaction {
                 return nil
             }
         }
+    }
+    
+    /// A chat list's top `count` entries as stored, in list order (pinned first): each chat's index, whether or not
+    /// its peer is stored (`getTopChatListEntries` leaves such a chat out), and whether a hole lies among them.
+    public func getTopChatListIndices(groupId: PeerGroupId, count: Int) -> (indices: [ChatListIndex], holeAmong: Bool) {
+        assert(!self.disposed)
+        guard let postbox = self.postbox else {
+            return ([], false)
+        }
+        var indices: [ChatListIndex] = []
+        var holeAmong = false
+        for entry in postbox.chatListTable.earlierEntryInfos(groupId: groupId, index: nil, messageHistoryTable: postbox.messageHistoryTable, peerChatInterfaceStateTable: postbox.peerChatInterfaceStateTable, count: count) {
+            switch entry {
+            case let .message(index, _):
+                indices.append(index)
+            case .hole:
+                holeAmong = true
+            }
+        }
+        return (indices, holeAmong)
     }
     
     public func addHolesEverywhere(peerNamespaces: [PeerId.Namespace], holeNamespace: MessageId.Namespace) {
@@ -1758,6 +1852,7 @@ final class PostboxImpl {
     private var currentLocalTagsOperations: [IntermediateMessageHistoryLocalTagsOperation] = []
     
     private var currentPeerHoleOperations: [MessageHistoryIndexHoleOperationKey: [MessageHistoryIndexHoleOperation]] = [:]
+    fileprivate var holeAdditions = PostboxHoleAdditions()
     private var currentUpdatedPeers: [PeerId: Peer] = [:]
     private var currentUpdatedPeerNotificationSettings: [PeerId: (PeerNotificationSettings?, PeerNotificationSettings)] = [:]
     private var currentUpdatedPeerNotificationBehaviorTimestamps: [PeerId: PeerNotificationSettingsBehaviorTimestamp] = [:]
@@ -1953,6 +2048,8 @@ final class PostboxImpl {
     let messageHistoryTable: MessageHistoryTable
     /// Recent edits of messages, in memory only (RecentlyEditedMessages.swift).
     let recentlyEditedMessages = RecentlyEditedMessages()
+    let chatListFolderChanges = ChatListFolderChanges()
+    let pinnedItemsServerWrites = PinnedItemsServerWrites()
     let mediaTable: MessageMediaTable
     let chatListIndexTable: ChatListIndexTable
     let chatListTable: ChatListTable
@@ -2389,6 +2486,7 @@ final class PostboxImpl {
     }
     
     fileprivate func addHole(peerId: PeerId, threadId: Int64?, namespace: MessageId.Namespace, space: MessageHistoryHoleOperationSpace, range: ClosedRange<MessageId.Id>) {
+        self.holeAdditions.record(peerId: peerId, namespace: namespace, range: range)
         switch space {
         case let .customTag(customTag, regularTag):
             if let regularTag {
@@ -2501,6 +2599,16 @@ final class PostboxImpl {
     
     fileprivate func confirmSynchronizedIncomingReadState(_ peerId: PeerId) {
         self.synchronizeReadStateTable.set(peerId, operation: nil, operations: &self.currentUpdatedSynchronizeReadStateOperations)
+    }
+    
+    fileprivate func getIncomingReadStateSynchronizationOperation(_ peerId: PeerId) -> PeerReadStateSynchronizationOperation? {
+        return self.synchronizeReadStateTable.get(peerId, getCombinedPeerReadState: { peerId in
+            return self.readStateTable.getCombinedState(peerId)
+        })
+    }
+    
+    fileprivate func setNeedsIncomingReadStatePush(_ peerId: PeerId, thenSync: Bool) {
+        self.synchronizeReadStateTable.set(peerId, operation: .Push(state: self.readStateTable.getCombinedState(peerId), thenSync: thenSync), operations: &self.currentUpdatedSynchronizeReadStateOperations)
     }
     
     fileprivate func applyIncomingReadMaxId(_ messageId: MessageId) {
@@ -4766,6 +4874,7 @@ final class PostboxImpl {
     }
     
     fileprivate func resetCustomTagHoles() {
+        self.holeAdditions.record(peerId: nil, namespace: nil, range: 1 ... (Int32.max - 1))
         self.messageCustomTagHoleIndexTable.resetAll()
         self.messageCustomTagWithTagHoleIndexTable.resetAll()
     }
@@ -5497,5 +5606,48 @@ public class Postbox {
 
             return disposable
         }
+    }
+}
+
+/// The last hole additions, in memory, for the writers that must not close a range a hole was added over while they
+/// waited (the Lean sync core's history commit). A nil peer or namespace is every one (the custom tags' reset).
+struct PostboxHoleAdditions {
+    private struct Addition {
+        let sequence: Int64
+        let peerId: PeerId?
+        let namespace: MessageId.Namespace?
+        let range: ClosedRange<MessageId.Id>
+    }
+
+    private static let limit = 1024
+
+    private(set) var sequence: Int64 = 0
+    private var additions: [Addition] = []
+    /// Additions up to this sequence are forgotten.
+    private var forgotten: Int64 = 0
+
+    mutating func record(peerId: PeerId?, namespace: MessageId.Namespace?, range: ClosedRange<MessageId.Id>) {
+        self.sequence += 1
+        self.additions.append(Addition(sequence: self.sequence, peerId: peerId, namespace: namespace, range: range))
+        if self.additions.count > PostboxHoleAdditions.limit {
+            let dropped = self.additions.count - PostboxHoleAdditions.limit / 2
+            self.forgotten = self.additions[dropped - 1].sequence
+            self.additions.removeFirst(dropped)
+        }
+    }
+
+    func added(peerId: PeerId, namespace: MessageId.Namespace, intersecting range: ClosedRange<MessageId.Id>, since sequence: Int64) -> Bool {
+        if sequence < self.forgotten {
+            return true
+        }
+        for addition in self.additions.reversed() {
+            if addition.sequence <= sequence {
+                break
+            }
+            if (addition.peerId == nil || addition.peerId == peerId) && (addition.namespace == nil || addition.namespace == namespace) && addition.range.overlaps(range) {
+                return true
+            }
+        }
+        return false
     }
 }

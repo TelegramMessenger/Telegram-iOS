@@ -499,8 +499,8 @@ final class ReplayContext {
                     self.applyUpdateInstalledStickerPacks(operation)
                 case .UpdateRecentGifs:
                     self.applyUpdateRecentGifs()
-                case let .UpdateChatInputState(peerId, threadId, inputState):
-                    self.applyUpdateChatInputState(peerId, threadId, inputState)
+                case let .UpdateChatInputState(peerId, threadId, inputState, date):
+                    self.applyUpdateChatInputState(peerId, threadId, inputState, date: date)
                 case let .UpdateCall(call):
                     self.applyUpdateCall(call)
                 case let .AddCallSignalingData(callId, data):

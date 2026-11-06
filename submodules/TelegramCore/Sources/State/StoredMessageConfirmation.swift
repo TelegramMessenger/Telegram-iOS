@@ -198,6 +198,64 @@ func confirmStoredMessages(accountPeerId: PeerId, postbox: Postbox, source: Fetc
     }
 }
 
+/// `confirmStoredMessages` as the core path's history machine sends it (M5 Task 7): the same requests and the same
+/// reading, each request sent once; the first error ends it and is passed on, for the machine to classify (a transient
+/// one backs the fill off, a definite one ends it without closing anything, H-c).
+func confirmStoredMessagesOnce(accountPeerId: PeerId, postbox: Postbox, source: FetchMessageHistoryHoleSource, ids: [MessageId], knownPeers: AccumulatedPeers = AccumulatedPeers()) -> Signal<StoredMessageConfirmation, MTRpcError> {
+    var regularIds: [MessageId] = []
+    for id in Set(ids).sorted() {
+        if id.namespace != Namespaces.Message.Cloud {
+            Logger.shared.log("State", "confirmStoredMessages: skipping \(id), not a Cloud message")
+        } else if id.peerId.namespace == Namespaces.Peer.CloudUser || id.peerId.namespace == Namespaces.Peer.CloudGroup {
+            regularIds.append(id)
+        } else {
+            Logger.shared.log("State", "confirmStoredMessages: skipping \(id), not in a private chat or basic group")
+        }
+    }
+
+    let emptyConfirmation = StoredMessageConfirmation(existing: [], peers: AccumulatedPeers(), missing: Set())
+    if regularIds.isEmpty {
+        return .single(emptyConfirmation)
+    }
+
+    let batches = storedMessageConfirmationBatches(regularIds)
+    let peerIds = Set(regularIds.map { $0.peerId })
+
+    return postbox.transaction { transaction -> Set<PeerId> in
+        var forumPeerIds = Set<PeerId>()
+        for peerId in peerIds {
+            if let peer = knownPeers.get(peerId) ?? transaction.getPeer(peerId), peer.isForumOrMonoForum {
+                forumPeerIds.insert(peerId)
+            }
+        }
+        return forumPeerIds
+    }
+    |> castError(MTRpcError.self)
+    |> mapToSignal { forumPeerIds -> Signal<StoredMessageConfirmation, MTRpcError> in
+        // One request at a time: each starts when the one before it has answered.
+        var signal: Signal<StoredMessageConfirmation, MTRpcError> = .single(emptyConfirmation)
+        for batch in batches {
+            let answer = source.request(Api.functions.messages.getMessages(id: batch.map { Api.InputMessage.inputMessageID(.init(id: $0.id)) }))
+            signal = signal
+            |> mapToSignal { confirmation -> Signal<StoredMessageConfirmation, MTRpcError> in
+                return answer
+                |> mapToSignal { result -> Signal<StoredMessageConfirmation, MTRpcError> in
+                    return postbox.transaction { transaction -> StoredMessageConfirmation in
+                        let parsed = parseStoredMessageConfirmation(transaction: transaction, result, requested: batch, accountPeerId: accountPeerId, knownForumPeerIds: forumPeerIds)
+                        var updated = confirmation
+                        updated.existing.append(contentsOf: parsed.existing)
+                        updated.peers = updated.peers.union(with: parsed.peers)
+                        updated.missing.formUnion(parsed.missing)
+                        return updated
+                    }
+                    |> castError(MTRpcError.self)
+                }
+            }
+        }
+        return signal
+    }
+}
+
 /// Deletes `ids`, stored Cloud messages, inside a write transaction exactly as a received deletion deletes them: a
 /// private-chat or basic-group message as `updateDeleteMessages` (`.DeleteMessagesWithGlobalIds`, whose case calls
 /// `applyDeleteMessagesWithGlobalIds` in StateReplay+Messages.swift, cached media included), a channel message as

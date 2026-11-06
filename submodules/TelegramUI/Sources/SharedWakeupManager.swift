@@ -1148,6 +1148,7 @@ public final class SharedWakeupManager {
                 }
                 account.shouldExplicitelyKeepWorkerConnections.set(.single(tasks.backgroundAudio || tasks.backgroundLocation || tasks.importantTasks.pendingStoryCount != 0 || tasks.importantTasks.pendingMessageCount != 0))
                 account.shouldKeepOnlinePresence.set(.single(primary && self.inForeground))
+                account.applicationInForeground.set(.single(self.inForeground))
                 account.shouldKeepBackgroundDownloadConnections.set(.single(tasks.backgroundDownloads))
             }
             
@@ -1195,6 +1196,7 @@ public final class SharedWakeupManager {
                 })
                 account.shouldBeServiceTaskMaster.set(.single(.never))
                 account.shouldKeepOnlinePresence.set(.single(false))
+                account.applicationInForeground.set(.single(false))
                 account.shouldKeepBackgroundDownloadConnections.set(.single(false))
             }
             

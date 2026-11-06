@@ -355,6 +355,9 @@ private enum PreferencesKeyValues: Int32 {
     case communitiesState = 50
     case unreadCounterTagsState = 51
     case stateSyncDebugSettings = 52
+    case pendingForumThreadInfos = 53
+    case pendingThreadReads = 54
+    case pendingSyncReferences = 55
 }
 
 public func applicationSpecificPreferencesKey(_ value: Int32) -> ValueBoxKey {
@@ -472,6 +475,27 @@ public struct PreferencesKeys {
         return key
     }()
 
+    /// Forum threads whose info request failed, asked again in the background (`managedForumThreadInfoRetries`).
+    public static let pendingForumThreadInfos: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.pendingForumThreadInfos.rawValue)
+        return key
+    }()
+
+    /// Thread, topic and saved-dialog reads still to reach the server (`managedThreadReadPushes`).
+    public static let pendingThreadReads: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.pendingThreadReads.rawValue)
+        return key
+    }()
+    
+    /// What messages stored first reference and the store lacks, still to be fetched (the core path's follow-ups, M7b).
+    public static let pendingSyncReferences: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.pendingSyncReferences.rawValue)
+        return key
+    }()
+    
     public static let chatListFilters: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: PreferencesKeyValues.chatListFilters.rawValue)

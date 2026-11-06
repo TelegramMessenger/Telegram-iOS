@@ -20,6 +20,8 @@ func _internal_updatePeerGroupIdInteractively(transaction: Transaction, peerId: 
     }
     if initialInclusion != updatedInclusion {
         transaction.updatePeerChatListInclusion(peerId, inclusion: updatedInclusion)
+        // A local move: a chat-list page requested before it writes no folder for the chat.
+        transaction.noteChatListFolderChange(peerId)
         if peerId.namespace != Namespaces.Peer.SecretChat {
             addSynchronizeGroupedPeersOperation(transaction: transaction, peerId: peerId, groupId: groupId)
         }

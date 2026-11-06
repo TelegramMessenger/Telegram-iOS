@@ -296,7 +296,9 @@ final class MessageHistoryReadStateTable: Table {
                         
                         self.markReadStatesAsUpdated(messageId.peerId, namespaces: states.namespaces)
                         
-                        states.namespaces[messageId.namespace] = .idBased(maxIncomingReadId: messageId.id, maxOutgoingReadId: maxOutgoingReadId, maxKnownId: maxKnownId, count: max(0, count - Int32(deltaCount)), markedUnread: false)
+                        // Never below the local mark: an older incoming read (here when the top message is outgoing and
+                        // something is unread) recounts, but lowering the mark lost the user's read (TelegramCore's M6).
+                        states.namespaces[messageId.namespace] = .idBased(maxIncomingReadId: max(maxIncomingReadId, messageId.id), maxOutgoingReadId: maxOutgoingReadId, maxKnownId: maxKnownId, count: max(0, count - Int32(deltaCount)), markedUnread: false)
                         return (CombinedPeerReadState(states: states.namespaces.map({$0})), holes)
                 }
                 case .indexBased:

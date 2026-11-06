@@ -1,0 +1,57 @@
+import Bindings.Generator
+import Model.Run
+
+/-! What crosses between Swift and the model server (`Model/`): `TelegramCoreTests` builds worlds, changes them and
+asks them requests (`ServerModelDifferentialTests`), and runs the account core's world (`WorldRunTests`). Its own
+prefix, C module and start-up; no handles. -/
+
+namespace Bindings
+
+def modelSpec : BindingSpec := {
+  imports := #[`Model.Run]
+  toLean := #[``Model.Peer, ``Model.Shape, ``Model.Limits, ``Model.FolderPeer, ``Model.WireRequest]
+  toSwift := #[``Model.Peer, ``Model.Message, ``Model.LogEvent, ``Model.LogEntry, ``Model.WireMessage,
+    ``Model.MessageEntry, ``Model.TopMessage, ``Model.Dialog, ``Model.WireUpdate, ``Model.WireState,
+    ``Model.WireAnswer, ``Model.ChannelSummary, ``Model.Summary, ``Model.WorldRunSummary, ``Model.Topic,
+    ``Model.WireTopic, ``Model.ForumTopicEntry, ``Model.SavedDialog, ``Model.ReadEntry, ``Model.ReadMarks, ``Model.FolderPeer,
+    ``Model.FolderEntry, ``Model.Draft, ``Model.OutboxCopies]
+  opaqueRefs := #[``Model.Server]
+  handle := .anonymous
+  functions := #[
+    { name := ``Model.Server.make },
+    { name := ``Model.Server.receive },
+    { name := ``Model.Server.sendFromOtherDevice },
+    { name := ``Model.Server.edit },
+    { name := ``Model.Server.delete },
+    { name := ``Model.Server.clearHistory },
+    { name := ``Model.Server.setHoldsClock },
+    { name := ``Model.Server.noteDelivered },
+    { name := ``Model.Server.answer },
+    { name := ``Model.Server.existing },
+    { name := ``Model.Server.summary },
+    { name := ``Model.Server.makeWith },
+    { name := ``Model.Server.createTopic },
+    { name := ``Model.Server.receiveInTopic },
+    { name := ``Model.Server.deleteTopic },
+    { name := ``Model.Server.saveMessage },
+    { name := ``Model.Server.answerExt },
+    { name := ``Model.Server.topics },
+    { name := ``Model.Server.markAllRead },
+    { name := ``Model.Server.readElsewhere },
+    { name := ``Model.Server.readTopicElsewhere },
+    { name := ``Model.Server.readMarks },
+    { name := ``Model.Server.editFolders },
+    { name := ``Model.Server.pinnedElsewhere },
+    { name := ``Model.Server.draftElsewhere },
+    { name := ``Model.Server.outboxCopies },
+    { name := ``Model.WireRequest.describe },
+    { name := ``Model.worldRun }
+  ]
+  exportModule := `SyncModelExport
+  swiftPrefix := "SyncModel"
+  cPrefix := "sync_model"
+  swiftImport := "internal import LeanSyncCoreC\ninternal import LeanSyncModelC"
+  swiftInitializer := "LeanSyncModel.ensureInitialized()"
+}
+
+end Bindings
