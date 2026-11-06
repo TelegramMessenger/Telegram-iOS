@@ -501,7 +501,7 @@ private final class ChatInputDictationAIIconView: UIView {
 
 /// A sparkle of the AI glyph: a four-pointed star with concave sides and softened points, `radius` from its center
 /// (the origin) to each point.
-private func chatInputDictationSparklePath(radius: CGFloat) -> CGPath {
+func chatInputDictationSparklePath(radius: CGFloat) -> CGPath {
     let path = CGMutablePath()
     func point(_ x: CGFloat, _ y: CGFloat, _ quarter: Int) -> CGPoint {
         // A quarter turn clockwise per quarter.

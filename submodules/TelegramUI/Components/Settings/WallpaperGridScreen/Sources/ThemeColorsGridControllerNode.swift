@@ -37,7 +37,8 @@ private struct ThemeColorsGridControllerEntry: Comparable, Identifiable {
     }
     
     func item(context: AccountContext, interaction: ThemeColorsGridControllerInteraction) -> ThemeColorsGridControllerItem {
-        return ThemeColorsGridControllerItem(context: context, wallpaper: self.wallpaper, selected: self.selected, interaction: interaction)
+        let strings = context.sharedContext.currentPresentationData.with { $0 }.strings
+        return ThemeColorsGridControllerItem(context: context, wallpaper: self.wallpaper, selected: self.selected, interaction: interaction, accessibilityLabel: strings.VoiceOver_Common_ColorNumber("\(self.index + 1)").string)
     }
 }
 

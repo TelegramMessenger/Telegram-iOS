@@ -451,7 +451,7 @@ extension ChatTextInputPanelDictation {
         self.restoreCaret()
     }
 
-    private func hideCaret() {
+    func hideCaret() {
         guard let richTextInputNode = self.panel?.richTextInputNode else {
             return
         }

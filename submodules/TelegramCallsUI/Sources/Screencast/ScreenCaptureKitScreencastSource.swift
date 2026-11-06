@@ -189,10 +189,18 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
 
     /// `ownership.owner`, for the sample queues: updated on the main queue after every change.
     private let sampleOwner = Atomic<ScreenCaptureKitScreencastClient?>(value: nil)
+    /// `stream`, for the sample queues: samples of any other stream are dropped (a replaced stream keeps
+    /// delivering until its stop completes, and its frames and audio would interleave with the new one's).
+    private let sampleStream = Atomic<SCStream?>(value: nil)
 
     // Main queue.
     private var isObservingPicker = false
-    private var stream: SCStream?
+    private var stream: SCStream? {
+        didSet {
+            let stream = self.stream
+            let _ = self.sampleStream.modify { _ in stream }
+        }
+    }
     private var isCaptureStarted = false
     private var ownership = ScreencastShareOwnership<ScreenCaptureKitScreencastClient>()
 
@@ -200,7 +208,7 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
     private var isVideoRunning = false
     private var scheduler = ScreencastFrameScheduler()
     private var latestFrame: Frame?
-    private var frameInFlightSince: Double?
+    private var frameInFlight = ScreencastFrameInFlight(maxDuration: ScreenCaptureKitScreencastSource.maxFrameInFlightDuration)
     private var repeatTimer: DispatchSourceTimer?
     private var didLogFrameFormat = false
     private var statsWindowStart: Double = 0.0
@@ -427,6 +435,9 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
     // MARK: - Samples
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard self.sampleStream.with({ $0 }) === stream else {
+            return
+        }
         if type == .screen {
             self.handleScreenSample(sampleBuffer)
         } else if type == .audio {
@@ -467,18 +478,10 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
         let frame = Frame(pixelBuffer: pixelBuffer, rotation: rotation)
         self.latestFrame = frame
         let now = CACurrentMediaTime()
-        if self.scheduler.frameArrived(at: now, isPreviousFrameInFlight: self.isFrameInFlight(now: now)) {
+        if self.scheduler.frameArrived(at: now, isPreviousFrameInFlight: self.frameInFlight.isInFlight(at: now)) {
             self.statsDeliveredFrames += 1
             self.deliver(frame, now: now)
         }
-    }
-
-    /// videoQueue.
-    private func isFrameInFlight(now: Double) -> Bool {
-        guard let frameInFlightSince = self.frameInFlightSince else {
-            return false
-        }
-        return now - frameInFlightSince < ScreenCaptureKitScreencastSource.maxFrameInFlightDuration
     }
 
     /// videoQueue: sends a held-back latest frame once the stream is quiet, or repeats it while the
@@ -489,7 +492,7 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
         }
         let now = CACurrentMediaTime()
         if let frame = self.latestFrame {
-            switch self.scheduler.tick(at: now, isPreviousFrameInFlight: self.isFrameInFlight(now: now)) {
+            switch self.scheduler.tick(at: now, isPreviousFrameInFlight: self.frameInFlight.isInFlight(at: now)) {
             case .none:
                 break
             case .sendLatest:
@@ -568,13 +571,13 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
         guard let sampleBuffer = sampleBufferFromPixelBuffer(pixelBuffer: self.encodedPixelBuffer(frame.pixelBuffer)) else {
             return
         }
-        self.frameInFlightSince = now
+        let generation = self.frameInFlight.sent(at: now)
         sink.injectSampleBuffer(sampleBuffer, rotation: frame.rotation, completion: {
             // On the media thread, once the capturer has converted the frame. A frame held back
             // meanwhile is not sent from here: the next one arrives on time, and the tick sends it if
             // the stream has gone quiet.
             self.videoQueue.async {
-                self.frameInFlightSince = nil
+                self.frameInFlight.completed(generation: generation)
             }
         })
     }
@@ -584,7 +587,7 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
         self.isVideoRunning = true
         self.scheduler = ScreencastFrameScheduler()
         self.latestFrame = nil
-        self.frameInFlightSince = nil
+        self.frameInFlight.reset()
         self.didLogFrameFormat = false
         self.statsWindowStart = CACurrentMediaTime()
         self.statsDeliveredFrames = 0
@@ -611,7 +614,7 @@ final class ScreenCaptureKitScreencastSource: NSObject, SCContentSharingPickerOb
         self.repeatTimer = nil
         // Releases the last captured buffer back to ScreenCaptureKit's pool, and the scaled frames' pool.
         self.latestFrame = nil
-        self.frameInFlightSince = nil
+        self.frameInFlight.reset()
         self.scaledBufferPool = nil
     }
 }

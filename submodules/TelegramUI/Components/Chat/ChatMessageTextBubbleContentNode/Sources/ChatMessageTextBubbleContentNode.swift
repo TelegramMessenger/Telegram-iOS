@@ -94,6 +94,17 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
 
     private var textRevealLink: SharedDisplayLinkDriver.Link?
     private var textRevealController: TextRevealController?
+
+    // A stopped draft is not streaming, whatever its reveal still does.
+    override public var isStreamingContent: Bool {
+        guard self.textRevealController != nil else {
+            return false
+        }
+        if let item = self.item, let draft = item.message.attributes.first(where: { $0 is TypingDraftMessageAttribute }) as? TypingDraftMessageAttribute, draft.isStopped {
+            return false
+        }
+        return true
+    }
     
     private var relativeDateTimer: (timer: SwiftSignalKit.Timer, period: Int32)?
     
@@ -658,6 +669,10 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 if let previousItem, previousItem.message.attributes.contains(where: { $0 is TypingDraftMessageAttribute }) {
                     hadDraft = true
                 }
+                // The reveal follows a LIVE draft: a stopped one (kept on screen, `isStopped`) ended its stream, so its
+                // reveal finishes as at the final message, and it lays out as a draft otherwise (no date, its padding).
+                let draftIsLive = item.message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false })
+                let hadLiveDraft = previousItem?.message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false }) ?? false
                 
                 let textInsets = UIEdgeInsets(top: 2.0, left: 2.0, bottom: 5.0, right: 2.0)
                 let (textLayout, textApply) = textLayout(InteractiveTextNodeLayoutArguments(
@@ -677,7 +692,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 ))
                 
                 var maxGlyphCount = currentMaxGlyphCount
-                if maxGlyphCount == nil && (hasDraft || hadDraft) {
+                if maxGlyphCount == nil && (draftIsLive || hadLiveDraft) {
                     maxGlyphCount = previousGlyphCount
                 }
                 var clippedGlyphCountLayout: TextNodeLayout.LayoutInfo?
@@ -778,7 +793,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                             }
                             
                             var previousAnimateGlyphCount: Int?
-                            if hasDraft || hadDraft {
+                            if draftIsLive || hadLiveDraft {
                                 previousAnimateGlyphCount = strongSelf.textNode.textNode.cachedLayout?.attributedString?.length ?? 0
                             }
                             
@@ -852,7 +867,10 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                     spoilerEffectColor: messageTheme.secondaryTextColor,
                                     areContentAnimationsEnabled: item.context.sharedContext.energyUsageSettings.loopEmoji,
                                     spoilerExpandRect: spoilerExpandRect,
-                                    crossfadeContents: { [weak strongSelf] sourceView in
+                                    // A streamed reply grows with every draft, and the reveal brings each new glyph in
+                                    // itself: a cross-fade from the old text would put two copies of the same text at
+                                    // partial opacity on screen, so the whole message dims once per update.
+                                    crossfadeContents: (hasDraft || hadDraft || strongSelf.textRevealController != nil) ? nil : { [weak strongSelf] sourceView in
                                         guard let strongSelf else {
                                             return
                                         }
@@ -1008,14 +1026,14 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                 codeHighlightState.disposable.dispose()
                             }
                             
-                            if previousAnimateGlyphCount != nil || strongSelf.textRevealController != nil || hasDraft || hadDraft {
+                            if previousAnimateGlyphCount != nil || strongSelf.textRevealController != nil || draftIsLive || hadLiveDraft {
                                 if strongSelf.textNode.textNode.revealCharacterCount == nil {
                                     if hasDraft {
                                         strongSelf.statusNode?.alpha = 0.0
                                     }
                                     strongSelf.textNode.textNode.updateRevealCharacterCount(count: previousAnimateGlyphCount ?? 0, animated: false)
                                 }
-                                strongSelf.updateTextRevealAnimation(previousGlyphCount: previousAnimateGlyphCount ?? 0, hasDraft: hasDraft, hadDraft: hadDraft)
+                                strongSelf.updateTextRevealAnimation(previousGlyphCount: previousAnimateGlyphCount ?? 0, hasDraft: draftIsLive, hadDraft: hadLiveDraft)
                             }
                         }
                     })
@@ -1746,6 +1764,26 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         return self.statusNode
     }
 
+    /// How far above or below its place in the bubble a sent text's node starts its flight, so that it takes over from
+    /// the input field's text (`sourceFrame`, the field's visible text view scrolled by `scrollOffset`) where that was.
+    /// `scrollOffset` only matters to a crossfade, which keeps the first lines together.
+    public static func sendTransitionTextOffsetY(sourceFrame: CGRect, scrollOffset: CGFloat, textFrame: CGRect, crossfadesFromSource: Bool) -> CGFloat {
+        if crossfadesFromSource {
+            // The input's copy flies along, so the two first lines are kept together.
+            return sourceFrame.minY - (textFrame.minY - 3.0) - scrollOffset
+        } else {
+            // The bubble wraps the text at its greater width into fewer lines than the input field. Starting from the
+            // input's first line would leave its last line several lines above the input's, an empty band under it
+            // that the text then slides down to close over the whole flight; the bubble lands bottom-first, so the
+            // bottoms are kept together instead. The field's bottom is that of its last line when it is scrolled to
+            // its end, as it is while typing (sent with the caret further up, it shows other lines, and the text
+            // starts at its end all the same). The field's text is inset there by 5.5 at the default sizes
+            // (`chatTextInputFieldVerticalInsets`), the bubble's by its text node's 5.0: the last lines agree to
+            // within a point or two.
+            return sourceFrame.maxY - textFrame.maxY
+        }
+    }
+
     public func animateFrom(sourceView: UIView, scrollOffset: CGFloat, widthDifference: CGFloat, transition: CombinedTransition) {
         self.containerNode.clipsToBounds = false
 
@@ -1769,7 +1807,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
 
         let offset = CGPoint(
             x: sourceView.frame.minX - (self.textNode.textNode.frame.minX - 0.0),
-            y: sourceView.frame.minY - (self.textNode.textNode.frame.minY - 3.0) - scrollOffset
+            y: ChatMessageTextBubbleContentNode.sendTransitionTextOffsetY(sourceFrame: sourceView.frame, scrollOffset: scrollOffset, textFrame: self.textNode.textNode.frame, crossfadesFromSource: crossfadesFromSource)
         )
 
         transition.vertical.animatePositionAdditive(layer: self.textNode.textNode.layer, offset: offset, completion: { [weak self] _ in

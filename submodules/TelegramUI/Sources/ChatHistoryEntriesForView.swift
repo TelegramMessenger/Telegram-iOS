@@ -225,10 +225,8 @@ func chatHistoryEntriesForView(
             }
         }
         
-        if skipViewOnceMedia, let minAutoremoveOrClearTimeout = message.minAutoremoveOrClearTimeout {
-            if minAutoremoveOrClearTimeout <= 60 {
-                continue loop
-            }
+        if skipViewOnceMedia, message.hasMediaViewTimer, message.minAutoremoveOrClearTimeout != viewOnceTimeout {
+            continue loop
         }
         
         var contentTypeHint: ChatMessageEntryContentType = .generic

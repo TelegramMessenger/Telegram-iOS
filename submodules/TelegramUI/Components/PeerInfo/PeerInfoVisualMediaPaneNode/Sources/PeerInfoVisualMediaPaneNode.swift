@@ -175,6 +175,35 @@ private final class VisualMediaHoleAnchor: SparseItemGrid.HoleAnchor {
     }
 }
 
+/// VoiceOver: a media tile's label, its kind in the words the chat list uses for media, and value, a video's duration
+/// (the tile shows it) and the date, which tells otherwise identical tiles apart (the scroller shows it while scrolling).
+func visualMediaAccessibilityText(message: EngineMessage, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat) -> (label: String, value: String) {
+    let message = message._asMessage()
+    var label = strings.Message_Photo
+    var value: String?
+    for media in message.effectiveMedia {
+        if media is TelegramMediaImage {
+            break
+        } else if let file = media as? TelegramMediaFile {
+            if file.isAnimated {
+                label = strings.Message_Animation
+            } else if file.isInstantVideo {
+                label = strings.Message_VideoMessage
+            } else if file.isVideo {
+                label = strings.Message_Video
+                if let duration = file.duration {
+                    value = stringForDuration(Int32(floor(duration)))
+                }
+            } else {
+                label = strings.Message_File
+            }
+            break
+        }
+    }
+    let date = stringForMediumDate(timestamp: message.timestamp, strings: strings, dateTimeFormat: dateTimeFormat, withTime: false)
+    return (label, [value, date].compactMap { $0 }.joined(separator: ", "))
+}
+
 private final class VisualMediaItem: SparseItemGrid.Item {
     let indexValue: Int
     override var index: Int {
@@ -1112,30 +1141,7 @@ private final class SparseItemGridBindingImpl: SparseItemGridBinding, ListShimme
             return nil
         }
         let message = item.message._asMessage()
-        var label = self.strings.Message_Photo
-        var value: String?
-        for media in message.effectiveMedia {
-            if media is TelegramMediaImage {
-                break
-            } else if let file = media as? TelegramMediaFile {
-                if file.isAnimated {
-                    label = self.strings.Message_Animation
-                } else if file.isInstantVideo {
-                    label = self.strings.Message_VideoMessage
-                } else if file.isVideo {
-                    label = self.strings.Message_Video
-                    if let duration = file.duration {
-                        value = stringForDuration(Int32(floor(duration)))
-                    }
-                } else {
-                    label = self.strings.Message_File
-                }
-                break
-            }
-        }
-        // The date tells otherwise identical tiles apart (the scroller shows it while scrolling).
-        let date = stringForMediumDate(timestamp: message.timestamp, strings: self.strings, dateTimeFormat: self.chatPresentationData.dateTimeFormat, withTime: false)
-        value = [value, date].compactMap { $0 }.joined(separator: ", ")
+        let (label, value) = visualMediaAccessibilityText(message: item.message, strings: self.strings, dateTimeFormat: self.chatPresentationData.dateTimeFormat)
         var traits: UIAccessibilityTraits = .button
         if let selectionState = self.chatControllerInteraction.selectionState, selectionState.selectedIds.contains(message.id) {
             traits.insert(.selected)

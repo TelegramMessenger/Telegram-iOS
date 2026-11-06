@@ -435,6 +435,18 @@ public final class ChatMessageAccessibilityData {
                         if poll.isClosed {
                             text.append(item.presentationData.strings.VoiceOver_Chat_PollFinalResults)
                         }
+                    } else if let action = media as? TelegramMediaAction {
+                        // The call bubble draws the duration beside the time (ChatMessageCallBubbleContentNode);
+                        // chatListItemStrings, shared with the chat list preview, does not include it.
+                        var callDuration: Int32?
+                        if case let .phoneCall(_, _, duration, _) = action.action {
+                            callDuration = duration
+                        } else if case let .conferenceCall(conferenceCall) = action.action {
+                            callDuration = conferenceCall.duration
+                        }
+                        if let callDuration, callDuration > 1, !text.isEmpty {
+                            text = item.presentationData.strings.Notification_CallTimeFormat(text, callDurationString(strings: item.presentationData.strings, value: callDuration)).string
+                        }
                     }
                 }
                 
@@ -673,6 +685,12 @@ open class ChatMessageItemView: ListViewItemNode, ChatMessageItemNodeProtocol {
     /// anchor); nil leaves the list's own placement. Read when the message asks to be updated.
     open var resizeAnchor: ListViewItemResizeAnchor? {
         return nil
+    }
+
+    /// While a streamed message's text is still arriving or being revealed: the chat list then lets it grow below the
+    /// screen rather than pushing what is on screen up (`CoreListItemView.growsTowardTopEdge`).
+    open var isStreamingContent: Bool {
+        return false
     }
     
     private var fetchEffectDisposable: Disposable?

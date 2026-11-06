@@ -11,8 +11,8 @@ public protocol InstantPageScrollableItem: AnyObject, InstantPageItem {
     var isRTL: Bool { get }
     
     func textItemAtLocation(_ location: CGPoint) -> (InstantPageTextItem, CGPoint)?
-    /// The text items this block draws, in reading order, each with its origin in the block's unscrolled frame.
-    func selectableTextItems() -> [(item: InstantPageTextItem, origin: CGPoint)]
+    /// Every text item the item draws, each with the offset of its frame in the item's content where it is drawn.
+    func textItemsWithOffsets() -> [(InstantPageTextItem, CGPoint)]
 }
 
 /// Where a scrollable block starts scrolled: at its leading edge, the far end for right-to-left content. Also what a
@@ -61,13 +61,16 @@ public final class InstantPageScrollableContentNode: ASDisplayNode {
     }
 }
 
-public final class InstantPageScrollableNode: ASScrollNode, InstantPageNode {
+public final class InstantPageScrollableNode: ASScrollNode, InstantPageNode, UIScrollViewDelegate {
     public let item: InstantPageScrollableItem
     let contentNode: InstantPageScrollableContentNode
     
     public var contentOffset: CGPoint {
         return self.view.contentOffset
     }
+    
+    /// Called whenever the content scrolls horizontally.
+    public var contentOffsetUpdated: (() -> Void)?
     
     init(item: InstantPageScrollableItem, additionalNodes: [InstantPageNode]) {
         self.item = item
@@ -85,6 +88,7 @@ public final class InstantPageScrollableNode: ASScrollNode, InstantPageNode {
             self.view.contentInsetAdjustmentBehavior = .never
         }
         self.addSubnode(self.contentNode)
+        self.view.delegate = self
         
         self.view.interactiveTransitionGestureRecognizerTest = { [weak self] point -> Bool in
             if let strongSelf = self {
@@ -97,6 +101,15 @@ public final class InstantPageScrollableNode: ASScrollNode, InstantPageNode {
                 return false
             }
         }
+    }
+    
+    public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        self.contentOffsetUpdated?()
+    }
+    
+    /// Scrolls horizontally so that `rect`, in this node's bounds coordinates, is visible with the item's inset around it.
+    public func scrollRectToVisible(_ rect: CGRect, animated: Bool) {
+        self.view.scrollRectToVisible(rect.insetBy(dx: -self.item.horizontalInset, dy: 0.0), animated: animated)
     }
     
     public func updateIsVisible(_ isVisible: Bool) {

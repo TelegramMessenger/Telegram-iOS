@@ -353,12 +353,17 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
             reservedKeyboardHeight = keyboardHeight
         }
 
-        let maxInputPanelHeight: CGFloat
-        if keyboardHeight.isZero, case .text = self.currentInputMode, !keyboardWasHidden {
-            maxInputPanelHeight = 60.0
-        } else {
-            maxInputPanelHeight = max(60.0, maxHeight - reservedKeyboardHeight - 100.0)
-        }
+        // Whether the caption is edited is read from its field: the external state still holds the previous pass's.
+        let isEditingCaption = (self.inputPanel.view as? MessageInputPanelComponent.View)?.isActive ?? false
+        let maxInputPanelHeight = legacyMessageInputPanelMaxHeight(
+            containerHeight: maxHeight,
+            keyboardHeight: keyboardHeight,
+            reservedKeyboardHeight: reservedKeyboardHeight,
+            bottomInset: self.currentContainerBottomInset,
+            isEditing: isEditingCaption,
+            isTextInputMode: self.currentInputMode == .text,
+            isKeyboardHidden: keyboardWasHidden
+        )
 
         var resetInputContents: MessageInputPanelComponent.SendMessageInput?
         if let scheduledMessageInput = self.scheduledMessageInput {

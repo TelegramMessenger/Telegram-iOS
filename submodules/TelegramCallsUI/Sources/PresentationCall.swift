@@ -51,6 +51,8 @@ public final class PresentationCallImpl: PresentationCall {
     private var sessionState: CallSession?
     private var callContextState: OngoingCallContextState?
     private var ongoingContext: OngoingCallContext?
+    // The call screen's video debug controls (Debug Settings ▸ "Call video debug controls").
+    public private(set) var videoSendOverrides = OngoingCallVideoSendOverrides()
     private var conferenceCallContext: PresentationGroupCallImpl?
     private var ongoingContextStateDisposable: Disposable?
     private var ongoingContextIsFailedDisposable: Disposable?
@@ -63,7 +65,8 @@ public final class PresentationCallImpl: PresentationCall {
     private var reportedIncomingCall = false
     
     private var batteryLevelDisposable: Disposable?
-    
+    private var av1SendPowerDisposable: Disposable?
+
     private var callWasActive = false
     private var shouldPresentCallRating = false
 
@@ -463,6 +466,7 @@ public final class PresentationCallImpl: PresentationCall {
         self.receptionDisposable?.dispose()
         self.audioLevelDisposable?.dispose()
         self.batteryLevelDisposable?.dispose()
+        self.av1SendPowerDisposable?.dispose()
         self.audioSessionDisposable?.dispose()
         self.screencastStateDisposable.dispose()
         self.conferenceCallDisposable?.dispose()
@@ -516,6 +520,8 @@ public final class PresentationCallImpl: PresentationCall {
         self.reportedIncomingCall = false
         self.batteryLevelDisposable?.dispose()
         self.batteryLevelDisposable = nil
+        self.av1SendPowerDisposable?.dispose()
+        self.av1SendPowerDisposable = nil
         self.callWasActive = false
         self.shouldPresentCallRating = false
         self.previousVideoState = nil
@@ -1203,7 +1209,6 @@ public final class PresentationCallImpl: PresentationCall {
                                             timer.start()
                                             
                                             return ActionDisposable {
-                                                device.isBatteryMonitoringEnabled = false
                                                 timer.invalidate()
                                             }
                                         }
@@ -1276,19 +1281,31 @@ public final class PresentationCallImpl: PresentationCall {
                                     }, queue: Queue.mainQueue())
                                     timer.start()
                                     
+                                    // Monitoring stays on: AppDelegate enables it for the whole process.
                                     return ActionDisposable {
-                                        device.isBatteryMonitoringEnabled = false
                                         timer.invalidate()
                                     }
                                 }
                             }
-                            
+
                             self.batteryLevelDisposable = (batteryLevelIsLowSignal()
                             |> deliverOnMainQueue).start(next: { [weak self] batteryLevelIsLow in
                                 if let strongSelf = self, let ongoingContext = strongSelf.ongoingContext {
                                     ongoingContext.setIsLowBatteryLevel(batteryLevelIsLow)
                                 }
                             })
+
+                            self.av1SendPowerDisposable = (av1SendAllowedByPowerSignal()
+                            |> deliverOnMainQueue).start(next: { [weak self] allowed in
+                                guard let self, let ongoingContext = self.ongoingContext else {
+                                    return
+                                }
+                                Logger.shared.log("PresentationCall", "AV1 send allowed by power: \(allowed)")
+                                ongoingContext.setVideoSendAv1AllowedByPower(allowed)
+                            })
+                            if self.videoSendOverrides != OngoingCallVideoSendOverrides() {
+                                ongoingContext.setVideoSendOverrides(self.videoSendOverrides)
+                            }
                         }
                     }
                 }
@@ -1908,6 +1925,35 @@ public final class PresentationCallImpl: PresentationCall {
         })
     }
     
+    // The call screen's video debug controls; on the main queue.
+    public func setVideoSendOverrides(_ value: OngoingCallVideoSendOverrides) {
+        Logger.shared.log("PresentationCall", "video send overrides: codec \(value.codec ?? "auto"), max bitrate \(value.maxBitrateKbps) kbps")
+        self.videoSendOverrides = value
+        self.ongoingContext?.setVideoSendOverrides(value)
+    }
+
+    // The engine's latest "video stats" line, every second, on the main queue (nil until there is one).
+    public func videoStatsLine() -> Signal<String?, NoError> {
+        return Signal { [weak self] subscriber in
+            let timer = SwiftSignalKit.Timer(timeout: 1.0, repeat: true, completion: {
+                guard let self, let ongoingContext = self.ongoingContext else {
+                    subscriber.putNext(nil)
+                    return
+                }
+                ongoingContext.currentVideoStatsLine { line in
+                    subscriber.putNext(line)
+                }
+            }, queue: Queue.mainQueue())
+            timer.start()
+            return ActionDisposable {
+                timer.invalidate()
+            }
+        }
+        |> runOn(Queue.mainQueue())
+        |> distinctUntilChanged
+        |> deliverOnMainQueue
+    }
+
     public func switchVideoCamera() {
         if self.isMovedToConference {
             return
@@ -1947,6 +1993,77 @@ public final class PresentationCallImpl: PresentationCall {
             self.ongoingContext?.deactivateIncomingAudio()
         }
     }
+}
+
+// Feeds Av1SendPowerPolicy from Low Power Mode, the thermal state and the battery level, on every change and every 5 s
+// while AV1 is off (so that the return dwell can end), on the main queue.
+private final class Av1SendPowerObserver {
+    private var policy = Av1SendPowerPolicy()
+    private var lastValue: Bool?
+    private var recheckTimer: SwiftSignalKit.Timer?
+    private var observers: [NSObjectProtocol] = []
+    private let updated: (Bool) -> Void
+
+    init(updated: @escaping (Bool) -> Void) {
+        self.updated = updated
+        let names: [Notification.Name] = [
+            .NSProcessInfoPowerStateDidChange,
+            ProcessInfo.thermalStateDidChangeNotification,
+            UIDevice.batteryLevelDidChangeNotification
+        ]
+        for name in names {
+            self.observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: { [weak self] _ in
+                self?.evaluate()
+            }))
+        }
+        self.evaluate()
+    }
+
+    func invalidate() {
+        for observer in self.observers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        self.observers.removeAll()
+        self.recheckTimer?.invalidate()
+        self.recheckTimer = nil
+    }
+
+    private func evaluate() {
+        let state = Av1SendPowerState(
+            isLowPowerModeEnabled: ProcessInfo.processInfo.isLowPowerModeEnabled,
+            batteryLevel: UIDevice.current.batteryLevel,
+            thermalState: ProcessInfo.processInfo.thermalState
+        )
+        let allowed = self.policy.update(state: state, now: ProcessInfo.processInfo.systemUptime)
+        if allowed {
+            self.recheckTimer?.invalidate()
+            self.recheckTimer = nil
+        } else if self.recheckTimer == nil {
+            let timer = SwiftSignalKit.Timer(timeout: 5.0, repeat: true, completion: { [weak self] in
+                self?.evaluate()
+            }, queue: Queue.mainQueue())
+            self.recheckTimer = timer
+            timer.start()
+        }
+        if self.lastValue != allowed {
+            self.lastValue = allowed
+            self.updated(allowed)
+        }
+    }
+}
+
+private func av1SendAllowedByPowerSignal() -> Signal<Bool, NoError> {
+    return Signal { subscriber in
+        let observer = Av1SendPowerObserver(updated: { allowed in
+            subscriber.putNext(allowed)
+        })
+        return ActionDisposable {
+            Queue.mainQueue().async {
+                observer.invalidate()
+            }
+        }
+    }
+    |> runOn(Queue.mainQueue())
 }
 
 func sampleBufferFromPixelBuffer(pixelBuffer: CVPixelBuffer) -> CMSampleBuffer? {

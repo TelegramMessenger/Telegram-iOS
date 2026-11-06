@@ -26,8 +26,9 @@ public func instantPageSelectableTextEntries(
             append(item, frame.origin)
         } else if let item = item as? InstantPageScrollableItem {
             let contentOffset = scrollableContentOffset(item)
-            for (textItem, origin) in item.selectableTextItems() {
-                append(textItem, CGPoint(x: frame.minX + origin.x - contentOffset.x, y: frame.minY + origin.y))
+            // `textItemsWithOffsets` gives where each text item's frame is drawn from, as the search reads it.
+            for (textItem, offset) in item.textItemsWithOffsets() {
+                append(textItem, CGPoint(x: frame.minX + offset.x + textItem.frame.minX - contentOffset.x, y: frame.minY + offset.y + textItem.frame.minY))
             }
         } else if let item = item as? InstantPageDetailsItem {
             if let node = detailsNode(item) {

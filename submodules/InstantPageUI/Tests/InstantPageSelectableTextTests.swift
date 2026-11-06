@@ -162,8 +162,8 @@ private final class FakeScrollableItem: InstantPageScrollableItem {
         return nil
     }
 
-    func selectableTextItems() -> [(item: InstantPageTextItem, origin: CGPoint)] {
-        return self.textItems.map { (item: $0, origin: CGPoint(x: self.horizontalInset + $0.frame.minX, y: $0.frame.minY)) }
+    func textItemsWithOffsets() -> [(InstantPageTextItem, CGPoint)] {
+        return self.textItems.map { ($0, CGPoint(x: self.horizontalInset, y: 0.0)) }
     }
 
     func matchesAnchor(_ anchor: String) -> Bool {

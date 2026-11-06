@@ -13,8 +13,11 @@ func chatSideListKindForChatPresentationInterfaceState(_ state: ChatPresentation
     } else {
         return nil
     }
-    if state.subject != nil {
-        return nil
+    if let subject = state.subject {
+        if case .message = subject {
+        } else {
+            return nil
+        }
     }
     let peer = state.renderedPeer?.peers[peerId] ?? state.renderedPeer?.peer
     var isForum = false

@@ -251,6 +251,16 @@ public final class InstantPageTableItem: InstantPageScrollableItem {
         return []
     }
     
+    public func textItemsWithOffsets() -> [(InstantPageTextItem, CGPoint)] {
+        var result: [(InstantPageTextItem, CGPoint)] = []
+        for cell in self.cells {
+            if let item = cell.textItem {
+                result.append((item, cell.frame.origin.offsetBy(dx: self.horizontalInset, dy: 0.0)))
+            }
+        }
+        return result
+    }
+    
     public func textItemAtLocation(_ location: CGPoint) -> (InstantPageTextItem, CGPoint)? {
         for cell in self.cells {
             if let item = cell.textItem, item.selectable, item.frame.insetBy(dx: -tableCellInsets.left, dy: -tableCellInsets.top).contains(location.offsetBy(dx: -cell.frame.minX - self.horizontalInset, dy: -cell.frame.minY)) {
@@ -258,15 +268,6 @@ public final class InstantPageTableItem: InstantPageScrollableItem {
             }
         }
         return nil
-    }
-
-    public func selectableTextItems() -> [(item: InstantPageTextItem, origin: CGPoint)] {
-        return self.cells.compactMap { cell in
-            guard let item = cell.textItem else {
-                return nil
-            }
-            return (item: item, origin: CGPoint(x: self.horizontalInset + cell.frame.minX + item.frame.minX, y: cell.frame.minY + item.frame.minY))
-        }
     }
 }
 

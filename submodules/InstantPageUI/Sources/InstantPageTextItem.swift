@@ -816,10 +816,10 @@ final class InstantPageScrollableTextItem: InstantPageScrollableItem {
         }
         return nil
     }
-
-    func selectableTextItems() -> [(item: InstantPageTextItem, origin: CGPoint)] {
-        // `InstantPageScrollableNode` draws the content `horizontalInset` in, and `drawInTile` the text at its frame.
-        return [(item: self.item, origin: CGPoint(x: self.horizontalInset + self.item.frame.minX, y: self.item.frame.minY))]
+    
+    func textItemsWithOffsets() -> [(InstantPageTextItem, CGPoint)] {
+        // `drawInTile` translates by the text item's frame before the text item translates by it again.
+        return [(self.item, self.item.frame.origin.offsetBy(dx: self.horizontalInset, dy: 0.0))]
     }
 }
 

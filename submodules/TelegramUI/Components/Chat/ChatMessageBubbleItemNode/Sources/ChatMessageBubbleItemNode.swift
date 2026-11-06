@@ -2152,7 +2152,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 needsSummarizeButton = false
             }
             
-            if (item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected()) {
+            if (item.associatedData.isCopyProtectionEnabled || item.message.isCopyProtected() || item.message.containsSecretMedia) {
                 if mayHaveSeparateCommentsButton && hasCommentButton(item: item) {
                 } else {
                     needsShareButton = false
@@ -8522,6 +8522,13 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
     
     override public var resizeAnchor: ListViewItemResizeAnchor? {
         return self.contentNodes.lazy.compactMap(\.resizeAnchor).first
+    }
+
+    override public var isStreamingContent: Bool {
+        if let item = self.item, item.message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false }) {
+            return true
+        }
+        return self.contentNodes.contains(where: \.isStreamingContent)
     }
 
     override public func openMessageContextMenu() {
