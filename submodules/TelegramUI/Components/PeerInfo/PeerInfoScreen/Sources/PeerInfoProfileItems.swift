@@ -123,6 +123,8 @@ func infoItems(
         let ItemBotPermissionsEmojiStatus = 8001
         let ItemBotPermissionsLocation = 8002
         let ItemBotPermissionsBiometry = 8003
+        let ItemBotPermissionsCamera = 8004
+        let ItemBotPermissionsMicrophone = 8005
         let ItemBotSettings = 9000
         let ItemBotReport = 9001
         let ItemBotAddToChat = 9002
@@ -545,14 +547,36 @@ func infoItems(
                             |> deliverOnMainQueue).startStandalone()
                             
                             let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: user.id) { current in
-                                return WebAppPermissionsState(location: current?.location, emojiStatus: WebAppPermissionsState.EmojiStatus(isRequested: true))
+                                var state = current ?? .empty
+                                state.emojiStatus = WebAppPermissionsState.EmojiStatus(isRequested: true)
+                                return state
                             }.startStandalone()
                         }))
                     }
                     if data.webAppPermissions?.location?.isRequested == true || data.webAppPermissions?.location?.isAllowed == true {
                         items[.permissions]!.append(PeerInfoScreenSwitchItem(id: ItemBotPermissionsLocation, text: presentationData.strings.PeerInfo_Permissions_Geolocation, value: data.webAppPermissions?.location?.isAllowed ?? false, icon: PresentationResourcesSettings.location, isLocked: false, toggled: { value in
                             let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: user.id) { current in
-                                return WebAppPermissionsState(location: WebAppPermissionsState.Location(isRequested: true, isAllowed: value), emojiStatus: current?.emojiStatus)
+                                var state = current ?? .empty
+                                state.location = WebAppPermissionsState.Location(isRequested: true, isAllowed: value)
+                                return state
+                            }.startStandalone()
+                        }))
+                    }
+                    if let camera = data.webAppPermissions?.camera, camera.isRequested || camera.isAllowed {
+                        items[.permissions]!.append(PeerInfoScreenSwitchItem(id: ItemBotPermissionsCamera, text: presentationData.strings.PeerInfo_Permissions_Camera, value: camera.isAllowed, icon: PresentationResourcesSettings.camera, isLocked: false, toggled: { value in
+                            let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: user.id) { current in
+                                var state = current ?? .empty
+                                state.camera = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: value)
+                                return state
+                            }.startStandalone()
+                        }))
+                    }
+                    if let microphone = data.webAppPermissions?.microphone, microphone.isRequested || microphone.isAllowed {
+                        items[.permissions]!.append(PeerInfoScreenSwitchItem(id: ItemBotPermissionsMicrophone, text: presentationData.strings.PeerInfo_Permissions_Microphone, value: microphone.isAllowed, icon: PresentationResourcesSettings.microphone, isLocked: false, toggled: { value in
+                            let _ = updateWebAppPermissionsStateInteractively(context: context, peerId: user.id) { current in
+                                var state = current ?? .empty
+                                state.microphone = WebAppPermissionsState.MediaAccess(isRequested: true, isAllowed: value)
+                                return state
                             }.startStandalone()
                         }))
                     }

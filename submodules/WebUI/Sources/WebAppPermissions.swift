@@ -9,6 +9,8 @@ public struct WebAppPermissionsState: Codable {
     enum CodingKeys: String, CodingKey {
         case location
         case emojiStatus
+        case camera
+        case microphone
     }
     
     public struct Location: Codable {
@@ -69,15 +71,27 @@ public struct WebAppPermissionsState: Codable {
         }
     }
         
-    public let location: Location?
-    public let emojiStatus: EmojiStatus?
+    /// Camera and microphone access share the shape of location access: asked once in the mini app, then switchable
+    /// in the bot's profile.
+    public typealias MediaAccess = Location
+    
+    public static let empty = WebAppPermissionsState(location: nil, emojiStatus: nil, camera: nil, microphone: nil)
+    
+    public var location: Location?
+    public var emojiStatus: EmojiStatus?
+    public var camera: MediaAccess?
+    public var microphone: MediaAccess?
     
     public init(
         location: Location?,
-        emojiStatus: EmojiStatus?
+        emojiStatus: EmojiStatus?,
+        camera: MediaAccess?,
+        microphone: MediaAccess?
     ) {
         self.location = location
         self.emojiStatus = emojiStatus
+        self.camera = camera
+        self.microphone = microphone
     }
     
     public init(from decoder: Decoder) throws {
@@ -85,6 +99,8 @@ public struct WebAppPermissionsState: Codable {
         
         self.location = try container.decodeIfPresent(WebAppPermissionsState.Location.self, forKey: .location)
         self.emojiStatus = try container.decodeIfPresent(WebAppPermissionsState.EmojiStatus.self, forKey: .emojiStatus)
+        self.camera = try container.decodeIfPresent(WebAppPermissionsState.MediaAccess.self, forKey: .camera)
+        self.microphone = try container.decodeIfPresent(WebAppPermissionsState.MediaAccess.self, forKey: .microphone)
     }
     
     public func encode(to encoder: Encoder) throws {
@@ -92,6 +108,8 @@ public struct WebAppPermissionsState: Codable {
         
         try container.encodeIfPresent(self.location, forKey: .location)
         try container.encodeIfPresent(self.emojiStatus, forKey: .emojiStatus)
+        try container.encodeIfPresent(self.camera, forKey: .camera)
+        try container.encodeIfPresent(self.microphone, forKey: .microphone)
     }
 }
 

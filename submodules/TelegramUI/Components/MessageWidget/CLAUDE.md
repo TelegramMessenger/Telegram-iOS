@@ -549,7 +549,10 @@ the gate differently asks for its own relayout, because nothing else lays out a 
     layout uses only the anchors and the height passed in, and the widget boots in the item's apply. A height report arrives one main-queue turn after the pass, never inside
     a list's apply.
   - **Elsewhere.** With the kill switch engaged, a widget result draws as any other result. The Mini App share preview
-    shows its text.
+    (`WebAppMessagePreviewScreen`) draws the message the result sends, in the chat's widget bubble with its text and
+    buttons. Its standalone item is outside any list, so it marks its message node visible itself and passes
+    `makeChatMessagePreviewItem(requestUpdate:)`, which the bubble's `requestMessageUpdate` (a new height) reaches; the
+    screen then lays the preview out again (a version bump makes the item unequal).
   - **Tests.** Pinned by `ChatContextResultWidgetTests` (TelegramCore), `MessageWidgetPreviewLayoutTests` and
     `WidgetHarnessPreviewTests` (`Fixtures/preview/widget-preview.html`). The two panels live in TelegramUI, which has no
     test target.

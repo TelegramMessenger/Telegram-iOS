@@ -906,7 +906,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     self.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: self.presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .window(.root))
                     return true
                 }
-                self.context.walletContext?.openTonConnectRequest(sessionId: request.sessionId, messageId: request.messageId)
+                openWalletTonConnect(context: self.context) { $0.openTonConnectRequest(sessionId: request.sessionId, messageId: request.messageId) }
                 return true
             }
 
