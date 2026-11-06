@@ -22,7 +22,7 @@ import ChatMessageItemCommon
 public final class ChatLoadingNode: ASDisplayNode {
     private let backgroundNode: NavigationBackgroundNode
     private let activityIndicator: ActivityIndicator
-    private let offset: CGPoint
+    private var offset: CGPoint
     
     public init(context: AccountContext, theme: PresentationTheme, chatWallpaper: TelegramWallpaper, bubbleCorners: PresentationChatBubbleCorners) {
         self.backgroundNode = NavigationBackgroundNode(color: selectDateFillStaticColor(theme: theme, wallpaper: chatWallpaper), enableBlur: context.sharedContext.energyUsageSettings.fullTranslucency && dateFillNeedsBlur(theme: theme, wallpaper: chatWallpaper))
@@ -39,6 +39,18 @@ public final class ChatLoadingNode: ASDisplayNode {
         
         self.addSubnode(self.backgroundNode)
         self.addSubnode(self.activityIndicator)
+    }
+    
+    public func updatePresentation(context: AccountContext, theme: PresentationTheme, chatWallpaper: TelegramWallpaper) {
+        self.backgroundNode.updateColor(color: selectDateFillStaticColor(theme: theme, wallpaper: chatWallpaper), enableBlur: context.sharedContext.energyUsageSettings.fullTranslucency && dateFillNeedsBlur(theme: theme, wallpaper: chatWallpaper), transition: .immediate)
+        
+        let serviceColor = serviceMessageColorComponents(theme: theme, wallpaper: chatWallpaper)
+        self.activityIndicator.type = .custom(serviceColor.primaryText, 22.0, 2.0, false)
+        if serviceColor.primaryText != .white {
+            self.offset = CGPoint(x: 0.5, y: 0.5)
+        } else {
+            self.offset = CGPoint()
+        }
     }
     
     public func updateLayout(size: CGSize, insets: UIEdgeInsets, transition: ContainedViewLayoutTransition) {

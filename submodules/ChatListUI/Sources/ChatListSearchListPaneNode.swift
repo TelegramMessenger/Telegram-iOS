@@ -4248,9 +4248,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
             recentItems = combineLatest(
                 localChannels,
-                remoteChannels
+                remoteChannels,
+                presentationDataPromise.get()
             )
-            |> mapToSignal { localChannels, remoteChannels -> Signal<RecentItems, NoError> in
+            |> mapToSignal { localChannels, remoteChannels, presentationData -> Signal<RecentItems, NoError> in
                 var allChannelIds = localChannels.peerIds
                 let isChannelsTabExpanded = localChannels.isExpanded
 
@@ -4432,9 +4433,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
             recentItems = combineLatest(
                 localApps,
-                remoteApps
+                remoteApps,
+                presentationDataPromise.get()
             )
-            |> mapToSignal { localApps, remoteApps -> Signal<RecentItems, NoError> in
+            |> mapToSignal { localApps, remoteApps, presentationData -> Signal<RecentItems, NoError> in
                 var allAppIds = localApps.peerIds
 
                 var recommendedAppOrder: [EnginePeer.Id] = []
@@ -4767,6 +4769,17 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         itemHeaderNode.updateTheme(theme: presentationData.theme)
                     }
                 })
+                
+                if let emptyRecentTitleNode = strongSelf.emptyRecentTitleNode, let text = emptyRecentTitleNode.attributedText?.string {
+                    emptyRecentTitleNode.attributedText = NSAttributedString(string: text, font: Font.semibold(17.0), textColor: presentationData.theme.list.freeTextColor)
+                }
+                if let emptyRecentTextNode = strongSelf.emptyRecentTextNode, let text = emptyRecentTextNode.attributedText?.string {
+                    emptyRecentTextNode.attributedText = NSAttributedString(string: text, font: Font.regular(15.0), textColor: presentationData.theme.list.freeTextColor)
+                }
+                // The empty-state texts and the media player bar take the new colours in a layout pass.
+                if let (size, sideInsets, topInset, bottomInset, visibleHeight, _) = strongSelf.currentParams {
+                    strongSelf.update(size: size, sideInsets: sideInsets, topInset: topInset, bottomInset: bottomInset, visibleHeight: visibleHeight, presentationData: presentationData, synchronous: false, transition: .immediate)
+                }
             }
         }).strict()
 
@@ -4970,6 +4983,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
             topPanelHeight = panelHeight
             let panelFrame = CGRect(origin: CGPoint(x: 0.0, y: topPanelHeight - panelHeight), size: CGSize(width: size.width, height: panelHeight))
             if let (mediaAccessoryPanel, mediaType) = self.mediaAccessoryPanel, mediaType == type {
+                mediaAccessoryPanel.containerNode.updatePresentationData(self.presentationData)
                 transition.updateFrame(layer: mediaAccessoryPanel.layer, frame: panelFrame)
                 mediaAccessoryPanel.updateLayout(size: panelFrame.size, leftInset: sideInsets.left, rightInset: sideInsets.right, isHidden: false, transition: transition)
                 switch order {
