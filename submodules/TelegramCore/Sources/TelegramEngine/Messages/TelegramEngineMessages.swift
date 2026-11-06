@@ -1,4 +1,5 @@
 import Foundation
+import MtProtoKit
 import SwiftSignalKit
 import Postbox
 internal import TelegramApi
@@ -74,15 +75,57 @@ public struct TelegramMessageReadMetric {
     public let activeTimeInViewMs: Int
     public let heightToViewportRatio: Double
     public let seenRangeRatio: Double
+    public let attribution: EngineFeedAttribution?
+    public let surface: EngineFeedSurface?
+    public let eventTime: Int32?
     
-    public init(id: Int64, messageId: EngineMessage.Id, timeInViewMs: Int, activeTimeInViewMs: Int, heightToViewportRatio: Double, seenRangeRatio: Double) {
+    public init(id: Int64, messageId: EngineMessage.Id, timeInViewMs: Int, activeTimeInViewMs: Int, heightToViewportRatio: Double, seenRangeRatio: Double, attribution: EngineFeedAttribution? = nil, surface: EngineFeedSurface? = nil, eventTime: Int32? = Int32(clamping: Int64(Date().timeIntervalSince1970))) {
         self.id = id
         self.messageId = messageId
         self.timeInViewMs = timeInViewMs
         self.activeTimeInViewMs = activeTimeInViewMs
         self.heightToViewportRatio = heightToViewportRatio
         self.seenRangeRatio = seenRangeRatio
+        self.attribution = attribution
+        self.surface = surface
+        self.eventTime = eventTime
     }
+}
+
+func requestPeerReadMetrics(
+    peer: Api.InputPeer,
+    metrics: [TelegramMessageReadMetric],
+    request: (NewsRPC<Api.Bool>) -> Signal<Api.Bool, MTRpcError>
+) -> Signal<Never, NoError> {
+    return request(Api.functions.messages.reportReadMetrics(
+        peer: peer,
+        metrics: metrics.map { metric in
+            let recommendation = metric.attribution?.recommendation
+            var flags: Int32 = 0
+            if recommendation?.id != nil { flags |= 1 << 0 }
+            if metric.surface != nil { flags |= (1 << 1) | (1 << 3) }
+            if metric.attribution != nil { flags |= (1 << 1) | (1 << 2) }
+            if metric.eventTime != nil { flags |= 1 << 4 }
+            return Api.InputMessageReadMetric.inputMessageReadMetric(Api.InputMessageReadMetric.Cons_inputMessageReadMetric(
+                msgId: metric.messageId.id,
+                viewId: metric.id,
+                timeInViewMs: Int32(metric.timeInViewMs),
+                activeTimeInViewMs: Int32(metric.activeTimeInViewMs),
+                heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
+                seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded()),
+                flags: flags,
+                recommendationId: recommendation?.id,
+                recommendationRank: recommendation?.rank ?? (metric.surface == nil ? nil : 0),
+                recommendationRole: metric.attribution?.role.rawValue,
+                surface: metric.surface?.rawValue,
+                eventTime: metric.eventTime
+            ))
+        }
+    ))
+    |> `catch` { _ -> Signal<Api.Bool, NoError> in
+        return .single(.boolFalse)
+    }
+    |> ignoreValues
 }
 
 final class StoryViewRefreshContext {
@@ -2034,23 +2077,9 @@ public extension TelegramEngine {
                 guard let inputPeer else {
                     return .complete()
                 }
-                return self.account.network.request(Api.functions.messages.reportReadMetrics(
-                    peer: inputPeer,
-                    metrics: metrics.map { metric in
-                        return Api.InputMessageReadMetric.inputMessageReadMetric(Api.InputMessageReadMetric.Cons_inputMessageReadMetric(
-                            msgId: metric.messageId.id,
-                            viewId: metric.id,
-                            timeInViewMs: Int32(metric.timeInViewMs),
-                            activeTimeInViewMs: Int32(metric.activeTimeInViewMs),
-                            heightToViewportRatioPermille: Int32((metric.heightToViewportRatio * 1000.0).rounded()),
-                            seenRangeRatioPermille: Int32((metric.seenRangeRatio * 1000.0).rounded())
-                        ))
-                    }
-                ))
-                |> `catch` { _ -> Signal<Api.Bool, NoError> in
-                    return .single(.boolFalse)
-                }
-                |> ignoreValues
+                return requestPeerReadMetrics(peer: inputPeer, metrics: metrics, request: { request in
+                    self.account.network.request(request)
+                })
             }
         }
         

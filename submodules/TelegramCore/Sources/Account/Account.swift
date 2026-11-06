@@ -1255,6 +1255,18 @@ public class Account {
     private var resetPeerHoleManagement: ((PeerId) -> Void)?
     
     public private(set) var pendingMessageManager: PendingMessageManager!
+#if TELEGRAM_NEWS_FEED_API
+    private let feedEventReporterValue = Atomic<FeedEventReporter?>(value: nil)
+
+    var feedEventReporter: FeedEventReporter {
+        var reporter: FeedEventReporter!
+        _ = self.feedEventReporterValue.modify { current in
+            reporter = current ?? makeFeedEventReporter(account: self)
+            return reporter
+        }
+        return reporter
+    }
+#endif
     var storyViewRefreshContext: StoryViewRefreshContext { self.stateManager.storyViewRefreshContext }
     let storyReactionReconciliationContext = StoryReactionReconciliationContext()
     var storyReactionContext: StoryReactionContext { self.stateManager.storyReactionContext }

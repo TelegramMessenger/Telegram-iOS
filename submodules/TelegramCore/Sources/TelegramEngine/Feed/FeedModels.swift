@@ -30,6 +30,45 @@ public struct EngineFeedPosition: Codable, Hashable, Comparable, CustomStringCon
     }
 }
 
+public struct EngineFeedRecommendation: Codable, Hashable {
+    public let messageId: EngineMessage.Id
+    public let id: Int64?
+    public let rank: Int32
+
+    public init(messageId: EngineMessage.Id, id: Int64?, rank: Int32) {
+        self.messageId = messageId
+        self.id = id
+        self.rank = rank
+    }
+}
+
+public enum EngineFeedRecommendationRole: String, Codable {
+    case preview
+    case opened
+    case neighbour
+}
+
+public struct EngineFeedAttribution: Equatable {
+    public let recommendation: EngineFeedRecommendation
+    public let role: EngineFeedRecommendationRole
+
+    public init(recommendation: EngineFeedRecommendation, role: EngineFeedRecommendationRole) {
+        self.recommendation = recommendation
+        self.role = role
+    }
+}
+
+public enum EngineFeedSurface: String, Codable {
+    case channel
+    case discussion
+    case feed
+    case channelRecommendation = "channel_rec"
+    case search
+    case chat
+    case story
+    case saved
+}
+
 /// One feed row: a post, or an album as one entry. The messages live in Postbox; this holds references.
 public struct EngineFeedEntry: Codable, Hashable {
     /// The position of the entry's newest message.
@@ -37,11 +76,13 @@ public struct EngineFeedEntry: Codable, Hashable {
     /// Ascending.
     public let messageIds: [EngineMessage.Id]
     public let groupingKey: Int64?
+    public let recommendations: [EngineFeedRecommendation]?
 
-    public init(position: EngineFeedPosition, messageIds: [EngineMessage.Id], groupingKey: Int64?) {
+    public init(position: EngineFeedPosition, messageIds: [EngineMessage.Id], groupingKey: Int64?, recommendations: [EngineFeedRecommendation]? = nil) {
         self.position = position
         self.messageIds = messageIds
         self.groupingKey = groupingKey
+        self.recommendations = recommendations
     }
 
     public var peerId: EnginePeer.Id {
