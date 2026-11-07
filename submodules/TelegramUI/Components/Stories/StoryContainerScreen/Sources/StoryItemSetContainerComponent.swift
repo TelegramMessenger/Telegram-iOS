@@ -3554,6 +3554,9 @@ public final class StoryItemSetContainerComponent: Component {
             
             var viewListInset: CGFloat = 0.0
             
+            // The footer panel's area under the media: the view list's collapsed height, less the bottom safe inset.
+            let footerPanelAreaHeight: CGFloat = 60.0 + 1.0
+            
             var inputPanelBottomInset: CGFloat
             let inputPanelIsOverlay: Bool
             if inputHeight == 0.0 {
@@ -3568,7 +3571,7 @@ public final class StoryItemSetContainerComponent: Component {
                     // safe inset (16:9 iPhones) the media took the full height and the footer fell below the screen.
                     // Reserve the height the view list's collapsed state gives it (`defaultHeight` without a safe
                     // inset); taller screens have that room below the 9:16 media already.
-                    bottomContentInset = max(bottomContentInset, 60.0 + 1.0)
+                    bottomContentInset = max(bottomContentInset, footerPanelAreaHeight)
                 }
                 inputPanelIsOverlay = false
             } else {
@@ -3587,7 +3590,7 @@ public final class StoryItemSetContainerComponent: Component {
             var maximizedBottomContentHeight: CGFloat = 0.0
             
             let minimizedHeight = max(100.0, availableSize.height - (325.0 + 12.0))
-            let defaultHeight = 60.0 + component.safeInsets.bottom + 1.0
+            let defaultHeight = footerPanelAreaHeight + component.safeInsets.bottom
             
             var validViewListIds: [EngineStoryId] = []
             
