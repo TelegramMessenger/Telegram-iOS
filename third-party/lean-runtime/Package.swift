@@ -6,7 +6,7 @@ import PackageDescription
 
 let package = Package(
     name: "LeanRuntime",
-    platforms: [.macOS(.v10_15), .iOS(.v15)],
+    platforms: [.macOS(.v10_13), .iOS(.v15)],
     products: [
         .library(name: "LeanRuntime", targets: ["LeanRuntime"]),
     ],
@@ -42,6 +42,7 @@ let package = Package(
             name: "LeanRuntime",
             dependencies: ["LeanUV", "LeanMimalloc"],
             path: "lean",
+            exclude: ["runtime/CMakeLists.txt"],
             sources: ["runtime"],
             publicHeadersPath: "include",
             cxxSettings: [

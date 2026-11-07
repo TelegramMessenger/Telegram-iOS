@@ -6,7 +6,7 @@ import PackageDescription
 
 let package = Package(
     name: "LeanSyncCore",
-    platforms: [.macOS(.v10_15), .iOS(.v15)],
+    platforms: [.macOS(.v10_13), .iOS(.v15)],
     products: [
         .library(name: "LeanSyncCoreC", targets: ["LeanSyncCoreC"]),
     ],

@@ -47,6 +47,11 @@ them.
 4. **`lean/runtime/io.cpp`: SIGPIPE is left alone.** `initialize_io` set it to `SIG_IGN` for the whole process; the
    app sets no SIGPIPE disposition today and the core does no I/O, so start-up no longer changes it.
 
+5. **`lean/runtime/object.cpp`: macOS 10.13 once cells.** When the deployment target predates macOS 11,
+   a mutex and condition variable provide the once-cell wait and wake operations. Different cells share
+   the condition variable, so unlock wakes all waiters and each rechecks its own cell. The mutex is
+   released before running the initializer, which can initialize other cells.
+
 `LeanRuntimeInitTests` pins changes 2 and 4 (no SIGSEGV/SIGBUS handler, SIGPIPE unchanged, no new thread) in a fresh
 process, linked with stubs of the standard library's functions (`tests/make_stdlib_stubs.py`): start-up calls
 `lean_stream_of_handle`, which Lean's `Init.System.IO` implements.
