@@ -368,15 +368,23 @@ extension CoreListChatHistoryBackend {
     // exactly as long as it is parked at the display edge.
     //
     // No new CoreList seam is needed: onVisibleWindowChanged is the engine.onScroll sink and
-    // therefore ticks through momentum as well as dragging, so "no content movement for 0.3s" is the
-    // same predicate ListViewImpl's timer expresses with the drag and deceleration terms folded in.
+    // therefore ticks through momentum as well as dragging, so "no content movement for the delay" folds
+    // ListViewImpl's deceleration term into its timer.
+    //
+    // Its `scroller.isDragging` term is kept as such: while a finger is down the headers stay, however long it holds
+    // still, and the drag's end (`didEndDragging`) starts the delay again. The delay is the longer one in a chat
+    // whose headers stack (a forum's topic pills under the dates), so a topic pill can still be tapped once it stops.
     func noteHeaderFlashingActivity() {
         self.headerFlashTimer?.invalidate()
-        let timer = SwiftSignalKit.Timer(timeout: 0.3, repeat: false, completion: { [weak self] in
+        let hasStackedHeaders = self.coreList.loadedAttachmentViews.contains(where: { ($0 as? CoreListHeaderHostView)?.header.stackingId != nil })
+        let timer = SwiftSignalKit.Timer(timeout: listViewHeadersFlashDelay(hasStackedHeaders: hasStackedHeaders), repeat: false, completion: { [weak self] in
             guard let self else {
                 return
             }
             self.headerFlashTimer = nil
+            if self.isTracking {
+                return
+            }
             self.setHeadersFlashing(false, animated: true)
         }, queue: Queue.mainQueue())
         self.headerFlashTimer = timer

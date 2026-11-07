@@ -542,7 +542,8 @@ gutter avatars (`ChatMessageDateHeader.swift:676,1220`) stay tappable while the 
 this backend they are absorbed like any other tap. That has never worked here, so it is not a
 regression — it needs a host-supplied predicate seam, deferred deliberately. Not runtime-confirmed.
 
-What stays is the 0.3s after content stops, while a parked date pill is still flashing and hittable. A
+What stays is the delay after content stops (0.3s; 2s in a chat whose headers stack, a forum's topic pills
+under the dates, `listViewHeadersFlashDelay`), while a parked pill is still flashing and hittable. A
 touch there that slides less than the scroll pan's 10pt hysteresis never begins the pan, so a plain
 `UITapGestureRecognizer` (which tolerates far more movement) took a slight swipe off the pill as a tap and
 `navigateToFirstDateMessage` jumped the chat to that date. `ListViewTapGestureRecognizer` therefore fails a
@@ -975,8 +976,9 @@ Four things are load-bearing:
   `flashingOnScrolling || stickDistanceFactor < 0.5`, so reporting the factor without driving the
   flashing hides the pill for exactly as long as it is parked at the display edge — strictly worse
   than reporting neither. Flashing needs no CoreList seam: `onVisibleWindowChanged` is the
-  `engine.onScroll` sink and ticks through momentum, so "no content movement for 0.3s" is the
-  predicate `ListViewImpl`'s timer expresses (`ListView.swift:859`).
+  `engine.onScroll` sink and ticks through momentum, so "no content movement for the delay" is the
+  predicate `ListViewImpl`'s timer expresses (`ListView.swift:859`); its `isDragging` term is kept by
+  not hiding while `isTracking` and restarting the delay at `didEndDragging`.
 - **`attachedItems` is built once per entry**, not computed per access: `AttachmentRuns.pendingRuns`
   consults it per row during stacking as well as once per window build. It depends only on the item's
   headers, so a geometry-only pass cannot invalidate it.

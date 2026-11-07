@@ -895,7 +895,8 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         self.resetHeaderItemsFlashTimer(start: true, duration: duration)
     }
     
-    private func resetHeaderItemsFlashTimer(start: Bool, duration: Double = 0.3) {
+    private func resetHeaderItemsFlashTimer(start: Bool, duration: Double? = nil) {
+        let duration = duration ?? listViewHeadersFlashDelay(hasStackedHeaders: self.itemHeaderNodes.values.contains(where: { $0.item?.stackingId != nil }))
         if let flashNodesDelayTimer = self.flashNodesDelayTimer {
             flashNodesDelayTimer.invalidate()
             self.flashNodesDelayTimer = nil
