@@ -753,8 +753,12 @@ final class CallListControllerNode: ASDisplayNode {
         self.emptyButtonTextNode.layer.animateAlpha(from: previousAlpha, to: alpha, duration: 0.25)
         self.emptyButtonNode.isUserInteractionEnabled = !isHidden
         
-        self.listNode.alpha = 1.0 - alpha
-        self.listNode.layer.animateAlpha(from: 1.0 - previousAlpha, to: 1.0 - alpha, duration: 0.25)
+        // From Settings the list keeps the "Show Calls Tab" switch and its footer, which stay visible above
+        // the placeholder; only the Calls tab's list fades out behind it.
+        if case .tab = self.mode {
+            self.listNode.alpha = 1.0 - alpha
+            self.listNode.layer.animateAlpha(from: 1.0 - previousAlpha, to: 1.0 - alpha, duration: 0.25)
+        }
         
         if !isHidden {
             let type = self.currentLocationAndType.scope
@@ -893,7 +897,10 @@ final class CallListControllerNode: ASDisplayNode {
         insets.left += layout.safeInsets.left
         insets.right += layout.safeInsets.right
         if self.mode == .navigation {
-            insets.top += 64.0
+            // Below the list's rows, which are only the settings ones while the placeholder shows.
+            self.listNode.forEachItemNode { itemNode in
+                insets.top = max(insets.top, itemNode.frame.maxY)
+            }
         }
         
         let size = layout.size
@@ -1019,7 +1026,12 @@ final class CallListControllerNode: ASDisplayNode {
         let (duration, curve) = listViewAnimationDurationAndCurve(transition: transition)
         let updateSizeAndInsets = ListViewUpdateSizeAndInsets(size: layout.size, insets: insets, duration: duration, curve: curve)
         
-        self.listNode.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous, .LowLatency], scrollToItem: nil, updateSizeAndInsets: updateSizeAndInsets, stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
+        self.listNode.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous, .LowLatency], scrollToItem: nil, updateSizeAndInsets: updateSizeAndInsets, stationaryItemRange: nil, updateOpaqueState: nil, completion: { [weak self] _ in
+            // From Settings the placeholder sits below the list's rows: follow their new frames.
+            if let self, case .navigation = self.mode, let (layout, navigationBarHeight) = self.containerLayout {
+                self.updateLayout(layout, navigationBarHeight: navigationBarHeight, transition: .immediate)
+            }
+        })
         
         if !self.dequeuedInitialTransitionOnLayout {
             self.dequeuedInitialTransitionOnLayout = true
