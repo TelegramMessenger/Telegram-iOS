@@ -32,6 +32,14 @@ final class InstantPageImageTransitionSourceTests: XCTestCase {
         // An exact fit, and one off by less than a point, which `.blurBackground` draws edge to edge.
         XCTAssertNil(InstantPageImageNode.fittedMediaRect(fit: true, imageSize: boundingSize, boundingSize: boundingSize))
         XCTAssertNil(InstantPageImageNode.fittedMediaRect(fit: true, imageSize: CGSize(width: 300.0, height: 199.4), boundingSize: boundingSize))
+        // A full-width single media: its frame bleeds 4pt past the bubble's trailing edge, so the media fitted into it
+        // (floored) leaves up to 5pt of fill. It keeps the whole-node transition, as before.
+        XCTAssertNil(InstantPageImageNode.fittedMediaRect(fit: true, imageSize: CGSize(width: 389.0, height: 260.0), boundingSize: CGSize(width: 394.0, height: 260.0)))
+        // Wider strips than that are a letterbox: the media's own rect.
+        XCTAssertEqual(
+            InstantPageImageNode.fittedMediaRect(fit: true, imageSize: CGSize(width: 384.0, height: 260.0), boundingSize: CGSize(width: 394.0, height: 260.0)),
+            CGRect(x: 5.0, y: 0.0, width: 384.0, height: 260.0)
+        )
     }
 
     func testSnapshotIsClippedToTheMedia() {

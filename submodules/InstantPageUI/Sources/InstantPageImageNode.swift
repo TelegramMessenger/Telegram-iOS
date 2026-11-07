@@ -572,17 +572,20 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
     }
 
     /// The rect the media itself occupies in a node of `boundingSize` when `fit` letterboxes or pillarboxes it, the
-    /// rest being `.blurBackground`'s blurred fill; nil when the media fills the node (aspect-fill, or a fit within a
-    /// point of the bounds, which `.blurBackground` draws edge to edge). Centred as that drawing centres it.
+    /// rest being `.blurBackground`'s blurred fill; nil when the media fills the node: aspect-fill, or a fit whose fill
+    /// is no wider than a full-width media's trailing bleed (`instantPageV2MediaEdgeBleed`) plus the point
+    /// `aspectFitted` floors away, which keeps such media (most single photos and videos) on the whole-node transition.
+    /// Centred as the drawing centres it.
     static func fittedMediaRect(fit: Bool, imageSize: CGSize, boundingSize: CGSize) -> CGRect? {
         guard fit else {
             return nil
         }
+        let fillsTolerance = instantPageV2MediaEdgeBleed + 1.0
         var fittedSize = imageSize
-        if abs(fittedSize.width - boundingSize.width) <= 1.0 {
+        if abs(fittedSize.width - boundingSize.width) <= fillsTolerance {
             fittedSize.width = boundingSize.width
         }
-        if abs(fittedSize.height - boundingSize.height) <= 1.0 {
+        if abs(fittedSize.height - boundingSize.height) <= fillsTolerance {
             fittedSize.height = boundingSize.height
         }
         if fittedSize == boundingSize || fittedSize.width <= 0.0 || fittedSize.height <= 0.0 {
@@ -601,7 +604,12 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
     }
 
     private func updateFittedMediaNode(imageSize: CGSize, boundingSize: CGSize) {
-        if let rect = InstantPageImageNode.fittedMediaRect(fit: self.fit, imageSize: imageSize, boundingSize: boundingSize) {
+        let rect = InstantPageImageNode.fittedMediaRect(fit: self.fit, imageSize: imageSize, boundingSize: boundingSize)
+        if rect != self.fittedMediaNode?.frame {
+            // A fill fade still running was shaped for the old geometry.
+            self.removeFittedMediaFillAnimations()
+        }
+        if let rect {
             let fittedMediaNode: ASDisplayNode
             if let current = self.fittedMediaNode {
                 fittedMediaNode = current
@@ -620,6 +628,13 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
     }
 
     private static func snapshot(of imageNode: TransformImageNode) -> UIView? {
+        // A fill fading in masks `imageNode` with a layer drawn by its sublayers, which a snapshot does not copy: it would
+        // come out blank. The snapshot is of the whole image, fill included.
+        let fadeInMask = imageNode.layer.mask
+        imageNode.layer.mask = nil
+        defer {
+            imageNode.layer.mask = fadeInMask
+        }
         guard imageNode.captureProtected else {
             return imageNode.view.snapshotContentTree(unhide: true)
         }
@@ -671,10 +686,10 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
             guard let snapshot = InstantPageImageNode.snapshot(of: self.imageNode) else {
                 return
             }
+            self.removeFittedMediaFillAnimations()
             snapshot.frame = self.imageNode.frame
             snapshot.isUserInteractionEnabled = false
             snapshot.layer.mask = InstantPageImageNode.fittedMediaFillMask(bounds: bounds, mediaRect: mediaRect)
-            self.fittedMediaFillFadeOutView?.removeFromSuperview()
             self.fittedMediaFillFadeOutView = snapshot
             self.pinchContainerNode.contentNode.view.insertSubview(snapshot, aboveSubview: self.imageNode.view)
             snapshot.layer.animateAlpha(from: 1.0, to: 0.0, duration: duration, removeOnCompletion: false, completion: { [weak self, weak snapshot] _ in
@@ -684,8 +699,7 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
                 }
             })
         } else {
-            self.fittedMediaFillFadeOutView?.removeFromSuperview()
-            self.fittedMediaFillFadeOutView = nil
+            self.removeFittedMediaFillAnimations()
 
             let mask = CALayer()
             mask.frame = bounds
@@ -702,6 +716,12 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
                 }
             })
         }
+    }
+
+    private func removeFittedMediaFillAnimations() {
+        self.fittedMediaFillFadeOutView?.removeFromSuperview()
+        self.fittedMediaFillFadeOutView = nil
+        self.imageNode.layer.mask = nil
     }
 
     func transitionNode(media: InstantPageMedia) -> (ASDisplayNode, CGRect, () -> (UIView?, UIView?))? {

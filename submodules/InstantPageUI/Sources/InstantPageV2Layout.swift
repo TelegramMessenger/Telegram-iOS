@@ -2455,7 +2455,7 @@ private func layoutCaptionAndCredit(
 // trailing edge so the rounded `containerNode` clip (see ChatMessageRichDataBubbleContentNode) rounds
 // the trailing corners with no 1px background sliver. Harmless: the
 // `contentSize.width = min(maxX, boundingWidth)` clamp keeps it from widening the bubble.
-private let instantPageV2MediaEdgeBleed: CGFloat = 4.0
+let instantPageV2MediaEdgeBleed: CGFloat = 4.0
 
 // Computes the laid-out frame for a block-media item.
 //
