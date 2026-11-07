@@ -3302,11 +3302,14 @@ final class ShareWithPeersScreenComponent: Component {
             
             let scrollContentHeight = max(topInset + itemLayout.contentHeight + containerInset + bottomPanelHeight, availableSize.height - containerInset)
             
+            var stoppedScrolling = false
             if case .stories = component.stateContext.subject {
                 // The sheet rests on the bottom and is dragged down to dismiss; where its content does not fit above the
-                // bottom panel (a short landscape window, such as iPhone Duo's, or a narrow phone with a cover) it scrolls instead.
-                let contentFits = topInset + containerInset + itemLayout.contentHeight <= availableSize.height - bottomPanelHeight - bottomPanelInset
+                // bottom panel even at the top of the screen (a short landscape window, such as iPhone Duo's, or a narrow
+                // phone with a cover) it scrolls instead.
+                let contentFits = containerInset + itemLayout.contentHeight <= availableSize.height - bottomPanelHeight - bottomPanelInset
                 let scrolls = (availableSize.width < 393.0 && hasCover) || !contentFits
+                stoppedScrolling = self.scrollView.isScrollEnabled && !scrolls
                 self.scrollView.isScrollEnabled = scrolls
                 self.dismissPanGesture?.isEnabled = !scrolls
             }
@@ -3357,6 +3360,12 @@ final class ShareWithPeersScreenComponent: Component {
                 let visibleDifference = self.scrollView.bounds.origin.y - scrollBounds.origin.y
                 self.scrollView.bounds = scrollBounds
                 transition.animateBoundsOrigin(view: self.scrollView, from: CGPoint(x: 0.0, y: visibleDifference), to: CGPoint(), additive: true)
+            }
+            if stoppedScrolling && self.scrollView.bounds.minY != 0.0 {
+                // The content now fits: a sheet that stopped scrolling rests at its top again.
+                let previousMinY = self.scrollView.bounds.minY
+                self.scrollView.bounds = CGRect(origin: CGPoint(), size: self.scrollView.bounds.size)
+                transition.animateBoundsOrigin(view: self.scrollView, from: CGPoint(x: 0.0, y: previousMinY), to: CGPoint(), additive: true)
             }
             self.ignoreScrolling = false
             self.updateScrolling(transition: contentTransition)
