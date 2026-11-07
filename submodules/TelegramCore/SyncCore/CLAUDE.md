@@ -8,7 +8,7 @@ The decision core of state sync, written in Lean 4 and linked into TelegramCore
 domain's machine, the store and the world, and the theorems about them. M2a
 ([plan](../../../docs/superpowers/plans/2026-10-27-lean-sync-core-m2a.md)) grows the machine to today's whole operation
 queue and puts it across the bindings at `H := Handle` (`SyncCore/Account/Host.lean`), where TelegramCore's host
-(`Sources/State/Core/`) runs it when Debug Settings' "Lean sync core" is on.
+(`Sources/State/Core/`) runs it when `ios_lean_sync_core` or Debug Settings' "Lean sync core" turns it on.
 
 ## Layout
 
@@ -139,7 +139,8 @@ the outbox (M6).
 TelegramCore's host (`Sources/State/Core/SyncCoreHost.swift`, `docs/state-sync.md` "The core path") feeds the machine
 one input at a time on the manager's queue and performs each effect before the next; `Impl.deinit` tears it down, so
 no result reaches a later core. It runs when `AccountStateManager.init(…, useLeanSyncCore: true)`: on
-`:TelegramCoreTestsLeanSyncCore`, and in DEBUG builds of the app with Debug Settings ▸ "Lean sync core" on.
+`:TelegramCoreTestsLeanSyncCore`, and in the app when `ios_lean_sync_core` or Debug Settings ▸ "Lean sync core" turns
+it on.
 
 ## The world and the theorems (`Model/World.lean`, `Proofs/`)
 

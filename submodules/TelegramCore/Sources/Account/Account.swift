@@ -324,14 +324,14 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
             case .error:
                 return .single(.upgrading(0.0))
             case let .postbox(postbox):
-                return accountManager.transaction { transaction -> (LocalizationSettings?, ProxySettings?, NetworkEngineInputs) in
+                return accountManager.transaction { transaction -> (LocalizationSettings?, ProxySettings?, NetworkEngineInputs, LeanSyncCoreSettings?) in
                     var localizationSettings: LocalizationSettings?
                     if !supplementary {
                         localizationSettings = transaction.getSharedData(SharedDataKeys.localizationSettings)?.get(LocalizationSettings.self)
                     }
-                    return (localizationSettings, transaction.getSharedData(SharedDataKeys.proxySettings)?.get(ProxySettings.self), networkEngineInputs(transaction: transaction))
+                    return (localizationSettings, transaction.getSharedData(SharedDataKeys.proxySettings)?.get(ProxySettings.self), networkEngineInputs(transaction: transaction), leanSyncCoreSettings(transaction: transaction))
                 }
-                |> mapToSignal { localizationSettings, proxySettings, networkEngine -> Signal<AccountResult, NoError> in
+                |> mapToSignal { localizationSettings, proxySettings, networkEngine, leanSyncCoreSettings -> Signal<AccountResult, NoError> in
                     return postbox.transaction { transaction -> (PostboxCoding?, LocalizationSettings?, ProxySettings?, NetworkSettings?, AppConfiguration, Bool) in
                         var state = transaction.getState()
                         if state == nil, let backupData = backupData {
@@ -358,7 +358,7 @@ public func accountWithId(accountManager: AccountManager<TelegramAccountManagerT
                         
                         let appConfig = transaction.getPreferencesEntry(key: PreferencesKeys.appConfiguration)?.get(AppConfiguration.self) ?? .defaultValue
                         
-                        let useLeanSyncCore = storedUseLeanSyncCore(transaction: transaction)
+                        let useLeanSyncCore = storedUseLeanSyncCore(transaction: transaction, settings: leanSyncCoreSettings)
                         
                         return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), appConfig, useLeanSyncCore)
                     }
@@ -1823,8 +1823,8 @@ public func setupAccount(_ account: Account, fetchCachedResourceRepresentation: 
 }
 
 /// The notification extension's manager. Its `standalonePollDifference` runs on the Lean sync core
-/// (`.notificationExtension`) when `useLeanSyncCore` says so, or, when nil, when the account's stored switch does, as
-/// the app's manager reads it.
+/// (`.notificationExtension`) when `useLeanSyncCore` says so, or, when nil, when the stored switch does (the account's
+/// key, the app's override), as the app's manager reads it.
 public func standaloneStateManager(
     accountManager: AccountManager<TelegramAccountManagerTypes>,
     networkArguments: NetworkInitializationArguments,
@@ -1866,10 +1866,10 @@ public func standaloneStateManager(
         case let .postbox(postbox):
             Logger.shared.log("StandaloneStateManager", "Received postbox: valid")
             
-            return accountManager.transaction { transaction -> (LocalizationSettings?, ProxySettings?, NetworkEngineInputs) in
-                return (nil, transaction.getSharedData(SharedDataKeys.proxySettings)?.get(ProxySettings.self), networkEngineInputs(transaction: transaction))
+            return accountManager.transaction { transaction -> (LocalizationSettings?, ProxySettings?, NetworkEngineInputs, LeanSyncCoreSettings?) in
+                return (nil, transaction.getSharedData(SharedDataKeys.proxySettings)?.get(ProxySettings.self), networkEngineInputs(transaction: transaction), leanSyncCoreSettings(transaction: transaction))
             }
-            |> mapToSignal { localizationSettings, proxySettings, networkEngine -> Signal<AccountStateManager?, NoError> in
+            |> mapToSignal { localizationSettings, proxySettings, networkEngine, leanSyncCoreSettings -> Signal<AccountStateManager?, NoError> in
                 Logger.shared.log("StandaloneStateManager", "Received settings")
                 
                 return postbox.transaction { transaction -> (PostboxCoding?, LocalizationSettings?, ProxySettings?, NetworkSettings?, Bool) in
@@ -1877,7 +1877,7 @@ public func standaloneStateManager(
                     
                     let state = transaction.getState()
 
-                    return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), useLeanSyncCore ?? storedUseLeanSyncCore(transaction: transaction))
+                    return (state, localizationSettings, proxySettings, transaction.getPreferencesEntry(key: PreferencesKeys.networkSettings)?.get(NetworkSettings.self), useLeanSyncCore ?? storedUseLeanSyncCore(transaction: transaction, settings: leanSyncCoreSettings))
                 }
                 |> mapToSignal { accountState, localizationSettings, proxySettings, networkSettings, useLeanSyncCore -> Signal<AccountStateManager?, NoError> in
                     Logger.shared.log("StandaloneStateManager", "Received state")

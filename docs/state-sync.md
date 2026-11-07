@@ -273,10 +273,12 @@ reset is pending.
 empty. The flag is fixed for a manager's life; tests choose it with `LEAN_SYNC_CORE=1`
 (`StateSyncFixture.useLeanSyncCore`), and the truth server's `TruthFlipTests` alternate it at every launch over one
 Postbox. In the app it is the server's: the app configuration's `ios_lean_sync_core` (`LeanSyncCoreSwitch.swift`:
-true, a non-zero number, "1", "true" and "yes" are on, anything else is off, failing closed), in every build. In
-DEBUG builds Debug Settings ▸ "Lean sync core [Restart App]" (`StateSyncDebugSettings.useLeanSyncCore`) overrides it:
-Server key (nil, data stored before it too), On, Off. `storedUseLeanSyncCore` resolves both in the transaction that
-opens the account, for every account `accountWithId` builds and for the notification extension's
+true, a non-zero number, "1", "true" and "yes" are on, anything else is off, failing closed), in every build. Debug
+Settings ▸ "Lean sync core [Restart App]" (`LeanSyncCoreSettings.useLeanSyncCore`) overrides it, in every build too:
+Server key (nil, also when nothing is stored), On, Off. The override is the app's, in the account manager's shared data
+as the network engine's switch is, so it applies to every account and Clear Database keeps it; the key is each
+account's. `storedUseLeanSyncCore` resolves both when an account opens (the override read in the account manager
+transaction just before), for every account `accountWithId` builds and for the notification extension's
 `standaloneStateManager`, so a change takes effect at the next launch of each, as the Rust engine's kill switch does. The
 old path's code is unchanged; both paths share the interpretation, the replay, the event hub and `MainAppPollRead`
 (the coordinator is the old path's alone since M3 Task 6).
@@ -1057,7 +1059,7 @@ their own transactions first.
 
 ### `pts_total_limit`, the Debug override, logs
 
-`currentPtsTotalLimit(transaction:)`: in DEBUG builds `StateSyncDebugSettings.ptsTotalLimitOverride` first (>= 1: that
+`currentPtsTotalLimit(transaction:)`: `StateSyncDebugSettings.ptsTotalLimitOverride` first, in every build (>= 1: that
 value; below 1: nil); else the app-configuration key `pts_total_limit` as a finite `Double`: absent or not a number ->
 `defaultPtsTotalLimit` (10000); below 1 -> nil (no limit); at or above `Int32.max` -> `Int32.max`; else truncated. A
 string value counts as absent. Both pollers read it (`PtsTotalLimitTests`, `PtsTotalLimitNotificationExtensionTests`,

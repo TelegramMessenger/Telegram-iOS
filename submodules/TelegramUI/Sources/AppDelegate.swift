@@ -2670,10 +2670,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
 
     #if DEBUG
-    /// `-leanSyncCore on|off|key` sets Debug Settings' Lean sync core override (true, false, or nil: the server key), which
-    /// the next launch's account opens on; `-ptsTotalLimit <n>|none` sets the pts total limit override (a small one makes
-    /// a short offline gap answer differenceTooLong, a real reset). Either way the settings and this launch's path are
-    /// logged ("StateSyncDebug"). For checks on a simulator that nothing taps (M5's simulator check).
+    /// `-leanSyncCore on|off|key` sets Debug Settings' Lean sync core override (true, false, or nil: the server key), the
+    /// app's, which every account opens on from the next launch; `-ptsTotalLimit <n>|none` sets this account's pts total
+    /// limit override (a small one makes a short offline gap answer differenceTooLong, a real reset). Either way the
+    /// settings and this launch's path are logged ("StateSyncDebug"). For checks on a simulator that nothing taps (M5's
+    /// simulator check).
     private func runStateSyncLaunchArguments(context: AccountContext) {
         let arguments = ProcessInfo.processInfo.arguments
         func value(after flag: String) -> String? {
@@ -2685,7 +2686,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         let leanSyncCore = value(after: "-leanSyncCore")
         let ptsTotalLimit = value(after: "-ptsTotalLimit")
         let usesLeanSyncCore = context.account.stateManager.usesLeanSyncCore
-        let _ = (updateStateSyncDebugSettings(engine: context.engine, { settings in
+        let _ = (updateLeanSyncCoreSettings(accountManager: context.sharedContext.accountManager, { settings in
             var settings = settings
             switch leanSyncCore {
             case "on":
@@ -2697,10 +2698,15 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             default:
                 break
             }
+            Logger.shared.log("StateSyncDebug", "this launch runs on the Lean sync core: \(usesLeanSyncCore); override (every account) now \(String(describing: settings.useLeanSyncCore))")
+            return settings
+        })).start()
+        let _ = (updateStateSyncDebugSettings(engine: context.engine, { settings in
+            var settings = settings
             if let ptsTotalLimit {
                 settings.ptsTotalLimitOverride = ptsTotalLimit == "none" ? nil : Int32(ptsTotalLimit)
             }
-            Logger.shared.log("StateSyncDebug", "this launch runs on the Lean sync core: \(usesLeanSyncCore); override now \(String(describing: settings.useLeanSyncCore)), pts total limit override \(String(describing: settings.ptsTotalLimitOverride))")
+            Logger.shared.log("StateSyncDebug", "pts total limit override \(String(describing: settings.ptsTotalLimitOverride))")
             return settings
         })).start()
     }

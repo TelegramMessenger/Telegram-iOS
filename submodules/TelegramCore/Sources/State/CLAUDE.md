@@ -46,12 +46,14 @@ None of these shows up as a build error:
   listed with `top_message` 0: the server keeps its old top id as
   a `messageActionHistoryClear` service message, so the history fill's confirmation empties it.
 - `updates.getDifference` carries `pts_total_limit` from the app-config key `pts_total_limit` (default 10000; 0 or less
-  sends none, the server's off switch). Debug Settings ▸ "Difference limit" overrides it in DEBUG builds.
+  sends none, the server's off switch). Debug Settings ▸ "Difference limit" overrides it in every build.
 - The app configuration's `ios_lean_sync_core` (every build; absent or false: the old path) runs the
   `AccountStateManager` of every account `accountWithId` builds, and the notification extension's
   `standaloneStateManager`, on the Lean sync core's path (`useLeanSyncCore`; `docs/state-sync.md`, "The core path"),
-  from the next launch. Debug Settings ▸ "Lean sync core [Restart App]" overrides it in DEBUG builds (Server key, On,
-  Off). Both are read in one place, `storedUseLeanSyncCore` (`LeanSyncCoreSwitch.swift`).
+  from the next launch. Debug Settings ▸ "Lean sync core [Restart App]" overrides it in every build (Server key, On,
+  Off) for every account: the override is the app's (`LeanSyncCoreSettings`, account manager shared data, as the network
+  engine's switch), so Clear Database keeps it. Both are resolved in one place, `storedUseLeanSyncCore`
+  (`LeanSyncCoreSwitch.swift`).
 - **On the core path channels are the channel machine's** (M3; `docs/state-sync.md`, "Channels are the channel
   machine's"): pushed channel updates, gap and view polls, channel resets and the extension's channel work go through
   `Sources/State/Core/SyncCoreChannelExecutors.swift`, each write guarded by its own channel's state. Code on the shared
