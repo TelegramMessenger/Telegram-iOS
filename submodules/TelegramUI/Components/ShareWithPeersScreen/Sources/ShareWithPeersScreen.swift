@@ -1126,7 +1126,8 @@ final class ShareWithPeersScreenComponent: Component {
                 if case .blocks = itemLayout.style {
                     let sectionBackgroundFrame = CGRect(origin: CGPoint(x: itemLayout.sideInset, y: sectionOffset + section.insets.top), size: CGSize(width: itemLayout.containerSize.width, height: section.totalHeight - section.insets.top))
                     
-                    if visibleFrame.intersects(sectionBackgroundFrame) {
+                    // In the list's coordinates, as the items: a section scrolled into view keeps its background and footer.
+                    if visibleBounds.intersects(sectionBackgroundFrame) {
                         validSectionBackgrounds.append(section.id)
                         
                         var sectionBackground: UIView
@@ -2384,13 +2385,6 @@ final class ShareWithPeersScreenComponent: Component {
             var sideInset: CGFloat = 0.0
             if case .stories = component.stateContext.subject {
                 sideInset = 16.0
-                if availableSize.width < 393.0 && hasCover {
-                    self.scrollView.isScrollEnabled = true
-                    self.dismissPanGesture?.isEnabled = false
-                } else {
-                    self.scrollView.isScrollEnabled = false
-                    self.dismissPanGesture?.isEnabled = true
-                }
             } else if case .peers = component.stateContext.subject {
                 sideInset = 16.0
                 self.dismissPanGesture?.isEnabled = false
@@ -3307,6 +3301,15 @@ final class ShareWithPeersScreenComponent: Component {
             contentTransition.setFrame(view: self.itemContainerView, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: contentWidth, height: itemLayout.contentHeight + footersTotalHeight)))
             
             let scrollContentHeight = max(topInset + itemLayout.contentHeight + containerInset + bottomPanelHeight, availableSize.height - containerInset)
+            
+            if case .stories = component.stateContext.subject {
+                // The sheet rests on the bottom and is dragged down to dismiss; where its content does not fit above the
+                // bottom panel (a short landscape window, such as iPhone Duo's, or a narrow phone with a cover) it scrolls instead.
+                let contentFits = topInset + containerInset + itemLayout.contentHeight <= availableSize.height - bottomPanelHeight - bottomPanelInset
+                let scrolls = (availableSize.width < 393.0 && hasCover) || !contentFits
+                self.scrollView.isScrollEnabled = scrolls
+                self.dismissPanGesture?.isEnabled = !scrolls
+            }
             
             transition.setFrame(view: self.scrollContentView, frame: CGRect(origin: CGPoint(x: 0.0, y: topInset + containerInset), size: CGSize(width: contentWidth, height: itemLayout.contentHeight)))
             
