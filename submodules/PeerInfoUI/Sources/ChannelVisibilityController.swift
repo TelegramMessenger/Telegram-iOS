@@ -2020,18 +2020,20 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
 
                     if let releasedUsername = channelVisibilityUsernameReleasedBySave(editableUsername: peer.editableUsername, submittedAddressName: updatedAddressNameValue) {
                         let title: String
-                        let text: String
+                        let text: PresentationStrings.FormattedString
                         let continueTitle: String
                         if case .broadcast = peer.info {
                             title = presentationData.strings.Channel_Edit_PrivateConfirmation_Title
-                            text = presentationData.strings.Channel_Edit_PrivateConfirmation_Text(releasedUsername).string
+                            text = presentationData.strings.Channel_Edit_PrivateConfirmation_Text(releasedUsername)
                             continueTitle = presentationData.strings.Channel_Edit_PrivateConfirmation_Continue
                         } else {
                             title = presentationData.strings.Group_Edit_PrivateConfirmation_Title
-                            text = presentationData.strings.Group_Edit_PrivateConfirmation_Text(releasedUsername).string
+                            text = presentationData.strings.Group_Edit_PrivateConfirmation_Text(releasedUsername)
                             continueTitle = presentationData.strings.Group_Edit_PrivateConfirmation_Continue
                         }
-                        presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: title, text: text, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .defaultAction, title: continueTitle, action: save)]), nil)
+                        // The alert's text is markdown: the link the save removes, t.me/<username>, is bold.
+                        let markdownText = channelVisibilityPrivateConfirmationMarkdownText(text.string, usernameRanges: text.ranges.map(\.range))
+                        presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: title, text: markdownText, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .defaultAction, title: continueTitle, action: save)]), nil)
                     } else {
                         save()
                     }
