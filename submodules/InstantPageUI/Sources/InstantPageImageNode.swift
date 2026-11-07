@@ -777,7 +777,8 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
             // own aspect ratio (a carousel page in a cell sized for the tallest page, a tall single media).
             let fittedMediaRect = self.fittedMediaNode?.frame
             if self.isMediaHidden, self.fittedMediaFillFadeIn == nil {
-                // Asked while the gallery holds the media: it is closing onto it, and this is when its fly-back starts
+                // Asked while the gallery holds the media: it is closing onto it (only its dismiss paths ask then, and a
+                // new caller that asks while the media is hidden would start this fade), and this is when its fly-back starts
                 // (it hands the media back only as the fly-back lands, `updateHiddenMedia`). The fill fades in with
                 // the fly-back, over its duration and curve (`InstantImageGalleryItem.animateOut`,
                 // `UniversalVideoGalleryItem.animateOut`).
@@ -815,7 +816,9 @@ final class InstantPageImageNode: ASDisplayNode, InstantPageNode, InstantPageExt
             } else if let fadeIn = self.fittedMediaFillFadeIn, fadeIn.mediaLayer.isHidden {
                 self.revealFittedMediaAfterClose()
             } else {
-                // Handed back without a close onto it (the gallery swiped to another media, or was dismissed away).
+                // Handed back without a close onto it: the gallery swiped to another media, or ended in a custom
+                // dismiss (`completeCustomDismiss`) that never asked for the transition node. Every other dismiss of
+                // `InstantPageGalleryController`, `forceAway` included, asks for it first and so takes the close path.
                 self.fadeInFittedMediaFill(mediaVisible: true, duration: 0.2, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue)
             }
             if self.fittedMediaNode == nil {
