@@ -49,27 +49,6 @@ internal_testflight:
       - build/artifacts
     expire_in: 1 week
 
-# The Lean sync core's proofs and #guards (host tests) and the TelegramCore tests on the core path, in a VM
-# (`Make.py vm-test`), for merge requests that touch the core, the state sync or its tests.
-lean_sync_core_tests:
-  tags:
-    - ios_internal
-  stage: build
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes:
-        - submodules/TelegramCore/SyncCore/**/*
-        - submodules/TelegramCore/Sources/State/**/*
-        - submodules/TelegramCore/Tests/StateSync/**/*
-        - third-party/lean-runtime/**/*
-  script:
-    - python3 -u build-system/Make/Make.py vm-test --waitForLock --cacheHost="$TELEGRAM_BAZEL_CACHE_HOST" --configurationPath="build-system/appstore-configuration.json" --gitCodesigningRepository="$TELEGRAM_GIT_CODESIGNING_REPOSITORY" --gitCodesigningType=development
-  artifacts:
-    when: always
-    paths:
-      - build/test-artifacts
-    expire_in: 1 week
-
 appstore_development:
   tags:
     - ios_internal

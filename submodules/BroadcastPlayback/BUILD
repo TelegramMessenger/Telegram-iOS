@@ -40,6 +40,8 @@ swift_library(
 # Run with `./build-input/bazel-9.2.0-darwin-arm64 test //submodules/BroadcastPlayback:BroadcastPlaybackTests`.
 swift_test(
     name = "BroadcastPlaybackTests",
+    # About 75 s alone (the lab), past the default 300 s beside other tests.
+    size = "large",
     srcs = glob([
         "Tests/**/*.swift",
     ]),

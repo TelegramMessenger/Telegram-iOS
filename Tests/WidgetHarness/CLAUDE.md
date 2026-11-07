@@ -294,7 +294,9 @@ bottom puts newer filler below and scrolls (`scrollTo(messageIndex:)`), then che
 Tier 1 (`Tests/`) for sizes, states and anything readable in process; Tier 2 (`UITests/`) when the touch path is the
 thing under test (the long press against the widget's own recognizer, a tap reaching a widget button). Attach
 screenshots (`XCTAttachment`) in Tier 2, so a run leaves frames to look at. Every Tier 2 test launches the app, a few
-seconds each: both suites are `size = "large"`, as the UI suite outgrew a medium test's 300 s.
+seconds each: both suites are `size = "large"`, as the UI suite outgrew a medium test's 300 s. Both are `exclusive`
+(alone in the full suite, `Make.py test`): beside other tests the UI suite's timed gestures broke and the conformance
+set's 20 s waits ran out.
 
 Several fingers at once, with independent timing (hold one, tap another), go through `performFingers`
 (`UITests/MultiTouch.swift`): XCUIAutomation's private event synthesis (`XCSynthesizedEventRecord` of

@@ -152,6 +152,9 @@ cc_test(
     name = "WidgetRuntimeTests",
     # About 250 s on an idle machine (the randomized oracles), past the default 300 s timeout under load.
     size = "large",
+    # Alone: testTheRewritesAreLinear compares run times, which other tests running beside it skewed, and beside them
+    # the target took 807 s of large's 900.
+    tags = ["exclusive"],
     srcs = glob(["Tests/*Tests.cpp"], exclude = [
         "Tests/BindingTests.cpp",
         "Tests/MeasurementTests.cpp",

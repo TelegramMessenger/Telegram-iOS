@@ -8,6 +8,12 @@ This repo has been patched to support native macOS arm64 builds (`darwin_arm64` 
 - `third-party/webrtc/BUILD` — added `@platforms//os:linux` to `arch_specific_cflags` select (fixes macOS getting Linux flags via `//conditions:default`); moved `cocoa_threading.mm` from `cc_library` to `webrtc_platform_helpers` `objc_library` (Bazel 8 rejects `.mm` in `cc_library`); replaced UIKit with AppKit for macOS
 - `third-party/openh264/BUILD` — added `//conditions:default` to `select()` statements
 - `third-party/webrtc/absl/absl/base/attributes.h` — disabled `ABSL_ATTRIBUTE_LIFETIME_BOUND` (newer Xcode clang rejects it on void-returning functions)
+- **Host builds define `NDEBUG` in every compilation mode** (`debug_build` in `third-party/webrtc/BUILD` and here
+  matches the iOS debug app only): the host tests, the tgcalls CLI and `Tests/BroadcastRunner` set `-DNDEBUG` in their
+  own copts, and a binary whose parts disagree on `RTC_DCHECK_IS_ON` sees two layouts of one class (a stack smash, or an
+  unresolved `UnreachableCodeReached`, under the `-c dbg` that `Make.py test` forces). With DCHECKs off on the host one
+  contract goes unchecked: the CLI's and the runner's recorders pass `bytes_per_sample = 2` for stereo, where WebRTC's
+  `RecordedDataIsAvailable` DCHECKs `2 * channels` (nothing else reads it).
 
 ### Vendored webrtc seams for tgcalls (no behaviour patches)
 

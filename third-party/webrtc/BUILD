@@ -4,11 +4,15 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 
+# A debug build of the app: WebRTC without NDEBUG (RTC_DCHECKs on). Host (macOS, Linux) builds always define NDEBUG,
+# in every compilation mode, as the host tests, the tgcalls CLI and the broadcast runner do in their own copts: a host
+# test built with `-c dbg` (`Make.py test`) would otherwise see other class layouts than the WebRTC it links.
 config_setting(
     name = "debug_build",
     values = {
         "compilation_mode": "dbg",
     },
+    constraint_values = ["@platforms//os:ios"],
     visibility = ["//visibility:public"],
 )
 

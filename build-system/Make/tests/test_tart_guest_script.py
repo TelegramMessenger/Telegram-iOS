@@ -1,4 +1,4 @@
-"""Tests for the guest scripts TartBuild writes for vm-build and vm-test.
+"""Tests for the guest script TartBuild writes for vm-build.
 
 Run: python3 -m unittest discover -s build-system/Make/tests -v
 """

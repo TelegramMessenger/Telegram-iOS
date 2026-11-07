@@ -1947,11 +1947,14 @@ Left for the optimization task; each checked in the current code except where ma
 ## Changing state sync safely
 
 ```sh
+python3 build-system/Make/Make.py … test … --suite sync                                  # every change to sync
 bash docs/superpowers/plans/2026-10-14-state-sync-foundation/run-make.sh test        # TelegramCoreTests
 bash docs/superpowers/plans/2026-10-14-state-sync-foundation/run-loop.sh 1 20 <outdir>  # 20 runs in a row
 ```
 
-`run-make.sh test` is `Make.py test --target //submodules/TelegramCore:TelegramCoreTests` (CLAUDE.md, Build).
+`--suite sync` (CLAUDE.md, "Running tests") runs both TelegramCore targets (old path and core path), the Lean core's
+proofs (the world theorems, which no app build checks) and `#guard`s and the Lean runtime's tests; nothing runs them in
+CI. `run-make.sh test` is `Make.py test --target //submodules/TelegramCore:TelegramCoreTests`, the old path alone.
 
 - `StateSyncTestCase` runs the real manager over a temporary Postbox (`StateSyncFixture`) and a real `Network` talking
   to `ScriptedServer`: answers by `on(_:_:)` (one-shot, in order), `always`, `.hold` + `release(_:with:)`; pushes by

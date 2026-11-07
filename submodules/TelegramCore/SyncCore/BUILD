@@ -158,8 +158,9 @@ lean_proof_check(
     deps = [":SyncCoreLean"],
 )
 
-# Theorems about the world (Model/, testonly), so not an input of the app's build: the host tests check them. It lists
-# `Proofs/Account/Step.lean` and Extension.lean again, as `SyncCoreProofsCheck` does, on purpose (M1b-5).
+# Theorems about the world (Model/, testonly), so not an input of the app's build: `ModelProofsTest` checks them, in
+# `Make.py test --suite sync` and the full suite. It lists `Proofs/Account/Step.lean` and Extension.lean again, as
+# `SyncCoreProofsCheck` does, on purpose (M1b-5).
 lean_proof_check(
     name = "ModelProofsCheck",
     testonly = True,

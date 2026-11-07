@@ -60,6 +60,10 @@ None of these shows up as a build error:
   `applyPeerDialogs`), so a change to it reaches both paths. Likewise the chat list (M4): `ManagedChatListHoles` hands
   its views' holes to the chat-list machine (`SyncCoreChatListExecutors.swift`) instead of `fetchChatListHole`; the
   page's write is shared (`writeFetchedChatListPage`), without channel states on the core path.
+- **Every change to state sync runs `Make.py test --suite sync`** (a change under `Sources/State/`,
+  `TelegramCore/SyncCore/`, `Tests/StateSync/` or `third-party/lean-runtime/`): both TelegramCore targets below, the Lean
+  core's proofs (the world theorems, `ModelProofsTest`, which no app build checks) and `#guard`s, and the runtime's
+  tests, in one run. No CI job runs them.
 - **Behaviour is pinned by `Tests/StateSync`** in `//submodules/TelegramCore:TelegramCoreTests`, and on the core path in
   `:TelegramCoreTestsLeanSyncCore` (the same tests with `LEAN_SYNC_CORE=1`; a change to either path runs both, the core
   target by `docs/superpowers/plans/2026-10-27-lean-sync-core-m2a/run-core-tests.sh` and, for an ordering change, 20

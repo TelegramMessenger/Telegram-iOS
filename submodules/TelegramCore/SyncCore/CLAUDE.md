@@ -170,7 +170,8 @@ Where each theorem is checked:
 - `SyncCoreProofsCheck` (every app build, an input of the bindings): `Proofs/Account/Step.lean`, the machine alone
   (`step_wellFormed`, `step_ignores_unknown_token`, `step_tokens_fresh`); `Proofs/Channels/Step.lean` and `Fresh.lean`,
   the channel machine's (`answered_unknown`, `committed_unknown`, `timerFired_unknown`, `fresh_step`).
-- `ModelProofsCheck` (testonly, `ModelProofsTest` in the host tests; M2 decides how world proofs gate app builds):
+- `ModelProofsCheck` (testonly: no app build checks it; `ModelProofsTest` does, in `Make.py test --suite sync`, which
+  every change to the core or to state sync runs, and in the full suite):
   the server's three laws (`ServerLaws`); what a commit does to `Agrees` (`Commit`); the world invariant `Inv`
   (`Invariant`); safety, `agrees_always`, `pts_monotone`, `deletes_only_known` over the store's account part
   (`Store.acct`) and `extension_never_resets` (`Safety`); the channel invariant `ChInv` (`ChannelInvariant`, with `Inv`
@@ -318,13 +319,14 @@ builds the probe for the exec platform, which on a clean build regenerates and c
 
 - First build: Bazel downloads the Lean release (562 MB, `MODULE.bazel`, checksummed), then caches it; the standard
   library's 789 modules become C once per toolchain.
-- Host tests: `build-input/bazel-9.2.0-darwin-arm64 test //third-party/lean-runtime/... //submodules/TelegramCore/SyncCore/...`
-  (`SyncCoreBindingsSmokeTests`, `SyncCoreHandleThreadTests`, `EagerAgreementTest`, `ShakerPapFixtureTest`,
-  `SyncCoreBudgetTest`, `BindingsFixtureTests`, `ModelLeanTests`, `SyncCoreLeanTests`, `ModelProofsTest`, and the
-  runtime's `LeanRuntimeInitTests` and `RuntimeLeanExportsTest`) and
-  `python3 -m unittest discover -s build-system/lean/tests`; the iOS tests are in `TelegramCoreTests`
-  (`LeanSequenceSpanTests`, `LeanAccountCoreTests`, `SyncModelBindingsTests`, `ServerModelDifferentialTests`,
-  `WorldRunTests`).
+- Every change here runs `Make.py test --suite sync` (root `CLAUDE.md`, "Running tests"): the host tests
+  `//third-party/lean-runtime/...` and `//submodules/TelegramCore/SyncCore/...` (`SyncCoreBindingsSmokeTests`,
+  `SyncCoreHandleThreadTests`, `EagerAgreementTest`, `ShakerPapFixtureTest`, `SyncCoreBudgetTest`,
+  `BindingsFixtureTests`, `ModelLeanTests`, `SyncCoreLeanTests`, `ModelProofsTest`, and the runtime's
+  `LeanRuntimeInitTests` and `RuntimeLeanExportsTest`) and the iOS tests, `TelegramCoreTests` (`LeanSequenceSpanTests`,
+  `LeanAccountCoreTests`, `SyncModelBindingsTests`, `ServerModelDifferentialTests`, `WorldRunTests`) and
+  `TelegramCoreTestsLeanSyncCore`; the build-rule tests beside it are `python3 -m unittest discover -s
+  build-system/lean/tests`.
 - Long runs: natively on the Mac, `Tools/run-world-native.sh FIRST LAST account small` (the same loop, shapes and
   pass condition as `WorldRunTests`; 20,000 seeds in about a minute, no simulator); `channels` runs `Shape.small`
   (a broadcast channel and a megagroup beside the account's chats). Pass the shape and limits as separate words: zsh
