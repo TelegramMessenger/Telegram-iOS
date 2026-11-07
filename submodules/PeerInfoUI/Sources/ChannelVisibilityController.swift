@@ -2032,7 +2032,7 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
                             continueTitle = presentationData.strings.Group_Edit_PrivateConfirmation_Continue
                         }
                         // The alert's text is markdown: the link the save removes, t.me/<username>, is bold.
-                        let markdownText = channelVisibilityPrivateConfirmationMarkdownText(text.string, usernameRanges: text.ranges.map(\.range))
+                        let markdownText = channelVisibilityPrivateConfirmationMarkdownText(text.string, usernameRanges: text.ranges.filter { $0.index == 0 }.map(\.range))
                         presentControllerImpl?(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: title, text: markdownText, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .defaultAction, title: continueTitle, action: save)]), nil)
                     } else {
                         save()
