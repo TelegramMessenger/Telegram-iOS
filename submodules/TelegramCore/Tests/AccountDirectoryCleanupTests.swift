@@ -6,7 +6,8 @@ import SwiftSignalKit
 // managedCleanupAccounts deletes the account-* directories no record uses. It used to decide that from the records view
 // that triggered it and delete later on a utility queue, so on a fresh install the first (empty) view could delete the
 // login account's directory under its open postbox; after sign-in the account then reopened empty and the app went back
-// to the welcome screen (#176). These pin that the decision is made from the records at the time of deletion.
+// to the welcome screen (a race that can produce #176). removeUnusedAccountDirectories takes no view: it reads the records
+// in the transaction that lists the directories, which is what closes the race. These pin which directories it keeps.
 final class AccountDirectoryCleanupTests: XCTestCase {
     private static let logger: Logger = {
         let path = NSTemporaryDirectory() + "account-directory-cleanup-tests-\(getpid())"
@@ -70,9 +71,9 @@ final class AccountDirectoryCleanupTests: XCTestCase {
         self.wait(for: [done], timeout: 10.0)
     }
 
-    // A fresh install: the records view that schedules the cleanup has no records and no auth; the auth record and its
-    // postbox directory appear before the cleanup runs. The login account's directory must survive.
-    func testKeepsDirectoryOfAuthCreatedAfterTheCleanupWasScheduled() {
+    // The fresh-install order: the first records view has no records and no auth, then the auth record and its postbox
+    // directory appear before the cleanup runs. The login account's directory must survive.
+    func testKeepsDirectoryOfTheCurrentAuth() {
         let initialRecords = self.sync(self.accountManager.accountRecords() |> take(1))
         XCTAssertTrue(initialRecords.records.isEmpty)
         XCTAssertNil(initialRecords.currentAuthAccount)

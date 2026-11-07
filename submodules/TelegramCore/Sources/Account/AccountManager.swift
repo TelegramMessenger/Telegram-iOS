@@ -462,7 +462,8 @@ public func managedCleanupAccounts(networkArguments: NetworkInitializationArgume
 // in the same transaction that lists them, not taken from the records view that triggered the cleanup: on a fresh
 // install that view predates the auth record, whose postbox directory can exist by the time a deferred deletion runs.
 // Deleting it under the open login postbox makes the account reopen empty right after sign-in, which sends the app back
-// to the welcome screen (#176). Record ids are never reused, so a directory found unused stays unused until it is removed.
+// to the welcome screen: a race that can produce #176 (found by reading the code; the report's log was not analysed).
+// Record ids are never reused, so a directory found unused stays unused until it is removed.
 func removeUnusedAccountDirectories(accountManager: AccountManager<TelegramAccountManagerTypes>, rootPath: String, currentTemporarySessionId: Int64) -> Signal<Never, NoError> {
     return accountManager.transaction { transaction -> [URL] in
         var validPaths = Set<String>()
@@ -470,10 +471,10 @@ func removeUnusedAccountDirectories(accountManager: AccountManager<TelegramAccou
             if let temporarySessionId = record.temporarySessionId, temporarySessionId != currentTemporarySessionId {
                 continue
             }
-            validPaths.insert("\(accountRecordIdPathName(record.id))")
+            validPaths.insert(accountRecordIdPathName(record.id))
         }
         if let record = transaction.getCurrentAuth() {
-            validPaths.insert("\(accountRecordIdPathName(record.id))")
+            validPaths.insert(accountRecordIdPathName(record.id))
         }
         
         guard let files = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: rootPath), includingPropertiesForKeys: [], options: []) else {
