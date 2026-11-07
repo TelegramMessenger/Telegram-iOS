@@ -1087,7 +1087,7 @@ public final class ListMessageFileItemNode: ListMessageNode {
                                 if let file = media as? TelegramMediaFile {
                                     updateIconImageSignal = chatWebpageSnippetFile(account: item.context.account, userLocation: .peer(message.id.peerId), mediaReference: FileMediaReference.message(message: MessageReference(message), media: file).abstract, representation: representation)
                                 } else if let image = media as? TelegramMediaImage {
-                                    updateIconImageSignal = mediaGridMessagePhoto(account: item.context.account, userLocation: .peer(message.id.peerId), photoReference: ImageMediaReference.message(message: MessageReference(message), media: image))
+                                    updateIconImageSignal = mediaGridMessagePhoto(account: item.context.account, userLocation: .peer(message.id.peerId), photoReference: ImageMediaReference.message(message: MessageReference(message), media: image), blurred: message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }))
                                 } else {
                                     updateIconImageSignal = .complete()
                                 }
