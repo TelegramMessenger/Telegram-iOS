@@ -104,6 +104,14 @@ TelegramCore around it. Four rules keep the critical path at one `messages.getHi
   stored message** (F-1, `docs/state-sync.md` rule 31): a thread's fill, the pinned list or a reply target store
   messages newer than ones the channel missed. Any new code that creates a `ChannelState` from a dialog sets the
   anchor to the dialog's top; nothing else but in-order updates, too-long answers and fills to the top may move it.
+- **A hole added under an open chat never hides what it shows.** A channel opened from News has no anchor until a fill
+  reaches its top, so a too-long answer before that (the view's poll, a second after the open) puts its hole over the
+  open fill's messages. A loaded Postbox view does not take in a hole added after it was made; the change reaches the
+  chat as `.FillHole`, and `ChatHistoryListNode`'s `applyHole` makes a new view around what it shows, which reads the
+  hole and, with its anchor inside, was empty until the fill. Every navigation the history node makes hands its new
+  view the messages it showed (`ChatHistoryLocationInput.keptMessageIds`, Postbox's `keepingMessageIdsUnderHoles`): no
+  hole clips them, and the view still reports the hole for its fill, whose deletions and new messages then apply
+  (`ChannelTooLongOpenChatTests`, `MessageHistoryViewKeptMessagesTests`).
 
 ## Forum topics, and references that arrive late (skeletons)
 

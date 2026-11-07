@@ -1847,7 +1847,7 @@ final class HistoryViewLoadedState {
         return updated
     }
     
-    func completeAndSample(postbox: PostboxImpl, clipHoles: Bool) -> HistoryViewLoadedSample {
+    func completeAndSample(postbox: PostboxImpl, clipHoles: Bool, keptMessageIds: Set<MessageId>) -> HistoryViewLoadedSample {
         if !self.spacesWithRemovals.isEmpty {
             var refilledSpaces = self.spacesWithRemovals
             if self.peerIds.count > 1 && self.statistics.contains(.combinedLocation) {
@@ -1894,7 +1894,9 @@ final class HistoryViewLoadedState {
                         entry = self.orderedEntriesBySpace[space]!.higherThanAnchor[index]
                     }
                     
-                    if clipHoles && !clipRanges.isEmpty {
+                    // A kept message (one the chat showed before it made this view anew) is never clipped: a hole
+                    // added under an open chat must not hide what it shows. The hole is still sampled for its fill.
+                    if clipHoles && !clipRanges.isEmpty && !keptMessageIds.contains(entry.index.id) {
                         let entryIndex = entry.index
                         for range in clipRanges {
                             if range.contains(entryIndex) {
@@ -2267,12 +2269,12 @@ enum HistoryViewState {
         }
     }
     
-    func sample(postbox: PostboxImpl, clipHoles: Bool) -> HistoryViewSample {
+    func sample(postbox: PostboxImpl, clipHoles: Bool, keptMessageIds: Set<MessageId>) -> HistoryViewSample {
         switch self {
         case let .loading(loadingState):
             return .loading(loadingState.checkAndSample(postbox: postbox))
         case let .loaded(loadedState):
-            return .loaded(loadedState.completeAndSample(postbox: postbox, clipHoles: clipHoles))
+            return .loaded(loadedState.completeAndSample(postbox: postbox, clipHoles: clipHoles, keptMessageIds: keptMessageIds))
         }
     }
 }

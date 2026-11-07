@@ -1766,7 +1766,11 @@ Each: the rule; why; where enforced; what pins it.
     `ChannelTooLongAnchorTests`, `ChatListHoleFillTests.testPageRecordsANewChannelsAnchor`,
     `ReplayPrepassTests.testPrepareStartsEachPreviousStateHoleAboveTheAnchorOrAtOne`, the model's
     `tooLongWorld` and `oldAnchorWorld` guards (`HistoryWorldTests`), truth seeds 172 and 227 (core) and 27 (old) with
-    the thread-open step, which sessions now draw on both targets.
+    the thread-open step, which sessions now draw on both targets. Such a hole never hides what an open chat shows (a
+    channel opened from News has no anchor until a fill reaches its top, and its view's poll answers too long a
+    second after the open): the chat makes its view anew on the hole change and hands it the messages it showed
+    (`keepingMessageIdsUnderHoles`), which no hole clips while the view fills it. Pinned:
+    `ChannelTooLongOpenChatTests`, `MessageHistoryViewKeptMessagesTests` (PostboxTests).
 
 ## Cost model
 
