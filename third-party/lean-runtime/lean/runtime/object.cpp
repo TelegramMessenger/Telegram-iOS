@@ -5,6 +5,8 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Leonardo de Moura
 */
 #include <atomic>
+#include <condition_variable>
+#include <mutex>
 #include <string>
 #include <algorithm>
 #include <vector>
@@ -2889,6 +2891,25 @@ void finalize_object() {
     delete g_ext_classes_mutex;
 }
 
+#if defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 110000
+static std::mutex g_once_mutex;
+static std::condition_variable g_once_condition;
+
+void lock_simple_atomic(std::atomic<int>& lock) {
+    std::unique_lock<std::mutex> guard(g_once_mutex);
+    g_once_condition.wait(guard, [&lock] { return lock.load() == 0; });
+    lock.store(1);
+}
+
+void unlock_simple_atomic(std::atomic<int>& lock) {
+    {
+        std::lock_guard<std::mutex> guard(g_once_mutex);
+        lock.store(0);
+    }
+    g_once_condition.notify_all();
+}
+
+#else
 void lock_simple_atomic(std::atomic<int>& lock) {
     while (true) {
         lock.wait(1);
@@ -2903,6 +2924,7 @@ void unlock_simple_atomic(std::atomic<int>& lock) {
     lock.store(0);
     lock.notify_one();
 }
+#endif
 
 extern "C" LEAN_EXPORT lean_object* lean_obj_once_cold(lean_object** loc, lean_once_cell_t* tok, lean_object* (*init)(void)) {
     lock_simple_atomic(tok->lock);
