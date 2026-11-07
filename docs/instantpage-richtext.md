@@ -417,8 +417,11 @@ web Instant View articles and by editor-authored slideshow albums. Design + plan
   from the bounds of the node it is handed and flies that node's snapshot, ignoring the rect it is given. So
   `InstantPageImageNode.transitionNode` returns an empty node over the media's rect (`fittedMediaRect`) and a snapshot
   clipped to it; handing over the image node started the zoom at the cell's aspect ratio with the strips, drew the
-  photo twice and jumped partway. The fill, which hides with the media, fades out and back in
-  (`updateHiddenMedia`). A fill no wider than the full-width bleed plus a point keeps the whole-node path.
+  photo twice and jumped partway. The fill, which hides with the media, fades out as the gallery takes the media and
+  back in as it closes. The gallery hands the media back (`hiddenMedia` nil) only once its fly-back has landed, so the
+  fade-in starts when the gallery asks for the transition node while it holds the media (the close beginning), over
+  the fly-back's 0.25 s spring, with the media's own rect still masked out until the hand-back. A fill no wider than
+  the full-width bleed plus a point keeps the whole-node path.
 - **The 4 static media views answer the gallery hooks with explicit per-class witnesses, NOT a shared protocol-extension override** — an extension-only implementation is statically dispatched and would silently bind to the nil default when invoked through the `InstantPageItemView`-typed registry wrapper.
 
 ## InstantPage V2 media spoiler (revealable dust)
