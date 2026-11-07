@@ -8,7 +8,7 @@ public enum MediaRecordingAccessResolution: Equatable {
     /// answer: the button goes back to idle and the next press records (#170).
     case resetToIdle
     /// Access was denied before: the press goes on as the button tracks it, with nothing to record.
-    case none
+    case leaveToTouch
 }
 
 public func mediaRecordingAccessResolution(promptedForAccess: Bool, granted: Bool) -> MediaRecordingAccessResolution {
@@ -17,6 +17,6 @@ public func mediaRecordingAccessResolution(promptedForAccess: Bool, granted: Boo
     } else if granted {
         return .begin
     } else {
-        return .none
+        return .leaveToTouch
     }
 }

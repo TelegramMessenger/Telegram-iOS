@@ -21,7 +21,7 @@ final class MediaRecordingAccessPromptTests: XCTestCase {
     }
 
     func testAccessAlreadyDeniedLeavesTheButtonToItsTouch() {
-        XCTAssertEqual(mediaRecordingAccessResolution(promptedForAccess: false, granted: false), .none)
+        XCTAssertEqual(mediaRecordingAccessResolution(promptedForAccess: false, granted: false), .leaveToTouch)
     }
 
     /// The button locks itself a second after its touch was cancelled; a prompt's cancel must not leave it locked, or

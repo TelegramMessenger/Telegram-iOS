@@ -101,9 +101,9 @@
 - (void)addMicLevel:(CGFloat)level;
 - (void)dismiss;
 - (void)reset;
-// Drops the current interaction, as if the button had never been pressed: ends tracking a touch, clears a lock and
-// stops the lock that a cancelled touch commits a second later. The delegate hears nothing of it. For a press the
-// host could not turn into a recording (a system prompt took the touch).
+// Drops the current interaction, as if the button had never been pressed: stops responding to the touch it tracks,
+// clears a lock and stops the lock that a cancelled touch commits a second later. The delegate hears nothing of it.
+// For a press the host could not turn into a recording (a system prompt took the touch).
 - (void)cancelInteraction;
 
 - (void)updateOverlay;

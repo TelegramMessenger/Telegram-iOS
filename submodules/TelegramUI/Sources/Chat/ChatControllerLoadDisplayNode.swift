@@ -2724,7 +2724,7 @@ extension ChatControllerImpl {
                     strongSelf.beginMediaRecordingRequestId += 1
                     strongSelf.lockMediaRecordingRequestId = nil
                     strongSelf.chatDisplayNode.textInputPanelNode?.cancelMediaRecordingButtonInteraction()
-                case .none:
+                case .leaveToTouch:
                     break
                 }
             }
