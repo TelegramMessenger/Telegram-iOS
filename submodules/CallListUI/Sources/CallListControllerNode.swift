@@ -851,6 +851,11 @@ final class CallListControllerNode: ASDisplayNode {
                     strongSelf.callListView = transition.callListView
                     
                     let empty = countMeaningfulCallListEntries(transition.callListView.filteredEntries) == 0
+                    // From Settings the placeholder sits below the list's rows, which a transaction can resize
+                    // (a text size or strings change). Not while it fades out: a list of calls would move it away.
+                    if empty, case .navigation = strongSelf.mode, let (layout, navigationBarHeight) = strongSelf.containerLayout {
+                        strongSelf.updateLayout(layout, navigationBarHeight: navigationBarHeight, transition: .immediate)
+                    }
                     strongSelf.emptyStateUpdated(empty)
                     strongSelf.emptyStatePromise.set(.single(empty))
                     
@@ -917,7 +922,11 @@ final class CallListControllerNode: ASDisplayNode {
         let emptyTextSize = self.emptyTextNode.updateLayout(CGSize(width: contentRect.width - sideInset * 2.0, height: size.height))
         let emptyButtonSize = self.emptyButtonTextNode.updateLayout(CGSize(width: contentRect.width - sideInset * 2.0, height: size.height))
         let emptyTotalHeight = emptyAnimationHeight + emptyAnimationSpacing + emptyTextSize.height + emptyTextSpacing + emptyButtonSize.height
-        let emptyAnimationY = contentRect.minY + floorToScreenPixels((contentRect.height - emptyTotalHeight) / 2.0)
+        var emptyAnimationY = contentRect.minY + floorToScreenPixels((contentRect.height - emptyTotalHeight) / 2.0)
+        if self.mode == .navigation {
+            // Never up over the settings rows when the space below them is short (landscape, large text).
+            emptyAnimationY = max(contentRect.minY, emptyAnimationY)
+        }
         
         let textTransition = ContainedViewLayoutTransition.immediate
         textTransition.updateFrame(node: self.emptyAnimationNode, frame: CGRect(origin: CGPoint(x: contentRect.minX + (contentRect.width - self.emptyAnimationSize.width) / 2.0, y: emptyAnimationY), size: self.emptyAnimationSize))
@@ -1027,8 +1036,8 @@ final class CallListControllerNode: ASDisplayNode {
         let updateSizeAndInsets = ListViewUpdateSizeAndInsets(size: layout.size, insets: insets, duration: duration, curve: curve)
         
         self.listNode.transaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous, .LowLatency], scrollToItem: nil, updateSizeAndInsets: updateSizeAndInsets, stationaryItemRange: nil, updateOpaqueState: nil, completion: { [weak self] _ in
-            // From Settings the placeholder sits below the list's rows: follow their new frames.
-            if let self, case .navigation = self.mode, let (layout, navigationBarHeight) = self.containerLayout {
+            // From Settings the placeholder sits below the list's rows: follow their new frames while it shows.
+            if let self, case .navigation = self.mode, !self.emptyTextNode.alpha.isZero, let (layout, navigationBarHeight) = self.containerLayout {
                 self.updateLayout(layout, navigationBarHeight: navigationBarHeight, transition: .immediate)
             }
         })
