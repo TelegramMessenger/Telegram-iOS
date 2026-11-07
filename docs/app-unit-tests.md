@@ -105,6 +105,11 @@ channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behave
 caret, a tap on the shown caret opens the Select / Select All menu (a tap that closes the menu does not reopen it), and
 "Select" takes the reaction right of the caret, or the last one at the end of the field.
 
+`//submodules/TelegramUI/Components/PeerInfo/PeerInfoRatingComponent:PeerInfoRatingComponentTests` covers where the
+profile level badge draws its number (`ratingBackgroundImage`): centred by the glyphs' visible bounds, measured in
+the rendered image at 3x, for 1, 7, 8, 11, 88, 100 and 999. The badge shapes are app-bundle SVGs that a test process
+does not have, so the image holds the number alone.
+
 `//submodules/MediaPlayer:UniversalMediaPlayerTests` drives a real `ChunkMediaPlayerV2` (wait for
 `MediaPlayerNode.videoLayer`, which the node creates asynchronously, before constructing it) from an `.externalParts`
 promise. With no parts the player stays buffering, so the clock only moves on a seek; a part backed by an empty
