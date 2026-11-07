@@ -43,11 +43,21 @@ final class ChatHistoryEndScrollTests: XCTestCase {
         XCTAssertTrue(self.landsAtTop(self.row(top: 100.0, height: 900.0)))
         // Rounding at the input panel's edge.
         XCTAssertTrue(self.landsAtTop(self.row(top: 100.5, height: 900.0)))
+        XCTAssertTrue(self.landsAtTop(self.row(top: 101.0, height: 900.0)))
+    }
+
+    // The first message of a day: its row's top (the rotated list's maxY) is its date header's, 34 above the message.
+    func testATallNewestMessageWhoseDateHeaderAloneIsVisibleLandsAtItsTop() {
+        XCTAssertTrue(chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: self.row(top: 130.0, height: 900.0), newestMessageDateHeaderInset: 34.0, visibleTop: self.visibleTop, visibleHeight: self.visibleHeight))
+        XCTAssertFalse(chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: self.row(top: 140.0, height: 900.0), newestMessageDateHeaderInset: 34.0, visibleTop: self.visibleTop, visibleHeight: self.visibleHeight))
+        // Landed by the first tap, with the header at the top: the second goes to the end.
+        XCTAssertFalse(chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: self.row(top: 700.0, height: 900.0), newestMessageDateHeaderInset: 34.0, visibleTop: self.visibleTop, visibleHeight: self.visibleHeight))
     }
 
     // Its start is already on screen (#162): one tap goes to the end, not a few points to the start and a second tap
     // to the end.
     func testATallNewestMessageWhoseTopIsVisibleNearTheBottomGoesToTheEnd() {
+        XCTAssertFalse(self.landsAtTop(self.row(top: 101.5, height: 900.0)))
         XCTAssertFalse(self.landsAtTop(self.row(top: 102.0, height: 900.0)))
         XCTAssertFalse(self.landsAtTop(self.row(top: 150.0, height: 900.0)))
     }

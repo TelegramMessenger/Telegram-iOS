@@ -4024,9 +4024,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         guard let newestMessage = chatHistoryNewestMessageListIndex(in: historyView) else {
             return false
         }
-        let frame = self.liveItemNode(containingMessageId: newestMessage.id).flatMap { self.listView.itemNodeFrame($0) }
+        let itemNode = self.liveItemNode(containingMessageId: newestMessage.id)
+        let frame = itemNode.flatMap { self.listView.itemNodeFrame($0) }
         let visibleTop = self.listView.visibleSize.height - self.listView.insets.bottom
-        return chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: frame, newestMessageIsLiveDraft: newestMessage.isLiveDraft, visibleTop: visibleTop, visibleHeight: visibleTop - self.listView.insets.top)
+        return chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: frame, newestMessageDateHeaderInset: itemNode?.attachedDateHeaderInset ?? 0.0, newestMessageIsLiveDraft: newestMessage.isLiveDraft, visibleTop: visibleTop, visibleHeight: visibleTop - self.listView.insets.top)
     }
     
     public func scrollToMessage(from fromIndex: MessageIndex, to toIndex: MessageIndex, animated: Bool, highlight: Bool = true, quote: (string: String, offset: Int?)? = nil, subject: EngineMessageReplyInnerSubject? = nil, scrollPosition: ListViewScrollPosition = .center(.bottom), setupReply: Bool = false) {
