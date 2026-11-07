@@ -35,9 +35,26 @@ final class ChatHistoryEndScrollTests: XCTestCase {
         XCTAssertTrue(self.landsAtTop(nil))
     }
 
-    func testATallNewestMessageBelowTheTopLandsAtItsTop() {
-        XCTAssertTrue(self.landsAtTop(self.row(top: 300.0, height: 900.0)))
-        XCTAssertTrue(self.landsAtTop(self.row(top: 698.0, height: 900.0)))
+    // Its start is not on screen: below the input panel.
+    func testATallNewestMessageWhoseTopIsBelowTheVisibleAreaLandsAtItsTop() {
+        XCTAssertTrue(self.landsAtTop(self.row(top: -300.0, height: 900.0)))
+        // Just off screen, under the input panel.
+        XCTAssertTrue(self.landsAtTop(self.row(top: 99.0, height: 900.0)))
+        XCTAssertTrue(self.landsAtTop(self.row(top: 100.0, height: 900.0)))
+        // Rounding at the input panel's edge.
+        XCTAssertTrue(self.landsAtTop(self.row(top: 100.5, height: 900.0)))
+    }
+
+    // Its start is already on screen (#162): one tap goes to the end, not a few points to the start and a second tap
+    // to the end.
+    func testATallNewestMessageWhoseTopIsVisibleNearTheBottomGoesToTheEnd() {
+        XCTAssertFalse(self.landsAtTop(self.row(top: 102.0, height: 900.0)))
+        XCTAssertFalse(self.landsAtTop(self.row(top: 150.0, height: 900.0)))
+    }
+
+    func testATallNewestMessageWhoseTopIsVisibleNearTheTopGoesToTheEnd() {
+        XCTAssertFalse(self.landsAtTop(self.row(top: 680.0, height: 900.0)))
+        XCTAssertFalse(self.landsAtTop(self.row(top: 698.0, height: 900.0)))
     }
 
     func testATallNewestMessageWhoseTopIsReachedGoesToTheEnd() {
@@ -52,7 +69,9 @@ final class ChatHistoryEndScrollTests: XCTestCase {
     func testANewestMessageThatFitsGoesToTheEnd() {
         XCTAssertFalse(self.landsAtTop(self.row(top: 300.0, height: 200.0)))
         XCTAssertFalse(self.landsAtTop(self.row(top: 300.0, height: 600.0)))
-        XCTAssertTrue(self.landsAtTop(self.row(top: 300.0, height: 601.0)))
+        // Below the visible area too.
+        XCTAssertFalse(self.landsAtTop(self.row(top: 50.0, height: 600.0)))
+        XCTAssertTrue(self.landsAtTop(self.row(top: 50.0, height: 601.0)))
     }
 
     func testFitsVisibleArea() {

@@ -133,8 +133,9 @@ is on screen (at most 4 s); an open that reports nothing is released after 1 s, 
 `chatHistoryMaxVisibleReadIndex`, the newest message a chat reads from the rows on screen: a row under the top inset
 does not count, one starting up to 100 points above it does, and in a thread (a forum topic, a reply or monoforum
 thread) a row holding a non-cloud message is left out. And `chatHistoryEndScrollLandsAtNewestMessageTop`, where the
-go-down button lands: at the top of a newest message taller than the visible area (or not loaded yet), at the end once
-that top is reached, for one that fits, and for a live draft (a streamed reply still coming in).
+go-down button lands: at the top of a newest message taller than the visible area whose top is below the screen (or not
+loaded yet), at the end once that top is on screen or above it, for one that fits, and for a live draft (a streamed reply
+still coming in).
 
 `//submodules/ReactionSelectionNode:ReactionContextGeometryTests` covers the reaction bar's pure geometry (`Geometry/`,
 linked without AccountContext), among it `reactionContextBackgroundContentBounds`, what the reaction panel's background

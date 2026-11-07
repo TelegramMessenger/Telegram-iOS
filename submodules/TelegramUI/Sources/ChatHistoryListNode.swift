@@ -3996,8 +3996,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     }
     
     // `startOfTallLastMessage` is the go-down button's scroll: a newest message taller than the visible area lands with
-    // its top at the top of the visible area, so it reads from its start. Once its top is there or above it, the scroll
-    // goes to the very end, as every other scroll to the end of the history does.
+    // its top at the top of the visible area, so it reads from its start. Once its top is on screen or above it, the
+    // scroll goes to the very end, as every other scroll to the end of the history does.
     public func scrollToEndOfHistory(startOfTallLastMessage: Bool) {
         self.listView.releaseScrollHold()
         self.beganDragging?()
