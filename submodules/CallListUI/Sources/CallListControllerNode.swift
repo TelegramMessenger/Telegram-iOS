@@ -916,11 +916,15 @@ final class CallListControllerNode: ASDisplayNode {
 
         let sideInset: CGFloat = 64.0
         
-        let emptyAnimationHeight = self.emptyAnimationSize.height
-        let emptyAnimationSpacing: CGFloat = 13.0
         let emptyTextSpacing: CGFloat = 23.0
         let emptyTextSize = self.emptyTextNode.updateLayout(CGSize(width: contentRect.width - sideInset * 2.0, height: size.height))
         let emptyButtonSize = self.emptyButtonTextNode.updateLayout(CGSize(width: contentRect.width - sideInset * 2.0, height: size.height))
+        // From Settings, when the space below the settings rows can't hold the whole placeholder (landscape, large
+        // text), the animation gives way so the text and the "Start New Call" button stay on screen.
+        let displayAnimation = self.mode != .navigation || self.emptyAnimationSize.height + 13.0 + emptyTextSize.height + emptyTextSpacing + emptyButtonSize.height <= contentRect.height
+        self.emptyAnimationNode.isHidden = !displayAnimation
+        let emptyAnimationHeight = displayAnimation ? self.emptyAnimationSize.height : 0.0
+        let emptyAnimationSpacing: CGFloat = displayAnimation ? 13.0 : 0.0
         let emptyTotalHeight = emptyAnimationHeight + emptyAnimationSpacing + emptyTextSize.height + emptyTextSpacing + emptyButtonSize.height
         var emptyAnimationY = contentRect.minY + floorToScreenPixels((contentRect.height - emptyTotalHeight) / 2.0)
         if self.mode == .navigation {
