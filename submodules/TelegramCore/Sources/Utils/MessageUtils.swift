@@ -876,7 +876,8 @@ public enum MessageMediaPreviewVisibility: Equatable {
     case visible
     /// Under a spoiler: only a blurred thumbnail, as the bubble's spoiler shows it.
     case blurred
-    /// Self-destructing or paid media: no thumbnail at all.
+    /// Self-destructing or paid media: no thumbnail at all. Paid media is hidden even once purchased, when the bubble
+    /// shows it: a notification is for media just received, which is not purchased yet.
     case hidden
 }
 

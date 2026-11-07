@@ -1084,10 +1084,17 @@ public final class ListMessageFileItemNode: ListMessageNode {
                     if let iconImage = iconImage {
                         switch iconImage {
                             case let .imageRepresentation(media, representation):
+                                let hasSpoiler = message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute })
                                 if let file = media as? TelegramMediaFile {
-                                    updateIconImageSignal = chatWebpageSnippetFile(account: item.context.account, userLocation: .peer(message.id.peerId), mediaReference: FileMediaReference.message(message: MessageReference(message), media: file).abstract, representation: representation)
+                                    if !hasSpoiler {
+                                        updateIconImageSignal = chatWebpageSnippetFile(account: item.context.account, userLocation: .peer(message.id.peerId), mediaReference: FileMediaReference.message(message: MessageReference(message), media: file).abstract, representation: representation)
+                                    } else if file.isVideo {
+                                        updateIconImageSignal = mediaGridMessageVideo(postbox: item.context.account.postbox, userLocation: .peer(message.id.peerId), videoReference: FileMediaReference.message(message: MessageReference(message), media: file), autoFetchFullSizeThumbnail: true, blurred: true)
+                                    } else {
+                                        updateIconImageSignal = .complete()
+                                    }
                                 } else if let image = media as? TelegramMediaImage {
-                                    updateIconImageSignal = mediaGridMessagePhoto(account: item.context.account, userLocation: .peer(message.id.peerId), photoReference: ImageMediaReference.message(message: MessageReference(message), media: image), blurred: message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }))
+                                    updateIconImageSignal = mediaGridMessagePhoto(account: item.context.account, userLocation: .peer(message.id.peerId), photoReference: ImageMediaReference.message(message: MessageReference(message), media: image), blurred: hasSpoiler)
                                 } else {
                                     updateIconImageSignal = .complete()
                                 }

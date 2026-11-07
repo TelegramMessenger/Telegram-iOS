@@ -30,6 +30,12 @@ final class NotificationMediaAttachmentTests: XCTestCase {
         XCTAssertNil(notificationMediaAttachment(payloadMedia: photo, message: message))
     }
 
+    func testPaidMediaMessageAttachesNothing() {
+        let photo = self.photo(1)
+        let message = self.message([], media: [TelegramMediaPaidContent(amount: 10, extendedMedia: [.full(media: photo)])])
+        XCTAssertNil(notificationMediaAttachment(payloadMedia: photo, message: message))
+    }
+
     func testPlainMessagePrefersThePayloadsMedia() {
         let payload = self.photo(1)
         let stored = self.photo(2)
