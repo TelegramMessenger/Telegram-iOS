@@ -2,10 +2,11 @@ import XCTest
 import Postbox
 @testable import TelegramCore
 
-/// `mediaPreviewVisibility` decides how a message's media may be drawn outside its bubble: the in-app notification
-/// banner's thumbnail and the push notification's attachment. Media sent under a spoiler was drawn there in the clear
-/// while the bubble covered it (bugs.telegram.org/c/37234).
-final class MessageMediaPreviewVisibilityTests: XCTestCase {
+/// `hidesMediaInNotifications` decides whether a notification may show a message's media at all: the in-app
+/// notification banner's thumbnail and the push notification's attachment. Media sent under a spoiler was drawn there
+/// in the clear while the bubble covered it (bugs.telegram.org/c/37234), and even blurred it stayed recognisable in the
+/// banner, so a notification shows no thumbnail of it, as for timed and paid media.
+final class MessageHidesMediaInNotificationsTests: XCTestCase {
     private let peerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(1))
 
     private func photo() -> TelegramMediaImage {
@@ -20,24 +21,24 @@ final class MessageMediaPreviewVisibilityTests: XCTestCase {
         return Message(stableId: 1, stableVersion: 0, id: MessageId(peerId: self.peerId, namespace: Namespaces.Message.Cloud, id: 1), globallyUniqueId: nil, groupingKey: nil, groupInfo: nil, threadId: nil, timestamp: 1_000_000, flags: [.Incoming], tags: [], globalTags: [], localTags: [], customTags: [], forwardInfo: nil, author: nil, text: "", attributes: attributes, media: media, peers: SimpleDictionary(), associatedMessages: SimpleDictionary(), associatedMessageIds: [], associatedMedia: [:], associatedThreadInfo: nil, associatedStories: [:])
     }
 
-    func testPlainPhotoAndVideoAreVisible() {
-        XCTAssertEqual(self.message([], media: [self.photo()]).mediaPreviewVisibility, .visible)
-        XCTAssertEqual(self.message([], media: [self.video()]).mediaPreviewVisibility, .visible)
+    func testPlainPhotoAndVideoAreShown() {
+        XCTAssertFalse(self.message([], media: [self.photo()]).hidesMediaInNotifications)
+        XCTAssertFalse(self.message([], media: [self.video()]).hidesMediaInNotifications)
     }
 
-    func testSpoilerPhotoAndVideoAreBlurred() {
-        XCTAssertEqual(self.message([MediaSpoilerMessageAttribute()], media: [self.photo()]).mediaPreviewVisibility, .blurred)
-        XCTAssertEqual(self.message([MediaSpoilerMessageAttribute()], media: [self.video()]).mediaPreviewVisibility, .blurred)
+    func testSpoilerPhotoAndVideoAreHidden() {
+        XCTAssertTrue(self.message([MediaSpoilerMessageAttribute()], media: [self.photo()]).hidesMediaInNotifications)
+        XCTAssertTrue(self.message([MediaSpoilerMessageAttribute()], media: [self.video()]).hidesMediaInNotifications)
     }
 
-    func testSelfDestructingMediaIsHiddenEvenUnderASpoiler() {
+    func testSelfDestructingMediaIsHidden() {
         let timer = AutoclearTimeoutMessageAttribute(timeout: 10, countdownBeginTime: nil)
-        XCTAssertEqual(self.message([timer], media: [self.photo()]).mediaPreviewVisibility, .hidden)
-        XCTAssertEqual(self.message([timer, MediaSpoilerMessageAttribute()], media: [self.photo()]).mediaPreviewVisibility, .hidden)
+        XCTAssertTrue(self.message([timer], media: [self.photo()]).hidesMediaInNotifications)
+        XCTAssertTrue(self.message([timer, MediaSpoilerMessageAttribute()], media: [self.photo()]).hidesMediaInNotifications)
     }
 
     func testPaidMediaIsHidden() {
         let paid = TelegramMediaPaidContent(amount: 10, extendedMedia: [.full(media: self.photo())])
-        XCTAssertEqual(self.message([], media: [paid]).mediaPreviewVisibility, .hidden)
+        XCTAssertTrue(self.message([], media: [paid]).hidesMediaInNotifications)
     }
 }

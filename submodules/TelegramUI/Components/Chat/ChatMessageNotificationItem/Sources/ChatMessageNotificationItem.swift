@@ -191,7 +191,6 @@ final class ChatMessageNotificationItemNode: NotificationItemNode {
         
         var updatedMedia: EngineRawMedia?
         var imageDimensions: CGSize?
-        var isBlurred = false
         var isRound = false
         var messageText: String
         var messageEntities: [MessageTextEntity]?
@@ -216,12 +215,7 @@ final class ChatMessageNotificationItemNode: NotificationItemNode {
                     break
                 }
             }
-            switch message.mediaPreviewVisibility {
-            case .visible:
-                break
-            case .blurred:
-                isBlurred = true
-            case .hidden:
+            if message.hidesMediaInNotifications {
                 imageDimensions = nil
             }
             let (textString, _, isText) = descriptionStringForMessage(contentSettings: item.context.currentContentSettings.with { $0 }, message: EngineMessage(message), strings: item.strings, nameDisplayOrder: item.nameDisplayOrder, dateTimeFormat: item.dateTimeFormat, accountPeerId: item.context.account.peerId)
@@ -425,12 +419,12 @@ final class ChatMessageNotificationItemNode: NotificationItemNode {
         var updateImageSignal: Signal<(TransformImageArguments) -> DrawingContext?, NoError>?
         if let firstMessage = item.messages.first, let updatedMedia = updatedMedia, imageDimensions != nil {
             if let image = updatedMedia as? TelegramMediaImage {
-                updateImageSignal = mediaGridMessagePhoto(account: item.context.account, userLocation: .peer(firstMessage.id.peerId), photoReference: .message(message: MessageReference(firstMessage), media: image), blurred: isBlurred)
+                updateImageSignal = mediaGridMessagePhoto(account: item.context.account, userLocation: .peer(firstMessage.id.peerId), photoReference: .message(message: MessageReference(firstMessage), media: image))
             } else if let file = updatedMedia as? TelegramMediaFile {
                 if file.isSticker {
                     updateImageSignal = chatMessageSticker(account: item.context.account, userLocation: .peer(firstMessage.id.peerId), file: file, small: true, fetched: true)
                 } else if file.isVideo {
-                    updateImageSignal = mediaGridMessageVideo(postbox: item.context.account.postbox, userLocation: .peer(firstMessage.id.peerId), videoReference: .message(message: MessageReference(firstMessage), media: file), autoFetchFullSizeThumbnail: true, blurred: isBlurred)
+                    updateImageSignal = mediaGridMessageVideo(postbox: item.context.account.postbox, userLocation: .peer(firstMessage.id.peerId), videoReference: .message(message: MessageReference(firstMessage), media: file), autoFetchFullSizeThumbnail: true)
                 }
             }
         }

@@ -11,7 +11,7 @@ func notificationMediaAttachment(payloadMedia: EngineRawMedia?, message: EngineR
     guard let message else {
         return payloadMedia
     }
-    if message.mediaPreviewVisibility != .visible {
+    if message.hidesMediaInNotifications {
         return nil
     }
     return payloadMedia ?? message.media.first

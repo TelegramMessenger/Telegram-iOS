@@ -50,8 +50,8 @@ communication notification's title from the sender `INPerson`'s `displayName` an
 the title must show goes into the sender's name. `NotificationContent` is private, so keep such decisions in testable
 helpers. It also pins which media a push attaches (`notificationMediaAttachment`): none for a stored message whose media is
 under a spoiler, self-destructing or paid, not even the payload's `attachb64`, since a photo does not say it was sent
-under a spoiler; that decision is TelegramCore's `Message.mediaPreviewVisibility` (`MessageMediaPreviewVisibilityTests`),
-which the in-app notification banner uses too.
+under a spoiler; that decision is TelegramCore's `Message.hidesMediaInNotifications`
+(`MessageHidesMediaInNotificationsTests`), which also leaves the in-app notification banner without a thumbnail.
 
 `//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests` covers
 `EditableTokenListPeerAlias`, the one decision a chat picker's token (e.g. Add Chats for a folder) uses for both its

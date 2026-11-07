@@ -870,25 +870,15 @@ public extension Message {
     }
 }
 
-/// How a message's media may be drawn outside its bubble, where the bubble's own spoiler and timer covers are absent
-/// (the in-app notification banner, a push notification's attachment).
-public enum MessageMediaPreviewVisibility: Equatable {
-    case visible
-    /// Under a spoiler: only a blurred thumbnail, as the bubble's spoiler shows it.
-    case blurred
-    /// Self-destructing or paid media: no thumbnail at all. Paid media is hidden even once purchased, when the bubble
-    /// shows it: a notification is for media just received, which is not purchased yet.
-    case hidden
-}
-
 public extension Message {
-    var mediaPreviewVisibility: MessageMediaPreviewVisibility {
+    /// Whether a notification of this message (the in-app notification banner, a push notification's attachment) shows
+    /// no image of its media, where the bubble's own spoiler and timer covers are absent: media under a spoiler,
+    /// self-destructing media, and paid media. Paid media is hidden even once purchased, when the bubble shows it: a
+    /// notification is for media just received, which is not purchased yet.
+    var hidesMediaInNotifications: Bool {
         if self.containsSecretMedia || self.media.contains(where: { $0 is TelegramMediaPaidContent }) {
-            return .hidden
+            return true
         }
-        if self.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }) {
-            return .blurred
-        }
-        return .visible
+        return self.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute })
     }
 }
