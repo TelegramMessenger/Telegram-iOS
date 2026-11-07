@@ -1171,6 +1171,8 @@ final class ShareWithPeersScreenComponent: Component {
                         sectionHeaderFrame.origin.y = min(sectionHeaderFrame.origin.y, sectionHeaderMaxY)
                     }
                     
+                    // Frame-based on purpose: an untitled story header created ahead of its section's background would
+                    // put the section's rows under that background (insertSubview(belowSubview: minSectionHeader)).
                     if visibleFrame.intersects(sectionHeaderFrame) {
                         validSectionHeaders.append(section.id)
                         let sectionHeader: ComponentView<Empty>
