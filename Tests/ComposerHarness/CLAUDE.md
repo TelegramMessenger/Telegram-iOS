@@ -423,6 +423,9 @@ simulator can still write the clipboard, and the fuzz tracks `changeCount` for t
    invisible; drain setup, then count.
 4. **Height and inset findings are provisional** until reproduced in the real app.
 5. Append every finding to `docs/findings.md`.
+6. **A defect left open is pinned with a strict `XCTExpectFailure`, never a red test** (`HarnessLegacyCrossBlockEditUndoTests`):
+   the suite stays green, and the case goes red the day the defect is fixed. Bazel's runner needs
+   `build-system/bazel-patches/xctestrunner-expected-failures.patch` for it (without it the target fails after passing).
 
 ## Driving the simulator: pre-baked hazards
 
