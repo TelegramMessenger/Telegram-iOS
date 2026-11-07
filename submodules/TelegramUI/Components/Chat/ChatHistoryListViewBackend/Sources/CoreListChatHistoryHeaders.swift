@@ -76,10 +76,10 @@ final class CoreListHeaderAttachedItem: CoreListAttachedItem {
     // learns it.
     private static let stackingGap: CGFloat = 27.0
 
-    // The header's own space IS the group. In a monoforum two spaces coexist: the date pill is
+    // The header's own space IS the group. In a forum or monoforum two spaces coexist: the date pill is
     // space 2, keyed on a rounded timestamp, and the topic header is space 3, keyed on the
-    // separableThreadId with the timestamp zeroed (ChatMessageDateHeader.swift:80-88). A tag rather
-    // than a type — see CoreListAttachedItem.
+    // separableThreadId and the same day, so a topic run never crosses a date run (ChatMessageDateHeader.init).
+    // A tag rather than a type — see CoreListAttachedItem.
     var stackingGroup: AnyHashable? {
         return AnyHashable(self.header.id.space)
     }
