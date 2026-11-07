@@ -96,4 +96,28 @@ final class ItemFrameAdvanceTests: XCTestCase {
             return
         }
     }
+
+    func testLongFrameKeepsShowingUntilItEnds() {
+        // A frame over 200 ticks long: the tick is under 0.5% of it, which must not round to an advance by zero frames.
+        let result = itemFrameAdvance(frameDuration: 5.0, remainingDuration: 5.0, advanceTimestamp: 1.0 / 60.0)
+        XCTAssertNil(result.advance)
+        XCTAssertEqual(result.remainingDuration, 5.0 - 1.0 / 60.0, accuracy: 1e-9)
+    }
+
+    func testOverdueFrameAdvancesForward() {
+        // A frame whose load failed stays on screen past its end; the next tick moves on, never by a negative count.
+        let tick = 1.0 / 60.0
+        let frameDuration = self.storedFrameDuration(fps: 24.0)
+        for remainingDuration in [0.0, -0.5 * tick, -tick] {
+            let result = itemFrameAdvance(frameDuration: frameDuration, remainingDuration: remainingDuration, advanceTimestamp: tick)
+            switch result.advance {
+            case let .frames(count)?:
+                XCTAssertGreaterThan(count, 0)
+            case let .duration(duration)?:
+                XCTAssertGreaterThan(duration, 0.0)
+            case nil:
+                XCTFail("an overdue frame must advance")
+            }
+        }
+    }
 }
