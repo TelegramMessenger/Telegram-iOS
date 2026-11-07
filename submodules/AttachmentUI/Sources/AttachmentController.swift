@@ -1212,6 +1212,8 @@ public class AttachmentController: ViewController, MinimizableController {
             }
             
             self.container.suppressesBottomCorners = false
+            // The dismissal holds the corners from here.
+            self.isAppearing = false
             appearanceTransition.containerView.pinToPresentation()
             appearanceTransition.sourceGlassView.isHidden = false
             return (appearanceTransition, elapsed)
@@ -1390,6 +1392,8 @@ public class AttachmentController: ViewController, MinimizableController {
                 return
             }
             self.isDismissing = true
+            // What the morph starts from: a full-screen sheet at rest is square.
+            let presentedCornerRadii = self.container.presentedCornerRadii
             // Quicker than the 0.25s slide, so the corners are round while the sheet is still on screen.
             self.updateCornersHeldRounded(transition: .animated(duration: 0.15, curve: .easeInOut))
 
@@ -1456,7 +1460,7 @@ public class AttachmentController: ViewController, MinimizableController {
                         containerView = ClipContainerView()
                         containerView.frame = initialFrame
 
-                        containerView.update(bounds: CGRect(origin: .zero, size: initialFrame.size), cornerRadii: self.container.sheetCornerRadii, boundsTransition: .immediate, cornersTransition: .immediate)
+                        containerView.update(bounds: CGRect(origin: .zero, size: initialFrame.size), cornerRadii: presentedCornerRadii, boundsTransition: .immediate, cornersTransition: .immediate)
                         self.view.addSubview(containerView)
 
                         localGlassView = GlassBackgroundView()
