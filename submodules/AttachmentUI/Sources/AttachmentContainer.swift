@@ -79,9 +79,13 @@ final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
     /// The radii the sheet shows now: `sheetCornerRadii`, square at rest in full screen, without the bottom pair while
     /// the morph clips the sheet. The close's morph starts from it.
     var presentedCornerRadii: CornerRadii {
-        if CALayer.cornerRadiiSupported, let top = self.clipNode.layer.presentation()?.cornerRadii, let bottom = self.bottomClipNode.layer.presentation()?.cornerRadii {
-            // Mid-animation too.
-            return CornerRadii(topLeft: top.topLeft, topRight: top.topRight, bottomLeft: bottom.bottomLeft, bottomRight: bottom.bottomRight)
+        // Mid-animation too.
+        if CALayer.cornerRadiiSupported {
+            if let top = self.clipNode.layer.presentation()?.cornerRadii, let bottom = self.bottomClipNode.layer.presentation()?.cornerRadii {
+                return CornerRadii(topLeft: top.topLeft, topRight: top.topRight, bottomLeft: bottom.bottomLeft, bottomRight: bottom.bottomRight)
+            }
+        } else if let top = self.clipNode.layer.presentation()?.cornerRadius, let bottom = self.bottomClipNode.layer.presentation()?.cornerRadius {
+            return CornerRadii(topLeft: top, topRight: top, bottomLeft: max(top, bottom), bottomRight: max(top, bottom))
         }
         let top = self.isSquaringCorners ? 0.0 : self.sheetCornerRadii.topLeft
         let isBottomSquare = self.suppressesBottomCorners || self.isSquaringCorners
@@ -662,8 +666,9 @@ final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
         guard self.isFullscreenInPlace, !self.holdsCornersRounded else {
             return false
         }
-        // A pan that scrolls the page, or pushes up at its top, leaves the sheet in place.
-        if let panGestureArguments = self.panGestureArguments, panGestureArguments.offset > 0.0 {
+        // A pan that scrolls the page, or pushes up at its top, leaves the sheet in place; one that began on the
+        // collapsed card holds it until the finger lets go.
+        if let panGestureArguments = self.panGestureArguments, panGestureArguments.offset > 0.0 || panGestureArguments.topInset > 0.0 {
             return false
         }
         return true
