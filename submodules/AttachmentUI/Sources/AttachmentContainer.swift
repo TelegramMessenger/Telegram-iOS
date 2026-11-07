@@ -28,6 +28,16 @@ public func attachmentDefaultTopInset(layout: ContainerViewLayout?) -> CGFloat {
     }
 }
 
+/// `updateCornerRadius(layer:)` where the OS has no per-corner radii, from the radius on screen when it interrupts
+/// a running animation (a drag released while its corners still round, a close as they square).
+private func updateCornerRadiusFromPresentation(layer: CALayer, cornerRadius: CGFloat, transition: ContainedViewLayoutTransition) {
+    if layer.animation(forKey: "cornerRadius") != nil, let presentation = layer.presentation() {
+        layer.removeAnimation(forKey: "cornerRadius")
+        layer.cornerRadius = presentation.cornerRadius
+    }
+    transition.updateCornerRadius(layer: layer, cornerRadius: cornerRadius)
+}
+
 final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
     private let glass: Bool
     private let hasPill: Bool
@@ -53,11 +63,14 @@ final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
         }
     }
 
-    /// A full-screen child at rest (compact width) covers the whole screen, so the sheet's corners are square there:
-    /// the display's own corners round it on a device, and a screenshot, which has no display mask, shows nothing of
-    /// what is behind the sheet in them (#194). A drag rounds them to `sheetCornerRadii`, and so does
-    /// `holdsCornersRounded`.
+    /// A full-screen child at rest covers the whole screen, so the sheet's corners are square there: the display's own
+    /// corners round it on a device, and a screenshot, which has no display mask, shows nothing of what is behind the
+    /// sheet in them (#194). A drag that moves the sheet rounds them to `sheetCornerRadii`, and so does
+    /// `holdsCornersRounded`. Regular width has only the bottom pair to square (its full-screen top is square).
     private var isSquaringCorners = false
+
+    /// A full-screen child in its place: expanded, not collapsed into a card below the top (a drag can collapse it).
+    private var isFullscreenInPlace = false
 
     /// Set by the controller while the sheet leaves its place for a reason the container does not see: opening,
     /// closing, minimized, the attach-button morph. A full-screen child's corners stay rounded until it is clear.
@@ -66,6 +79,10 @@ final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
     /// The radii the sheet shows now: `sheetCornerRadii`, square at rest in full screen, without the bottom pair while
     /// the morph clips the sheet. The close's morph starts from it.
     var presentedCornerRadii: CornerRadii {
+        if CALayer.cornerRadiiSupported, let top = self.clipNode.layer.presentation()?.cornerRadii, let bottom = self.bottomClipNode.layer.presentation()?.cornerRadii {
+            // Mid-animation too.
+            return CornerRadii(topLeft: top.topLeft, topRight: top.topRight, bottomLeft: bottom.bottomLeft, bottomRight: bottom.bottomRight)
+        }
         let top = self.isSquaringCorners ? 0.0 : self.sheetCornerRadii.topLeft
         let isBottomSquare = self.suppressesBottomCorners || self.isSquaringCorners
         return CornerRadii(topLeft: top, topRight: top, bottomLeft: isBottomSquare ? 0.0 : self.sheetCornerRadii.bottomLeft, bottomRight: isBottomSquare ? 0.0 : self.sheetCornerRadii.bottomRight)
@@ -76,11 +93,13 @@ final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
             return
         }
         self.holdsCornersRounded = holdsCornersRounded
-        guard let (layout, controllers, _) = self.validLayout, case .compact = layout.metrics.widthClass else {
+        guard let (layout, _, _) = self.validLayout else {
             return
         }
-        self.isSquaringCorners = self.squaresCorners(isFullscreen: controllers.last?.isFullscreen == true)
-        self.applyTopCornerRadius(transition: transition)
+        self.isSquaringCorners = self.squaresCorners()
+        if case .compact = layout.metrics.widthClass {
+            self.applyTopCornerRadius(transition: transition)
+        }
         self.applyBottomCornerRadii(transition: transition)
     }
 
@@ -639,8 +658,15 @@ final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
         self.update(layout: layout, controllers: controllers, coveredByModalTransition: coveredByModalTransition, transition: transition)
     }
                 
-    private func squaresCorners(isFullscreen: Bool) -> Bool {
-        return isFullscreen && self.panGestureArguments == nil && !self.holdsCornersRounded
+    private func squaresCorners() -> Bool {
+        guard self.isFullscreenInPlace, !self.holdsCornersRounded else {
+            return false
+        }
+        // A pan that scrolls the page, or pushes up at its top, leaves the sheet in place.
+        if let panGestureArguments = self.panGestureArguments, panGestureArguments.offset > 0.0 {
+            return false
+        }
+        return true
     }
 
     /// The sheet's top corners in compact width (`clipNode`, which rounds its bottom pair too where the OS has no
@@ -655,7 +681,7 @@ final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
         if CALayer.cornerRadiiSupported {
             transition.updateCornerRadii(layer: self.clipNode.layer, cornerRadii: CornerRadii(topLeft: radius, topRight: radius, bottomLeft: 0.0, bottomRight: 0.0))
         } else {
-            transition.updateCornerRadius(layer: self.clipNode.layer, cornerRadius: radius)
+            updateCornerRadiusFromPresentation(layer: self.clipNode.layer, cornerRadius: radius, transition: transition)
         }
     }
 
@@ -672,7 +698,7 @@ final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
         if CALayer.cornerRadiiSupported {
             transition.updateCornerRadii(layer: self.bottomClipNode.layer, cornerRadii: radii)
         } else {
-            transition.updateCornerRadius(layer: self.bottomClipNode.layer, cornerRadius: max(radii.bottomLeft, radii.bottomRight))
+            updateCornerRadiusFromPresentation(layer: self.bottomClipNode.layer, cornerRadius: max(radii.bottomLeft, radii.bottomRight), transition: transition)
         }
     }
 
@@ -721,6 +747,7 @@ final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
         } else {
             topInset = effectiveExpanded ? 0.0 : edgeTopInset
         }
+        self.isFullscreenInPlace = controllers.last?.isFullscreen == true && topInset.isZero
         transition.updateFrame(node: self.wrappingNode, frame: CGRect(origin: CGPoint(x: 0.0, y: topInset), size: layout.size), completion: { _ in
             completion()
         })
@@ -780,7 +807,7 @@ final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
             if CALayer.cornerRadiiSupported || self.roundsTopCornersInRegularLayout {
                 self.clipNode.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             }
-            let squaresCorners = self.squaresCorners(isFullscreen: isFullscreen)
+            let squaresCorners = self.squaresCorners()
             if squaresCorners != self.isSquaringCorners {
                 // Squared and rounded go into each other with the layout, or over a moment where it is immediate (a
                 // drag moves the sheet with immediate layouts).
@@ -842,11 +869,13 @@ final class AttachmentContainer: ASDisplayNode, ASGestureRecognizerDelegate {
         } else {
             let topRadius: CGFloat = self.roundsTopCornersInRegularLayout && !isFullscreen ? screenBottomRadius : 0.0
             self.sheetCornerRadii = CornerRadii(topLeft: topRadius, topRight: topRadius, bottomLeft: screenBottomRadius, bottomRight: screenBottomRadius)
-            // Regular width keeps its corners as they are (a full-screen child at rest included); the top pair is set
-            // here, not by `applyTopCornerRadius`, and both pairs are set at once.
-            self.isSquaringCorners = false
+            // The top pair is set here, not by `applyTopCornerRadius` (a full-screen child's is square already).
+            let squaresCorners = self.squaresCorners()
+            if squaresCorners != self.isSquaringCorners {
+                cornersTransition = transition.isAnimated ? transition : .animated(duration: 0.3, curve: .easeInOut)
+            }
+            self.isSquaringCorners = squaresCorners
             self.appliedTopCornerRadius = nil
-            self.appliedBottomCornerRadii = nil
             if self.roundsTopCornersInRegularLayout {
                 self.clipNode.clipsToBounds = !isFullscreen
                 if CALayer.cornerRadiiSupported {

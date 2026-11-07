@@ -500,6 +500,8 @@ public class AttachmentController: ViewController, MinimizableController {
         fileprivate var isDismissing = false
         /// The compact open's motion (the slide up, the attach-button morph) is running.
         private var isAppearing = false
+        /// `minimize()` until the navigation controller marks the controller minimized, which it does after a layout.
+        private var isStartingMinimize = false
 
         private let captionDisposable = MetaDisposable()
         private let mediaSelectionCountDisposable = MetaDisposable()
@@ -952,6 +954,8 @@ public class AttachmentController: ViewController, MinimizableController {
             }
             // The minimized card captures the sheet where it belongs, not half-grown inside the appearance's views.
             self.finishGlassAppearance()
+            self.isStartingMinimize = true
+            self.updateCornersHeldRounded(transition: .animated(duration: 0.3, curve: .easeInOut))
             navigationController.minimizeViewController(controller, damping: damping, velocity: initialVelocity, beforeMaximize: { [weak self, weak controller] navigationController, completion in
                 self?.didMaximizeOnce = true
                 controller?.mainController.beforeMaximize(navigationController: navigationController, completion: completion)
@@ -966,6 +970,9 @@ public class AttachmentController: ViewController, MinimizableController {
                 }
                 return minimizedContainer
             }, animated: true)
+            // `isMinimized` holds the corners from here.
+            self.isStartingMinimize = false
+            self.updateCornersHeldRounded(transition: .animated(duration: 0.3, curve: .easeInOut))
 
             self.dim.isHidden = true
 
@@ -1240,7 +1247,7 @@ public class AttachmentController: ViewController, MinimizableController {
         /// (`AttachmentContainer.setHoldsCornersRounded`): they stay rounded while it opens and closes, and while it is
         /// minimized.
         fileprivate func updateCornersHeldRounded(transition: ContainedViewLayoutTransition) {
-            let holdsCornersRounded = self.isAppearing || self.isDismissing || self.controller?.isMinimized == true
+            let holdsCornersRounded = self.isAppearing || self.isStartingMinimize || self.isDismissing || self.controller?.isMinimized == true
             self.container.setHoldsCornersRounded(holdsCornersRounded, transition: transition)
         }
         
