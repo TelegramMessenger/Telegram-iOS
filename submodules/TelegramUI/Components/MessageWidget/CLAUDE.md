@@ -9,9 +9,10 @@ TL `string`s since the 2026-10-27 schema), `ph` (`public_data_hash`) and `wi` (`
 compressed as the server does, zlib at level 9, through the SDK's `zlib`, never Compression's `COMPRESSION_ZLIB`, which
 is raw deflate);
 `ChatMessageWidgetBubbleContentNode` draws it as a live widget in a bubble of its own, the message's text as its
-caption below. The authority is widget-sandbox, vendored at tag v0.5.0 in `third-party/widget-sandbox` (`corpus/`,
+caption below. The authority is widget-sandbox, vendored at tag v0.6.1 in `third-party/widget-sandbox` (`corpus/`,
 `conformance/`, `stress/`; v0.3.0 brought strict limits, the finger rule, held requests, `openTelegramLink` and the
-stress kit, v0.4.0 the time over the widget, the content safe area, v0.5.0 the wallet); the client's spec is
+stress kit, v0.4.0 the time over the widget, the content safe area, v0.5.0 the wallet, v0.6.0 the launch's limits and
+the heavy-box paint limit, v0.6.1 QuickJS's security fixes, which `third-party/quickjs-ng` already had); the client's spec is
 `docs/superpowers/specs/2026-10-19-message-widgets-v0.1.0-client-design.md` (milestones V1–V6; §8, §9 and §10 hold this client's v0.1.1, v0.1.2 and v0.1.3 decisions), and v0.2's (the bot's
 state, the message context, requests) is `docs/superpowers/specs/2026-10-26-message-widgets-v0.2-design.md`. The runtime, `WidgetRuntime`, has its own record:
 [`docs/message-widgets-native-runtime.md`](../../../../docs/message-widgets-native-runtime.md). Code:
@@ -151,10 +152,11 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   thread's CPU clock** (the user, 2026-10-30: "move closer to the upstream", exact parity; the spec is
   `docs/superpowers/specs/2026-10-29-message-widgets-cpu-clock-limits-design.md`). The values are upstream's
   `LIMIT_DEFAULTS` (`wr::CpuLimits`, `MessageWidgetCpuLimits.product`), in every build and under both limit policies:
-  - **a task's slice, up to 500 ms of CPU.** Every runtime step (an event, a timer, a frame, each boot script and the
-    load, a width or theme change's task) runs in one: 500 ms for a boot task, otherwise min(500 ms, what the JS quota
-    has left, at least 50 ms) (`CpuBudget::decide`). Past it the widget stops, uncatchably, with upstream's "CPU limit
-    exceeded: more than <slice> ms of continuous execution (<where>)" (`StopReason::Cpu`). A wall-clock backstop,
+  - **a task's slice, 500 ms of CPU.** Every runtime step (an event, a timer, a frame, each boot script and the
+    load, a width or theme change's task) runs in one, whatever the JS quota has left (widget-sandbox v0.6.0,
+    `CpuBudget::decide`; time a task spends past the quota is a debt, at most one more quota, that holds the next
+    deferrable tasks). Past it the widget stops, uncatchably, with upstream's "CPU limit exceeded: more than 500 ms of
+    continuous execution (<where>)" (`StopReason::Cpu`). A wall-clock backstop,
     max(10 × slice, 5 s), stops a step whose thread is starved;
   - **the JS quota, 300 ms per 1000 ms window, and the main-thread window, 100 ms per window** (the host's work for
     the widget: its layout queries' time and upstream's modelled cost of its operations, 0.025 ms an op and 0.002 ms a
@@ -162,7 +164,13 @@ the gate differently asks for its own relayout, because nothing else lays out a 
     the retry time, which `nextTimerDeadline` includes; events and taps still run, and the `cpu-throttled` diagnostic
     says so in upstream's words. Our renderer's other flushes are measured but charged to no window: upstream's
     renderer is the browser's (the plan's Task 6 ruling; `EventLoop::endStep` is the one line to revert);
-  - **layout queries, 100 ms per task**: past it the widget stops ("Layout query limit exceeded: …").
+  - **layout queries, 128 per task and 1000 ms of their time** (v0.6.0): past either the widget stops ("Layout query
+    limit exceeded: more than 128 layout queries in one <kind> task" / "… blocked the renderer for more than 1000 ms …").
+    A query counts as upstream's shim counts its round trips (`Runtime::countQuery`): an answer is cached by its
+    question (an element's box metrics, its rect, rects, computed style or one custom property, an SVG method, a point)
+    until the next operation, box answers surviving operations that are all box-neutral inline properties; a host
+    change drops them all; `getAnimations()` always counts; an element outside the document and `innerWidth` ask
+    nothing; `matchMedia` and canvas measuring are native here and count nothing.
 
   The parse is ours: it runs outside any slice, bounded by gumbo's count limits (`wr::ParseLimits`), and the client
   adds no source-size check of its own (the server bounds the payload, widget-sandbox integration.md). The slice is
@@ -180,8 +188,8 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   is, too. A down whose task the touch's drains do not reach is `.unanswered` (`WRSession.pressDownPending`), as
   when main's wait ends first, never the claim of the press before it (the fix waves' I-B); a widget the drains stopped
   answers none, the bubble's. `getAnimations()` flushes
-  as a layout query does (`layoutForQuery`): its time is the query's, and past the 100 ms it stops at that flush
-  (upstream's is a host query too, `query({q: 'anims'}, false)`, and ends the operations batch as ours does). The CPU
+  as a layout query does (`layoutForQuery`): its time is the query's, it always counts, and past the limits it stops at
+  that flush (upstream's is a host query too, `query({q: 'anims'}, false)`, and ends the operations batch as ours does). The CPU
   windows read the host's clock at a step's admission and record the step at its end, as upstream does
   (`EventLoop::quotaNow`). **Script our renderer runs is the widget's**: the
   style-change step settles CSS animations' promises, which reads a `then` a widget may define, so it runs in a
@@ -204,7 +212,9 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   exempt: the Hang button (`11-live-scripts/15-pixel-bare`, a runaway, stopped) and the Buggy button (`17-pixel-bare`,
   throws on purpose), per widget-sandbox's README; upstream's throttling demo (`16-pixel-bare`) and
   `12-motion-lab/09-mo-bare` (the grid's 24 taps a second of layout queries pass the main-thread window, as upstream
-  charges them), from the throttle checks only. `knownGaps` lists, by message, the uncaught errors that are APIs not
+  charges them), from the throttle checks only. Three are expected stopped by v0.6.0's paint limit once the grid has
+  pressed them (`CorpusTests.pastThePaintLimitOnceTapped`: the palette's shadowed chips, the shop's opacity fade, the
+  analytics bars' dimming; the runtime record's v0.6.0 note 7). `knownGaps` lists, by message, the uncaught errors that are APIs not
   built yet.
   **Bounds:** the render limits (elements, form controls, `<style>` and text bytes, …) are `WidgetRuntime`'s, in the
   runtime record's "Limits". A message has one widget (registry path `[]`).
@@ -216,14 +226,35 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   attribute or a text changed in a batch 1 however often, a property of an inline style that predates the batch 1 each
   (a new style 1 in all), nothing for a node inserted in the same batch or removed from a tree outside the document (a
   fragment's), a sole text replaced by `textContent` 1, a canvas drawn on 1; a batch is a task, a frame, or what a layout query flushes), 400 CSS
-  rules and 32 `@keyframes`, and canvases of 2048² pixels
-  together stop the widget (`StopReason::Limit`), its reason upstream's text ("Ops limit exceeded: …"), which
+  rules and 32 `@keyframes`, canvases of 2048² pixels together and (v0.6.0) 2000 nodes in the document (elements,
+  Texts, Comments, counted when a batch is applied: `RenderTree::checkDocumentNodes`) stop the widget
+  (`StopReason::Limit`), its reason upstream's text ("Ops limit exceeded: …", "Node limit exceeded: …"), which
   `WRSession.stopDetail` carries to the badge's dead reason; a stop before the first publish freezes with the badge
-  alone, never the pill. 10,000 commands to one canvas in a task throw a `RangeError`; 64 timers, 64 live script
+  alone, never the pill. A renderer call (`scrollTo`, `scrollBy`, `scroll`, the scroll offsets' setters, pointer
+  capture, ResizeObserver's observe and unobserve) is one operation (v0.6.0; nothing scrolls here, the calls change
+  nothing else). 4,000 commands to one canvas in a task throw a `RangeError` (10,000 before v0.6.0); 64 timers, 64 live script
   animations (CSS animations are not counted), 4 KB of storage and an 8 MiB heap are the other strict counts, and a
   `data:` image claiming more than 1024² pixels (its header read, `Host/DataImageSize.cpp`) is the placeholder under
   either policy. `compat` keeps the old values and never stops; the stress kit's measure pass and tests of the
   renderer's worst case run under it (`wr_test::ScopedLimits`). The time limits are upstream's too (above).
+- **At most 16 heavy boxes, 2 of them with backdrop-filter** (widget-sandbox v0.6.0, `limit.paint-heavy` and
+  `limit.paint-backdrop`, strict only). A box is heavy with a blurred box-shadow, a filter, a backdrop-filter or opacity
+  below 1 (but a disabled or pressed `<button>`'s: its own dimming), or while an animation of one of them runs. Our
+  renderer counts on its computed style (`Render/PaintPolicy`, a port of upstream's `paint-policy.ts` run against its
+  fixture; `RenderTree::countPaint` with a `PaintLedger`): at the end of every flush that restyled something (the
+  restyled elements' subtrees, what the style-change step's own script changed and what a Text's change restyles
+  included), after a theme, width, safe-area or reduced-motion change (every box), and when an animation of the rule
+  starts or ends (CSS animations and transitions by their events, script animations while they run, synced while any
+  is tracked or still counted); a frame that only moves animated values counts nothing. Only elements in the document
+  enter the ledger (removal purges a subtree from it), and a box hidden by `display: none` keeps its running animations' count for when it is
+  shown again (ours run on through `display: none`, where a browser cancels and restarts them). Past either the widget stops with upstream's reason
+  ("Paint limit exceeded: 17 boxes with shadows, filters or transparency (max 16)" / "… boxes with backdrop-filter
+  (max 2)") and the `paint-limit` / `backdrop-limit` diagnostic (`Runtime::stopForPaint`); the frame that passed the
+  limit is its frozen frame, drawn without the effects (`WRTree.drawsEffects` false: `LayerTreePainter` draws no
+  transparency, a box at opacity 0 not at all, no filter, no backdrop, no blurred shadow and no pseudo-element's
+  shadow: twidget edit 92 marks a `::before`'s or an `::after`'s). An `<svg>` is one box here: its shapes have no box of
+  their own and count nothing (a divergence). `HeavyBoxTests`, `PaintPolicyTests`,
+  `LayerTreePainterTests.testAFrameWithoutEffectsDrawsNone` and `testAFrameWithoutEffectsDrawsNoPseudoElementShadow`.
 - **The stress kit** (`MessageWidgetStress`, widget-sandbox `stress/`, CLIENTS.md): the widget harness's `-widget-stress
   measure|production` and DEBUG builds' Debug Settings ▸ "Run widget stress kit (measure)" and "(production)" run its
   127 widgets in a stand-in bubble and write a run file (`run.schema.json`) into the app's Documents (the Debug Settings
@@ -452,7 +483,11 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   - **A transaction goes out the wallet's own way** (the user: `wallet.sendTransfer`): `WalletContext.prepareWidgetTransaction`
     checks it against the wallet as a TON Connect wallet would, emulates it (`previewSend`) and registers a prepared
     transfer of all its messages (no gasless); `submitWidgetTransaction` sends it with `submitTransfer`, and the bot's
-    query carries the server's message hash (`updateSentWalletTransaction`), never a local one. A signature is the TON
+    query carries the server's message hash (`updateSentWalletTransaction`), never a local one, with the device's
+    wallet that sent it (`userWallet`: address, balance, and since v0.6.0 its public key and StateInit, as a
+    signature's: with the wallet's backup off it can be another wallet than the profile's card). The hash goes as the
+    wallet's API returns it; sdk-v1 §5.13 says 64 hex digits while the Android team reports the server takes base64
+    only (upstream's known issue, to settle with the server). A signature is the TON
     Connect signing path's, for `bot<bot_id>`, and the query carries TON Connect's `SignDataResponse` with the card's
     public key and StateInit (`userWallet.state_init`).
   - **Outcomes:** a decline (or a cancelled passcode) `REJECTED`; the wallet's refusal before the window (expiry, another

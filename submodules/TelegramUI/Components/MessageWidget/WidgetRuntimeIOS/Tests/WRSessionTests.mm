@@ -265,6 +265,31 @@ void drain(WRSession* session) {
 
 /// widget-sandbox v0.3.0: a counted cap stops the widget with upstream's reason, which the session reports as the
 /// Limit stop's detail, also once the runtime is gone; the first stop wins, and any other stop has no detail.
+/// widget-sandbox v0.6.0's paint limit: the frame that passed it is the frozen one, drawn without its effects, so every
+/// tile is drawn again (changed rects nil), not only what the stopping batch changed, and the tree draws no effects.
+- (void)testAPaintStopRedrawsTheWholeFrameWithoutEffects {
+    WRRecordingDelegate* delegate = [WRRecordingDelegate new];
+    WRSession* session = [self sessionWith:delegate];
+    NSMutableString* boxes = [NSMutableString string];
+    for (int i = 0; i < 16; i++) {
+        [boxes appendString:@"<i class=h></i>"];
+    }
+    NSString* source = [NSString stringWithFormat:@"<!doctype html><html><head><style>body{margin:0} i{display:block;height:10px;"
+                                                   "margin:2px} .h{box-shadow:0 2px 6px #000}</style></head><body>%@<p id=p>x</p>"
+                                                   "<script>setTimeout(() => { document.getElementById('p').style.opacity = '.5'; }, 10);"
+                                                   "</script></body></html>", boxes];
+    XCTAssertTrue([session bootWithSource:source]);
+    XCTAssertNil([session changedRects]);
+    XCTAssertTrue(session.tree.drawsEffects);
+    NSNumber* deadline = [session nextTimerDeadline];
+    XCTAssertNotNil(deadline);
+    [session runNextTaskAt:deadline.doubleValue + 1];
+    XCTAssertEqual(session.stopReason, WRStopReasonLimit);
+    XCTAssertEqualObjects(session.stopDetail, @"Paint limit exceeded: 17 boxes with shadows, filters or transparency (max 16)");
+    XCTAssertFalse(session.tree.drawsEffects);
+    XCTAssertNil([session changedRects], @"only the stopping batch's rects: %@", [session changedRects]);
+}
+
 - (void)testALimitStopKeepsItsReason {
     WRRecordingDelegate* delegate = [WRRecordingDelegate new];
     WRSession* session = [self sessionWith:delegate];

@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "Sources/Support/Callbacks.h"
+#include "twidget/cpu_budget.h"
 
 namespace wr {
 
@@ -413,8 +414,6 @@ JSValue Runtime::classProtoInit(JSContext* ctx, JSClassID classId) {
 
 namespace {
 
-/// twidget::CpuBudget::kQueryBudgetMs: a task's layout queries may block the renderer for this long.
-constexpr double kQueryBudgetMs = 100;
 /// The wall-clock backstop: max(10 x slice, 5 s) (upstream's kWallBackstopFactor, kWallBackstopMinMs).
 constexpr double kWallBackstopFactor = 10;
 constexpr double kWallBackstopMinMs = 5000;
@@ -448,7 +447,7 @@ int Runtime::interrupt(JSContext* ctx, void* opaque) {
             runtime->m_clock.pace(CpuClock::Pace::Interrupt);
         }
         // Both clocks at every call, as upstream's interrupt handler reads them (quickjs_context.cpp).
-        if (runtime->queryBudgetSpent()) {
+        if (!runtime->queryLimitHit().empty()) {
             runtime->stopForLayoutQueries();
             return 1;
         }
@@ -467,6 +466,7 @@ void Runtime::beginSlice(std::string_view kind, double sliceMs, std::string_view
     m_sliceMs = sliceMs;
     m_renderMs = 0;
     m_queryMs = 0;
+    m_taskQueries = 0;
     m_sliceCpuStart = m_clock.cpuMs();
     m_cpuDeadline = m_sliceCpuStart + sliceMs;
     m_wallDeadline = m_clock.wallMs() + std::max(kWallBackstopFactor * sliceMs, kWallBackstopMinMs);
@@ -484,14 +484,46 @@ Runtime::SliceUsage Runtime::endSlice() {
     return usage;
 }
 
-bool Runtime::queryBudgetSpent() const {
-    return m_sliceActive && m_queryMs > kQueryBudgetMs;
+std::string_view Runtime::queryLimitHit() const {
+    return m_sliceActive ? twidget::CpuBudget::queryLimitHit(int(std::min<uint64_t>(m_taskQueries, INT32_MAX)), m_queryMs)
+                         : std::string_view();
+}
+
+void Runtime::countQuery(const QueryKey& key) {
+    if (m_totalOps != m_queryOpsMark) {
+        if (m_opsBoxNeutral) {
+            std::erase_if(m_queryAnswers, [](const QueryKey& answered) { return answered.kind != QueryKind::Box; });
+        } else {
+            m_queryAnswers.clear();
+        }
+        m_queryOpsMark = m_totalOps;
+        m_opsBoxNeutral = true;
+    }
+    if (m_queryAnswers.size() >= kMaxQueryAnswers) {
+        // Outside the widget's heap, so bounded: past it the answers are forgotten, and the next questions count again.
+        m_queryAnswers.clear();
+    }
+    if (key.kind == QueryKind::Animations || m_queryAnswers.insert(key).second) {
+        m_taskQueries++;
+    }
+}
+
+void Runtime::stopForPaint(const std::string& reason, std::string_view code) {
+    if (m_stopReason != StopReason::None) {
+        return;
+    }
+    try {
+        this->host().diagnostic(code, reason);
+    } catch (...) {
+    }
+    this->stopForLimit(reason);
+    m_paintStopped = true;
 }
 
 void Runtime::stopForLayoutQueries() {
-    if (m_stopReason == StopReason::None) {
-        m_stopDetail = "Layout query limit exceeded: host queries blocked the renderer for more than " + wholeMs(kQueryBudgetMs) +
-                       " ms in one " + m_sliceKind + " task (" + m_sliceWhere + ")";
+    const std::string_view hit = this->queryLimitHit();
+    if (m_stopReason == StopReason::None && !hit.empty()) {
+        m_stopDetail = twidget::CpuBudget::queryLimitReason(hit, m_sliceKind) + " (" + m_sliceWhere + ")";
         this->stop(StopReason::LayoutQuery);
     }
 }
@@ -511,15 +543,8 @@ void Runtime::stopForCpu() {
     if (m_stopReason != StopReason::None) {
         return;
     }
-    // The slice is cpuLimitMs unless the quota shrank it; say so, the fix differs (an infinite loop, or a widget already
-    // over its quota), as upstream's handleError does.
-    std::string quota;
-    if (m_sliceMs < m_cpu.cpuLimitMs) {
-        const double left = m_quotaLeft ? m_quotaLeft() : m_cpu.cpuQuotaMs;
-        quota = "; CPU quota: " + wholeMs(std::max(0.0, left)) + " ms of " + wholeMs(m_cpu.cpuQuotaMs) + " ms per " +
-                wholeMs(m_cpu.cpuQuotaWindowMs) + " ms left, so this " + m_sliceKind + " task got " + wholeMs(m_sliceMs) + " ms";
-    }
-    m_stopDetail = "CPU limit exceeded: more than " + wholeMs(m_sliceMs) + " ms of continuous execution (" + m_sliceWhere + quota + ")";
+    // Every task gets the whole slice since widget-sandbox v0.6.0 (CpuBudget::decide), so the reason names no quota.
+    m_stopDetail = "CPU limit exceeded: more than " + wholeMs(m_sliceMs) + " ms of continuous execution (" + m_sliceWhere + ")";
     this->stop(StopReason::Cpu);
 }
 
@@ -592,9 +617,12 @@ double Runtime::wallClock(void* opaque) noexcept {
     return static_cast<Runtime*>(opaque)->host().wallClockNow();
 }
 
-void Runtime::addOps(uint64_t count) {
+void Runtime::addOps(uint64_t count, bool boxNeutral) {
     if (m_quietOps) {
         return;
+    }
+    if (count && !boxNeutral) {
+        m_opsBoxNeutral = false;
     }
     m_batchOps += count;
     m_totalOps += count;

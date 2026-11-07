@@ -21,6 +21,23 @@ filegroup(
     visibility = ["//submodules/TelegramUI/Components/MessageWidget:__subpackages__"],
 )
 
+# The release's versions (VERSION.json), for the host test that checks the vendored `twidget::version` against
+# them.
+filegroup(
+    name = "VersionJSON",
+    testonly = True,
+    srcs = ["VERSION.json"],
+    visibility = ["//submodules/TelegramUI/Components/MessageWidget:__subpackages__"],
+)
+
+# The heavy-box paint limit's fixture (v0.6.0, VENDOR.md), for WidgetRuntime's port of paint-policy.ts.
+filegroup(
+    name = "PaintPolicyFixture",
+    testonly = True,
+    srcs = ["fixtures/paint-policy.json"],
+    visibility = ["//submodules/TelegramUI/Components/MessageWidget:__subpackages__"],
+)
+
 # The Intl parity fixture (VENDOR.md), for WidgetRuntime's host and iOS Intl tests.
 filegroup(
     name = "IntlCases",
@@ -85,6 +102,7 @@ cc_library(
     hdrs = [
         "gesture/twidget/json.h",
         "gesture/twidget/sdk_policy.h",
+        "gesture/twidget/version.h",
     ],
     strip_include_prefix = "gesture",
     copts = ["-std=c++20"],

@@ -450,6 +450,7 @@ WR_TEST(testStructurePatchMatchesRebuild) {
 // (Ruling E51). One element holding a 16 KiB custom property made the old estimate (every element holding the largest
 // value of every property) refuse any patch reaching 1,024 elements, though the real charge is small: these patch.
 WR_TEST(testOnlyTheEstimateRefusedTheseAndTheyPatch) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     std::string page = "<!doctype html><style>body{margin:0} #one{--x:" + std::string(16384, 'x') +
                        "} .on{padding:1px} .w:hover p{color:#c00}</style><body><div id=one></div><div class=w id=w>";
     for (int i = 0; i < 1100; i++) {
@@ -1366,6 +1367,7 @@ WR_TEST(testAnEmptyFlipThroughOfSReachesEarlierSiblings) {
 // Twidget edit 90: an append to a long list under sibling and positional rules matches nothing again but the new item (a
 // rule reads only preceding siblings): it patches, as under plain rules, and equals a fresh build.
 WR_TEST(testAnAppendUnderSiblingSelectorsPatches) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     for (const char* sheet : {"li + li{color:#c00} li:nth-child(2n) span{color:#00c}", "li.never{color:#c00} li.never span{color:#00c}"}) {
         std::string page = std::string("<!doctype html><style>") + sheet + "</style><body><ul id=l>";
         for (int i = 0; i < 1000; i++) {
@@ -1469,6 +1471,7 @@ WR_TEST(testStructureFallsBack) {
 // 2,000 the boot is cut by litehtml's budget and the change patches, replaying the style pass uncut (twidget edit 84),
 // never stopping the widget.
 WR_TEST(testCounterLookupsCountAsSelectorSteps) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     const auto list = [](int items, bool counted) {
         std::string page = std::string("<!doctype html><style>li{color:#333} .k{color:#c00}") +
                            (counted ? " ol{counter-reset:n} li{counter-increment:n} li::before{content:counter(n) '. '}" : "") +
@@ -1750,6 +1753,7 @@ WR_TEST(testAMassChangePatches) {
 // Twidget edit 88: one task that fills every .e and one that empties them, beside rules that change their next sibling's
 // box and content and every later sibling's match, patch and equal a fresh build.
 WR_TEST(testStructureBesideEmptySiblingsPatches) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     std::string page = "<!doctype html><style>.e:empty + p{display:none} .e:not(:empty) + p::before{content:'x'}"
                        " .e:empty ~ i{color:#c00}</style><body>";
     for (int i = 0; i < 1000; i++) {

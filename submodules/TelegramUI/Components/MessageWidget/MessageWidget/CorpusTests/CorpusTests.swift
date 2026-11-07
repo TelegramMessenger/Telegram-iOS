@@ -8,6 +8,15 @@ final class CorpusTests: MessageWidgetTestCase {
     /// Deliberate misbehaviour, by widget-sandbox's own README (htmlbubbles-ported, "Status"): the Hang button runs
     /// `for (;;) {}` (the tap grid presses it) and the Buggy button throws on purpose.
     static let runaways: Set<String> = ["htmlbubbles-ported/11-live-scripts/15-pixel-bare.html"]
+    /// Past widget-sandbox v0.6.0's heavy-box limit once the tap grid has pressed them, as any renderer counting by
+    /// paint-policy.ts would stop them (upstream's own corpus runs press no grid): the palette's saved chips each carry a
+    /// blurred shadow (17), the shop fades its items in with an opacity keyframe (24), the analytics card dims its bars
+    /// with opacity (25). Stopped with "Paint limit exceeded"; told to the maintainers (the runtime record's v0.6.0 notes).
+    static let pastThePaintLimitOnceTapped: Set<String> = [
+        "generated/without-profile/14-build-a-color-palette-generator-pick-a.html",
+        "htmlbubbles-ported/07-shop/10-shop.html",
+        "htmlbubbles-ported/08-analytics/03-bot-bare.html",
+    ]
     static let throwsOnPurpose: Set<String> = ["htmlbubbles-ported/11-live-scripts/17-pixel-bare.html"]
     /// Over its JS quota on purpose, by its own header ("an over-budget widget has its timers deferred rather than being
     /// stopped — the tick rate shows it"), behind the button the tap grid presses: upstream's throttling demo.
@@ -86,6 +95,7 @@ final class CorpusTests: MessageWidgetTestCase {
     func testEveryCorpusWidgetStaysWellInsideItsLimits() throws {
         var rows: [(path: String, step: Double, jsPerSecond: Double, tapThrottled: UInt64, throttled: UInt64, reports: [String])] = []
         var stopped: Set<String> = []
+        var paintStopped: Set<String> = []
         var demotedByTheBoot: [String] = []
         for file in self.files() {
             let (instance, view) = self.booted(file.source)
@@ -114,8 +124,13 @@ final class CorpusTests: MessageWidgetTestCase {
             }
             let last = instance.stressStats()
             let seconds = CACurrentMediaTime() - start
-            if instance.deadReason != nil {
-                stopped.insert(file.path)
+            if let reason = instance.deadReason {
+                print("stopped \(file.path): \(reason)")
+                if CorpusTests.pastThePaintLimitOnceTapped.contains(file.path) && reason.hasPrefix("Paint limit exceeded: ") {
+                    paintStopped.insert(file.path)
+                } else {
+                    stopped.insert(file.path)
+                }
             }
             if let booted, let first, let last {
                 let reports = instance.diagnostics.filter { $0.kind == "cpu-throttled" }.map(\.detail)
@@ -129,6 +144,7 @@ final class CorpusTests: MessageWidgetTestCase {
             print(String(format: "%-64@ step %7.1f ms   js %6.1f ms/s   throttled in the taps %llu, after %llu   %@", row.path as NSString, row.step, row.jsPerSecond, row.tapThrottled, row.throttled, row.reports.joined(separator: " | ") as NSString))
         }
         XCTAssertEqual(stopped, CorpusTests.runaways)
+        XCTAssertEqual(paintStopped, CorpusTests.pastThePaintLimitOnceTapped)
         XCTAssertEqual(demotedByTheBoot, [], "demoted by their boot")
         for row in rows where !CorpusTests.runaways.contains(row.path) && !CorpusTests.attackDemos.contains(row.path) {
             XCTAssertLessThan(row.step, 125.0, "\(row.path): a step took \(row.step) ms")

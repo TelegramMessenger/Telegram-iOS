@@ -2197,6 +2197,15 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
     `testAKeptPseudoElementNeedsNoStyleRoom`: with room for one more `::before` and not two, the insertion replays
     nothing; `testPseudoElementsReadingVar`, which a put-back of a `var()` reader fails) and WidgetRuntime's
     `testAnUnchangedReMatchKeepsPseudoLayers` (the `::before` layers stay).
+92. **A box shadow says whether a `::before` or an `::after` drew it** (`css_effects.h` `shadow_paint::generated`;
+    `html_tag.cpp` `draw_background`, `shadow_paint_for`). Each of `draw_background`'s `draw_box_shadow` calls (outset
+    and inset, a block's box and an inline's boxes) passes `generated`, true when the drawing element is a `::before`
+    or an `::after` (`__tag_before_`, `__tag_after_`); every other shadow, a form control's knob (`el_form.cpp`)
+    included, keeps false. WidgetRuntime's painter reads it from the recorded paint: a widget stopped at widget-sandbox
+    v0.6.0's paint limit is drawn without any pseudo-element's box shadow, as upstream's `::before, ::after {
+    box-shadow: none }` (an element keeps its layers without blur). `LHContainer` ignores it. Pinned by
+    `external_test.cpp` (`testAPseudoElementsShadowSaysSo`) and WidgetRuntime's
+    `testAShadowSaysWhetherAPseudoElementDrewIt` (the published tree and the recorder's, before and after a patch).
 
 ## The iOS font resolver
 

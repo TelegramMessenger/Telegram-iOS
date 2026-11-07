@@ -117,6 +117,9 @@ typedef NS_ENUM(NSInteger, WRRequestFailure) {
 /// The canvas's colour (CSS 2.1 §14.2: the root's background colour, or the body's it propagates) as 0xRRGGBBAA; 0 when
 /// neither sets one. The tree paints it over the document only; a host view taller than the document paints it below.
 @property (nonatomic, readonly) uint32_t canvasColor;
+/// NO once the widget stopped at widget-sandbox v0.6.0's paint limit: the tree then draws without transparency, filters,
+/// backdrop filters or blurred box shadows (a box at opacity 0 not at all), so its frozen frame costs nothing extra.
+@property (nonatomic, readonly) BOOL drawsEffects;
 /// The tree's `rect` (CSS px) painted at `scale`: a premultiplied BGRA image of ceil(size × scale) pixels, at most
 /// 4096 a side; nil past that or for an empty rect. The tiles of one draw pass one `effects`.
 - (nullable CGImageRef)copyImageOfRect:(CGRect)rect scale:(CGFloat)scale effects:(nullable WREffectStore *)effects CF_RETURNS_RETAINED;

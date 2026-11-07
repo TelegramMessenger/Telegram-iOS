@@ -510,7 +510,7 @@ struct PaintContainer : litehtml_test::TestContainer {
     }
     void draw_box_shadow(litehtml::uint_ptr, const litehtml::position& p, const litehtml::border_radiuses&,
                          const litehtml::shadow_paint& shadow) override {
-        log.push_back("shadow " + box(p) + ' ' + color(shadow.color));
+        log.push_back("shadow " + box(p) + ' ' + color(shadow.color) + (shadow.generated ? " generated" : ""));
     }
 };
 
@@ -5064,6 +5064,30 @@ static void testAnInlineFlexPaintsItsChildrenOnce() {
     }
 }
 
+// Edit 92: a box shadow says whether a `::before` or an `::after` drew it (shadow_paint::generated), block-level or
+// inline, outset or inset; its element's own shadow does not.
+static void testAPseudoElementsShadowSaysSo() {
+    const char* sheet = ".s{box-shadow:0 0 0 2px #ff0000} .s::before{content:'';display:block;height:4px;"
+                        "box-shadow:0 0 0 1px #0000ff} .s::after{content:'a';box-shadow:inset 0 0 0 1px #00ff00}";
+    PaintContainer c;
+    element::ptr body;
+    auto doc = structureDocument(c, sheet, {el("div", "x", {{"class", "s"}})}, body);
+    const std::string paint = painted(c, doc);
+    std::map<std::string, std::string> shadows;
+    std::istringstream lines(paint);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind("shadow ", 0) != 0) continue;
+        const size_t colorAt = line.find(' ', 7) + 1;
+        const size_t colorEnd = line.find(' ', colorAt);
+        shadows[line.substr(colorAt, colorEnd - colorAt)] = colorEnd == std::string::npos ? "" : line.substr(colorEnd + 1);
+    }
+    if (shadows.size() != 3) std::printf("  %zu shadows\n%s", shadows.size(), paint.c_str());
+    CHECK(shadows.size() == 3);
+    CHECK(shadows.count("255.0.0.255") && shadows["255.0.0.255"].empty());
+    CHECK(shadows.count("0.0.255.255") && shadows["0.0.255.255"] == "generated");
+    CHECK(shadows.count("0.255.0.255") && shadows["0.255.0.255"] == "generated");
+}
+
 // Edit 87: a positioned box is filed under its nearest transformed or contained ancestor (add_positioned), so a restyle
 // that keeps the render tree and the positions but makes a transform or `contain` appear or go fetches the positioned
 // lists again: kept, the box stayed on the list of an ancestor that no longer paints it, and nothing painted it.
@@ -5700,6 +5724,7 @@ int main() {
     testReplayWalksAreLinear();
     testFixedTablesHoldNoReplacedText();
     testAnInlineFlexPaintsItsChildrenOnce();
+    testAPseudoElementsShadowSaysSo();
     testATransformGoingKeepsPositionedPaint();
     testStructureBesideEmptyMatchesFresh();
     testAnUnchangedPseudoElementKeepsItsIdentity();

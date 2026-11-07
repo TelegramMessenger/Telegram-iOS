@@ -21,7 +21,11 @@ cc_library(
     hdrs = glob(["Sources/Support/*.h", "Sources/Runtime/*.h"]),
     includes = ["."],
     copts = WR_COPTS,
-    deps = ["//third-party/quickjs-ng:quickjs"],
+    deps = [
+        "//third-party/quickjs-ng:quickjs",
+        # The layout-query limits (Runtime::queryLimitHit, queryLimitReason).
+        "//third-party/widget-sandbox:CpuBudget",
+    ],
 )
 
 genrule(
@@ -187,9 +191,18 @@ cc_test(
         "Tests/WPT/WPTSupport.h",
     ],
     copts = WR_COPTS,
-    # Profile 1's definition, for ProfileTablesTests.
-    data = ["//third-party/widget-sandbox:ProfileJSON"],
-    env = {"WR_PROFILE_JSON": "$(location //third-party/widget-sandbox:ProfileJSON)"},
+    # Profile 1's definition, for ProfileTablesTests; the release's versions, for VersionTests; the heavy-box fixture,
+    # for PaintPolicyTests.
+    data = [
+        "//third-party/widget-sandbox:PaintPolicyFixture",
+        "//third-party/widget-sandbox:ProfileJSON",
+        "//third-party/widget-sandbox:VersionJSON",
+    ],
+    env = {
+        "WR_PAINT_POLICY_JSON": "$(location //third-party/widget-sandbox:PaintPolicyFixture)",
+        "WR_PROFILE_JSON": "$(location //third-party/widget-sandbox:ProfileJSON)",
+        "WR_VERSION_JSON": "$(location //third-party/widget-sandbox:VersionJSON)",
+    },
     deps = [
         ":WidgetRuntime",
         ":WidgetRuntimeTestSupport",

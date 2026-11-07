@@ -99,8 +99,9 @@ void ResizeObserver::observe(JSContext* ctx, Element* target, idl::ResizeObserve
     const Box box = options.box.equalsASCII("border-box")                 ? Box::Border
                     : options.box.equalsASCII("device-pixel-content-box") ? Box::DevicePixel
                                                                          : Box::Content;
-    // Observing a target again replaces its observation (its box option, a fresh last size).
-    this->unobserve(ctx, target);
+    // Observing a target again replaces its observation (its box option, a fresh last size); only a new target is a
+    // renderer call (upstream's `observeResize`, widget-sandbox v0.6.0's operations).
+    const bool observed = this->forget(ctx, target);
     const bool wasEmpty = m_observations.empty();
     Observation observation;
     observation.target.value = target->newRef(ctx);
@@ -109,9 +110,18 @@ void ResizeObserver::observe(JSContext* ctx, Element* target, idl::ResizeObserve
     if (wasEmpty) {
         HostState::of(ctx).window().holdObserver(ctx, *this);
     }
+    if (!observed) {
+        target->noteRendererCall(ctx);
+    }
 }
 
 void ResizeObserver::unobserve(JSContext* ctx, Element* target) {
+    if (this->forget(ctx, target)) {
+        target->noteRendererCall(ctx);
+    }
+}
+
+bool ResizeObserver::forget(JSContext* ctx, Element* target) {
     JSRuntime* rt = JS_GetRuntime(ctx);
     for (size_t i = 0; i < m_observations.size(); i++) {
         if (payloadOfKnown(m_observations[i].target.value) == target) {
@@ -120,9 +130,10 @@ void ResizeObserver::unobserve(JSContext* ctx, Element* target) {
             if (m_observations.empty()) {
                 HostState::of(ctx).window().releaseObserver(ctx, *this);
             }
-            return;
+            return true;
         }
     }
+    return false;
 }
 
 void ResizeObserver::disconnect(JSContext* ctx) {
@@ -130,11 +141,16 @@ void ResizeObserver::disconnect(JSContext* ctx) {
         return;
     }
     JSRuntime* rt = JS_GetRuntime(ctx);
+    // One renderer call per target in the document (`unobserveResize`), counted once the observer is consistent: the
+    // count may stop the widget.
+    uint64_t calls = 0;
     for (Observation& observation : m_observations) {
+        calls += static_cast<Element*>(payloadOfKnown(observation.target.value))->isConnected(ctx) ? 1 : 0;
         observation.target.clear(rt);
     }
     m_observations.clear();
     HostState::of(ctx).window().releaseObserver(ctx, *this);
+    Runtime::from(ctx).addOps(calls);
 }
 
 bool ResizeObserver::gather(JSContext* ctx, const RenderTree& render) {
