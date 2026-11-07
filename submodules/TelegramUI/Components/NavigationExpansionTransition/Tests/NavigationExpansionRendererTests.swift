@@ -162,8 +162,30 @@ final class NavigationExpansionRendererTests: XCTestCase {
         XCTAssertEqual(mask.cornerRadius, 22.0, accuracy: 1e-6)
         XCTAssertEqual(renderer.labelHostCentersForTesting.first ?? CGPoint(), g.labels[0].sourceCenter)
         XCTAssertEqual(renderer.destinationLabelAlphasForTesting, [0.0, 0.0])
-        XCTAssertEqual(destination.buttons.map { $0.alpha }, [0.0, 0.0, 0.0, 0.0])
-        XCTAssertEqual(destination.list.alpha, 0.0)
+        XCTAssertEqual(destination.buttons.map { shownOpacity($0.layer) }, [0.0, 0.0, 0.0, 0.0])
+        XCTAssertEqual(shownOpacity(destination.list.layer), 0.0)
+    }
+
+    // The renderer shows a destination view at its own opacity times the transition's, and leaves its own opacity
+    // alone: a view the screen keeps half-transparent (or hidden) is so again after the end, never forced to 1.
+    func test_destinationViews_keepTheirOwnOpacity() {
+        let (renderer, _, _, _, destination) = self.make(configure: { destination in
+            destination.list.alpha = 0.5
+            destination.buttons[0].alpha = 0.5
+        })
+        let choreography = ExpansionChoreography(geometry: makeExpansionGeometry(), path: .origin, duration: renderer.openSpring.response)
+        let time: CGFloat = 0.7
+        let frame = choreography.frame(ExpansionClock(time: time, isOpening: true), press: .none)
+        XCTAssertTrue(frame.list > 0.05 && frame.list < 0.95, "precondition: the list is fading in at \(time): \(frame.list)")
+        renderer.update(time: time, isOpening: true, pose: .none)
+        XCTAssertEqual(shownOpacity(destination.list.layer), 0.5 * frame.list, accuracy: 0.001)
+        XCTAssertEqual(shownOpacity(destination.buttons[0].layer), 0.5 * frame.appearing[0].alpha, accuracy: 0.001)
+        XCTAssertEqual(destination.list.alpha, 0.5)
+        renderer.end(atTop: true)
+        XCTAssertEqual(destination.list.alpha, 0.5)
+        XCTAssertEqual(destination.buttons[0].alpha, 0.5)
+        XCTAssertEqual(shownOpacity(destination.list.layer), 0.5)
+        XCTAssertEqual(shownOpacity(destination.buttons[0].layer), 0.5)
     }
 
     // A modal's root container is shifted by its sublayer transform (scaled about its centre, moved down), and a pop
@@ -296,13 +318,13 @@ final class NavigationExpansionRendererTests: XCTestCase {
     func test_platters_appearWithTheirButtons() {
         let (renderer, _, _, _, destination) = self.make()
         for (button, platter) in zip(destination.buttons, destination.platters) {
-            XCTAssertEqual(button.alpha, 0.0)
-            XCTAssertEqual(platter.alpha, button.alpha)
+            XCTAssertEqual(shownOpacity(button.layer), 0.0)
+            XCTAssertEqual(shownOpacity(platter.layer), shownOpacity(button.layer))
             XCTAssertTrue(CATransform3DEqualToTransform(platter.layer.transform, button.layer.transform))
         }
         renderer.end(atTop: true)
         for platter in destination.platters {
-            XCTAssertEqual(platter.alpha, 1.0)
+            XCTAssertEqual(shownOpacity(platter.layer), 1.0)
             XCTAssertTrue(CATransform3DIsIdentity(platter.layer.transform))
         }
     }
@@ -474,17 +496,23 @@ final class NavigationExpansionRendererTests: XCTestCase {
     // missing until then. So the open's drops start outside it — apart, as the chat's own pill and capsule are — and
     // join it once it is up, keeping their keyframes.
     func test_open_dropsJoinTheContainerOnceItIsUp() {
+        // The join waits out what is left of the warm-up, counted from the container's showing (in `begin`): the time
+        // between `begin` and `animate` comes off it, however long it was.
+        let beforeBegin = CACurrentMediaTime()
         let (renderer, _, _, _, _) = self.make()
         XCTAssertFalse(renderer.dropsInContainerForTesting)
         let timing = NavigationKeyframeTiming(origin: .explicit(CACurrentMediaTime()), duration: 0.5, factor: 1.0)
         let times = timing.sampleTimes.map { CGFloat($0 / 0.5) }
         var scheduled: [(time: Double, action: () -> Void)] = []
         renderer.animate(timeline: NavigationExpansionTimeline(timing: timing, times: times, isOpening: true, poses: times.map { _ in .none }, animationTime: { 0.0 }, reinstallTiming: { nil }, schedule: { time, action in scheduled.append((time, action)) }))
+        let elapsed = CACurrentMediaTime() - beforeBegin
         XCTAssertFalse(renderer.dropsInContainerForTesting)
         guard let join = scheduled.first else {
             return XCTFail("the drops never join the container")
         }
-        XCTAssertEqual(join.time, NavigationExpansionRendererImpl.glassContainerWarmUp, accuracy: 0.02)
+        let warmUp = NavigationExpansionRendererImpl.glassContainerWarmUp
+        XCTAssertLessThanOrEqual(join.time, warmUp + 1e-6)
+        XCTAssertGreaterThanOrEqual(join.time, max(0.0, warmUp - elapsed) - 1e-6)
         join.action()
         XCTAssertTrue(renderer.dropsInContainerForTesting)
         XCTAssertNotNil(renderer.dropLayersForTesting.origin.animation(forKey: "navigationExpansion.bounds"), "the drop keeps its keyframes")
@@ -1057,6 +1085,20 @@ final class NavigationExpansionRendererTests: XCTestCase {
     }
 }
 
+/// The opacity `layer` shows during an expansion: a destination view's is held by the renderer over its own (the model,
+/// which it leaves alone) under `navigationExpansion.opacity`, a basic animation while frames are set one at a time
+/// (`update`), keyframes while a timeline runs (their last value here); without one, its own.
+private func shownOpacity(_ layer: CALayer) -> CGFloat {
+    switch layer.animation(forKey: "navigationExpansion.opacity") {
+    case let animation as CABasicAnimation:
+        return CGFloat((animation.fromValue as? NSNumber)?.doubleValue ?? Double(layer.opacity))
+    case let animation as CAKeyframeAnimation:
+        return CGFloat((animation.values?.last as? NSNumber)?.doubleValue ?? Double(layer.opacity))
+    default:
+        return CGFloat(layer.opacity)
+    }
+}
+
 /// Compares every keyframe animation in `layer`'s tree with the model value it lands on; returns how many it checked.
 private func assertModelsAreLastKeyframes(_ layer: CALayer, file: StaticString = #filePath, line: UInt = #line) -> Int {
     var checked = 0
@@ -1085,6 +1127,12 @@ private func assertModelsAreLastKeyframes(_ layer: CALayer, file: StaticString =
             case current.cornerRadiiKeyPath:
                 XCTAssertEqual(current.cornerRadii, CornerRadii(boxedValue: last as! NSValue), name, file: file, line: line)
             case "opacity":
+                if !animation.isRemovedOnCompletion && (animation.fillMode == .forwards || animation.fillMode == .both) {
+                    // Held (a destination view's opacity over its own, `heldOpacity`): it keeps its last keyframe once
+                    // it completes, until the renderer removes it at the end, so the model, the view's own opacity, is
+                    // not what shows in between.
+                    break
+                }
                 XCTAssertEqual(Double(current.opacity), (last as! NSNumber).doubleValue, accuracy: 0.001, name, file: file, line: line)
             case "transform":
                 XCTAssertTrue(CATransform3DEqualToTransform(current.transform, (last as! NSValue).caTransform3DValue), name, file: file, line: line)
