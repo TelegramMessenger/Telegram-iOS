@@ -104,6 +104,18 @@ struct PendingFeedEvent: Codable {
         self.randomId = randomId
     }
 
+    /// For the log: the action on the post, where, for which recommendation, and its details.
+    var logDescription: String {
+        var result = "\(self.action)\(self.kind.flatMap { "(\($0))" } ?? "") \(self.peerId.id._internalGetInt64Value()):\(self.messageId) \(self.surface.rawValue)"
+        if let role = self.role {
+            result += " \(self.recommendationId.flatMap { "\($0)" } ?? "-")#\(self.rank) \(role.rawValue)"
+        }
+        if let durationMs = self.durationMs {
+            result += " \(durationMs)ms"
+        }
+        return result
+    }
+
     func apiEvent(peer: Api.InputPeer) -> Api.InputFeedEvent {
         var flags: Int32 = (1 << 1) | (1 << 5) | (1 << 6)
         if self.recommendationId != nil { flags |= 1 << 0 }
@@ -164,6 +176,7 @@ final class FeedEventReporter {
     }
 
     func enqueue(_ event: PendingFeedEvent) {
+        Logger.shared.log("FeedEvents", event.logDescription)
         self.queue.async {
             self.events.append(event)
             self.dirty = true
@@ -223,6 +236,7 @@ final class FeedEventReporter {
                 self.acknowledge(batch.count)
                 self.batchLimit = 100
             case .invalidPeer:
+                Logger.shared.log("FeedEvents", "reportFeedEvents(\(batch.count)): invalid peer")
                 if batch.count == 1 {
                     self.acknowledge(1)
                     self.batchLimit = 100
@@ -230,6 +244,7 @@ final class FeedEventReporter {
                     self.batchLimit = max(1, batch.count / 2)
                 }
             case .retry:
+                Logger.shared.log("FeedEvents", "reportFeedEvents(\(batch.count)): failed, retrying")
                 self.failures = min(self.failures + 1, 8)
                 self.schedule(after: self.retryDelay * pow(2, Double(self.failures - 1)))
                 return

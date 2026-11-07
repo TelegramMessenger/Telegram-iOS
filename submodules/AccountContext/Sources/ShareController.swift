@@ -180,6 +180,8 @@ public final class ShareControllerParams {
     public let shareStory: (() -> Void)?
     public let debugAction: (() -> Void)?
     public let onMediaTimestampLinkCopied: ((Int32?) -> Void)?
+    /// The share screen hands the content to the system's share sheet (its external share).
+    public let externalShareStarted: (() -> Void)?
     public weak var parentNavigationController: NavigationController?
     public let canSendInHighQuality: Bool
 
@@ -205,6 +207,7 @@ public final class ShareControllerParams {
         shareStory: (() -> Void)? = nil,
         debugAction: (() -> Void)? = nil,
         onMediaTimestampLinkCopied: ((Int32?) -> Void)? = nil,
+        externalShareStarted: (() -> Void)? = nil,
         parentNavigationController: NavigationController? = nil,
         canSendInHighQuality: Bool = false
     ) {
@@ -229,6 +232,7 @@ public final class ShareControllerParams {
         self.shareStory = shareStory
         self.debugAction = debugAction
         self.onMediaTimestampLinkCopied = onMediaTimestampLinkCopied
+        self.externalShareStarted = externalShareStarted
         self.parentNavigationController = parentNavigationController
         self.canSendInHighQuality = canSendInHighQuality
     }

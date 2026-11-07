@@ -2,8 +2,9 @@ import Foundation
 import CoreGraphics
 import TelegramCore
 
-/// The answer picked in the "Post hidden" panel (spec §1). It only hides locally: the dislike went out with Not
-/// Interested, and no API takes a channel choice.
+/// The answer picked in the "Post hidden" panel (spec §1). It hides locally; the dislike went out with Not Interested,
+/// and a channel choice is reported as `hide_channel` (`messages.reportFeedEvents`). The server does not stop
+/// recommending the channel for it.
 public enum NewsPostFeedbackChoice: Equatable {
     /// For You: "Don't show posts from ‹channel›".
     case hideChannel

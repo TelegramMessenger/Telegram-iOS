@@ -321,3 +321,48 @@ is the same in both modes: `NewsAddedFeedBinding` chooses the source, nothing el
   changes nothing, so no extra pass re-bases rows in flight. The cost is laying out several expanded bubbles below the
   screen synchronously before an Expanded → Compact morph.
 - **Compact text is secondary-coloured**: the preview reads grey; the post reads in full, black, once expanded.
+
+## Read metrics, recommendations and feed events
+
+TelegramCore's layer-234 telemetry (`MessageReadMetricsTracker`, `FeedEventReporter`, `TelegramEngine.Feed.reportEvent`)
+is what News drives; its names (`EngineFeedSurface`, `EngineFeedAction`) are the server's.
+
+- **Reads.** Each list (For you, Added, search) has its own `NewsReadMetrics` (`NewsFeedListView.readMetrics`): a
+  `MessageReadMetricsTracker` on surface `feed` (both feeds) or `search`, fed from the list's post rows on every
+  visible-window change and at the end of every list pass (the first rows arrive in a pass that moves no window, so
+  without it the posts on screen when News first appears start no read until a scroll), and sent per channel through
+  `messages.reportReadMetrics` a second after the first finished read. Reads count while News is on screen with the app
+  in the foreground, and only in the list shown (`NewsScreenNode.updateReadMetricsState`): another page's posts, or a
+  closed search's, have left the viewport. A list that goes away ends its reads at once by releasing its
+  `NewsReadMetrics` (`MessageReadMetricsTracker.endAllPhases`): the search as it closes
+  (`NewsSearchContentNode.endReadMetrics`), Added's list replaced by a jump in `detach()`. Never at the list's own
+  deinit, which an accessibility client can delay by minutes (the chat's case, under "The visit").
+- **Only a whole post is measured.** An expanded row whose text is not cut reports its row's height as the post's
+  (`NewsFeedPostComponent.View.readMetricsSubject`); a compact card or a cut text reports a full height of 0, which the
+  tracker sends as 0 for both ratios on `feed` and `search`, the server's "not measured" (`newsReadMetricsEntries`).
+- **Recommendations.** A `feed.getForYou` answer's `recommendation_id` and each message's rank come from TelegramCore
+  (`EngineFeedEntry.recommendations`, cached with the feed). For you's and the search's posts are read and acted on
+  with role `preview` (`newsFeedAttribution`); Added's carry none. A phase keeps the attribution it began with.
+- **The visit.** Opening a recommended post's channel (the row's tap, Show in Chat) hands an
+  `EngineFeedRecommendationVisit` to the chat (`NavigateToChatControllerParams.feedRecommendationVisit` →
+  `ChatHistoryListNodeImpl.feedRecommendationVisit`): its tracker is on surface `channel` (every channel read has it),
+  and while the visit lasts its entries carry the recommendation as `opened` for the post and `neighbour` for the
+  channel's other posts (`EngineFeedRecommendationVisit.attribution`). Any other way into that chat sets nil, which
+  ends it, and so does a return from more than 5 minutes in the background. A reply header's open is no visit. The
+  `opened` post is usually still on screen when the user goes back, so its read is the one the chat's close ends:
+  `ChatControllerImpl`'s deinit has the history take the reads under way from the tracker and send them
+  (`ChatHistoryListNodeImpl.endMessageReadMetrics`, `endAllPhases`; the tracker's own deinit would put them into a
+  subscription already gone). The history node's deinit only backs it up: an accessibility client (VoiceOver, a UI
+  test driver such as `axe`) keeps a closed chat's view tree, its history node included, in UIKit's element cache
+  until the next navigation, so the node can outlive the chat by minutes.
+- **Actions** (`NewsFeedEvents` → `TelegramEngine.Feed.reportEvent`, whose reporter batches, persists and retries
+  them): `open_post` (the row's tap, Show in Chat), `hide_channel` (the panel's "Don't show posts from…"), `forward`
+  with kind `copy_link` (the share screen's Copy Link, `ShareControllerParams.onMediaTimestampLinkCopied`) or
+  `external` (its system share sheet, `externalShareStarted`); a forward to a chat is the server's to see. `open_link`
+  (kind `external` when the link resolves to a web page, `in_app` otherwise), `open_iv` and `open_media` (kind from
+  `EngineFeedMediaKind`) are timed: each waits until the user is back (News appears again, the app returns while News
+  shows, a list is dragged, or the next action) and goes out with that `duration_ms`; `open_media` waits for the media
+  viewer to close instead, and goes without a duration when no viewer shows the media within 2 s (audio, files). A
+  timed action still waiting when the app is killed is lost. Not Interested stays `feed.dislikePost`, which the server
+  logs as `hide_post`; votes, reactions and joins the server sees itself. Expanding a post (the Expand swipe, Show
+  more) has no action in the server's table and is not reported.

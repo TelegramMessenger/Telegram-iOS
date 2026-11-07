@@ -727,6 +727,42 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private var messageReadMetricsTrackerDisposable: Disposable?
     private var messageReadMetricsTrackerPendingMetrics: [TelegramMessageReadMetric] = []
     private var messageReadMetricsTrackerPendingMetricTimer: Foundation.Timer?
+    private var messageReadMetricsEnded: Bool = false
+    /// The recommendation the chat was opened for from News: its reads carry it
+    /// (`EngineFeedRecommendationVisit.attribution`). The app coming back after more than
+    /// `EngineFeedRecommendationVisit.backgroundLimit` in the background ends it.
+    var feedRecommendationVisit: EngineFeedRecommendationVisit? {
+        didSet {
+            if self.feedRecommendationVisit != oldValue {
+                // A read whose attribution changes ends, and a new one begins (`MessageReadMetricsTracker`).
+                self.updateMessageReadTracker()
+            }
+            if self.feedRecommendationVisit == nil {
+                self.feedRecommendationVisitForegroundDisposable?.dispose()
+                self.feedRecommendationVisitForegroundDisposable = nil
+                self.feedRecommendationVisitBackgroundSince = nil
+            } else if self.feedRecommendationVisitForegroundDisposable == nil {
+                self.feedRecommendationVisitForegroundDisposable = (self.context.sharedContext.applicationBindings.applicationInForeground
+                |> distinctUntilChanged
+                |> deliverOnMainQueue).startStrict(next: { [weak self] inForeground in
+                    guard let self else {
+                        return
+                    }
+                    let now = CFAbsoluteTimeGetCurrent()
+                    if !inForeground {
+                        self.feedRecommendationVisitBackgroundSince = now
+                    } else if let since = self.feedRecommendationVisitBackgroundSince {
+                        self.feedRecommendationVisitBackgroundSince = nil
+                        if !EngineFeedRecommendationVisit.survivesBackground(duration: now - since) {
+                            self.feedRecommendationVisit = nil
+                        }
+                    }
+                })
+            }
+        }
+    }
+    private var feedRecommendationVisitForegroundDisposable: Disposable?
+    private var feedRecommendationVisitBackgroundSince: Double?
     
     public private(set) var hasAnyMessages: Bool = false
     public var hasAnyMessagesUpdated: ((Bool) -> Void)?
@@ -1364,13 +1400,30 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.genericReactionEffectDisposable?.dispose()
         self.adMessagesDisposable?.dispose()
         self.presentationDataDisposable?.dispose()
+        self.endMessageReadMetrics()
+    }
+
+    /// Ends the chat's reads and sends them with those waiting for their batch: the reads still under way (the posts
+    /// on screen, the opened one of a visit) end now. Left to the tracker's deinit they would go into
+    /// `completedMetrics`, whose subscription is gone. `ChatControllerImpl`'s deinit calls it, as this node's own may
+    /// come much later: an accessibility client (VoiceOver, Switch Control, a UI test driver) keeps a closed chat's
+    /// view tree in UIKit's element cache until the next navigation. No read starts afterwards.
+    func endMessageReadMetrics() {
+        self.messageReadMetricsEnded = true
         self.messageReadMetricsTrackerPendingMetricTimer?.invalidate()
+        self.messageReadMetricsTrackerPendingMetricTimer = nil
         self.messageReadMetricsTrackerDisposable?.dispose()
+        self.messageReadMetricsTrackerDisposable = nil
+        self.feedRecommendationVisitForegroundDisposable?.dispose()
+        self.feedRecommendationVisitForegroundDisposable = nil
+        if let messageReadMetricsTracker = self.messageReadMetricsTracker {
+            self.messageReadMetricsTrackerPendingMetrics.append(contentsOf: messageReadMetricsTracker.endAllPhases())
+        }
         self.messageReadMetricsTracker = nil
         if !self.messageReadMetricsTrackerPendingMetrics.isEmpty {
             let metrics = self.messageReadMetricsTrackerPendingMetrics
             self.messageReadMetricsTrackerPendingMetrics.removeAll()
-            if !metrics.isEmpty, let peerId = self.chatLocation.peerId {
+            if let peerId = self.chatLocation.peerId {
                 let _ = self.context.engine.messages.reportPeerReadMetrics(peerId: peerId, metrics: metrics).startStandalone()
             }
         }
@@ -3798,6 +3851,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     }
     
     private func updateMessageReadTracker() {
+        if self.messageReadMetricsEnded {
+            return
+        }
         guard let historyView = self.historyView?.originalView else {
             return
         }
@@ -3817,7 +3873,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         if let current = self.messageReadMetricsTracker {
             messageReadMetricsTracker = current
         } else {
-            messageReadMetricsTracker = MessageReadMetricsTracker()
+            messageReadMetricsTracker = MessageReadMetricsTracker(surface: .channel)
             self.messageReadMetricsTracker = messageReadMetricsTracker
             
             self.messageReadMetricsTrackerDisposable = (messageReadMetricsTracker.completedMetrics |> deliverOnMainQueue).startStrict(next: { [weak self] metric in
@@ -3870,7 +3926,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 visibleTopPx: visibleStart - frame.minY,
                 visibleBottomPx: visibleEnd - frame.minY,
                 postHeightPx: frame.height,
-                viewportHeightPx: viewportHeight
+                viewportHeightPx: viewportHeight,
+                attribution: self.feedRecommendationVisit?.attribution(for: messageId)
             ))
         }
         messageReadMetricsTracker.updateVisibleMessages(visibleMessages)

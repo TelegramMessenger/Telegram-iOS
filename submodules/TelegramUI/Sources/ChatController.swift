@@ -622,6 +622,15 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     public var purposefulAction: (() -> Void)?
     public var dismissPreviewing: ((Bool) -> (() -> Void))?
+    /// The recommendation visit the chat was opened for (`NavigateToChatControllerParams.feedRecommendationVisit`),
+    /// handed to the history's reads.
+    var feedRecommendationVisit: EngineFeedRecommendationVisit? {
+        didSet {
+            if self.isNodeLoaded {
+                self.chatDisplayNode.historyNode.feedRecommendationVisit = self.feedRecommendationVisit
+            }
+        }
+    }
     
     var updatedClosedPinnedMessageId: ((MessageId) -> Void)?
     var requestedUnpinAllMessages: ((Int, MessageId) -> Void)?
@@ -7246,6 +7255,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.isOnScreenPromise.set(false)
         let _ = ChatControllerCount.modify { value in
             return value - 1
+        }
+        if self.isNodeLoaded {
+            // The history's reads end with the chat, not with its node (`ChatHistoryListNodeImpl.endMessageReadMetrics`).
+            self.chatDisplayNode.historyNode.endMessageReadMetrics()
         }
 
         self.richTextCheckboxCompletionObserver?.dispose()

@@ -284,6 +284,8 @@ public final class ShareScreen: ViewControllerComponentContainer {
     }
     public var actionCompleted: (() -> Void)?
     public var linkCopied: ((Int32?) -> Void)?
+    /// The content goes to the system's share sheet.
+    public var externalShareStarted: (() -> Void)?
     public var dismissed: (() -> Void)?
 
     private var context: AccountContext
@@ -728,6 +730,9 @@ public final class ShareScreen: ViewControllerComponentContainer {
 
     fileprivate func externalShare() {
         guard !self.sender.isSending else { return }
+        if self.externalShareSubject != nil || self.effectiveCopyText != nil {
+            self.externalShareStarted?()
+        }
         if let subject = self.externalShareSubject {
             let controller = self.context.sharedContext.makeShareController(context: self.context, params: ShareControllerParams(subject: subject, externalShare: true, immediateExternalShare: true, shareAsLink: self.shareAsLink))
             self.present(controller, in: .window(.root))

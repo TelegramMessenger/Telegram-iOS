@@ -158,10 +158,18 @@ public final class MessageReadMetricsTracker {
     }
 
     public func finalizeAll() {
+        for metric in self.endAllPhases() {
+            self.pipe.putNext(metric)
+        }
+    }
 
+    /// Ends every phase now, as the screen going away does, and returns their metrics instead of sending them through
+    /// `completedMetrics`: an owner that is going away (a deinit) can no longer receive them there.
+    public func endAllPhases() -> [TelegramMessageReadMetric] {
         self.heartbeatTimer?.invalidate()
         self.heartbeatTimer = nil
         let now = CFAbsoluteTimeGetCurrent()
+        var result: [TelegramMessageReadMetric] = []
         for (_, phase) in self.phases {
             phase.graceTimer?.invalidate()
             var phase = phase
@@ -169,10 +177,11 @@ public final class MessageReadMetricsTracker {
                 phase.stopTicking(now: now, lastActivityTime: self.lastActivityTime)
             }
             if let metric = phase.buildMetric(surface: self.surface) {
-                self.pipe.putNext(metric)
+                result.append(metric)
             }
         }
         self.phases.removeAll()
+        return result
     }
 
     public func updateVisibleMessages(_ entries: [VisibleMessageEntry]) {
