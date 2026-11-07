@@ -6135,7 +6135,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 
         if let (layout, navigationHeight) = self.validLayout {
             let navigationHeight = self.updateNavigationHeight(width: layout.size.width - layout.safeInsets.left - layout.safeInsets.right, defaultHeight: navigationHeight, insets: UIEdgeInsets(), transition: transition)
-            let navigationSets = self.updateNavigationButtonSets(layout: layout)
+            let _ = self.updateNavigationButtonSets(layout: layout)
             
             if !additive {
                 let sideInsets = peerInfoSideInsets(layout: layout)
@@ -6187,6 +6187,8 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             transition.updateFrame(node: self.headerNode.searchContainer, frame: CGRect(origin: CGPoint(), size: layout.size))
 
             let showsPaneSet = self.paneSetLatch.update(fraction: effectiveAreaExpansionFraction)
+            // Again: the pane container's update above may have switched the current pane.
+            let navigationSets = self.updateNavigationButtonSets(layout: layout)
             self.applyNavigationButtons(showsPaneSet ? navigationSets.expanded : navigationSets.normal)
         }
     }
