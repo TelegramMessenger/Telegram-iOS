@@ -36,7 +36,7 @@ queue and puts it across the bindings at `H := Handle` (`SyncCore/Account/Host.l
 | `SyncCore/Outbox/` | the outbox's machine (M6b): `Boundary` (the operation logs' `Tag`s, each with its `TagRule` as Lean data (`Tag.rule`, the M6b addendum's table: key kind, coalescing, cancel running, pre-send delay, merge, background); slots, a tag and an `EntryKey`; an `Entry` is a slot and a range of the log's indices; answers; plans `applied` / `rejected`, naming the request; inputs `added` / `removed` / `answered` / `committed` / `timerFired`; effects), `Step` (a want per queue: its slot where the tag merges, each entry where it appends; at most `limit` (3) requests at once, the oldest want first, one per slot; background tags only when nothing else is queued or running; a superseded request cancelled where the rule says, its range folded into the new want; a new want of a delayed tag waits on a timer; a transient failure puts the want back first among its slot's and backs off with the account's curve, freeing the slot; a definite answer commits `rejected`; `removed` cancels; not generic), `Host` (`outboxInitial`, `outboxStep`, in the bindings since M6b Task 5: types `SyncCoreOutbox…`, the state `OutboxMachine`) | yes |
 | `SyncCore/Priority/` | the priority machine (M7a, the plan's rulings: no foreground poll, the 10 s cap): `Boundary` (spec 6.7's `Class`es and each domain's (`historyClass`, `readStateClass`, `outboxClass`, `channelResetClass`), the three-valued `Status`, inputs `chainStarted` / `chainEnded` / `idle` / `firstPage` / `pending` / `timerFired`, effects `hold` / `release` / `status` / `startTimer`), `Step` (a chain's start holds `background` and starts the cap's timer unless held; `chatListCurrent` releases once the chain committed, the first page read with no hole above it and none of its channels with work; the cap and `idle` release; inert for the extension; the host's reads of the channel machine `pendingAmong`, `startsReset`, `holdsChannelEffect`), `Hold` (the hold input of the history, read-state and outbox machines: `stepHeld`), `Host` (`priorityInitial`, `priorityStep`, `channelsPending`, `resetRead`, `historySourceHeld`, `outboxTagHeld`; the state `PriorityMachine`) | yes |
 | `SyncCore/Refs/` | the reference follow-ups' machine (M7b): `Boundary` (keys: a chat and a `Kind` (reply, message, story, topic, emoji); a want is a key at a generation, the host keeping the ids per generation; answers `resolved` / `failed`; plans `resolved` / `rejected`, guarded by the host (absent-only writes, recent deletions and edits); `tooOld`), `Step` (a want per key, merged by newer registrations; at most `limit` (3) requests at once, visible wants first, the oldest first within each (owner); backoff that frees the slot; a definite answer commits `rejected`; `dropped` cancels; `stepHeld`: a want that is not visible is not taken while `background` is held), `Host` (`refsInitial`, `refsStep`) | yes |
-| `Model/*.lean` | the truth server's model (`Wire`, `Server`, `Answers`), the core's view of it (`Translate`), the store (`Store`, with its channel part `ChannelStore`), the world (`World`: the account and channel machines, M3), the chat list's world composed beside it (`ChatListWorld`: `CWorld`, M4), the topic lists' world beside it likewise (`TopicListWorld`: `TWorld`, M5c), the read state's (`ReadStateWorld`: `RWorld`, M6a), the outbox's (`OutboxWorld`: `OWorld`, M6b), the follow-ups' world (`RefsWorld`: `FWorld`, M7b), the priority world (`PriorityWorld`: `PWorld`, the M3 world with the priority machine and the hold of off-page resets' starts, and the history, read-state and outbox worlds with their holds, M7a) and its seeded runs (`Run`); `Model/Tests/` their `#guard` tests | no (the tests only) |
+| `Model/*.lean` | the truth server's model (`Wire`, `Server`, `Answers`), the core's view of it (`Translate`), the store (`Store`, with its channel part `ChannelStore`), the world (`World`: the account and channel machines, M3), the chat list's world composed beside it (`ChatListWorld`: `CWorld`, M4), the topic lists' world beside it likewise (`TopicListWorld`: `TWorld`, M5c), the read state's (`ReadStateWorld`: `RWorld`, M6a), the outbox's (`OutboxWorld`: `OWorld`, M6b), the follow-ups' world (`RefsWorld`: `FWorld`, M7b), the priority world (`PriorityWorld`: `PWorld`, the M3 world with the priority machine and the hold of off-page resets' starts, and the history, read-state and outbox worlds with their holds, M7a) and its seeded runs (`Run`); the reset's write as canonical lines, run by the world's own moves (`ResetWrite`, differential test 2, M8a); `Model/Tests/` their `#guard` tests | no (the tests only) |
 | `Tools/` | `AxiomCheck.lean` (the proof check), `Shaker.lean`, `check_eager_agreement.py`, `WorldMain.lean` and `run-world-native.sh` (the world runs on the Mac) | no |
 | `Host/` | `lean_sync_core_host.{h,c}`: start-up, handles, strings, reference counts; the C smoke test | yes |
 | `Budget/` | the size/start-up/linker check (`probe.c`, `baseline.c`, `check_budget.py`) | no |
@@ -121,6 +121,17 @@ logs), `editFolders` (archiving a chat unpins it, as the server does), `pinnedEl
 `deleteHistory` as `affectedHistory`), pages the chat list by the archive and the pinned chats (`chatListPage`) and
 `getPinnedDialogs`, and flags every dialog pinned and archived as the server lists it (`withChatList`).
 
+Differential test 2 (`ResetWriteDifferentialTests`, M8a) keeps "the model writes what the host writes" true for the
+reset, on the core path. One seed's world runs on the truth server, where the real host performs the reset into
+Postbox, and on the model server, where `Model/ResetWrite.lean` runs the world's own moves (`answerFirstLaunch` then
+`commitFirstLaunch`, `answerAccountReset` then `commitAccountReset`, the chat list's `afterMain`). Both print canonical
+lines (`ServerModelCanonical.store`), compared as sets: for a first launch over an empty store, everything (the whole
+state, every stored message, each listed chat's top and its holes up to it, every channel state, the root list's
+inclusions and holes); for an account reset, what it writes whatever the store held (the pts, the listed chats' and
+channels' tops and holes, the listed channels' pts, the root list). Seeds 1–100 per reset, over the small shape, the
+large one (the page leaves chats out) and exactly 50 chats (the page's size). A disagreement is fixed in the model, as
+with the server.
+
 ## The account machine (`SyncCore/Account/`)
 
 Today's operation queue for the account kinds (the map's "Ingress and the operation queue", "The push path", "The
@@ -145,8 +156,8 @@ it on.
 ## The world and the theorems (`Model/World.lean`, `Proofs/`)
 
 The world (design section 7): the model server, the store, the core, and the network between them. Initial worlds are
-`Server.make` with a store holding its state and no messages, the core not launched; every later server comes from
-mutations. Pushes may be dropped, duplicated, reordered and delayed, and a dropped push owes a session reset, delivered
+`Server.make` with a store holding its state and no messages (`World.initial`), or with an empty store, a fresh login
+(`World.fresh`, M8a), the core not launched; every later server comes from mutations. Pushes may be dropped, duplicated, reordered and delayed, and a dropped push owes a session reset, delivered
 later as a push of `[.reset]` (MTProto resends an update within its session; a lost session reaches the client as
 `networkSessionDidReset`). Requests may fail, transiently only; an answer is computed when the server answers and
 delivered later. A kill drops the core and everything in flight; a launch starts a new core, whose first poll reads
@@ -166,13 +177,33 @@ the stored pts is stored. `ChannelAgrees` says the same of each channel, over th
 part (`Store.channels`). The domain is any shape, channels included (one chat is the smallest); `Reachable` also
 requires `0 < limits.differenceSlice` and `0 < limits.channelTooLongMessages`.
 
+Since M8a a first launch is an account reset. A launch over a store without a state asks getState, and the reset that
+follows (`firstLaunchReset`) commits getState's whole state with the reset's page in one write (`commitFirstLaunch`,
+`Store.firstLaunchTo`), or writes nothing when another writer stored a state first; the account reset
+(`commitAccountReset`) writes nothing into a store without a state. The page is the `resetPage` (50) most recent tops,
+channels among them (`World.pagePeers`). A listed chat gets its top and a hole below it; a chat the page leaves out a
+hole up to the higher of its top as of the answer and its newest stored id (`ResetTop.hole`), so what the model claims
+outside its holes, Postbox's whole-history hole (cut above by the next stored message) claims too; a listed channel its
+state, top and hole (`ChannelStore.resetDialogs`). The chat list holds the page and a hole below it, none when the page
+holds every chat (`ChatListWorld.resetToPage`). The channel machine and the domain machines (chat list, topic lists,
+read state, outbox, follow-ups) start at the first stored state: a launch starts them only over a store with one, and
+the first launch's commit starts them (`channelsStarted`, each domain's `afterMain`). The host does the same
+(`SyncCoreHost.othersStarted`, `docs/state-sync.md` "The other machines start at the first state").
+
 Where each theorem is checked:
 
 - `SyncCoreProofsCheck` (every app build, an input of the bindings): `Proofs/Account/Step.lean`, the machine alone
   (`step_wellFormed`, `step_ignores_unknown_token`, `step_tokens_fresh`); `Proofs/Channels/Step.lean` and `Fresh.lean`,
   the channel machine's (`answered_unknown`, `committed_unknown`, `timerFired_unknown`, `fresh_step`).
-- `ModelProofsCheck` (testonly: no app build checks it; `ModelProofsTest` does, in `Make.py test --suite sync`, which
-  every change to the core or to state sync runs, and in the full suite):
+- `ModelProofsCheck` (every app build since M8a: a gate of the bindings beside `SyncCoreProofsCheck`, so a change that
+  breaks a theorem does not build; a changed proof set re-checks in about 3 minutes, an unchanged one is cached;
+  `ModelProofsTest` runs it in `Make.py test --suite sync` too). First launches (M8a, `Proofs/World/FirstLaunch.lean`):
+  `first_launch_atomic` (a reachable store without a state holds nothing: no message, no hole, nothing of channels),
+  `channel_silent_before_state`, `ext_never_installs_state`; each domain's `*_silent_before_state` (`cl_`, `tl_`, `rs_`,
+  `ob_`, `rf_`: its machine has not started while the store has no state); `cl_first_launch_lists_page` (`Link`: right
+  after the commit the chat-list machine runs and the store holds the `resetPage` highest chats, each above every chat
+  left out, under one hole covering exactly those, none when every chat is included). Every theorem below holds over
+  fresh worlds too:
   the server's three laws (`ServerLaws`); what a commit does to `Agrees` (`Commit`); the world invariant `Inv`
   (`Invariant`); safety, `agrees_always`, `pts_monotone`, `deletes_only_known` over the store's account part
   (`Store.acct`) and `extension_never_resets` (`Safety`); the channel invariant `ChInv` (`ChannelInvariant`, with `Inv`
@@ -227,11 +258,14 @@ Where each theorem is checked:
 - What the world reaches, and so what the theorems and world runs cover: pushes of one `withPts` update each (a new
   message, an edit, a deletion) and `[.reset]`; differences whose other updates are edits, deletions and `.other`;
   transient failures only; two writers (the app's core and the extension's), so a commit can be rejected (Q6's restart
-  arm) and `storeChanged` arrives; `differenceTooLong` and the reset; the legacy inputs; a store that always holds its
-  state; `launched` only to a new core; chain ends not taken. The rows for getState, AUTH_KEY_DUPLICATED, flood waits
-  and definite errors, `withQts`/`withSeq`/`withDate`/`updatePts` groups, web-page records, `launched` to a running
-  core, a taken chain end and `channelResetsEnded`, and the reset's `dialogsNotModified` and stale-answer restart are
-  checked only by the `#guard`s in `SyncCore/Tests/` and by the Swift suites on the core target. Holes are made by the
+  arm) and `storeChanged` arrives; `differenceTooLong` and the reset; the legacy inputs; a store that holds its state
+  from the first launch's commit on (getState and the first-launch reset); `launched` only to a new core; chain ends not
+  taken. What stays trusted there: that the host writes what the model's reset commits write (differential test 2, both
+  resets) and starts its other machines where the model does (`LeanSyncCoreHostTests`). The rows for
+  AUTH_KEY_DUPLICATED, flood waits and definite errors, `withQts`/`withSeq`/`withDate`/`updatePts` groups, web-page
+  records, `launched` to a running core, a taken chain end and `channelResetsEnded`, and the reset's
+  `dialogsNotModified` and stale-answer restart (a first launch's too) are checked only by the `#guard`s in
+  `SyncCore/Tests/` and by the Swift suites on the core target. Holes are made by the
   reset and never filled (fills are M5's), so `Synced` says nothing about a chat's history below its top after a
   reset.
 - Liveness rests on the network failing transiently: an AUTH_KEY_DUPLICATED answer ends a poll cycle short of the
@@ -268,8 +302,9 @@ model server, `agreesB` and the stored pts checked after every step, then quiesc
   (enforced too).
 - `@[export]` functions take no `@&` parameters: v4.34.1 refuses them.
 - Proofs live in `Proofs/`, so tactic imports never reach the linked closure; every build checks them
-  (`SyncCoreProofsCheck` is an input of the bindings): a theorem may use only `propext`, `Classical.choice`,
-  `Quot.sound`, unless `Proofs/Trailing.txt` lists it (owner: liveness theorems may trail, safety theorems may not).
+  (`SyncCoreProofsCheck` and `ModelProofsCheck` are inputs of the bindings): a theorem may use only `propext`,
+  `Classical.choice`, `Quot.sound`, unless `Proofs/Trailing.txt` lists it (owner: liveness theorems may trail, safety
+  theorems may not).
 - Write `step` in proof-friendly style: small named functions, no tuple-destructuring `let`.
 - Lean objects are touched by one thread at a time (they are not marked multi-threaded); handles release their Swift
   object on whichever thread drops them, so the objects behind handles are immutable.
