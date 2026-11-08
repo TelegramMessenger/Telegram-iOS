@@ -247,9 +247,18 @@ theorem ClInv.fillTopTimes {w : ChatListWorld} (hi : ClInv w) : ∀ n, ClInv (w.
   | 0 => hi
   | n + 1 => (hi.fillTopTimes n).fillTop
 
+/-- Closing a hole nothing is below is that hole's fill. -/
+theorem ClInv.closeIfComplete {w : ChatListWorld} (hi : ClInv w) : ClInv w.closeIfComplete := by
+  unfold ChatListWorld.closeIfComplete
+  split
+  · split
+    · exact hi.fillTop
+    · exact hi
+  · exact hi
+
 /-- The reset's write with its page (M8a, both reset kinds). -/
 theorem ClInv.resetToPage {w : ChatListWorld} (hi : ClInv w) (page : Nat) : ClInv (w.resetToPage page) :=
-  hi.resetHoles.fillTopTimes page
+  (hi.resetHoles.fillTopTimes page).closeIfComplete
 
 theorem ClInv.afterMain {w : ChatListWorld} (hi : ClInv w) (main : World) (c : Choice) : ClInv (w.afterMain main c) := by
   unfold ChatListWorld.afterMain

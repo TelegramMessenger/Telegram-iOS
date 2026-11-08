@@ -83,6 +83,7 @@ lean_library(
         "Model/OutboxWorld.lean",
         "Model/PriorityWorld.lean",
         "Model/RefsWorld.lean",
+        "Model/ResetWrite.lean",
     ],
     allowed_imports = LINKED_IMPORTS + ["Model"],
     deps = [":SyncCoreLean"],

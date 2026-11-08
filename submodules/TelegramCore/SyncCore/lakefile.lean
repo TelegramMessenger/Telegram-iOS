@@ -22,7 +22,7 @@ lean_lib Bindings where
 
 @[default_target]
 lean_lib Model where
-  roots := #[`Model.Wire, `Model.Server, `Model.Answers, `Model.Translate, `Model.Store, `Model.World, `Model.ChannelCost, `Model.Bound, `Model.Run, `Model.ChatListWorld, `Model.TopicListWorld, `Model.HistoryWorld, `Model.ReadStateWorld, `Model.OutboxWorld, `Model.PriorityWorld, `Model.RefsWorld]
+  roots := #[`Model.Wire, `Model.Server, `Model.Answers, `Model.Translate, `Model.Store, `Model.World, `Model.ChannelCost, `Model.Bound, `Model.Run, `Model.ChatListWorld, `Model.TopicListWorld, `Model.HistoryWorld, `Model.ReadStateWorld, `Model.OutboxWorld, `Model.PriorityWorld, `Model.RefsWorld, `Model.ResetWrite]
 
 @[default_target]
 lean_lib ModelTests where

@@ -1,14 +1,15 @@
 import Bindings.Generator
 import Model.Run
+import Model.ResetWrite
 
 /-! What crosses between Swift and the model server (`Model/`): `TelegramCoreTests` builds worlds, changes them and
-asks them requests (`ServerModelDifferentialTests`), and runs the account core's world (`WorldRunTests`). Its own
-prefix, C module and start-up; no handles. -/
+asks them requests (`ServerModelDifferentialTests`), runs the account core's world (`WorldRunTests`), and prints the
+model's reset writes (`ResetWriteDifferentialTests`). Its own prefix, C module and start-up; no handles. -/
 
 namespace Bindings
 
 def modelSpec : BindingSpec := {
-  imports := #[`Model.Run]
+  imports := #[`Model.Run, `Model.ResetWrite]
   toLean := #[``Model.Peer, ``Model.Shape, ``Model.Limits, ``Model.FolderPeer, ``Model.WireRequest]
   toSwift := #[``Model.Peer, ``Model.Message, ``Model.LogEvent, ``Model.LogEntry, ``Model.WireMessage,
     ``Model.MessageEntry, ``Model.TopMessage, ``Model.Dialog, ``Model.WireUpdate, ``Model.WireState,
@@ -45,7 +46,9 @@ def modelSpec : BindingSpec := {
     { name := ``Model.Server.draftElsewhere },
     { name := ``Model.Server.outboxCopies },
     { name := ``Model.WireRequest.describe },
-    { name := ``Model.worldRun }
+    { name := ``Model.worldRun },
+    { name := ``Model.firstLaunchWrite },
+    { name := ``Model.accountResetWrite }
   ]
   exportModule := `SyncModelExport
   swiftPrefix := "SyncModel"

@@ -208,10 +208,19 @@ def ChatListWorld.fillTopTimes (w : ChatListWorld) : Nat → ChatListWorld
   | 0 => w
   | n + 1 => (w.fillTopTimes n).fillTop
 
+/-- The top hole closed when no dialog is below it, as its fill would close it: a page that holds every chat is the
+whole list (`getDialogs` answers `dialogs`, not `dialogsSlice`), and the host leaves no hole below it. -/
+def ChatListWorld.closeIfComplete (w : ChatListWorld) : ChatListWorld :=
+  match w.firstHole with
+  | some h => if (w.pageOf h).isNone then w.fillTop else w
+  | none => w
+
 /-- The account reset's write of the chat list with its first page (M8a): the holes rebuilt (`resetHoles`), then the
 page's `page` dialogs, most recent first, included and the hole below them, as that many fills of the top hole leave
-it. -/
-def ChatListWorld.resetToPage (w : ChatListWorld) (page : Nat) : ChatListWorld := w.resetHoles.fillTopTimes page
+it; no hole when the page holds every chat (`closeIfComplete`; with exactly `page` chats the fills leave one that
+covers nothing, which the host's complete answer does not: `ResetWriteDifferentialTests`). -/
+def ChatListWorld.resetToPage (w : ChatListWorld) (page : Nat) : ChatListWorld :=
+  (w.resetHoles.fillTopTimes page).closeIfComplete
 
 /-- What an M3 step does to the chat list: a kill takes its machine with the app's, a launch starts it once the store
 has a state, a first launch's commit starts it (M8a); an account reset's commit and a first launch's rebuild the holes

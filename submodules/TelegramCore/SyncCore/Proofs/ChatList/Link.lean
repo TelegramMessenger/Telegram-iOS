@@ -333,9 +333,19 @@ theorem fillTopTimes_eq (w : ChatListWorld) : ∀ n, ∃ s, w.fillTopTimes n = {
     · exact ⟨_, rfl⟩
     · exact ⟨s, rfl⟩
 
+theorem closeIfComplete_eq (w : ChatListWorld) : ∃ s, w.closeIfComplete = { w with store := s } := by
+  unfold ChatListWorld.closeIfComplete
+  split
+  · split
+    · obtain ⟨s, hs⟩ := fillTopTimes_eq w 1
+      exact ⟨s, hs⟩
+    · exact ⟨w.store, rfl⟩
+  · exact ⟨w.store, rfl⟩
+
 theorem resetToPage_eq (w : ChatListWorld) (page : Nat) : ∃ s, w.resetToPage page = { w with store := s } := by
   obtain ⟨s, hs⟩ := fillTopTimes_eq w.resetHoles page
-  exact ⟨s, by unfold ChatListWorld.resetToPage; rw [hs]; rfl⟩
+  obtain ⟨s', hs'⟩ := closeIfComplete_eq (w.resetHoles.fillTopTimes page)
+  exact ⟨s', by unfold ChatListWorld.resetToPage; rw [hs', hs]; rfl⟩
 
 theorem MInv.resetToPage {w : ChatListWorld} (mi : MInv w) (page : Nat) : MInv (w.resetToPage page) := by
   obtain ⟨s, hs⟩ := resetToPage_eq w page
@@ -619,9 +629,34 @@ theorem pageAfter_fillTopTimes {w : ChatListWorld} (hwf : ClDialog.wellFormed w.
     have hd : (w.resetHoles.fillTopTimes n).dialogs = w.dialogs := by rw [hs]; rfl
     exact pageAfter_fillTop hwf hpos hd (pageAfter_fillTopTimes hwf hpos n)
 
+/-- Closing a hole nothing is below keeps the page: the inclusions stay, and every chat is included. -/
+theorem pageAfter_closeIfComplete {ds : List ClDialog} (hwf : ClDialog.wellFormed ds)
+    (hpos : ∀ d ∈ ds, 0 < d.key.timestamp) {W : ChatListWorld} (hd : W.dialogs = ds) {k : Nat}
+    (hp : PageAfter ds W.store k) : PageAfter ds W.closeIfComplete.store k := by
+  cases hf : W.firstHole with
+  | none => simp only [ChatListWorld.closeIfComplete, hf]; exact hp
+  | some h =>
+    cases hpg : W.pageOf h with
+    | some r => simp only [ChatListWorld.closeIfComplete, hf, hpg, Option.isNone_some]; exact hp
+    | none =>
+      have hW : W.closeIfComplete = W.fillTop := by
+        simp only [ChatListWorld.closeIfComplete, hf, hpg, Option.isNone_none, ite_true]
+      have hW2 : W.fillTop = { W with store := W.store.write h none } := by
+        simp only [ChatListWorld.fillTop, hf, hpg]
+      have hnext := pageAfter_fillTop hwf hpos hd hp
+      rw [hW, hW2]
+      rw [hW2] at hnext
+      exact { hnext with count := by simp only [ChatListStore.write]; exact hp.count }
+
+theorem pageAfter_resetToPage {w : ChatListWorld} (hwf : ClDialog.wellFormed w.dialogs)
+    (hpos : ∀ d ∈ w.dialogs, 0 < d.key.timestamp) (page : Nat) : PageAfter w.dialogs (w.resetToPage page).store page := by
+  obtain ⟨s, hs⟩ := fillTopTimes_eq w.resetHoles page
+  have hd : (w.resetHoles.fillTopTimes page).dialogs = w.dialogs := by rw [hs]; rfl
+  exact pageAfter_closeIfComplete hwf hpos hd (pageAfter_fillTopTimes hwf hpos page)
+
 /-- A first launch's write lists the reset's page (M8a): right after it the chat list's machine runs, and the chats
 included are the `resetPage` highest (all, if fewer), each above every chat left out, under one hole that covers
-exactly the chats left out. -/
+exactly the chats left out, and none when every chat is included. -/
 theorem cl_first_launch_lists_page {w w' : CWorld} (h : CReachable w) {i : Nat}
     (hn : w.next (.main (.commitFirstLaunch i)) = some w') (hs : w.main.store.state = none) :
     w'.cl.core.isSome = true ∧ w'.cl.dialogs = w.cl.dialogs ∧
@@ -638,6 +673,6 @@ theorem cl_first_launch_lists_page {w w' : CWorld} (h : CReachable w) {i : Nat}
   rw [hafter]
   show PageAfter (w.cl.resetToPage w.main.resetPage).dialogs (w.cl.resetToPage w.main.resetPage).store w.main.resetPage
   rw [hd]
-  exact pageAfter_fillTopTimes ci.cl.wf (fun d hd => (ci.keys d hd).1) w.main.resetPage
+  exact pageAfter_resetToPage ci.cl.wf (fun d hd => (ci.keys d hd).1) w.main.resetPage
 
 end Model
