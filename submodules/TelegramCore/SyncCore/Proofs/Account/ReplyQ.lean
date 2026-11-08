@@ -173,16 +173,25 @@ theorem cq_onTimer (s : State H) (h : RQ Q s) : CQ Q s.onTimer := by
     exact cq_effectForHead s _ _ (fun P hP => by cases hP; exact hb) (fun _ P he => by cases he; exact hb) h
   · exact cq_none s h
 
+theorem cq_onFirstLaunchResetDone (s : State H) (st : Option AccountState) (f : Nat) (h : RQ Q s) :
+    CQ Q (s.onFirstLaunchResetDone st f) := by
+  unfold State.onFirstLaunchResetDone
+  split
+  · exact cq_start _ (rq_pushFront _ _ (rq_pop s h))
+  · exact cq_retryForHead _ _ _ h
+
 theorem cq_onResetDone (s : State H) (st : Option AccountState) (h : RQ Q s) : CQ Q (s.onResetDone st) := by
   unfold State.onResetDone
   split
   · exact cq_start _ (rq_pushFront _ _ (rq_pop s h))
+  · exact cq_onFirstLaunchResetDone s _ _ h
   · exact cq_none s h
 
+/-- A first launch's reset is no `resetAccount`: `Q` says nothing of it. -/
 theorem cq_onGetStateAnswer (s : State H) (f : Nat) (a : Answer H) (h : RQ Q s) : CQ Q (s.onGetStateAnswer f a) := by
   unfold State.onGetStateAnswer
   split
-  · exact cq_commitForHead s _ _ h
+  · exact cq_effectForHead s _ _ (fun _ hP => by cases hP) (fun _ _ he => by cases he) h
   · exact cq_retryForHead s _ _ h
 
 theorem cq_onApplied_shared (s : State H) (after : AfterCommit H) (ev : Option H) (fp : Bool) (h : RQ Q s) :
@@ -193,14 +202,12 @@ theorem cq_onApplied_shared (s : State H) (after : AfterCommit H) (ev : Option H
   · split
     · exact cq_start _ (rq_pushFront _ _ (rq_pop _ h))
     · exact cq_endChain _ _ h
-  · exact cq_restart _ _ (rq_pop s h)
   · exact cq_start _ (rq_insertEvents _ _ (rq_pop s h))
 
 theorem cq_onNotWritten (s : State H) (after : AfterCommit H) (st : Option AccountState) (h : RQ Q s) :
     CQ Q (s.onNotWritten after st) := by
   unfold State.onNotWritten
   split
-  · exact cq_restart _ _ (rq_pop s h)
   · exact cq_restart _ _ (rq_pop s h)
   · exact cq_restart _ _ (rq_pop s h)
   · exact cq_start _ (rq_pop s h)
@@ -288,7 +295,7 @@ theorem cq_extensionOnAnswered (s : State H) (a : Answer H) (h : RQ Q s) : CQ Q 
   unfold State.extensionOnAnswered
   split
   · exact cq_extensionOnDifferenceAnswer s _ _ _ _ h
-  · exact cq_onGetStateAnswer s _ _ h
+  · exact cq_extensionEnd s h
   · exact cq_none s h
 
 theorem cq_extensionOnCommitted (s : State H) (r : CommitResult H) (h : RQ Q s) :

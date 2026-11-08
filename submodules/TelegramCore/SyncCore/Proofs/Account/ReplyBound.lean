@@ -178,16 +178,25 @@ theorem cb_onTimer (s : State H) (h : RB B s) : CB B s.onTimer := by
     exact cb_effectForHead s _ _ (fun P hP => by cases hP; exact hb) (fun _ P he => by cases he; exact hb) h
   · exact cb_none s h
 
+theorem cb_onFirstLaunchResetDone (s : State H) (st : Option AccountState) (f : Nat) (h : RB B s) :
+    CB B (s.onFirstLaunchResetDone st f) := by
+  unfold State.onFirstLaunchResetDone
+  split
+  · exact cb_start _ (rb_pushFront _ _ (rb_pop s h))
+  · exact cb_retryForHead _ _ _ h
+
 theorem cb_onResetDone (s : State H) (st : Option AccountState) (h : RB B s) : CB B (s.onResetDone st) := by
   unfold State.onResetDone
   split
   · exact cb_start _ (rb_pushFront _ _ (rb_pop s h))
+  · exact cb_onFirstLaunchResetDone s _ _ h
   · exact cb_none s h
 
+/-- A first launch's reset is no `resetAccount`: the bound says nothing of it (its state is getState's answer). -/
 theorem cb_onGetStateAnswer (s : State H) (f : Nat) (a : Answer H) (h : RB B s) : CB B (s.onGetStateAnswer f a) := by
   unfold State.onGetStateAnswer
   split
-  · exact cb_commitForHead s _ _ h
+  · exact cb_effectForHead s _ _ (fun _ hP => by cases hP) (fun _ _ he => by cases he) h
   · exact cb_retryForHead s _ _ h
 
 theorem cb_onApplied_shared (s : State H) (after : AfterCommit H) (ev : Option H) (fp : Bool) (h : RB B s) :
@@ -198,14 +207,12 @@ theorem cb_onApplied_shared (s : State H) (after : AfterCommit H) (ev : Option H
   · split
     · exact cb_start _ (rb_pushFront _ _ (rb_pop _ h))
     · exact cb_endChain _ _ h
-  · exact cb_restart _ _ (rb_pop s h)
   · exact cb_start _ (rb_insertEvents _ _ (rb_pop s h))
 
 theorem cb_onNotWritten (s : State H) (after : AfterCommit H) (st : Option AccountState) (h : RB B s) :
     CB B (s.onNotWritten after st) := by
   unfold State.onNotWritten
   split
-  · exact cb_restart _ _ (rb_pop s h)
   · exact cb_restart _ _ (rb_pop s h)
   · exact cb_restart _ _ (rb_pop s h)
   · exact cb_start _ (rb_pop s h)
@@ -293,7 +300,7 @@ theorem cb_extensionOnAnswered (s : State H) (a : Answer H) (h : RB B s) : CB B 
   unfold State.extensionOnAnswered
   split
   · exact cb_extensionOnDifferenceAnswer s _ _ _ _ h
-  · exact cb_onGetStateAnswer s _ _ h
+  · exact cb_extensionEnd s h
   · exact cb_none s h
 
 theorem cb_extensionOnCommitted (s : State H) (r : CommitResult H) (h : RB B s) :
