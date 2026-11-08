@@ -283,6 +283,7 @@ read both with lldb (`expr -l objc -O -- @import UIKit;`, then walk `UIApplicati
 
 Open, outside the list: in every chat AXe lists a hidden bot "Start" button and several unnamed buttons in the input
 panel's glass container (the Start button's view is hidden and, when tried, not an element; the cause is not found).
+Fixed in issue #186 (below): the glass views list their content themselves.
 
 ## Borderline (chat-adjacent)
 
@@ -335,4 +336,27 @@ Checked on the iPhone 18 Pro simulator (a real account: looked only; nothing sel
 | chat-navigation-buttons | a chat scrolled up (go to bottom), unread mentions / reactions / poll votes | fixed: the group was `accessibilityElementsHidden` (since the buttons had no labels). Now buttons "Go to bottom" (value "N unread messages"), "Next mention" / "Next reaction" / "Next poll vote" (value: the badge), "Previous result" / "Next result" while search results show; activation is the tap. Checked: "Go to bottom" in a channel | TelegramUI/Sources/ChatHistoryNavigationButtons.swift, ChatHistoryNavigationButtonNode.swift, ChatControllerNode.swift |
 | shared-media-grid | chat title ▸ shared media (Media / Files / Music / Voice / Links / GIFs), profile ▸ Media | tabs were already tabs with the shown one selected; the Media pane on MediaGrid v2 (`PeerInfoMediaGridPaneNode`) had no tiles in the tree. Now tiles read as on the SparseItemGrid pane (`visualMediaAccessibilityText`), with "More" | PeerInfoVisualMediaPaneNode (PeerInfoMediaGridPaneNode, PeerInfoVisualMediaPaneNode) |
 | share-sheet | a channel post's Share | clean on master, unchanged (as `share-sheet`); recipients were not picked, so the caption field and Send were not reached here | — |
+
+## Older bugs.telegram.org reports (issue #186, 2026-11-08)
+
+Checked on the iPhone 18 Pro simulator (a real account: looked only; nothing sent, forwarded or started), with
+`--force-voiceover-layout`, trees and point queries from AXe; before = master's debug build, after = the branch's.
+
+| report | scenario | status | what it reads now | files |
+|---|---|---|---|---|
+| c/56654 | a chat: the message field and the record button | was already fixed (the reporter confirmed it in 2026-03) | "Send media", the field (hint "Message"), "Stickers", "Voice message" with its hint. Also fixed: the input panel's glass listed what it does not show, in every chat: the hidden bot "Start", a 0.04 pt "Send" scaled out, two faded-out unnamed buttons, a 0.04 pt "Menu"; they are gone | GlassBackgroundComponent (`glassAccessibilityElements`, tests `GlassBackgroundComponentTests`) |
+| c/26837 | Chats tab Edit; a group's Back | was already fixed | "Edit", button; "Back", button | — |
+| c/45225 | attach menu; shared media headers | was already fixed (#166: `chat-attach-menu`, `shared-media-grid`) | as those rows | — |
+| c/18113 | voice messages in the system's Now Playing | not a VoiceOver defect: a feature request, not implemented (MediaManager publishes Now Playing for `.music` only) | — | — |
+| c/27857 | lag under Voice Control | couldn't reproduce (Voice Control does not run in the simulator; needs a device) | — | — |
+| c/52453 | media viewer: Share, Edit, Delete | fixed now. A video opened with its controls hidden (before: only "Page" and "Playback position"), and a tap on the picture (a VoiceOver double tap on Page), playback or landscape hid them, with nothing to say how to bring them back. Under VoiceOver the controls stay | Back, More, the title heading, Pause, Share, Picture-in-Picture, Video Settings, Playback position (a video); Share, Edit, Delete as before (a photo) | GalleryControllerNode, GalleryController |
+| c/52452 | a bot's Menu button | fixed now | "Menu" / the web app's title, button; the commands menu reads expanded / collapsed (iOS 18+ `accessibilityExpandedStatus`). Checked: BotFather's "Open", button; the commands state not reached (no started bot with commands on this account) | ChatTextInputPanelNode |
+| c/52451 | attach ▸ a video ▸ the editor | fixed now: before "PhotoEditorMute" and two bare "button"s (Crop, Adjustments), the selection circle unreachable | "Select" (selected, its number), "Sound" (switch), Back, Crop, Draw, Adjustments, Quality, Send; crop mode Close, Rotate, Flip, Aspect Ratio, Done. Open: the trim scrubber is not an element | ChatMediaEditorBottomControlsComponent, ChatMediaEditorScreenMute, ChatMediaEditorScreenSelection, ChatMediaEditorSelectionViews |
+| c/52449 | reply / forward panel's Discard | fixed now (code; the panel was not opened: the account is real) | "Discard", button, in the reply, forward, edit and suggested-post panels; the link preview's close button was unnamed and now reads the same | Reply/Forward/SuggestPost/Edit/WebpagePreview AccessoryPanelNode |
+| c/52448 | links in a received message | fixed now. A message with one link opens it on activation (unchanged); with several, none could be reached | each link a custom action named by its text, before Reply and Open message menu (Telegram News: the blog URL, "1" … "5"); a text link whose text is not its URL asks before opening, as a tap does. Open: rich-text (InstantPage V2) messages | ChatMessageItemView (`ChatMessageAccessibilityData.links`), ChatMessageBubbleItemNode |
+| c/52446 | forward panel's label | was already fixed (3d7d8a633c, 2026-07: the label interpolated an attributed string, hence "NSColor = UIExtendedSRGBColorSpace…") | "Forward Message. From: <names>.\n<names>: <text>", now in the app's language (the header was English text) | ForwardAccessoryPanelNode |
+
+Not verified on the simulator: whether VoiceOver itself (not AXe) listed the input panel's hidden "Start" button: the
+point query AXe makes returns the hit-tested view even when it is not an element, so touch exploration cannot be judged
+from it either.
 
