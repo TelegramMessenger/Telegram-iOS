@@ -185,9 +185,9 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
                     isForum = true
                 }
                 
-                let widgetPeer = WidgetDataPeer(id: peer.id.toInt64(), name: name, lastName: lastName, letters: peer.displayLetters, avatarPath: smallestImageRepresentation(peer.profileImageRepresentations).flatMap { representation in
+                let widgetPeer = makeWidgetDataPeer(peer: EnginePeer(peer), name: name, lastName: lastName, avatarPath: smallestImageRepresentation(peer.profileImageRepresentations).flatMap { representation in
                     return postbox.mediaBox.resourcePath(representation.resource)
-                }, badge: badge, message: mappedMessage, isForum: isForum, placeholderGradientIndex: avatarPlaceholderGradientIndex(peer: EnginePeer(peer), availableReplyColors: availableReplyColors))
+                }, badge: badge, message: mappedMessage, isForum: isForum, availableReplyColors: availableReplyColors)
                 
                 result.append(ParsedPeer(accountId: accountId, accountPeerId: state.peerId.toInt64(), peer: widgetPeer))
             }
@@ -216,6 +216,11 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
         let result = ParsedPeers(peers: orderedPeers, updateTimestamp: Int32(Date().timeIntervalSince1970))
         completion(Timeline(entries: [SimpleEntry(date: entryDate, contents: .peers(result))], policy: .atEnd))
     })
+}
+
+/// What the chat widgets show for `peer`: its placeholder takes the app's gradient (`AvatarPlaceholderColors`).
+func makeWidgetDataPeer(peer: EnginePeer, name: String, lastName: String?, avatarPath: String?, badge: WidgetDataPeer.Badge?, message: WidgetDataPeer.Message?, isForum: Bool, availableReplyColors: EngineAvailableColorOptions) -> WidgetDataPeer {
+    return WidgetDataPeer(id: peer.id.toInt64(), name: name, lastName: lastName, letters: peer.displayLetters, avatarPath: avatarPath, badge: badge, message: message, isForum: isForum, placeholderGradientIndex: avatarPlaceholderGradientIndex(peer: peer, availableReplyColors: availableReplyColors))
 }
 
 @available(iOSApplicationExtension 14.0, iOS 14.0, *)

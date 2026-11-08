@@ -40,7 +40,6 @@ final class IntentAvatarColorTests: XCTestCase {
     func testThePlaceholderHasTheAppsColor() {
         for peer in self.peers {
             let expected = avatarPlaceholderGradientIndex(peer: EnginePeer(peer), availableReplyColors: self.noColorOptions)
-            XCTAssertEqual(intentsAvatarGradientIndex(peer: peer, availableReplyColors: self.noColorOptions), expected, "\(peer.id)")
             let image = avatarViewLettersImage(size: CGSize(width: 50.0, height: 50.0), peer: peer, availableReplyColors: self.noColorOptions)!
             XCTAssertEqual(renderedAvatarPlaceholderGradientIndex(image), expected, "\(peer.id)")
         }

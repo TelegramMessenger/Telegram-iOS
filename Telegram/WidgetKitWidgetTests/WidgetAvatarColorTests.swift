@@ -20,9 +20,9 @@ final class WidgetAvatarColorTests: XCTestCase {
         return TelegramGroup(id: EnginePeer.Id(namespace: Namespaces.Peer.CloudGroup, id: EnginePeer.Id.Id._internalFromInt64Value(id)), title: "Alpha Beta", photo: [], participantCount: 1, role: .member, membership: .Member, flags: [], defaultBannedRights: nil, migrationReference: nil, creationDate: 0, version: 0)
     }
 
-    /// What the widget's timeline provider stores for `peer`.
+    /// What the widget's timeline provider makes of `peer`.
     private func widgetPeer(_ peer: EnginePeer) -> WidgetDataPeer {
-        return WidgetDataPeer(id: peer.id.toInt64(), name: "Alpha", lastName: "Beta", letters: ["A", "B"], avatarPath: nil, badge: nil, message: nil, isForum: false, placeholderGradientIndex: avatarPlaceholderGradientIndex(peer: peer, availableReplyColors: self.noColorOptions))
+        return makeWidgetDataPeer(peer: peer, name: "Alpha", lastName: "Beta", avatarPath: nil, badge: nil, message: nil, isForum: false, availableReplyColors: self.noColorOptions)
     }
 
     func testThePlaceholderHasTheAppsColor() {
@@ -41,13 +41,11 @@ final class WidgetAvatarColorTests: XCTestCase {
         }
     }
 
-    /// A peer stored without a gradient (by an older version) takes the one of its id, as the app does for a peer
-    /// without a name colour.
-    func testAPeerWithoutAStoredGradientTakesItsIdsGradient() {
-        let peer = EnginePeer(self.group(4001))
-        var widgetPeer = self.widgetPeer(peer)
+    /// A peer without a gradient (a peer the app draws gray) is drawn gray.
+    func testAPeerWithoutAGradientIsGray() {
+        var widgetPeer = self.widgetPeer(EnginePeer(self.group(4001)))
         widgetPeer.placeholderGradientIndex = nil
         let image = avatarImage(accountPeerId: 1, peer: widgetPeer, size: CGSize(width: 50.0, height: 50.0), style: .round)
-        XCTAssertEqual(renderedAvatarPlaceholderGradientIndex(image), avatarPlaceholderGradientIndex(peerId: peer.id, nameColor: nil, presetMainColor: nil))
+        XCTAssertNil(renderedAvatarPlaceholderGradientIndex(image))
     }
 }

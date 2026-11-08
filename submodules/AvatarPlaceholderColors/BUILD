@@ -25,6 +25,9 @@ swift_library(
     srcs = glob([
         "TestSupport/**/*.swift",
     ]),
+    copts = [
+        "-warnings-as-errors",
+    ],
     deps = [
         ":AvatarPlaceholderColors",
     ],

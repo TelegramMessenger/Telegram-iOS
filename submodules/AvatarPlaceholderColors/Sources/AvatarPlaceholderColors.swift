@@ -10,7 +10,7 @@ private extension UIColor {
 
 /// The gradients of a peer's placeholder avatar (the circle with its initials), each `[bottom, top]`.
 /// `AvatarNode` and the extensions that draw placeholders (notifications, Siri intents, widgets) all pick one with
-/// `avatarPlaceholderGradientIndex`, so a peer without a photo has the same colour everywhere.
+/// `avatarPlaceholderGradientIndex`, so a peer without a photo has the same colour in the app and in them.
 public let avatarPlaceholderGradientColors: [[UIColor]] = [
     [UIColor(rgb: 0xff516a), UIColor(rgb: 0xff885e)],
     [UIColor(rgb: 0xffa85c), UIColor(rgb: 0xffcd6a)],
@@ -92,9 +92,9 @@ public func avatarPlaceholderGradientIndex(peer: EnginePeer, availableReplyColor
     })
 }
 
-/// The colours of a placeholder, `[bottom, top]`: the gradient of `gradientIndex`, or gray for none.
+/// The colours of a placeholder, `[bottom, top]`: the gradient of `gradientIndex`, or gray for none (or one out of range).
 public func avatarPlaceholderColors(gradientIndex: Int?) -> [UIColor] {
-    if let gradientIndex {
+    if let gradientIndex, avatarPlaceholderGradientColors.indices.contains(gradientIndex) {
         return avatarPlaceholderGradientColors[gradientIndex]
     } else {
         return avatarPlaceholderGrayscaleColors

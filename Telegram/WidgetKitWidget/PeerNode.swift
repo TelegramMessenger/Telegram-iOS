@@ -1,7 +1,6 @@
 import Foundation
 import UIKit
 import WidgetItems
-import TelegramCore
 import AvatarPlaceholderColors
 
 private extension UIColor {
@@ -52,16 +51,6 @@ private let deviceColorSpace: CGColorSpace = {
     }
 }()
 
-/// The gradient of `peer`'s placeholder: the app's, stored when the widget read the peer, or for a peer stored without
-/// one the gradient of its id, as the app draws a peer without a name colour.
-private func avatarGradientIndex(peer: WidgetDataPeer?) -> Int? {
-    if let placeholderGradientIndex = peer?.placeholderGradientIndex {
-        return placeholderGradientIndex
-    } else {
-        return avatarPlaceholderGradientIndex(peerId: EnginePeer.Id(peer?.id ?? 1), nameColor: nil, presetMainColor: nil)
-    }
-}
-
 private func avatarViewLettersImage(size: CGSize, peer: WidgetDataPeer?, letters: [String]) -> UIImage? {
     UIGraphicsBeginImageContextWithOptions(size, false, 0.0)
     let context = UIGraphicsGetCurrentContext()
@@ -70,7 +59,8 @@ private func avatarViewLettersImage(size: CGSize, peer: WidgetDataPeer?, letters
     context?.addEllipse(in: CGRect(x: 0.0, y: 0.0, width: size.width, height: size.height))
     context?.clip()
     
-    let colorsArray = avatarPlaceholderColors(gradientIndex: avatarGradientIndex(peer: peer)).map(\.cgColor) as NSArray
+    // The app's gradient, computed when the widget read the peer (`makeWidgetDataPeer`).
+    let colorsArray = avatarPlaceholderColors(gradientIndex: peer?.placeholderGradientIndex).map(\.cgColor) as NSArray
     var locations: [CGFloat] = [1.0, 0.0]
     let gradient = CGGradient(colorsSpace: deviceColorSpace, colors: colorsArray, locations: &locations)!
     
