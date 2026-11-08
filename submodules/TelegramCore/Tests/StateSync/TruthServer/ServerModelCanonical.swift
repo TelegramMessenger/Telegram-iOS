@@ -286,10 +286,8 @@ func canonicalTruthAnswer(_ value: Any?) -> String {
             return ServerModelCanonical.lines("peerDialogs", data.dialogs.map(truthDialogText) + messages(data.messages) + [truthStateText(data.state)])
         }
     case let answer as Api.messages.ForumTopics:
-        switch answer {
-        case let .forumTopics(data):
-            return ServerModelCanonical.lines("forumTopics count=\(data.count) pts=\(data.pts)", data.topics.map(truthForumTopicText) + messages(data.messages))
-        }
+        let data = answer.payload
+        return ServerModelCanonical.lines("forumTopics count=\(data.count) pts=\(data.pts)", data.topics.map(truthForumTopicText) + messages(data.messages))
     case let answer as Api.messages.SavedDialogs:
         switch answer {
         case let .savedDialogs(data):

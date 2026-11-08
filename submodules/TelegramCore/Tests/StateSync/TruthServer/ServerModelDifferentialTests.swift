@@ -305,7 +305,7 @@ final class ServerModelDriver {
 
     /// The last topic of a `getForumTopics` page: the next page's offset.
     private func noteLastTopic(_ answer: Api.messages.ForumTopics) {
-        guard case let .forumTopics(data) = answer, case let .forumTopic(topic)? = data.topics.last else {
+        guard case let .forumTopic(topic)? = answer.payload.topics.last else {
             return
         }
         let date = data.messages.compactMap { message -> Int32? in

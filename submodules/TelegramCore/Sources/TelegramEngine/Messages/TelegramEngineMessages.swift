@@ -1174,6 +1174,10 @@ public extension TelegramEngine {
             |> ignoreValues
         }
         
+        public func requestForumTopics(peerId: EnginePeer.Id, query: String? = nil, iconEmojiId: Int64? = nil, isClosed: Bool? = nil, offset: ForumTopicsPage.Offset? = nil, limit: Int32 = 100) -> Signal<ForumTopicsPage, RequestForumTopicsError> {
+            return _internal_requestForumTopicsPage(account: self.account, peerId: peerId, query: query, iconEmojiId: iconEmojiId, isClosed: isClosed, offset: offset, limit: limit)
+        }
+
         public func searchForumTopics(peerId: EnginePeer.Id, query: String) -> Signal<[EngineChatList.Item], NoError> {
             return _internal_searchForumTopics(account: self.account, peerId: peerId, query: query)
         }

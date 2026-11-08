@@ -360,7 +360,7 @@ enum StateSyncApi {
 
     /// Answer to `messages.getForumTopics` / `messages.getForumTopicsByID`, if a test ever needs one.
     static func forumTopics(pts: Int32, _ topics: [Api.ForumTopic] = []) -> Api.messages.ForumTopics {
-        return .forumTopics(.init(flags: 0, count: Int32(topics.count), topics: topics, messages: [], chats: [], users: [], pts: pts))
+        return .forumTopicsLegacy(.init(flags: 0, count: Int32(topics.count), topics: topics, messages: [], chats: [], users: [], pts: pts))
     }
     
     /// `forumTopic#fcdad815` created by `peer` itself, nothing unread, no icon (`icon_emoji_id` flags.0) or draft
