@@ -2307,8 +2307,16 @@ public final class ChatListNode: ListViewImpl {
                     case .chatList:
                         isEmpty = false
                         return true
-                    case let .peers(filter, _, _, _, _, _, _):
+                    case let .peers(filter, _, _, topPeers, _, _, _):
                         guard !filter.contains(.excludeSavedMessages) || peer.peerId != currentPeerId else { return false }
+                        // A channel's direct messages offered above the chats are not listed again among them.
+                        guard !topPeers.contains(where: { topPeer in
+                            if case let .channelDirectMessages(_, monoforum) = topPeer {
+                                return monoforum.id == peer.peerId
+                            } else {
+                                return false
+                            }
+                        }) else { return false }
                         guard !filter.contains(.excludeSavedMessages) || !peer.peerId.isReplies else { return false }
                         guard !filter.contains(.excludeSecretChats) || peer.peerId.namespace != Namespaces.Peer.SecretChat else { return false }
                         guard !filter.contains(.onlyPrivateChats) || peer.peerId.namespace == Namespaces.Peer.CloudUser else { return false }
