@@ -166,7 +166,10 @@ These are the user's decisions; a screen that follows them is correct, one that 
    compact metrics there (`forOptionalFloatingPresentation`). The story viewer is the exception the other way: on the
    unfolded screen, both orientations, it uses the iPad card layout (9:16 card centred in the band, blurred backdrop),
    kept clear of the status island in portrait and 16pt from the top and bottom in landscape, with an input row and a
-   footer row (a channel's or one's own story: views, share, reposts, likes) at least a phone's width (375pt).
+   footer row (a channel's or one's own story: views, share, reposts, likes) at least a phone's width (375pt). The chat
+   media editor is one too: in unfolded landscape it keeps the iPad's bottom row with the caption above it
+   (`chatMediaEditorToolbarSide`), and the caption panel stays on screen for it there instead of parking itself as in a
+   phone's landscape (`legacyMessageInputPanelIsParkedOffScreen`, #172).
 8. **The status bar follows what covers its corner block**: with a modal up, the folded postures and unfolded
    landscape take the style of the topmost card that still overlaps the block, else the screens behind; an
    interactive dismiss switches it once the card has left the block entirely (not the regular phone's forced white).
@@ -236,7 +239,8 @@ other device stays byte-identical; the band helpers above are built that way.
   `//submodules/TelegramUI/Components/ChatMediaEditorScreen:ChatMediaEditorScreenTests` (the chat media editor's
   trimmer, counter and camera button, Edit Cover title beside a strip),
   `//submodules/TelegramUI/Components/LegacyMessageInputPanel:LegacyMessageInputPanelTests` (the media editors'
-  caption panel: a caption above the media keeps clear of folded portrait's status corner),
+  caption panel: a caption above the media keeps clear of folded portrait's status corner; it parks off-screen in a
+  compact landscape only),
   `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests` (the round video
   message preview kept above the input panel, its trailing buttons clear of the status corner, touches reaching the
   panel above a bot keyboard),

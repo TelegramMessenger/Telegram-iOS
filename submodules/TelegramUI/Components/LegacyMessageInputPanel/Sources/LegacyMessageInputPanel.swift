@@ -376,13 +376,14 @@ public class LegacyMessageInputPanelNode: ASDisplayNode, TGCaptionPanelView {
             hasTimer = false
         }
 
-        let isLandscapePhone = width > maxHeight && UIDevice.current.userInterfaceIdiom != .pad
+        let isLandscapePhone = legacyMessageInputPanelIsParkedOffScreen(containerSize: CGSize(width: width, height: maxHeight), isPad: UIDevice.current.userInterfaceIdiom == .pad)
         let collapsedCaptionTopInset = self.currentSafeAreaInset.top + 48.0
         let expandedCaptionTopInset = self.currentSafeAreaInset.top + 8.0
 
         // iPhone Duo: in a full-screen container the panel's rows keep clear of a status corner block they reach (a
-        // caption above the media in folded portrait). Everywhere else the panel spans the full width. A landscape phone
-        // parks the panel off-screen, so the container is portrait here.
+        // caption above the media in folded portrait or unfolded landscape). Everywhere else the panel spans the full
+        // width. A landscape phone parks the panel off-screen; a container still landscape here is unfolded landscape,
+        // whose corners don't depend on the orientation (it only tells the folded landscapes apart).
         let reservedCorners: ContainerViewLayoutCorners = self.usesContainerLayout && !isLandscapePhone ? reservedCornersForHostedLayout(size: CGSize(width: width, height: maxHeight), orientation: .portrait) : .none
         let safeAreaInset = self.currentSafeAreaInset
         func rowSideInsets(from minY: CGFloat, to maxY: CGFloat) -> (left: CGFloat, right: CGFloat) {
