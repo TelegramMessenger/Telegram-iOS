@@ -509,6 +509,29 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertNil(self.fixture.accountState())
     }
 
+    /// M8a, the guard: another writer stores a state while a first launch's page is in flight. The first launch's reset
+    /// writes nothing, neither its page nor getState's older state, and the chain goes on from the state stored.
+    func testAFirstLaunchResetLeavesAStateAnotherWriterStoredAlone() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptFirstLaunch(page: nil)
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs))
+        self.fixture.seedAccount(state: self.state(pts: 600, qts: 9, seq: 30))
+        XCTAssertTrue(self.server.release(Name.getDialogs, with: .result(self.channelPage(pts: 70))))
+        self.isUpdating.wait { $0.last == false }
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 600)
+        XCTAssertEqual(self.fixture.accountState()?.state?.qts, 9)
+        let channel = StateSyncFixture.channelPeerId(301)
+        XCTAssertFalse(self.includedInChatList(channel))
+        XCTAssertNil(self.fixture.channelState(channel))
+        let names = self.server.requestNames
+        XCTAssertEqual(names.last, Name.getDifference, "log: \(names)")
+        self.assertGetDifference(names.count - 1, pts: 600, date: self.baseDate, qts: 9)
+    }
+
     /// M8a, Review Focus 3: a push delivered while the first-launch reset's page is in flight commits nothing before the
     /// reset (the record keeps no inner state); its message is stored after it. The page lists the chat (a chat the
     /// reset leaves out asks for its dialog first, `messages.getPeerDialogs`, as after any reset).

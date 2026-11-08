@@ -65,12 +65,23 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
     }
     |> mapToSignal { fetched -> Signal<Never, NoError> in
         let fetchedChats = fetched.chats
-        return withResolvedAssociatedMessagesOrStoringFirst(storesFirst: registerReferences != nil, register: registerReferences, postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Bool in
+        // Set by a first launch's reset that finds the record has a state by now: it writes nothing, and the follow-ups
+        // its page would register (in the same transaction, after the write) are not registered either.
+        let writesNothing = Atomic<Bool>(value: false)
+        let register: ((Transaction, [StoreMessage]) -> Void)? = registerReferences.map { registerReferences in
+            return { transaction, messages in
+                if !writesNothing.with({ $0 }) {
+                    registerReferences(transaction, messages)
+                }
+            }
+        }
+        return withResolvedAssociatedMessagesOrStoringFirst(storesFirst: registerReferences != nil, register: register, postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Bool in
             if installing != nil {
                 // A first launch's reset writes nothing once the record has an inner state (another writer installed
                 // one) or is gone; it is done either way, and the caller reads what is stored.
                 guard let currentState = transaction.getState() as? AuthorizedAccountState, currentState.state == nil else {
                     Logger.shared.log("State", "first-launch reset: the record has an inner state by now, or none at all; writing nothing")
+                    let _ = writesNothing.swap(true)
                     return true
                 }
             }
