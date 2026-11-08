@@ -141,6 +141,12 @@ final class ChatMediaEditorLayoutTests: XCTestCase {
         let plain = chatMediaEditorScrubberFrame(size: size, safeInsets: insets, headerFrame: header, scrubberHeight: 44.0)
         XCTAssertEqual(plain.maxX, 951.0 - 84.0 - 9.0)
 
+        // The Edit Cover button above it stays on its axis.
+        let coverButton = chatMediaEditorCoverButtonFrame(size: size, safeInsets: insets, headerFrame: header, buttonWidth: 120.0, reservedCorners: corners)
+        XCTAssertEqual(coverButton.midX, scrubber.midX, accuracy: 0.5)
+        let plainCoverButton = chatMediaEditorCoverButtonFrame(size: size, safeInsets: insets, headerFrame: header, buttonWidth: 120.0)
+        XCTAssertEqual(plainCoverButton.midX, plain.midX, accuracy: 0.5)
+
         let check = chatMediaEditorCheckButtonFrame(size: size, safeInsets: insets)
         XCTAssertFalse(check.intersects(statusBlock))
     }

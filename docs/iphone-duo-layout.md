@@ -123,15 +123,18 @@ These are the user's decisions; a screen that follows them is correct, one that 
    login).
 3. **A button or panel anchored at the bottom spans the strip** and keeps clear only of a corner block that reaches
    its row, which at the bottom is only FL's bottom-right block (`bottomEdgeSideInsets()`). This covers primary
-   bottom buttons, bottom toolbars, selection panels, short bottom sheets and their buttons.
+   bottom buttons, bottom toolbars, selection panels, short bottom sheets and their buttons, the chat media editor's
+   trimmer (#174), and the chat's emoji / stickers / GIFs keyboard, which takes the insets of its own rows
+   (`expandableBottomPanelSideInsets`, #175): its content centres between them, and while it expands toward the top it
+   keeps clear of the strip, re-flowing its grid once as the drag begins.
    Keeps the band instead:
    - a **small centred control** on the axis of band-centred content (a fixed-width button, a round record button,
      a Done drawn on a camera preview, a text Cancel under a ring): moving it puts it 42pt off that axis;
    - a **tall sheet that scrolls up to the top** (share, import stickers): its corner buttons would reach the block;
-   - a **full-width sheet in landscape** beside a strip (`SheetComponent`): the whole sheet, background included,
-     keeps clear of the strip, and as far from the other edge, centred on the screen, with its content centred on it;
-     spanning the screen it ran under the strip's corner block (unfolded landscape's status corner) with its content
-     off the sheet's centre, and kept to the band it ran flush into the other edge beside an empty strip (#182);
+   - a **full-width sheet in landscape** beside a strip (`SheetComponent`), more than the band: the whole sheet,
+     background included, keeps the strip's inset on both sides, centred on the screen, with its content centred on
+     it; spanning the screen it ran under the strip's corner block (unfolded landscape's status corner) with its
+     content off the sheet's centre, and kept to the band it ran flush into the other edge beside an empty strip (#182);
    - a **panel that grows upward** (a text input above the keyboard): it takes the band of its actual rows, as the
      chat's input panel does;
    - anything beside the **side tab bar**, which sits in the strip at the bottom of the root screens;
@@ -153,7 +156,8 @@ These are the user's decisions; a screen that follows them is correct, one that 
    **Centred alerts** (`AlertScreen`, `AlertControllerNode`) keep the axis of the screen's sheets
    (`centeredAlertSideInsets`), whatever is behind them: the screen's centre in folded portrait, where sheets span the
    strip (the band only when the keyboard lifts the alert into the corner block), and the band's in landscape, where
-   resizable sheets keep to it (full-width ones centre on the screen there, clear of the strip on both sides). Over band-centred content in folded portrait (a list) an alert is therefore 42pt off its axis.
+   resizable sheets keep to it. Over band-centred content in folded portrait (a list) an alert is therefore 42pt off
+   its axis, and in landscape it is 42pt off a full-width sheet's, which centres on the screen there (#182).
 4. **Unfolded portrait island**: top bars use the compact status height (16), trailing buttons move left by the
    island's width (134), the title stays centred. Editors, camera, stories and full-screen live stream keep their top
    row on the island's clock line (centre ≈ 47) and mirror it at the bottom; pop-up cards stay below the island;

@@ -209,9 +209,11 @@ Changed again (issues #173, #174, #175, #182, all unfolded landscape beside the 
 strip keep its inset on both sides, centred on the screen, instead of running flush into the opposite edge (#182;
 folded landscape too). The emoji / stickers / GIFs keyboard takes the side insets of its own rows, as the chat's input
 panel above it does, so it spans the strip below the status corner and the bar's side column (#175; folded portrait
-too; folded landscape-left keeps clear of its bottom block), its content still centred as #71 requires. The chat media
-editor's trimmer takes its rows' side insets and spans the strip like the toolbar below it (#174; the cover scrubber
-keeps to the band). The round video message preview no longer starts at the top of the screen: its first layout,
+too; folded landscape-left keeps clear of its bottom block), its content still centred as #71 requires; expanding it
+keeps clear of the strip from the drag's start, so its grid re-flows once then (accepted). The chat media editor's
+trimmer and the Edit Cover button above it take the trimmer's rows' side insets and span the strip like the toolbar
+below (#174; the cover scrubber keeps to the band). Centred alerts in landscape stay on the band, 42pt off a full-width
+sheet's axis. The round video message preview no longer starts at the top of the screen: its first layout,
 before the view is in a window, took the regular-width placement for portrait (#173).
 
 Runtime-checked (folded): Text Size Cancel/Set span 0..466 (portrait-only modal); wallpaper preview Apply 30..436;
