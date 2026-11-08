@@ -16,6 +16,7 @@ import ChatMessageItem
 import ChatMessageTransitionNode
 import AnimatedStickerNode
 import TelegramAnimatedStickerNode
+import UrlEscaping
 
 public func chatMessageItemLayoutConstants(_ constants: (ChatMessageItemLayoutConstants, ChatMessageItemLayoutConstants), params: ListViewItemLayoutParams, presentationData: ChatPresentationData) -> ChatMessageItemLayoutConstants {
     var result: ChatMessageItemLayoutConstants
@@ -78,6 +79,14 @@ public final class ChatMessageAccessibilityCustomAction: UIAccessibilityCustomAc
     }
 }
 
+/// A link of a message's text, as VoiceOver offers it: `concealed` as a tap on it would be (a text link whose text is not
+/// its URL asks before opening).
+public struct ChatMessageAccessibilityLink {
+    public let text: String
+    public let url: String
+    public let concealed: Bool
+}
+
 public final class ChatMessageAccessibilityData {
     public let label: String?
     public let value: String?
@@ -85,11 +94,15 @@ public final class ChatMessageAccessibilityData {
     public let traits: UIAccessibilityTraits
     public let customActions: [ChatMessageAccessibilityCustomAction]?
     public let singleUrl: String?
+    /// The text's links (URLs and text links) when there are several: one VoiceOver custom action each, named by the
+    /// link's text. A single link is `singleUrl`, opened by activating the message.
+    public let links: [ChatMessageAccessibilityLink]
     
     public init(item: ChatMessageItem, isSelected: Bool?) {
         var hint: String?
         var traits: UIAccessibilityTraits = []
         var singleUrl: String?
+        var links: [ChatMessageAccessibilityLink] = []
         
         var customActions: [ChatMessageAccessibilityCustomAction] = []
         
@@ -523,30 +536,25 @@ public final class ChatMessageAccessibilityData {
         
         for attribute in item.message.attributes {
             if let attribute = attribute as? TextEntitiesMessageAttribute {
-                var hasUrls = false
-                loop: for entity in attribute.entities {
+                for entity in attribute.entities {
+                    let text = Range<String.Index>(NSRange(location: entity.range.lowerBound, length: entity.range.count), in: item.message.text).flatMap { range in
+                        let text = item.message.text[range].trimmingCharacters(in: .whitespacesAndNewlines)
+                        return text.isEmpty ? nil : text
+                    }
                     switch entity.type {
                         case .Url:
-                            if hasUrls {
-                                singleUrl = nil
-                                break loop
-                            } else {
-                                if let range = Range<String.Index>(NSRange(location: entity.range.lowerBound, length: entity.range.count), in: item.message.text) {
-                                    singleUrl = String(item.message.text[range])
-                                    hasUrls = true
-                                }
+                            if let text {
+                                links.append(ChatMessageAccessibilityLink(text: text, url: text, concealed: false))
                             }
                         case let .TextUrl(url):
-                            if hasUrls {
-                                singleUrl = nil
-                                break loop
-                            } else {
-                                singleUrl = url
-                                hasUrls = true
-                            }
+                            links.append(ChatMessageAccessibilityLink(text: text ?? url, url: url, concealed: !doesUrlMatchText(url: url, text: text ?? "", fullText: item.message.text)))
                         default:
                             break
                     }
+                }
+                if links.count == 1 {
+                    singleUrl = links[0].url
+                    links = []
                 }
             } else if let attribute = attribute as? ReplyMessageAttribute, let replyMessage = item.message.associatedMessages[attribute.messageId] {
                 var replyLabel: String
@@ -627,6 +635,7 @@ public final class ChatMessageAccessibilityData {
         self.traits = traits
         self.customActions = customActions.isEmpty ? nil : customActions
         self.singleUrl = singleUrl
+        self.links = links
     }
     
     @objc private func noop() {
