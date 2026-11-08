@@ -532,6 +532,22 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         self.assertGetDifference(names.count - 1, pts: 600, date: self.baseDate, qts: 9)
     }
 
+    /// M8a: the core path's differenceTooLong reset (`requiresInnerState`) writes nothing into a record without an inner
+    /// state: no page and no pts, as the model's reset (a store without a state holds nothing).
+    func testTheAccountResetWritesNothingIntoARecordWithoutAnInnerState() {
+        self.fixture.seedAccount(state: nil)
+        self.server.on(Name.getDialogs, .result(self.channelPage(pts: 70)))
+        self.server.on(Name.getPinnedDialogs, .result(StateSyncApi.peerDialogs(state: self.firstLaunchState)))
+        let reset = _internal_resetAccountState(postbox: self.fixture.postbox, network: self.network,
+            accountPeerId: StateSyncFixture.accountPeerId, pts: 500, requiresInnerState: true)
+        XCTAssertNotNil(self.fixture.wait(reset |> map { _ in true } |> then(.single(true))))
+
+        XCTAssertNil(self.fixture.accountState()?.state)
+        let channel = StateSyncFixture.channelPeerId(301)
+        XCTAssertFalse(self.includedInChatList(channel))
+        XCTAssertNil(self.fixture.channelState(channel))
+    }
+
     /// M8a, Review Focus 3: a push delivered while the first-launch reset's page is in flight commits nothing before the
     /// reset (the record keeps no inner state); its message is stored after it. The page lists the chat (a chat the
     /// reset leaves out asks for its dialog first, `messages.getPeerDialogs`, as after any reset).

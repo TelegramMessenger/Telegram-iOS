@@ -219,7 +219,8 @@ with the page. `main` is the M3 world before the step. -/
 def ChatListWorld.afterMain (w : ChatListWorld) (main : World) : Choice → ChatListWorld
   | .kill => w.killed
   | .launch => if main.store.state.isSome then w.launched else w
-  | .commitAccountReset i => if (main.accountResetAnswers[i]?).isSome then w.resetToPage main.resetPage else w
+  | .commitAccountReset i =>
+    if (main.accountResetAnswers[i]?).isSome && main.store.state.isSome then w.resetToPage main.resetPage else w
   | .commitFirstLaunch i =>
     if (main.firstLaunchAnswers[i]?).isSome && main.store.state.isNone then (w.resetToPage main.resetPage).launched
     else w

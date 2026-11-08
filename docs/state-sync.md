@@ -665,7 +665,8 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   writer, or none); `resetDone` then reads what is stored, and the machine asks getState again after the backoff
   (`min(5000, 200 · n)` ms) when there is still none. With a state stored, the chain goes on with a getDifference from
   it, as after a reset. A push meanwhile waits behind the reset. The extension never asks getState (no stored state
-  ends its poll) and never runs this reset.
+  ends its poll) and never runs this reset. The `differenceTooLong` reset, the other way round, writes nothing into a
+  record without an inner state (`requiresInnerState`): a page without a state is no store to continue from.
 - **Chain ends and channel resets** (decision 6; M3 Task 6, its chain-end rule superseded on 2026-11-02 by the owner:
   "Start after first slice"): a difference slice's commit hands the channels it named to the channel machine at once
   (`askChannelResets` → `resetAsked … true`, before the slice's `committed`), so their resets run beside the chain's

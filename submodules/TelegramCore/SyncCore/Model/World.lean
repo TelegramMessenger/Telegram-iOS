@@ -511,13 +511,20 @@ def World.next (w : World) : Choice → Option World
              chan := { w.chan with resetDialogs := w.chan.resetDialogs ++ [(reset.1, dialogs)] } }
   | .commitAccountReset i => w.accountResetAnswers[i]?.map fun answer =>
     let dialogs := ((w.chan.resetDialogs.find? (·.1 == answer.1)).map (·.2)).getD []
-    let channels := w.store.channels.resetDialogs dialogs
-    let store := { w.store.resetTo answer.2.2 answer.2.1 with channels }
-    -- The host tells the channel machine about every channel it wrote (decision 4's second writer).
-    let reset := { w with store, accountResetAnswers := w.accountResetAnswers.eraseIdx i,
-                          inbox := w.inbox ++ [.resetDone answer.1 store.state],
-                          chan := { w.chan with resetDialogs := w.chan.resetDialogs.filter (·.1 != answer.1) } }
-    dialogs.foldl (fun w d => if d.2.2.listed then w.chFeed (.storeChanged ⟨d.1⟩ (channels.state d.1)) else w) reset
+    if w.store.state.isSome then
+      let channels := w.store.channels.resetDialogs dialogs
+      let store := { w.store.resetTo answer.2.2 answer.2.1 with channels }
+      -- The host tells the channel machine about every channel it wrote (decision 4's second writer).
+      let reset := { w with store, accountResetAnswers := w.accountResetAnswers.eraseIdx i,
+                            inbox := w.inbox ++ [.resetDone answer.1 store.state],
+                            chan := { w.chan with resetDialogs := w.chan.resetDialogs.filter (·.1 != answer.1) } }
+      dialogs.foldl (fun w d => if d.2.2.listed then w.chFeed (.storeChanged ⟨d.1⟩ (channels.state d.1)) else w) reset
+    else
+      -- A record without an inner state: the reset writes nothing (`requiresInnerState`, M8a), as a first launch's
+      -- writes nothing over one with.
+      { w with accountResetAnswers := w.accountResetAnswers.eraseIdx i,
+               inbox := w.inbox ++ [.resetDone answer.1 w.store.state],
+               chan := { w.chan with resetDialogs := w.chan.resetDialogs.filter (·.1 != answer.1) } }
   | .answerFirstLaunch i => w.firstLaunches[i]?.map fun launch =>
     let dialogs := w.resetChannelDialogs
     { w with firstLaunches := w.firstLaunches.eraseIdx i,

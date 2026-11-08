@@ -289,7 +289,8 @@ commit sets every boundary back and wipes the topics. -/
 def TopicListWorld.afterMain (w : TopicListWorld) (main : World) : Choice → TopicListWorld
   | .kill => w.killed
   | .launch => if main.store.state.isSome then w.launched else w
-  | .commitAccountReset i => if (main.accountResetAnswers[i]?).isSome then w.resetLists else w
+  | .commitAccountReset i =>
+    if (main.accountResetAnswers[i]?).isSome && main.store.state.isSome then w.resetLists else w
   | .commitFirstLaunch i =>
     if (main.firstLaunchAnswers[i]?).isSome && main.store.state.isNone then w.resetLists.launched else w
   | _ => w

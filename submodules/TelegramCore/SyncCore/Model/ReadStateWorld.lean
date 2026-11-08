@@ -215,7 +215,8 @@ commit writes every slot's server read state, keeping a local mark ahead and its
 def ReadStateWorld.afterMain (w : ReadStateWorld) (main : World) : Choice → ReadStateWorld
   | .kill => w.killed
   | .launch => if main.store.state.isSome then w.launched else w
-  | .commitAccountReset i => if (main.accountResetAnswers[i]?).isSome then w.resetMarks else w
+  | .commitAccountReset i =>
+    if (main.accountResetAnswers[i]?).isSome && main.store.state.isSome then w.resetMarks else w
   | .commitFirstLaunch i =>
     if (main.firstLaunchAnswers[i]?).isSome && main.store.state.isNone then w.resetMarks.launched else w
   | _ => w

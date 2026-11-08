@@ -35,8 +35,11 @@ private struct FetchedAccountReset {
 /// `installing` (the core path's first launch, M8a): the record has no inner state yet, and the reset installs this one,
 /// getState's whole state, with the first page in its one transaction. It writes nothing at all unless the record is
 /// still there without an inner state (another writer, or no record): the caller reads what is stored.
-func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeerId: PeerId, pts: Int32, staleRestarts: Int = 0, keepsHigherStoredPts: Bool = false, installing: AuthorizedAccountState.State? = nil, wroteChannels: ((Set<PeerId>) -> Void)? = nil, registerReferences: ((Transaction, [StoreMessage]) -> Void)? = nil) -> Signal<Never, NoError> {
+/// `requiresInnerState` (the core path's differenceTooLong reset, M8a): it writes nothing at all into a record without an
+/// inner state, which has no pts to continue from (a page without a state is no store the sync core proves anything of).
+func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeerId: PeerId, pts: Int32, staleRestarts: Int = 0, keepsHigherStoredPts: Bool = false, installing: AuthorizedAccountState.State? = nil, requiresInnerState: Bool = false, wroteChannels: ((Set<PeerId>) -> Void)? = nil, registerReferences: ((Transaction, [StoreMessage]) -> Void)? = nil) -> Signal<Never, NoError> {
     precondition(installing == nil || !keepsHigherStoredPts, "a first launch has no stored pts to keep")
+    precondition(installing == nil || !requiresInnerState, "a first launch has no inner state")
     // The pinned lists' server writes so far, read before the requests go out (owner, 2026-11-05: "Epoch guard, both
     // (Recommended)").
     return postbox.transaction { transaction -> Int64 in
@@ -81,6 +84,12 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
                 // one) or is gone; it is done either way, and the caller reads what is stored.
                 guard let currentState = transaction.getState() as? AuthorizedAccountState, currentState.state == nil else {
                     Logger.shared.log("State", "first-launch reset: the record has an inner state by now, or none at all; writing nothing")
+                    let _ = writesNothing.swap(true)
+                    return true
+                }
+            } else if requiresInnerState {
+                guard let currentState = transaction.getState() as? AuthorizedAccountState, currentState.state != nil else {
+                    Logger.shared.log("State", "account reset: the record has no inner state; writing nothing")
                     let _ = writesNothing.swap(true)
                     return true
                 }
@@ -321,7 +330,7 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
             let restarts = staleRestarts + 1
             let restartDelay = FetchedAnswerAge.staleRestartDelay(restarts)
             Logger.shared.log("State", "account reset: restart \(restarts) in a row after answers too old to store, waiting \(restartDelay) s first")
-            let restart = _internal_resetAccountState(postbox: postbox, network: network, accountPeerId: accountPeerId, pts: pts, staleRestarts: restarts, keepsHigherStoredPts: keepsHigherStoredPts, installing: installing, wroteChannels: wroteChannels, registerReferences: registerReferences)
+            let restart = _internal_resetAccountState(postbox: postbox, network: network, accountPeerId: accountPeerId, pts: pts, staleRestarts: restarts, keepsHigherStoredPts: keepsHigherStoredPts, installing: installing, requiresInnerState: requiresInnerState, wroteChannels: wroteChannels, registerReferences: registerReferences)
             if restartDelay > 0.0 {
                 // Inside this reset's subscription, so whoever holds it (the manager's `accountResetDisposable`)
                 // still cancels the wait.

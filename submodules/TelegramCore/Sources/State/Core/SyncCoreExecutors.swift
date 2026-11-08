@@ -411,7 +411,7 @@ extension AccountStateManager.Impl {
         let chatListResetEpoch = self.chatListResetEpoch
         let openPeers = host.refsOpenPeers
         let skeletons = host.refsSkeletons
-        let reset = _internal_resetAccountState(postbox: postbox, network: self.network, accountPeerId: self.accountPeerId, pts: replyPts, keepsHigherStoredPts: keepsHigherStoredPts, installing: installing, wroteChannels: { channels in
+        let reset = _internal_resetAccountState(postbox: postbox, network: self.network, accountPeerId: self.accountPeerId, pts: replyPts, keepsHigherStoredPts: keepsHigherStoredPts, installing: installing, requiresInnerState: installing == nil, wroteChannels: { channels in
             // Inside the reset's transaction, which rebuilt the chat-list holes: a page sent before it writes nothing.
             let _ = moved.swap(channels)
             let _ = chatListResetEpoch.modify { $0 + 1 }
