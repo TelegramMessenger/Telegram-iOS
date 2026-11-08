@@ -193,7 +193,8 @@ func walletTransactions(
                 WalletContext.Transaction.CollectibleTransfer(collectible: walletCollectible(from: $0))
             },
             status: status,
-            kind: transaction.keyChange ? .keyChange : .transfer
+            kind: transaction.keyChange ? .keyChange : .transfer,
+            onchainGiftAction: transaction.onchainGiftAction
         ))
     }
     return result
@@ -352,7 +353,8 @@ func transactionWithResolvedPeer(
         currency: transaction.currency,
         collectible: transaction.collectible,
         status: transaction.status,
-        kind: transaction.kind
+        kind: transaction.kind,
+        onchainGiftAction: transaction.onchainGiftAction
     )
 }
 
@@ -382,7 +384,8 @@ func walletTransactionWithPresentationId(
         currency: transaction.currency,
         collectible: transaction.collectible,
         status: transaction.status,
-        kind: transaction.kind
+        kind: transaction.kind,
+        onchainGiftAction: transaction.onchainGiftAction
     )
 }
 

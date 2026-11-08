@@ -91,6 +91,12 @@ public enum WalletTransactionPeer: Equatable, @unchecked Sendable {
     case unsupported
 }
 
+public enum WalletOnchainGiftAction: Int32, Codable, Equatable, Sendable {
+    case buy = 0
+    case list = 1
+    case delist = 2
+}
+
 public struct WalletTransaction: Equatable, Sendable {
     public let incoming: Bool
     public let gasless: Bool
@@ -105,6 +111,7 @@ public struct WalletTransaction: Equatable, Sendable {
     public let commentEncrypted: Bool
     public let txHash: String?
     public let nft: WalletNftItem?
+    public let onchainGiftAction: WalletOnchainGiftAction?
 
     public init(
         incoming: Bool,
@@ -119,7 +126,8 @@ public struct WalletTransaction: Equatable, Sendable {
         comment: String?,
         commentEncrypted: Bool = false,
         txHash: String?,
-        nft: WalletNftItem? = nil
+        nft: WalletNftItem? = nil,
+        onchainGiftAction: WalletOnchainGiftAction? = nil
     ) {
         self.incoming = incoming
         self.gasless = gasless
@@ -134,6 +142,7 @@ public struct WalletTransaction: Equatable, Sendable {
         self.commentEncrypted = commentEncrypted
         self.txHash = txHash
         self.nft = nft
+        self.onchainGiftAction = onchainGiftAction
     }
 }
 
@@ -352,6 +361,22 @@ private extension WalletTransactionPeer {
     }
 }
 
+private extension WalletOnchainGiftAction {
+    init?(apiPeer: Api.WalletTransactionPeer) {
+        guard case let .walletTransactionPeerOnchainGift(peer) = apiPeer else {
+            return nil
+        }
+        switch peer.action {
+        case .walletOnchainGiftActionBuy:
+            self = .buy
+        case .walletOnchainGiftActionList:
+            self = .list
+        case .walletOnchainGiftActionDelist:
+            self = .delist
+        }
+    }
+}
+
 extension WalletTransaction {
     init(apiTransaction: Api.WalletTransaction, transaction: Transaction) {
         switch apiTransaction {
@@ -369,7 +394,8 @@ extension WalletTransaction {
                 comment: walletTransaction.comment,
                 commentEncrypted: (walletTransaction.flags & (1 << 6)) != 0,
                 txHash: walletTransaction.txHash,
-                nft: walletTransaction.nft.map(WalletNftItem.init(apiItem:))
+                nft: walletTransaction.nft.map(WalletNftItem.init(apiItem:)),
+                onchainGiftAction: WalletOnchainGiftAction(apiPeer: walletTransaction.peer)
             )
         }
     }
