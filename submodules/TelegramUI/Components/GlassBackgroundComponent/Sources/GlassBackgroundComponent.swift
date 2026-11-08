@@ -73,8 +73,9 @@ private func glassAccessibilityElements(_ views: [UIView]) -> [Any] {
         }
         shown.append((view, frame))
     }
-    // Reading order: rows from the top, each from the left. A view joins a row when they overlap vertically by at least
-    // half the shorter height, so a field grown to several lines reads between the buttons aligned to its last line.
+    // Reading order: rows from the top, each from the left (lines starting at one x from the top). A view joins a row
+    // when they overlap vertically by at least half the shorter height, so a field grown to several lines reads between
+    // the buttons aligned to its last line.
     let byTop = shown.enumerated().sorted(by: { lhs, rhs in
         if lhs.element.frame.minY != rhs.element.frame.minY {
             return lhs.element.frame.minY < rhs.element.frame.minY
@@ -98,6 +99,9 @@ private func glassAccessibilityElements(_ views: [UIView]) -> [Any] {
         result.append(contentsOf: row.items.sorted(by: { lhs, rhs in
             if lhs.element.frame.minX != rhs.element.frame.minX {
                 return lhs.element.frame.minX < rhs.element.frame.minX
+            }
+            if lhs.element.frame.minY != rhs.element.frame.minY {
+                return lhs.element.frame.minY < rhs.element.frame.minY
             }
             return lhs.offset < rhs.offset
         }).map { $0.element.view })

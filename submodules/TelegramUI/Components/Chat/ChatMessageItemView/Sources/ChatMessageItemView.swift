@@ -539,7 +539,8 @@ public final class ChatMessageAccessibilityData {
         
         for attribute in item.message.attributes {
             if let attribute = attribute as? TextEntitiesMessageAttribute {
-                // A link under a spoiler is neither read nor opened by a tap while the spoiler hides it.
+                // A link a spoiler covers is neither read nor opened by a tap while the spoiler hides it (one only partly
+                // covered still opens from its visible part).
                 let spoilerRanges = attribute.entities.compactMap { entity -> Range<Int>? in
                     if case .Spoiler = entity.type {
                         return entity.range
@@ -547,7 +548,7 @@ public final class ChatMessageAccessibilityData {
                     return nil
                 }
                 for entity in attribute.entities {
-                    if spoilerRanges.contains(where: { $0.overlaps(entity.range) }) {
+                    if spoilerRanges.contains(where: { $0.lowerBound <= entity.range.lowerBound && $0.upperBound >= entity.range.upperBound }) {
                         continue
                     }
                     let rawText = Range<String.Index>(NSRange(location: entity.range.lowerBound, length: entity.range.count), in: item.message.text).map { String(item.message.text[$0]) }

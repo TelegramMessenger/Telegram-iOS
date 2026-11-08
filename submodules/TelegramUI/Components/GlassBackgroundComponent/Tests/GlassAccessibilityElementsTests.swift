@@ -53,6 +53,27 @@ final class GlassAccessibilityElementsTests: XCTestCase {
         XCTAssertEqual(self.labels(container.accessibilityElements), ["above", "attach", "field", "send"])
     }
 
+    func testStackedLinesInOneRowReadFromTheTop() {
+        let container = GlassBackgroundContainerView()
+        container.frame = CGRect(x: 0.0, y: 0.0, width: 400.0, height: 100.0)
+
+        // An icon beside two stacked labels starting at one x, added bottom first, and a container the size of the glass
+        // that puts them all in one row.
+        let second = self.makeElement("second", frame: CGRect(x: 60.0, y: 30.0, width: 200.0, height: 20.0))
+        container.contentView.addSubview(second)
+        let first = self.makeElement("first", frame: CGRect(x: 60.0, y: 10.0, width: 200.0, height: 20.0))
+        container.contentView.addSubview(first)
+        let icon = self.makeElement("icon", frame: CGRect(x: 10.0, y: 10.0, width: 40.0, height: 40.0))
+        container.contentView.addSubview(icon)
+        let trailing = self.makeElement("trailing", frame: CGRect(x: 300.0, y: 60.0, width: 40.0, height: 40.0))
+        container.contentView.addSubview(trailing)
+        let panel = UIView(frame: CGRect(x: 0.0, y: 0.0, width: 400.0, height: 100.0))
+        panel.addSubview(self.makeElement("panel", frame: CGRect(x: 0.0, y: 0.0, width: 40.0, height: 40.0)))
+        container.contentView.addSubview(panel)
+
+        XCTAssertEqual(self.labels(container.accessibilityElements), ["<container>", "icon", "first", "second", "trailing"])
+    }
+
     func testZeroSizeContainerIsKeptForItsChildren() {
         let container = GlassBackgroundContainerView()
         container.frame = CGRect(x: 0.0, y: 0.0, width: 400.0, height: 100.0)
