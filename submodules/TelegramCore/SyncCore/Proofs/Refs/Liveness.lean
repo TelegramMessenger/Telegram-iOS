@@ -126,6 +126,7 @@ theorem RfKinds.next {w w' : RefsWorld} (hk : RfKinds w) {c : RfChoice} (h : w.n
 theorem rfKinds_always {w : FWorld} (h : FReachable w) : RfKinds w.rf := by
   induction h with
   | initial => intro x hx; simp at hx
+  | fresh => intro x hx; simp at hx
   | step _ hs ih =>
     obtain ⟨c, hc⟩ := hs
     cases c with
@@ -135,7 +136,8 @@ theorem rfKinds_always {w : FWorld} (h : FReachable w) : RfKinds w.rf := by
       unfold RefsWorld.afterMain
       split
       · intro x hx; simp [RefsWorld.killed] at hx
-      · exact ih
+      · split <;> exact ih
+      · split <;> exact ih
       · exact ih
     | rf c =>
       simp only [FWorld.next, Option.map_eq_some_iff] at hc
@@ -531,9 +533,9 @@ theorem rf_lift_main {m m' : World} {n : Nat} (r : QuiescentRun m n m') :
     intro W hm
     obtain ⟨c, hq, hwat, hn⟩ := s
     subst hm
-    have st : FQuiescentStep W { main := m1, rf := W.rf.afterMain c } :=
+    have st : FQuiescentStep W { main := m1, rf := W.rf.afterMain W.main c } :=
       .main c hq hwat (by simp [FWorld.next, hn])
-    obtain ⟨W', r', hm'⟩ := ih { main := m1, rf := W.rf.afterMain c } rfl
+    obtain ⟨W', r', hm'⟩ := ih { main := m1, rf := W.rf.afterMain W.main c } rfl
     exact ⟨W', .step st r', hm'⟩
 
 /-- The M3 run to a terminal world, lifted: the M3 world synced, every channel synced, the read state's core running. -/
@@ -553,7 +555,7 @@ theorem rf_main_phase {w : FWorld} (h : FReachable w) :
       exact ht m'.launched (.next .launch rfl (Or.inl (Proofs.terminal_watches ht)) (by simp [World.next, hco]))
   have hsy := Proofs.terminal_synced hm' ht
   have hch := fun c (hc : c ∈ m'.server.channels) => Proofs.channel_terminal_synced hm' ht hc
-  refine ⟨W1, r1, by rw [(fInv_always h1).link, hm1]; exact hcore, ?_⟩
+  refine ⟨W1, r1, by rw [(fInv_always h1).link, hm1]; simp [hcore, Proofs.terminal_state hm' ht], ?_⟩
   intro W2 hm2
   rw [hm2, hm1]; exact ⟨hsy, hch⟩
 

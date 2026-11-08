@@ -234,13 +234,35 @@ theorem ClInv.resetHoles {w : ChatListWorld} (hi : ClInv w) : ClInv w.resetHoles
   { wf := hi.wf, answered := hi.answered,
     covered := fun _ _ => Or.inr ⟨ChatList.topIndex, by simp [ChatListWorld.resetHoles], covers_top _⟩ }
 
+/-- The top hole's fill keeps the invariant: the page is right for the hole it writes. -/
+theorem ClInv.fillTop {w : ChatListWorld} (hi : ClInv w) : ClInv w.fillTop := by
+  unfold ChatListWorld.fillTop
+  split
+  · rename_i h _
+    exact { wf := hi.wf, answered := fun x hx => by simp only [listed_write]; exact hi.answered x hx,
+            covered := covered_write hi.covered (pageOf_ok hi.wf h) }
+  · exact hi
+
+theorem ClInv.fillTopTimes {w : ChatListWorld} (hi : ClInv w) : ∀ n, ClInv (w.fillTopTimes n)
+  | 0 => hi
+  | n + 1 => (hi.fillTopTimes n).fillTop
+
+/-- The reset's write with its page (M8a, both reset kinds). -/
+theorem ClInv.resetToPage {w : ChatListWorld} (hi : ClInv w) (page : Nat) : ClInv (w.resetToPage page) :=
+  hi.resetHoles.fillTopTimes page
+
 theorem ClInv.afterMain {w : ChatListWorld} (hi : ClInv w) (main : World) (c : Choice) : ClInv (w.afterMain main c) := by
   unfold ChatListWorld.afterMain
   split
   · exact hi.killed
-  · exact hi.launched
   · split
-    · exact hi.resetHoles
+    · exact hi.launched
+    · exact hi
+  · split
+    · exact hi.resetToPage _
+    · exact hi
+  · split
+    · exact (hi.resetToPage _).launched
     · exact hi
   · exact hi
 
@@ -272,6 +294,8 @@ theorem main_reachable {w : CWorld} (h : CReachable w) : Reachable w.main := by
   induction h with
   | initial shape baseDate limits policy ptsTotalLimit dialogs nextDate hn hd hc _ _ =>
     exact Reachable.initial shape baseDate limits policy ptsTotalLimit hn hd hc
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage dialogs nextDate hn hd hc _ _ =>
+    exact Reachable.fresh shape baseDate limits policy ptsTotalLimit resetPage hn hd hc
   | step _ hs ih =>
     obtain ⟨c, hc⟩ := hs
     cases c with
@@ -284,6 +308,9 @@ theorem main_reachable {w : CWorld} (h : CReachable w) : Reachable w.main := by
 theorem clInv_always {w : CWorld} (h : CReachable w) : ClInv w.cl := by
   induction h with
   | initial shape baseDate limits policy ptsTotalLimit dialogs nextDate _ _ _ hwf _ =>
+    exact { wf := hwf, answered := fun _ he => by simp at he,
+            covered := fun d _ => Or.inr ⟨ChatList.topIndex, by simp, covers_top _⟩ }
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage dialogs nextDate _ _ _ hwf _ =>
     exact { wf := hwf, answered := fun _ he => by simp at he,
             covered := fun d _ => Or.inr ⟨ChatList.topIndex, by simp, covers_top _⟩ }
   | step _ hs ih =>

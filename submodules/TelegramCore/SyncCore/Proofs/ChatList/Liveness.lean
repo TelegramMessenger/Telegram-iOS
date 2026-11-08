@@ -427,8 +427,14 @@ theorem cl_synced (n : Nat) : ∀ W : CWorld, CReachable W → W.cl.core.isSome 
 theorem afterMain_viewing (cl : ChatListWorld) (main : World) (c : Choice) : (cl.afterMain main c).viewing = cl.viewing := by
   unfold ChatListWorld.afterMain; split
   · rfl
-  · rfl
   · split <;> rfl
+  · split
+    · obtain ⟨s, hs⟩ := resetToPage_eq cl main.resetPage; rw [hs]
+    · rfl
+  · split
+    · obtain ⟨s, hs⟩ := resetToPage_eq cl main.resetPage
+      show (cl.resetToPage main.resetPage).viewing = _; rw [hs]
+    · rfl
   · rfl
 
 /-- An M3 quiescent run, lifted to the combined world: the chat list follows it (kills, launches, resets), its view
@@ -463,7 +469,8 @@ theorem c_synced_reachable {w : CWorld} (h : CReachable w) (hv : w.cl.viewing = 
     | none =>
       exfalso
       exact ht m'.launched (.next .launch rfl (Or.inl (Proofs.terminal_watches ht)) (by simp [World.next, hco]))
-  have hc1 : W1.cl.core.isSome = true := by rw [(cInv_always h1).link, hm1]; exact hcore
+  have hc1 : W1.cl.core.isSome = true := by
+    rw [(cInv_always h1).link, hm1]; simp [hcore, Proofs.terminal_state hm' ht]
   obtain ⟨W2, r2, hm2, hs2⟩ := cl_synced (clH W1.cl) W1 h1 hc1 (hv1.trans hv) (Nat.le_refl _)
   refine ⟨W2, r1.trans r2, ?_, ?_, hs2⟩
   · rw [hm2, hm1]; exact Proofs.terminal_synced hm' ht
