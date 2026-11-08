@@ -50,6 +50,39 @@ private final class ContentContainer: UIView {
     }
 }
 
+/// VoiceOver: the glass views name their content's elements themselves. UIKit walks a visual effect view's content view
+/// as it is, so what the glass holds but does not show stayed in the order: the input panel's send button scaled out to
+/// 0.001 (a 0.04 pt "Send"), its faded-out accessory buttons, and the hidden bot "Start" button that AXe listed in every
+/// chat. This keeps what the ASDK collector keeps (`_ASDisplayViewAccessiblity.mm`) except its culling to the visible
+/// rect (a glass chip scrolled out of view must stay reachable): shown views (not hidden, alpha at least 0.01, not
+/// `accessibilityElementsHidden`), elements and clipping containers only with a visible size, in reading order.
+private func glassAccessibilityElements(_ views: [UIView]) -> [Any] {
+    var shown: [(view: UIView, frame: CGRect)] = []
+    for view in views {
+        if view.isHidden || view.alpha < 0.01 || view.accessibilityElementsHidden {
+            continue
+        }
+        // In the glass view's coordinates: the content view fills it from its origin, and converting through the
+        // effect view's internals does not give a usable rect while they have no size yet.
+        let frame = view.frame
+        if view.isAccessibilityElement || view.clipsToBounds {
+            if frame.width < 1.0 || frame.height < 1.0 {
+                continue
+            }
+        }
+        shown.append((view, frame))
+    }
+    return shown.enumerated().sorted(by: { lhs, rhs in
+        if lhs.element.frame.minY != rhs.element.frame.minY {
+            return lhs.element.frame.minY < rhs.element.frame.minY
+        }
+        if lhs.element.frame.minX != rhs.element.frame.minX {
+            return lhs.element.frame.minX < rhs.element.frame.minX
+        }
+        return lhs.offset < rhs.offset
+    }).map { $0.element.view }
+}
+
 public class GlassBackgroundView: UIView {
     public protocol ContentView: UIView {
         var tintMask: UIView { get }
@@ -689,6 +722,20 @@ public class GlassBackgroundView: UIView {
     @objc private func onHighlightGesture(_ recognizer: GlassHighlightGestureRecognizer) {
     }
     
+    override public var accessibilityElements: [Any]? {
+        get {
+            var views = self.contentView.subviews
+            for subview in self.subviews {
+                if subview === self.shadowView || subview === self.nativeParamsView || subview === self.legacyView || subview === self.foregroundView || subview === self.contentContainer || subview === self.legacyHighlightContainerView {
+                    continue
+                }
+                views.append(subview)
+            }
+            return glassAccessibilityElements(views)
+        } set(value) {
+        }
+    }
+    
     override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if !self.isUserInteractionEnabled {
             return nil
@@ -1019,6 +1066,13 @@ public final class GlassBackgroundContainerView: UIView {
         
         if subview !== self.nativeParamsView && subview !== self.legacyView {
             assertionFailure()
+        }
+    }
+    
+    override public var accessibilityElements: [Any]? {
+        get {
+            return glassAccessibilityElements(self.contentView.subviews)
+        } set(value) {
         }
     }
     

@@ -104,6 +104,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TranslateUI:TranslateUITests`,
 `//submodules/TelegramUI/Components/ShareScreen:ShareScreenTests`,
 `//submodules/TelegramUI/Components/Chat/ChatCompanion:ChatCompanionTests`,
+`//submodules/TelegramUI/Components/GlassBackgroundComponent:GlassBackgroundComponentTests` (what VoiceOver lists in a glass view),
 `//submodules/MtProtoKit:MtProtoKitTests` (also `swift test` in `submodules/MtProtoKit` on macOS), and the targets the
 subsystem guides name. `PresentationStrings` cannot be built in a test process (it asserts without the app bundle's
 `PresentationStrings.data`), so keep a decision under test strings-free. The RichTextEditor SwiftPM package keeps its
