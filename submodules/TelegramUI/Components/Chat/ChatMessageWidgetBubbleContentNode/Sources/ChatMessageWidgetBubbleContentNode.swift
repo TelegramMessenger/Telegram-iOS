@@ -57,11 +57,10 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
 
     /// The padding around a widget under the bubble's header (a forward's "Forwarded from", a reply; issue #179): a
     /// photo's in the same bubble (`ChatMessageMediaBubbleContentNode`), so the bubble's outline goes around the header and
-    /// the widget together. At no padding the widget would span the bubble's whole frame, past the outline at its sides.
+    /// the widget together. At no padding the widget would span the bubble's whole frame, past the outline at its sides,
+    /// and under the header it then reads as a card of its own over a bubble that ends at the header.
     static func underHeaderInsets(item: ChatMessageBubbleContentItem, incoming: Bool, layoutConstants: ChatMessageItemLayoutConstants) -> UIEdgeInsets {
-        if item.bubbleStyle == .bubbleless {
-            return layoutConstants.image.bubbleInsets
-        } else if case .color = item.presentationData.theme.wallpaper {
+        if case .color = item.presentationData.theme.wallpaper {
             let colors = incoming ? item.presentationData.theme.theme.chat.message.incoming.bubble.withoutWallpaper : item.presentationData.theme.theme.chat.message.outgoing.bubble.withoutWallpaper
             if colors.fill[0] == colors.stroke || colors.stroke.alpha.isZero {
                 return UIEdgeInsets(top: 1.0, left: 1.0, bottom: 1.0, right: 1.0)
@@ -354,8 +353,10 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
 
             return (contentProperties, nil, CGFloat.greatestFiniteMagnitude, { constrainedSize, position in
                 // The widget fills its bubble unless the bubble's header is above it: then it sits inside, as a photo does.
+                // Without bubbles a widget is a card whose outline is drawn outside the content, header or not, so it
+                // keeps filling it.
                 var isUnderHeader = false
-                if case let .linear(top, _) = position, case .Neighbour(_, .header, _) = top {
+                if !item.bubbleStyle.isBubbleless, case let .linear(top, _) = position, case .Neighbour(_, .header, _) = top {
                     isUnderHeader = true
                 }
                 let bubbleInsets = isUnderHeader ? ChatMessageWidgetBubbleContentNode.underHeaderInsets(item: item, incoming: incoming, layoutConstants: layoutConstants) : fillingInsets
@@ -583,7 +584,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     let widgetFrame = CGRect(x: floor((boundingWidth - frameWidth) / 2.0), y: bubbleInsets.top, width: frameWidth, height: widgetHeight)
                     // The bubble's own radii, as its background draws them (`messageBubbleImage`: a merged corner is the
                     // auxiliary radius when the setting merges corners), so the widget's edge is the bubble's; less the
-                    // padding inside the bubble, so an inset widget's corners follow the bubble's.
+                    // padding inside the bubble, so an inset widget's corners are concentric with the bubble's.
                     let bubbleCorners = item.presentationData.chatBubbleCorners
                     let mergedRadius = (bubbleCorners.mergeBubbleCorners && bubbleCorners.mainRadius >= 10.0) ? bubbleCorners.auxiliaryRadius : bubbleCorners.mainRadius
                     let normalRadius = max(0.0, bubbleCorners.mainRadius - bubbleInsets.left)
@@ -598,7 +599,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                             tailOnLeft = false
                         }
                     }
-                    // A photo's tail corner at the same padding (`chatMessageBubbleImageContentCorners`).
+                    // The tail corner at the padding a photo's takes (`chatMessageBubbleImageContentCorners`).
                     let tailImage = tailOnLeft.flatMap { PresentationResourcesChat.chatBubbleMediaCorner(item.presentationData.theme.theme, incoming: $0, mainRadius: normalRadius, inset: max(0.0, ($0 ? bubbleInsets.left : bubbleInsets.right) - 1.0)) }
                     let statusFrame = CGRect(origin: CGPoint(x: layoutSize.width - statusRight - statusSize.width, y: layoutSize.height - statusBottom - statusSize.height), size: statusSize)
 

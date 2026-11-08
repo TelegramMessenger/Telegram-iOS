@@ -92,12 +92,14 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   `WidgetFrame.bottomLeftColor`/`bottomRightColor`) through `chatBubbleMediaCorner`'s mask, as a photo's does; a
   transparent corner leaves the bubble's own. The date sits where a photo's does, 8 pt from the edges. Check in the
   widget harness with `-widget-caption off` and `-harness-side incoming`: the harness draws no outgoing gradient
-  bubble (it has no wallpaper backdrop). **Except under the bubble's header** (a forward's "Forwarded from", a reply;
-  issue #179): there the widget sits inside the bubble as a photo does, padded by a photo's insets
-  (`underHeaderInsets`), its radii the bubble's less that padding, its tail a photo's at that padding. With no padding
-  it spans the bubble's whole frame, a point past the bubble's outline on each side, and read as a card of its own
-  under a bubble that ended at the header. A caption leaves the widget filling the bubble. Harness: `-harness-forwarded
-  on`, `testUnderAForwardHeaderTheWidgetSitsInsideItsBubble`.
+  bubble (it has no wallpaper backdrop). **Except directly under the bubble's header** (a forward's "Forwarded from",
+  "via @bot", a reply; issue #179), with or without a caption below: there the widget sits inside the bubble as a photo
+  does, padded by a photo's insets (`underHeaderInsets`), its radii the bubble's less that padding (concentric), its
+  tail corner at a photo's padding. Filling the bubble, the widget spans its whole frame, a point past its outline on
+  each side: with the bubble's own colour showing above it, under the header, that reads as a card of its own over a
+  bubble that ends at the header. A caption above the widget (`invert_media`) leaves it filling the bubble, and so does
+  bubble-free mode, whose card outline is drawn outside the content. Harness: `-harness-forwarded on`,
+  `testUnderAForwardHeaderTheWidgetSitsInsideItsBubble`.
 - **The time over the widget is its content safe area** (widget-sandbox v0.4.0, sdk-v1 §2.17, §5.12). With no caption
   below the widget (none, or one shown above it, `invert_media`) the bubble draws the date over its bottom right corner,
   as on a photo, and tells the widget what it covers (`MessageWidgetContentSafeArea`, through the registry each pass):
