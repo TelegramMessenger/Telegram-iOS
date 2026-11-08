@@ -206,7 +206,17 @@ public class ChatMessageStoryMentionContentNode: ChatMessageBubbleContentNode {
                 return (backgroundSize.width, { boundingWidth in
                     return (CGSize(width: boundingWidth, height: backgroundSize.height), { [weak self] animation, synchronousLoads, _ in
                         if let strongSelf = self {
+                            let isFirstTime = strongSelf.item == nil
                             strongSelf.item = item
+                            
+                            // A card already on screen follows its new centre with the bubble's own transition.
+                            func updateFrame(_ layer: CALayer, _ frame: CGRect) {
+                                if isFirstTime || layer.frame.isEmpty {
+                                    layer.frame = frame
+                                } else {
+                                    animation.animator.updateFrame(layer: layer, frame: frame, completion: nil)
+                                }
+                            }
                             
                             // Centred in the message's width, which reactions wider than the card make wider than it.
                             let mediaBackgroundFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((boundingWidth - width) / 2.0), y: 0.0), size: backgroundSize)
@@ -244,8 +254,6 @@ public class ChatMessageStoryMentionContentNode: ChatMessageBubbleContentNode {
                                         let arguments = TransformImageArguments(corners: ImageCorners(radius: imageFrame.height / 2.0), imageSize: boundingImageSize, boundingSize: imageFrame.size, intrinsicInsets: UIEdgeInsets())
                                         let apply = makeImageLayout(arguments)
                                         apply()
-                                        
-                                        strongSelf.imageNode.frame = imageFrame
                                     } else if let photo = selectedMedia as? TelegramMediaImage {
                                         let maxImageSize = photo.representations.last?.dimensions.cgSize ?? imageFrame.size
                                         let boundingImageSize = maxImageSize.aspectFilled(imageFrame.size)
@@ -258,8 +266,6 @@ public class ChatMessageStoryMentionContentNode: ChatMessageBubbleContentNode {
                                         let arguments = TransformImageArguments(corners: ImageCorners(radius: imageFrame.height / 2.0), imageSize: boundingImageSize, boundingSize: imageFrame.size, intrinsicInsets: UIEdgeInsets())
                                         let apply = makeImageLayout(arguments)
                                         apply()
-                                        
-                                        strongSelf.imageNode.frame = imageFrame
                                     } else if let file = selectedMedia as? TelegramMediaFile {
                                         let maxImageSize = file.dimensions?.cgSize ?? imageFrame.size
                                         let boundingImageSize = maxImageSize.aspectFilled(imageFrame.size)
@@ -271,10 +277,9 @@ public class ChatMessageStoryMentionContentNode: ChatMessageBubbleContentNode {
                                         let arguments = TransformImageArguments(corners: ImageCorners(radius: imageFrame.width / 2.0), imageSize: boundingImageSize, boundingSize: imageFrame.size, intrinsicInsets: UIEdgeInsets())
                                         let apply = makeImageLayout(arguments)
                                         apply()
-                                        
-                                        strongSelf.imageNode.frame = imageFrame
                                     }
                                 }
+                                updateFrame(strongSelf.imageNode.layer, imageFrame)
                             }
                             
                             var storyIsLoading = false
@@ -294,7 +299,7 @@ public class ChatMessageStoryMentionContentNode: ChatMessageBubbleContentNode {
                                 let baseColor = primaryTextColor.withMultipliedAlpha(0.15)
                                 // Reduce Motion: the sweep is the circle's own colour, so nothing moves.
                                 let sweepColor = UIAccessibility.isReduceMotionEnabled ? baseColor : primaryTextColor.withMultipliedAlpha(0.3)
-                                skeletonNode.frame = imageFrame
+                                updateFrame(skeletonNode.layer, imageFrame)
                                 skeletonNode.update(backgroundColor: .clear, foregroundColor: baseColor, shimmeringColor: sweepColor, shapes: [.circle(CGRect(origin: CGPoint(), size: imageFrame.size))], horizontal: true, size: imageFrame.size, mask: true)
                                 skeletonNode.updateAbsoluteRect(imageFrame, within: imageFrame.size)
                             } else if let skeletonNode = strongSelf.storySkeletonNode {
@@ -331,11 +336,11 @@ public class ChatMessageStoryMentionContentNode: ChatMessageBubbleContentNode {
                                     if storyIndicatorView.superview == nil {
                                         strongSelf.view.addSubview(storyIndicatorView)
                                     }
-                                    storyIndicatorView.frame = indicatorFrame
+                                    updateFrame(storyIndicatorView.layer, indicatorFrame)
                                 }
                             }
                             
-                            strongSelf.mediaBackgroundNode.frame = mediaBackgroundFrame
+                            updateFrame(strongSelf.mediaBackgroundNode.layer, mediaBackgroundFrame)
                                                         
                             strongSelf.mediaBackgroundNode.updateColor(color: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), enableBlur: item.controllerInteraction.enableFullTranslucency && dateFillNeedsBlur(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), transition: .immediate)
                             strongSelf.mediaBackgroundNode.update(size: mediaBackgroundFrame.size, transition: .immediate)
@@ -345,13 +350,13 @@ public class ChatMessageStoryMentionContentNode: ChatMessageBubbleContentNode {
                             let _ = buttonTitleApply()
                                                         
                             let subtitleFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - subtitleLayout.size.width) / 2.0) , y: mediaBackgroundFrame.minY + 128.0), size: subtitleLayout.size)
-                            strongSelf.subtitleNode.frame = subtitleFrame
+                            updateFrame(strongSelf.subtitleNode.layer, subtitleFrame)
                             
                             let buttonTitleFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - buttonTitleLayout.size.width) / 2.0), y: subtitleFrame.maxY + 19.0), size: buttonTitleLayout.size)
-                            strongSelf.buttonTitleNode.frame = buttonTitleFrame
+                            updateFrame(strongSelf.buttonTitleNode.layer, buttonTitleFrame)
                             
                             let buttonSize = CGSize(width: buttonTitleLayout.size.width + 38.0, height: 15.0 + buttonTitleLayout.size.height)
-                            strongSelf.buttonNode.frame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - buttonSize.width) / 2.0), y: subtitleFrame.maxY + 11.0), size: buttonSize)
+                            updateFrame(strongSelf.buttonNode.layer, CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - buttonSize.width) / 2.0), y: subtitleFrame.maxY + 11.0), size: buttonSize))
 
                             if item.controllerInteraction.presentationContext.backgroundNode?.hasExtraBubbleBackground() == true {
                                 if strongSelf.mediaBackgroundContent == nil, let backgroundContent = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
@@ -364,7 +369,9 @@ public class ChatMessageStoryMentionContentNode: ChatMessageBubbleContentNode {
                                     strongSelf.insertSubnode(backgroundContent, at: 0)
                                 }
                                 
-                                strongSelf.mediaBackgroundContent?.frame = mediaBackgroundFrame
+                                if let mediaBackgroundContent = strongSelf.mediaBackgroundContent {
+                                    updateFrame(mediaBackgroundContent.layer, mediaBackgroundFrame)
+                                }
                             } else {
                                 strongSelf.mediaBackgroundNode.isHidden = false
                                 strongSelf.mediaBackgroundContent?.removeFromSupernode()

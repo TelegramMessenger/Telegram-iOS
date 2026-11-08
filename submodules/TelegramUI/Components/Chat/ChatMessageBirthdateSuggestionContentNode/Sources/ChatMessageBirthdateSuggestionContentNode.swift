@@ -209,9 +209,18 @@ public class ChatMessageBirthdateSuggestionContentNode: ChatMessageBubbleContent
                             let isFirstTime = strongSelf.item == nil
                             strongSelf.item = item
                                                                                     
+                            // A card already on screen follows its new centre with the bubble's own transition.
+                            func updateFrame(_ layer: CALayer, _ frame: CGRect) {
+                                if isFirstTime || layer.frame.isEmpty {
+                                    layer.frame = frame
+                                } else {
+                                    animation.animator.updateFrame(layer: layer, frame: frame, completion: nil)
+                                }
+                            }
+                            
                             // Centred in the message's width, which reactions wider than the card make wider than it.
                             let mediaBackgroundFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((boundingWidth - width) / 2.0), y: 0.0), size: backgroundSize)
-                            strongSelf.mediaBackgroundNode.frame = mediaBackgroundFrame
+                            updateFrame(strongSelf.mediaBackgroundNode.layer, mediaBackgroundFrame)
                                                         
                             strongSelf.mediaBackgroundNode.updateColor(color: selectDateFillStaticColor(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), enableBlur: item.controllerInteraction.enableFullTranslucency && dateFillNeedsBlur(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper), transition: .immediate)
                             strongSelf.mediaBackgroundNode.update(size: mediaBackgroundFrame.size, transition: .immediate)
@@ -242,7 +251,7 @@ public class ChatMessageBirthdateSuggestionContentNode: ChatMessageBubbleContent
                             let iconSize = CGSize(width: 80.0, height: 80.0)
                     
                             let animationFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - iconSize.width) / 2.0), y: mediaBackgroundFrame.minY + 8.0), size: iconSize)
-                            strongSelf.animationNode.frame = animationFrame
+                            updateFrame(strongSelf.animationNode.layer, animationFrame)
                             if isFirstTime {
                                 strongSelf.animationNode.setup(source: AnimatedStickerNodeLocalFileSource(name: "Cake"), width: 384, height: 384, playbackMode: .once, mode: .direct(cachePathPrefix: nil))
                                 strongSelf.animationNode.visibility = true
@@ -250,7 +259,7 @@ public class ChatMessageBirthdateSuggestionContentNode: ChatMessageBubbleContent
                             strongSelf.animationNode.updateLayout(size: iconSize)
                             
                             let subtitleFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - subtitleLayout.size.width) / 2.0) , y: mediaBackgroundFrame.minY + 96.0), size: subtitleLayout.size)
-                            strongSelf.subtitleNode.frame = subtitleFrame
+                            updateFrame(strongSelf.subtitleNode.layer, subtitleFrame)
                             
                             let titleOriginY = subtitleFrame.maxY + 11.0
                             let valueOriginY = titleOriginY + 19.0
@@ -277,32 +286,32 @@ public class ChatMessageBirthdateSuggestionContentNode: ChatMessageBubbleContent
                                 let dayLeft = centerX(inLeft: minX, right: monthLeft, contentWidth: dayColWidth)
                                 let yearLeft = centerX(inLeft: monthRight, right: maxX, contentWidth: yearColW)
                                 
-                                strongSelf.dayTitleNode.frame = CGRect(
+                                updateFrame(strongSelf.dayTitleNode.layer, CGRect(
                                     origin: CGPoint(x: dayLeft + floorToScreenPixels((dayColWidth - dayTitleLayout.size.width) * 0.5), y: titleOriginY),
                                     size: dayTitleLayout.size
-                                )
-                                strongSelf.dayValueNode.frame = CGRect(
+                                ))
+                                updateFrame(strongSelf.dayValueNode.layer, CGRect(
                                     origin: CGPoint(x: dayLeft + floorToScreenPixels((dayColWidth - dayValueLayout.size.width) * 0.5), y: valueOriginY),
                                     size: dayValueLayout.size
-                                )
+                                ))
                                 
-                                strongSelf.monthTitleNode.frame = CGRect(
+                                updateFrame(strongSelf.monthTitleNode.layer, CGRect(
                                     origin: CGPoint(x: monthLeft + floorToScreenPixels((monthColWidth - monthTitleLayout.size.width) * 0.5), y: titleOriginY),
                                     size: monthTitleLayout.size
-                                )
-                                strongSelf.monthValueNode.frame = CGRect(
+                                ))
+                                updateFrame(strongSelf.monthValueNode.layer, CGRect(
                                     origin: CGPoint(x: monthLeft + floorToScreenPixels((monthColWidth - monthValueLayout.size.width) * 0.5), y: valueOriginY),
                                     size: monthValueLayout.size
-                                )
+                                ))
                                 
-                                strongSelf.yearTitleNode.frame = CGRect(
+                                updateFrame(strongSelf.yearTitleNode.layer, CGRect(
                                     origin: CGPoint(x: yearLeft + floorToScreenPixels((yearColW - yearTitleLayout.size.width) * 0.5), y: titleOriginY),
                                     size: yearTitleLayout.size
-                                )
-                                strongSelf.yearValueNode.frame = CGRect(
+                                ))
+                                updateFrame(strongSelf.yearValueNode.layer, CGRect(
                                     origin: CGPoint(x: yearLeft + floorToScreenPixels((yearColW - yearValueLayout.size.width) * 0.5), y: valueOriginY),
                                     size: yearValueLayout.size
-                                )
+                                ))
                             } else {
                                 strongSelf.yearTitleNode.isHidden = true
                                 strongSelf.yearValueNode.isHidden = true
@@ -312,23 +321,23 @@ public class ChatMessageBirthdateSuggestionContentNode: ChatMessageBubbleContent
                                 let dayLeft = minX + floorToScreenPixels((width - totalWidth) / 2.0)
                                 let monthLeft = dayLeft + dayColWidth + spacing
                                     
-                                strongSelf.dayTitleNode.frame = CGRect(
+                                updateFrame(strongSelf.dayTitleNode.layer, CGRect(
                                     origin: CGPoint(x: dayLeft + floorToScreenPixels((dayColWidth - dayTitleLayout.size.width) * 0.5), y: titleOriginY),
                                     size: dayTitleLayout.size
-                                )
-                                strongSelf.dayValueNode.frame = CGRect(
+                                ))
+                                updateFrame(strongSelf.dayValueNode.layer, CGRect(
                                     origin: CGPoint(x: dayLeft + floorToScreenPixels((dayColWidth - dayValueLayout.size.width) * 0.5), y: valueOriginY),
                                     size: dayValueLayout.size
-                                )
+                                ))
                                 
-                                strongSelf.monthTitleNode.frame = CGRect(
+                                updateFrame(strongSelf.monthTitleNode.layer, CGRect(
                                     origin: CGPoint(x: monthLeft + floorToScreenPixels((monthColWidth - monthTitleLayout.size.width) * 0.5), y: titleOriginY),
                                     size: monthTitleLayout.size
-                                )
-                                strongSelf.monthValueNode.frame = CGRect(
+                                ))
+                                updateFrame(strongSelf.monthValueNode.layer, CGRect(
                                     origin: CGPoint(x: monthLeft + floorToScreenPixels((monthColWidth - monthValueLayout.size.width) * 0.5), y: valueOriginY),
                                     size: monthValueLayout.size
-                                )
+                                ))
                             }
                             
                             strongSelf.buttonNode.isHidden = fromYou
@@ -336,10 +345,10 @@ public class ChatMessageBirthdateSuggestionContentNode: ChatMessageBubbleContent
                                                         
                             let buttonSize = CGSize(width: buttonTitleLayout.size.width + 38.0, height: 34.0)
                             let buttonFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - buttonSize.width) / 2.0), y: mediaBackgroundFrame.maxY - buttonSize.height - 16.0), size: buttonSize)
-                            strongSelf.buttonNode.frame = buttonFrame
+                            updateFrame(strongSelf.buttonNode.layer, buttonFrame)
 
                             let buttonTitleFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - buttonTitleLayout.size.width) / 2.0), y: floorToScreenPixels(buttonFrame.midY - buttonTitleLayout.size.height / 2.0)), size: buttonTitleLayout.size)
-                            strongSelf.buttonTitleNode.frame = buttonTitleFrame
+                            updateFrame(strongSelf.buttonTitleNode.layer, buttonTitleFrame)
                             
                             if item.controllerInteraction.presentationContext.backgroundNode?.hasExtraBubbleBackground() == true {
                                 if strongSelf.mediaBackgroundContent == nil, let backgroundContent = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
@@ -352,7 +361,9 @@ public class ChatMessageBirthdateSuggestionContentNode: ChatMessageBubbleContent
                                     strongSelf.insertSubnode(backgroundContent, at: 0)
                                 }
                                 
-                                strongSelf.mediaBackgroundContent?.frame = mediaBackgroundFrame
+                                if let mediaBackgroundContent = strongSelf.mediaBackgroundContent {
+                                    updateFrame(mediaBackgroundContent.layer, mediaBackgroundFrame)
+                                }
                             } else {
                                 strongSelf.mediaBackgroundNode.isHidden = false
                                 strongSelf.mediaBackgroundContent?.removeFromSupernode()
