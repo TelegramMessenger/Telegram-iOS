@@ -765,7 +765,15 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   (`testAHoldOnPanYAfterASmallSidewaysDriftOpensTheMenu`). **4 pt, not the policy's 10:** the list's
   pan begins at about 10 pt and took a claimed drag whose decision came there too
   (`testAClaimedHorizontalDragIsTheWidgets`); the runtime still tells a tap from a drag by the 10 px slop, whoever holds
-  the touch. **The back swipe and swipe-to-reply ask in their own `touchesBegan`, before the widget's recognizer has the
+  the touch. **The head start alone is not enough, so the list's pan asks too**: a fast swipe, or a main thread that
+  stalled, delivers the first move past both 4 and 10 pt, the pan begins in that event before the recognizer has seen
+  the move, and the recognizer, finding the chat dragging, cancels its press. The CoreList chat backend's
+  `scrollPanShouldBegin` stays off a mostly sideways move (`dx >= dy`, the recognizer's own test) whose touch a view
+  under its starting point takes (`takesHorizontalDragTest`, set on the widget view to
+  `MessageWidgetView.takesHorizontalDrag(at:)`: the press claims `x` and its finger is undecided or taken sideways; it
+  starts nothing, unlike `claimsHorizontalDrag(at:)`). A finger decided vertical answers false: the chat always scrolls
+  (`testAFastClaimedHorizontalDragIsTheWidgets`, `TouchRecognizerTests`).
+  **The back swipe and swipe-to-reply ask in their own `touchesBegan`, before the widget's recognizer has the
   touch**: `interactiveTransitionGestureRecognizerTest` and swipe-to-reply's `shouldBegin`
   (`ChatMessageBubbleContentNode.claimsHorizontalDrag(at:)`) start the press themselves
   (`MessageWidgetView.claimsHorizontalDrag(at:)`) and the recognizer adopts it; a claimed press keeps the back swipe to

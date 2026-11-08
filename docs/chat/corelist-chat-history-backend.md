@@ -536,6 +536,13 @@ owns the touch.
 `UIControl` that is already tracking. The second is live here — `ChatMessageActionButtonsNode` puts
 real `UIButton`s inside the list for inline bot keyboards.
 
+Before either, it asks the host (`CoreVirtualListView.scrollPanShouldBegin`), and this backend stays off a
+mostly sideways move whose touch a view under its starting point takes
+(`CoreListChatHistoryBackend.touchTakesHorizontalDrag`, the views' `takesHorizontalDragTest`): a message
+widget's claimed horizontal drag. The widget takes such a drag 4pt in, ahead of the pan's 10pt, but a fast
+swipe or a stalled main thread delivers the first move past both, and the pan began first in that event
+(the widget guide, "Drags are decided per press"). `ListViewImpl` has no such question.
+
 `ListViewScroller`'s one exception (`ListViewTapGestureRecognizer` keeps simultaneity) is **not**
 reproduced. Under `ListViewImpl` it defeats the stopping-tap absorption so the date-header pill and
 gutter avatars (`ChatMessageDateHeader.swift:676,1220`) stay tappable while the list coasts; under

@@ -633,6 +633,11 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                                     widgetView.interactiveTransitionGestureRecognizerTest = { [weak widgetView] point in
                                         return widgetView?.claimsHorizontalDrag(at: point) ?? false
                                     }
+                                    // The chat list's scroll pan asks too, as it is about to begin: a claimed sideways
+                                    // drag whose first move arrives past its threshold stays the widget's.
+                                    widgetView.takesHorizontalDragTest = { [weak widgetView] point in
+                                        return widgetView?.takesHorizontalDrag(at: point) ?? false
+                                    }
                                 }
                                 // Laid out at its own width; its height is the content's, which the clip cuts at the bubble's.
                                 let liveFrame = CGRect(origin: CGPoint(), size: CGSize(width: widgetWidth, height: max(widgetHeight, reported ?? 0.0)))
