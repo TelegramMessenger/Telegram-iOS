@@ -75,6 +75,9 @@ final class ChatMessageBackdropContentTests: XCTestCase {
             return nil
         }
 
+        func updateBubbleBackgroundSourceOutsets(_ outsets: UIEdgeInsets, transition: ContainedViewLayoutTransition) {
+        }
+
         func hasExtraBubbleBackground() -> Bool {
             return false
         }

@@ -270,7 +270,13 @@ public protocol WallpaperBackgroundNode: ASDisplayNode {
     func hasBubbleBackground(for type: WallpaperBubbleType) -> Bool
     func makeBubbleBackground(for type: WallpaperBubbleType) -> WallpaperBubbleBackgroundNode?
     func makeFreeBackground() -> PortalView?
-    
+
+    // How far the bubble backgrounds' portal sources reach past this node's bounds (zero by default). A portal
+    // draws only what lies inside its source, so a host whose bubbles can leave the wallpaper's area — a context
+    // menu preview lifted out of a chat embedded in a profile pane — extends the sources to where they can go.
+    // Inside the bounds a bubble draws the same wallpaper region as before; past them, its edge.
+    func updateBubbleBackgroundSourceOutsets(_ outsets: UIEdgeInsets, transition: ContainedViewLayoutTransition)
+
     func hasExtraBubbleBackground() -> Bool
     
     func makeDimmedNode() -> ASDisplayNode?
@@ -1018,6 +1024,9 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
                 if let freeBackgroundNode = self.freeBackgroundNode, let freeBackgroundPortalSourceView = self.freeBackgroundPortalSourceView {
                     freeBackgroundPortalSourceView.addSubview(freeBackgroundNode.view)
                     freeBackgroundNode.frame = CGRect(origin: CGPoint(), size: freeBackgroundPortalSourceView.bounds.size)
+                    if let (size, _) = self.validLayout {
+                        freeBackgroundNode.update(rect: self.bubbleBackgroundSourceFrame(size: size), within: size)
+                    }
                 }
             }
         }
@@ -1033,6 +1042,9 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
                 if let incomingBackgroundNode = self.incomingBackgroundNode, let incomingBackgroundPortalSourceView = self.incomingBackgroundPortalSourceView {
                     incomingBackgroundPortalSourceView.addSubview(incomingBackgroundNode.view)
                     incomingBackgroundNode.frame = CGRect(origin: CGPoint(), size: incomingBackgroundPortalSourceView.bounds.size)
+                    if let (size, _) = self.validLayout {
+                        incomingBackgroundNode.update(rect: self.bubbleBackgroundSourceFrame(size: size), within: size)
+                    }
                 }
             }
         }
@@ -1048,6 +1060,9 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
                 if let outgoingBackgroundNode = self.outgoingBackgroundNode, let outgoingBackgroundPortalSourceView = self.outgoingBackgroundPortalSourceView {
                     outgoingBackgroundPortalSourceView.addSubview(outgoingBackgroundNode.view)
                     outgoingBackgroundNode.frame = CGRect(origin: CGPoint(), size: outgoingBackgroundPortalSourceView.bounds.size)
+                    if let (size, _) = self.validLayout {
+                        outgoingBackgroundNode.update(rect: self.bubbleBackgroundSourceFrame(size: size), within: size)
+                    }
                 }
             }
         }
@@ -1061,6 +1076,7 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
     private var patternImageGeneration: UInt64 = 0
 
     private var validLayout: (CGSize, WallpaperDisplayMode)?
+    private var bubbleBackgroundSourceOutsets = UIEdgeInsets()
     private var wallpaper: TelegramWallpaper?
     private var starGift: StarGift?
     private var modelRectIndex: Int32?
@@ -1810,21 +1826,60 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
         transition.updateFrame(layer: self.patternImageLayer, frame: CGRect(origin: CGPoint(), size: size))
     }
     
+    private func bubbleBackgroundSourceFrame(size: CGSize) -> CGRect {
+        let outsets = self.bubbleBackgroundSourceOutsets
+        return CGRect(origin: CGPoint(), size: size).inset(by: UIEdgeInsets(top: -outsets.top, left: -outsets.left, bottom: -outsets.bottom, right: -outsets.right))
+    }
+    
+    // The portal sources and the off-screen bubble backgrounds they hold. Each background maps the wallpaper onto
+    // the node's bounds wherever its source reaches, so a bubble inside the bounds draws the region behind it, and
+    // `contentsRect` stretches the wallpaper's edge pixels over any outset.
+    private func updateBubbleBackgroundSources(size: CGSize, transition: ContainedViewLayoutTransition) {
+        let sourceFrame = self.bubbleBackgroundSourceFrame(size: size)
+        
+        if let freeBackgroundPortalSourceView = self.freeBackgroundPortalSourceView {
+            transition.updateFrame(view: freeBackgroundPortalSourceView, frame: sourceFrame)
+        }
+        
+        if let incomingBackgroundPortalSourceView = self.incomingBackgroundPortalSourceView {
+            transition.updateFrame(view: incomingBackgroundPortalSourceView, frame: sourceFrame)
+        }
+        
+        if let outgoingBackgroundPortalSourceView = self.outgoingBackgroundPortalSourceView {
+            transition.updateFrame(view: outgoingBackgroundPortalSourceView, frame: sourceFrame)
+        }
+        
+        if let freeBackgroundNode = self.freeBackgroundNode {
+            transition.updateFrame(node: freeBackgroundNode, frame: CGRect(origin: CGPoint(), size: sourceFrame.size))
+            freeBackgroundNode.update(rect: sourceFrame, within: size, transition: transition)
+        }
+        
+        if let incomingBackgroundNode = self.incomingBackgroundNode {
+            transition.updateFrame(node: incomingBackgroundNode, frame: CGRect(origin: CGPoint(), size: sourceFrame.size))
+            incomingBackgroundNode.update(rect: sourceFrame, within: size, transition: transition)
+        }
+        
+        if let outgoingBackgroundNode = self.outgoingBackgroundNode {
+            transition.updateFrame(node: outgoingBackgroundNode, frame: CGRect(origin: CGPoint(), size: sourceFrame.size))
+            outgoingBackgroundNode.update(rect: sourceFrame, within: size, transition: transition)
+        }
+    }
+    
+    public func updateBubbleBackgroundSourceOutsets(_ outsets: UIEdgeInsets, transition: ContainedViewLayoutTransition) {
+        if self.bubbleBackgroundSourceOutsets == outsets {
+            return
+        }
+        self.bubbleBackgroundSourceOutsets = outsets
+        if let (size, _) = self.validLayout {
+            self.updateBubbleBackgroundSources(size: size, transition: transition)
+        }
+    }
+    
     public func updateLayout(size: CGSize, displayMode: WallpaperDisplayMode, transition: ContainedViewLayoutTransition) {
         let isFirstLayout = self.validLayout == nil
         self.validLayout = (size, displayMode)
         
-        if let freeBackgroundPortalSourceView = self.freeBackgroundPortalSourceView {
-            transition.updateFrame(view: freeBackgroundPortalSourceView, frame: CGRect(origin: CGPoint(), size: size))
-        }
-        
-        if let incomingBackgroundPortalSourceView = self.incomingBackgroundPortalSourceView {
-            transition.updateFrame(view: incomingBackgroundPortalSourceView, frame: CGRect(origin: CGPoint(), size: size))
-        }
-        
-        if let outgoingBackgroundPortalSourceView = self.outgoingBackgroundPortalSourceView {
-            transition.updateFrame(view: outgoingBackgroundPortalSourceView, frame: CGRect(origin: CGPoint(), size: size))
-        }
+        self.updateBubbleBackgroundSources(size: size, transition: transition)
 
         transition.updatePosition(node: self.contentNode, position: CGPoint(x: size.width / 2.0, y: size.height / 2.0))
         transition.updateBounds(node: self.contentNode, bounds: CGRect(origin: CGPoint(), size: size))
@@ -1837,21 +1892,6 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
         if let outgoingBubbleGradientBackgroundNode = self.outgoingBubbleGradientBackgroundNode {
             transition.updateFrame(node: outgoingBubbleGradientBackgroundNode, frame: CGRect(origin: CGPoint(), size: size))
             outgoingBubbleGradientBackgroundNode.updateLayout(size: size, transition: transition, extendAnimation: false, backwards: false, completion: {})
-        }
-        
-        if let freeBackgroundNode = self.freeBackgroundNode {
-            transition.updateFrame(node: freeBackgroundNode, frame: CGRect(origin: CGPoint(), size: size))
-            freeBackgroundNode.update(rect: CGRect(origin: CGPoint(), size: size), within: size, transition: transition)
-        }
-        
-        if let incomingBackgroundNode = self.incomingBackgroundNode {
-            transition.updateFrame(node: incomingBackgroundNode, frame: CGRect(origin: CGPoint(), size: size))
-            incomingBackgroundNode.update(rect: CGRect(origin: CGPoint(), size: size), within: size, transition: transition)
-        }
-        
-        if let outgoingBackgroundNode = self.outgoingBackgroundNode {
-            transition.updateFrame(node: outgoingBackgroundNode, frame: CGRect(origin: CGPoint(), size: size))
-            outgoingBackgroundNode.update(rect: CGRect(origin: CGPoint(), size: size), within: size, transition: transition)
         }
         
         transition.updateFrame(layer: self.dimLayer, frame: CGRect(origin: CGPoint(), size: size))
