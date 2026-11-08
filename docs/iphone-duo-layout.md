@@ -126,15 +126,16 @@ These are the user's decisions; a screen that follows them is correct, one that 
    bottom buttons, bottom toolbars, selection panels, short bottom sheets and their buttons, the chat media editor's
    trimmer (#174), and the chat's emoji / stickers / GIFs keyboard, which takes the insets of its own rows
    (`expandableBottomPanelSideInsets`, #175): its content centres between them, and while it expands toward the top it
-   keeps clear of the strip, re-flowing its grid once as the drag begins.
+   keeps clear of the strip, re-flowing its grid once as the drag begins and once after it collapses. A
+   **full-width sheet in landscape** beside a strip (`SheetComponent`) keeps clear of the strip on both sides instead:
+   the whole sheet, background included, takes the strip's inset on both sides, centred on the screen, with its
+   content centred on it; spanning the screen it ran under the strip's corner block (unfolded landscape's status
+   corner) with its content off the sheet's centre, and kept to the band it ran flush into the other edge beside an
+   empty strip (#182).
    Keeps the band instead:
    - a **small centred control** on the axis of band-centred content (a fixed-width button, a round record button,
      a Done drawn on a camera preview, a text Cancel under a ring): moving it puts it 42pt off that axis;
    - a **tall sheet that scrolls up to the top** (share, import stickers): its corner buttons would reach the block;
-   - a **full-width sheet in landscape** beside a strip (`SheetComponent`), more than the band: the whole sheet,
-     background included, keeps the strip's inset on both sides, centred on the screen, with its content centred on
-     it; spanning the screen it ran under the strip's corner block (unfolded landscape's status corner) with its
-     content off the sheet's centre, and kept to the band it ran flush into the other edge beside an empty strip (#182);
    - a **panel that grows upward** (a text input above the keyboard): it takes the band of its actual rows, as the
      chat's input panel does;
    - anything beside the **side tab bar**, which sits in the strip at the bottom of the root screens;
