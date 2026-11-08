@@ -43,6 +43,30 @@ theorem chFeed_fold_eq {α : Type} (w : World) (l : List α) (f : α → Channel
     obtain ⟨cw', h'⟩ := ih (w.chFeed (f x))
     exact ⟨cw', by simp only [List.foldl_cons]; rw [h', h]⟩
 
+/-- A property no change of the channel machine's part breaks holds after its machine takes an input. -/
+theorem chFeed_keeps (P : World → Prop) (hc : ∀ v cw, P v → P { v with chan := cw }) {v : World}
+    (i : Channels.Input Unit) (h : P v) : P (v.chFeed i) := by
+  obtain ⟨cw, e⟩ := chFeed_eq v i; rw [e]; exact hc v cw h
+
+/-- … and after the reset's channel notices (M8a: the listed channels only). -/
+theorem fold_ite_keeps {α : Type} (P : World → Prop) (hc : ∀ v cw, P v → P { v with chan := cw }) (l : List α)
+    (p : α → Bool) (f : α → Channels.Input Unit) {v : World} (h : P v) :
+    P (l.foldl (fun w x => if p x then w.chFeed (f x) else w) v) := by
+  induction l generalizing v with
+  | nil => exact h
+  | cons x rest ih =>
+    simp only [List.foldl_cons]
+    split
+    · exact ih (chFeed_keeps P hc _ h)
+    · exact ih h
+
+/-- … and after the channel machine starts. -/
+theorem channelsStarted_keeps (P : World → Prop) (hc : ∀ v cw, P v → P { v with chan := cw }) {v : World}
+    (h : P v) : P v.channelsStarted := by
+  unfold World.channelsStarted; dsimp only; split
+  · exact hc _ _ h
+  · exact chFeed_keeps P hc _ (hc _ _ h)
+
 theorem mutated_store (w : World) (m : Mutation) : (w.mutated m).store = w.store ∧ (w.mutated m).ext = w.ext ∧
     (w.mutated m).extEffects = w.extEffects := by
   unfold World.mutated; dsimp only; split
@@ -56,7 +80,10 @@ commits, the coordinator's owed resets and the reset's channel writes.) -/
 def StoreChange (w w' : World) : Prop :=
   w'.store.acct = w.store.acct ∨
   (∃ p, PlanOk w.server w.limits p ∧ w'.store.acct = (w.store.commit p).store.acct ∧ w'.server = w.server) ∨
-  (∃ x ∈ w.accountResetAnswers, w'.store.acct = (w.store.resetTo x.2.2 x.2.1).acct ∧ w'.server = w.server)
+  (∃ x ∈ w.accountResetAnswers, w.store.state.isSome = true ∧
+    w'.store.acct = (w.store.resetTo x.2.2 x.2.1).acct ∧ w'.server = w.server) ∨
+  (∃ x ∈ w.firstLaunchAnswers, w.store.state = none ∧
+    w'.store.acct = (w.store.firstLaunchTo x.2.2 x.2.1).acct ∧ w'.server = w.server)
 
 theorem step_store {w w' : World} (inv : Inv w) (s : Step w w') : StoreChange w w' := by
   obtain ⟨c, h⟩ := s
@@ -119,18 +146,31 @@ theorem step_store {w w' : World} (inv : Inv w) (s : Step w w') : StoreChange w 
     · simp only [Option.some.injEq] at h; subst h
       unfold World.launched; dsimp only
       split
+      · exact channelsStarted_keeps (StoreChange w) (fun _ _ h => h) (feedOf _ _ rfl)
       · exact feedOf _ _ rfl
-      · exact .inl (by rw [chFeed_store, feed_store])
     · cases h
-  | answerAccountReset i =>
+  | answerAccountReset i | answerFirstLaunch i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact .inl rfl
   | commitAccountReset i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨x, hx, rfl⟩ := h
-    obtain ⟨cw, hcw⟩ := chFeed_fold_eq _ (((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD [])
-      (fun d => Channels.Input.storeChanged ⟨d.1⟩ (ChannelStore.state (((((w.chan.resetDialogs.find? (·.1 == x.1)).map
-        (·.2)).getD []).foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) w.store.channels)) d.1))
-    exact .inr (.inr ⟨x, List.mem_of_getElem? hx, by rw [hcw]; rfl, by rw [hcw]⟩)
+    split
+    · rename_i hst
+      exact fold_ite_keeps (StoreChange w) (fun _ _ h => h) _ _ _
+        (.inr (.inr (.inl ⟨x, List.mem_of_getElem? hx, hst, rfl, rfl⟩)))
+    · exact .inl rfl
+  | commitFirstLaunch i =>
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨x, hx, rfl⟩ := h
+    split
+    · rename_i hst
+      have hnone : w.store.state = none := Option.isNone_iff_eq_none.mp hst
+      refine fold_ite_keeps (StoreChange w) (fun _ _ h => h) _ _ _ ?_
+      split
+      · exact .inr (.inr (.inr ⟨x, List.mem_of_getElem? hx, hnone, rfl, rfl⟩))
+      · exact channelsStarted_keeps (StoreChange w) (fun _ _ h => h)
+          (.inr (.inr (.inr ⟨x, List.mem_of_getElem? hx, hnone, rfl, rfl⟩)))
+    · exact .inl rfl
   | extLaunch =>
     simp only [World.next] at h
     split at h
@@ -216,13 +256,14 @@ theorem pts_monotone {w w' : World} (h : Reachable w) (s : Step w w') :
       ∃ x ∈ w.accountResetAnswers, w'.store.acct = (w.store.resetTo x.2.2 x.2.1).acct ∧ w'.store.pts = x.2.1 := by
   have inv := inv_of_reachable h
   obtain ⟨shape, _, hreach⟩ := inv.shape
-  rcases step_store inv s with he | ⟨p, hp, he, _⟩ | ⟨x, hx, he, _⟩
+  rcases step_store inv s with he | ⟨p, hp, he, _⟩ | ⟨x, hx, hst, he, _⟩ | ⟨x, _, hnone, _, _⟩
   · have hpts : w'.store.pts = w.store.pts := by have := congrArg Store.pts he; exact this
     rw [hpts]; exact .inl (Nat.le_refl _)
   · have hpts : w'.store.pts = (w.store.commit p).store.pts := by have := congrArg Store.pts he; exact this
     rw [hpts]; exact .inl (commit_ok hreach inv.store hp).2.2.2.2.1
   · have hpts : w'.store.pts = (w.store.resetTo x.2.2 x.2.1).pts := by have := congrArg Store.pts he; exact this
-    exact .inr ⟨x, hx, he, by rw [hpts]; exact resetTo_pts inv.store.agrees.1 _ _⟩
+    exact .inr ⟨x, hx, he, by rw [hpts]; exact resetTo_pts hst _ _⟩
+  · rw [pts_of_none hnone]; exact .inl (Nat.zero_le _)
 
 /-- A step deletes a stored message only when the server no longer has it, or when an account reset's write drops it
 from its chat's ghost tail (above the chat's top in the reset's dialogs answer). -/
@@ -233,18 +274,21 @@ theorem deletes_only_known {w w' : World} (h : Reachable w) (s : Step w w') (id 
         ∃ t ∈ x.2.2, t.peer = m.peer ∧ t.top.all (· < id) = true := by
   have inv := inv_of_reachable h
   obtain ⟨shape, _, hreach⟩ := inv.shape
-  rcases step_store inv s with he | ⟨p, hp, he, hs⟩ | ⟨x, hx, he, hs⟩
+  rcases step_store inv s with he | ⟨p, hp, he, hs⟩ | ⟨x, hx, _, he, hs⟩ | ⟨x, _, hnone, _, _⟩
   · have hm : w'.store.message id = w.store.message id := by have := congrArg (Store.message · id) he; exact this
     rw [hm, before] at after; cases after
   · have hm : w'.store.message id = (w.store.commit p).store.message id := by have := congrArg (Store.message · id) he; exact this
     rw [hm] at after; rw [hs]
     exact .inl ((commit_ok hreach inv.store hp).2.2.2.2.2 id (by rw [before]; rfl) after)
   · have hm : w'.store.message id = (w.store.resetTo x.2.2 x.2.1).message id := by have := congrArg (Store.message · id) he; exact this
-    obtain ⟨shape', sa, hnd', ha, hs', ⟨more, hmore⟩, _, htops⟩ := inv.resets.answersOk x hx
+    obtain ⟨shape', sa, hnd', ha, hs', ⟨more, hmore⟩, _, listed, htops⟩ := inv.resets.answersOk x hx
     rw [hm, htops] at after
-    rcases reset_deletes hnd' ha hs' hmore inv.store.peers inv.store.keys before after with hr | ⟨t, ht, hw⟩
+    rcases reset_deletes hnd' ha hs' hmore inv.store.peers inv.store.keys before listed after with hr | ⟨t, ht, hw⟩
     · exact .inl (by rw [hs]; exact hr)
-    · exact .inr ⟨x, hx, he, t, by rw [htops]; exact ht, hw⟩
+    · obtain ⟨st, hst', rfl⟩ := List.mem_map.mp ht
+      exact .inr ⟨x, hx, he, { sa.resetTop st.peer with listed := listed st.peer },
+        by rw [htops]; exact List.mem_map.mpr ⟨st, hst', rfl⟩, hw⟩
+  · rw [inv.store.agrees.1 hnone id] at before; cases before
 
 /-! ### The notification extension never resets -/
 
@@ -254,7 +298,7 @@ only the app's core starts the account reset that a reset's write finishes. -/
 theorem extension_never_resets {w : World} (h : Reachable w) :
     (∀ c, w.ext = some c → RF c) ∧ ∀ e ∈ w.extEffects, e.isReset = false := by
   induction h with
-  | initial => exact ⟨fun c h => (by cases h), fun e he => (by cases he)⟩
+  | initial | fresh => exact ⟨fun c h => (by cases h), fun e he => (by cases he)⟩
   | @step w w' _ s ih =>
     obtain ⟨hrf, heff⟩ := ih
     obtain ⟨c, h⟩ := s
@@ -320,15 +364,27 @@ theorem extension_never_resets {w : World} (h : Reachable w) :
     | mutate m =>
       simp only [World.next, Option.some.injEq] at h; subst h
       exact same _ (mutated_store w m).2.1 (mutated_store w m).2.2
-    | duplicatePush i | dropPush i | fail i | fire i | answerAccountReset i =>
+    | duplicatePush i | dropPush i | fail i | fire i | answerAccountReset i | answerFirstLaunch i =>
       simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact keep _ rfl (fun x hx => hx)
     | commitAccountReset i =>
       simp only [World.next, Option.map_eq_some_iff] at h
       obtain ⟨x, _, rfl⟩ := h
-      obtain ⟨cw, hcw⟩ := chFeed_fold_eq _ (((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD [])
-        (fun d => Channels.Input.storeChanged ⟨d.1⟩ (ChannelStore.state (((((w.chan.resetDialogs.find? (·.1 == x.1)).map
-          (·.2)).getD []).foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) w.store.channels)) d.1))
-      exact same _ (by rw [hcw]) (by rw [hcw])
+      split
+      · exact fold_ite_keeps (fun v : World => (∀ c, v.ext = some c → RF c) ∧ ∀ e ∈ v.extEffects, e.isReset = false)
+          (fun _ _ h => h) _ _ _ (same _ rfl rfl)
+      · exact same _ rfl rfl
+    | commitFirstLaunch i =>
+      simp only [World.next, Option.map_eq_some_iff] at h
+      obtain ⟨x, _, rfl⟩ := h
+      split
+      · refine fold_ite_keeps (fun v : World => (∀ c, v.ext = some c → RF c) ∧ ∀ e ∈ v.extEffects, e.isReset = false)
+          (fun _ _ h => h) _ _ _ ?_
+        split
+        · exact same _ rfl rfl
+        · exact channelsStarted_keeps
+            (fun v : World => (∀ c, v.ext = some c → RF c) ∧ ∀ e ∈ v.extEffects, e.isReset = false)
+            (fun _ _ h => h) (same _ rfl rfl)
+      · exact same _ rfl rfl
     | perform i =>
       simp only [World.next, Option.map_eq_some_iff] at h
       obtain ⟨e, he, rfl⟩ := h
@@ -360,11 +416,12 @@ theorem extension_never_resets {w : World} (h : Reachable w) :
       split at h
       · simp only [Option.some.injEq] at h; subst h
         unfold World.launched; dsimp only
-        have hf := appFeed { w with core := some (Account.initial w.policy), chan := { w.chan with
-          core := some (Channels.initial { limit := w.limits.differenceSlice }) } } .launched rfl rfl
+        have hf := appFeed { w with core := some (Account.initial w.policy) } .launched rfl rfl
         split
+        · exact channelsStarted_keeps
+            (fun v : World => (∀ c, v.ext = some c → RF c) ∧ ∀ e ∈ v.extEffects, e.isReset = false)
+            (fun _ _ h => h) hf
         · exact hf
-        · exact chSame _ _ (by unfold World.feed; split <;> rfl) (by unfold World.feed; split <;> rfl)
       · cases h
     | deliverReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
       simp only [World.next] at h

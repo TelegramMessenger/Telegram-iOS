@@ -725,6 +725,7 @@ def World.work (w : World) : Nat :=
 its way to the app's core. -/
 def runningReplyPts : Account.Running Unit → Option Nat
   | .resetWait _ pts | .reset _ pts => some pts
+  | .firstLaunchReset _ st _ => some st.pts
   | _ => none
 
 def effectReplyPts : Account.Effect Unit → Option Nat

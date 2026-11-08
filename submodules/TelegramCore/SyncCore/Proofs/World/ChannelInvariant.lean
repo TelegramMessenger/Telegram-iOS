@@ -23,13 +23,13 @@ def HoleFrom (c₀ : ChannelState) (pts : Nat) (top : Option Nat) (msgs : Array 
 def takenFrom (c₀ : ChannelState) (P k : Nat) : List LogEntry := (c₀.log.filter (fun x => decide (x.pts > P))).take k
 
 /-- A channel difference from `P` answered by `c₀`: the entries it took, gathered, and the pts they reach; or, from at
-or past `c₀`'s pts, nothing at `c₀`'s pts. -/
+or past `c₀`'s pts, nothing (no message, no update) at `c₀`'s pts. -/
 def DiffFrom (c₀ : ChannelState) (P k pts : Nat) (msgs : Array (MessageRecord Unit)) (upd : Array (UpdateRecord Unit)) :
     Prop :=
   (P < c₀.pts ∧ pts = ((takenFrom c₀ P k).getLast?.map (·.pts)).getD P ∧
     msgs = (gatheredOf c₀.asServer (takenFrom c₀ P k)).newMessages.map WireMessage.record ∧
     upd = (gatheredOf c₀.asServer (takenFrom c₀ P k)).otherUpdates.map WireUpdate.record) ∨
-  (c₀.pts ≤ P ∧ pts = c₀.pts)
+  (c₀.pts ≤ P ∧ pts = c₀.pts ∧ msgs = #[] ∧ upd = #[])
 
 /-- What a channel answer to `req` says, from the channel's record `c₀` when the server answered. -/
 def AnswerFrom (c₀ : ChannelState) (req : Channels.Request) (a : Channels.Answer Unit) : Prop :=
@@ -85,7 +85,7 @@ theorem answerFrom_channelDifference {s : Server} {c : ChannelState} (hch : s.ch
     · intro pts final timeout msgs upd content h
       simp only [Channels.Answer.difference.injEq] at h
       obtain ⟨rfl, -, -, rfl, rfl, -⟩ := h
-      exact ⟨P, lim, rfl, .inr ⟨hge, rfl⟩⟩
+      exact ⟨P, lim, rfl, .inr ⟨hge, rfl, rfl, rfl⟩⟩
     · intro _ _ _ _ _ h; cases h
     · intro _ _ _ _ h; cases h
   · rename_i hlt
@@ -209,25 +209,26 @@ theorem answerFrom_chAnswerOf {w : World} (hg : GoodChannels w.server) (hlim : 0
 
 /-! ### The invariant's clauses -/
 
-/-- Every channel of the server has a state in the store, at or below its pts, and every id agrees there outside the
-store's holes. -/
+/-- Every channel of the server has no state in the store and no message there (a first launch's channel its page left
+out, M8a), or a state at or below its pts, every id agreeing there outside the store's holes. -/
 def StoreOk (s : Server) (cs : ChannelStore) : Prop :=
-  ∀ c ∈ s.channels, ∃ st, cs.state c.id = some st ∧ st.pts ≤ c.pts ∧
-    ∀ id, cs.inHole c.id id = true ∨ Clause (cs.message c.id id) c st.pts id
+  ∀ c ∈ s.channels, (cs.state c.id = none ∧ ∀ id, cs.message c.id id = none) ∨
+    ∃ st, cs.state c.id = some st ∧ st.pts ≤ c.pts ∧
+      ∀ id, cs.inHole c.id id = true ∨ Clause (cs.message c.id id) c st.pts id
 
 /-- What a channel plan writes, for the channel's record `c` now: a pushed prefix of its log entries; a difference an
-earlier record answered from the plan's guard, moving it forward; or a hole write from an earlier record. -/
+earlier record answered from the plan's guard's pts (1 without one: `pollChannel` of a channel without a state, M8a),
+moving it forward; or a hole write from an earlier record. -/
 def PlanFor (c : ChannelState) (p : Channels.WritePlan Unit) : Prop :=
   (p.hole = none ∧ p.messages = #[] ∧ ∃ g recs, p.guard = some g ∧ (∀ u ∈ recs, ∃ e ∈ c.log, u = e.update) ∧
      p.updates = (Channels.sequenceRecords g.pts recs).kept ∧ p.state.pts = (Channels.sequenceRecords g.pts recs).pts) ∨
-  (p.hole = none ∧ ∃ c₀ g k, Earlier c₀ c ∧ p.guard = some g ∧ g.pts < p.state.pts ∧
-     DiffFrom c₀ g.pts k p.state.pts p.messages p.updates) ∨
+  (p.hole = none ∧ ∃ c₀ k, Earlier c₀ c ∧ (p.guard.map (·.pts)).getD 0 < p.state.pts ∧
+     DiffFrom c₀ ((p.guard.map (·.pts)).getD 1) k p.state.pts p.messages p.updates) ∨
   (p.updates = #[] ∧ ∃ c₀ top, Earlier c₀ c ∧ p.hole = some top ∧ HoleFrom c₀ p.state.pts top p.messages)
 
-/-- A plan on its way: unguarded (a channel without a stored state; no server channel is one), or one of the forms
-above for the server's record of its channel. -/
+/-- A plan on its way: one of the forms above for the server's record of its channel. -/
 def ChPlanOk (s : Server) (p : Channels.WritePlan Unit) : Prop :=
-  p.guard = none ∨ ∀ c ∈ s.channels, c.id = p.channel.id → PlanFor c p
+  ∀ c ∈ s.channels, c.id = p.channel.id → PlanFor c p
 
 def ChAnswerOk (s : Server) (req : Channels.Request) (a : Channels.Answer Unit) : Prop :=
   ∀ c ∈ s.channels, c.id = req.channel.id → ∃ c₀, Earlier c₀ c ∧ AnswerFrom c₀ req a
@@ -418,7 +419,35 @@ theorem diffFrom_pts_le {c₀ : ChannelState} (gc₀ : GoodChan c₀) {P k : Nat
     have h₀ : LogChain 1 c₀.log c₀.pts := gc₀.chain
     simpa using (h₀.bounds.2 y hy).2
 
-/-- A guarded commit of a plan whose provenance `ChPlanOk` states keeps every channel of the server agreeing. -/
+/-- A channel the store has no state for holds nothing, which is what a store at pts 1 (or below) holds: the model's
+channel logs start above 1 (M8a). -/
+theorem clause_none {c : ChannelState} (gc : GoodChan c) {P : Nat} (hP : P ≤ 1) (id : Nat) : Clause none c P id := by
+  have hb := (gc.chain : LogChain 1 c.log c.pts).bounds.2
+  refine ⟨fun hnt => ?_, fun _ ⟨e, he, hle, _⟩ => ?_⟩
+  · have hf : c.find id = none := by
+      rw [gc.record id]
+      have h := lastMessage_append_untouched [] c.log id (fun x hx => hnt x hx (by have := (hb x hx).1; omega))
+      rw [List.nil_append] at h
+      exact h.trans rfl
+    rw [hf]; rfl
+  · have := (hb e he).1; omega
+
+/-- Every channel of the server agrees outside the store's holes at its stored pts, 1 without a state. -/
+theorem storeOk_clause {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (hs : StoreOk s cs) {c : ChannelState}
+    (hc : c ∈ s.channels) (id : Nat) :
+    cs.inHole c.id id = true ∨ Clause (cs.message c.id id) c (((cs.state c.id).map (·.pts)).getD 1) id := by
+  rcases hs c hc with ⟨hn, hm⟩ | ⟨st, hst, _, hagree⟩
+  · right; rw [hn, hm id]; exact clause_none (hg.each c hc) (Nat.le_refl 1) id
+  · rw [hst]; exact hagree id
+
+theorem storeOk_le {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (hs : StoreOk s cs) {c : ChannelState}
+    (hc : c ∈ s.channels) : ((cs.state c.id).map (·.pts)).getD 1 ≤ c.pts := by
+  rcases hs c hc with ⟨hn, _⟩ | ⟨st, hst, hle, _⟩
+  · rw [hn]; exact ((hg.each c hc).chain : LogChain 1 c.log c.pts).bounds.1
+  · rw [hst]; exact hle
+
+/-- A commit of a plan whose provenance `ChPlanOk` states keeps every channel of the server agreeing; the plan's channel
+agrees at its stored pts, 1 without a state (M8a: the machine polls such a channel from 1, unguarded). -/
 theorem commit_storeOk {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (hs : StoreOk s cs)
     {p : Channels.WritePlan Unit} (hp : ChPlanOk s p) : StoreOk s (cs.commit p).1 := by
   unfold ChannelStore.commit
@@ -427,29 +456,28 @@ theorem commit_storeOk {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (h
     have hguard : cs.state p.channel.id = p.guard := by simpa using hguard
     intro c hc
     have gc := hg.each c hc
-    obtain ⟨st, hst, hle, hagree⟩ := hs c hc
     by_cases hcid : c.id = p.channel.id
-    · rw [hcid] at hst hagree
-      rw [hst] at hguard
-      rcases hp with hnone | hfor
-      · rw [hnone] at hguard; cases hguard
-      refine ⟨p.state, by rw [hcid]; exact cs_apply_state cs p, ?_⟩
-      rcases hfor c hc hcid with ⟨hh, hm, g, recs, hgd, hrecs, hu, hpts⟩ | ⟨hh, c₀, g, k, hE, hgd, hlt, hdiff⟩ |
+    · have hagree := storeOk_clause hg hs hc
+      have hle := storeOk_le hg hs hc
+      rw [hcid, hguard] at hagree hle
+      refine .inr ⟨p.state, by rw [hcid]; exact cs_apply_state cs p, ?_⟩
+      rcases hp c hc hcid with ⟨hh, hm, g, recs, hgd, hrecs, hu, hpts⟩ | ⟨hh, c₀, k, hE, hlt, hdiff⟩ |
           ⟨hu, c₀, top, hE, hh, hhole⟩
       · -- a pushed prefix
-        rw [hgd] at hguard; cases hguard
-        refine ⟨by rw [hpts]; exact (push_clause gc hle hrecs (clause_record c st.pts 0)).2.1, fun id => ?_⟩
+        rw [hgd] at hagree hle
+        change g.pts ≤ c.pts at hle
+        refine ⟨by rw [hpts]; exact (push_clause gc hle hrecs (clause_record c g.pts 0)).2.1, fun id => ?_⟩
         rw [hcid, cs_apply_inHole_none cs p hh]
         rcases hagree id with hin | hcl
         · exact .inl hin
         · right
+          change Clause (cs.message p.channel.id id) c g.pts id at hcl
           rw [cs_apply_message cs p hh, hm, hu, hpts]
           exact (push_clause gc hle hrecs hcl).2.2.1
-      · -- a difference
-        rw [hgd] at hguard; cases hguard
-        obtain ⟨gc₀, _, more, hmore⟩ := hE
-        rcases hdiff with ⟨hlt0, hpts', hmsgs, hupd⟩ | ⟨hle0, hpts0⟩
-        · refine ⟨by rw [hpts']; exact Nat.le_trans (diffFrom_pts_le gc₀ hlt0) (Earlier.pts_le ⟨gc₀, ‹_›, more, hmore⟩ gc),
+      · -- a difference, from the stored pts (1 without a state)
+        obtain ⟨gc₀, hid0, more, hmore⟩ := hE
+        rcases hdiff with ⟨hlt0, hpts', hmsgs, hupd⟩ | ⟨hle0, hpts0, hm0, hu0⟩
+        · refine ⟨by rw [hpts']; exact Nat.le_trans (diffFrom_pts_le gc₀ hlt0) (Earlier.pts_le ⟨gc₀, hid0, more, hmore⟩ gc),
             fun id => ?_⟩
           rw [hcid, cs_apply_inHole_none cs p hh]
           rcases hagree id with hin | hcl
@@ -457,7 +485,27 @@ theorem commit_storeOk {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (h
           · right
             rw [cs_apply_message cs p hh, hmsgs, hupd, hpts']
             exact difference_clause gc₀ gc hmore (Nat.le_of_lt hlt0) k hcl
-        · omega
+        · -- nothing new: only a channel without a state gets here, at pts 1
+          have h1 : 1 ≤ c₀.pts := (gc₀.chain : LogChain 1 c₀.log c₀.pts).bounds.1
+          have hP : (p.guard.map (·.pts)).getD 1 = p.state.pts := by
+            cases hgd : p.guard with
+            | none =>
+              rw [hgd] at hle0
+              change c₀.pts ≤ 1 at hle0
+              show 1 = p.state.pts
+              omega
+            | some g =>
+              rw [hgd] at hlt hle0
+              change g.pts < p.state.pts at hlt
+              change c₀.pts ≤ g.pts at hle0
+              omega
+          refine ⟨by rw [hpts0]; exact Earlier.pts_le ⟨gc₀, hid0, more, hmore⟩ gc, fun id => ?_⟩
+          rw [hcid, cs_apply_inHole_none cs p hh]
+          rcases hagree id with hin | hcl
+          · exact .inl hin
+          · right
+            rw [cs_apply_message cs p hh, hm0, hu0, ← hP]
+            exact hcl
       · -- a hole write
         obtain ⟨gc₀, hid0, more, hmore⟩ := hE
         obtain ⟨hpts, hmsgs, htop⟩ := hhole
@@ -477,7 +525,10 @@ theorem commit_storeOk {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (h
             exact ⟨hl, (r.key.id, StoredMessage.ofRecord r), List.mem_map.mpr ⟨r, Array.mem_toList_iff.mpr hr, rfl⟩, hrt⟩
         · exact .inl rfl
     · -- another channel: untouched
-      refine ⟨st, by rw [cs_apply_other_state cs p hcid]; exact hst, hle, fun id => ?_⟩
+      rcases hs c hc with ⟨hn, hm⟩ | ⟨st, hst, hle, hagree⟩
+      · refine .inl ⟨by rw [cs_apply_other_state cs p hcid]; exact hn, fun id => ?_⟩
+        rw [cs_apply_other_message cs p hcid]; exact hm id
+      refine .inr ⟨st, by rw [cs_apply_other_state cs p hcid]; exact hst, hle, fun id => ?_⟩
       rw [cs_apply_other_message cs p hcid]
       have hin : (cs.apply p).inHole c.id id = cs.inHole c.id id := by
         cases hh : p.hole with
@@ -651,10 +702,11 @@ theorem storeOk_grow {s s' : Server} (hg : GoodChannels s) (hg' : GoodChannels s
     {cs : ChannelStore} (hs : StoreOk s cs) : StoreOk s' cs := by
   intro c' hc'
   obtain ⟨c, hc, hid, more, hmore⟩ := hgrow.1 c' hc'
-  obtain ⟨st, hst, hle, hagree⟩ := hs c hc
+  rcases hs c hc with ⟨hn, hm⟩ | ⟨st, hst, hle, hagree⟩
+  · exact .inl ⟨by rw [← hid]; exact hn, fun id => by rw [← hid]; exact hm id⟩
   have gc := hg.each c hc
   have gc' := hg'.each c' hc'
-  refine ⟨st, by rw [← hid]; exact hst, Nat.le_trans hle (Earlier.pts_le ⟨gc, hid, more, hmore⟩ gc'), fun id => ?_⟩
+  refine .inr ⟨st, by rw [← hid]; exact hst, Nat.le_trans hle (Earlier.pts_le ⟨gc, hid, more, hmore⟩ gc'), fun id => ?_⟩
   rw [← hid]
   rcases hagree id with h | h
   · exact .inl h
@@ -663,20 +715,18 @@ theorem storeOk_grow {s s' : Server} (hg : GoodChannels s) (hg' : GoodChannels s
 theorem planFor_extend {c c' : ChannelState} {p : Channels.WritePlan Unit} (hid : c.id = c'.id)
     (hm : ∃ more, c'.log = c.log ++ more) (h : PlanFor c p) : PlanFor c' p := by
   obtain ⟨more, hmore⟩ := hm
-  rcases h with ⟨hh, hms, g, recs, hgd, hrecs, hu, hpts⟩ | ⟨hh, c₀, g, k, hE, hgd, hlt, hdiff⟩ | ⟨hu, c₀, top, hE, hh, hhole⟩
+  rcases h with ⟨hh, hms, g, recs, hgd, hrecs, hu, hpts⟩ | ⟨hh, c₀, k, hE, hlt, hdiff⟩ | ⟨hu, c₀, top, hE, hh, hhole⟩
   · exact .inl ⟨hh, hms, g, recs, hgd, fun u hu' => by
       obtain ⟨e, he, rfl⟩ := hrecs u hu'
       exact ⟨e, by rw [hmore]; simp [he], rfl⟩, hu, hpts⟩
-  · exact .inr (.inl ⟨hh, c₀, g, k, hE.extend hid ⟨more, hmore⟩, hgd, hlt, hdiff⟩)
+  · exact .inr (.inl ⟨hh, c₀, k, hE.extend hid ⟨more, hmore⟩, hlt, hdiff⟩)
   · exact .inr (.inr ⟨hu, c₀, top, hE.extend hid ⟨more, hmore⟩, hh, hhole⟩)
 
 theorem chPlanOk_grow {s s' : Server} (hgrow : ChanGrows s s') {p : Channels.WritePlan Unit} (hp : ChPlanOk s p) :
     ChPlanOk s' p := by
-  rcases hp with h | h
-  · exact .inl h
-  · refine .inr fun c' hc' hid' => ?_
-    obtain ⟨c, hc, hid, hm⟩ := hgrow.1 c' hc'
-    exact planFor_extend hid hm (h c hc (hid.trans hid'))
+  intro c' hc' hid'
+  obtain ⟨c, hc, hid, hm⟩ := hgrow.1 c' hc'
+  exact planFor_extend hid hm (hp c hc (hid.trans hid'))
 
 theorem chAnswerOk_grow {s s' : Server} (hgrow : ChanGrows s s') {req : Channels.Request} {a : Channels.Answer Unit}
     (h : ChAnswerOk s req a) : ChAnswerOk s' req a := by
@@ -720,7 +770,7 @@ theorem chPlanOk_of_shape {s : Server} (hg : GoodChannels s)
     (hA : ∀ id req basis a, A id req basis a → ChAnswerOk s req a) {p : Channels.WritePlan Unit}
     (hp : Channels.PlanShape (Pushed s) A p) : ChPlanOk s p := by
   rcases hp with ⟨g, recs, _, hgd, hh, hm, hrecs, hu, hst⟩ | ⟨req, basis, a, hAa, hreq, hform⟩
-  · refine .inr fun c hc hid => .inl ⟨hh, hm, g, recs, hgd, fun u hu' => ?_, hu, by rw [hst]⟩
+  · refine fun c hc hid => .inl ⟨hh, hm, g, recs, hgd, fun u hu' => ?_, hu, by rw [hst]⟩
     obtain ⟨c', hc', hid', e, he, rfl⟩ := hrecs u hu'
     rw [eq_of_id hg hc' hc (hid'.trans hid.symm)] at he
     exact ⟨e, he, rfl⟩
@@ -728,28 +778,27 @@ theorem chPlanOk_of_shape {s : Server} (hg : GoodChannels s)
     have hans := hA _ req basis a hAa
     rcases hform with ⟨pts, final, timeout, msgs, upd, content, rfl, hlt, hpe⟩ |
         ⟨pts, top, timeout, msgs, content, rfl, hpe⟩ | ⟨pts, top, msgs, content, rfl, hpe⟩
-    · cases hb : basis with
-      | none => exact .inl (by rw [hpe]; simp [Channels.differencePlan, hb])
-      | some g =>
-        refine .inr fun c hc hid => ?_
-        obtain ⟨c₀, hE, hfrom⟩ := hans c hc (by rw [hch]; exact hid)
-        obtain ⟨P, lim, hreq', hdiff⟩ := hfrom.1 pts final timeout msgs upd content rfl
-        have hP : P = g.pts := by
-          subst hreq'
-          simp only [Channels.ReqOk] at hreq
-          rw [hb] at hreq; simpa using hreq.2
-        subst hP
-        rw [hb] at hlt
-        refine .inr (.inl ⟨by rw [hpe]; rfl, c₀, g, max 1 lim, hE, by rw [hpe]; simp [Channels.differencePlan, hb],
-          by rw [hpe]; simpa [Channels.differencePlan] using hlt, ?_⟩)
-        rw [hpe]
-        simpa [Channels.differencePlan] using hdiff
-    · refine .inr fun c hc hid => ?_
+    · intro c hc hid
+      obtain ⟨c₀, hE, hfrom⟩ := hans c hc (by rw [hch]; exact hid)
+      obtain ⟨P, lim, hreq', hdiff⟩ := hfrom.1 pts final timeout msgs upd content rfl
+      have hP : P = (basis.map (·.pts)).getD 1 := by
+        subst hreq'
+        simp only [Channels.ReqOk] at hreq
+        exact hreq.2
+      subst hP
+      have hgd : p.guard = basis := by rw [hpe]; rfl
+      have hps : p.state.pts = pts := by rw [hpe]; rfl
+      have hpm : p.messages = msgs := by rw [hpe]; rfl
+      have hpu : p.updates = upd := by rw [hpe]; rfl
+      refine .inr (.inl ⟨by rw [hpe]; rfl, c₀, max 1 lim, hE, by rw [hgd, hps]; exact hlt, ?_⟩)
+      rw [hgd, hps, hpm, hpu]
+      exact hdiff
+    · intro c hc hid
       obtain ⟨c₀, hE, hfrom⟩ := hans c hc (by rw [hch]; exact hid)
       have hhole := hfrom.2.1 pts top timeout msgs content rfl
       refine .inr (.inr ⟨by rw [hpe]; rfl, c₀, top, hE, by rw [hpe]; rfl, ?_⟩)
       rw [hpe]; simpa [Channels.tooLongPlan] using hhole
-    · refine .inr fun c hc hid => ?_
+    · intro c hc hid
       obtain ⟨c₀, hE, hfrom⟩ := hans c hc (by rw [hch]; exact hid)
       have hhole := hfrom.2.2 pts top msgs content rfl
       refine .inr (.inr ⟨by rw [hpe]; rfl, c₀, top, hE, by rw [hpe]; rfl, ?_⟩)
@@ -848,73 +897,123 @@ theorem resetChannel_hole (cs : ChannelStore) (ch pts : Nat) (top : Option Nat) 
         | _, _ => cs.writeHole ch top : ChannelStore).message c x = _
     exact cs_topped_message _ ch top message c x
 
-/-- The account reset's write of a channel from a dialog the invariant vouches for keeps every channel agreeing. -/
-theorem resetChannel_storeOk {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (hs : StoreOk s cs)
-    {d : Nat × Nat × ResetTop} (hd : DialogOk s d) :
-    StoreOk s (cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) := by
+/-- The none arm (M8a): a channel without a state gets its top, a hole below it and the dialog's pts. -/
+theorem resetChannel_none (cs : ChannelStore) (ch pts : Nat) (top : Option Nat) (message : Option StoredMessage)
+    (hst : cs.state ch = none) :
+    (∀ c, (cs.resetChannel ch pts top message).state c =
+      if c = ch then some { pts, invalidated := none } else cs.state c) ∧
+    (∀ c x, (cs.resetChannel ch pts top message).inHole c x = (cs.writeHole ch top).inHole c x) ∧
+    (∀ c x, (cs.resetChannel ch pts top message).message c x =
+      if c = ch then (topPuts top message).foldl (fun acc q => if q.1 = x then some q.2 else acc)
+        ((cs.writeHole ch top).message c x)
+      else (cs.writeHole ch top).message c x) := by
+  unfold ChannelStore.resetChannel
+  rw [hst]
+  dsimp only
+  refine ⟨fun c => ?_, fun c x => ?_, fun c x => ?_⟩
+  · rw [cs_setState_state]
+    split
+    · rfl
+    · show (match top, message with
+        | some id, some m => { cs.writeHole ch top with messages := ((ch, id), m) :: ((cs.writeHole ch top).erase ch id).messages }
+        | _, _ => cs.writeHole ch top : ChannelStore).state c = _
+      split <;> rfl
+  · show (match top, message with
+        | some id, some m => { cs.writeHole ch top with messages := ((ch, id), m) :: ((cs.writeHole ch top).erase ch id).messages }
+        | _, _ => cs.writeHole ch top : ChannelStore).inHole c x = _
+    split <;> rfl
+  · show (match top, message with
+        | some id, some m => { cs.writeHole ch top with messages := ((ch, id), m) :: ((cs.writeHole ch top).erase ch id).messages }
+        | _, _ => cs.writeHole ch top : ChannelStore).message c x = _
+    exact cs_topped_message _ ch top message c x
+
+/-- The reset's write of the channel `d` names, by either arm that writes (its state, the hole below its top, the top),
+keeps every channel agreeing. -/
+theorem resetChannel_written {s : Server} (hg : GoodChannels s) {cs cs' : ChannelStore} (hs : StoreOk s cs)
+    {d : Nat × Nat × ResetTop} (hd : DialogOk s d) (inv : Option Nat)
+    (hstate : ∀ c, cs'.state c = if c = d.1 then some { pts := d.2.1, invalidated := inv } else cs.state c)
+    (hholes : ∀ c x, cs'.inHole c x = (cs.writeHole d.1 d.2.2.top).inHole c x)
+    (hmsgs : ∀ c x, cs'.message c x =
+      if c = d.1 then (topPuts d.2.2.top d.2.2.message).foldl (fun acc q => if q.1 = x then some q.2 else acc)
+        ((cs.writeHole d.1 d.2.2.top).message c x)
+      else (cs.writeHole d.1 d.2.2.top).message c x) : StoreOk s cs' := by
   intro c hc
   have gc := hg.each c hc
-  obtain ⟨st, hst, hle, hagree⟩ := hs c hc
   by_cases hcid : c.id = d.1
-  · rw [hcid] at hst
-    by_cases heq : st.pts = d.2.1
-    · have : cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message = cs := by
-        unfold ChannelStore.resetChannel; rw [hst]; simp [heq]
-      rw [this]; exact hs c hc
-    · obtain ⟨hstate, hholes, hmsgs⟩ := resetChannel_hole cs d.1 d.2.1 d.2.2.top d.2.2.message hst heq
-      obtain ⟨c₀, ⟨gc₀, hid0, more, hmore⟩, hpts, htop, hmsg⟩ := hd c hc hcid
-      refine ⟨_, by rw [hcid, hstate, if_pos rfl], by rw [hpts]; exact Earlier.pts_le ⟨gc₀, hid0, more, hmore⟩ gc,
-        fun id => ?_⟩
-      rw [hcid, hholes, hmsgs, if_pos rfl]
-      cases hin : (cs.writeHole d.1 d.2.2.top).inHole d.1 id
-      · right
-        simp only [hpts]
-        refine clause_extend gc₀ gc hmore (Nat.le_refl _)
-          (holeWrite_clause gc₀ cs d.1 d.2.2.top _ ?_ ?_ id hin)
-        · intro q hq
-          unfold topPuts at hq
-          split at hq
-          · rename_i t m ht hm
-            simp only [List.mem_singleton] at hq
-            subst hq
-            rw [ht] at htop; rw [hm] at hmsg
-            cases hl : c₀.messages.getLast? with
-            | none => rw [hl] at htop; cases htop
-            | some lm =>
-              rw [hl] at htop hmsg
-              simp only [Option.map_some, Option.some.injEq] at htop hmsg
-              subst htop hmsg
-              exact ⟨lm, List.mem_of_getLast? hl, rfl⟩
-          · cases hq
-        · intro t ht
-          rw [ht] at htop
-          refine ⟨htop.symm, ?_⟩
+  · obtain ⟨c₀, ⟨gc₀, hid0, more, hmore⟩, hpts, htop, hmsg⟩ := hd c hc hcid
+    refine .inr ⟨_, by rw [hcid, hstate, if_pos rfl], by rw [hpts]; exact Earlier.pts_le ⟨gc₀, hid0, more, hmore⟩ gc,
+      fun id => ?_⟩
+    rw [hcid, hholes, hmsgs, if_pos rfl]
+    cases hin : (cs.writeHole d.1 d.2.2.top).inHole d.1 id
+    · right
+      simp only [hpts]
+      refine clause_extend gc₀ gc hmore (Nat.le_refl _)
+        (holeWrite_clause gc₀ cs d.1 d.2.2.top _ ?_ ?_ id hin)
+      · intro q hq
+        unfold topPuts at hq
+        split at hq
+        · rename_i t m ht hm
+          simp only [List.mem_singleton] at hq
+          subst hq
+          rw [ht] at htop; rw [hm] at hmsg
           cases hl : c₀.messages.getLast? with
           | none => rw [hl] at htop; cases htop
           | some lm =>
             rw [hl] at htop hmsg
-            simp only [Option.map_some, Option.some.injEq] at htop
-            refine ⟨(t, StoredMessage.ofMessage lm), ?_, rfl⟩
-            unfold topPuts
-            rw [ht, hmsg]
-            simp
-      · exact .inl rfl
+            simp only [Option.map_some, Option.some.injEq] at htop hmsg
+            subst htop hmsg
+            exact ⟨lm, List.mem_of_getLast? hl, rfl⟩
+        · cases hq
+      · intro t ht
+        rw [ht] at htop
+        refine ⟨htop.symm, ?_⟩
+        cases hl : c₀.messages.getLast? with
+        | none => rw [hl] at htop; cases htop
+        | some lm =>
+          rw [hl] at htop hmsg
+          simp only [Option.map_some, Option.some.injEq] at htop
+          refine ⟨(t, StoredMessage.ofMessage lm), ?_, rfl⟩
+          unfold topPuts
+          rw [ht, hmsg]
+          simp
+    · exact .inl rfl
   · -- another channel
-    cases hstd : cs.state d.1 with
-    | none =>
-      have : cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message = cs.setState d.1 { pts := d.2.1, invalidated := none } := by
-        unfold ChannelStore.resetChannel; rw [hstd]
-      rw [this]
-      exact ⟨st, by rw [cs_setState_state, if_neg hcid]; exact hst, hle, hagree⟩
-    | some current =>
-      by_cases heq : current.pts = d.2.1
-      · have : cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message = cs := by
-          unfold ChannelStore.resetChannel; rw [hstd]; simp [heq]
-        rw [this]; exact hs c hc
-      · obtain ⟨hstate, hholes, hmsgs⟩ := resetChannel_hole cs d.1 d.2.1 d.2.2.top d.2.2.message hstd heq
-        refine ⟨st, by rw [hstate, if_neg hcid]; exact hst, hle, fun id => ?_⟩
-        rw [hholes, hmsgs, if_neg hcid, cs_writeHole_other_inHole cs hcid, cs_writeHole_other_message cs hcid]
-        exact hagree id
+    rcases hs c hc with ⟨hn, hm⟩ | ⟨st, hst, hle, hagree⟩
+    · refine .inl ⟨by rw [hstate, if_neg hcid]; exact hn, fun id => ?_⟩
+      rw [hmsgs, if_neg hcid, cs_writeHole_other_message cs hcid]; exact hm id
+    · refine .inr ⟨st, by rw [hstate, if_neg hcid]; exact hst, hle, fun id => ?_⟩
+      rw [hholes, hmsgs, if_neg hcid, cs_writeHole_other_inHole cs hcid, cs_writeHole_other_message cs hcid]
+      exact hagree id
+
+/-- The account reset's write of a channel from a dialog the invariant vouches for keeps every channel agreeing. -/
+theorem resetChannel_storeOk {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (hs : StoreOk s cs)
+    {d : Nat × Nat × ResetTop} (hd : DialogOk s d) :
+    StoreOk s (cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) := by
+  cases hst : cs.state d.1 with
+  | none =>
+    obtain ⟨h1, h2, h3⟩ := resetChannel_none cs d.1 d.2.1 d.2.2.top d.2.2.message hst
+    exact resetChannel_written hg hs hd none h1 h2 h3
+  | some current =>
+    by_cases heq : current.pts = d.2.1
+    · have : cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message = cs := by
+        unfold ChannelStore.resetChannel; rw [hst]; simp [heq]
+      rw [this]; exact hs
+    · obtain ⟨h1, h2, h3⟩ := resetChannel_hole cs d.1 d.2.1 d.2.2.top d.2.2.message hst heq
+      exact resetChannel_written hg hs hd _ h1 h2 h3
+
+/-- The reset's write of a channel its page leaves out (M8a): a hole only, so every channel still agrees. -/
+theorem resetUnlisted_storeOk {s : Server} {cs : ChannelStore} (hs : StoreOk s cs) (ch : Nat) (top : Option Nat) :
+    StoreOk s (cs.resetUnlisted ch top) := by
+  intro c hc
+  rcases hs c hc with h | ⟨st, hst, hle, hagree⟩
+  · exact .inl h
+  · refine .inr ⟨st, hst, hle, fun id => ?_⟩
+    rcases hagree id with hin | hcl
+    · left
+      unfold ChannelStore.inHole at hin
+      show (cs.holes ++ [(ch, some (max (top.getD 0) (cs.maxStoredId ch) + 1))]).any _ = true
+      rw [List.any_append, hin, Bool.true_or]
+    · exact .inr hcl
 
 theorem resetChannels_storeOk {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (hs : StoreOk s cs)
     (ds : List (Nat × Nat × ResetTop)) (hd : ∀ d ∈ ds, DialogOk s d) :
@@ -923,6 +1022,19 @@ theorem resetChannels_storeOk {s : Server} (hg : GoodChannels s) {cs : ChannelSt
   | nil => exact hs
   | cons d rest ih =>
     exact ih (resetChannel_storeOk hg hs (hd d (List.mem_cons_self ..))) (fun e he => hd e (List.mem_cons_of_mem _ he))
+
+/-- The reset's write of the channels its answer names (M8a: a listed one's state, top and hole; one left out a hole). -/
+theorem resetDialogs_storeOk {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (hs : StoreOk s cs)
+    (ds : List (Nat × Nat × ResetTop)) (hd : ∀ d ∈ ds, DialogOk s d) : StoreOk s (cs.resetDialogs ds) := by
+  unfold ChannelStore.resetDialogs
+  induction ds generalizing cs with
+  | nil => exact hs
+  | cons d rest ih =>
+    simp only [List.foldl_cons]
+    refine ih ?_ (fun e he => hd e (List.mem_cons_of_mem _ he))
+    split
+    · exact resetChannel_storeOk hg hs (hd d (List.mem_cons_self ..))
+    · exact resetUnlisted_storeOk hs _ _
 
 /-! ### The invariant -/
 
@@ -1064,14 +1176,20 @@ theorem store_resetTo_channels (store : Store) (tops : List ResetTop) (pts : Nat
     (store.resetTo tops pts).channels = store.channels := by
   unfold Store.resetTo
   dsimp only
-  show (tops.foldl (fun s t => (s.dropGhostTail t).putTop t) store).channels = _
+  show (tops.foldl (fun s t => if t.listed then (s.dropGhostTail t).putTop t else s) store).channels = _
   induction tops generalizing store with
   | nil => rfl
   | cons t rest ih =>
     simp only [List.foldl_cons]
     rw [ih]
-    unfold Store.putTop
-    split <;> rfl
+    split
+    · unfold Store.putTop
+      split <;> rfl
+    · rfl
+
+theorem store_firstLaunchTo_channels (store : Store) (tops : List ResetTop) (st : AccountState) :
+    (store.firstLaunchTo tops st).channels = store.channels :=
+  store_resetTo_channels store tops st.pts
 
 /-! ### Every step keeps the channel invariant -/
 
@@ -1119,6 +1237,50 @@ theorem chFeed_fold_server {α : Type} (w : World) (l : List α) (f : α → Cha
   induction l generalizing w with
   | nil => rfl
   | cons x rest ih => simp only [List.foldl_cons]; rw [ih, chFeed_server]
+
+/-- The reset's notices to the channel machine (M8a: the listed channels only). -/
+theorem chInv_chFeed_fold_ite {α : Type} {w : World} (hg : GoodChannels w.server) (inv : ChInv w) (l : List α)
+    (p : α → Bool) (f : α → Channels.Input Unit) (hp : ∀ x group source, f x ≠ .pushed group source)
+    (ha : ∀ x t req a, f x ≠ .answered t req a) :
+    ChInv (l.foldl (fun w x => if p x then w.chFeed (f x) else w) w) := by
+  induction l generalizing w with
+  | nil => exact inv
+  | cons x rest ih =>
+    simp only [List.foldl_cons]
+    split
+    · have hc := chInv_chFeed_plain hg inv (f x) (hp x) (ha x)
+      exact ih (by rw [chFeed_server]; exact hg) hc
+    · exact ih hg inv
+
+theorem channelsStarted_server (w : World) : w.channelsStarted.server = w.server := by
+  unfold World.channelsStarted; dsimp only; split
+  · rfl
+  · exact chFeed_server _ _
+
+/-- The channel machine starts (at the app's launch with a state, or at a first launch's write, M8a). -/
+theorem chInv_channelsStarted {w : World} (hg : GoodChannels w.server) (inv : ChInv w) : ChInv w.channelsStarted := by
+  unfold World.channelsStarted
+  dsimp only
+  have started : ChInv { w with chan := { w.chan with
+      core := some (Channels.initial { limit := w.limits.differenceSlice }) } } :=
+    ⟨inv.store, inv.pushes, fun c h => (by cases h; intro e he; cases he), inv.plans, inv.answers, inv.dialogs,
+      inv.plain⟩
+  split
+  · exact started
+  · refine chInv_chFeed_plain ?_ started _ ?_ ?_
+    · exact hg
+    · intro g src h; cases h
+    · intro t r a h; cases h
+
+theorem chanGrows_setDelivered_listed (s : Server) (l : List (Nat × Nat × ResetTop)) :
+    ChanGrows s (l.foldl (fun server d => if d.2.2.listed then server.setDelivered d.1 d.2.1 else server) s) := by
+  induction l generalizing s with
+  | nil => exact ChanGrows.refl s
+  | cons d rest ih =>
+    simp only [List.foldl_cons]
+    split
+    · exact (chanGrows_setDelivered s d.1 d.2.1).trans (ih _)
+    · exact ih s
 
 theorem chInv_askNamedResets {w : World} (hg : GoodChannels w.server) (cinv : ChInv w) :
     ChInv w.askNamedResets := by
@@ -1198,45 +1360,52 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
     · simp only [Option.some.injEq] at h; subst h
       unfold World.launched
       dsimp only
+      have fed : ChInv ({ w with core := some (Account.initial w.policy) }.feed .launched) :=
+        chInv_feed (same { w with core := some (Account.initial w.policy) } rfl rfl rfl) _
       split
-      · apply chInv_feed
-        exact ⟨cinv.store, cinv.pushes, fun c h => (by cases h; intro e he; cases he), cinv.plans, cinv.answers,
-          cinv.dialogs, cinv.plain⟩
-      · apply chInv_chFeed_plain (by rw [(feed_parts _ _).1]; exact hg)
-        · apply chInv_feed
-          exact ⟨cinv.store, cinv.pushes, fun c h => (by cases h; intro e he; cases he), cinv.plans, cinv.answers,
-            cinv.dialogs, cinv.plain⟩
-        · intro g src h; cases h
-        · intro t r a h; cases h
+      · exact chInv_channelsStarted (by rw [(feed_parts _ _).1]; exact hg) fed
+      · exact fed
     · cases h
-  | answerAccountReset i =>
+  | answerAccountReset i | answerFirstLaunch i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨x, _, rfl⟩ := h
-    have hgrow := chanGrows_setDelivered_fold w.server w.resetChannelDialogs
-    have base := chInv_grow hg (by simpa using hg') hgrow cinv
+    have hgrow := chanGrows_setDelivered_listed w.server w.resetChannelDialogs
+    have base := chInv_grow hg hg' hgrow cinv
     refine ⟨base.store, base.pushes, base.core, base.plans, base.answers, fun y hy d hd => ?_, base.plain⟩
     rcases List.mem_append.mp hy with hy | hy
     · exact base.dialogs y hy d hd
     · simp only [List.mem_singleton] at hy
       subst hy
       exact dialogOk_grow hgrow (dialogOk_resetChannelDialogs hg d hd)
-  | commitAccountReset i =>
+  | commitAccountReset i | commitFirstLaunch i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨x, _, rfl⟩ := h
-    refine chInv_chFeed_fold ?hg ?inv _ _ ?hp ?ha
-    case hg => exact hg
-    case hp => intro _ _ _ h; cases h
-    case ha => intro _ _ _ _ h; cases h
-    refine ⟨?_, cinv.pushes, cinv.core, cinv.plans, cinv.answers,
-      fun y hy d hd => cinv.dialogs y (List.mem_filter.mp hy).1 d hd, cinv.plain⟩
-    show StoreOk w.server (List.foldl _ w.store.channels _)
-    apply resetChannels_storeOk hg cinv.store
-    intro d hd
-    cases hf : w.chan.resetDialogs.find? (·.1 == x.1) with
-    | none => rw [hf] at hd; cases hd
-    | some y =>
-      rw [hf] at hd
-      exact cinv.dialogs y (List.mem_of_find?_eq_some hf) d hd
+    have hst : StoreOk w.server
+        (w.store.channels.resetDialogs (((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD [])) := by
+      apply resetDialogs_storeOk hg cinv.store
+      intro d hd
+      cases hf : w.chan.resetDialogs.find? (·.1 == x.1) with
+      | none => rw [hf] at hd; cases hd
+      | some y =>
+        rw [hf] at hd
+        exact cinv.dialogs y (List.mem_of_find?_eq_some hf) d hd
+    have hdl : ∀ y ∈ w.chan.resetDialogs.filter (·.1 != x.1), ∀ d ∈ y.2, DialogOk w.server d :=
+      fun y hy d hd => cinv.dialogs y (List.mem_filter.mp hy).1 d hd
+    split
+    · refine chInv_chFeed_fold_ite ?_ ?_ _ _ _ ?_ ?_
+      · first
+        | exact hg
+        | (split
+           · exact hg
+           · rw [channelsStarted_server]; exact hg)
+      · first
+        | exact ⟨hst, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain⟩
+        | (split
+           · exact ⟨hst, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain⟩
+           · exact chInv_channelsStarted hg ⟨hst, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain⟩)
+      · intro _ _ _ h; cases h
+      · intro _ _ _ _ h; cases h
+    · exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain⟩
   | extLaunch | extKill =>
     simp only [World.next] at h
     split at h
@@ -1440,7 +1609,7 @@ theorem chInv_initial {shape : Shape} (baseDate : Nat) (limits : Limits) (policy
     simp only [Server.make, List.mem_map] at hc
     obtain ⟨_, _, rfl⟩ := hc
     exact ⟨rfl, rfl, rfl⟩
-  refine ⟨fun c hc => ?_, fun x hx => (by cases hx), fun core h => (by cases h), fun t p h => (by cases h),
+  refine ⟨fun c hc => .inr ?_, fun x hx => (by cases hx), fun core h => (by cases h), fun t p h => (by cases h),
     fun t r a h => (by cases h), fun x hx => (by cases hx), fun x hx => (by cases hx)⟩
   obtain ⟨c', hc', hl⟩ := lookup_map_mem _ c hc
   refine ⟨_, hl, by rw [(hmk c' hc').1, (hmk c hc).1]; exact Nat.le_refl _, fun id => .inr ⟨fun _ => ?_, fun _ ⟨e, he, _⟩ => ?_⟩⟩
@@ -1451,10 +1620,20 @@ theorem chInv_initial {shape : Shape} (baseDate : Nat) (limits : Limits) (policy
     simp [ChannelStore.message, hf]
   · rw [(hmk c hc).2.1] at he; cases he
 
+/-- A fresh login's store holds no channel: every one is without a state (M8a). -/
+theorem chInv_fresh {shape : Shape} (baseDate : Nat) (limits : Limits) (policy : Account.Policy)
+    (ptsTotalLimit : Option Nat) (resetPage : Nat) :
+    ChInv (World.fresh shape baseDate limits policy ptsTotalLimit resetPage) :=
+  ⟨fun _ _ => .inl ⟨rfl, fun _ => rfl⟩, fun x hx => (by cases hx), fun core h => (by cases h),
+    fun t p h => (by cases h), fun t r a h => (by cases h), fun x hx => (by cases hx), fun x hx => (by cases hx)⟩
+
 theorem inv_chInv_of_reachable {w : World} (h : Reachable w) : Inv w ∧ ChInv w := by
   induction h with
   | initial shape baseDate limits policy ptsTotalLimit hnd _ _ =>
     exact ⟨inv_initial hnd baseDate limits policy ptsTotalLimit, chInv_initial baseDate limits policy ptsTotalLimit⟩
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage hnd _ _ =>
+    exact ⟨inv_fresh hnd baseDate limits policy ptsTotalLimit resetPage,
+      chInv_fresh baseDate limits policy ptsTotalLimit resetPage⟩
   | step hr s ih => exact ⟨inv_step ih.1 s, chInv_step ih.1 ih.2 (tooLongPos_of_reachable hr) s⟩
 
 theorem chInv_of_reachable {w : World} (h : Reachable w) : ChInv w := (inv_chInv_of_reachable h).2

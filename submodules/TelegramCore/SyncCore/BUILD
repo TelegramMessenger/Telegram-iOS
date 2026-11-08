@@ -181,6 +181,7 @@ lean_proof_check(
         "Proofs/World/ChannelInvariant.lean",
         "Proofs/World/Safety.lean",
         "Proofs/World/ChannelSafety.lean",
+        "Proofs/World/FirstLaunch.lean",
         "Proofs/World/LivenessInvariant.lean",
         "Proofs/World/LivenessCover.lean",
         "Proofs/World/LivenessCore.lean",
