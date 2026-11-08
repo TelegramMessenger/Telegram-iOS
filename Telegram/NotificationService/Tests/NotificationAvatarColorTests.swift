@@ -142,7 +142,7 @@ final class NotificationAvatarColorTests: XCTestCase {
     func testPeersWithoutAGradient() {
         let peer = TelegramUser(id: PeerId(namespace: .max, id: PeerId.Id._internalFromInt64Value(5)), accessHash: nil, firstName: "Alice", lastName: nil, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
         XCTAssertNil(notificationAvatarGradientIndex(peer: peer, availableReplyColors: self.noColorOptions))
-        XCTAssertEqual(avatarPlaceholderGrayscaleColors, calculateAvatarColors(context: nil, explicitColorIndex: nil, peerId: peer.id, nameColor: nil, icon: .none, theme: nil))
+        XCTAssertEqual(avatarPlaceholderGrayscaleColors, self.appColors(peer))
         XCTAssertNotEqual(notificationLettersAvatarCacheKey(letters: ["A"], gradientIndex: nil, isStory: false), notificationLettersAvatarCacheKey(letters: ["A"], gradientIndex: 0, isStory: false))
         XCTAssertEqual(notificationAvatarGradientIndex(peer: self.channel(3, isGroup: true, nameColor: PeerNameColor(rawValue: -3)), availableReplyColors: self.noColorOptions), 4)
     }
