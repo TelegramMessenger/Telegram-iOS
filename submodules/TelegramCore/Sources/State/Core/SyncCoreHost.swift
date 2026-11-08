@@ -1774,6 +1774,8 @@ final class SyncCoreHost {
             self.impl?.syncCoreWaitBeforeReset(self, token: token, n: n)
         case let .resetAccount(token, pts):
             self.impl?.syncCoreResetAccount(self, token: token, pts: pts)
+        case let .firstLaunchReset(token, state):
+            self.impl?.syncCoreFirstLaunchReset(self, token: token, state: state)
         case let .dispatch(token, events):
             self.impl?.syncCoreDispatch(self, token: token, events: syncCoreEvents(events))
         case let .endChain(token, events):

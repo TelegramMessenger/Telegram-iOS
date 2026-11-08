@@ -229,13 +229,24 @@ def backoffs (error : RequestError) := backoff error 26 polling.state (t 1)
 #guard (backoffs (.floodWait 30)).map (·.1) == (backoffs .transient).map (·.1)
 #guard (backoffs (.definite 500 "X")).map (·.1) == (backoffs .transient).map (·.1)
 
--- noInnerStateBootstrapsWithGetState (testNoInnerStateBootstrapsWithGetState)
+-- noInnerStateBootstrapsWithGetState (testNoInnerStateBootstrapsWithGetState): a first launch is an account reset that
+-- installs getState's whole state with the first page (M8a); the chain goes on with a poll from it.
 def bare := launch.state.step (.pollInputs (t 0) (pi none none))
 #guard bare.effects == #[.send (t 1) .getState]
 def gotState := bare.state.step (.answered (t 1) (.state s10))
-#guard gotState.effects == #[.commit (t 2) (initialStatePlan s10)]
-#guard initialStatePlan (H := Nat) s10 == { origin := .initialState, guard := .noState, sources := #[], merges := #[], messages := #[], updates := #[], updatesDate := none, state := some s10 }
-#guard (gotState.state.step (.committed (t 2) (.applied none false))).effects == #[.readPollInputs (t 3)]
+#guard gotState.effects == #[.firstLaunchReset (t 2) s10]
+def firstLaunched := gotState.state.step (.resetDone (t 2) (some s10))
+#guard firstLaunched.effects == #[.readPollInputs (t 3)] && firstLaunched.state.stored == some s10
+-- A first-launch reset that wrote nothing (no record) asks getState again after the backoff, never at once.
+def notWritten := gotState.state.step (.resetDone (t 2) none)
+#guard notWritten.effects == #[.startTimer (t 3) 200]
+#guard (notWritten.state.step (.timerFired (t 3))).effects == #[.send (t 4) .getState]
+#guard (feed notWritten.state [.timerFired (t 3), .answered (t 4) (.state s10), .resetDone (t 5) none]).effects ==
+  #[.send (t 4) .getState, .firstLaunchReset (t 5) s10, .startTimer (t 6) 400]
+-- A push while the first-launch reset runs commits nothing: its batch waits behind the reset and the poll after it.
+def pushDuringFirstLaunch := gotState.state.step (.pushed #[.withPts #[u 11] 50] 60)
+#guard pushDuringFirstLaunch.effects == #[]
+#guard (pushDuringFirstLaunch.state.step (.resetDone (t 2) (some s10))).effects == #[.readPollInputs (t 3)]
 
 -- relaunchKeepsTheRunningCommit
 def relaunched := batch11.state.step .launched
@@ -334,6 +345,9 @@ def extPolling := extLaunch.state.stepByPolicy (.pollInputs (t 0) (pi (some s10)
 -- extensionNoInnerStateEndsWithoutGetState: `.noInnerState`, no request.
 def extNoState := extLaunch.state.stepByPolicy (.pollInputs (t 0) (pi none none))
 #guard extNoState.effects == #[.status .idle] && extNoState.state.queue == []
+-- extensionNeverInstallsAFirstState: a getState answer (which it never asks for) ends its poll, with no reset (M8a).
+def extGotState := { bare.state with policy := { kind := .notificationExtension } }.stepByPolicy (.answered (t 1) (.state s10))
+#guard extGotState.effects == #[.status .idle] && extGotState.state.queue == []
 
 -- extensionTooLongEndsWithoutAReset (invariant 13): done, nothing written, no wait, no reset.
 def extTooLong := extPolling.state.stepByPolicy (.answered (t 1) (.differenceTooLong 500))

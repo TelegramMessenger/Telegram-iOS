@@ -653,12 +653,19 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   follows), the plan's merges, its state written once, `finalStateWithUpdates` with the plan's updates
   (`shouldPoll`/`missingUpdates` false: the machine decides the follow-up), then the replay
   (`.verified`). The executor reports `AccountFinalState.shouldPoll` as `forcesPoll` and `discard` as `discarded`. A
-  difference: `applyDifferenceAnswer`'s steps with the found states on a rejection. updates.getState's answer:
-  `changedState` into a record with no inner state yet; a record that has one is not written (`rejected`). A rejection
+  difference: `applyDifferenceAnswer`'s steps with the found states on a rejection. A rejection
   reads the stored state in the replay's own transaction. A plan an executor cannot run (a difference plan without its
-  request's state or its answer, an initial-state plan without its state: the machine makes neither) is answered
+  request's state or its answer: the machine makes none) is answered
   `rejected` with no state found, so the poll asks again rather than waiting for an answer that never comes. DEBUG builds
   assert after every applied commit that the stored state is the one the machine planned (the runtime audit).
+- **A first launch is an account reset** (M8a). Without an inner state the poll asks updates.getState, and its answer
+  is the effect `firstLaunchReset` (`syncCoreFirstLaunchReset`): `_internal_resetAccountState(…, installing:)`, the
+  reset's requests and its one transaction, which installs getState's whole state (pts, qts, date, seq) with the first
+  page, its channels' states included. It writes nothing unless the record is still there with no inner state (another
+  writer, or none); `resetDone` then reads what is stored, and the machine asks getState again after the backoff
+  (`min(5000, 200 · n)` ms) when there is still none. With a state stored, the chain goes on with a getDifference from
+  it, as after a reset. A push meanwhile waits behind the reset. The extension never asks getState (no stored state
+  ends its poll) and never runs this reset.
 - **Chain ends and channel resets** (decision 6; M3 Task 6, its chain-end rule superseded on 2026-11-02 by the owner:
   "Start after first slice"): a difference slice's commit hands the channels it named to the channel machine at once
   (`askChannelResets` → `resetAsked … true`, before the slice's `committed`), so their resets run beside the chain's
@@ -1820,7 +1827,9 @@ Requests per scenario, from the code and the harness's `requestNames`. Transacti
   info `resolveForumThreads` finds missing is taken from there (a `.ResetForumTopic`, or `threadInfos`) and not
   requested; one already stored is left as it is, as before (`AnswerForumTopicsTests`).
 - **`pollStateUpdateCompletion`:** 1 `help.test` each time the barrier reaches the head alone; it holds the head.
-- **Launch / `reset()`:** 1 getDifference chain; without an inner state, 1 `updates.getState` first.
+- **Launch / `reset()`:** 1 getDifference chain; without an inner state, first 1 `updates.getState`, then on the core
+  path the first-launch reset's requests (as `differenceTooLong`'s reset: `getDialogs` + `getPinnedDialogs`, a folder's
+  `getDialogs`, topics), before that chain.
 - **Long offline within `pts_total_limit`:** one getDifference per slice, each with its own snapshot, resolve, replay.
 - **`stateChangedMeanwhile` / refused difference replay:** +1 getDifference at once, no backoff (Q6).
 - **`differenceTooLong`:** at least 4: getDifference, `getDialogs` + `getPinnedDialogs`, the follow-up getDifference

@@ -58,6 +58,9 @@ theorem tokenOf_replayPrebuilt (s : State H) (f : H) : TokenOf s (.replayPrebuil
   intro t h; simp [Effect.token?] at h; exact h.symm
 theorem tokenOf_waitBeforeReset (s : State H) (n : Nat) : TokenOf s (.waitBeforeReset s.token n) := by
   intro t h; simp [Effect.token?] at h; exact h.symm
+theorem tokenOf_firstLaunchReset (s : State H) (st : AccountState) : TokenOf s (.firstLaunchReset s.token st) := by
+  simp [TokenOf, Effect.token?]
+
 theorem tokenOf_resetAccount (s : State H) (p : Nat) : TokenOf s (.resetAccount s.token p) := by
   intro t h; simp [Effect.token?] at h; exact h.symm
 theorem tokenOf_dispatch (s : State H) (ev : Array H) : TokenOf s (.dispatch s.token ev) := by
@@ -158,7 +161,6 @@ theorem freshFrom_onApplied (s : State H) (after : AfterCommit H) (events : Opti
     split
     · exact (freshFrom_start _).of_eq rfl
     · exact (freshFrom_endChain _ _).of_eq rfl
-  · exact (freshFrom_restart _ _).of_eq rfl
   · exact (freshFrom_start _).of_eq (by simp [insertEvents_nextToken, State.pop])
 
 theorem freshFrom_onNotWritten (s : State H) (after : AfterCommit H) (found : Option AccountState) :
@@ -166,7 +168,6 @@ theorem freshFrom_onNotWritten (s : State H) (after : AfterCommit H) (found : Op
   unfold State.onNotWritten
   dsimp only
   split
-  · exact (freshFrom_restart _ _).of_eq rfl
   · exact (freshFrom_restart _ _).of_eq rfl
   · exact (freshFrom_restart _ _).of_eq rfl
   · exact (freshFrom_start _).of_eq rfl
@@ -197,7 +198,7 @@ theorem freshFrom_onGetStateAnswer (s : State H) (failures : Nat) (a : Answer H)
     FreshFrom s.nextToken (s.onGetStateAnswer failures a) := by
   unfold State.onGetStateAnswer
   split
-  · exact freshFrom_commitForHead s _ _
+  · exact freshFrom_effectForHead s _ _ (tokenOf_firstLaunchReset s _)
   · exact freshFrom_retryForHead s _ _
 
 theorem freshFrom_onAnswered (s : State H) (a : Answer H) : FreshFrom s.nextToken (s.onAnswered a) := by
@@ -224,10 +225,18 @@ theorem freshFrom_onTimer (s : State H) : FreshFrom s.nextToken s.onTimer := by
   · exact freshFrom_effectForHead s _ _ (tokenOf_resetAccount s _)
   · exact freshFrom_none s
 
+theorem freshFrom_onFirstLaunchResetDone (s : State H) (st : Option AccountState) (f : Nat) :
+    FreshFrom s.nextToken (s.onFirstLaunchResetDone st f) := by
+  unfold State.onFirstLaunchResetDone
+  split
+  · exact (freshFrom_start _).of_eq rfl
+  · exact (freshFrom_retryForHead _ _ _).of_eq rfl
+
 theorem freshFrom_onResetDone (s : State H) (st : Option AccountState) : FreshFrom s.nextToken (s.onResetDone st) := by
   unfold State.onResetDone
   split
   · exact (freshFrom_start _).of_eq rfl
+  · exact freshFrom_onFirstLaunchResetDone s _ _
   · exact freshFrom_none s
 
 theorem freshFrom_onChainEnded (s : State H) (taken : Bool) : FreshFrom s.nextToken (s.onChainEnded taken) := by
@@ -628,7 +637,6 @@ theorem wf_onApplied (s : State H) (after : AfterCommit H) (events : Option H) (
     split
     · exact wf_start _ (wf_pushFront_pop _ _ h)
     · exact wf_endChain _ _ h
-  · exact wf_restart _ _ (wf_pop s h)
   · exact wf_start _ (wf_insertEvents _ _ (wf_pop s h))
 
 theorem wf_onNotWritten (s : State H) (after : AfterCommit H) (found : Option AccountState) (h : WF s) :
@@ -636,7 +644,6 @@ theorem wf_onNotWritten (s : State H) (after : AfterCommit H) (found : Option Ac
   unfold State.onNotWritten
   dsimp only
   split
-  · exact wf_restart _ _ (wf_pop s h)
   · exact wf_restart _ _ (wf_pop s h)
   · exact wf_restart _ _ (wf_pop s h)
   · exact wf_start _ (wf_pop s h)
@@ -664,7 +671,7 @@ theorem wf_onGetStateAnswer (s : State H) (failures : Nat) (a : Answer H) (h : W
     WF (s.onGetStateAnswer failures a).state := by
   unfold State.onGetStateAnswer
   split
-  · exact wf_commitForHead s _ _ h
+  · exact wf_effectForHead s _ _ h
   · exact wf_retryForHead s _ _ h
 
 theorem wf_onAnswered (s : State H) (a : Answer H) (h : WF s) : WF (s.onAnswered a).state := by
@@ -691,10 +698,18 @@ theorem wf_onTimer (s : State H) (h : WF s) : WF s.onTimer.state := by
   · exact wf_effectForHead s _ _ h
   · exact h
 
+theorem wf_onFirstLaunchResetDone (s : State H) (st : Option AccountState) (f : Nat) (h : WF s) :
+    WF (s.onFirstLaunchResetDone st f).state := by
+  unfold State.onFirstLaunchResetDone
+  split
+  · exact wf_start _ (wf_pushFront_pop s _ h)
+  · exact wf_retryForHead _ _ _ h
+
 theorem wf_onResetDone (s : State H) (st : Option AccountState) (h : WF s) : WF (s.onResetDone st).state := by
   unfold State.onResetDone
   split
   · exact wf_start _ (wf_pushFront_pop s _ h)
+  · exact wf_onFirstLaunchResetDone s _ _ h
   · exact h
 
 theorem wf_onChainEnded (s : State H) (taken : Bool) (h : WF s) : WF (s.onChainEnded taken).state := by

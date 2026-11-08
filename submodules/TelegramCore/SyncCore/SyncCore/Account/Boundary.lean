@@ -36,8 +36,6 @@ inductive Answer (H : Type) where
 inductive PlanOrigin where
   | batch
   | difference
-  /-- `updates.getState`'s answer, written without a stored state. -/
-  | initialState
   deriving DecidableEq, Repr, Inhabited
 
 /-- One transaction: store `messages`, interpret `updates` in order, then write `state` (invariant 18). A store whose
@@ -112,6 +110,9 @@ inductive Effect (H : Type) where
   | waitBeforeReset (token : Token) (n : Nat)
   /-- `_internal_resetAccountState` to `pts`. -/
   | resetAccount (token : Token) (pts : Nat)
+  /-- A first launch (no stored state): `_internal_resetAccountState` installing `state`, getState's answer, with the
+  first page, in one transaction that writes nothing unless the record has no state yet (M8a). -/
+  | firstLaunchReset (token : Token) (state : AccountState)
   /-- Deliver these events to `AccountStateEventHub`, in order (the host unions them). -/
   | dispatch (token : Token) (events : Array H)
   /-- Offer the chain's events to the channel-reset coordinator (`endDifferenceChain`). -/
@@ -128,8 +129,8 @@ inductive Effect (H : Type) where
 /-- The token whose result the effect comes back with, if it has one. -/
 def Effect.token? : Effect H → Option Token
   | .readPollInputs token | .send token _ | .commit token _ | .replayPrebuilt token _ | .startTimer token _
-  | .waitBeforeReset token _ | .resetAccount token _ | .dispatch token _ | .endChain token _ | .runCustom token _
-  | .probe token => some token
+  | .waitBeforeReset token _ | .resetAccount token _ | .firstLaunchReset token _ | .dispatch token _
+  | .endChain token _ | .runCustom token _ | .probe token => some token
   | .barrierPassed _ _ | .status _ => none
 
 /-- Who polls (`DifferencePolicy`): the app, or the notification extension (`standalonePollDifference`). -/

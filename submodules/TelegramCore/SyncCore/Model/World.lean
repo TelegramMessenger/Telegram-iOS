@@ -211,6 +211,9 @@ def World.performEffect (w : World) : Account.Effect Unit → World
     moved.withChannelsOf (moved.askAfterCommit plan committed.result)
   | .startTimer token _ | .waitBeforeReset token _ => { w with timers := w.timers ++ [token] }
   | .resetAccount token pts => { w with accountResets := w.accountResets ++ [(token, pts)] }
+  -- Unreachable while every world has a stored state (a first launch has none); M8a's fresh worlds give it its own
+  -- reset kind.
+  | .firstLaunchReset token st => { w with accountResets := w.accountResets ++ [(token, st.pts)] }
   | .dispatch token _ => { w with inbox := w.inbox ++ [.dispatched token none] }
   | .endChain token _ =>
     -- The chain is taken while the coordinator's context still waits for a reset its slices started (any named

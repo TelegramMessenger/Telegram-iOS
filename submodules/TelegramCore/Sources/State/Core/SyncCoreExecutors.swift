@@ -123,8 +123,6 @@ extension AccountStateManager.Impl {
             self.syncCoreCommitBatch(host, token: token, plan: plan)
         case .difference:
             self.syncCoreCommitDifference(host, token: token, plan: plan)
-        case .initialState:
-            self.syncCoreCommitInitialState(host, token: token, plan: plan)
         }
     }
 
@@ -340,33 +338,6 @@ extension AccountStateManager.Impl {
         }))
     }
 
-    /// updates.getState's answer, written into the stored record (`changedState`) when it has no inner state yet, as
-    /// the old path's poll does; a record that has one by now (another writer) or no record is not written.
-    private func syncCoreCommitInitialState(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreWritePlan) {
-        guard let plannedState = plan.state?.authorized else {
-            // `initialStatePlan` always sets it; answered as a difference plan without its guard is.
-            Logger.shared.log("State", "SyncCoreHost: an initial-state plan without its state")
-            host.feed(.committed(token: token, result: .rejected(found: nil)))
-            return
-        }
-        let queue = self.queue
-        let signal = self.postbox.transaction { transaction -> SyncCoreCommitResult in
-            guard let currentState = transaction.getState() as? AuthorizedAccountState else {
-                return .rejected(found: nil)
-            }
-            if let stored = currentState.state {
-                return .rejected(found: SyncCoreAccountState(stored))
-            }
-            transaction.setState(currentState.changedState(plannedState))
-            return .applied(events: nil, forcesPoll: false)
-        }
-        host.inFlight(token).set(signal.start(next: { [weak host] result in
-            queue.async {
-                host?.feed(.committed(token: token, result: result))
-            }
-        }))
-    }
-
     /// `replayPrebuilt`: `runReplayPrebuilt`'s replay; the caller's completion runs after the answer is fed,
     /// whatever the replay came to.
     func syncCoreReplayPrebuilt(_ host: SyncCoreHost, token: SyncCoreToken, box: SyncCorePrebuiltBox) {
@@ -419,13 +390,28 @@ extension AccountStateManager.Impl {
     func syncCoreResetAccount(_ host: SyncCoreHost, token: SyncCoreToken, pts: UInt64) {
         let replyPts = syncCoreValue(pts)
         Logger.shared.log("State", "SyncCoreHost: reset \(host.resetCount) to pts \(replyPts)")
+        self.syncCoreRunReset(host, token: token, pts: replyPts, keepsHigherStoredPts: true, installing: nil)
+    }
+
+    /// `firstLaunchReset state` (M8a): a first launch (no inner state stored) is the account reset installing getState's
+    /// whole state with the first page, in its one transaction. It writes nothing unless the record still has no inner
+    /// state; the machine then reads what is stored (none: getState again after the backoff).
+    func syncCoreFirstLaunchReset(_ host: SyncCoreHost, token: SyncCoreToken, state: SyncCoreAccountState) {
+        let installing = state.authorized
+        Logger.shared.log("State", "SyncCoreHost: first launch, a reset installing pts \(installing.pts), qts \(installing.qts), date \(installing.date), seq \(installing.seq)")
+        self.syncCoreRunReset(host, token: token, pts: installing.pts, keepsHigherStoredPts: false, installing: installing)
+    }
+
+    /// The reset's run on the core path, both kinds: the write, then the stored state read for the machine's projection,
+    /// and each channel the write moved as the channel machine's `storeChanged`.
+    private func syncCoreRunReset(_ host: SyncCoreHost, token: SyncCoreToken, pts replyPts: Int32, keepsHigherStoredPts: Bool, installing: AuthorizedAccountState.State?) {
         let postbox = self.postbox
         let queue = self.queue
         let moved = Atomic<Set<PeerId>>(value: Set())
         let chatListResetEpoch = self.chatListResetEpoch
         let openPeers = host.refsOpenPeers
         let skeletons = host.refsSkeletons
-        let reset = _internal_resetAccountState(postbox: postbox, network: self.network, accountPeerId: self.accountPeerId, pts: replyPts, keepsHigherStoredPts: true, wroteChannels: { channels in
+        let reset = _internal_resetAccountState(postbox: postbox, network: self.network, accountPeerId: self.accountPeerId, pts: replyPts, keepsHigherStoredPts: keepsHigherStoredPts, installing: installing, wroteChannels: { channels in
             // Inside the reset's transaction, which rebuilt the chat-list holes: a page sent before it writes nothing.
             let _ = moved.swap(channels)
             let _ = chatListResetEpoch.modify { $0 + 1 }

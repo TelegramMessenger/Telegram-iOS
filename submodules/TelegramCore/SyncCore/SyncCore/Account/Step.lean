@@ -33,7 +33,6 @@ inductive Op (H : Type) where
 inductive AfterCommit (H : Type) where
   | batch (followUp : FollowUp) (state : Option AccountState)
   | difference (isSlice : Bool) (events : Array H) (state : AccountState)
-  | getState (state : AccountState)
   | prebuilt
   deriving DecidableEq, Repr, Inhabited
 
@@ -48,6 +47,8 @@ inductive Running (H : Type) where
   /-- The wait before a reset to `pts` (`consecutiveResetDelay`). -/
   | resetWait (token : Token) (pts : Nat)
   | reset (token : Token) (pts : Nat)
+  /-- A first launch's reset, installing getState's answer; `failures`, the backoff's count if it writes nothing. -/
+  | firstLaunchReset (token : Token) (state : AccountState) (failures : Nat)
   /-- The coordinator's answer to the chain's end; the chain's events. -/
   | endChain (token : Token) (events : Array H)
   | dispatch (token : Token)
@@ -92,7 +93,8 @@ def initial (policy : Policy) : State H :=
 
 def Running.token : Running H → Token
   | .readInputs token | .timer token | .request token _ _ | .retry token _ _ | .commit token _ | .resetWait token _
-  | .reset token _ | .endChain token _ | .dispatch token | .custom token | .probe token => token
+  | .reset token _ | .firstLaunchReset token _ _ | .endChain token _ | .dispatch token | .custom token
+  | .probe token => token
 
 /-- The head is running and waits for `t`. -/
 def State.awaits (s : State H) (t : Token) : Bool :=
@@ -124,11 +126,6 @@ def differencePlan (basis : AccountState) : Answer H → Option (WritePlan H)
     some { origin := .difference, guard := .state basis, sources := #[content], merges := #[], messages, updates,
            updatesDate := none, state := some state }
   | _ => none
-
-/-- `updates.getState`'s answer, written without a stored state. -/
-def initialStatePlan (state : AccountState) : WritePlan H :=
-  { origin := .initialState, guard := .noState, sources := #[], merges := #[], messages := #[], updates := #[],
-    updatesDate := none, state := some state }
 
 def Answer.isSlice : Answer H → Bool
   | .differenceSlice .. => true
@@ -361,8 +358,10 @@ def State.onDifferenceAnswer (s : State H) (basis : AccountState) (limit : Optio
       if answer.isAuthKeyDuplicated then { s with resets := 0 }.endChain s.headEvents
       else s.retryForHead (.getDifference basis limit) (failures + 1)
 
+/-- getState's answer, asked only without a stored state: a first launch, run as the account reset that installs it
+with the first page (M8a). -/
 def State.onGetStateAnswer (s : State H) (failures : Nat) : Answer H → Stepped H
-  | .state state => s.commitForHead (initialStatePlan state) (.getState state)
+  | .state state => s.effectForHead (.firstLaunchReset s.token state failures) (.firstLaunchReset s.token state)
   | _ => s.retryForHead .getState (failures + 1)
 
 def State.onAnswered (s : State H) (answer : Answer H) : Stepped H :=
@@ -372,10 +371,18 @@ def State.onAnswered (s : State H) (answer : Answer H) : Stepped H :=
   | { running := some (.request _ .getState failures), .. } :: _ => s.onGetStateAnswer failures answer
   | _ => Stepped.none s
 
+/-- The first-launch reset ended (M8a): with a state stored, the chain goes on with a poll from it, as after a reset;
+with none (no record, so it wrote nothing), getState again after the backoff, never at once. -/
+def State.onFirstLaunchResetDone (s : State H) (stored : Option AccountState) (failures : Nat) : Stepped H :=
+  match stored with
+  | some _ => ({ s.pop with stored, resets := 0 }.pushFront (.fetchDifference s.headEvents)).start
+  | none => { s with stored := none }.retryForHead .getState (failures + 1)
+
 /-- The reset ended: the chain goes on with a poll at the head, from the state the store now holds. -/
 def State.onResetDone (s : State H) (stored : Option AccountState) : Stepped H :=
   match s.queue with
   | { running := some (.reset _ _), .. } :: _ => ({ s.pop with stored }.pushFront (.fetchDifference s.headEvents)).start
+  | { running := some (.firstLaunchReset _ _ failures), .. } :: _ => s.onFirstLaunchResetDone stored failures
   | _ => Stepped.none s
 
 /-- The restart arm: the chain's events so far go in, then a new poll replaces the queue at once (Q6). -/
@@ -399,7 +406,6 @@ def State.onApplied (s : State H) (after : AfterCommit H) (events : Option H) (f
     let advanced := { s with stored := some state, resets := 0 }
     if isSlice then (advanced.pop.pushFront (.fetchDifference (gathered ++ events.toArray))).start
     else advanced.endChain (gathered ++ events.toArray)
-  | .getState state => { s.pop with stored := some state, resets := 0 }.restart s.headEvents
   | .prebuilt => (s.pop.insertEvents events.toArray).start
 
 /-- A commit that wrote nothing (`rejected` with the state found, or `discarded` with the projection kept). -/
@@ -408,7 +414,6 @@ def State.onNotWritten (s : State H) (after : AfterCommit H) (stored : Option Ac
   match after with
   | .batch .. => popped.restart #[]
   | .difference _ gathered _ => { popped with resets := 0 }.restart gathered
-  | .getState _ => { popped with resets := 0 }.restart #[]
   | .prebuilt => popped.start
 
 def State.onCommitted (s : State H) (result : CommitResult H) : Stepped H :=
@@ -545,7 +550,9 @@ def State.extensionOnAnswered (s : State H) (answer : Answer H) : Stepped H :=
   match s.queue with
   | { running := some (.request _ (.getDifference basis limit) failures), .. } :: _ =>
     s.extensionOnDifferenceAnswer basis limit failures answer
-  | { running := some (.request _ .getState failures), .. } :: _ => s.onGetStateAnswer failures answer
+  -- It never asks getState (no stored state ends its poll), so an answer to one ends its poll too: it never runs a first
+  -- launch's reset (M8a).
+  | { running := some (.request _ .getState _), .. } :: _ => s.extensionEnd
   | _ => Stepped.none s
 
 /-- A difference's commit: a slice goes on, the last one ends the poll; one not written polls again. -/

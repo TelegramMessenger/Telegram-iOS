@@ -195,7 +195,8 @@ final class SyncCoreRecorder {
 
     private func recorded(_ effect: SyncCoreEffect) -> SyncCoreEffect {
         switch effect {
-        case .readPollInputs, .send, .startTimer, .waitBeforeReset, .resetAccount, .runCustom, .probe, .status:
+        case .readPollInputs, .send, .startTimer, .waitBeforeReset, .resetAccount, .firstLaunchReset, .runCustom, .probe,
+            .status:
             return effect
         case let .commit(token, plan):
             var plan = plan

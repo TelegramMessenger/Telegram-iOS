@@ -15,11 +15,11 @@ open SyncCore SyncCore.Account
 variable {H : Type}
 
 def _root_.SyncCore.Account.Running.isReset : Running H → Bool
-  | .resetWait .. | .reset .. => true
+  | .resetWait .. | .reset .. | .firstLaunchReset .. => true
   | _ => false
 
 def _root_.SyncCore.Account.Effect.isReset : Effect H → Bool
-  | .waitBeforeReset .. | .resetAccount .. => true
+  | .waitBeforeReset .. | .resetAccount .. | .firstLaunchReset .. => true
   | _ => false
 
 /-- No entry runs a reset's wait or the reset. -/
@@ -293,13 +293,9 @@ theorem clean_onResetDone (s : State H) (st : Option AccountState) (h : RF s) : 
   split
   · rename_i hq
     exact absurd (h _ (hq ▸ List.mem_cons_self ..) _ rfl) (by simp [Running.isReset])
+  · rename_i hq
+    exact absurd (h _ (hq ▸ List.mem_cons_self ..) _ rfl) (by simp [Running.isReset])
   · exact clean_none s h
-
-theorem clean_onGetStateAnswer (s : State H) (f : Nat) (a : Answer H) (h : RF s) : Clean (s.onGetStateAnswer f a) := by
-  unfold State.onGetStateAnswer
-  split
-  · exact clean_commitForHead s _ _ h
-  · exact clean_retryForHead s _ _ h
 
 theorem clean_onApplied_shared (s : State H) (after : AfterCommit H) (ev : Option H) (fp : Bool) (h : RF s) :
     Clean (s.onApplied after ev fp) := by
@@ -309,14 +305,12 @@ theorem clean_onApplied_shared (s : State H) (after : AfterCommit H) (ev : Optio
   · split
     · exact clean_start _ (rf_pushFront _ _ (rf_pop _ h))
     · exact clean_endChain _ _ h
-  · exact clean_restart _ _ (rf_pop s h)
   · exact clean_start _ (rf_insertEvents _ _ (rf_pop s h))
 
 theorem clean_onNotWritten (s : State H) (after : AfterCommit H) (st : Option AccountState) (h : RF s) :
     Clean (s.onNotWritten after st) := by
   unfold State.onNotWritten
   split
-  · exact clean_restart _ _ (rf_pop s h)
   · exact clean_restart _ _ (rf_pop s h)
   · exact clean_restart _ _ (rf_pop s h)
   · exact clean_start _ (rf_pop s h)
@@ -404,7 +398,7 @@ theorem clean_extensionOnAnswered (s : State H) (a : Answer H) (h : RF s) : Clea
   unfold State.extensionOnAnswered
   split
   · exact clean_extensionOnDifferenceAnswer s _ _ _ _ h
-  · exact clean_onGetStateAnswer s _ _ h
+  · exact clean_extensionEnd s h
   · exact clean_none s h
 
 theorem clean_extensionOnCommitted (s : State H) (r : CommitResult H) (h : RF s) :

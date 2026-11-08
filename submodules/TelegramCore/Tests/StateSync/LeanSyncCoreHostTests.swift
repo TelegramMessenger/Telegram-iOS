@@ -399,6 +399,142 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertEqual(self.fixture.accountState()?.state?.pts, 600)
     }
 
+    // MARK: - M8a: a first launch is an account reset
+
+    private var firstLaunchState: Api.updates.State {
+        return StateSyncApi.state(pts: 300, qts: 7, date: self.baseDate, seq: 20)
+    }
+
+    /// getState, the first page (`page`, or the held one) and the pinned chats as a first launch asks them, and every
+    /// getDifference empty.
+    private func scriptFirstLaunch(page: Api.messages.Dialogs?) {
+        self.server.on(Name.getState, .result(self.firstLaunchState))
+        if let page {
+            self.server.on(Name.getDialogs, .result(page))
+        } else {
+            self.server.on(Name.getDialogs, .hold)
+        }
+        self.server.on(Name.getPinnedDialogs, .result(StateSyncApi.peerDialogs(state: self.firstLaunchState)))
+        self.server.always(Name.getDifference, { _ in .result(StateSyncApi.differenceEmpty(date: self.baseDate + 5, seq: 20)) })
+    }
+
+    private func includedInChatList(_ peerId: PeerId) -> Bool {
+        return (self.fixture.transaction { $0.getPeerChatListIndex(peerId) } ?? nil) != nil
+    }
+
+    /// M8a: a first launch (a record with no inner state) is an account reset that installs getState's whole state with
+    /// the first page in one transaction. The page's channel takes its state from its dialog, so it is never polled from
+    /// pts 1, and the chain polls once, from the installed state.
+    func testAFirstLaunchInstallsTheWholeStateAndPageOneInOneTransaction() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptFirstLaunch(page: self.channelPage(pts: 70))
+        self.server.always(Name.getChannelDifference, { _ in .result(StateSyncApi.channelDifferenceEmpty(pts: 70)) })
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        self.isUpdating.wait { $0.last == false }
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.fixture.accountState()?.state, self.state(pts: 300, qts: 7, date: self.baseDate + 5, seq: 20))
+        let channel = StateSyncFixture.channelPeerId(301)
+        XCTAssertEqual(self.fixture.channelState(channel)?.pts, 70)
+        XCTAssertTrue(self.includedInChatList(channel))
+        let polls = self.server.requests.filter { $0.name == Name.getChannelDifference }
+        XCTAssertFalse(polls.contains { $0.payload == self.channelDifferencePayload(channelId: 301, pts: 1) }, "log: \(self.server.requestNames)")
+        let names = self.server.requestNames.filter { $0 != Name.getChannelDifference }
+        XCTAssertEqual(names.first, Name.getState, "log: \(names)")
+        XCTAssertEqual(names.filter { $0 == Name.getDifference }.count, 1, "log: \(names)")
+        XCTAssertEqual(names.last, Name.getDifference, "log: \(names)")
+    }
+
+    /// M8a, Review Focus 1: a manager released while the first-launch reset's page is in flight writes nothing (the
+    /// record keeps no inner state), and the next manager starts the first launch over with getState.
+    func testAKillBeforeTheFirstLaunchResetCommitsLeavesAFreshStore() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptFirstLaunch(page: nil)
+        var manager: AccountStateManager? = self.makeManager()
+        manager?.reset()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs))
+        self.server.flush()
+        weak var weakManager = manager
+        manager = nil
+        XCTAssertNil(weakManager)
+        XCTAssertNil(self.fixture.accountState()?.state)
+
+        self.scriptFirstLaunch(page: StateSyncApi.dialogs())
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        self.isUpdating.wait { $0.last == false }
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getState }.count, 2, "log: \(self.server.requestNames)")
+        XCTAssertEqual(self.fixture.accountState()?.state, self.state(pts: 300, qts: 7, date: self.baseDate + 5, seq: 20))
+    }
+
+    /// M8a, Review Focus 2: a record with no inner state over a store that is not empty (an install that ran today's first
+    /// launch partway: a chat stored, no state) lands what a reset leaves: the stored chat the page does not list is
+    /// excluded, its history goes under a hole, and the state is installed.
+    func testAFirstLaunchResetOverAStoreThatIsNotEmpty() {
+        let user = self.seedUserChat(200)
+        self.fixture.storeMessage(peerId: user, id: 10, timestamp: self.baseDate, authorId: user, text: "stored")
+        self.fixture.seedAccount(state: nil)
+        self.scriptFirstLaunch(page: self.channelPage(pts: 70))
+        self.server.always(Name.getChannelDifference, { _ in .result(StateSyncApi.channelDifferenceEmpty(pts: 70)) })
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        self.isUpdating.wait { $0.last == false }
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
+        XCTAssertFalse(self.includedInChatList(user))
+        XCTAssertTrue(self.fixture.holes(peerId: user).contains(10))
+        XCTAssertTrue(self.includedInChatList(StateSyncFixture.channelPeerId(301)))
+    }
+
+    /// M8a, Review Focus 4: a first-launch reset that writes nothing (the record is gone by the time it writes) asks
+    /// getState again only after the backoff (200 ms for the first miss), never at once.
+    func testAFirstLaunchResetThatWritesNothingAsksGetStateAgainAfterTheBackoff() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptFirstLaunch(page: nil)
+        self.server.always(Name.getState, { _ in .result(self.firstLaunchState) })
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs))
+        let _ = self.fixture.transaction { transaction -> Void in
+            transaction.setState(UnauthorizedAccountState(isTestingEnvironment: false, masterDatacenterId: 2, contents: .empty))
+        }
+        XCTAssertTrue(self.server.release(Name.getDialogs, with: .result(StateSyncApi.dialogs())))
+
+        XCTAssertFalse(self.server.waitForRequest(Name.getState, count: 2, timeout: 0.15), "getState again before the backoff: \(self.server.requestNames)")
+        XCTAssertTrue(self.server.waitForRequest(Name.getState, count: 2, timeout: 5.0), "no getState after the backoff: \(self.server.requestNames)")
+        XCTAssertNil(self.fixture.accountState())
+    }
+
+    /// M8a, Review Focus 3: a push delivered while the first-launch reset's page is in flight commits nothing before the
+    /// reset (the record keeps no inner state); its message is stored after it. The page lists the chat (a chat the
+    /// reset leaves out asks for its dialog first, `messages.getPeerDialogs`, as after any reset).
+    func testAnAccountPushDuringAFirstLaunchCommitsNothingBeforeIt() {
+        let user = self.seedUserChat(200)
+        self.fixture.seedAccount(state: nil)
+        self.scriptFirstLaunch(page: nil)
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs))
+
+        self.server.push(StateSyncApi.updateShortMessage(id: 101, userId: 200, pts: 301, date: self.baseDate + 2))
+        self.managerQueueRoundTrip()
+        XCTAssertNil(self.fixture.accountState()?.state)
+        XCTAssertNil(self.fixture.message(self.messageId(user, 101)))
+
+        let page = StateSyncApi.dialogs(dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerUser(200), topMessage: 100)],
+            messages: [StateSyncApi.privateMessage(id: 100, peerUserId: 200, fromUserId: 200, date: self.baseDate)],
+            users: [StateSyncApi.user(id: 200)])
+        XCTAssertTrue(self.server.release(Name.getDialogs, with: .result(page)))
+        self.waitForNotification(of: self.messageId(user, 101))
+        self.drainOperationQueue()
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 301)
+        XCTAssertNotNil(self.fixture.message(self.messageId(user, 101)))
+    }
+
     // MARK: - M4 Task 8: the batch's snapshot
 
     /// M3's follow-up 2: a push whose channel post comes from a user that neither the store nor the push has applies
