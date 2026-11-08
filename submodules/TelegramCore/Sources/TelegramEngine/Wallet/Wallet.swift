@@ -401,7 +401,7 @@ extension WalletTransaction {
     }
 }
 
-private func tonApiRequestError(_ error: MTRpcError) -> TonApiRequestError {
+func tonApiRequestError(_ error: MTRpcError) -> TonApiRequestError {
     return TonApiRequestError(code: error.errorCode, description: error.errorDescription)
 }
 

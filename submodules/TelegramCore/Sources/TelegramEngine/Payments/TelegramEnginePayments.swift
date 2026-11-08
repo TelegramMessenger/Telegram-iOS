@@ -228,6 +228,22 @@ public extension TelegramEngine {
             return _internal_requestStarGiftOnchainSalePayload(account: self.account, slug: slug, action: action)
         }
 
+        public func sendStarGiftOnchainOffer(slug: String, amount: Int64, duration: Int32, randomId: Int64) -> Signal<StarGiftOnchainOfferTransaction, TonApiRequestError> {
+            return _internal_sendStarGiftOnchainOffer(account: self.account, slug: slug, amount: amount, duration: duration, randomId: randomId)
+        }
+
+        public func acceptStarGiftOnchainOffer(offerMessageId: Int32) -> Signal<StarGiftOnchainOfferTransaction, TonApiRequestError> {
+            return _internal_acceptStarGiftOnchainOffer(account: self.account, offerMessageId: offerMessageId)
+        }
+
+        public func declineStarGiftOnchainOffer(offerMessageId: Int32) -> Signal<Never, TonApiRequestError> {
+            return _internal_declineStarGiftOnchainOffer(account: self.account, offerMessageId: offerMessageId)
+        }
+
+        public func cancelStarGiftOnchainOffer(offerMessageId: Int32) -> Signal<StarGiftOnchainOfferTransaction, TonApiRequestError> {
+            return _internal_cancelStarGiftOnchainOffer(account: self.account, offerMessageId: offerMessageId)
+        }
+
         public func cachedUniqueStarGift(slug: String) -> Signal<StarGift.UniqueGift?, NoError> {
             return _internal_cachedUniqueStarGift(account: self.account, slug: slug)
         }
