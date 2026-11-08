@@ -50,6 +50,14 @@ communication notification's title from the sender `INPerson`'s `displayName` an
 the title must show goes into the sender's name. `NotificationContent` is private, so keep such decisions in testable
 helpers.
 
+A peer's placeholder avatar (the gradient circle with its initials) takes its colour from one rule,
+`AvatarPlaceholderColors` (the peer's name colour, then its id), which `AvatarNode` and every extension that draws one
+use: the notification service extension, the Siri intents extension (the widgets' chat picker) and the chat widgets.
+`NotificationServiceTests` pins the rule against `AvatarNode`'s `calculateAvatarColors`; `//Telegram:IntentsExtensionTests`
+and `//Telegram:WidgetExtensionTests` render each extension's placeholder and read its gradient back
+(`AvatarPlaceholderColorsTestSupport`). A placeholder cached by its letters is keyed by its gradient too
+(`avatarPlaceholderCacheKey`).
+
 `//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests` covers
 `EditableTokenListPeerAlias`, the one decision a chat picker's token (e.g. Add Chats for a folder) uses for both its
 title and its avatar, so a Saved Messages token draws the Saved Messages icon rather than the account's photo.

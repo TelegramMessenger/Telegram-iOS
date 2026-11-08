@@ -16,3 +16,19 @@ swift_library(
         "//visibility:public",
     ],
 )
+
+# For the tests of the extensions that draw placeholders: which gradient a rendered placeholder has.
+swift_library(
+    name = "AvatarPlaceholderColorsTestSupport",
+    module_name = "AvatarPlaceholderColorsTestSupport",
+    testonly = True,
+    srcs = glob([
+        "TestSupport/**/*.swift",
+    ]),
+    deps = [
+        ":AvatarPlaceholderColors",
+    ],
+    visibility = [
+        "//visibility:public",
+    ],
+)

@@ -9,8 +9,8 @@ private extension UIColor {
 }
 
 /// The gradients of a peer's placeholder avatar (the circle with its initials), each `[bottom, top]`.
-/// `AvatarNode` and the Notification Service extension's notification avatars both pick one with
-/// `avatarPlaceholderGradientIndex`, so a peer without a photo has the same colour in the app and in its notifications.
+/// `AvatarNode` and the extensions that draw placeholders (notifications, Siri intents, widgets) all pick one with
+/// `avatarPlaceholderGradientIndex`, so a peer without a photo has the same colour everywhere.
 public let avatarPlaceholderGradientColors: [[UIColor]] = [
     [UIColor(rgb: 0xff516a), UIColor(rgb: 0xff885e)],
     [UIColor(rgb: 0xffa85c), UIColor(rgb: 0xffcd6a)],
@@ -81,6 +81,30 @@ public func avatarPlaceholderGradientIndex(peerId: EnginePeer.Id, nameColor: Pee
     } else {
         return abs(Int(clamping: peerId.id._internalGetInt64Value())) % avatarPlaceholderGradientColors.count
     }
+}
+
+/// The index into `avatarPlaceholderGradientColors` of `peer`'s placeholder as `AvatarNode` picks it, for a process
+/// without an `AccountContext`: presets above 13 take their colour from the account's reply colour options
+/// (`currentAvailableColorOptions(transaction:scope: .replies)`). Nil for a peer drawn gray.
+public func avatarPlaceholderGradientIndex(peer: EnginePeer, availableReplyColors: EngineAvailableColorOptions) -> Int? {
+    return avatarPlaceholderGradientIndex(peerId: peer.id, nameColor: peer.nameColor, presetMainColor: { color in
+        return avatarPlaceholderPresetMainColor(color, availableReplyColors: availableReplyColors)
+    })
+}
+
+/// The colours of a placeholder, `[bottom, top]`: the gradient of `gradientIndex`, or gray for none.
+public func avatarPlaceholderColors(gradientIndex: Int?) -> [UIColor] {
+    if let gradientIndex {
+        return avatarPlaceholderGradientColors[gradientIndex]
+    } else {
+        return avatarPlaceholderGrayscaleColors
+    }
+}
+
+/// The part of a cache key that identifies a rendered placeholder: peers with the same letters can have different
+/// gradients, so a placeholder cached by its letters alone would show one peer's colour for another.
+public func avatarPlaceholderCacheKey(letters: [String], gradientIndex: Int?) -> String {
+    return "\(gradientIndex.flatMap { "\($0)" } ?? "gray")-\(letters.joined(separator: ","))"
 }
 
 /// The main colour of a preset above 13 in the account's reply colour options, as `PeerNameColors.get(_:)`

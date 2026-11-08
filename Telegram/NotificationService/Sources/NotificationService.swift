@@ -363,17 +363,15 @@ private extension UIColor {
 
 /// The gradient of `peer`'s placeholder avatar, as the app's `AvatarNode` picks it (nil: none, drawn gray).
 func notificationAvatarGradientIndex(peer: Peer, availableReplyColors: EngineAvailableColorOptions) -> Int? {
-    return avatarPlaceholderGradientIndex(peerId: peer.id, nameColor: peer.nameColor, presetMainColor: { color in
-        return avatarPlaceholderPresetMainColor(color, availableReplyColors: availableReplyColors)
-    })
+    return avatarPlaceholderGradientIndex(peer: EnginePeer(peer), availableReplyColors: availableReplyColors)
 }
 
 /// The cache key of a placeholder avatar: peers with the same letters can have different colours.
 func notificationLettersAvatarCacheKey(letters: [String], gradientIndex: Int?, isStory: Bool) -> String {
-    return "lettersAvatar3-\(gradientIndex.flatMap { "\($0)" } ?? "gray")-\(letters.joined(separator: ","))\(isStory ? "-story" : "")"
+    return "lettersAvatar3-\(avatarPlaceholderCacheKey(letters: letters, gradientIndex: gradientIndex))\(isStory ? "-story" : "")"
 }
 
-private func avatarViewLettersImage(size: CGSize, peer: Peer, availableReplyColors: EngineAvailableColorOptions, letters: [String], isStory: Bool) -> UIImage? {
+func avatarViewLettersImage(size: CGSize, peer: Peer, availableReplyColors: EngineAvailableColorOptions, letters: [String], isStory: Bool) -> UIImage? {
     UIGraphicsBeginImageContextWithOptions(size, false, 2.0)
     let context = UIGraphicsGetCurrentContext()
 
@@ -385,13 +383,7 @@ private func avatarViewLettersImage(size: CGSize, peer: Peer, availableReplyColo
     }
     context?.clip()
 
-    let colors: [UIColor]
-    if let gradientIndex = notificationAvatarGradientIndex(peer: peer, availableReplyColors: availableReplyColors) {
-        colors = avatarPlaceholderGradientColors[gradientIndex]
-    } else {
-        colors = avatarPlaceholderGrayscaleColors
-    }
-    let colorsArray = colors.map(\.cgColor) as NSArray
+    let colorsArray = avatarPlaceholderColors(gradientIndex: notificationAvatarGradientIndex(peer: peer, availableReplyColors: availableReplyColors)).map(\.cgColor) as NSArray
     var locations: [CGFloat] = [1.0, 0.0]
     let gradient = CGGradient(colorsSpace: deviceColorSpace, colors: colorsArray, locations: &locations)!
 

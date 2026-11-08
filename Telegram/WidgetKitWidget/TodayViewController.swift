@@ -15,6 +15,7 @@ import SwiftSignalKit
 import TelegramCore
 import OpenSSLEncryptionProvider
 import WidgetItemsUtils
+import AvatarPlaceholderColors
 
 import GeneratedSources
 
@@ -136,6 +137,7 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
             }
             
             var result: [ParsedPeer] = []
+            let availableReplyColors = currentAvailableColorOptions(transaction: transaction, scope: .replies)
             
             for (peerId, _) in items {
                 guard let peer = transaction.getPeer(EnginePeer.Id(peerId)) else {
@@ -185,7 +187,7 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
                 
                 let widgetPeer = WidgetDataPeer(id: peer.id.toInt64(), name: name, lastName: lastName, letters: peer.displayLetters, avatarPath: smallestImageRepresentation(peer.profileImageRepresentations).flatMap { representation in
                     return postbox.mediaBox.resourcePath(representation.resource)
-                }, badge: badge, message: mappedMessage, isForum: isForum)
+                }, badge: badge, message: mappedMessage, isForum: isForum, placeholderGradientIndex: avatarPlaceholderGradientIndex(peer: EnginePeer(peer), availableReplyColors: availableReplyColors))
                 
                 result.append(ParsedPeer(accountId: accountId, accountPeerId: state.peerId.toInt64(), peer: widgetPeer))
             }
