@@ -24,9 +24,29 @@ import NewSessionInfoScreen
 import PresentationDataUtils
 import GlobalControlPanelsContext
 
+/// A row `.peers` mode lists above the chats.
+public enum ChatListNodeTopPeer: Equatable {
+    /// A suggested chat (the author of the message being replied to).
+    case peer(EnginePeer)
+    /// A channel's direct messages: the row shows the channel under a "Direct Messages" header, and choosing it
+    /// selects `monoforum`, the channel's direct-messages chat. The rest of the list then sits under a "Chats" header.
+    case channelDirectMessages(channel: EnginePeer, monoforum: EnginePeer)
+    
+    /// The peer that choosing the row selects.
+    public var selectedPeer: EnginePeer {
+        switch self {
+        case let .peer(peer):
+            return peer
+        case let .channelDirectMessages(_, monoforum):
+            return monoforum
+        }
+    }
+}
+
 public enum ChatListNodeMode {
     case chatList(appendContacts: Bool)
-    case peers(filter: ChatListNodePeersFilter, isSelecting: Bool, additionalCategories: [ChatListNodeAdditionalCategory], topPeers: [EnginePeer], chatListFilters: [ChatListFilter]?, displayAutoremoveTimeout: Bool, displayPresence: Bool)
+    /// `topPeers` are listed top to bottom, above the chats.
+    case peers(filter: ChatListNodePeersFilter, isSelecting: Bool, additionalCategories: [ChatListNodeAdditionalCategory], topPeers: [ChatListNodeTopPeer], chatListFilters: [ChatListFilter]?, displayAutoremoveTimeout: Bool, displayPresence: Bool)
     case peerType(type: [ReplyMarkupButtonRequestPeerType], hasCreate: Bool, excludedPeerIds: Set<EnginePeer.Id>, includeCommunities: Bool)
 }
 
@@ -391,6 +411,59 @@ public struct ChatListNodeState: Equatable {
     }
 }
 
+private func chatListModeHasChannelDirectMessages(_ mode: ChatListNodeMode) -> Bool {
+    if case let .peers(_, _, _, topPeers, _, _, _) = mode {
+        return topPeers.contains(where: { topPeer in
+            if case .channelDirectMessages = topPeer {
+                return true
+            } else {
+                return false
+            }
+        })
+    } else {
+        return false
+    }
+}
+
+private func chatListTopPeerItem(context: AccountContext, nodeInteraction: ChatListNodeInteraction, mode: ChatListNodeMode, topPeer: ChatListNodeTopPeer, presentationData: ChatListPresentationData) -> ListViewItem {
+    let displayPeer: EnginePeer
+    let header: ChatListSearchItemHeader?
+    switch topPeer {
+    case let .peer(peer):
+        displayPeer = peer
+        if chatListModeHasChannelDirectMessages(mode) {
+            header = ChatListSearchItemHeader(type: .chats, theme: presentationData.theme, strings: presentationData.strings, actionTitle: nil, action: nil)
+        } else {
+            header = nil
+        }
+    case let .channelDirectMessages(channel, _):
+        displayPeer = channel
+        header = ChatListSearchItemHeader(type: .text(presentationData.strings.ChannelMessages_Title, AnyHashable("channelDirectMessages")), theme: presentationData.theme, strings: presentationData.strings, actionTitle: nil, action: nil)
+    }
+    let selectedPeer = topPeer.selectedPeer
+    return ContactsPeerItem(
+        presentationData: ItemListPresentationData(theme: presentationData.theme, fontSize: presentationData.fontSize, strings: presentationData.strings, nameDisplayOrder: presentationData.nameDisplayOrder, dateTimeFormat: presentationData.dateTimeFormat),
+        sortOrder: presentationData.nameSortOrder,
+        displayOrder: presentationData.nameDisplayOrder,
+        context: context,
+        peerMode: .generalSearch(isSavedMessages: false),
+        peer: .peer(peer: displayPeer, chatPeer: displayPeer),
+        status: .none,
+        requiresPremiumForMessaging: false,
+        enabled: true,
+        selection: .none,
+        editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false),
+        index: nil,
+        header: header,
+        action: { _ in
+            nodeInteraction.peerSelected(selectedPeer, nil, nil, nil, false)
+        },
+        disabledAction: nil,
+        animationCache: nodeInteraction.animationCache,
+        animationRenderer: nodeInteraction.animationRenderer
+    )
+}
+
 private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatListNodeInteraction, location: ChatListControllerLocation, isPremium: Bool, filterData: ChatListItemFilterData?, chatListFilters: [ChatListFilter]?, mode: ChatListNodeMode, isPeerEnabled: ((EnginePeer) -> Bool)?, entries: [ChatListNodeViewTransitionInsertEntry], presentationData: ChatListPresentationData) -> [ListViewInsertItem] {
     return entries.map { entry -> ListViewInsertItem in
         switch entry.entry {
@@ -417,28 +490,8 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                     nodeInteraction.additionalCategorySelected(id)
                 }
             ), directionHint: entry.directionHint)
-        case let .TopPeer(_, peer):
-            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: ContactsPeerItem(
-                presentationData: ItemListPresentationData(theme: presentationData.theme, fontSize: presentationData.fontSize, strings: presentationData.strings, nameDisplayOrder: presentationData.nameDisplayOrder, dateTimeFormat: presentationData.dateTimeFormat),
-                sortOrder: presentationData.nameSortOrder,
-                displayOrder: presentationData.nameDisplayOrder,
-                context: context,
-                peerMode: .generalSearch(isSavedMessages: false),
-                peer: .peer(peer: peer, chatPeer: peer),
-                status: .none,
-                requiresPremiumForMessaging: false,
-                enabled: true,
-                selection: .none,
-                editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false),
-                index: nil,
-                header: nil,
-                action: { _ in
-                    nodeInteraction.peerSelected(peer, nil, nil, nil, false)
-                },
-                disabledAction: nil,
-                animationCache: nodeInteraction.animationCache,
-                animationRenderer: nodeInteraction.animationRenderer
-            ), directionHint: entry.directionHint)
+        case let .TopPeer(_, topPeer):
+            return ListViewInsertItem(index: entry.index, previousIndex: entry.previousIndex, item: chatListTopPeerItem(context: context, nodeInteraction: nodeInteraction, mode: mode, topPeer: topPeer, presentationData: presentationData), directionHint: entry.directionHint)
         case let .PeerEntry(peerEntry):
             let index = peerEntry.index
             let presentationData = peerEntry.presentationData
@@ -610,6 +663,8 @@ private func mappedInsertEntries(context: AccountContext, nodeInteraction: ChatL
                                 headerType = .chats
                             }
                             header = ChatListSearchItemHeader(type: headerType, theme: presentationData.theme, strings: presentationData.strings, actionTitle: nil, action: nil)
+                        } else if chatListModeHasChannelDirectMessages(mode) {
+                            header = ChatListSearchItemHeader(type: .chats, theme: presentationData.theme, strings: presentationData.strings, actionTitle: nil, action: nil)
                         }
                     default:
                         break
@@ -933,6 +988,8 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                                     headerType = .chats
                                 }
                                 header = ChatListSearchItemHeader(type: headerType, theme: presentationData.theme, strings: presentationData.strings, actionTitle: nil, action: nil)
+                            } else if chatListModeHasChannelDirectMessages(mode) {
+                                header = ChatListSearchItemHeader(type: .chats, theme: presentationData.theme, strings: presentationData.strings, actionTitle: nil, action: nil)
                             }
                         default:
                             break
@@ -1130,28 +1187,8 @@ private func mappedUpdateEntries(context: AccountContext, nodeInteraction: ChatL
                 } : nil), directionHint: entry.directionHint)
             case .HeaderEntry:
                 return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ChatListEmptyHeaderItem(), directionHint: entry.directionHint)
-            case let .TopPeer(_, peer):
-                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: ContactsPeerItem(
-                    presentationData: ItemListPresentationData(theme: presentationData.theme, fontSize: presentationData.fontSize, strings: presentationData.strings, nameDisplayOrder: presentationData.nameDisplayOrder, dateTimeFormat: presentationData.dateTimeFormat),
-                    sortOrder: presentationData.nameSortOrder,
-                    displayOrder: presentationData.nameDisplayOrder,
-                    context: context,
-                    peerMode: .generalSearch(isSavedMessages: false),
-                    peer: .peer(peer: peer, chatPeer: peer),
-                    status: .none,
-                    requiresPremiumForMessaging: false,
-                    enabled: true,
-                    selection: .none,
-                    editing: ContactsPeerItemEditing(editable: false, editing: false, revealed: false),
-                    index: nil,
-                    header: nil,
-                    action: { _ in
-                        nodeInteraction.peerSelected(peer, nil, nil, nil, false)
-                    },
-                    disabledAction: nil,
-                    animationCache: nodeInteraction.animationCache,
-                    animationRenderer: nodeInteraction.animationRenderer
-                ), directionHint: entry.directionHint)
+            case let .TopPeer(_, topPeer):
+                return ListViewUpdateItem(index: entry.index, previousIndex: entry.previousIndex, item: chatListTopPeerItem(context: context, nodeInteraction: nodeInteraction, mode: mode, topPeer: topPeer, presentationData: presentationData), directionHint: entry.directionHint)
             case let .AdditionalCategory(index: _, id, title, image, appearance, selected, presentationData):
                 var header: ChatListSearchItemHeader?
                 if case .peerType = mode {
