@@ -369,7 +369,8 @@ public final class ForwardAccessoryPanelNode: AccessoryPanelNode {
         self.originalText = text
         self.textNode.visibility = true
         
-        self.actionArea.accessibilityLabel = "\(title). \(self.strings.Conversation_ForwardFrom(authors).string).\n\(accessibilityText)"
+        // The text names the senders already ("<names>: <text>", "From: <names>"), or says that they are removed.
+        self.actionArea.accessibilityLabel = "\(title).\n\(accessibilityText)"
         
         let titleSize = self.titleNode.updateLayout(CGSize(width: bounds.size.width - leftInset - textLineInset - rightInset - textRightInset, height: bounds.size.height))
         self.titleNode.frame = CGRect(origin: CGPoint(x: leftInset + textLineInset, y: 7.0), size: titleSize)

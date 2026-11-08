@@ -94,6 +94,8 @@ public final class ChatMessageAccessibilityData {
     public let traits: UIAccessibilityTraits
     public let customActions: [ChatMessageAccessibilityCustomAction]?
     public let singleUrl: String?
+    /// Whether opening `singleUrl` asks first, as a tap on it does.
+    public let singleUrlConcealed: Bool
     /// The text's links (URLs and text links) when there are several: one VoiceOver custom action each, named by the
     /// link's text. A single link is `singleUrl`, opened by activating the message.
     public let links: [ChatMessageAccessibilityLink]
@@ -102,6 +104,7 @@ public final class ChatMessageAccessibilityData {
         var hint: String?
         var traits: UIAccessibilityTraits = []
         var singleUrl: String?
+        var singleUrlConcealed = false
         var links: [ChatMessageAccessibilityLink] = []
         
         var customActions: [ChatMessageAccessibilityCustomAction] = []
@@ -536,24 +539,38 @@ public final class ChatMessageAccessibilityData {
         
         for attribute in item.message.attributes {
             if let attribute = attribute as? TextEntitiesMessageAttribute {
+                // A link under a spoiler is neither read nor opened by a tap while the spoiler hides it.
+                let spoilerRanges = attribute.entities.compactMap { entity -> Range<Int>? in
+                    if case .Spoiler = entity.type {
+                        return entity.range
+                    }
+                    return nil
+                }
                 for entity in attribute.entities {
-                    let text = Range<String.Index>(NSRange(location: entity.range.lowerBound, length: entity.range.count), in: item.message.text).flatMap { range in
-                        let text = item.message.text[range].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if spoilerRanges.contains(where: { $0.overlaps(entity.range) }) {
+                        continue
+                    }
+                    let rawText = Range<String.Index>(NSRange(location: entity.range.lowerBound, length: entity.range.count), in: item.message.text).map { String(item.message.text[$0]) }
+                    let text = rawText.flatMap { rawText in
+                        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
                         return text.isEmpty ? nil : text
                     }
+                    // `concealed` as the tap path computes it (`ChatMessageTextBubbleContentNode`): a link whose text is
+                    // not its URL, or a text with a right-to-left override, asks before opening.
                     switch entity.type {
                         case .Url:
-                            if let text {
-                                links.append(ChatMessageAccessibilityLink(text: text, url: text, concealed: false))
+                            if let rawText, let text {
+                                links.append(ChatMessageAccessibilityLink(text: text, url: rawText, concealed: !doesUrlMatchText(url: rawText, text: rawText, fullText: item.message.text)))
                             }
                         case let .TextUrl(url):
-                            links.append(ChatMessageAccessibilityLink(text: text ?? url, url: url, concealed: !doesUrlMatchText(url: url, text: text ?? "", fullText: item.message.text)))
+                            links.append(ChatMessageAccessibilityLink(text: text ?? url, url: url, concealed: !doesUrlMatchText(url: url, text: rawText ?? "", fullText: item.message.text)))
                         default:
                             break
                     }
                 }
                 if links.count == 1 {
                     singleUrl = links[0].url
+                    singleUrlConcealed = links[0].concealed
                     links = []
                 }
             } else if let attribute = attribute as? ReplyMessageAttribute, let replyMessage = item.message.associatedMessages[attribute.messageId] {
@@ -635,6 +652,7 @@ public final class ChatMessageAccessibilityData {
         self.traits = traits
         self.customActions = customActions.isEmpty ? nil : customActions
         self.singleUrl = singleUrl
+        self.singleUrlConcealed = singleUrlConcealed
         self.links = links
     }
     

@@ -55,7 +55,8 @@ private final class ContentContainer: UIView {
 /// 0.001 (a 0.04 pt "Send"), its faded-out accessory buttons, and the hidden bot "Start" button that AXe listed in every
 /// chat. This keeps what the ASDK collector keeps (`_ASDisplayViewAccessiblity.mm`) except its culling to the visible
 /// rect (a glass chip scrolled out of view must stay reachable): shown views (not hidden, alpha at least 0.01, not
-/// `accessibilityElementsHidden`), elements and clipping containers only with a visible size, in reading order.
+/// `accessibilityElementsHidden`), elements and clipping containers only with a visible size, in reading order (by rows
+/// rather than its strict top-then-left).
 private func glassAccessibilityElements(_ views: [UIView]) -> [Any] {
     var shown: [(view: UIView, frame: CGRect)] = []
     for view in views {
@@ -72,15 +73,36 @@ private func glassAccessibilityElements(_ views: [UIView]) -> [Any] {
         }
         shown.append((view, frame))
     }
-    return shown.enumerated().sorted(by: { lhs, rhs in
+    // Reading order: rows from the top, each from the left. A view joins a row when they overlap vertically by at least
+    // half the shorter height, so a field grown to several lines reads between the buttons aligned to its last line.
+    let byTop = shown.enumerated().sorted(by: { lhs, rhs in
         if lhs.element.frame.minY != rhs.element.frame.minY {
             return lhs.element.frame.minY < rhs.element.frame.minY
         }
-        if lhs.element.frame.minX != rhs.element.frame.minX {
-            return lhs.element.frame.minX < rhs.element.frame.minX
-        }
         return lhs.offset < rhs.offset
-    }).map { $0.element.view }
+    })
+    var rows: [(minY: CGFloat, maxY: CGFloat, items: [(offset: Int, element: (view: UIView, frame: CGRect))])] = []
+    for item in byTop {
+        let frame = item.element.frame
+        if let last = rows.last {
+            let overlap = min(last.maxY, frame.maxY) - max(last.minY, frame.minY)
+            if overlap >= 0.0 && overlap >= 0.5 * min(frame.height, last.maxY - last.minY) {
+                rows[rows.count - 1] = (min(last.minY, frame.minY), max(last.maxY, frame.maxY), last.items + [item])
+                continue
+            }
+        }
+        rows.append((frame.minY, frame.maxY, [item]))
+    }
+    var result: [Any] = []
+    for row in rows {
+        result.append(contentsOf: row.items.sorted(by: { lhs, rhs in
+            if lhs.element.frame.minX != rhs.element.frame.minX {
+                return lhs.element.frame.minX < rhs.element.frame.minX
+            }
+            return lhs.offset < rhs.offset
+        }).map { $0.element.view })
+    }
+    return result
 }
 
 public class GlassBackgroundView: UIView {

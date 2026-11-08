@@ -39,6 +39,20 @@ final class GlassAccessibilityElementsTests: XCTestCase {
         XCTAssertEqual(self.labels(container.accessibilityElements), ["left", "right", "below"])
     }
 
+    func testViewsOnOneLineReadLeftToRightWhateverTheirHeight() {
+        let container = GlassBackgroundContainerView()
+        container.frame = CGRect(x: 0.0, y: 0.0, width: 400.0, height: 200.0)
+
+        // The input panel with a draft of three lines: the field starts higher than the buttons aligned to its last line.
+        container.contentView.addSubview(self.makeElement("send", frame: CGRect(x: 336.0, y: 100.0, width: 40.0, height: 40.0)))
+        container.contentView.addSubview(self.makeElement("field", frame: CGRect(x: 72.0, y: 60.0, width: 258.0, height: 80.0)))
+        container.contentView.addSubview(self.makeElement("attach", frame: CGRect(x: 26.0, y: 100.0, width: 40.0, height: 40.0)))
+        // A row of its own above them, overlapping the field by less than half its own height.
+        container.contentView.addSubview(self.makeElement("above", frame: CGRect(x: 200.0, y: 30.0, width: 40.0, height: 40.0)))
+
+        XCTAssertEqual(self.labels(container.accessibilityElements), ["above", "attach", "field", "send"])
+    }
+
     func testZeroSizeContainerIsKeptForItsChildren() {
         let container = GlassBackgroundContainerView()
         container.frame = CGRect(x: 0.0, y: 0.0, width: 400.0, height: 100.0)
