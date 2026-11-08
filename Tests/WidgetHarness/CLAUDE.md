@@ -81,6 +81,7 @@ One leading dash (`--widget-set` is ignored silently).
 | `-harness-can-query` | `on` (every widget message has the server's `can_query`; no bubble shows a network marker since 2026-10-29) | off |
 | `-harness-background-query` | `on` (every widget message also has `background_query`: requests without a tap, as in the private chat with the bot) | off |
 | `-harness-chat` | `bot` (the chat is with a bot, "Harness Bot": with `-harness-side incoming`, a bot's media, which otherwise gets the share button) | a user |
+| `-harness-forwarded` | `on` (every widget message is a forward from "Widget Bot": the bubble's "Forwarded from" header over the widget) | off |
 | `-harness-text-size` | Settings ▸ Appearance ▸ Text Size as `PresentationFontSize`'s raw value (0 extra small … 4 extra large, 5 extra large ×2, 6 medium) | the context's |
 
 A hosted (Tier 1) test calls `WidgetHarnessRootViewController.reload(options:)` instead.
