@@ -271,7 +271,7 @@ public protocol WallpaperBackgroundNode: ASDisplayNode {
     func makeBubbleBackground(for type: WallpaperBubbleType) -> WallpaperBubbleBackgroundNode?
     func makeFreeBackground() -> PortalView?
 
-    // How far the bubble backgrounds' portal sources reach past this node's bounds (zero by default). A portal
+    // How far the bubble backgrounds' portal sources reach past this node's bounds (zero until a host sets them). A portal
     // draws only what lies inside its source, so a host whose bubbles can leave the wallpaper's area — a context
     // menu preview lifted out of a chat embedded in a profile pane — extends the sources to where they can go.
     // Inside the bounds a bubble draws the same wallpaper region as before; past them, its edge.
