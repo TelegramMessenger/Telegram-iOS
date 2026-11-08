@@ -388,13 +388,37 @@ theorem resetChannel_owed (cs : ChannelStore) (ch pts : Nat) (top : Option Nat) 
   · split
     · rfl
     · dsimp only; split <;> rfl
-  · rfl
+  · dsimp only; split <;> rfl
 
 theorem resetFold_owed (ds : List (Nat × Nat × ResetTop)) : ∀ cs : ChannelStore,
     (ds.foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) cs).owed = cs.owed := by
   induction ds with
   | nil => intro cs; rfl
   | cons d rest ih => intro cs; simp only [List.foldl_cons]; rw [ih, resetChannel_owed]
+
+/-- The reset's write of the channels its answer names leaves the owed resets (M8a: the listed and the left out). -/
+theorem resetDialogs_owed (ds : List (Nat × Nat × ResetTop)) : ∀ cs : ChannelStore, (cs.resetDialogs ds).owed = cs.owed := by
+  induction ds with
+  | nil => intro cs; rfl
+  | cons d rest ih =>
+    intro cs
+    unfold ChannelStore.resetDialogs at ih ⊢
+    simp only [List.foldl_cons]
+    rw [ih]
+    split
+    · exact resetChannel_owed ..
+    · rfl
+
+/-- The reset's answer marks only the listed channels delivered: the server's channels stay. -/
+theorem ids_setDelivered_foldIte (s : Server) (l : List (Nat × Nat × ResetTop)) :
+    IdsKeep s (l.foldl (fun server d => if d.2.2.listed then server.setDelivered d.1 d.2.1 else server) s) := by
+  induction l generalizing s with
+  | nil => rfl
+  | cons d rest ih =>
+    simp only [List.foldl_cons]
+    split
+    · exact IdsKeep.trans (setDelivered_ids s d.1 d.2.1) (ih _)
+    · exact ih _
 
 theorem chFeed_fields (w : World) (i : Channels.Input Unit) : (w.chFeed i).chan.requests = w.chan.requests ∧
     (w.chFeed i).chan.inbox = w.chan.inbox ∧ (w.chFeed i).chan.timers = w.chan.timers ∧
@@ -481,6 +505,61 @@ theorem all_foldStore {α : Type} (l : List α) (f : α → ChannelId) (g : α �
       (fun _ h => by cases h) (fun _ _ h => by cases h)
     exact ih _ L' M' hok'
 
+/-- The host tells the channel machine about the channels its write set (the listed ones). -/
+theorem all_foldIte {α : Type} (l : List α) (p : α → Bool) (f : α → ChannelId) (g : α → Option Channels.ChannelState) :
+    ∀ W, CL W → CM W → (∀ cs, W.chan.core = some cs → Channels.StateOk (fun _ _ => True) cs) →
+      CM (l.foldl (fun w d => if p d then w.chFeed (.storeChanged (f d) (g d)) else w) W) := by
+  induction l with
+  | nil => intro W _ M _; exact M
+  | cons d rest ih =>
+    intro W L M hok
+    simp only [List.foldl_cons]
+    by_cases hp : p d = true
+    · rw [if_pos hp]
+      obtain ⟨L', M', hok'⟩ := all_plain L M hok (.storeChanged (f d) (g d)) rfl (fun _ h => by cases h)
+        (fun _ h => by cases h) (fun _ _ h => by cases h)
+      exact ih _ L' M' hok'
+    · rw [if_neg hp]; exact ih _ L M hok
+
+/-- The channel machine started over a world whose channel part is idle (M8a: at the launch over a stored state, or at
+a first launch's write). -/
+theorem all_started {v : World} (M : CM v) (hcore : v.core.isSome = true) (hst : v.store.state.isSome = true)
+    (he : v.chan.effects = []) (hr : v.chan.requests = []) (hi : v.chan.inbox = []) (ht : v.chan.timers = []) :
+    CL v.channelsStarted ∧ CM v.channelsStarted ∧
+      (∀ cs, v.channelsStarted.chan.core = some cs → Channels.StateOk (fun _ _ => True) cs) := by
+  have L1 := cl_init hcore hst he hr hi ht
+  have hnil : ({ v with chan := { v.chan with core := some (Channels.initial { limit := v.limits.differenceSlice }) } } : World).chItems = [] := by
+    simp [World.chItems, he, hr, hi, ht]
+  have M1 : CM { v with chan := { v.chan with core := some (Channels.initial { limit := v.limits.differenceSlice }) } } := by
+    refine ⟨by rw [hnil]; simp, fun cs h => ?_, fun cs h x => ?_, fun cs h t p hm => ?_, fun cs h t c hm => ?_,
+      fun t req pts top tm ms c hm => ?_, fun t p hm => ?_, fun x hx => ?_, fun x hx => ?_, ?_, fun x hx => ?_⟩
+    · cases h; rfl
+    · cases h; simp [Channels.State.get, Channels.initial]
+    · simp [he] at hm
+    · simp [he] at hm
+    · simp [hi] at hm
+    · simp [he] at hm
+    · exact M.asked x hx
+    · exact M.owed x hx
+    · exact M.owedNodup
+    · simp [hi] at hx
+  have hok1 : ∀ cs, ({ v with chan := { v.chan with core := some (Channels.initial { limit := v.limits.differenceSlice }) } } : World).chan.core = some cs →
+      Channels.StateOk (fun _ _ => True) cs := by
+    intro cs h; cases h; intro e he; simp [Channels.initial] at he
+  unfold World.channelsStarted
+  dsimp only
+  split
+  · exact ⟨L1, M1, hok1⟩
+  · exact all_plain L1 M1 hok1 _ rfl (fun _ h => by cases h) (fun _ h => by cases h) (fun _ _ h => by cases h)
+
+/-- A first launch's write: the channel machine starts, then hears about the channels the write set. -/
+theorem all_started_fold {α : Type} {v : World} (l : List α) (p : α → Bool) (f : α → ChannelId)
+    (g : α → Option Channels.ChannelState) (M : CM v) (hcore : v.core.isSome = true) (hst : v.store.state.isSome = true)
+    (he : v.chan.effects = []) (hr : v.chan.requests = []) (hi : v.chan.inbox = []) (ht : v.chan.timers = []) :
+    CM (l.foldl (fun w d => if p d then w.chFeed (.storeChanged (f d) (g d)) else w) v.channelsStarted) := by
+  obtain ⟨L1, M1, hok1⟩ := all_started M hcore hst he hr hi ht
+  exact all_foldIte _ _ _ _ _ L1 M1 hok1
+
 /-- The world with the `i`-th channel push delivered (the channel's `delivered` mark moved). -/
 def pushOut (w : World) (i c p : Nat) : World :=
   { w with server := w.server.noteDelivered c p, chan := { w.chan with pushes := w.chan.pushes.eraseIdx i } }
@@ -524,7 +603,7 @@ theorem askAfterCommit_plain {w : World} (L : CL w) (M : CM w)
     · exact ⟨L, M, hok⟩
   · exact ⟨L, M, hok⟩
 
-theorem cm_step {w w' : World} (L : CL w) (M : CM w) (cinv : ChInv w) (s : Step w w') : CM w' := by
+theorem cm_step {w w' : World} (L : CL w) (M : CM w) (cinv : ChInv w) (inv : Inv w) (s : Step w w') : CM w' := by
   have hok : ∀ cs, w.chan.core = some cs → Channels.StateOk (fun _ _ => True) cs :=
     fun cs h => stateOk_true (cinv.core cs h)
   have same : ∀ W : World, W.chan = w.chan → W.store.channels.owed = w.store.channels.owed → W.chIds = w.chIds →
@@ -562,8 +641,11 @@ theorem cm_step {w w' : World} (L : CL w) (M : CM w) (cinv : ChInv w) (s : Step 
       rw [performEffect_commit_def]
       have M1 : CM ({ w with effects := w.effects.eraseIdx i }.commitMoved t p) :=
         same _ rfl (by show (w.store.commit p).store.channels.owed = _; rw [store_commit_channels]) rfl
+      have hmem := List.mem_of_getElem? he
+      obtain ⟨c, hcore⟩ := core_of_mem inv.app hmem
+      have hpok := ((inv.app.inv c hcore).commitHead t p hmem).2
       have A := askAfterCommit_plain (w := { w with effects := w.effects.eraseIdx i }.commitMoved t p)
-        (cl_same L rfl rfl) M1 hok p (w.store.commit p).result
+        (cl_same L rfl rfl (commit_isSome hpok w.store)) M1 hok p (w.store.commit p).result
       exact cm_same A.2.1 rfl rfl (by unfold World.chIds; rw [askAfterCommit_server]; rfl)
     | _ => exact same _ rfl rfl rfl
   | answer i =>
@@ -599,67 +681,65 @@ theorem cm_step {w w' : World} (L : CL w) (M : CM w) (cinv : ChInv w) (s : Step 
       have hcn' : w.core = none := by simpa using hcn
       have hchn : w.chan.core = none := by have := L.cores; rw [hcn'] at this; simpa using this
       obtain ⟨he, hr, hi, ht⟩ := L.idle hchn
-      have hfc := feed_chan (withChan { w with core := some (Account.initial w.policy) }
-        { w.chan with core := some (Channels.initial { limit := w.limits.differenceSlice }) }) .launched
-      have hfs := feed_store (withChan { w with core := some (Account.initial w.policy) }
-        { w.chan with core := some (Channels.initial { limit := w.limits.differenceSlice }) }) .launched
-      have hfv := feed_server (withChan { w with core := some (Account.initial w.policy) }
-        { w.chan with core := some (Channels.initial { limit := w.limits.differenceSlice }) }) .launched
-      have hnil : ((withChan { w with core := some (Account.initial w.policy) }
-          { w.chan with core := some (Channels.initial { limit := w.limits.differenceSlice }) }).feed .launched).chItems =
-          [] := by
-        unfold World.chItems; rw [hfc.1]; simp [withChan, he, hr, hi, ht]
-      have L1 : CL ((withChan { w with core := some (Account.initial w.policy) }
-          { w.chan with core := some (Channels.initial { limit := w.limits.differenceSlice }) }).feed .launched) := by
-        refine ⟨by rw [hfc.1, hfc.2]; rfl, fun h => (by rw [hfc.1] at h; cases h), fun cs h => ?_,
-          fun cs h x hx => ?_, fun cs h x hx => ?_, fun cs h e he => ?_⟩
-        · rw [hfc.1] at h; cases h; exact Channels.live_initial _
-        · rw [hnil] at hx; cases hx
-        · rw [hnil] at hx; cases hx
-        · rw [hfc.1] at h; cases h; simp [Channels.initial] at he
-      have M1 : CM ((withChan { w with core := some (Account.initial w.policy) }
-          { w.chan with core := some (Channels.initial { limit := w.limits.differenceSlice }) }).feed .launched) := by
-        refine ⟨by rw [hnil]; simp, fun cs h => ?_, fun cs h x => ?_, fun cs h t p hm => ?_, fun cs h t c hm => ?_,
-          fun t req pts top tm ms c hm => ?_, fun t p hm => ?_, fun x hx => ?_, fun x hx => ?_, ?_, fun x hx => ?_⟩
-        · rw [hfc.1] at h; cases h; rfl
-        · rw [hfc.1] at h; cases h
-          simp [Channels.State.get, Channels.initial]
-        · rw [hfc.1] at hm; simp [withChan, he] at hm
-        · rw [hfc.1] at hm; simp [withChan, he] at hm
-        · rw [hfc.1] at hm; simp [withChan, hi] at hm
-        · rw [hfc.1] at hm; simp [withChan, he] at hm
-        · rw [hfc.1] at hx; unfold World.chIds; rw [hfv]; exact M.asked x hx
-        · rw [hfs] at hx; unfold World.chIds; rw [hfv]; exact M.owed x hx
-        · rw [hfs]; exact M.owedNodup
-        · rw [hfc.1] at hx; simp [withChan, hi] at hx
-      have hok1 : ∀ cs, ((withChan { w with core := some (Account.initial w.policy) }
-          { w.chan with core := some (Channels.initial { limit := w.limits.differenceSlice }) }).feed
-            .launched).chan.core = some cs → Channels.StateOk (fun _ _ => True) cs := by
-        intro cs h; rw [hfc.1] at h; cases h; intro e he; simp [Channels.initial] at he
+      have hfc := feed_chan { w with core := some (Account.initial w.policy) } .launched
+      have hfs := feed_store { w with core := some (Account.initial w.policy) } .launched
+      have hfv := feed_server { w with core := some (Account.initial w.policy) } .launched
+      have M0 : CM ({ w with core := some (Account.initial w.policy) }.feed .launched) :=
+        same _ hfc.1 (by rw [hfs]) (by unfold World.chIds; rw [hfv])
       unfold World.launched
       dsimp only
       split
-      · exact M1
-      · exact (all_plain L1 M1 hok1 _ rfl (fun _ h => by cases h) (fun _ h => by cases h)
-          (fun _ _ h => by cases h)).2.1
+      · rename_i hst
+        exact (all_started M0 (by rw [hfc.2]; rfl) (by rw [hfs]; exact hst) (by rw [hfc.1]; exact he)
+          (by rw [hfc.1]; exact hr) (by rw [hfc.1]; exact hi) (by rw [hfc.1]; exact ht)).2.1
+      · exact M0
     · cases h
   | commitAccountReset i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨x, _, rfl⟩ := h
-    apply all_foldStore
-    · exact cl_congr L rfl rfl (fun x => Iff.rfl) (fun h => L.idle h)
-    · refine cm_build M rfl M.tok rfl (fun e h => h) M.tooLong M.asked (fun y hy => ?_) ?_ M.inboxItems
-      · simp only [resetFold_owed] at hy; exact M.owed y hy
-      · simp only [resetFold_owed]; exact M.owedNodup
-    · exact hok
+    split
+    · apply all_foldIte
+      · exact cl_congr L rfl rfl (fun x => Iff.rfl) (fun h => L.idle h) (resetTo_isSome w.store x.2.2 x.2.1)
+      · refine cm_build M rfl M.tok rfl (fun e h => h) M.tooLong M.asked (fun y hy => ?_) ?_ M.inboxItems
+        · simp only [resetDialogs_owed] at hy; exact M.owed y hy
+        · simp only [resetDialogs_owed]; exact M.owedNodup
+      · exact hok
+    · exact cm_build M rfl M.tok rfl (fun e h => h) M.tooLong M.asked M.owed M.owedNodup M.inboxItems
   | answerAccountReset i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨x, _, rfl⟩ := h
-    have hk := ids_setDelivered_fold w.server w.resetChannelDialogs
+    have hk := ids_setDelivered_foldIte w.server w.resetChannelDialogs
     unfold IdsKeep at hk
     refine cm_build M rfl M.tok rfl (fun e h => h) M.tooLong (fun y hy => ?_) (fun y hy => ?_) M.owedNodup M.inboxItems
     · unfold World.chIds; rw [hk]; exact M.asked y hy
     · unfold World.chIds; rw [hk]; exact M.owed y hy
+  | answerFirstLaunch i =>
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨x, _, rfl⟩ := h
+    have hk := ids_setDelivered_foldIte w.server w.resetChannelDialogs
+    unfold IdsKeep at hk
+    refine cm_build M rfl M.tok rfl (fun e h => h) M.tooLong (fun y hy => ?_) (fun y hy => ?_) M.owedNodup M.inboxItems
+    · unfold World.chIds; rw [hk]; exact M.asked y hy
+    · unfold World.chIds; rw [hk]; exact M.owed y hy
+  | commitFirstLaunch i =>
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨x, hx, rfl⟩ := h
+    split
+    · rename_i hn
+      have hn' : w.store.state = none := Option.isNone_iff_eq_none.mp hn
+      have hcs : w.core.isSome = true := by
+        cases hc : w.core with
+        | some _ => rfl
+        | none => rw [(inv.resets.firstIdle hc).2] at hx; simp at hx
+      have hchn : w.chan.core = none := by
+        have := L.cores; rw [hn'] at this; simpa using this
+      obtain ⟨he, hr, hi, ht⟩ := L.idle hchn
+      split
+      · rename_i hsome; simp [hchn] at hsome
+      · exact all_started_fold _ _ _ _ (cm_build M rfl M.tok rfl (fun e h => h) M.tooLong M.asked
+          (fun y hy => by simp only [resetDialogs_owed] at hy; exact M.owed y hy)
+          (by simp only [resetDialogs_owed]; exact M.owedNodup) M.inboxItems) hcs rfl he hr hi ht
+    · exact cm_build M rfl M.tok rfl (fun e h => h) M.tooLong M.asked M.owed M.owedNodup M.inboxItems
   | chPerform i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨e, he, rfl⟩ := h
@@ -951,6 +1031,11 @@ theorem cm_of_reachable {w : World} (h : Reachable w) : CM w := by
       fun cs h => (by cases h), fun cs h => (by cases h), fun _ _ _ _ _ _ _ h => (by cases h),
       fun _ _ h => (by cases h), fun _ h => (by cases h), fun _ h => (by simp [World.initial] at h),
       by simp [World.initial], fun _ h => (by cases h)⟩
-  | step hr s ih => exact cm_step (cl_of_reachable hr) ih (chInv_of_reachable hr) s
+  | fresh =>
+    exact ⟨by simp [World.chItems, World.fresh, World.initial], fun cs h => (by cases h), fun cs h => (by cases h),
+      fun cs h => (by cases h), fun cs h => (by cases h), fun _ _ _ _ _ _ _ h => (by cases h),
+      fun _ _ h => (by cases h), fun _ h => (by cases h), fun _ h => (by simp [World.fresh, World.initial] at h),
+      by simp [World.fresh, World.initial], fun _ h => (by cases h)⟩
+  | step hr s ih => exact cm_step (cl_of_reachable hr) ih (chInv_of_reachable hr) (inv_of_reachable hr) s
 
 end Proofs

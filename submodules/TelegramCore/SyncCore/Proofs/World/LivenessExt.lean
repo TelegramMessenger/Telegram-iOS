@@ -594,6 +594,23 @@ theorem lext_step {w w' : World} (inv : Inv w) (X : LExt w) (hsl : 0 < w.limits.
     simp only [World.next] at h; split at h
     · simp only [Option.some.injEq] at h; subst h; refine lext_feed X _ ⟨?_, ?_, ?_, ?_, ?_⟩ _ <;> rfl
     · cases h
+  | commitAccountReset i =>
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨x, _, rfl⟩ := h
+    apply same'
+    split
+    · exact fold_ite_keeps (fun v : World => v.extPart = w.extPart) (fun _ _ h => h) _ _ _ rfl
+    · rfl
+  | commitFirstLaunch i =>
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨x, _, rfl⟩ := h
+    apply same'
+    split
+    · refine fold_ite_keeps (fun v : World => v.extPart = w.extPart) (fun _ _ h => h) _ _ _ ?_
+      split
+      · rfl
+      · exact channelsStarted_keeps (fun v : World => v.extPart = w.extPart) (fun _ _ h => h) rfl
+    · rfl
   | _ =>
     simp only [World.next] at h
     repeat
@@ -614,6 +631,9 @@ theorem lext_of_reachable {w : World} (h : Reachable w) : LExt w := by
   | initial shape baseDate limits policy ptsTotalLimit _ _ _ =>
     exact ⟨fun c h => by simp [World.initial] at h, fun c h => by simp [World.initial] at h,
       fun e h => by simp [World.initial] at h⟩
+  | fresh =>
+    exact ⟨fun c h => by simp [World.fresh, World.initial] at h, fun c h => by simp [World.fresh, World.initial] at h,
+      fun e h => by simp [World.fresh, World.initial] at h⟩
   | step hr s ih => exact lext_step (inv_of_reachable hr) ih (slicePos_of_reachable hr) s
 
 end Proofs

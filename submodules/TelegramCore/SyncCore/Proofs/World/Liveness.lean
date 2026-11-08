@@ -18,10 +18,41 @@ open Model SyncCore
 
 /-! ### No quiescent step moves the server's channels' pts -/
 
+theorem chFeedIte_fold_server {α : Type} (l : List α) (p : α → Bool) (f : α → Channels.Input Unit) (w : World) :
+    (l.foldl (fun w d => if p d then w.chFeed (f d) else w) w).server = w.server := by
+  induction l generalizing w with
+  | nil => rfl
+  | cons d rest ih => simp only [List.foldl_cons]; rw [ih]; split <;> simp [chFeed_server]
+
+/-- The account reset's write moves no server channel (M8a: the listed ones told, a record without a state skipped). -/
+theorem commitAccountReset_server {w w' : World} {i : Nat} (h : w.next (.commitAccountReset i) = some w') :
+    w'.server = w.server := by
+  simp only [World.next, Option.map_eq_some_iff] at h
+  obtain ⟨x, _, rfl⟩ := h
+  split
+  · rw [chFeedIte_fold_server]
+  · rfl
+
+/-- Nor does a first launch's write (the channel machine started first). -/
+theorem commitFirstLaunch_server {w w' : World} {i : Nat} (h : w.next (.commitFirstLaunch i) = some w') :
+    w'.server = w.server := by
+  simp only [World.next, Option.map_eq_some_iff] at h
+  obtain ⟨x, _, rfl⟩ := h
+  split
+  · rw [chFeedIte_fold_server]
+    split
+    · rfl
+    · rw [channelsStarted_server]
+  · rfl
+
 theorem pts_quiescent {w w' : World} {c : Choice} (hq : c.quiescent = true) (hn : w.next c = some w') :
     PtsKeep w.server w'.server := by
   have same : w'.server = w.server → PtsKeep w.server w'.server := fun h => by unfold PtsKeep; rw [h]
-  cases c <;> simp only [Choice.quiescent, Bool.false_eq_true] at hq <;> simp only [World.next] at hn
+  cases c
+  case commitAccountReset i => exact same (commitAccountReset_server hn)
+  case commitFirstLaunch i => exact same (commitFirstLaunch_server hn)
+  all_goals simp only [Choice.quiescent, Bool.false_eq_true] at hq
+  all_goals simp only [World.next] at hn
   all_goals first
     | (simp only [Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn)
     | (split at hn <;> (try simp only [Option.map_eq_some_iff, Option.some.injEq] at hn) <;>
@@ -33,7 +64,7 @@ theorem pts_quiescent {w w' : World} {c : Choice} (hq : c.quiescent = true) (hn 
     | (apply same; simp [feed_server, extFeed_server, chFeed_server, performEffect_server, extPerformEffect_server,
         chPerformEffect_server, launched_server, chFeed_fold_server]; done)
     | exact pts_answerOf ‹_›
-    | exact pts_setDelivered_fold _ _
+    | exact pts_setDelivered_foldIte _ _
     | exact pts_chAnswerOf ‹_›
     | (unfold PtsKeep; rw [chFeed_server]; exact pts_noteDelivered _ _ _)
 

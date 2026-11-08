@@ -722,7 +722,7 @@ def World.work (w : World) : Nat :=
     ((w.ext.map (·.queue.length)).getD 0)
 
 /-- The reply pts an account reset in flight will install: a reset's wait or run, its effect, a differenceTooLong on
-its way to the app's core. -/
+its way to the app's core; and a first launch's state, from getState's answer to its reset's run (M8a). -/
 def runningReplyPts : Account.Running Unit → Option Nat
   | .resetWait _ pts | .reset _ pts => some pts
   | .firstLaunchReset _ st _ => some st.pts
@@ -730,18 +730,20 @@ def runningReplyPts : Account.Running Unit → Option Nat
 
 def effectReplyPts : Account.Effect Unit → Option Nat
   | .resetAccount _ pts => some pts
+  | .firstLaunchReset _ st => some st.pts
   | _ => none
 
 def inputReplyPts : Account.Input Unit → Option Nat
   | .answered _ (.differenceTooLong pts) => some pts
+  | .answered _ (.state st) => some st.pts
   | _ => none
 
 /-- The lowest pts the store can be set to: its own, or a reply pts in flight, which a reset's write installs even
-below the stored pts when the other writer moved the store past it meanwhile. -/
+below the stored pts when the other writer moved the store past it meanwhile (a first launch's state too). -/
 def World.floor (w : World) : Nat :=
   let replies := ((w.core.map fun c => c.queue.filterMap fun e => e.running.bind runningReplyPts).getD []) ++
     w.effects.filterMap effectReplyPts ++ w.inbox.filterMap inputReplyPts ++ w.accountResets.map (·.2) ++
-    w.accountResetAnswers.map (·.2.1)
+    w.accountResetAnswers.map (·.2.1) ++ w.firstLaunches.map (·.2.pts) ++ w.firstLaunchAnswers.map (·.2.1.pts)
   replies.foldl min w.store.pts
 
 /-- What the account's measure is at most (`World.bound` counts it with the channels'): its work, priced in the gap from

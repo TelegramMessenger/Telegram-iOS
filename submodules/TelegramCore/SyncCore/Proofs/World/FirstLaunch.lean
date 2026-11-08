@@ -91,6 +91,22 @@ theorem commit_state_none {s : Server} {limits : Limits} {p : Account.WritePlan 
       simp [StateGuard.holds, hn] at hg
   · exact hn
 
+/-- A commit keeps whether the store has a state (M8a: from none it writes none, `commit_state_none`). -/
+theorem commit_isSome {s : Server} {limits : Limits} {p : Account.WritePlan Unit} (hp : PlanOk s limits p) (store : Store) :
+    (store.commit p).store.state.isSome = store.state.isSome := by
+  cases hn : store.state with
+  | none => rw [commit_state_none hp hn]
+  | some s0 =>
+    cases hc' : (store.commit p).store.state with
+    | some _ => rfl
+    | none => have := (store_commit_frame store p).2 hc'; rw [hn] at this; cases this
+
+/-- The account reset's write keeps whether the store has a state. -/
+theorem resetTo_isSome (store : Store) (tops : List ResetTop) (P : Nat) :
+    (store.resetTo tops P).state.isSome = store.state.isSome := by
+  show (store.state.map fun s => { s with pts := P }).isSome = store.state.isSome
+  cases store.state <;> rfl
+
 /-! ### A store without a state -/
 
 /-- A step leaves the store without a state only from one without a state. -/

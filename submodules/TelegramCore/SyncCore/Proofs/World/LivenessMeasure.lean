@@ -22,11 +22,15 @@ inductive Item where
   | timer
   | rst (P : Nat)
   | rans (P : Nat)
+  /-- A first launch's reset on its way (M8a): taken, then answered. -/
+  | fst
+  | fans
   | none
   deriving Inhabited
 
 def itemOf (effects : List (Effect Unit)) (requests : List (Token × Request)) (inbox : List (Input Unit))
-    (timers : List Token) (resets : List (Token × Nat)) (answers : List (Token × Nat × List ResetTop)) : Item :=
+    (timers : List Token) (resets : List (Token × Nat)) (answers : List (Token × Nat × List ResetTop))
+    (firsts : List (Token × AccountState)) (firstAnswers : List (Token × AccountState × List ResetTop)) : Item :=
   match effects.find? (·.token?.isSome) with
   | some e => .eff e
   | none =>
@@ -44,12 +48,20 @@ def itemOf (effects : List (Effect Unit)) (requests : List (Token × Request)) (
           | [] =>
             match answers with
             | x :: _ => .rans x.2.1
-            | [] => .none
+            | [] =>
+              match firsts with
+              | _ :: _ => .fst
+              | [] =>
+                match firstAnswers with
+                | _ :: _ => .fans
+                | [] => .none
 
 def _root_.Model.World.appItem (w : World) : Item :=
-  itemOf w.effects w.requests w.inbox w.timers w.accountResets w.accountResetAnswers
+  itemOf w.effects w.requests w.inbox w.timers w.accountResets w.accountResetAnswers w.firstLaunches
+    w.firstLaunchAnswers
 
-def _root_.Model.World.extItem (w : World) : Item := itemOf w.extEffects w.extRequests w.extInbox w.extTimers [] []
+def _root_.Model.World.extItem (w : World) : Item :=
+  itemOf w.extEffects w.extRequests w.extInbox w.extTimers [] [] [] []
 
 /-- The gap the app's work is priced on (to the floor) and the extension's (to the store). -/
 def _root_.Model.World.gapF (w : World) : Nat := w.server.pts - w.floor
@@ -89,6 +101,10 @@ def backItem : Item → Nat
   | .inp _ => 1
   | _ => 0
 
+/-- What a getState path's head adds over a store that already has a state (a branch no reachable world takes, M8a: a
+first launch's write is what installs a state). -/
+def withState (store : Option AccountState) (n : Nat) : Nat := if store.isSome then n else 0
+
 /-- A poll head's cost: `X` the gap's part, `S` the stale surcharge, `fin` a final commit's result (it pays the other
 writer's flip: what is left of `52` past it), `spts` the server's pts. -/
 def pollCost (X S fin spts : Nat) (store : Option AccountState) (r : Running Unit) (it : Item) : Nat :=
@@ -99,23 +115,38 @@ def pollCost (X S fin spts : Nat) (store : Option AccountState) (r : Running Uni
       | .inp (.pollInputs _ inp) => 1 + (if inp.stored = store then 0 else S)
       | _ => 0)
   | .request _ (.getDifference b _) _ => X + 52 + staleOf store b S + reqItem spts it
-  | .request _ .getState _ => X + 85 + reqItem spts it
+  | .request _ .getState _ => X + 50 + withState store 40 + reqItem spts it
   | .retry _ (.getDifference b _) _ => X + 55 + staleOf store b S + timerItem it
-  | .retry _ .getState _ => X + 88 + timerItem it
+  | .retry _ .getState _ => X + 53 + withState store 40 + timerItem it
   | .commit _ (.difference isSlice _ _) =>
     match it with
     | .eff (.commit _ p) => X + 52 + (if p.guard.holds store then 0 else 25)
     | .inp (.committed _ (.applied _ _)) => if isSlice then X + 62 else X + fin
     | .inp (.committed _ _) => X + 75
     | _ => X + 50
-  | .commit _ (.getState _) => X + 75 + backItem it
   | .resetWait _ P => resetPath spts P + 4 + timerItem it
   | .reset _ _ =>
     match it with
     | .eff (.resetAccount _ P) => resetPath spts P + 4
     | .rst P => resetPath spts P + 3
     | .rans P => resetPath spts P + 2
+    -- a stray first launch's item (M8a) pays its moves
+    | .eff (.firstLaunchReset _ _) => X + 70
+    | .fst => X + 69
+    | .fans => X + 68
     | _ => X + 67
+  -- a first launch's reset (M8a): taken, answered, its result. Its write raises the floor from 0 to getState's pts,
+  -- which pays the poll after it; a stray reset item pays its moves (no reset's write meets this head: `LRP`)
+  | .firstLaunchReset _ _ _ =>
+    match it with
+    | .eff (.firstLaunchReset _ _) => X + 48 + withState store 20
+    | .fst => X + 47 + withState store 20
+    | .fans => X + 46 + withState store 20
+    | .inp (.resetDone _ none) => X + 57 + withState store 40
+    | .eff (.resetAccount _ P) => resetPath spts P + 4
+    | .rst P => resetPath spts P + 3
+    | .rans P => resetPath spts P + 2
+    | _ => X + 61
   | .endChain _ _ => 15 + backItem it
   | _ => 0
 
@@ -174,9 +205,10 @@ theorem tokenless_of_filterMap {l : List (Effect Unit)} (h : l.filterMap Effect.
 
 /-- With nothing on its way, the item is none. -/
 theorem itemOf_nil {E : List (Effect Unit)} {R : List (Token × Request)} {I : List (Input Unit)} {T : List Token}
-    {S : List (Token × Nat)} {A : List (Token × Nat × List ResetTop)} (hE : E.filterMap Effect.item? = []) (hR : R = [])
-    (hI : I.filterMap Input.item? = []) (hT : T = []) (hS : S = []) (hA : A = []) (hInp : ∀ i ∈ I, i.item?.isSome) :
-    itemOf E R I T S A = .none := by
+    {S : List (Token × Nat)} {A : List (Token × Nat × List ResetTop)} {F : List (Token × AccountState)}
+    {FA : List (Token × AccountState × List ResetTop)} (hE : E.filterMap Effect.item? = []) (hR : R = [])
+    (hI : I.filterMap Input.item? = []) (hT : T = []) (hS : S = []) (hA : A = []) (hF : F = []) (hFA : FA = [])
+    (hInp : ∀ i ∈ I, i.item?.isSome) : itemOf E R I T S A F FA = .none := by
   have hI' : I = [] := by
     cases I with
     | nil => rfl
@@ -184,33 +216,47 @@ theorem itemOf_nil {E : List (Effect Unit)} {R : List (Token × Request)} {I : L
       have := hInp i (List.mem_cons_self ..)
       obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp this
       simp [List.filterMap_cons, hx] at hI
-  simp [itemOf, find_tokenless (tokenless_of_filterMap hE), hR, hI', hT, hS, hA]
+  simp [itemOf, find_tokenless (tokenless_of_filterMap hE), hR, hI', hT, hS, hA, hF, hFA]
 
 theorem itemOf_eff {E : List (Effect Unit)} {e : Effect Unit} (h : E.find? (·.token?.isSome) = some e)
     (R : List (Token × Request)) (I : List (Input Unit)) (T : List Token) (S : List (Token × Nat))
-    (A : List (Token × Nat × List ResetTop)) : itemOf E R I T S A = .eff e := by
+    (A : List (Token × Nat × List ResetTop)) (F : List (Token × AccountState))
+    (FA : List (Token × AccountState × List ResetTop)) : itemOf E R I T S A F FA = .eff e := by
   simp [itemOf, h]
 
 theorem itemOf_req {E : List (Effect Unit)} (hE : ∀ e ∈ E, e.token? = none) (r : Token × Request)
     (R : List (Token × Request)) (I : List (Input Unit)) (T : List Token) (S : List (Token × Nat))
-    (A : List (Token × Nat × List ResetTop)) : itemOf E (r :: R) I T S A = .req r.2 := by
+    (A : List (Token × Nat × List ResetTop)) (F : List (Token × AccountState))
+    (FA : List (Token × AccountState × List ResetTop)) : itemOf E (r :: R) I T S A F FA = .req r.2 := by
   simp [itemOf, find_tokenless hE]
 
 theorem itemOf_inp {E : List (Effect Unit)} (hE : ∀ e ∈ E, e.token? = none) (i : Input Unit) (I : List (Input Unit))
-    (T : List Token) (S : List (Token × Nat)) (A : List (Token × Nat × List ResetTop)) :
-    itemOf E [] (i :: I) T S A = .inp i := by
+    (T : List Token) (S : List (Token × Nat)) (A : List (Token × Nat × List ResetTop)) (F : List (Token × AccountState))
+    (FA : List (Token × AccountState × List ResetTop)) : itemOf E [] (i :: I) T S A F FA = .inp i := by
   simp [itemOf, find_tokenless hE]
 
 theorem itemOf_timer {E : List (Effect Unit)} (hE : ∀ e ∈ E, e.token? = none) (t : Token) (T : List Token)
-    (S : List (Token × Nat)) (A : List (Token × Nat × List ResetTop)) : itemOf E [] [] (t :: T) S A = .timer := by
+    (S : List (Token × Nat)) (A : List (Token × Nat × List ResetTop)) (F : List (Token × AccountState))
+    (FA : List (Token × AccountState × List ResetTop)) : itemOf E [] [] (t :: T) S A F FA = .timer := by
   simp [itemOf, find_tokenless hE]
 
 theorem itemOf_rst {E : List (Effect Unit)} (hE : ∀ e ∈ E, e.token? = none) (x : Token × Nat) (S : List (Token × Nat))
-    (A : List (Token × Nat × List ResetTop)) : itemOf E [] [] [] (x :: S) A = .rst x.2 := by
+    (A : List (Token × Nat × List ResetTop)) (F : List (Token × AccountState))
+    (FA : List (Token × AccountState × List ResetTop)) : itemOf E [] [] [] (x :: S) A F FA = .rst x.2 := by
   simp [itemOf, find_tokenless hE]
 
 theorem itemOf_rans {E : List (Effect Unit)} (hE : ∀ e ∈ E, e.token? = none) (x : Token × Nat × List ResetTop)
-    (A : List (Token × Nat × List ResetTop)) : itemOf E [] [] [] [] (x :: A) = .rans x.2.1 := by
+    (A : List (Token × Nat × List ResetTop)) (F : List (Token × AccountState))
+    (FA : List (Token × AccountState × List ResetTop)) : itemOf E [] [] [] [] (x :: A) F FA = .rans x.2.1 := by
+  simp [itemOf, find_tokenless hE]
+
+theorem itemOf_fst {E : List (Effect Unit)} (hE : ∀ e ∈ E, e.token? = none) (x : Token × AccountState)
+    (F : List (Token × AccountState)) (FA : List (Token × AccountState × List ResetTop)) :
+    itemOf E [] [] [] [] [] (x :: F) FA = .fst := by
+  simp [itemOf, find_tokenless hE]
+
+theorem itemOf_fans {E : List (Effect Unit)} (hE : ∀ e ∈ E, e.token? = none) (x : Token × AccountState × List ResetTop)
+    (FA : List (Token × AccountState × List ResetTop)) : itemOf E [] [] [] [] [] [] (x :: FA) = .fans := by
   simp [itemOf, find_tokenless hE]
 
 theorem item_isSome (e : Effect Unit) : e.item?.isSome = e.token?.isSome := by cases e <;> rfl
@@ -244,9 +290,16 @@ theorem find_single {E : List (Effect Unit)} {e : Effect Unit} (he : e ∈ E) (h
 def _root_.Model.World.replies (w : World) : List Nat :=
   ((w.core.map fun c => c.queue.filterMap fun e => e.running.bind runningReplyPts).getD []) ++
     w.effects.filterMap effectReplyPts ++ w.inbox.filterMap inputReplyPts ++ w.accountResets.map (·.2) ++
-    w.accountResetAnswers.map (·.2.1)
+    w.accountResetAnswers.map (·.2.1) ++ w.firstLaunches.map (·.2.pts) ++ w.firstLaunchAnswers.map (·.2.1.pts)
 
 theorem floor_eq (w : World) : w.floor = w.replies.foldl min w.store.pts := rfl
+
+theorem mem_replies {w : World} {P : Nat} : P ∈ w.replies ↔
+    P ∈ (w.core.map fun c => c.queue.filterMap fun e => e.running.bind runningReplyPts).getD [] ∨
+    P ∈ w.effects.filterMap effectReplyPts ∨ P ∈ w.inbox.filterMap inputReplyPts ∨
+    P ∈ w.accountResets.map (·.2) ∨ P ∈ w.accountResetAnswers.map (·.2.1) ∨
+    P ∈ w.firstLaunches.map (·.2.pts) ∨ P ∈ w.firstLaunchAnswers.map (·.2.1.pts) := by
+  simp only [World.replies, List.mem_append, or_assoc]
 
 theorem foldl_min_le_init (l : List Nat) (a : Nat) : l.foldl min a ≤ a := by
   induction l generalizing a with
@@ -290,7 +343,7 @@ theorem floor_mono {w w' : World} (hs : w.floor ≤ w'.store.pts) (hr : ∀ P �
 
 theorem items_len (w : World) : w.items.length = (w.effects.filterMap Effect.item?).length + w.requests.length +
     (w.inbox.filterMap Input.item?).length + w.timers.length + w.accountResets.length +
-    w.accountResetAnswers.length := by
+    w.accountResetAnswers.length + w.firstLaunches.length + w.firstLaunchAnswers.length := by
   simp only [World.items, List.length_append, List.length_map]
 
 theorem inbox_nil_of_items {w : World} (inv : Inv w) (h : (w.inbox.filterMap Input.item?).length = 0) :
@@ -330,7 +383,7 @@ theorem tokenless_of_len {l : List (Effect Unit)} (h : (l.filterMap Effect.item?
 theorem appItem_eff {w : World} (B : LInbox w) {e : Effect Unit} (he : e ∈ w.effects) (ht : e.token?.isSome = true) :
     w.appItem = .eff e := by
   have h1 := B.one; rw [items_len] at h1
-  exact itemOf_eff (find_single he ht (by omega)) _ _ _ _ _
+  exact itemOf_eff (find_single he ht (by omega)) _ _ _ _ _ _ _
 
 theorem appItem_req {w : World} (inv : Inv w) (B : LInbox w) {x : Token × Request} (hx : x ∈ w.requests) :
     w.appItem = .req x.2 ∧ w.requests = [x] := by
@@ -339,7 +392,7 @@ theorem appItem_req {w : World} (inv : Inv w) (B : LInbox w) {x : Token × Reque
   have hreq := len_one hx (by omega)
   have hE := tokenless_of_len (l := w.effects) (by omega)
   refine ⟨?_, hreq⟩
-  unfold World.appItem; rw [hreq]; exact itemOf_req hE x [] _ _ _ _
+  unfold World.appItem; rw [hreq]; exact itemOf_req hE x [] _ _ _ _ _ _
 
 theorem appItem_inp {w : World} (inv : Inv w) (B : LInbox w) {i : Input Unit} (hi : i ∈ w.inbox) :
     w.appItem = .inp i ∧ w.inbox = [i] ∧ w.requests = [] := by
@@ -354,7 +407,7 @@ theorem appItem_inp {w : World} (inv : Inv w) (B : LInbox w) {i : Input Unit} (h
     have := inbox_items_len inv
     omega
   refine ⟨?_, hI, hR⟩
-  unfold World.appItem; rw [hR, hI]; exact itemOf_inp hE i [] _ _ _
+  unfold World.appItem; rw [hR, hI]; exact itemOf_inp hE i [] _ _ _ _ _
 
 /-! ### A queue's cost -/
 
@@ -382,7 +435,7 @@ theorem qcost_append (X spts : Nat) (store : Option AccountState) (it : Item) (a
   simp [qcost]
 
 /-- The item of a step's effects (what the head waits for once they are out). -/
-def itemOfE (E : List (Effect Unit)) : Item := itemOf E [] [] [] [] []
+def itemOfE (E : List (Effect Unit)) : Item := itemOf E [] [] [] [] [] [] []
 
 theorem idleCost_le (X : Nat) (x : Entry Unit) : idleCost X x ≤ X + 113 := by
   obtain ⟨op, r⟩ := x; cases op <;> simp [idleCost, appEntry] <;> omega
@@ -601,7 +654,7 @@ def queueReplies (q : List (Entry Unit)) : List Nat := q.filterMap fun e => e.ru
 theorem appItem_fed {w : World} (inv : Inv w) {I' : List (Input Unit)} (hsub : ∀ x ∈ I', x ∈ w.inbox)
     (hnil : ({ w with inbox := I' } : World).items = []) (P' : List (Array (UpdateGroup Unit))) (o n : Nat)
     (st : Stepped Unit) : (fedWorld w I' P' o n st).appItem = itemOfE st.effects.toList := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := items_nil_parts hnil
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := items_nil_parts hnil
   have hI : I' = [] := by
     cases hI : I' with
     | nil => rfl
@@ -617,25 +670,29 @@ theorem appItem_fed {w : World} (inv : Inv w) {I' : List (Input Unit)} (hsub : �
   have h4' : w.timers = [] := h4
   have h5' : w.accountResets = [] := by simpa using h5
   have h6' : w.accountResetAnswers = [] := by simpa using h6
-  simp only [World.appItem, fedWorld, itemOfE, itemOf, List.find?_append, hE, Option.none_or, h2', hI, h4', h5', h6']
+  have h7' : w.firstLaunches = [] := by simpa using h7
+  have h8' : w.firstLaunchAnswers = [] := by simpa using h8
+  simp only [World.appItem, fedWorld, itemOfE, itemOf, List.find?_append, hE, Option.none_or, h2', hI, h4', h5', h6',
+    h7', h8']
 
 theorem replies_fed {w : World} {I' : List (Input Unit)} (hsub : ∀ x ∈ I', x ∈ w.inbox)
     (P' : List (Array (UpdateGroup Unit))) (o n : Nat) {st : Stepped Unit}
     (hP : ∀ P ∈ queueReplies st.state.queue ++ st.effects.toList.filterMap effectReplyPts, w.floor ≤ P) :
     ∀ P ∈ (fedWorld w I' P' o n st).replies, w.floor ≤ P := by
   intro P hP'
-  simp only [World.replies, fedWorld, Option.map_some, Option.getD_some, List.filterMap_append, List.mem_append]
-    at hP'
-  rcases hP' with (((h | h | h) | h) | h) | h
-  · exact hP P (List.mem_append_left _ h)
-  · exact floor_le_reply (by simp only [World.replies, List.mem_append]; exact .inl (.inl (.inl (.inr h))))
-  · exact hP P (List.mem_append_right _ h)
+  rcases mem_replies.mp hP' with h | h | h | h | h | h | h
+  · simp only [fedWorld, Option.map_some, Option.getD_some] at h
+    exact hP P (List.mem_append_left _ h)
+  · simp only [fedWorld, List.filterMap_append, List.mem_append] at h
+    rcases h with h | h
+    · exact floor_le_reply (mem_replies.mpr (.inr (.inl h)))
+    · exact hP P (List.mem_append_right _ h)
   · obtain ⟨i, hi, hiP⟩ := List.mem_filterMap.mp h
-    exact floor_le_reply (by
-      simp only [World.replies, List.mem_append]
-      exact .inl (.inl (.inr (List.mem_filterMap.mpr ⟨i, hsub i hi, hiP⟩))))
-  · exact floor_le_reply (by simp only [World.replies, List.mem_append]; exact .inl (.inr h))
-  · exact floor_le_reply (by simp only [World.replies, List.mem_append]; exact .inr h)
+    exact floor_le_reply (mem_replies.mpr (.inr (.inr (.inl (List.mem_filterMap.mpr ⟨i, hsub i hi, hiP⟩)))))
+  · exact floor_le_reply (mem_replies.mpr (.inr (.inr (.inr (.inl h)))))
+  · exact floor_le_reply (mem_replies.mpr (.inr (.inr (.inr (.inr (.inl h))))))
+  · exact floor_le_reply (mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inl h)))))))
+  · exact floor_le_reply (mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inr h)))))))
 
 theorem floor_fed {w : World} {I' : List (Input Unit)} (hsub : ∀ x ∈ I', x ∈ w.inbox)
     (P' : List (Array (UpdateGroup Unit))) (o n : Nat) {st : Stepped Unit}
@@ -645,7 +702,8 @@ theorem floor_fed {w : World} {I' : List (Input Unit)} (hsub : ∀ x ∈ I', x �
 
 /-- A queue whose only running entry is not a reset's holds no reply pts. -/
 theorem queueReplies_nil {s : State Unit} (hwf : WF s)
-    (h : ∀ t P, s.running? ≠ some (.resetWait t P) ∧ s.running? ≠ some (.reset t P)) : queueReplies s.queue = [] := by
+    (h : ∀ t P, s.running? ≠ some (.resetWait t P) ∧ s.running? ≠ some (.reset t P) ∧
+      ∀ st f, s.running? ≠ some (.firstLaunchReset t st f)) : queueReplies s.queue = [] := by
   cases hq : s.queue with
   | nil => rfl
   | cons x rest =>
@@ -657,16 +715,22 @@ theorem queueReplies_nil {s : State Unit} (hwf : WF s)
       | none => rfl
       | some ρ =>
         rw [hxr] at hr
-        cases ρ <;> simp [runningReplyPts] <;> rename_i t P <;>
-          first | exact (h t P).1 hr.symm | exact (h t P).2 hr.symm
+        cases ρ with
+        | resetWait t P => exact absurd hr.symm (h t P).1
+        | reset t P => exact absurd hr.symm (h t P).2.1
+        | firstLaunchReset t st f => exact absurd hr.symm ((h t 0).2.2 st f)
+        | _ => rfl
     rw [hx]
     simp only
     rw [List.filterMap_eq_nil_iff]; intro y hy; rw [hidle y hy]; rfl
 
-theorem effectReplies_nil {E : List (Effect Unit)} (h : ∀ t P, Effect.resetAccount t P ∉ E) :
-    E.filterMap effectReplyPts = [] := by
+theorem effectReplies_nil {E : List (Effect Unit)} (h : ∀ t P, Effect.resetAccount t P ∉ E)
+    (hf : ∀ t st, Effect.firstLaunchReset t st ∉ E) : E.filterMap effectReplyPts = [] := by
   rw [List.filterMap_eq_nil_iff]; intro e he
-  cases e <;> simp [effectReplyPts] <;> rename_i t P <;> exact h t P he
+  cases e with
+  | resetAccount t P => exact absurd he (h t P)
+  | firstLaunchReset t st => exact absurd he (hf t st)
+  | _ => rfl
 
 /-- The app's core takes the input on its way: the queue's cost (its new head priced with the step's own effect)
 and the new effects' quiet part are below the queue's cost with the input as its item. -/
@@ -693,22 +757,29 @@ theorem measure_deliver {w : World} (L : LInv w) (B : LInbox w) {c : State Unit}
   rw [appCost_some hcore, (appItem_inp L.inv B hmem).1]
   omega
 
-/-- No reset, running or sent. -/
+/-- No reset, running or sent (nor a first launch's, M8a). -/
 def NoResetHead (s : Stepped Unit) : Prop :=
-  (∀ t P, s.state.running? ≠ some (.resetWait t P) ∧ s.state.running? ≠ some (.reset t P)) ∧
-    ∀ t P, Effect.resetAccount t P ∉ s.effects.toList
+  (∀ t P, s.state.running? ≠ some (.resetWait t P) ∧ s.state.running? ≠ some (.reset t P) ∧
+    ∀ st f, s.state.running? ≠ some (.firstLaunchReset t st f)) ∧
+    (∀ t P, Effect.resetAccount t P ∉ s.effects.toList) ∧ ∀ t st, Effect.firstLaunchReset t st ∉ s.effects.toList
 
 theorem noResetHead_effect {s : State Unit} {x : Entry Unit} {rest : List (Entry Unit)} (hq : s.queue = x :: rest)
-    {r : Running Unit} (hr : ∀ t P, r ≠ .resetWait t P ∧ r ≠ .reset t P) {e : Effect Unit}
-    (he : ∀ t P, e ≠ .resetAccount t P) : NoResetHead (s.effectForHead r e) := by
+    {r : Running Unit} (hr : ∀ t P, r ≠ .resetWait t P ∧ r ≠ .reset t P ∧ ∀ st f, r ≠ .firstLaunchReset t st f)
+    {e : Effect Unit} (he : ∀ t P, e ≠ .resetAccount t P) (hf : ∀ t st, e ≠ .firstLaunchReset t st) :
+    NoResetHead (s.effectForHead r e) := by
   have hrun : (s.effectForHead r e).state.running? = some r := by
     simp [State.effectForHead, State.runHead, State.bump, State.running?, hq]
-  refine ⟨fun t P => ?_, fun t P h => ?_⟩
-  · rw [hrun]; exact ⟨fun h => (hr t P).1 (Option.some.inj h), fun h => (hr t P).2 (Option.some.inj h)⟩
+  refine ⟨fun t P => ?_, fun t P h => ?_, fun t st h => ?_⟩
+  · rw [hrun]
+    exact ⟨fun h => (hr t P).1 (Option.some.inj h), fun h => (hr t P).2.1 (Option.some.inj h),
+      fun st f h => (hr t P).2.2 st f (Option.some.inj h)⟩
   · simp [State.effectForHead] at h; exact he t P h.symm
+  · simp [State.effectForHead] at h; exact hf t st h.symm
 
-theorem noResetHead_none (s : State Unit) (h : ∀ t P, s.running? ≠ some (.resetWait t P) ∧ s.running? ≠ some (.reset t P)) :
-    NoResetHead (Stepped.none s) := ⟨h, fun t P hm => by simp [Stepped.none] at hm⟩
+theorem noResetHead_none (s : State Unit) (h : ∀ t P, s.running? ≠ some (.resetWait t P) ∧
+    s.running? ≠ some (.reset t P) ∧ ∀ st f, s.running? ≠ some (.firstLaunchReset t st f)) :
+    NoResetHead (Stepped.none s) :=
+  ⟨h, fun t P hm => by simp [Stepped.none] at hm, fun t st hm => by simp [Stepped.none] at hm⟩
 
 theorem startPlain_noReset {s : State Unit} (hidle : Idle s.queue)
     (hpoll : s.stored = none → ∀ x rest, s.queue = x :: rest → ∃ ev, x.op = .fetchDifference ev) :
@@ -723,22 +794,26 @@ theorem startPlain_noReset {s : State Unit} (hidle : Idle s.queue)
     cases op with
     | fetchDifference ev =>
       rw [startPlain_fetch hq]
-      refine ⟨fun t P => by simp [State.running?], fun t P h => ?_⟩
-      simp only [Array.toList_append, List.mem_append] at h
-      rcases h with h | h
-      · unfold announce at h; split at h <;> simp at h
-      · simp at h
-    | batchUpdates gs src => rw [startPlain_batchUpdates hq]; exact ⟨fun t P => by simp [State.running?], by simp⟩
-    | gapWait => rw [startPlain_gapWait hq]; exact ⟨fun t P => by simp [State.running?], by simp⟩
+      refine ⟨fun t P => by simp [State.running?], fun t P h => ?_, fun t st h => ?_⟩
+      · simp only [Array.toList_append, List.mem_append] at h
+        rcases h with h | h
+        · unfold announce at h; split at h <;> simp at h
+        · simp at h
+      · simp only [Array.toList_append, List.mem_append] at h
+        rcases h with h | h
+        · unfold announce at h; split at h <;> simp at h
+        · simp at h
+    | batchUpdates gs src => rw [startPlain_batchUpdates hq]; exact ⟨fun t P => by simp [State.running?], by simp, by simp⟩
+    | gapWait => rw [startPlain_gapWait hq]; exact ⟨fun t P => by simp [State.running?], by simp, by simp⟩
     | processBatch gs src =>
       obtain ⟨b, hb⟩ : ∃ b, s.stored = some b := by
         cases hs : s.stored with
         | some b => exact ⟨b, rfl⟩
         | none => obtain ⟨ev, h⟩ := hpoll hs _ _ hq; cases h
-      rw [startPlain_processBatch hq hb]; exact ⟨fun t P => by simp [State.running?], by simp⟩
-    | dispatchEvents ev => rw [startPlain_dispatch hq]; exact ⟨fun t P => by simp [State.running?], by simp⟩
-    | custom id => rw [startPlain_custom hq]; exact ⟨fun t P => by simp [State.running?], by simp⟩
-    | replayPrebuilt f => rw [startPlain_prebuilt hq]; exact ⟨fun t P => by simp [State.running?], by simp⟩
+      rw [startPlain_processBatch hq hb]; exact ⟨fun t P => by simp [State.running?], by simp, by simp⟩
+    | dispatchEvents ev => rw [startPlain_dispatch hq]; exact ⟨fun t P => by simp [State.running?], by simp, by simp⟩
+    | custom id => rw [startPlain_custom hq]; exact ⟨fun t P => by simp [State.running?], by simp, by simp⟩
+    | replayPrebuilt f => rw [startPlain_prebuilt hq]; exact ⟨fun t P => by simp [State.running?], by simp, by simp⟩
     | stateBarrier subs inc =>
       have : s.startPlain = Stepped.none s := by unfold State.startPlain; rw [hq]
       rw [this]; exact noResetHead_none s (fun t P => by unfold State.running?; rw [hq]; simp)
@@ -756,7 +831,7 @@ theorem start_noReset {s : State Unit} (hidle : Idle s.queue)
         cases op <;> simp [Entry.isBarrier] at hb ⊢
       cases rest with
       | nil =>
-        rw [start_barrier_alone hq]; exact ⟨fun t P => by simp [State.running?], by simp⟩
+        rw [start_barrier_alone hq]; exact ⟨fun t P => by simp [State.running?], by simp, by simp⟩
       | cons y rest' =>
         rw [start_barrier_rest hq]
         refine startPlain_noReset ?_ (fun hn x' r' h' => ?_)
@@ -772,7 +847,7 @@ theorem start_noReset {s : State Unit} (hidle : Idle s.queue)
 /-- After a step that starts no reset, the new queue and effects hold no reply pts. -/
 theorem replies_noReset {s : Stepped Unit} (hwf : WF s.state) (h : NoResetHead s) :
     queueReplies s.state.queue ++ s.effects.toList.filterMap effectReplyPts = [] := by
-  rw [queueReplies_nil hwf h.1, effectReplies_nil h.2]; rfl
+  rw [queueReplies_nil hwf h.1, effectReplies_nil h.2.1 h.2.2]; rfl
 
 /-! ### A getState request is answered with a state or a failure -/
 
@@ -923,11 +998,28 @@ theorem lgs_step {w w' : World} (L : LInv w) (B : LInbox w) (G : LGS w) (s : Ste
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl (fun _ _ h => h)
   | commitAccountReset i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨x, _, rfl⟩ := h
-    obtain ⟨cw, hcw⟩ := chFeed_fold_eq _ (((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD [])
-      (fun d => Channels.Input.storeChanged ⟨d.1⟩ (ChannelStore.state (((((w.chan.resetDialogs.find? (·.1 == x.1)).map
-        (·.2)).getD []).foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) w.store.channels)) d.1))
-    rw [hcw]
-    exact same _ rfl (fun t a ha => by rcases mem_append_one ha with ha | ha; exact ha; cases ha)
+    have key : ∀ v : World, (v.core = w.core ∧ ∀ t a, Input.answered t a ∈ v.inbox → Input.answered t a ∈ w.inbox) →
+        LGS v := fun v hv => same v hv.1 hv.2
+    apply key
+    split
+    · exact fold_ite_keeps (fun v : World => v.core = w.core ∧
+          ∀ t a, Input.answered t a ∈ v.inbox → Input.answered t a ∈ w.inbox) (fun _ _ h => h) _ _ _
+        ⟨rfl, fun t a ha => by rcases mem_append_one ha with ha | ha; exact ha; cases ha⟩
+    · exact ⟨rfl, fun t a ha => by rcases mem_append_one ha with ha | ha; exact ha; cases ha⟩
+  | commitFirstLaunch i =>
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨x, _, rfl⟩ := h
+    have key : ∀ v : World, (v.core = w.core ∧ ∀ t a, Input.answered t a ∈ v.inbox → Input.answered t a ∈ w.inbox) →
+        LGS v := fun v hv => same v hv.1 hv.2
+    apply key
+    split
+    · refine fold_ite_keeps (fun v : World => v.core = w.core ∧
+          ∀ t a, Input.answered t a ∈ v.inbox → Input.answered t a ∈ w.inbox) (fun _ _ h => h) _ _ _ ?_
+      split
+      · exact ⟨rfl, fun t a ha => by rcases mem_append_one ha with ha | ha; exact ha; cases ha⟩
+      · exact channelsStarted_keeps (fun v : World => v.core = w.core ∧
+            ∀ t a, Input.answered t a ∈ v.inbox → Input.answered t a ∈ w.inbox) (fun _ _ h => h)
+          ⟨rfl, fun t a ha => by rcases mem_append_one ha with ha | ha; exact ha; cases ha⟩
+    · exact ⟨rfl, fun t a ha => by rcases mem_append_one ha with ha | ha; exact ha; cases ha⟩
   | extLaunch =>
     simp only [World.next] at h; split at h
     · simp only [Option.some.injEq] at h; subst h
@@ -1026,6 +1118,7 @@ theorem lgs_step {w w' : World} (L : LInv w) (B : LInbox w) (G : LGS w) (s : Ste
 theorem lgs_of_reachable {w : World} (h : Reachable w) : LGS w := by
   induction h with
   | initial => exact fun c h => by simp [World.initial] at h
+  | fresh => exact fun c h => by simp [World.fresh, World.initial] at h
   | step hr s ih =>
     have L := linv_of_reachable hr
     exact lgs_step L.1 L.2 ih s
@@ -1312,9 +1405,25 @@ theorem rowc_read {c : State Unit} (hwf : WF c) {ev0 : Array Unit} {t : Token} {
   simp only [appEntry, pollCost_inp_readInputs, hst]
   simp [pollCost, staleOf, reqItem]; split <;> omega
 
+/-- The poll's read found no state (M8a): it asks getState. -/
+theorem rowc_readNone {c : State Unit} (hwf : WF c) {ev0 : Array Unit} {t : Token} {rest : List (Entry Unit)}
+    (hq : c.queue = ⟨.fetchDifference ev0, some (.readInputs t)⟩ :: rest) {inp : PollInputs}
+    (hst : inp.stored = none) (X spts : Nat) (store : Option AccountState) :
+    qcost X spts store (itemOfE (c.onPollInputs inp).effects.toList) (c.onPollInputs inp).state.queue +
+      quiet (c.onPollInputs inp).effects.toList < qcost X spts store (.inp (.pollInputs t inp)) c.queue := by
+  have heq : c.onPollInputs inp = ({ c with stored := inp.stored } : State Unit).effectForHead
+      (.request c.token .getState 0) (.send c.token .getState) := by
+    unfold State.onPollInputs; rw [hq]; simp only [hst]; rfl
+  rw [heq]
+  refine rowc_effect (c' := { c with stored := inp.stored }) hq rfl (idle_rest hwf hq)
+    (.request c.token .getState 0) (.send c.token .getState) rfl X spts store _ ?_
+  simp only [appEntry, pollCost_inp_readInputs, hst]
+  simp only [pollCost, reqItem, withState]
+  cases store <;> simp <;> omega
+
 theorem rowc_resetDone {c : State Unit} (hwf : WF c) {ev0 : Array Unit} {t : Token} {P : Nat} {rest : List (Entry Unit)}
     (hq : c.queue = ⟨.fetchDifference ev0, some (.reset t P)⟩ :: rest)
-    (hbar : (c.queue.filter Entry.isBarrier).length ≤ 1) {st : Option AccountState} (hsome : ∃ b, st = some b)
+    (hbar : (c.queue.filter Entry.isBarrier).length ≤ 1) (st : Option AccountState)
     (X spts : Nat) (store : Option AccountState) :
     qcost X spts store (itemOfE (c.onResetDone st).effects.toList) (c.onResetDone st).state.queue +
       quiet (c.onResetDone st).effects.toList < qcost X spts store (.inp (.resetDone t st)) c.queue := by
@@ -1328,7 +1437,7 @@ theorem rowc_resetDone {c : State Unit} (hwf : WF c) {ev0 : Array Unit} {t : Tok
   have h := start_cost X spts store (s := ({ c.pop with stored := st } : State Unit).pushFront (.fetchDifference c.headEvents))
     (by rw [hsq]; exact idle_cons rfl hidle)
     (by rw [hsq]; exact barrierCount_front (fun _ _ h => by cases h) _ (barrierCount_pop hq hbar))
-    (fun hn => by obtain ⟨b, hb⟩ := hsome; simp [State.pushFront, hb] at hn)
+    (fun _ x rest' h => by rw [hsq] at h; cases h; exact ⟨_, rfl⟩)
   rw [hsq, qcost_eq_isum (idle_cons rfl hidle), isum_cons] at h
   have hg : startGain (⟨.fetchDifference c.headEvents, none⟩ :: rest) = 6 := by cases rest <;> simp [startGain, Entry.isBarrier]
   rw [hg] at h
@@ -1336,6 +1445,48 @@ theorem rowc_resetDone {c : State Unit} (hwf : WF c) {ev0 : Array Unit} {t : Tok
     simp [appEntry, pollCost]
   rw [hb]; simp only [idleCost, appEntry] at h
   exact Nat.lt_of_le_of_lt (Nat.le_trans (Nat.le_add_right _ 6) h) (by omega)
+
+/-- A first launch's reset ended (M8a): with a state, the poll from it starts; with none, getState's retry waits. -/
+theorem rowc_firstLaunchDone {c : State Unit} (hwf : WF c) {ev0 : Array Unit} {t : Token} {st0 : AccountState}
+    {f : Nat} {rest : List (Entry Unit)} (hq : c.queue = ⟨.fetchDifference ev0, some (.firstLaunchReset t st0 f)⟩ :: rest)
+    (hbar : (c.queue.filter Entry.isBarrier).length ≤ 1) (st : Option AccountState)
+    (X spts : Nat) (store : Option AccountState) :
+    qcost X spts store (itemOfE (c.onResetDone st).effects.toList) (c.onResetDone st).state.queue +
+      quiet (c.onResetDone st).effects.toList < qcost X spts store (.inp (.resetDone t st)) c.queue := by
+  have hidle := idle_rest hwf hq
+  have heq0 : c.onResetDone st = c.onFirstLaunchResetDone st f := by unfold State.onResetDone; rw [hq]
+  rw [heq0]
+  cases st with
+  | some p =>
+    have heq : c.onFirstLaunchResetDone (some p) f =
+        (({ c.pop with stored := some p, resets := 0 } : State Unit).pushFront (.fetchDifference c.headEvents)).start :=
+      rfl
+    rw [heq, qcost_head X spts store _ hq hidle]
+    have hsq : (({ c.pop with stored := some p, resets := 0 } : State Unit).pushFront
+        (.fetchDifference c.headEvents)).queue = ⟨.fetchDifference c.headEvents, none⟩ :: rest := by
+      simp [State.pushFront, pop_queue hq]
+    have h := start_cost X spts store
+      (s := ({ c.pop with stored := some p, resets := 0 } : State Unit).pushFront (.fetchDifference c.headEvents))
+      (by rw [hsq]; exact idle_cons rfl hidle)
+      (by rw [hsq]; exact barrierCount_front (fun _ _ h => by cases h) _ (barrierCount_pop hq hbar))
+      (fun _ x rest' h => by rw [hsq] at h; cases h; exact ⟨_, rfl⟩)
+    rw [hsq, qcost_eq_isum (idle_cons rfl hidle), isum_cons] at h
+    have hg : startGain (⟨.fetchDifference c.headEvents, none⟩ :: rest) = 6 := by
+      cases rest <;> simp [startGain, Entry.isBarrier]
+    rw [hg] at h
+    have hb : appEntry X spts store (.inp (.resetDone t (some p)))
+        ⟨.fetchDifference ev0, some (.firstLaunchReset t st0 f)⟩ = X + 61 := by
+      simp [appEntry, pollCost]
+    rw [hb]; simp only [idleCost, appEntry] at h
+    have key : ∀ a b : Nat, a + 6 ≤ X + 66 + b → a < X + 61 + b := by intros; omega
+    exact key _ _ h
+  | none =>
+    have heq : c.onFirstLaunchResetDone none f = ({ c with stored := none } : State Unit).effectForHead
+        (.retry c.token .getState (f + 1)) (.startTimer c.token (retryDelay (f + 1))) := rfl
+    rw [heq]
+    refine rowc_effect (c' := { c with stored := none }) hq rfl hidle _ _ rfl X spts store _ ?_
+    simp only [appEntry, pollCost, timerItem, withState]
+    split <;> omega
 
 theorem startGain_poll {q : List (Entry Unit)} (hne : q ≠ []) (h1 : ∀ x, q = [x] → x.isBarrier = false) :
     startGain q = 6 := by
@@ -1477,14 +1628,18 @@ theorem rowc_answered {c : State Unit} (hwf : WF c) {ev0 : Array Unit} {t : Toke
     have heq0 : c.onAnswered a = c.onGetStateAnswer f a := by unfold State.onAnswered; rw [hq]
     rw [heq0]
     rcases hokS rfl with ⟨st, rfl⟩ | ⟨e, rfl⟩
-    · have heq : c.onGetStateAnswer f (.state st) = c.commitForHead (initialStatePlan st) (.getState st) := rfl
+    · -- the first launch's reset (M8a)
+      have heq : c.onGetStateAnswer f (.state st) =
+          c.effectForHead (.firstLaunchReset c.token st f) (.firstLaunchReset c.token st) := rfl
       rw [heq]
       refine rowc_effect hq rfl hidle _ _ rfl X spts store _ ?_
-      simp [appEntry, pollCost, reqItem, ansExtra, backItem]
+      simp only [appEntry, pollCost, reqItem, ansExtra, withState]
+      split <;> omega
     · have heq : c.onGetStateAnswer f (.failed e) = c.retryForHead .getState (f + 1) := rfl
       rw [heq]
       refine rowc_effect hq rfl hidle _ _ rfl X spts store _ ?_
-      simp [appEntry, pollCost, reqItem, ansExtra, timerItem]
+      simp only [appEntry, pollCost, reqItem, ansExtra, timerItem, withState]
+      split <;> omega
 
 theorem restart_cost {s : State Unit} (X spts : Nat) (store : Option AccountState) (ev : Array Unit)
     (hidle : Idle s.queue) (hsome : ∃ b, s.stored = some b) :
@@ -1585,19 +1740,6 @@ theorem rowc_committed {c : State Unit} (hwf : WF c) {op : Op Unit} {t : Token} 
           (.inp (.committed t (.applied ev fp))) (by simp [appEntry, pollCost, backItem])
         rw [qcost_head X spts store _ hq hidle] at h
         exact h
-    | getState st0 =>
-      obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
-      have hhead : appEntry X spts store (.inp (.committed t (.applied ev fp)))
-          ⟨.fetchDifference ev0, some (.commit t (.getState st0))⟩ = X + 76 := by simp [appEntry, pollCost, backItem]
-      rw [hhead]
-      have heq : c.onApplied (.getState st0) ev fp =
-          ({ c.pop with stored := some st0, resets := 0 } : State Unit).restart c.headEvents := rfl
-      rw [heq]
-      have h := restart_cost (s := ({ c.pop with stored := some st0, resets := 0 } : State Unit)) X spts store
-        c.headEvents (by simpa [hpq] using hidle) ⟨st0, rfl⟩
-      have hq2 : ({ c.pop with stored := some st0, resets := 0 } : State Unit).queue = rest := hpq
-      rw [hq2] at h
-      exact Nat.lt_of_le_of_lt h (by omega)
     | prebuilt =>
       obtain ⟨f0, rfl⟩ : ∃ f, op = .replayPrebuilt f := by cases op <;> simp [Entry.valid] at hv ⊢
       obtain ⟨b, hb⟩ := hsome (fun _ h => by cases h)
@@ -1644,19 +1786,6 @@ theorem rowc_committed {c : State Unit} (hwf : WF c) {op : Op Unit} {t : Token} 
       have hq2 : ({ c.pop with stored := some p, resets := 0 } : State Unit).queue = rest := hpq
       rw [hq2] at h
       exact Nat.lt_of_le_of_lt h (by omega)
-    | getState st0 =>
-      obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
-      have hhead : appEntry X spts store (.inp (.committed t (.rejected (some p))))
-          ⟨.fetchDifference ev0, some (.commit t (.getState st0))⟩ = X + 76 := by simp [appEntry, pollCost, backItem]
-      rw [hhead]
-      have heq : c.onNotWritten (.getState st0) (some p) =
-          ({ c.pop with stored := some p, resets := 0 } : State Unit).restart #[] := rfl
-      rw [heq]
-      have h := restart_cost (s := ({ c.pop with stored := some p, resets := 0 } : State Unit)) X spts store #[]
-        (by simpa [hpq] using hidle) ⟨p, rfl⟩
-      have hq2 : ({ c.pop with stored := some p, resets := 0 } : State Unit).queue = rest := hpq
-      rw [hq2] at h
-      exact Nat.lt_of_le_of_lt h (by omega)
     | prebuilt =>
       obtain ⟨f0, rfl⟩ : ∃ f, op = .replayPrebuilt f := by cases op <;> simp [Entry.valid] at hv ⊢
       have hhead : appEntry X spts store (.inp (.committed t (.rejected (some p))))
@@ -1695,22 +1824,26 @@ theorem runningReplyPts_eq (r : Running Unit) : runningReplyPts r = r.replyPts? 
 
 open SyncCore.Account.ReplyProofs SyncCore.Account.ReplyQProofs in
 /-- What a core step starts holds reply pts at or above the floor: they are the old head's or the input's. -/
-theorem step_replies_floor {w : World} {c : State Unit} (hcore : w.core = some c) {inp : Input Unit}
-    (hin : ∀ t P, inp = .answered t (.differenceTooLong P) → inp ∈ w.inbox) :
+theorem step_replies_floor {w : World} (inv : Inv w) {c : State Unit} (hcore : w.core = some c) {inp : Input Unit}
+    (hin : ∀ t a, inp = .answered t a → inp ∈ w.inbox)
+    (hgen : ∀ gs src, inp = .pushed gs src → Genuine w.server gs) :
     ∀ P ∈ queueReplies (c.step inp).state.queue ++ (c.step inp).effects.toList.filterMap effectReplyPts,
       w.floor ≤ P := by
+  have ci := inv.app.inv c hcore
+  have em := emits_step ci.queue ci.wf inp hgen
   have hRQ : RQ (fun P => w.floor ≤ P) c := by
     intro e he r hr P hP
     apply floor_le_reply
-    simp only [World.replies, hcore, Option.map_some, Option.getD_some, List.mem_append]
-    refine .inl (.inl (.inl (.inl (List.mem_filterMap.mpr ⟨e, he, ?_⟩))))
-    rw [hr]; simp only [Option.bind_some, runningReplyPts_eq]; exact hP
-  have cq := cq_step (Q := fun P => w.floor ≤ P) c inp (fun t P h _ _ _ _ _ => by
-    have hin' := hin t P h
+    refine mem_replies.mpr (.inl ?_)
+    simp only [hcore, Option.map_some, Option.getD_some]
+    exact List.mem_filterMap.mpr ⟨e, he, by rw [hr]; simp only [Option.bind_some, runningReplyPts_eq]; exact hP⟩
+  have hinp : ∀ t a P, inp = .answered t a → inputReplyPts (.answered t a) = some P → w.floor ≤ P := by
+    intro t a P h hP
+    have hin' := hin t a h
     subst h
-    apply floor_le_reply
-    simp only [World.replies, List.mem_append]
-    exact .inl (.inl (.inr (List.mem_filterMap.mpr ⟨_, hin', rfl⟩)))) hRQ
+    exact floor_le_reply (mem_replies.mpr (.inr (.inr (.inl (List.mem_filterMap.mpr ⟨_, hin', hP⟩)))))
+  have cq := cq_step (Q := fun P => w.floor ≤ P) c inp (fun t P h _ _ _ _ _ => hinp t _ P h rfl)
+    (fun t st h => hinp t _ st.pts h rfl) hRQ
   intro P hP
   rcases List.mem_append.mp hP with hP | hP
   · obtain ⟨e, he, heP⟩ := List.mem_filterMap.mp hP
@@ -1720,9 +1853,21 @@ theorem step_replies_floor {w : World} {c : State Unit} (hcore : w.core = some c
       rw [hr] at heP; simp only [Option.bind_some, runningReplyPts_eq] at heP
       exact cq.1 e he r hr P heP
   · obtain ⟨e, he, heP⟩ := List.mem_filterMap.mp hP
-    cases e <;> simp [effectReplyPts] at heP
-    subst heP
-    exact cq.2 _ (Array.mem_toList_iff.mp he) _ _ rfl
+    cases e with
+    | resetAccount t P' =>
+      simp only [effectReplyPts, Option.some.injEq] at heP; subst heP
+      exact cq.2 _ (Array.mem_toList_iff.mp he) _ _ rfl
+    | firstLaunchReset t st =>
+      -- a first launch's reset the step sends is its new head's
+      simp only [effectReplyPts, Option.some.injEq] at heP; subst heP
+      obtain ⟨ρ, hρ, hmt⟩ := em.running _ (Array.mem_toList_iff.mp he) (by simp [Effect.token?])
+      cases ρ with
+      | firstLaunchReset t' st' f' =>
+        obtain ⟨_, rfl⟩ := hmt
+        obtain ⟨op, rest, hq⟩ := head_of_running hρ
+        exact cq.1 _ (by rw [hq]; exact List.mem_cons_self ..) _ rfl _ rfl
+      | _ => simp [Matches] at hmt
+    | _ => simp [effectReplyPts] at heP
 
 theorem measure_deliverStep {w : World} (L : LInv w) (B : LInbox w) (G : LGS w) {c : State Unit}
     (hcore : w.core = some c) {k : Nat} {inp : Input Unit} (hk : w.inbox[k]? = some inp) :
@@ -1730,7 +1875,8 @@ theorem measure_deliverStep {w : World} (L : LInv w) (B : LInbox w) (G : LGS w) 
   have hmem : inp ∈ w.inbox := List.mem_of_getElem? hk
   have ci := L.inv.app.inv c hcore
   have lc := L.core c hcore
-  refine measure_deliver L B hcore hk (step_replies_floor hcore (fun _ _ _ => hmem)) ?_
+  refine measure_deliver L B hcore hk (step_replies_floor L.inv hcore (fun _ _ _ => hmem)
+    (fun gs src h => by subst h; have := L.inv.app.tokens _ hmem; simp [Input.token?] at this)) ?_
   obtain ⟨t, ht⟩ := Option.isSome_iff_exists.mp (L.inv.app.tokens inp hmem)
   obtain ⟨cls, hitem⟩ := item_of_token ht
   have hin : (t, cls) ∈ w.items := mem_items.mpr (.inr (.inr (.inl (List.mem_filterMap.mpr ⟨inp, hmem, hitem⟩))))
@@ -1750,8 +1896,10 @@ theorem measure_deliverStep {w : World} (L : LInv w) (B : LInbox w) (G : LGS w) 
     obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
     have heq : c.step (.pollInputs t' inputs) = c.onPollInputs inputs := by
       simp only [State.step, Running.token] at haw ⊢; simp [haw]
-    obtain ⟨p, hp, _⟩ := hok
-    rw [heq]; exact rowc_read hwf hq hp _ _ _
+    rw [heq]
+    cases hp : inputs.stored with
+    | some p => exact rowc_read hwf hq hp _ _ _
+    | none => exact rowc_readNone hwf hq hp _ _ _
   | answered t' a =>
     obtain ⟨t0, r, f, rfl⟩ : ∃ t0 r f, ρ = .request t0 r f := by
       cases ρ <;> simp [Input.item?, Running.cls] at hitem ⊢
@@ -1769,9 +1917,8 @@ theorem measure_deliverStep {w : World} (L : LInv w) (B : LInbox w) (G : LGS w) 
         · exact .inr (.inr h)
     · intro hr; subst hr; exact G c hcore _ a f hmem hrun
     · intro P hP b l hr; subst hr; subst hP
-      have hfl : w.floor ≤ P := floor_le_reply (by
-        simp only [World.replies, List.mem_append]
-        exact .inl (.inl (.inr (List.mem_filterMap.mpr ⟨_, hmem, rfl⟩))))
+      have hfl : w.floor ≤ P :=
+        floor_le_reply (mem_replies.mpr (.inr (.inr (.inl (List.mem_filterMap.mpr ⟨_, hmem, rfl⟩)))))
       have hPle : P ≤ w.server.pts := ci.tooLong _ P hmem
       have hst := floor_le_store w
       unfold staleOf World.gapF
@@ -1795,7 +1942,7 @@ theorem measure_deliverStep {w : World} (L : LInv w) (B : LInbox w) (G : LGS w) 
     rw [heq]
     refine rowc_committed hwf hq hv hbar (fun hop => stored_of_head lc hq hop) ?_ ?_ _ _ _
     · intro h; subst h; exact hok
-    · intro f h; subst h; obtain ⟨p, hp, _⟩ := hok; exact ⟨p, hp⟩
+    · intro f h; subst h; obtain ⟨p, hp, _, _⟩ := hok; exact ⟨p, hp⟩
   | timerFired t' =>
     have hcls : ρ.cls = .timer := by
       simp only [Input.item?, Option.some.injEq, Prod.mk.injEq] at hitem; exact hitem.2.symm
@@ -1805,13 +1952,22 @@ theorem measure_deliverStep {w : World} (L : LInv w) (B : LInbox w) (G : LGS w) 
     exact rowc_timer hwf hq hv hcls hbar (fun _ hop => stored_of_head lc hq hop) (fun _ _ => trivial) _ _ _
       (fun hop => stored_of_head lc hq (fun ev h => by rw [hop] at h; cases h))
   | resetDone t' st =>
-    obtain ⟨t0, P, rfl⟩ : ∃ t0 P, ρ = .reset t0 P := by cases ρ <;> simp [Input.item?, Running.cls] at hitem ⊢
-    simp only [Input.token?, Running.token, Option.some.injEq] at ht; subst ht
-    obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
-    have heq : c.step (.resetDone t' st) = c.onResetDone st := by
-      simp only [State.step, Running.token] at haw ⊢; simp [haw]
-    obtain ⟨p, hp, _⟩ := hok
-    rw [heq]; exact rowc_resetDone hwf hq hbar ⟨p, hp⟩ _ _ _
+    have hcls : ρ.cls = .reset := by
+      simp only [Input.item?, Option.some.injEq, Prod.mk.injEq] at hitem; exact hitem.2.symm
+    cases ρ with
+    | reset t0 P =>
+      simp only [Input.token?, Running.token, Option.some.injEq] at ht; subst ht
+      obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
+      have heq : c.step (.resetDone t' st) = c.onResetDone st := by
+        simp only [State.step, Running.token] at haw ⊢; simp [haw]
+      rw [heq]; exact rowc_resetDone hwf hq hbar st _ _ _
+    | firstLaunchReset t0 st0 f0 =>
+      simp only [Input.token?, Running.token, Option.some.injEq] at ht; subst ht
+      obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
+      have heq : c.step (.resetDone t' st) = c.onResetDone st := by
+        simp only [State.step, Running.token] at haw ⊢; simp [haw]
+      rw [heq]; exact rowc_firstLaunchDone hwf hq hbar st _ _ _
+    | _ => simp [Running.cls] at hcls
   | dispatched t' inc =>
     obtain ⟨t0, rfl⟩ : ∃ t0, ρ = .dispatch t0 := by cases ρ <;> simp [Input.item?, Running.cls] at hitem ⊢
     simp only [Input.token?, Running.token, Option.some.injEq] at ht; subst ht
@@ -1853,7 +2009,7 @@ theorem appItem_timer {w : World} (inv : Inv w) (B : LInbox w) {t : Token} (ht :
     cases hT : w.timers with
     | nil => rw [hT] at ht; cases ht
     | cons t' T => exact ⟨t', T, rfl⟩
-  unfold World.appItem; rw [hR, hI, hT]; exact itemOf_timer hE t' T _ _
+  unfold World.appItem; rw [hR, hI, hT]; exact itemOf_timer hE t' T _ _ _ _
 
 theorem appItem_rst {w : World} (inv : Inv w) (B : LInbox w) {x : Token × Nat} (hx : x ∈ w.accountResets) :
     w.appItem = .rst x.2 := by
@@ -1864,7 +2020,7 @@ theorem appItem_rst {w : World} (inv : Inv w) (B : LInbox w) {x : Token × Nat} 
   have hI : w.inbox = [] := inbox_nil_of_items inv (by omega)
   have hT : w.timers = [] := List.eq_nil_of_length_eq_zero (by omega)
   have hS := len_one hx (by omega)
-  unfold World.appItem; rw [hR, hI, hT, hS]; exact itemOf_rst hE x [] _
+  unfold World.appItem; rw [hR, hI, hT, hS]; exact itemOf_rst hE x [] _ _ _
 
 theorem appItem_rans {w : World} (inv : Inv w) (B : LInbox w) {x : Token × Nat × List ResetTop}
     (hx : x ∈ w.accountResetAnswers) : w.appItem = .rans x.2.1 := by
@@ -1876,7 +2032,34 @@ theorem appItem_rans {w : World} (inv : Inv w) (B : LInbox w) {x : Token × Nat 
   have hT : w.timers = [] := List.eq_nil_of_length_eq_zero (by omega)
   have hS : w.accountResets = [] := List.eq_nil_of_length_eq_zero (by omega)
   have hA := len_one hx (by omega)
-  unfold World.appItem; rw [hR, hI, hT, hS, hA]; exact itemOf_rans hE x []
+  unfold World.appItem; rw [hR, hI, hT, hS, hA]; exact itemOf_rans hE x [] _ _
+
+theorem appItem_fst {w : World} (inv : Inv w) (B : LInbox w) {x : Token × AccountState} (hx : x ∈ w.firstLaunches) :
+    w.appItem = .fst := by
+  have h1 := B.one; rw [items_len] at h1
+  have hm := one_le_length hx
+  have hE := tokenless_of_len (l := w.effects) (by omega)
+  have hR : w.requests = [] := List.eq_nil_of_length_eq_zero (by omega)
+  have hI : w.inbox = [] := inbox_nil_of_items inv (by omega)
+  have hT : w.timers = [] := List.eq_nil_of_length_eq_zero (by omega)
+  have hS : w.accountResets = [] := List.eq_nil_of_length_eq_zero (by omega)
+  have hA : w.accountResetAnswers = [] := List.eq_nil_of_length_eq_zero (by omega)
+  have hF := len_one hx (by omega)
+  unfold World.appItem; rw [hR, hI, hT, hS, hA, hF]; exact itemOf_fst hE x [] _
+
+theorem appItem_fans {w : World} (inv : Inv w) (B : LInbox w) {x : Token × AccountState × List ResetTop}
+    (hx : x ∈ w.firstLaunchAnswers) : w.appItem = .fans := by
+  have h1 := B.one; rw [items_len] at h1
+  have hm := one_le_length hx
+  have hE := tokenless_of_len (l := w.effects) (by omega)
+  have hR : w.requests = [] := List.eq_nil_of_length_eq_zero (by omega)
+  have hI : w.inbox = [] := inbox_nil_of_items inv (by omega)
+  have hT : w.timers = [] := List.eq_nil_of_length_eq_zero (by omega)
+  have hS : w.accountResets = [] := List.eq_nil_of_length_eq_zero (by omega)
+  have hA : w.accountResetAnswers = [] := List.eq_nil_of_length_eq_zero (by omega)
+  have hF : w.firstLaunches = [] := List.eq_nil_of_length_eq_zero (by omega)
+  have hFA := len_one hx (by omega)
+  unfold World.appItem; rw [hR, hI, hT, hS, hA, hF, hFA]; exact itemOf_fans hE x []
 
 theorem extCost_congr {w W : World} (he : W.ext = w.ext) (hi : W.extItem = w.extItem)
     (hs : W.store.state = w.store.state) (hv : W.server.pts = w.server.pts) : W.extCost = w.extCost := by
@@ -1907,29 +2090,20 @@ theorem measure_item_step {w W : World} {c : State Unit} (hcore : w.core = some 
 /-- Appending an input to the inbox adds at most its reply pts. -/
 theorem replies_inbox_append {w W : World} {x : Input Unit} {P : Nat} (hP : P ∈ W.replies) (hc : W.core = w.core)
     (he : W.effects = w.effects) (hi : W.inbox = w.inbox ++ [x]) (hr : W.accountResets = w.accountResets)
-    (ha : W.accountResetAnswers = w.accountResetAnswers) : P ∈ w.replies ∨ inputReplyPts x = some P := by
-  unfold World.replies at hP ⊢
-  rw [hc, he, hi, hr, ha, List.filterMap_append] at hP
-  generalize (w.core.map fun c => c.queue.filterMap fun e => e.running.bind runningReplyPts).getD [] = A at hP ⊢
-  generalize w.effects.filterMap effectReplyPts = E at hP ⊢
-  generalize w.inbox.filterMap inputReplyPts = I at hP ⊢
-  generalize w.accountResets.map (·.2) = S at hP ⊢
-  generalize w.accountResetAnswers.map (·.2.1) = T at hP ⊢
-  simp only [List.mem_append] at hP ⊢
-  cases hx : inputReplyPts x with
-  | none =>
-    simp only [hx, List.filterMap_cons, List.filterMap_nil] at hP
-    simp only [List.filterMap_cons, hx, List.filterMap_nil, List.not_mem_nil, or_false] at hP
-    exact .inl hP
-  | some P' =>
-    simp only [List.filterMap_cons, hx, List.filterMap_nil, List.mem_singleton] at hP
-    rcases hP with (((h | h) | h | h) | h) | h
-    · exact .inl (.inl (.inl (.inl (.inl h))))
-    · exact .inl (.inl (.inl (.inl (.inr h))))
-    · exact .inl (.inl (.inl (.inr h)))
-    · exact .inr (by rw [h])
-    · exact .inl (.inl (.inr h))
-    · exact .inl (.inr h)
+    (ha : W.accountResetAnswers = w.accountResetAnswers) (hfl : W.firstLaunches = w.firstLaunches)
+    (hfa : W.firstLaunchAnswers = w.firstLaunchAnswers) : P ∈ w.replies ∨ inputReplyPts x = some P := by
+  rcases mem_replies.mp hP with h | h | h | h | h | h | h
+  · rw [hc] at h; exact .inl (mem_replies.mpr (.inl h))
+  · rw [he] at h; exact .inl (mem_replies.mpr (.inr (.inl h)))
+  · rw [hi, List.filterMap_append, List.mem_append] at h
+    rcases h with h | h
+    · exact .inl (mem_replies.mpr (.inr (.inr (.inl h))))
+    · obtain ⟨y, hy, hyP⟩ := List.mem_filterMap.mp h
+      rw [List.mem_singleton] at hy; subst hy; exact .inr hyP
+  · rw [hr] at h; exact .inl (mem_replies.mpr (.inr (.inr (.inr (.inl h)))))
+  · rw [ha] at h; exact .inl (mem_replies.mpr (.inr (.inr (.inr (.inr (.inl h))))))
+  · rw [hfl] at h; exact .inl (mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inl h)))))))
+  · rw [hfa] at h; exact .inl (mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inr h)))))))
 
 theorem core_of_item {w : World} (inv : Inv w) {x : Token × Cls} (h : x ∈ w.items) : ∃ c, w.core = some c := by
   cases hc : w.core with
@@ -1964,22 +2138,27 @@ theorem measure_answer {w : World} (L : LInv w) (B : LInbox w) {i : Nat} {t : To
   refine measure_item_step hcore hcore rfl rfl (extCost_congr rfl rfl rfl rfl) rfl ?_ rfl hq hidle ?_
   · refine floor_mono (floor_le_store w) ?_
     intro P hP
-    rcases replies_inbox_append (w := w) (x := .answered t a) hP rfl rfl rfl rfl rfl with h | h
+    rcases replies_inbox_append (w := w) (x := .answered t a) hP rfl rfl rfl rfl rfl rfl rfl with h | h
     · exact floor_le_reply h
-    · -- the new answer: a differenceTooLong carries the server's pts, at least the store's
-      cases a <;> simp [inputReplyPts] at h
-      subst h
-      cases r with
-      | getState => simp [World.answerOf, Request.wire, Server.answer, WireAnswer.toAnswer] at hans
-      | getDifference b l =>
-        have hd := hdiff b l rfl
-        unfold Server.difference at hd
-        split at hd
-        · simp [WireAnswer.toAnswer] at hd
-        · split at hd
-          · simp only [WireAnswer.toAnswer, Option.some.injEq, Answer.differenceTooLong.injEq] at hd; subst hd
-            exact Nat.le_trans (floor_le_store w) L.inv.store.ptsLe
-          · dsimp only at hd; split at hd <;> simp [WireAnswer.toAnswer] at hd
+    · -- the new answer: a differenceTooLong or a state carries the server's pts, at least the store's
+      cases a with
+      | state st =>
+        simp only [inputReplyPts, Option.some.injEq] at h; subst h
+        rw [answerOf_state_eq hans]; exact Nat.le_trans (floor_le_store w) L.inv.store.ptsLe
+      | differenceTooLong P' =>
+        simp only [inputReplyPts, Option.some.injEq] at h; subst h
+        cases r with
+        | getState => simp [World.answerOf, Request.wire, Server.answer, WireAnswer.toAnswer] at hans
+        | getDifference b l =>
+          have hd := hdiff b l rfl
+          unfold Server.difference at hd
+          split at hd
+          · simp [WireAnswer.toAnswer] at hd
+          · split at hd
+            · simp only [WireAnswer.toAnswer, Option.some.injEq, Answer.differenceTooLong.injEq] at hd; subst hd
+              exact Nat.le_trans (floor_le_store w) L.inv.store.ptsLe
+            · dsimp only at hd; split at hd <;> simp [WireAnswer.toAnswer] at hd
+      | _ => simp [inputReplyPts] at h
   · rw [hiW, hiw]
     obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by
       cases ρ <;> simp [Running.cls] at hcls <;> cases op <;> simp [Entry.valid] at hv ⊢
@@ -2011,7 +2190,7 @@ theorem measure_fire {w : World} (L : LInv w) (B : LInbox w) {i : Nat} {t : Toke
   have hiw := appItem_timer L.inv B hmem
   refine measure_item_step hcore hcore rfl rfl (extCost_congr rfl rfl rfl rfl) rfl ?_ rfl hq hidle ?_
   · refine floor_mono (floor_le_store w) fun P hP => ?_
-    rcases replies_inbox_append (w := w) (x := .timerFired t) hP rfl rfl rfl rfl rfl with h | h
+    rcases replies_inbox_append (w := w) (x := .timerFired t) hP rfl rfl rfl rfl rfl rfl rfl with h | h
     · exact floor_le_reply h
     · simp [inputReplyPts] at h
   · rw [hiW, hiw]
@@ -2041,20 +2220,59 @@ theorem measure_answerReset {w : World} (L : LInv w) (B : LInbox w) {i : Nat} {x
   have hiw := appItem_rst L.inv B hmem
   refine measure_item_step hcore hcore rfl rfl (extCost_congr rfl rfl rfl rfl) rfl ?_ rfl hq hidle ?_
   · refine floor_mono (floor_le_store w) fun P hP => floor_le_reply ?_
-    unfold World.replies at hP ⊢
-    simp only [List.mem_append, List.map_append, List.map_cons, List.map_nil, List.mem_singleton] at hP ⊢
-    rcases hP with ((((h | h) | h) | h) | h | h)
-    · exact .inl (.inl (.inl (.inl h)))
-    · exact .inl (.inl (.inl (.inr h)))
-    · exact .inl (.inl (.inr h))
-    · exact .inl (.inr (List.mem_map.mpr ⟨_, mem_eraseIdx (List.mem_map.mp h).choose_spec.1,
-        (List.mem_map.mp h).choose_spec.2⟩))
-    · exact .inr h
-    · exact .inl (.inr (List.mem_map.mpr ⟨x, hmem, h.symm⟩))
+    rcases mem_replies.mp hP with h | h | h | h | h | h | h
+    · exact mem_replies.mpr (.inl h)
+    · exact mem_replies.mpr (.inr (.inl h))
+    · exact mem_replies.mpr (.inr (.inr (.inl h)))
+    · exact mem_replies.mpr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨_,
+        mem_eraseIdx (List.mem_map.mp h).choose_spec.1, (List.mem_map.mp h).choose_spec.2⟩)))))
+    · simp only [List.map_append, List.map_cons, List.map_nil, List.mem_append, List.mem_singleton] at h
+      rcases h with h | h
+      · exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inl h)))))
+      · exact mem_replies.mpr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨x, hmem, h.symm⟩)))))
+    · exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inl h))))))
+    · exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inr h))))))
   · rw [hiW, hiw]
     cases ρ <;> simp [Running.cls] at hcls
-    obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
-    simp [appEntry, pollCost]
+    all_goals
+      obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
+      simp [appEntry, pollCost]
+
+/-- A first launch's reset answered (M8a): its item moves from the first launches to their answers. -/
+theorem measure_answerFirstLaunch {w : World} (L : LInv w) (B : LInbox w) {i : Nat} {x : Token × AccountState}
+    (hx : w.firstLaunches[i]? = some x) :
+    ({ w with firstLaunches := w.firstLaunches.eraseIdx i,
+               firstLaunchAnswers := w.firstLaunchAnswers ++ [(x.1, x.2, w.resetTops)] } : World).measure <
+      w.measure := by
+  have hmem : x ∈ w.firstLaunches := List.mem_of_getElem? hx
+  have hin : (x.1, Cls.reset) ∈ w.items :=
+    mem_items.mpr (.inr (.inr (.inr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨_, hmem, rfl⟩))))))))
+  obtain ⟨c, hcore⟩ := core_of_item L.inv hin
+  obtain ⟨ρ, op, rest, hrun, hq, htok, hcls, hv, hidle⟩ := head_of_item L hcore hin
+  have hW := inv_answerFirstLaunch L.inv hx
+  have hiW := appItem_fans hW (linbox_answerFirstLaunch B hx w.resetTops w.server w.chan)
+    (show (x.1, x.2, w.resetTops) ∈ w.firstLaunchAnswers ++ [(x.1, x.2, w.resetTops)] by simp)
+  have hiw := appItem_fst L.inv B hmem
+  refine measure_item_step hcore hcore rfl rfl (extCost_congr rfl rfl rfl rfl) rfl ?_ rfl hq hidle ?_
+  · refine floor_mono (floor_le_store w) fun P hP => floor_le_reply ?_
+    rcases mem_replies.mp hP with h | h | h | h | h | h | h
+    · exact mem_replies.mpr (.inl h)
+    · exact mem_replies.mpr (.inr (.inl h))
+    · exact mem_replies.mpr (.inr (.inr (.inl h)))
+    · exact mem_replies.mpr (.inr (.inr (.inr (.inl h))))
+    · exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inl h)))))
+    · have h' : P ∈ (w.firstLaunches.eraseIdx i).map (·.2.pts) := h
+      obtain ⟨y, hy, hyP⟩ := List.mem_map.mp h'
+      exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨y, mem_eraseIdx hy, hyP⟩)))))))
+    · simp only [List.map_append, List.map_cons, List.map_nil, List.mem_append, List.mem_singleton] at h
+      rcases h with h | h
+      · exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inr h))))))
+      · exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨x, hmem, h.symm⟩)))))))
+  · rw [hiW, hiw]
+    cases ρ <;> simp [Running.cls] at hcls
+    all_goals
+      obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
+      simp [appEntry, pollCost]
 
 theorem find_erase_tokenless {E : List (Effect Unit)} {i : Nat} {e : Effect Unit} (he : E[i]? = some e)
     (ht : e.token? = none) : (E.eraseIdx i).find? (·.token?.isSome) = E.find? (·.token?.isSome) := by
@@ -2090,37 +2308,37 @@ theorem measure_perform_quiet {w : World} {i : Nat} {e : Effect Unit} (he : w.ef
   rw [hext]
   omega
 
+/-- The reply pts outside the cores' queues and the effects. -/
+def _root_.Model.World.restReplies (W : World) : List Nat :=
+  W.inbox.filterMap inputReplyPts ++ W.accountResets.map (·.2) ++ W.accountResetAnswers.map (·.2.1) ++
+    W.firstLaunches.map (·.2.pts) ++ W.firstLaunchAnswers.map (·.2.1.pts)
+
 /-- The replies after an effect is erased and its item moves to another list keeping its reply pts. -/
 theorem replies_perform {w : World} {i : Nat} {e : Effect Unit} (he : w.effects[i]? = some e) {W : World}
     (hc : W.core = w.core) (hE : W.effects = w.effects.eraseIdx i)
-    (hrest : ∀ P, P ∈ W.inbox.filterMap inputReplyPts ++ W.accountResets.map (·.2) ++
-      W.accountResetAnswers.map (·.2.1) → P ∈ w.replies) : ∀ P ∈ W.replies, P ∈ w.replies := by
+    (hrest : ∀ P, P ∈ W.restReplies → P ∈ w.replies) : ∀ P ∈ W.replies, P ∈ w.replies := by
   intro P hP
-  unfold World.replies at hP
-  rw [hc, hE] at hP
-  simp only [List.mem_append] at hP
-  rcases hP with (((h | h) | h) | h) | h
-  · simp only [World.replies, List.mem_append]; exact .inl (.inl (.inl (.inl h)))
-  · obtain ⟨x, hx, hxP⟩ := List.mem_filterMap.mp h
-    simp only [World.replies, List.mem_append]
-    exact .inl (.inl (.inl (.inr (List.mem_filterMap.mpr ⟨x, mem_eraseIdx hx, hxP⟩))))
-  · exact hrest P (by simp [h])
-  · exact hrest P (by simp [h])
-  · exact hrest P (by simp [h])
+  rcases mem_replies.mp hP with h | h | h | h | h | h | h
+  · rw [hc] at h; exact mem_replies.mpr (.inl h)
+  · rw [hE] at h
+    obtain ⟨x, hx, hxP⟩ := List.mem_filterMap.mp h
+    exact mem_replies.mpr (.inr (.inl (List.mem_filterMap.mpr ⟨x, mem_eraseIdx hx, hxP⟩)))
+  all_goals exact hrest P (by simp only [World.restReplies, List.mem_append]; simp [h])
 
-theorem rest_same (w : World) : ∀ P, P ∈ w.inbox.filterMap inputReplyPts ++ w.accountResets.map (·.2) ++
-    w.accountResetAnswers.map (·.2.1) → P ∈ w.replies := by
+theorem rest_same (w : World) : ∀ P, P ∈ w.restReplies → P ∈ w.replies := by
   intro P hP
-  simp only [World.replies, List.mem_append] at hP ⊢
-  rcases hP with (h | h) | h
-  · exact .inl (.inl (.inr h))
-  · exact .inl (.inr h)
-  · exact .inr h
+  simp only [World.restReplies, List.mem_append] at hP
+  rcases hP with (((h | h) | h) | h) | h
+  · exact mem_replies.mpr (.inr (.inr (.inl h)))
+  · exact mem_replies.mpr (.inr (.inr (.inr (.inl h))))
+  · exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inl h)))))
+  · exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inl h))))))
+  · exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inr h))))))
 
 theorem rest_inbox (w : World) {x : Input Unit} (hx : inputReplyPts x = none) :
-    ∀ P, P ∈ (w.inbox ++ [x]).filterMap inputReplyPts ++ w.accountResets.map (·.2) ++
-      w.accountResetAnswers.map (·.2.1) → P ∈ w.replies := by
+    ∀ P, P ∈ ({ w with inbox := w.inbox ++ [x] } : World).restReplies → P ∈ w.replies := by
   intro P hP
+  simp only [World.restReplies] at hP
   rw [List.filterMap_append, List.filterMap_cons, hx, List.filterMap_nil, List.append_nil] at hP
   exact rest_same w P hP
 
@@ -2210,21 +2428,46 @@ theorem measure_perform_token {w : World} (L : LInv w) (B : LInbox w) {i : Nat} 
   | resetAccount t' P =>
     have hc' : ρ.cls = .reset := by
       simp only [Effect.item?, Option.some.injEq, Prod.mk.injEq] at hk; rw [hcls, ← hk.2]
-    obtain ⟨t0, P0, rfl⟩ : ∃ t0 P0, ρ = .reset t0 P0 := by cases ρ <;> simp [Running.cls] at hc' ⊢
-    obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
     refine hgen _ hcore rfl rfl rfl rfl rfl rfl rfl (replies_perform he rfl rfl fun P' hP' => ?_) ?_
-    · simp only [World.performEffect, List.map_append, List.map_cons, List.map_nil, List.mem_append,
-        List.mem_singleton] at hP'
-      rcases hP' with (h | h | h) | h
-      · exact rest_same w P' (by simp [h])
-      · exact rest_same w P' (by simp [h])
+    · simp only [World.restReplies, World.performEffect, List.map_append, List.map_cons, List.map_nil,
+        List.mem_append, List.mem_singleton] at hP'
+      rcases hP' with (((h | h | h) | h) | h) | h
+      · exact rest_same w P' (by simp only [World.restReplies, List.mem_append]; simp [h])
+      · exact rest_same w P' (by simp only [World.restReplies, List.mem_append]; simp [h])
       · subst h
-        simp only [World.replies, List.mem_append]
-        exact .inl (.inl (.inl (.inr (List.mem_filterMap.mpr ⟨_, hmem, rfl⟩))))
-      · exact rest_same w P' (by simp [h])
+        exact mem_replies.mpr (.inr (.inl (List.mem_filterMap.mpr ⟨_, hmem, rfl⟩)))
+      · exact rest_same w P' (by simp only [World.restReplies, List.mem_append]; simp [h])
+      · exact rest_same w P' (by simp only [World.restReplies, List.mem_append]; simp [h])
+      · exact rest_same w P' (by simp only [World.restReplies, List.mem_append]; simp [h])
     · have hiW := appItem_rst hW BW (show (t', P) ∈ w.accountResets ++ [(t', P)] by simp)
       simp only [World.performEffect] at hiW ⊢
-      rw [hiW, hiw, hqe]; simp [appEntry, pollCost]
+      rw [hiW, hiw, hqe]
+      cases ρ <;> simp [Running.cls] at hc'
+      all_goals
+        obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
+        simp [appEntry, pollCost]
+  | firstLaunchReset t' st =>
+    have hc' : ρ.cls = .reset := by
+      simp only [Effect.item?, Option.some.injEq, Prod.mk.injEq] at hk; rw [hcls, ← hk.2]
+    refine hgen _ hcore rfl rfl rfl rfl rfl rfl rfl (replies_perform he rfl rfl fun P' hP' => ?_) ?_
+    · -- the state moves from the effects to the first launches, keeping its reply pts
+      simp only [World.restReplies, World.performEffect, List.map_append, List.map_cons, List.map_nil,
+        List.mem_append, List.mem_singleton] at hP'
+      rcases hP' with (((h | h) | h) | h | h) | h
+      · exact rest_same w P' (by simp only [World.restReplies, List.mem_append]; simp [h])
+      · exact rest_same w P' (by simp only [World.restReplies, List.mem_append]; simp [h])
+      · exact rest_same w P' (by simp only [World.restReplies, List.mem_append]; simp [h])
+      · exact rest_same w P' (by simp only [World.restReplies, List.mem_append]; simp [h])
+      · subst h
+        exact mem_replies.mpr (.inr (.inl (List.mem_filterMap.mpr ⟨_, hmem, rfl⟩)))
+      · exact rest_same w P' (by simp only [World.restReplies, List.mem_append]; simp [h])
+    · have hiW := appItem_fst hW BW (show (t', st) ∈ w.firstLaunches ++ [(t', st)] by simp)
+      simp only [World.performEffect] at hiW ⊢
+      rw [hiW, hiw, hqe]
+      cases ρ <;> simp [Running.cls] at hc'
+      all_goals
+        obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
+        simp [appEntry, pollCost]
   | dispatch t' ev =>
     have hc' : ρ.cls = .dispatch := by
       simp only [Effect.item?, Option.some.injEq, Prod.mk.injEq] at hk; rw [hcls, ← hk.2]
@@ -2288,34 +2531,37 @@ channels' side (their world, the store's channel part, delivery marks) leaves it
 theorem measure_congr {w W : World} (hc : W.core = w.core) (he : W.effects = w.effects) (hr : W.requests = w.requests)
     (hi : W.inbox = w.inbox) (ht : W.timers = w.timers) (hp : W.pushes = w.pushes) (ho : W.owedResets = w.owedResets)
     (hrs : W.accountResets = w.accountResets) (has : W.accountResetAnswers = w.accountResetAnswers)
+    (hfl : W.firstLaunches = w.firstLaunches) (hfa : W.firstLaunchAnswers = w.firstLaunchAnswers)
     (hx : W.ext = w.ext) (hxe : W.extEffects = w.extEffects) (hxr : W.extRequests = w.extRequests)
     (hxi : W.extInbox = w.extInbox) (hxt : W.extTimers = w.extTimers) (hs : W.store.state = w.store.state)
     (hv : W.server.pts = w.server.pts) : W.measure = w.measure := by
   simp only [World.measure, World.appCost, World.extCost, World.gapF, World.gapS, World.floor, World.replies,
-    World.appItem, World.extItem, Store.pts, hc, he, hr, hi, ht, hp, ho, hrs, has, hx, hxe, hxr, hxi, hxt, hs, hv]
+    World.appItem, World.extItem, Store.pts, hc, he, hr, hi, ht, hp, ho, hrs, has, hfl, hfa, hx, hxe, hxr, hxi, hxt, hs,
+    hv]
 
 theorem measure_launch {w : World} (L : LInv w) (hcore : w.core = none) : w.launched.measure < w.measure := by
   have pr := L.inv.app; rw [hcore] at pr
   obtain ⟨he, hr, hi, ht⟩ := pr.idle rfl
   have ri := L.inv.resets; rw [hcore] at ri
   obtain ⟨hs1, hs2⟩ := ri.idle rfl
+  obtain ⟨hf1, hf2⟩ := ri.firstIdle rfl
   obtain ⟨hq, hE⟩ := launched_step w.policy
   obtain ⟨cw, hl⟩ := launched_shape w
   have hm : (withChan (fedWorld w w.inbox w.pushes w.owedResets w.nextLegacyId
       ((Account.initial w.policy : State Unit).step .launched)) cw).measure = (fedWorld w w.inbox w.pushes w.owedResets
       w.nextLegacyId ((Account.initial w.policy : State Unit).step .launched)).measure :=
-    measure_congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    measure_congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
   rw [hl, hm]
-  have hrep : w.replies = [] := by simp [World.replies, hcore, he, hi, hs1, hs2]
+  have hrep : w.replies = [] := by simp [World.replies, hcore, he, hi, hs1, hs2, hf1, hf2]
   have hrepW : (fedWorld w w.inbox w.pushes w.owedResets w.nextLegacyId
       ((Account.initial w.policy : State Unit).step .launched)).replies = [] := by
-    simp [World.replies, fedWorld, hq, hE, he, hi, hs1, hs2, runningReplyPts, effectReplyPts]
+    simp [World.replies, fedWorld, hq, hE, he, hi, hs1, hs2, hf1, hf2, runningReplyPts, effectReplyPts]
   have hfl : (fedWorld w w.inbox w.pushes w.owedResets w.nextLegacyId
       ((Account.initial w.policy : State Unit).step .launched)).floor = w.floor := by
     simp only [floor_eq, hrep, hrepW]; rfl
   have hitem : (fedWorld w w.inbox w.pushes w.owedResets w.nextLegacyId
       ((Account.initial w.policy : State Unit).step .launched)).appItem = .eff (.readPollInputs ⟨0⟩) := by
-    simp [World.appItem, fedWorld, hE, he, hr, hi, ht, hs1, hs2, itemOf, Effect.token?]
+    simp [World.appItem, fedWorld, hE, he, hr, hi, ht, hs1, hs2, hf1, hf2, itemOf, Effect.token?]
   generalize hW : fedWorld w w.inbox w.pushes w.owedResets w.nextLegacyId
     ((Account.initial w.policy : State Unit).step .launched) = W at hitem hfl ⊢
   have hg : W.gapF = w.gapF := by unfold World.gapF; rw [hfl, ← hW]; rfl
@@ -2345,11 +2591,11 @@ theorem qcost_absorb (X spts : Nat) (store : Option AccountState) (it : Item) (g
     have := qcost_absorb X spts store it gs src (x' :: rest); omega
 
 theorem itemOf_append_nil (w : World) : itemOf (w.effects ++ []) w.requests w.inbox w.timers w.accountResets
-    w.accountResetAnswers = w.appItem := by simp [World.appItem]
+    w.accountResetAnswers w.firstLaunches w.firstLaunchAnswers = w.appItem := by simp [World.appItem]
 
 /-- A push delivered (or an owed reset): the push's cost covers what it adds to the queue, at most a new batch. -/
 theorem measure_pushStep {w : World} (L : LInv w) {c : State Unit} (hcore : w.core = some c)
-    (gs : Array (UpdateGroup Unit)) (P' : List (Array (UpdateGroup Unit))) (o : Nat)
+    (gs : Array (UpdateGroup Unit)) (hgs : Genuine w.server gs) (P' : List (Array (UpdateGroup Unit))) (o : Nat)
     (hfewer : P'.length + o + 1 = w.pushes.length + w.owedResets) :
     ({ w with pushes := P', owedResets := o }.feed (.pushed gs ())).measure < w.measure := by
   have hfeed : ({ w with pushes := P', owedResets := o }.feed (.pushed gs ())) =
@@ -2359,7 +2605,7 @@ theorem measure_pushStep {w : World} (L : LInv w) {c : State Unit} (hcore : w.co
   have lc := L.core c hcore
   have hstep : c.step (.pushed gs ()) = c.onPushed gs () := rfl
   have hfl := floor_fed (w := w) (I' := w.inbox) (fun x hx => hx) P' o w.nextLegacyId
-    (step_replies_floor (inp := .pushed gs ()) hcore (fun _ _ h => by cases h))
+    (step_replies_floor (inp := .pushed gs ()) L.inv hcore (fun _ _ h => by cases h) (fun _ _ h => by cases h; exact hgs))
   have hpush : (P'.length + o) * (64 * w.gapF + 144) + (64 * w.gapF + 144) =
       (w.pushes.length + w.owedResets) * (64 * w.gapF + 144) := by
     rw [← hfewer]; exact (Nat.succ_mul _ _).symm
@@ -2401,9 +2647,14 @@ theorem measure_pushStep {w : World} (L : LInv w) {c : State Unit} (hcore : w.co
 
 /-! ### A commit performed -/
 
-theorem pollCost_store (X S fin spts : Nat) (hS : 25 ≤ S) (store store' : Option AccountState) (r : Running Unit)
-    (it : Item) : pollCost X S fin spts store' r it ≤ pollCost X S fin spts store r it + S := by
+theorem withState_congr {store store' : Option AccountState} (h : store'.isSome = store.isSome) (n : Nat) :
+    withState store' n = withState store n := by simp only [withState, h]
+
+theorem pollCost_store (X S fin spts : Nat) (hS : 25 ≤ S) (store store' : Option AccountState)
+    (hsome : store'.isSome = store.isSome) (r : Running Unit) (it : Item) :
+    pollCost X S fin spts store' r it ≤ pollCost X S fin spts store r it + S := by
   unfold pollCost staleOf
+  simp only [withState_congr hsome]
   split <;> (repeat' split) <;> omega
 
 def extEntry (X spts : Nat) (store : Option AccountState) (it : Item) (x : Entry Unit) : Nat :=
@@ -2427,7 +2678,8 @@ theorem extSum_idle {X X' spts : Nat} {store store' : Option AccountState} {it :
 
 /-- The store moved up (or stayed): the extension's work rises by at most its head's flip to stale. -/
 theorem extCost_store {w W : World} (inv : Inv w) (he : W.ext = w.ext) (hi : W.extItem = w.extItem)
-    (hv : W.server.pts = w.server.pts) (hpts : w.store.pts ≤ W.store.pts) : W.extCost ≤ w.extCost + 26 := by
+    (hv : W.server.pts = w.server.pts) (hpts : w.store.pts ≤ W.store.pts)
+    (hsome : W.store.state.isSome = w.store.state.isSome) : W.extCost ≤ w.extCost + 26 := by
   cases hx : w.ext with
   | none => simp [World.extCost, he, hx]
   | some c =>
@@ -2446,7 +2698,7 @@ theorem extCost_store {w W : World} (inv : Inv w) (he : W.ext = w.ext) (hi : W.e
         split
         · omega
         · rename_i r _
-          have := pollCost_store (64 * W.gapS) 26 2 0 (by omega) w.store.state W.store.state r w.extItem
+          have := pollCost_store (64 * W.gapS) 26 2 0 (by omega) w.store.state W.store.state hsome r w.extItem
           have := pollCost_mono hX 26 2 0 w.store.state r w.extItem
           omega
       omega
@@ -2488,9 +2740,10 @@ theorem replies_nil_commit {w : World} (L : LInv w) {c : State Unit} (hcore : w.
   have hcls : ∀ x ∈ w.items, x.2 = .commit := by
     intro x hx; obtain ⟨ρ, hρ, rfl⟩ := lc.items x hx; rw [hrun] at hρ; cases hρ; rfl
   have hq : queueReplies c.queue = [] :=
-    queueReplies_nil hwf (fun t' P => ⟨by rw [hrun]; simp, by rw [hrun]; simp⟩)
-  have he : w.effects.filterMap effectReplyPts = [] := effectReplies_nil fun t' P h => by
-    have := hcls _ (mem_items.mpr (.inl (List.mem_filterMap.mpr ⟨_, h, rfl⟩))); cases this
+    queueReplies_nil hwf (fun t' P => ⟨by rw [hrun]; simp, by rw [hrun]; simp, fun st f => by rw [hrun]; simp⟩)
+  have he : w.effects.filterMap effectReplyPts = [] := effectReplies_nil
+    (fun t' P h => by have := hcls _ (mem_items.mpr (.inl (List.mem_filterMap.mpr ⟨_, h, rfl⟩))); cases this)
+    (fun t' st h => by have := hcls _ (mem_items.mpr (.inl (List.mem_filterMap.mpr ⟨_, h, rfl⟩))); cases this)
   have hi : w.inbox.filterMap inputReplyPts = [] := by
     rw [List.filterMap_eq_nil_iff]; intro x hx
     cases x with
@@ -2508,11 +2761,25 @@ theorem replies_nil_commit {w : World} (L : LInv w) {c : State Unit} (hcore : w.
     cases hrs : w.accountResetAnswers with
     | nil => rfl
     | cons x _ =>
-      have := hcls _ (mem_items.mpr (.inr (.inr (.inr (.inr (.inr
-        (List.mem_map.mpr ⟨x, by rw [hrs]; exact List.mem_cons_self .., rfl⟩)))))))
+      have := hcls _ (mem_items.mpr (.inr (.inr (.inr (.inr (.inr (.inl
+        (List.mem_map.mpr ⟨x, by rw [hrs]; exact List.mem_cons_self .., rfl⟩))))))))
+      cases this
+  have hf : w.firstLaunches.map (·.2.pts) = [] := by
+    cases hrs : w.firstLaunches with
+    | nil => rfl
+    | cons x _ =>
+      have := hcls _ (mem_items.mpr (.inr (.inr (.inr (.inr (.inr (.inr (.inl
+        (List.mem_map.mpr ⟨x, by rw [hrs]; exact List.mem_cons_self .., rfl⟩)))))))))
+      cases this
+  have hfa : w.firstLaunchAnswers.map (·.2.1.pts) = [] := by
+    cases hrs : w.firstLaunchAnswers with
+    | nil => rfl
+    | cons x _ =>
+      have := hcls _ (mem_items.mpr (.inr (.inr (.inr (.inr (.inr (.inr (.inr
+        (List.mem_map.mpr ⟨x, by rw [hrs]; exact List.mem_cons_self .., rfl⟩)))))))))
       cases this
   unfold queueReplies at hq
-  simp only [World.replies, hcore, Option.map_some, Option.getD_some, hq, he, hi, hr, ha, List.append_nil]
+  simp only [World.replies, hcore, Option.map_some, Option.getD_some, hq, he, hi, hr, ha, hf, hfa, List.append_nil]
 
 theorem ptsRun_le (st : AccountState) (gs : Array (UpdateGroup Unit)) : st.pts ≤ (ptsRun st gs).value := by
   unfold ptsRun
@@ -2533,7 +2800,7 @@ theorem ptsRun_le (st : AccountState) (gs : Array (UpdateGroup Unit)) : st.pts �
 theorem batch_write {s : Server} {limits : Limits} {p : WritePlan Unit} (hok : PlanOk s limits p)
     (horig : p.origin = .batch) {b : AccountState} (hh : p.guard.holds (some b) = true) :
     p.state.or (some b) = some b ∨ ∃ st, p.state = some st ∧ b.pts < st.pts := by
-  rcases hok with ⟨st, gs, src, rfl, hg⟩ | ⟨basis, limit, a, hd, _⟩ | hns
+  rcases hok with ⟨st, gs, src, rfl, hg⟩ | ⟨basis, limit, a, hd, _⟩
   · unfold batchPlan at hh ⊢
     rw [sequence_genuine hg] at hh ⊢
     by_cases hadv : (ptsRun st gs).advanced = true
@@ -2546,7 +2813,6 @@ theorem batch_write {s : Server} {limits : Limits} {p : WritePlan Unit} (hok : P
   · exfalso
     rcases hd with hd | hd <;> cases a <;> simp [differencePlan, extensionDifferencePlan] at hd <;>
       (rw [← hd] at horig; cases horig)
-  · rw [hns] at hh; simp [StateGuard.holds] at hh
 
 theorem floor_of_nil {w : World} (h : w.replies = []) : w.floor = w.store.pts := by rw [floor_eq, h]; rfl
 
@@ -2578,7 +2844,7 @@ theorem measure_perform_commit {w : World} (L : LInv w) (B : LInbox w) {i : Nat}
   obtain ⟨b, hb⟩ : ∃ b, w.store.state = some b := by
     cases hs : w.store.state with
     | some b => exact ⟨b, rfl⟩
-    | none => have := L.ptsPos; simp [Store.pts, hs] at this
+    | none => exact absurd hs (noStore_false lc hq (by simp [NoBasis]))
   have hbp : w.store.pts = b.pts := pts_some hb
   have hfw : w.floor = b.pts := by rw [floor_of_nil hnil, hbp]
   generalize hWd : { w with effects := w.effects.eraseIdx i }.performEffect (.commit t p) = W at hW BW hrepl ⊢
@@ -2621,7 +2887,8 @@ theorem measure_perform_commit {w : World} (L : LInv w) (B : LInbox w) {i : Nat}
       have hp' := pts_some hs
       have hg : W.gapF + 1 ≤ w.gapF := by unfold World.gapF; rw [hWsv, hfW, hfw, hp']; omega
       exact measure_store_step (d := 26) hcore hWc (by rw [hWsv])
-        (extCost_store L.inv hWx hWxi (by rw [hWsv]) (by rw [hbp, hp']; omega)) hWpo
+        (extCost_store L.inv hWx hWxi (by rw [hWsv]) (by rw [hbp, hp']; omega) (by rw [hWs]; exact commit_isSome hok _))
+        hWpo
         (by rw [hfW, hfw, hp']; omega) hWxe hq hidle (by omega)
     cases after with
     | prebuilt =>
@@ -2634,11 +2901,9 @@ theorem measure_perform_commit {w : World} (L : LInv w) (B : LInbox w) {i : Nat}
       obtain ⟨f0, rfl⟩ : ∃ f, op = .replayPrebuilt f := by cases op <;> simp [Entry.valid] at hv ⊢
       refine same (by rw [hstate, hps, hb]; rfl) ?_
       rw [hiW, hiw, hWe]; simp [appEntry, backItem]
-    | getState st0 =>
-      rw [hpm.2.2.1 st0 rfl] at hh; simp [StateGuard.holds] at hh
     | batch fu st0 =>
       obtain ⟨ev0, gs0, rfl⟩ : ∃ g s, op = .processBatch g s := by cases op <;> simp [Entry.valid] at hv ⊢
-      rcases batch_write hok (hpm.2.2.2 fu st0 rfl) hh with hs | ⟨st, hps, hlt⟩
+      rcases batch_write hok (hpm.2.2 fu st0 rfl) hh with hs | ⟨st, hps, hlt⟩
       · refine same (by rw [hstate, hs, hb]) ?_
         rw [hiW, hiw, hWe]
         have hp' : W.store.pts = b.pts := pts_some (by rw [hstate, hs])
@@ -2664,7 +2929,8 @@ theorem measure_perform_commit {w : World} (L : LInv w) (B : LInbox w) {i : Nat}
       | false =>
         have hg : W.gapF ≤ w.gapF := by unfold World.gapF; rw [hWsv, hfW, hfw, hp']; omega
         exact measure_store_step (d := 26) hcore hWc (by rw [hWsv])
-          (extCost_store L.inv hWx hWxi (by rw [hWsv]) (by rw [hbp, hp']; omega)) hWpo
+          (extCost_store L.inv hWx hWxi (by rw [hWsv]) (by rw [hbp, hp']; omega) (by rw [hWs]; exact commit_isSome hok _))
+          hWpo
           (by rw [hfW, hfw, hp']; omega) hWxe hq hidle (by
             rw [hiW, hiw, hWe]
             simp [appEntry, pollCost, hg', StateGuard.holds, hb]; omega)
@@ -2679,9 +2945,6 @@ theorem measure_perform_commit {w : World} (L : LInv w) (B : LInbox w) {i : Nat}
     | prebuilt =>
       obtain ⟨f0, rfl⟩ : ∃ f, op = .replayPrebuilt f := by cases op <;> simp [Entry.valid] at hv ⊢
       simp [appEntry, backItem]
-    | getState st0 =>
-      obtain ⟨ev1, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
-      simp [appEntry, pollCost, backItem]
     | batch fu st0 =>
       obtain ⟨ev0, gs0, rfl⟩ : ∃ g s, op = .processBatch g s := by cases op <;> simp [Entry.valid] at hv ⊢
       simp [appEntry, backItem]
@@ -2705,7 +2968,7 @@ theorem resetSrc_item {w : World} {t : Token} {P : Nat} (h : ResetSrc w t P) : (
   rcases h with h | h | ⟨tops, h⟩
   · exact mem_items.mpr (.inl (List.mem_filterMap.mpr ⟨_, h, rfl⟩))
   · exact mem_items.mpr (.inr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨_, h, rfl⟩))))))
-  · exact mem_items.mpr (.inr (.inr (.inr (.inr (.inr (List.mem_map.mpr ⟨_, h, rfl⟩))))))
+  · exact mem_items.mpr (.inr (.inr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨_, h, rfl⟩)))))))
 
 /-- A core step: the reset sources it keeps go to its new head, the effects it emits match that head. -/
 theorem lrp_fed {w : World} (inv : Inv w) {c : State Unit} (hcore : w.core = some c) (i : Input Unit)
@@ -2877,15 +3140,35 @@ theorem lrp_step {w w' : World} (L : LInv w) (B : LInbox w) (G : LRP w) (s : Ste
         exact .inr (.inl (List.mem_of_getElem? hx))
   | commitAccountReset i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨x, _, rfl⟩ := h
-    obtain ⟨cw, hcw⟩ := chFeed_fold_eq _ (((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD [])
-      (fun d => Channels.Input.storeChanged ⟨d.1⟩ (ChannelStore.state (((((w.chan.resetDialogs.find? (·.1 == x.1)).map
-        (·.2)).getD []).foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) w.store.channels)) d.1))
-    rw [hcw]
-    refine same _ rfl fun t P hs => ?_
-    rcases hs with hs | hs | ⟨tops, hs⟩
-    · exact .inl hs
-    · exact .inr (.inl hs)
-    · exact .inr (.inr ⟨tops, mem_eraseIdx hs⟩)
+    have key : ∀ v : World, (v.core = w.core ∧ ∀ t P, ResetSrc v t P → ResetSrc w t P) → LRP v :=
+      fun v hv => same v hv.1 hv.2
+    have hsrc : ∀ t P, ResetSrc { w with accountResetAnswers := w.accountResetAnswers.eraseIdx i } t P →
+        ResetSrc w t P := fun t P hs => by
+      rcases hs with hs | hs | ⟨tops, hs⟩
+      · exact .inl hs
+      · exact .inr (.inl hs)
+      · exact .inr (.inr ⟨tops, mem_eraseIdx hs⟩)
+    apply key
+    split
+    · exact fold_ite_keeps (fun v : World => v.core = w.core ∧ ∀ t P, ResetSrc v t P → ResetSrc w t P)
+        (fun _ _ h => h) _ _ _ ⟨rfl, hsrc⟩
+    · exact ⟨rfl, hsrc⟩
+  | answerFirstLaunch i =>
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨x, _, rfl⟩ := h
+    exact same _ rfl (fun _ _ h => h)
+  | commitFirstLaunch i =>
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨x, _, rfl⟩ := h
+    have key : ∀ v : World, (v.core = w.core ∧ ∀ t P, ResetSrc v t P → ResetSrc w t P) → LRP v :=
+      fun v hv => same v hv.1 hv.2
+    apply key
+    split
+    · refine fold_ite_keeps (fun v : World => v.core = w.core ∧ ∀ t P, ResetSrc v t P → ResetSrc w t P)
+        (fun _ _ h => h) _ _ _ ?_
+      split
+      · exact ⟨rfl, fun _ _ h => h⟩
+      · exact channelsStarted_keeps (fun v : World => v.core = w.core ∧ ∀ t P, ResetSrc v t P → ResetSrc w t P)
+          (fun _ _ h => h) ⟨rfl, fun _ _ h => h⟩
+    · exact ⟨rfl, fun _ _ h => h⟩
   | extLaunch =>
     simp only [World.next] at h; split at h
     · simp only [Option.some.injEq] at h; subst h
@@ -2983,6 +3266,7 @@ theorem lrp_step {w w' : World} (L : LInv w) (B : LInbox w) (G : LRP w) (s : Ste
 theorem lrp_of_reachable {w : World} (h : Reachable w) : LRP w := by
   induction h with
   | initial => exact fun c h => by simp [World.initial] at h
+  | fresh => exact fun c h => by simp [World.fresh, World.initial] at h
   | step hr s ih =>
     have L := linv_of_reachable hr
     exact lrp_step L.1 L.2 ih s
@@ -2996,7 +3280,8 @@ theorem pollCost_shift {X X' : Nat} (S fin spts : Nat) (store : Option AccountSt
 
 /-- The store written anyhow: the extension's one running poll rises by at most its gap's rise and its flip. -/
 theorem extCost_any {w W : World} (X : LExt w) (he : W.ext = w.ext) (hi : W.extItem = w.extItem)
-    (hv : W.server.pts = w.server.pts) : W.extCost ≤ w.extCost + 64 * (W.gapS - w.gapS) + 26 := by
+    (hv : W.server.pts = w.server.pts) (hsome : W.store.state.isSome = w.store.state.isSome) :
+    W.extCost ≤ w.extCost + 64 * (W.gapS - w.gapS) + 26 := by
   cases hx : w.ext with
   | none => simp [World.extCost, he, hx]
   | some c =>
@@ -3005,10 +3290,188 @@ theorem extCost_any {w W : World} (X : LExt w) (he : W.ext = w.ext) (hi : W.extI
     · simp [hq]
     · rw [hq]
       simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, extEntry, Nat.add_zero]
-      have h1 := pollCost_store (64 * W.gapS) 26 2 0 (by omega) w.store.state W.store.state ρ w.extItem
+      have h1 := pollCost_store (64 * W.gapS) 26 2 0 (by omega) w.store.state W.store.state hsome ρ w.extItem
       have h2 := pollCost_shift (X := 64 * w.gapS) (X' := 64 * W.gapS) 26 2 0 w.store.state ρ w.extItem
       have : 64 * W.gapS - 64 * w.gapS = 64 * (W.gapS - w.gapS) := by rw [Nat.mul_sub]
       omega
+
+theorem le_floor {W : World} {a : Nat} (hs : a ≤ W.store.pts) (hr : ∀ P ∈ W.replies, a ≤ P) : a ≤ W.floor := by
+  rw [floor_eq W]
+  rcases foldl_min_cases W.replies W.store.pts with h | h
+  · rw [h]; exact hs
+  · exact hr _ h
+
+/-- Every reply pts in flight is at least 1: a reset's is the server's pts when it answered, a first launch's
+getState's (M8a). -/
+theorem replies_pos {w : World} (L : LInv w) : ∀ P ∈ w.replies, 1 ≤ P := by
+  intro P hP
+  rcases mem_replies.mp hP with h | h | h | h | h | h | h
+  · cases hc : w.core with
+    | none => simp [hc] at h
+    | some c =>
+      simp only [hc, Option.map_some, Option.getD_some] at h
+      obtain ⟨e, he, heP⟩ := List.mem_filterMap.mp h
+      cases hr : e.running with
+      | none => rw [hr] at heP; cases heP
+      | some r =>
+        rw [hr] at heP
+        cases r with
+        | resetWait t P' =>
+          simp [runningReplyPts] at heP; subst heP
+          exact L.replyPos _ (.inl ⟨c, hc, e, he, t, .inl hr⟩)
+        | reset t P' =>
+          simp [runningReplyPts] at heP; subst heP
+          exact L.replyPos _ (.inl ⟨c, hc, e, he, t, .inr hr⟩)
+        | firstLaunchReset t st f =>
+          simp [runningReplyPts] at heP; subst heP
+          exact L.firstPos _ ⟨t, st, rfl, .inr (.inr (.inr (.inr ⟨c, hc, e, he, f, hr⟩)))⟩
+        | _ => simp [runningReplyPts] at heP
+  · obtain ⟨e, he, heP⟩ := List.mem_filterMap.mp h
+    cases e with
+    | resetAccount t P' => simp [effectReplyPts] at heP; subst heP; exact L.replyPos _ (.inr (.inl ⟨t, he⟩))
+    | firstLaunchReset t st =>
+      simp [effectReplyPts] at heP; subst heP; exact L.firstPos _ ⟨t, st, rfl, .inr (.inl he)⟩
+    | _ => simp [effectReplyPts] at heP
+  · obtain ⟨y, hy, hyP⟩ := List.mem_filterMap.mp h
+    cases y with
+    | answered t a =>
+      cases a with
+      | differenceTooLong P' =>
+        simp [inputReplyPts] at hyP; subst hyP; exact L.replyPos _ (.inr (.inr (.inl ⟨t, hy⟩)))
+      | state st => simp [inputReplyPts] at hyP; subst hyP; exact L.firstPos _ ⟨t, st, rfl, .inl hy⟩
+      | _ => simp [inputReplyPts] at hyP
+    | _ => simp [inputReplyPts] at hyP
+  · obtain ⟨y, hy, rfl⟩ := List.mem_map.mp h
+    exact L.replyPos _ (.inr (.inr (.inr (.inl ⟨y.1, hy⟩))))
+  · obtain ⟨y, hy, rfl⟩ := List.mem_map.mp h
+    exact L.replyPos _ (.inr (.inr (.inr (.inr ⟨y.1, y.2.2, hy⟩))))
+  · obtain ⟨y, hy, rfl⟩ := List.mem_map.mp h
+    exact L.firstPos _ ⟨y.1, y.2, rfl, .inr (.inr (.inl hy))⟩
+  · obtain ⟨y, hy, rfl⟩ := List.mem_map.mp h
+    exact L.firstPos _ ⟨y.1, y.2.1, rfl, .inr (.inr (.inr (.inl ⟨y.2.2, hy⟩)))⟩
+
+/-- The extension's running head reads the store only for staleness (it never asks getState, M8a). -/
+theorem pollCost_store_ext {ρ : Running Unit} (hρ : ExtRun ρ) (X S fin spts : Nat) (hS : 25 ≤ S)
+    (store store' : Option AccountState) (it : Item) :
+    pollCost X S fin spts store' ρ it ≤ pollCost X S fin spts store ρ it + S := by
+  cases ρ with
+  | readInputs t => simp only [pollCost]; (repeat' split) <;> omega
+  | request t r f =>
+    cases r <;> (try simp only [ExtRun] at hρ) <;> (simp only [pollCost, staleOf]; (repeat' split) <;> omega)
+  | retry t r f =>
+    cases r <;> (try simp only [ExtRun] at hρ) <;> (simp only [pollCost, staleOf]; (repeat' split) <;> omega)
+  | commit t a =>
+    cases a <;> (try simp only [ExtRun] at hρ) <;> (simp only [pollCost]; (repeat' split) <;> omega)
+  | _ => simp only [ExtRun] at hρ
+
+/-- The store raised (a first launch's write): the extension's work rises by at most its head's flip to stale. -/
+theorem extCost_first {w W : World} (X : LExt w) (he : W.ext = w.ext) (hi : W.extItem = w.extItem)
+    (hv : W.server.pts = w.server.pts) (hpts : w.store.pts ≤ W.store.pts) : W.extCost ≤ w.extCost + 26 := by
+  cases hx : w.ext with
+  | none => simp [World.extCost, he, hx]
+  | some c =>
+    rw [extCost_some (he.trans hx), extCost_some hx, hi]
+    have hX : 64 * W.gapS ≤ 64 * w.gapS := by unfold World.gapS; rw [hv]; omega
+    rcases X.shape c hx with ⟨hq, _⟩ | ⟨ev, ρ, hq, hρ, _⟩
+    · simp [hq]
+    · rw [hq]
+      simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, extEntry, Nat.add_zero]
+      have h1 := pollCost_store_ext hρ (64 * W.gapS) 26 2 0 (by omega) w.store.state W.store.state w.extItem
+      have h2 := pollCost_mono hX 26 2 0 w.store.state ρ w.extItem
+      omega
+
+/-- A first launch's write or skip keeps no reply pts but those before (its answer's state goes). -/
+theorem replies_commitFirst {w : World} {i : Nat} {x : Token × AccountState × List ResetTop} (S : Store)
+    (cw : ChannelWorld) : ∀ P ∈ (commitFirstW w i x S cw).replies, P ∈ w.replies := by
+  intro P hP
+  rcases mem_replies.mp hP with h | h | h | h | h | h | h
+  · exact mem_replies.mpr (.inl h)
+  · exact mem_replies.mpr (.inr (.inl h))
+  · have h' : P ∈ (w.inbox ++ [Input.resetDone x.1 S.state]).filterMap inputReplyPts := h
+    rw [List.filterMap_append, List.mem_append] at h'
+    rcases h' with h' | h'
+    · exact mem_replies.mpr (.inr (.inr (.inl h')))
+    · simp [inputReplyPts] at h'
+  · exact mem_replies.mpr (.inr (.inr (.inr (.inl h))))
+  · exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inl h)))))
+  · exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inl h))))))
+  · have h' : P ∈ (w.firstLaunchAnswers.eraseIdx i).map (·.2.1.pts) := h
+    obtain ⟨y, hy, hyP⟩ := List.mem_map.mp h'
+    exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inr (.inr (List.mem_map.mpr ⟨y, mem_eraseIdx hy, hyP⟩)))))))
+
+/-- A first launch's write (M8a): the store had no state, so the floor was 0; the write raises it to at least 1,
+which pays the poll the head resumes (and the extension's flip). -/
+theorem measure_commitFirstLaunch {w : World} (L : LInv w) (B : LInbox w) (X : LExt w) {i : Nat}
+    {x : Token × AccountState × List ResetTop} (hx : w.firstLaunchAnswers[i]? = some x) (hn : w.store.state = none) :
+    (commitFirstW w i x (w.store.firstLaunchTo x.2.2 x.2.1) w.chan).measure < w.measure := by
+  obtain ⟨t, st, tops⟩ := x
+  have hmem : (t, st, tops) ∈ w.firstLaunchAnswers := List.mem_of_getElem? hx
+  have hin : (t, Cls.reset) ∈ w.items :=
+    mem_items.mpr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (List.mem_map.mpr ⟨_, hmem, rfl⟩))))))))
+  obtain ⟨c, hcore⟩ := core_of_item L.inv hin
+  obtain ⟨ρ, op, rest, hrun, hq, -, hcls, hv, hidle⟩ := head_of_item L hcore hin
+  -- without a state the head is the first launch's reset: an account reset's needs one
+  obtain ⟨t0, st0, f0, rfl⟩ : ∃ t0 st0 f0, ρ = .firstLaunchReset t0 st0 f0 := by
+    cases ρ <;> simp [Running.cls] at hcls
+    · exact absurd hn (noStore_false (L.core c hcore) hq (by simp [NoBasis]))
+    · exact ⟨_, _, _, rfl⟩
+  obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
+  have hst1 : 1 ≤ st.pts := L.firstPos _ ⟨t, st, rfl, .inr (.inr (.inr (.inl ⟨tops, hmem⟩)))⟩
+  have hSst : (w.store.firstLaunchTo tops st).state = some st := rfl
+  have hW : Inv (commitFirstW w i (t, st, tops) (w.store.firstLaunchTo tops st) w.chan) := inv_commitFirstLaunch L.inv hx
+  have BW := linbox_commitFirstW L B hx (S := w.store.firstLaunchTo tops st)
+    (fun _ => by rw [pts_some hSst]; exact hst1) w.chan
+  have hiw := appItem_fans L.inv B hmem
+  have hrepl := replies_commitFirst (w := w) (i := i) (x := (t, st, tops)) (w.store.firstLaunchTo tops st) w.chan
+  have hw0 : w.store.pts = 0 := by simp [Store.pts, hn]
+  have hfw : w.floor = 0 := by have := floor_le_store w; omega
+  generalize hWd : commitFirstW w i (t, st, tops) (w.store.firstLaunchTo tops st) w.chan = W at hW BW hrepl ⊢
+  have hWc : W.core = some c := by subst hWd; exact hcore
+  have hWst : W.store.state = some st := by subst hWd; rfl
+  have hWpts : W.store.pts = st.pts := pts_some hWst
+  have hWsv : W.server = w.server := by subst hWd; rfl
+  have hWx : W.ext = w.ext := by subst hWd; rfl
+  have hWxi : W.extItem = w.extItem := by subst hWd; rfl
+  have hWpo : W.pushes.length + W.owedResets = w.pushes.length + w.owedResets := by subst hWd; rfl
+  have hWxe : quiet W.extEffects = quiet w.extEffects := by subst hWd; rfl
+  have hWe : quiet W.effects = quiet w.effects := by subst hWd; rfl
+  have hiW : W.appItem = .inp (.resetDone t (some st)) :=
+    (appItem_inp hW BW (by subst hWd; simp [commitFirstW, Store.firstLaunchTo])).1
+  have hWfl : 1 ≤ W.floor :=
+    le_floor (by rw [hWpts]; exact hst1) (fun P hP => replies_pos L P (hrepl P hP))
+  have hWle : W.store.pts ≤ w.server.pts := by rw [← hWsv]; exact hW.store.ptsLe
+  have hfW : W.floor ≤ W.store.pts := floor_le_store W
+  have hg : W.gapF + 1 ≤ w.gapF := by unfold World.gapF; rw [hWsv, hfw]; omega
+  refine measure_store_step (d := 26) hcore hWc (by rw [hWsv])
+    (extCost_first X hWx hWxi (by rw [hWsv]) (by rw [hWpts, hw0]; omega)) hWpo (by rw [hfw]; omega) hWxe hq hidle ?_
+  rw [hiW, hiw, hWe, hWst, hn]
+  simp only [appEntry, pollCost, withState, Option.isSome_some, Option.isSome_none, ite_true, Bool.false_eq_true,
+    ite_false]
+  omega
+
+/-- A first launch's reset that finds a state stored writes nothing (M8a): only the head moves, to its result. -/
+theorem measure_commitFirstLaunchSkip {w : World} (L : LInv w) (B : LInbox w) {i : Nat}
+    {x : Token × AccountState × List ResetTop} (hx : w.firstLaunchAnswers[i]? = some x)
+    (hs : w.store.state.isSome = true) : (commitFirstW w i x w.store w.chan).measure < w.measure := by
+  obtain ⟨t, st, tops⟩ := x
+  have hmem : (t, st, tops) ∈ w.firstLaunchAnswers := List.mem_of_getElem? hx
+  have hin : (t, Cls.reset) ∈ w.items :=
+    mem_items.mpr (.inr (.inr (.inr (.inr (.inr (.inr (.inr (List.mem_map.mpr ⟨_, hmem, rfl⟩))))))))
+  obtain ⟨c, hcore⟩ := core_of_item L.inv hin
+  obtain ⟨ρ, op, rest, hrun, hq, -, hcls, hv, hidle⟩ := head_of_item L hcore hin
+  obtain ⟨b, hb⟩ : ∃ b, w.store.state = some b := Option.isSome_iff_exists.mp hs
+  have hW : Inv (commitFirstW w i (t, st, tops) w.store w.chan) := inv_commitFirstLaunchSkip L.inv hx
+  have BW := linbox_commitFirstW L B hx (S := w.store) L.ptsPos w.chan
+  have hiw := appItem_fans L.inv B hmem
+  have hiW : (commitFirstW w i (t, st, tops) w.store w.chan).appItem = .inp (.resetDone t (some b)) := by
+    rw [(appItem_inp hW BW (i := .resetDone t w.store.state) (by simp [commitFirstW])).1, hb]
+  refine measure_item_step hcore hcore rfl rfl (extCost_congr rfl rfl rfl rfl) rfl
+    (floor_mono (floor_le_store w) fun P hP => floor_le_reply (replies_commitFirst _ _ P hP)) rfl hq hidle ?_
+  rw [hiW, hiw]
+  cases ρ <;> simp [Running.cls] at hcls
+  all_goals
+    obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
+    simp [appEntry, pollCost, withState, hb, commitFirstW]
 
 theorem resetTo_state (store : Store) (tops : List ResetTop) (P : Nat) :
     (store.resetTo tops P).state = store.state.map fun s => { s with pts := P } := rfl
@@ -3022,13 +3485,13 @@ theorem measure_commitReset {w : World} (L : LInv w) (B : LInbox w) (X : LExt w)
   obtain ⟨t, P, tops⟩ := x
   have hmem : (t, P, tops) ∈ w.accountResetAnswers := List.mem_of_getElem? hx
   have hin : (t, Cls.reset) ∈ w.items :=
-    mem_items.mpr (.inr (.inr (.inr (.inr (.inr (List.mem_map.mpr ⟨_, hmem, rfl⟩))))))
+    mem_items.mpr (.inr (.inr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨_, hmem, rfl⟩)))))))
   obtain ⟨c, hcore⟩ := core_of_item L.inv hin
   obtain ⟨ρ, op, rest, hrun, hq, -, -, hv, hidle⟩ := head_of_item L hcore hin
   have hr := G c hcore t P (.inr (.inr ⟨tops, hmem⟩))
   rw [hrun] at hr; obtain rfl := Option.some.inj hr
   obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
-  have hW := inv_commitReset L.inv hx
+  have hW0 := inv_commitReset L.inv hx
   have BW : LInbox ({ w with store := w.store.resetTo tops P, accountResetAnswers := w.accountResetAnswers.eraseIdx i, inbox := w.inbox ++ [.resetDone t (w.store.resetTo tops P).state] } : World) :=
     linbox_commitReset L B hx (S := w.store.resetTo tops P) rfl w.chan
   have hiw := appItem_rans L.inv B hmem
@@ -3039,10 +3502,13 @@ theorem measure_commitReset {w : World} (L : LInv w) (B : LInbox w) (X : LExt w)
   have hI : w.inbox = [] := inbox_nil_of_items L.inv (by omega)
   have hS : w.accountResets = [] := List.eq_nil_of_length_eq_zero (by omega)
   have hA : w.accountResetAnswers = [(t, P, tops)] := len_one hmem (by omega)
+  have hF : w.firstLaunches = [] := List.eq_nil_of_length_eq_zero (by omega)
+  have hFA : w.firstLaunchAnswers = [] := List.eq_nil_of_length_eq_zero (by omega)
   obtain ⟨b, hb⟩ : ∃ b, w.store.state = some b := by
     cases hs : w.store.state with
     | some b => exact ⟨b, rfl⟩
-    | none => have := L.ptsPos; simp [Store.pts, hs] at this
+    | none => exact absurd hs (noStore_false (L.core c hcore) hq (by simp [NoBasis]))
+  have hW := hW0 (by rw [hb]; rfl)
   generalize hWd : ({ w with store := w.store.resetTo tops P, accountResetAnswers := w.accountResetAnswers.eraseIdx i, inbox := w.inbox ++ [.resetDone t (w.store.resetTo tops P).state] } : World) = W at hW BW ⊢
   have hWc : W.core = some c := by rw [← hWd, ← hcore]
   have hWsv : W.server = w.server := by rw [← hWd]
@@ -3065,6 +3531,9 @@ theorem measure_commitReset {w : World} (L : LInv w) (B : LInbox w) (X : LExt w)
         | cons y ys => simp [hidle y (List.mem_cons_self ..)], by
         unfold State.running?; cases rest with
         | nil => simp
+        | cons y ys => simp [hidle y (List.mem_cons_self ..)], fun st f => by
+        unfold State.running?; cases rest with
+        | nil => simp
         | cons y ys => simp [hidle y (List.mem_cons_self ..)]⟩)
     unfold World.replies at hQ
     rw [hWc] at hQ
@@ -3075,7 +3544,10 @@ theorem measure_commitReset {w : World} (L : LInv w) (B : LInbox w) (X : LExt w)
       rw [← hWd]; show w.accountResetAnswers.eraseIdx i = []
       rw [hA]; have : i = 0 := by have := lt_of_getElem? hx; rw [hA] at this; simpa using this
       subst this; rfl
-    rw [hWE, hWI, hWS, hWA, effectReplies_nil (fun t' P' h => by have := hE _ h; simp [Effect.token?] at this)] at hQ
+    have hWF : W.firstLaunches = [] := by rw [← hWd]; exact hF
+    have hWFA : W.firstLaunchAnswers = [] := by rw [← hWd]; exact hFA
+    rw [hWE, hWI, hWS, hWA, hWF, hWFA, effectReplies_nil (fun t' P' h => by have := hE _ h; simp [Effect.token?] at this)
+      (fun t' st h => by have := hE _ h; simp [Effect.token?] at this)] at hQ
     simp only [Option.map_some, Option.getD_some, List.filterMap_cons, List.filterMap_nil, inputReplyPts,
       List.map_nil, List.append_nil, hq] at hQ
     simp only [queueReplies] at hq'
@@ -3086,13 +3558,14 @@ theorem measure_commitReset {w : World} (L : LInv w) (B : LInbox w) (X : LExt w)
     rcases foldl_min_cases W.replies P with h | h
     · exact h
     · exact hrep _ h
-  have hfw : w.floor ≤ P := floor_le_reply (by
-    simp only [World.replies, List.mem_append, hcore, Option.map_some, Option.getD_some]
-    exact .inr (List.mem_map.mpr ⟨_, hmem, rfl⟩))
+  have hfw : w.floor ≤ P :=
+    floor_le_reply (mem_replies.mpr (.inr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨_, hmem, rfl⟩)))))))
   have hgS : W.gapS ≤ w.server.pts - P := by unfold World.gapS; rw [hWsv, hWpts]; omega
   have hgF : W.gapF = w.server.pts - P := by unfold World.gapF; rw [hWsv, hfW]
   refine measure_store_step (d := 64 * (w.server.pts - P) + 26) hcore hWc (by rw [hWsv])
-    (by have := extCost_any X hWx hWxi (by rw [hWsv]); have : W.gapS - w.gapS ≤ w.server.pts - P := by omega
+    (by have := extCost_any X hWx hWxi (by rw [hWsv]) (by
+          rw [← hWd]; show (w.store.resetTo tops P).state.isSome = _; rw [resetTo_state]; cases w.store.state <;> rfl)
+        have : W.gapS - w.gapS ≤ w.server.pts - P := by omega
         omega)
     hWpo (by rw [hfW]; exact hfw) hWxe hq hidle ?_
   rw [hiW, hiw, hWe, hgF]
@@ -3118,7 +3591,7 @@ theorem extInbox_items_len {w : World} (inv : Inv w) :
 
 theorem extItem_eff {w : World} (h1 : w.extItems.length ≤ 1) {e : Effect Unit} (he : e ∈ w.extEffects)
     (ht : e.token?.isSome = true) : w.extItem = .eff e := by
-  rw [extItems_len] at h1; exact itemOf_eff (find_single he ht (by omega)) _ _ _ _ _
+  rw [extItems_len] at h1; exact itemOf_eff (find_single he ht (by omega)) _ _ _ _ _ _ _
 
 theorem extItem_req {w : World} (h1 : w.extItems.length ≤ 1) {x : Token × Request} (hx : x ∈ w.extRequests) :
     w.extItem = .req x.2 := by
@@ -3126,7 +3599,7 @@ theorem extItem_req {w : World} (h1 : w.extItems.length ≤ 1) {x : Token × Req
   have hr := one_le_length hx
   have hreq := len_one hx (by omega)
   have hE := tokenless_of_len (l := w.extEffects) (by omega)
-  unfold World.extItem; rw [hreq]; exact itemOf_req hE x [] _ _ _ _
+  unfold World.extItem; rw [hreq]; exact itemOf_req hE x [] _ _ _ _ _ _
 
 theorem extItem_inp {w : World} (inv : Inv w) (h1 : w.extItems.length ≤ 1) {i : Input Unit} (hi : i ∈ w.extInbox) :
     w.extItem = .inp i := by
@@ -3136,7 +3609,7 @@ theorem extItem_inp {w : World} (inv : Inv w) (h1 : w.extItems.length ≤ 1) {i 
   have hE := tokenless_of_len (l := w.extEffects) (by omega)
   have hR : w.extRequests = [] := List.eq_nil_of_length_eq_zero (by omega)
   have hI : w.extInbox = [i] := len_one hi (by omega)
-  unfold World.extItem; rw [hR, hI]; exact itemOf_inp hE i [] _ _ _
+  unfold World.extItem; rw [hR, hI]; exact itemOf_inp hE i [] _ _ _ _ _
 
 theorem extItem_timer {w : World} (inv : Inv w) (h1 : w.extItems.length ≤ 1) {t : Token} (ht : t ∈ w.extTimers) :
     w.extItem = .timer := by
@@ -3150,7 +3623,7 @@ theorem extItem_timer {w : World} (inv : Inv w) (h1 : w.extItems.length ≤ 1) {
     cases hT : w.extTimers with
     | nil => rw [hT] at ht; cases ht
     | cons t' T => exact ⟨t', T, rfl⟩
-  unfold World.extItem; rw [hR, hI, hT]; exact itemOf_timer hE t' T _ _
+  unfold World.extItem; rw [hR, hI, hT]; exact itemOf_timer hE t' T _ _ _ _
 
 /-- The extension's item is its running poll head's. -/
 theorem extHead {w : World} (X : LExt w) {c : State Unit} (hx : w.ext = some c) {x : Token × Cls}
@@ -3318,7 +3791,7 @@ theorem measure_extFire {w : World} (L : LInv w) (X : LExt w) {i : Nat} {t : Tok
 theorem plan_mono {s : Server} {limits : Limits} {p : WritePlan Unit} (hok : PlanOk s limits p)
     (hn : 0 < limits.differenceSlice) {b : AccountState} (hh : p.guard.holds (some b) = true) {st : AccountState}
     (hst : p.state = some st) : b.pts ≤ st.pts := by
-  rcases hok with ⟨st0, gs, src, rfl, hg⟩ | ⟨basis, limit, a, hd, hao⟩ | hns
+  rcases hok with ⟨st0, gs, src, rfl, hg⟩ | ⟨basis, limit, a, hd, hao⟩
   · unfold batchPlan at hh hst
     rw [sequence_genuine hg] at hh hst
     by_cases hadv : (ptsRun st0 gs).advanced = true
@@ -3337,18 +3810,18 @@ theorem plan_mono {s : Server} {limits : Limits} {p : WritePlan Unit} (hok : Pla
         | exact Nat.le_refl _
         | (have := difference_above hda; (try simp only at this ⊢); omega)
         | (have := slice_advances hn hda; (try simp only at this ⊢); omega)
-  · rw [hns] at hh; simp [StateGuard.holds] at hh
 
-theorem appEntry_store (X spts : Nat) (store store' : Option AccountState) (it : Item) (x : Entry Unit) :
-    appEntry X spts store' it x ≤ appEntry X spts store it x + 48 := by
+theorem appEntry_store (X spts : Nat) (store store' : Option AccountState) (hsome : store'.isSome = store.isSome)
+    (it : Item) (x : Entry Unit) : appEntry X spts store' it x ≤ appEntry X spts store it x + 48 := by
   obtain ⟨op, r⟩ := x
   cases op <;> cases r <;> simp only [appEntry] <;> try omega
   rename_i ev ρ
-  have := pollCost_store X 48 20 spts (by omega) store store' ρ it; omega
+  have := pollCost_store X 48 20 spts (by omega) store store' hsome ρ it; omega
 
 /-- The store written by the other writer: the app's work rises by at most its head's flip to stale. -/
 theorem appCost_store {w W : World} (inv : Inv w) (hc : W.core = w.core) (hi : W.appItem = w.appItem)
-    (hv : W.server.pts = w.server.pts) (hg : W.gapF ≤ w.gapF) : W.appCost ≤ w.appCost + 48 := by
+    (hv : W.server.pts = w.server.pts) (hg : W.gapF ≤ w.gapF) (hsome : W.store.state.isSome = w.store.state.isSome) :
+    W.appCost ≤ w.appCost + 48 := by
   cases hx : w.core with
   | none => simp only [World.appCost, hc, hx]; omega
   | some c =>
@@ -3359,7 +3832,7 @@ theorem appCost_store {w W : World} (inv : Inv w) (hc : W.core = w.core) (hi : W
     | cons x rest =>
       have hidle := idle_rest (inv.app.inv c hx).wf hq
       rw [qcost_cons, qcost_cons, qcost_eq_isum hidle, qcost_eq_isum hidle]
-      have h1 := appEntry_store (64 * W.gapF) w.server.pts w.store.state W.store.state w.appItem x
+      have h1 := appEntry_store (64 * W.gapF) w.server.pts w.store.state W.store.state hsome w.appItem x
       have h2 := appEntry_mono hX w.server.pts w.store.state w.appItem x
       have h3 : isum (64 * W.gapF) rest ≤ isum (64 * w.gapF) rest := by
         rw [← qcost_eq_isum (spts := 0) (store := none) (it := .none) hidle,
@@ -3375,6 +3848,58 @@ theorem measure_extStore {w W : World} (happ : W.appCost ≤ w.appCost + 48)
       (w.pushes.length + w.owedResets) * (64 * w.gapF + 144) := by
     rw [hp]; exact Nat.mul_le_mul_left _ (by omega)
   unfold World.measure; omega
+
+/-- The extension's commit on a store without a state (M8a): it writes none (`commit_state_none`), so only the
+extension's head moves, to its result; a slice's guard cannot hold there. -/
+theorem measure_extPerform_commit_none {w : World} (L : LInv w) (X : LExt w)
+    {i : Nat} {t : Token} {p : WritePlan Unit} (he : w.extEffects[i]? = some (.commit t p)) (hs : w.store.state = none) :
+    ({ w with extEffects := w.extEffects.eraseIdx i }.extPerformEffect (.commit t p)).measure < w.measure := by
+  have hmem : Effect.commit t p ∈ w.extEffects := List.mem_of_getElem? he
+  have hin : (t, Cls.commit) ∈ w.extItems := mem_extItems.mpr (.inl (List.mem_filterMap.mpr ⟨_, hmem, rfl⟩))
+  obtain ⟨c, hx⟩ := ext_core_of_item L.inv hin
+  obtain ⟨ev, ρ, hq, hρ, hρt⟩ := extHead X hx hin
+  simp only [Prod.mk.injEq] at hρt
+  obtain ⟨t0, after, rfl⟩ : ∃ t0 after, ρ = .commit t0 after := by cases ρ <;> simp [Running.cls] at hρt ⊢
+  obtain ⟨isl, evs, st0, rfl⟩ : ∃ i g st, after = .difference i g st := by cases after <;> simp [ExtRun] at hρ ⊢
+  simp only [Running.token] at hρt; obtain ⟨rfl, -⟩ := hρt
+  have hrun : c.running? = some (.commit t (.difference isl evs st0)) := by unfold State.running?; rw [hq]; rfl
+  have hok := ((L.inv.ext.inv c hx).commitHead t p hmem).2
+  have hW := inv_extPerform L.inv he
+  have XW := lext_perform L.inv X he
+  have h1W := extLen hW XW
+  have hiw := extItem_eff (extLen L.inv X) hmem rfl
+  have hqe := quietExt_erase he rfl
+  have hst : (w.store.commit p).store.state = w.store.state := (commit_state_none hok hs).trans hs.symm
+  generalize hWd : { w with extEffects := w.extEffects.eraseIdx i }.extPerformEffect (.commit t p) = W at hW h1W ⊢
+  have hWst : W.store.state = w.store.state := by subst hWd; exact hst
+  have hWpts : W.store.pts = w.store.pts := by unfold Store.pts; rw [hWst]
+  have hrep : W.replies = w.replies := by subst hWd; rfl
+  have hsv : W.server.pts = w.server.pts := by subst hWd; rfl
+  have hfl : W.floor = w.floor := by rw [floor_eq, floor_eq, hrep, hWpts]
+  have hgF : W.gapF = w.gapF := by unfold World.gapF; rw [hfl, hsv]
+  have hgS : W.gapS = w.gapS := by unfold World.gapS; rw [hWpts, hsv]
+  have hWc : W.core = w.core := by subst hWd; rfl
+  have hWi : W.appItem = w.appItem := by subst hWd; rfl
+  have happ : W.appCost = w.appCost := by unfold World.appCost; rw [hWc, hgF, hWst, hsv, hWi]
+  have hWx : W.ext = some c := by subst hWd; exact hx
+  have hiW := extItem_inp hW h1W (i := .committed t (w.store.commit p).result)
+    (by subst hWd; simp [World.extPerformEffect])
+  have hqW : quiet W.extEffects = quiet w.extEffects := by subst hWd; exact hqe
+  refine measure_ext happ (by subst hWd; rfl) hgF (by subst hWd; rfl) ?_
+  rw [extCost_head hWx hq, extCost_head hx hq, hgS, hWst, hiw, hiW, hqW]
+  by_cases hh : p.guard.holds w.store.state = true
+  · have hr : (w.store.commit p).result =
+        .applied (if p.messages.isEmpty && p.updates.isEmpty then none else some ()) false := by
+      simp [Store.commit, hh]
+    rw [hr]
+    cases isl with
+    | false => simp [pollCost, hh]
+    | true =>
+      obtain ⟨b', x, hg', _, _⟩ := X.advance c hx t p hmem evs st0 hrun
+      rw [hg', holds_state_iff, hs] at hh; cases hh
+  · have hr : (w.store.commit p).result = .rejected w.store.state := by simp [Store.commit, hh]
+    have hh' : p.guard.holds w.store.state = false := by simpa using hh
+    rw [hr]; simp [pollCost, hh']
 
 /-- The extension's commit performed: rejected, its result is one step on; written, its result's price (a slice's
 with the gap's drop) pays the app's flip. -/
@@ -3396,10 +3921,12 @@ theorem measure_extPerform_commit {w : World} (L : LInv w) (X : LExt w) (hsl : 0
   have h1W := extLen hW XW
   have hiw := extItem_eff (extLen L.inv X) hmem rfl
   have hqe := quietExt_erase he rfl
+  by_cases hs0 : w.store.state = none
+  · exact measure_extPerform_commit_none L X he hs0
   obtain ⟨b, hb⟩ : ∃ b, w.store.state = some b := by
     cases hs : w.store.state with
     | some b => exact ⟨b, rfl⟩
-    | none => have := L.ptsPos; simp [Store.pts, hs] at this
+    | none => exact absurd hs hs0
   have hbp : w.store.pts = b.pts := pts_some hb
   by_cases hh : p.guard.holds w.store.state = true
   · have hcm : w.store.commit p = ⟨w.store.apply p, .applied (if p.messages.isEmpty && p.updates.isEmpty then none else some ()) false⟩ := by
@@ -3419,6 +3946,7 @@ theorem measure_extPerform_commit {w : World} (L : LInv w) (X : LExt w) (hsl : 0
       (fun P hP => floor_le_reply (hrep ▸ hP))
     have hgF : W.gapF ≤ w.gapF := gapF_le (by rw [← hWd]) hfl
     have happ := appCost_store L.inv (W := W) (by rw [← hWd]) (by rw [← hWd]; rfl) (by rw [← hWd]) hgF
+      (by rw [hstate, hb]; cases p.state <;> rfl)
     refine measure_extStore happ (by rw [← hWd]) hgF (by rw [← hWd]) ?_
     have hWqe : quiet W.extEffects = quiet w.extEffects := by rw [← hWd, ← hqe]
     rw [extCost_head hWx hq, extCost_head hx hq, hiW, hiw, hWqe]
@@ -3448,7 +3976,9 @@ theorem measure_extPerform_commit {w : World} (L : LInv w) (X : LExt w) (hsl : 0
 
 theorem itemOf_tokenless_append {A : List (Effect Unit)} (hA : ∀ e ∈ A, e.token? = none) (L : List (Effect Unit))
     (R : List (Token × Request)) (I : List (Input Unit)) (T : List Token) (S : List (Token × Nat))
-    (Aa : List (Token × Nat × List ResetTop)) : itemOf (A ++ L) R I T S Aa = itemOf L R I T S Aa := by
+    (Aa : List (Token × Nat × List ResetTop)) (F : List (Token × AccountState))
+    (FA : List (Token × AccountState × List ResetTop)) :
+    itemOf (A ++ L) R I T S Aa F FA = itemOf L R I T S Aa F FA := by
   simp [itemOf, List.find?_append, find_tokenless hA]
 
 /-- What the extension's delivery leaves: the rest of its lists empty, its effects quiet. -/
@@ -3489,7 +4019,7 @@ theorem measure_extHead {w : World} {k : Nat} {inp : Input Unit} (D : ExtDel w k
   rw [extCost_head (c := st.state) rfl hq]
   have hit : (extFedWorld { w with extInbox := w.extInbox.eraseIdx k } (w.extInbox.eraseIdx k) st).extItem = .eff e := by
     simp only [World.extItem, extFedWorld, D.req, D.timers, D.inbox]
-    rw [itemOf_tokenless_append D.quietE]; exact itemOf_eff hf _ _ _ _ _
+    rw [itemOf_tokenless_append D.quietE]; exact itemOf_eff hf _ _ _ _ _ _ _
   rw [hit]
   show _ + quiet (w.extEffects ++ st.effects.toList) < _
   rw [quiet_append]
@@ -3733,6 +4263,18 @@ def acctAnswerW (w : World) (i : Nat) (x : Token × Nat) : World :=
   { w with accountResets := w.accountResets.eraseIdx i,
            accountResetAnswers := w.accountResetAnswers ++ [(x.1, x.2, w.resetTops)] }
 
+/-- A first launch's reset's answer as the account's measure sees it (M8a). -/
+def firstAnswerAcctW (w : World) (i : Nat) (x : Token × AccountState) : World :=
+  { w with firstLaunches := w.firstLaunches.eraseIdx i,
+           firstLaunchAnswers := w.firstLaunchAnswers ++ [(x.1, x.2, w.resetTops)] }
+
+/-- The server's delivery marks the reset's answer sets leave its pts. -/
+theorem pts_fold_delivered (l : List (Nat × Nat × ResetTop)) (s : Server) :
+    (l.foldl (fun server d => if d.2.2.listed then server.setDelivered d.1 d.2.1 else server) s).pts = s.pts := by
+  induction l generalizing s with
+  | nil => rfl
+  | cons d rest ih => simp only [List.foldl_cons]; rw [ih]; split <;> rfl
+
 /-- The account reset's write as the account's measure sees it. -/
 def resetW (w : World) (i : Nat) (x : Token × Nat × List ResetTop) : World :=
   { w with store := w.store.resetTo x.2.2 x.2.1, accountResetAnswers := w.accountResetAnswers.eraseIdx i,
@@ -3753,7 +4295,7 @@ theorem measure_step {w w' : World} (h : Reachable w) {ch : Choice} (hqs : ch.qu
       obtain ⟨c, hcore⟩ := Option.isSome_iff_exists.mp hcs
       simp only [Option.map_eq_some_iff] at hn; obtain ⟨p, hp, rfl⟩ := hn
       have hlt := lt_of_getElem? hp
-      exact measure_pushStep L hcore p (w.pushes.eraseIdx i) w.owedResets
+      exact measure_pushStep L hcore p (L.inv.pushes p (List.mem_of_getElem? hp)) (w.pushes.eraseIdx i) w.owedResets
         (by simp only [List.length_eraseIdx, hlt, ite_true]; omega)
     · cases hn
   · -- deliverReset
@@ -3762,7 +4304,8 @@ theorem measure_step {w w' : World} (h : Reachable w) {ch : Choice} (hqs : ch.qu
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hcs
       obtain ⟨c, hcore⟩ := Option.isSome_iff_exists.mp hcs.1
       simp only [Option.some.injEq] at hn; subst hn
-      exact measure_pushStep L hcore #[.reset] w.pushes (w.owedResets - 1) (by omega)
+      exact measure_pushStep L hcore #[.reset] (fun g hg => by simp at hg; exact .inl hg) w.pushes (w.owedResets - 1)
+        (by omega)
     · cases hn
   · -- perform
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨e, he, rfl⟩ := hn
@@ -3797,20 +4340,56 @@ theorem measure_step {w w' : World} (h : Reachable w) {ch : Choice} (hqs : ch.qu
     rename_i i
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨x, hx, rfl⟩ := hn
     have := measure_answerReset L B hx
-    have hpts : ∀ (l : List (Nat × Nat × ResetTop)) (s : Server),
-        (l.foldl (fun server d => server.setDelivered d.1 d.2.1) s).pts = s.pts := by
-      intro l; induction l with
-      | nil => intro s; rfl
-      | cons d rest ih => intro s; simp only [List.foldl_cons]; rw [ih]; rfl
-    exact Nat.lt_of_le_of_lt (Nat.le_of_eq (measure_congr (w := acctAnswerW w i x) rfl rfl rfl rfl rfl rfl rfl rfl rfl
-      rfl rfl rfl rfl rfl rfl (hpts _ _))) this
-  · -- commitAccountReset: the channel machine's part of the write is not the account's
+    exact Nat.lt_of_le_of_lt (Nat.le_of_eq (measure_congr (w := acctAnswerW w i x) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      rfl rfl rfl rfl rfl rfl (pts_fold_delivered _ _))) this
+  · -- commitAccountReset: the channel machine's part of the write is not the account's; a reset's head has a state
     rename_i i
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨x, hx, rfl⟩ := hn
-    rw [chFeed_fold_acct]
-    have := measure_commitReset L B X R hx
-    exact Nat.lt_of_le_of_lt (Nat.le_of_eq (measure_congr (w := resetW w i x) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-      rfl rfl rfl rfl rfl rfl)) this
+    have hmem := List.mem_of_getElem? hx
+    have hin : (x.1, Cls.reset) ∈ w.items :=
+      mem_items.mpr (.inr (.inr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨_, hmem, rfl⟩)))))))
+    obtain ⟨c, hcore⟩ := core_of_item L.inv hin
+    have hr := R c hcore x.1 x.2.1 (.inr (.inr ⟨x.2.2, hmem⟩))
+    obtain ⟨op, rest, hq⟩ := head_of_running hr
+    split
+    · have := measure_commitReset L B X R hx
+      refine Nat.lt_of_le_of_lt (Nat.le_of_eq ?_) this
+      exact fold_ite_keeps (fun v : World => v.measure = (resetW w i x).measure)
+        (fun v cw h => (measure_congr (W := { v with chan := cw }) (w := v) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl).trans h) _ _ _
+        (measure_congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+    · rename_i hns
+      cases hs : w.store.state with
+      | none => exact absurd hs (noStore_false (L.core c hcore) hq (by simp [NoBasis]))
+      | some _ => rw [hs] at hns; simp at hns
+  · -- answerFirstLaunch: as the account reset's answer
+    rename_i i
+    simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨x, hx, rfl⟩ := hn
+    have := measure_answerFirstLaunch L B hx
+    exact Nat.lt_of_le_of_lt (Nat.le_of_eq (measure_congr (w := firstAnswerAcctW w i x) rfl rfl rfl rfl rfl rfl rfl rfl
+      rfl rfl rfl rfl rfl rfl rfl rfl rfl (pts_fold_delivered _ _))) this
+  · -- commitFirstLaunch: the write into a store without a state, or the skip; the channels' part is not the account's
+    rename_i i
+    simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨x, hx, rfl⟩ := hn
+    split
+    · rename_i hn0
+      have := measure_commitFirstLaunch L B X hx (Option.isNone_iff_eq_none.mp hn0)
+      refine Nat.lt_of_le_of_lt (Nat.le_of_eq ?_) this
+      refine fold_ite_keeps
+        (fun v : World => v.measure = (commitFirstW w i x (w.store.firstLaunchTo x.2.2 x.2.1) w.chan).measure)
+        (fun v cw h => (measure_congr (W := { v with chan := cw }) (w := v) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl).trans h) _ _ _ ?_
+      split
+      · exact measure_congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      · exact channelsStarted_keeps
+          (fun v : World => v.measure = (commitFirstW w i x (w.store.firstLaunchTo x.2.2 x.2.1) w.chan).measure)
+          (fun v cw h => (measure_congr (W := { v with chan := cw }) (w := v) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl).trans h)
+          (measure_congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+    · rename_i hn0
+      have hs : w.store.state.isSome = true := by
+        cases h : w.store.state with
+        | none => simp [h] at hn0
+        | some _ => rfl
+      have := measure_commitFirstLaunchSkip L B hx hs
+      exact Nat.lt_of_le_of_lt (Nat.le_of_eq (measure_congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)) this
   · -- extPerform
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨e, he, rfl⟩ := hn
     cases e with
@@ -3846,13 +4425,12 @@ def itemPts : Item → Option Nat
 
 theorem appItem_pts {w : World} {P : Nat} (h : itemPts w.appItem = some P) : P ∈ w.replies := by
   unfold World.appItem itemOf at h
-  simp only [World.replies, List.mem_append]
   split at h
   · rename_i e he
     have hm := List.mem_of_find?_eq_some he
     cases e <;> simp [itemPts] at h
     subst h
-    exact .inl (.inl (.inl (.inr (List.mem_filterMap.mpr ⟨_, hm, rfl⟩))))
+    exact mem_replies.mpr (.inr (.inl (List.mem_filterMap.mpr ⟨_, hm, rfl⟩)))
   · split at h
     · simp [itemPts] at h
     · split at h
@@ -3862,19 +4440,23 @@ theorem appItem_pts {w : World} {P : Nat} (h : itemPts w.appItem = some P) : P �
         | answered t a =>
           cases a <;> simp [itemPts] at h
           subst h
-          exact .inl (.inl (.inr (List.mem_filterMap.mpr ⟨_, hm, rfl⟩)))
+          exact mem_replies.mpr (.inr (.inr (.inl (List.mem_filterMap.mpr ⟨_, hm, rfl⟩))))
         | _ => simp [itemPts] at h
       · split at h
         · simp [itemPts] at h
         · split at h
           · rename_i x rest hS
             simp [itemPts] at h; subst h
-            exact .inl (.inr (List.mem_map.mpr ⟨x, by rw [hS]; exact List.mem_cons_self .., rfl⟩))
+            exact mem_replies.mpr (.inr (.inr (.inr (.inl
+              (List.mem_map.mpr ⟨x, by rw [hS]; exact List.mem_cons_self .., rfl⟩)))))
           · split at h
             · rename_i x rest hA
               simp [itemPts] at h; subst h
-              exact .inr (List.mem_map.mpr ⟨x, by rw [hA]; exact List.mem_cons_self .., rfl⟩)
-            · simp [itemPts] at h
+              exact mem_replies.mpr (.inr (.inr (.inr (.inr (.inl
+                (List.mem_map.mpr ⟨x, by rw [hA]; exact List.mem_cons_self .., rfl⟩))))))
+            · split at h
+              · simp [itemPts] at h
+              · split at h <;> simp [itemPts] at h
 
 theorem reqItem_le {spts G : Nat} {it : Item} (hit : ∀ P, itemPts it = some P → spts - P ≤ G) :
     reqItem spts it ≤ 64 * G + 7 := by
@@ -3898,6 +4480,9 @@ theorem pollCost_le {X G S fin spts : Nat} {store : Option AccountState} {r : Ru
   have hrq := reqItem_le hit
   have hti : timerItem it ≤ 3 := by unfold timerItem; split <;> omega
   have hbi : backItem it ≤ 2 := by unfold backItem; split <;> omega
+  have hws : ∀ n, withState store n ≤ n := by intro n; unfold withState; split <;> omega
+  have h20 := hws 20
+  have h40 := hws 40
   subst hX
   cases r with
   | readInputs t =>
@@ -3921,11 +4506,20 @@ theorem pollCost_le {X G S fin spts : Nat} {store : Option AccountState} {r : Ru
       · split <;> omega
       · omega
       · omega
-    | getState st => simp only [pollCost]; omega
     | _ => simp [pollCost]
   | resetWait t P => have := hrp P (hr t P (.inl rfl)); simp only [pollCost]; omega
   | reset t P0 =>
     simp only [pollCost]; split
+    · rename_i P; have := hrp P (hit P rfl); omega
+    · rename_i P; have := hrp P (hit P rfl); omega
+    · rename_i P; have := hrp P (hit P rfl); omega
+    all_goals omega
+  | firstLaunchReset t st f =>
+    simp only [pollCost]; split
+    · omega
+    · omega
+    · omega
+    · omega
     · rename_i P; have := hrp P (hit P rfl); omega
     · rename_i P; have := hrp P (hit P rfl); omega
     · rename_i P; have := hrp P (hit P rfl); omega
@@ -3965,10 +4559,10 @@ theorem measure_le_bound {w : World} : w.measure ≤ w.acctBound := by
     | some c =>
       rw [appCost_some hc]
       have := sum_le_len (appEntry (64 * w.gapF) w.server.pts w.store.state w.appItem) (128 * w.gapF + 120) c.queue
-        (fun x hx => appEntry_le rfl (fun P h => hrep P (appItem_pts h)) (fun t P h => hrep P (by
-          simp only [World.replies, List.mem_append, hc, Option.map_some, Option.getD_some]
-          refine .inl (.inl (.inl (.inl (List.mem_filterMap.mpr ⟨x, hx, ?_⟩))))
-          rcases h with h | h <;> rw [h] <;> rfl)))
+        (fun x hx => appEntry_le rfl (fun P h => hrep P (appItem_pts h)) (fun t P h => hrep P (mem_replies.mpr (.inl (by
+          simp only [hc, Option.map_some, Option.getD_some]
+          refine List.mem_filterMap.mpr ⟨x, hx, ?_⟩
+          rcases h with h | h <;> rw [h] <;> rfl)))))
       have h2 : c.queue.length * (128 * w.gapF + 120) ≤ c.queue.length * M := Nat.mul_le_mul_left _ (by omega)
       show qcost _ _ _ _ c.queue ≤ (c.queue.length + 1) * M
       rw [Nat.add_mul, Nat.one_mul]

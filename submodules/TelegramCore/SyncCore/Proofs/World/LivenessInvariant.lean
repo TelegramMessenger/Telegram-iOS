@@ -26,7 +26,9 @@ theorem chPerformEffect_server (w : World) (e : Channels.Effect Unit) : (w.chPer
   cases e <;> first | rfl | exact feed_server _ _
 
 theorem launched_server (w : World) : w.launched.server = w.server := by
-  unfold World.launched; dsimp only; split <;> simp [chFeed_server, feed_server]
+  unfold World.launched; dsimp only; split
+  · rw [channelsStarted_server, feed_server]
+  · rw [feed_server]
 
 /-- Every transition but a mutation leaves the server's account part as it is; a channel's push or answer, or an
 account reset's channel dialogs, move only delivery marks (`Marks`). -/
@@ -68,11 +70,28 @@ theorem next_server {w w' : World} {c : Choice} (h : w.next c = some w') :
       obtain ⟨⟨s', a⟩, hans, rfl⟩ := h
       exact marks_chAnswerOf hans
     · cases h
-  | answerAccountReset i =>
+  | answerAccountReset i | answerFirstLaunch i =>
     refine .inr ?_
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨_, _, rfl⟩ := h
-    exact marks_setDelivered_fold _ _
+    exact marks_setDelivered_listed _ _
+  | commitAccountReset i =>
+    refine .inr ?_
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨_, _, rfl⟩ := h
+    split
+    · exact fold_ite_keeps (fun v : World => Marks w.server v.server) (fun _ _ h => h) _ _ _ (Marks.refl _)
+    · exact Marks.refl _
+  | commitFirstLaunch i =>
+    refine .inr ?_
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨_, _, rfl⟩ := h
+    split
+    · refine fold_ite_keeps (fun v : World => Marks w.server v.server) (fun _ _ h => h) _ _ _ ?_
+      split
+      · exact Marks.refl _
+      · exact channelsStarted_keeps (fun v : World => Marks w.server v.server) (fun _ _ h => h) (Marks.refl _)
+    · exact Marks.refl _
   | chDeliverPush i =>
     refine .inr ?_
     simp only [World.next] at h
@@ -108,14 +127,16 @@ theorem quiescent_server {w w' : World} (s : QuiescentStep w w') : Marks w.serve
 theorem synced_pts {w : World} (hs : Synced w) : w.store.pts = w.server.pts := by
   unfold Store.pts; rw [hs.1]; rfl
 
-/-- Synced is Agrees at the server's pts. -/
+/-- Synced is Agrees at the server's pts (a store without a state has pts 0, below every server's). -/
 theorem synced_of_agrees {w : World} (inv : Inv w) (hp : w.store.pts = w.server.pts) : Synced w := by
   obtain ⟨shape, _, hreach⟩ := inv.shape
-  have hsome := inv.agrees.1
-  refine ⟨?_, fun id => inv.agrees.2.1 id (fun e he hlt => ?_)⟩
-  · obtain ⟨st, hst⟩ := Option.isSome_iff_exists.mp hsome
-    have : w.store.pts = st.pts := by unfold Store.pts; rw [hst]; rfl
-    rw [hst]; simp only [Option.map_some, Option.some.injEq]; omega
+  have h1 : 1 ≤ w.server.pts := (log_chain hreach).bounds.1
+  refine ⟨?_, fun id => inv.agrees.1 id (fun e he hlt => ?_)⟩
+  · cases hst : w.store.state with
+    | none => rw [pts_of_none hst] at hp; omega
+    | some st =>
+      have : w.store.pts = st.pts := by unfold Store.pts; rw [hst]; rfl
+      simp only [Option.map_some, Option.some.injEq]; omega
   · have := ((log_chain hreach).bounds.2 e he).2; omega
 
 /-- Synced stays once reached while no answered account reset waits to be written: that write installs its reply pts,
