@@ -9,7 +9,7 @@ import AvatarPlaceholderColors
 @testable import NotificationServiceExtensionLib
 
 /// A peer without a photo has the same placeholder colour in its notifications as in the app (`AvatarNode`), groups
-/// with a name colour of their own included (bugs #196).
+/// with a name colour of their own included (issue #196).
 final class NotificationAvatarColorTests: XCTestCase {
     private let noColorOptions = EngineAvailableColorOptions(hash: 0, options: [])
 
@@ -62,7 +62,9 @@ final class NotificationAvatarColorTests: XCTestCase {
         return .collectible(PeerCollectibleColor(collectibleId: 1, giftEmojiFileId: 2, backgroundEmojiId: 3, accentColor: accentColor, colors: [accentColor], darkAccentColor: nil, darkColors: nil))
     }
 
-    /// What `AvatarNode` draws for `peer` without a photo (`calculateAvatarColors` with presets the palette places).
+    /// What `AvatarNode` draws for `peer` without a photo. Without a context, as `setPeer(accountPeerId:postbox:…)` calls
+    /// it; the context only changes presets above 13, which `testPresetsBeyondThePaletteFollowTheAccountsColorOptions`
+    /// checks against `PeerNameColors`, as `setPeer(context:…)` reads them.
     private func appColors(_ peer: Peer) -> [UIColor] {
         return calculateAvatarColors(context: nil, explicitColorIndex: nil, peerId: peer.id, nameColor: EnginePeer(peer).nameColor, icon: .none, theme: nil)
     }
@@ -133,6 +135,16 @@ final class NotificationAvatarColorTests: XCTestCase {
                 XCTAssertEqual(avatarPlaceholderPresetMainColor(color, availableReplyColors: availableReplyColors), peerNameColors.get(color).main, "\(rawValue)")
             }
         }
+    }
+
+    /// A peer of the `.max` namespace has no gradient, as in `AvatarNode`, and its own cache key; a raw value out of
+    /// range still gives a gradient of the palette.
+    func testPeersWithoutAGradient() {
+        let peer = TelegramUser(id: PeerId(namespace: .max, id: PeerId.Id._internalFromInt64Value(5)), accessHash: nil, firstName: "Alice", lastName: nil, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+        XCTAssertNil(notificationAvatarGradientIndex(peer: peer, availableReplyColors: self.noColorOptions))
+        XCTAssertEqual(avatarPlaceholderGrayscaleColors, calculateAvatarColors(context: nil, explicitColorIndex: nil, peerId: peer.id, nameColor: nil, icon: .none, theme: nil))
+        XCTAssertNotEqual(notificationLettersAvatarCacheKey(letters: ["A"], gradientIndex: nil, isStory: false), notificationLettersAvatarCacheKey(letters: ["A"], gradientIndex: 0, isStory: false))
+        XCTAssertEqual(notificationAvatarGradientIndex(peer: self.channel(3, isGroup: true, nameColor: PeerNameColor(rawValue: -3)), availableReplyColors: self.noColorOptions), 4)
     }
 
     /// The extension caches a placeholder by its letters: two peers with the same initials and different colours must

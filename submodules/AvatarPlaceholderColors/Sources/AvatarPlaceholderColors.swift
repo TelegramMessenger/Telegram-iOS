@@ -21,6 +21,11 @@ public let avatarPlaceholderGradientColors: [[UIColor]] = [
     [UIColor(rgb: 0xd669ed), UIColor(rgb: 0xe0a2f3)],
 ]
 
+/// The placeholder of a peer that has no gradient (`avatarPlaceholderGradientIndex` returns nil), `[bottom, top]`.
+public let avatarPlaceholderGrayscaleColors: [UIColor] = [
+    UIColor(rgb: 0xb1b1b1), UIColor(rgb: 0xcdcdcd)
+]
+
 /// The gradient for `color`'s hue, for name colours that have no fixed place in the palette.
 public func avatarPlaceholderGradientIndex(color: UIColor) -> Int {
     var hue: CGFloat = 0.0
@@ -54,7 +59,8 @@ public func avatarPlaceholderGradientIndex(nameColor: PeerColor, presetMainColor
         if let presetMainColor, color.rawValue > 13 {
             return avatarPlaceholderGradientIndex(color: presetMainColor(color)) % count
         } else {
-            return Int(color.rawValue) % count
+            // Non-negative for a raw value out of range, which would otherwise index outside the palette.
+            return (Int(color.rawValue) % count + count) % count
         }
     case let .collectible(collectibleColor):
         return avatarPlaceholderGradientIndex(color: UIColor(rgb: collectibleColor.accentColor)) % count

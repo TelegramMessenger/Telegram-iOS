@@ -389,7 +389,7 @@ private func avatarViewLettersImage(size: CGSize, peer: Peer, availableReplyColo
     if let gradientIndex = notificationAvatarGradientIndex(peer: peer, availableReplyColors: availableReplyColors) {
         colors = avatarPlaceholderGradientColors[gradientIndex]
     } else {
-        colors = [UIColor(rgb: 0xb1b1b1), UIColor(rgb: 0xcdcdcd)]
+        colors = avatarPlaceholderGrayscaleColors
     }
     let colorsArray = colors.map(\.cgColor) as NSArray
     var locations: [CGFloat] = [1.0, 0.0]

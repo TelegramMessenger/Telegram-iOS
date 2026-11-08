@@ -567,9 +567,7 @@ public final class AvatarNode: ASDisplayNode {
     
     public static let gradientColors: [[UIColor]] = avatarPlaceholderGradientColors
     
-    static let grayscaleColors: [UIColor] = [
-        UIColor(rgb: 0xb1b1b1), UIColor(rgb: 0xcdcdcd)
-    ]
+    static let grayscaleColors: [UIColor] = avatarPlaceholderGrayscaleColors
     
     static let grayscaleDarkColors: [UIColor] = [
         UIColor(white: 1.0, alpha: 0.22), UIColor(white: 1.0, alpha: 0.18)
