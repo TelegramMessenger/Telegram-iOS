@@ -57,19 +57,19 @@ public struct StarGiftOnchainOfferTransaction: Equatable, Sendable {
 }
 
 func _internal_sendStarGiftOnchainOffer(account: Account, slug: String, amount: Int64, duration: Int32, randomId: Int64) -> Signal<StarGiftOnchainOfferTransaction, TonApiRequestError> {
-    return account.network.request(Api.functions.payments.sendStarGiftOnchainOffer(slug: slug, amount: amount, duration: duration, randomId: randomId))
+    return account.network.request(Api.functions.payments.sendStarGiftOnchainOffer(slug: slug, amount: amount, duration: duration, randomId: randomId), automaticFloodWait: false)
     |> map(StarGiftOnchainOfferTransaction.init(apiTransaction:))
     |> mapError(tonApiRequestError)
 }
 
 func _internal_acceptStarGiftOnchainOffer(account: Account, offerMessageId: Int32) -> Signal<StarGiftOnchainOfferTransaction, TonApiRequestError> {
-    return account.network.request(Api.functions.payments.acceptStarGiftOnchainOffer(offerMsgId: offerMessageId))
+    return account.network.request(Api.functions.payments.acceptStarGiftOnchainOffer(offerMsgId: offerMessageId), automaticFloodWait: false)
     |> map(StarGiftOnchainOfferTransaction.init(apiTransaction:))
     |> mapError(tonApiRequestError)
 }
 
 func _internal_declineStarGiftOnchainOffer(account: Account, offerMessageId: Int32) -> Signal<Never, TonApiRequestError> {
-    return account.network.request(Api.functions.payments.declineStarGiftOnchainOffer(offerMsgId: offerMessageId))
+    return account.network.request(Api.functions.payments.declineStarGiftOnchainOffer(offerMsgId: offerMessageId), automaticFloodWait: false)
     |> mapError(tonApiRequestError)
     |> mapToSignal { updates -> Signal<Never, TonApiRequestError> in
         account.stateManager.addUpdates(updates)
@@ -78,7 +78,7 @@ func _internal_declineStarGiftOnchainOffer(account: Account, offerMessageId: Int
 }
 
 func _internal_cancelStarGiftOnchainOffer(account: Account, offerMessageId: Int32) -> Signal<StarGiftOnchainOfferTransaction, TonApiRequestError> {
-    return account.network.request(Api.functions.payments.cancelStarGiftOnchainOffer(offerMsgId: offerMessageId))
+    return account.network.request(Api.functions.payments.cancelStarGiftOnchainOffer(offerMsgId: offerMessageId), automaticFloodWait: false)
     |> map(StarGiftOnchainOfferTransaction.init(apiTransaction:))
     |> mapError(tonApiRequestError)
 }
