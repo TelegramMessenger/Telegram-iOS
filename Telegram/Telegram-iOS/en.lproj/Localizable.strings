@@ -17405,6 +17405,8 @@ Error: %8$@";
 "VoiceOver.MessageInput.Timer" = "Timer";
 "VoiceOver.MediaEditor.Adjustments" = "Adjustments";
 "VoiceOver.MediaEditor.Rotate" = "Rotate";
+"VoiceOver.MediaEditor.Crop" = "Crop";
+"VoiceOver.MediaEditor.AspectRatio" = "Aspect Ratio";
 "VoiceOver.Reactions.ShowAll" = "Show All Reactions";
 "VoiceOver.Reactions.Premium" = "Premium Reactions";
 "VoiceOver.Passcode.Incorrect" = "Incorrect passcode. Please try again.";
