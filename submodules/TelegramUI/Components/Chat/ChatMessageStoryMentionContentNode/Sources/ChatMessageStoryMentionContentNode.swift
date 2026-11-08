@@ -393,6 +393,11 @@ public class ChatMessageStoryMentionContentNode: ChatMessageBubbleContentNode {
         
     }
     
+    override public func bubblelessLiftParts() -> [ChatMessageBubblelessLiftPart] {
+        // The node is as wide as the message, which reactions can make wider than the card: the card lifts as itself.
+        return [.block(self.mediaBackgroundNode.frame)]
+    }
+    
     override public func tapActionAtPoint(_ point: CGPoint, gesture: TapLongTapOrDoubleTapGesture, isEstimating: Bool) -> ChatMessageBubbleContentTapAction {
         if self.mediaBackgroundNode.frame.contains(point) {
             return ChatMessageBubbleContentTapAction(content: .openMessage)
