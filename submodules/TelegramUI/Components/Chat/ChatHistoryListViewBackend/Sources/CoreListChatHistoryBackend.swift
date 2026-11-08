@@ -91,9 +91,9 @@ private final class CoreListChatScrollMotion {
     }
 }
 
-// PoC alternative ChatHistoryListViewBackend backed by CoreVirtualListView (from the vendored
-// CoreList module). Selected via the `coreListChatBackend` experimental flag; the default
-// ListViewImpl path is unaffected.
+// The ChatHistoryListViewBackend of every rotated chat history, backed by CoreVirtualListView (from
+// the vendored CoreList module). Other lists keep ListViewImpl unless the `coreListChatBackend`
+// experimental flag forces this one (`ChatHistoryListNodeImpl.makeListView`).
 //
 // This is a proof of concept: it targets display / scroll / load-more only. Members outside that
 // scope are safe stubs (no-ops / plain storage) and must never crash. Architecture, invariants, and

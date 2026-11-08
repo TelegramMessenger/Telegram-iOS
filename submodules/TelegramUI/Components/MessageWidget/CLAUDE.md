@@ -121,7 +121,7 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   `WidgetHarnessSafeAreaTests`, posts with `captionAbove`, `WidgetHarnessListHost.replaceCaption`.
 - **Widgets exist only where the bubble lays out on main.** A widget's instance and the height cache are main-thread
   only, so the node boots and queries a widget only in a main-thread pass. The chat history's CoreList backend lays
-  out on main; `ListViewImpl` (other lists, and the chat under `ios_killswitch_disable_corelist_chat_backend`) lays
+  out on main; `ListViewImpl` (other lists, an embedded chat's among them) lays
   out off main except in a `.Synchronous` transaction, so there the bubble keeps its placeholder or cached height and
   shows no widget until a main-thread pass. The widget harness hosts the chat's CoreList backend
   (`makeCoreListChatHistoryBackend`), never `ListViewImpl`.
