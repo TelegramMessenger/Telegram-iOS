@@ -667,6 +667,21 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   it, as after a reset. A push meanwhile waits behind the reset. The extension never asks getState (no stored state
   ends its poll) and never runs this reset. The `differenceTooLong` reset, the other way round, writes nothing into a
   record without an inner state (`requiresInnerState`): a page without a state is no store to continue from.
+- **The other machines start at the first state** (M8a, as the model's world does: `cl_silent_before_state` and the
+  other domains' likewise). Until the host learns of a stored state, only the account machine and the priority machine
+  run (`SyncCoreHost.othersStarted`). The host learns of one at the poll's read finding one (`syncCoreReadPollInputs`,
+  so an install with a state starts them at its launch, as before), at a reset's result with one (a first launch's
+  write, or a state another writer stored meanwhile), or at the read the first input kept for them asks
+  (`syncCoreReadStoredStateForStart`): a core that is never launched (a supplementary account's) reads no poll inputs,
+  and a view may want something before the launch (`testANeverLaunchedCoreHoldsNothing`). Until then every input for the channel, chat-list, topic-list,
+  history, read-state, outbox and follow-up machines waits in `beforeStart`, in the order it came: a view's want, a
+  watch, a user's outbox change and an owed reset are kept, never dropped. `startOthers()` gives them to their machines
+  before the reset's `resetDone` and the channels its write moved. A channel push before then is dropped, as a push
+  before a launch is. The getDifference after the first state names the channels that moved, and a channel left
+  behind is polled when opened. So a first launch sends nothing but getState and its reset's page before its commit
+  (`LeanSyncCoreHostTests`: `testNothingButTheAccountSendsBeforeTheFirstState`,
+  `testTheShownHoleIsFilledOnceTheOthersStart`, `testAnOutboxChangeBeforeTheFirstStateIsSentAfterIt`). The
+  extension's core starts with them: it never installs a state.
 - **Chain ends and channel resets** (decision 6; M3 Task 6, its chain-end rule superseded on 2026-11-02 by the owner:
   "Start after first slice"): a difference slice's commit hands the channels it named to the channel machine at once
   (`askChannelResets` → `resetAsked … true`, before the slice's `committed`), so their resets run beside the chain's

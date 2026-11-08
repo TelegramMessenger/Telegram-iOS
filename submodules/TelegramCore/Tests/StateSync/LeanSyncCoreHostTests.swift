@@ -574,6 +574,97 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertNotNil(self.fixture.message(self.messageId(user, 101)))
     }
 
+    // MARK: - M8a: the other machines start at the first state
+
+    private func seededRootHole() -> ChatListHole? {
+        return (self.fixture.transaction { $0.allChatListHoles(groupId: .root) } ?? []).max(by: { $0.index < $1.index })
+    }
+
+    /// M8a: nothing but the account machine sends before the first state. A fresh login (whose store holds the seeded
+    /// root chat-list hole) with a chat-list view on that hole and a channel push during the reset's fetch: before the
+    /// reset's commit the only requests are getState and the reset's page; the shown hole waits for the others to start,
+    /// and the push is dropped, so no channel is polled from pts 1.
+    func testNothingButTheAccountSendsBeforeTheFirstState() {
+        self.fixture.seedAccount(state: nil)
+        let seeded = self.seededRootHole()
+        XCTAssertNotNil(seeded, "a fresh store holds no root chat-list hole")
+        self.scriptFirstLaunch(page: nil)
+        self.server.always(Name.getChannelDifference, { _ in .result(StateSyncApi.channelDifferenceEmpty(pts: 51)) })
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        if let seeded {
+            self.stateManager.showChatListHoles([ChatListHolesEntry(groupId: .root, hole: seeded)])
+        }
+        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs))
+        let post = StateSyncApi.channelPost(id: 21, channelId: 301, date: self.baseDate + 2)
+        self.server.push(StateSyncApi.updates([StateSyncApi.updateNewChannelMessage(post, pts: 51)], users: [],
+            chats: [StateSyncApi.broadcastChannel(id: 301, title: "C301")], date: self.baseDate + 2, seq: 0))
+        self.managerQueueRoundTrip()
+        Thread.sleep(forTimeInterval: 0.3)
+        self.managerQueueRoundTrip()
+
+        let names = self.server.requestNames
+        XCTAssertTrue(names.allSatisfy { [Name.getState, Name.getDialogs, Name.getPinnedDialogs].contains($0) }, "log: \(names)")
+        XCTAssertEqual(names.filter { $0 == Name.getDialogs }.count, 1, "the shown hole was filled before the first state: \(names)")
+        XCTAssertNil(self.fixture.accountState()?.state)
+    }
+
+    /// M8a: once the first launch's write stores a state the other machines start, and the hole below page one, which
+    /// the view now shows, is requested.
+    func testTheShownHoleIsFilledOnceTheOthersStart() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptFirstLaunch(page: nil)
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        if let seeded = self.seededRootHole() {
+            self.stateManager.showChatListHoles([ChatListHolesEntry(groupId: .root, hole: seeded)])
+        }
+        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs))
+        // A slice: the server has more, so the write leaves a hole below page one.
+        let page = StateSyncApi.dialogsSlice(count: 500, dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerUser(200), topMessage: 100)],
+            messages: [StateSyncApi.privateMessage(id: 100, peerUserId: 200, fromUserId: 200, date: self.baseDate)],
+            users: [StateSyncApi.user(id: 200)])
+        self.server.on(Name.getDialogs, .hold)
+        XCTAssertTrue(self.server.release(Name.getDialogs, with: .result(page)))
+        self.fixture.eventually { self.fixture.accountState()?.state != nil }
+        guard let below = self.seededRootHole() else {
+            XCTFail("no hole below page one")
+            return
+        }
+        self.stateManager.showChatListHoles([ChatListHolesEntry(groupId: .root, hole: below)])
+
+        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs, count: 2), "the hole below page one was not requested: \(self.server.requestNames)")
+    }
+
+    /// M8a: a user's outbox change before the first state is kept, never dropped: it is sent once the others start.
+    func testAnOutboxChangeBeforeTheFirstStateIsSentAfterIt() {
+        let readMessageContents = "messages.readMessageContents"
+        let user = self.seedUserChat(200)
+        self.fixture.storeMessage(peerId: user, id: 1, timestamp: self.baseDate, authorId: user, text: "in 1")
+        self.fixture.seedAccount(state: nil)
+        self.scriptFirstLaunch(page: nil)
+        self.server.always(readMessageContents, { _ in .result(Api.messages.AffectedMessages.affectedMessages(.init(pts: 300, ptsCount: 0))) })
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        let loop = managedSynchronizeConsumeMessageContentOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager).start()
+        self.addTeardownBlock {
+            loop.dispose()
+        }
+        let _ = self.fixture.transaction { transaction -> Void in
+            addSynchronizeConsumeMessageContentsOperation(transaction: transaction, messageIds: [self.messageId(user, 1)])
+        }
+        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs))
+        self.managerQueueRoundTrip()
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertFalse(self.server.requestNames.contains(readMessageContents), "sent before the first state: \(self.server.requestNames)")
+
+        let page = StateSyncApi.dialogs(dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerUser(200), topMessage: 1)],
+            messages: [StateSyncApi.privateMessage(id: 1, peerUserId: 200, fromUserId: 200, date: self.baseDate)],
+            users: [StateSyncApi.user(id: 200)])
+        XCTAssertTrue(self.server.release(Name.getDialogs, with: .result(page)))
+        XCTAssertTrue(self.server.waitForRequest(readMessageContents), "the change was dropped: \(self.server.requestNames)")
+    }
+
     // MARK: - M4 Task 8: the batch's snapshot
 
     /// M3's follow-up 2: a push whose channel post comes from a user that neither the store nor the push has applies

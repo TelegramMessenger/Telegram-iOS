@@ -82,6 +82,17 @@ final class SyncCoreHost {
     /// The first `reset()` has run. Before it nothing is pushed (decision 9): the launch's poll covers it, as for
     /// `addUpdates` before it (Q8).
     private(set) var isLaunched = false
+    /// The machines other than the account's and the priority machine run from the first stored state the host learns
+    /// of (M8a): the poll's read finding one, a reset's result, or the read below. Before it, as in the model's world,
+    /// they do not run: a first launch sends nothing but getState and its reset's page. Their inputs wait in
+    /// `beforeStart`, in order (a view's want, a user's outbox change and a watch are kept, never dropped); a channel
+    /// push is dropped, as one before a launch is, and the getDifference after the first state names the channels that
+    /// moved. The extension's core starts with them: it never installs a state.
+    private(set) var othersStarted: Bool
+    private var beforeStart: [Pending] = []
+    /// The first input kept for them reads whether a state is stored (`syncCoreReadStoredStateForStart`): a core that
+    /// is never launched (a supplementary account's) never reads its poll inputs, and starts them from that read.
+    private var startReadAsked = false
 
     /// What an effect started and still runs (a read, a request, a commit, the barrier's probe), by the token its
     /// answer carries: removed when that answer is fed, disposed by `tearDown()`.
@@ -239,6 +250,7 @@ final class SyncCoreHost {
         self.queue = queue
         self.refsSkeletons = refsSkeletons
         self.kind = kind
+        self.othersStarted = kind != .mainApp
         let policy = SyncCorePolicy(gapWaitMillis: UInt64((gapWaitTimeout * 1000.0).rounded()), kind: kind)
         self.core = syncCoreInitial(policy: policy)
         let channelLimit: UInt64
@@ -284,6 +296,33 @@ final class SyncCoreHost {
             if self.kind == .mainApp {
                 self.impl?.syncCoreWatchRefs(self, disposable: self.refsDisposable)
             }
+        }
+    }
+
+    /// The first stored state the host learns of (M8a): the other machines start, each input kept for them going to its
+    /// machine in the order it came (`beforeStart`). An install with a stored state starts them at the launch's read.
+    func startOthers() {
+        assert(self.queue.isCurrent())
+        if self.othersStarted || self.isTornDown {
+            return
+        }
+        self.othersStarted = true
+        let kept = self.beforeStart
+        self.beforeStart.removeAll()
+        Logger.shared.log("State", "SyncCoreHost: a state is stored; the other machines start with \(kept.count) kept inputs")
+        for pending in kept {
+            if self.isTornDown {
+                break
+            }
+            self.enqueue(pending)
+        }
+    }
+
+    private func keepBeforeStart(_ pending: Pending) {
+        self.beforeStart.append(pending)
+        if !self.startReadAsked {
+            self.startReadAsked = true
+            self.impl?.syncCoreReadStoredStateForStart(self)
         }
     }
 
@@ -1434,6 +1473,23 @@ final class SyncCoreHost {
     }
 
     private func enqueue(_ pending: Pending) {
+        if !self.othersStarted {
+            switch pending {
+            case .account, .priority:
+                break
+            case let .channel(input):
+                if case .pushed = input {
+                    // Dropped, as a push before a launch is (M8a): the getDifference after the first state names the
+                    // channels that moved.
+                    return
+                }
+                self.keepBeforeStart(pending)
+                return
+            default:
+                self.keepBeforeStart(pending)
+                return
+            }
+        }
         self.inbox.append(pending)
         if self.isDraining {
             return
@@ -1853,6 +1909,7 @@ final class SyncCoreHost {
     func tearDown() {
         self.isTornDown = true
         self.inbox.removeAll()
+        self.beforeStart.removeAll()
         for (_, disposable) in self.inFlight {
             disposable.dispose()
         }

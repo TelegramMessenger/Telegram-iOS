@@ -32,6 +32,10 @@ extension AccountStateManager.Impl {
                     return
                 }
                 let stored = read.state?.state
+                if stored != nil {
+                    // A state is stored: the other machines start (M8a; at the launch's read on an install that has one).
+                    host.startOthers()
+                }
                 if host.kind == .mainApp, let state = read.state {
                     host.askOwedChannelResets(state.invalidatedChannels.filter {
                         $0.validityMarker != currentValidityMarker && $0.peerId.namespace == Namespaces.Peer.CloudChannel
@@ -41,6 +45,20 @@ extension AccountStateManager.Impl {
                 host.feed(.pollInputs(token: token, inputs: inputs))
             }
         }))
+    }
+
+    /// Whether a state is stored, read once for a host that keeps inputs for its other machines before it has read one
+    /// (M8a): a core that is never launched (a supplementary account's) never reads its poll inputs, and starts them
+    /// here; a first launch finds none and waits for its reset.
+    func syncCoreReadStoredStateForStart(_ host: SyncCoreHost) {
+        let _ = (self.postbox.transaction { transaction -> Bool in
+            return (transaction.getState() as? AuthorizedAccountState)?.state != nil
+        }
+        |> deliverOn(self.queue)).start(next: { [weak host] hasState in
+            if hasState {
+                host?.startOthers()
+            }
+        })
     }
 
     /// The extension's read (`fetchAndApplyDifference(.notificationExtension)`): it waits for an authorized record in
@@ -435,6 +453,11 @@ extension AccountStateManager.Impl {
                 queue.async {
                     guard let host else {
                         return
+                    }
+                    if stored != nil {
+                        // A first launch's write (or a state another writer stored meanwhile): the other machines start
+                        // (M8a), before the channels the write moved are told.
+                        host.startOthers()
                     }
                     host.feed(.resetDone(token: token, stored: stored.map { SyncCoreAccountState($0) }))
                     for (peerId, state) in states where peerId.namespace == Namespaces.Peer.CloudChannel {
