@@ -129,8 +129,9 @@ These are the user's decisions; a screen that follows them is correct, one that 
      a Done drawn on a camera preview, a text Cancel under a ring): moving it puts it 42pt off that axis;
    - a **tall sheet that scrolls up to the top** (share, import stickers): its corner buttons would reach the block;
    - a **full-width sheet in landscape** beside a strip (`SheetComponent`): the whole sheet, background included,
-     keeps to the band and its content is centred on it; spanning the screen it ran under the strip's corner block
-     (unfolded landscape's status corner) with its content off the sheet's centre;
+     keeps clear of the strip, and as far from the other edge, centred on the screen, with its content centred on it;
+     spanning the screen it ran under the strip's corner block (unfolded landscape's status corner) with its content
+     off the sheet's centre, and kept to the band it ran flush into the other edge beside an empty strip (#182);
    - a **panel that grows upward** (a text input above the keyboard): it takes the band of its actual rows, as the
      chat's input panel does;
    - anything beside the **side tab bar**, which sits in the strip at the bottom of the root screens;
@@ -152,7 +153,7 @@ These are the user's decisions; a screen that follows them is correct, one that 
    **Centred alerts** (`AlertScreen`, `AlertControllerNode`) keep the axis of the screen's sheets
    (`centeredAlertSideInsets`), whatever is behind them: the screen's centre in folded portrait, where sheets span the
    strip (the band only when the keyboard lifts the alert into the corner block), and the band's in landscape, where
-   sheets keep to it. Over band-centred content in folded portrait (a list) an alert is therefore 42pt off its axis.
+   resizable sheets keep to it (full-width ones centre on the screen there, clear of the strip on both sides). Over band-centred content in folded portrait (a list) an alert is therefore 42pt off its axis.
 4. **Unfolded portrait island**: top bars use the compact status height (16), trailing buttons move left by the
    island's width (134), the title stays centred. Editors, camera, stories and full-screen live stream keep their top
    row on the island's clock line (centre ≈ 47) and mirror it at the bottom; pop-up cards stay below the island;
