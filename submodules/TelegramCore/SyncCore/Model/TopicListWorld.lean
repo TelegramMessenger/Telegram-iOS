@@ -288,8 +288,10 @@ def TChoice.quiescent : TChoice → Bool
 commit sets every boundary back and wipes the topics. -/
 def TopicListWorld.afterMain (w : TopicListWorld) (main : World) : Choice → TopicListWorld
   | .kill => w.killed
-  | .launch => w.launched
+  | .launch => if main.store.state.isSome then w.launched else w
   | .commitAccountReset i => if (main.accountResetAnswers[i]?).isSome then w.resetLists else w
+  | .commitFirstLaunch i =>
+    if (main.firstLaunchAnswers[i]?).isSome && main.store.state.isNone then w.resetLists.launched else w
   | _ => w
 
 def TWorld.next (w : TWorld) : TChoice → Option TWorld
@@ -315,6 +317,13 @@ inductive TReachable : TWorld → Prop
     shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
       TlTopic.wellFormed topics → (∀ t ∈ topics, t.key.timestamp < nextDate) →
       TReachable { main := World.initial shape baseDate limits policy ptsTotalLimit, tl := { topics, nextDate } }
+  /-- A fresh login (M8a): the M3 world's fresh base. -/
+  | fresh (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat)
+      (resetPage : Nat)
+      (topics : List TlTopic) (nextDate : Nat) :
+    shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
+      TlTopic.wellFormed topics → (∀ t ∈ topics, t.key.timestamp < nextDate) →
+      TReachable { main := World.fresh shape baseDate limits policy ptsTotalLimit resetPage, tl := { topics, nextDate } }
   | step : TReachable w → TStep w w' → TReachable w'
 
 /-- A topic the store lists. -/

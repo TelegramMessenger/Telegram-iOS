@@ -198,12 +198,31 @@ def CChoice.quiescent : CChoice → Bool
   | .main c => c.quiescent
   | .cl c => c.quiescent
 
-/-- What an M3 step does to the chat list: a kill and a launch take its machine with the app's; the account reset's
-commit rebuilds the holes. -/
+/-- The top hole's fill, as the chat-list machine's page would write it. -/
+def ChatListWorld.fillTop (w : ChatListWorld) : ChatListWorld :=
+  match w.firstHole with
+  | some h => { w with store := w.store.write h (w.pageOf h) }
+  | none => w
+
+def ChatListWorld.fillTopTimes (w : ChatListWorld) : Nat → ChatListWorld
+  | 0 => w
+  | n + 1 => (w.fillTopTimes n).fillTop
+
+/-- The account reset's write of the chat list with its first page (M8a): the holes rebuilt (`resetHoles`), then the
+page's `page` dialogs, most recent first, included and the hole below them, as that many fills of the top hole leave
+it. -/
+def ChatListWorld.resetToPage (w : ChatListWorld) (page : Nat) : ChatListWorld := w.resetHoles.fillTopTimes page
+
+/-- What an M3 step does to the chat list: a kill takes its machine with the app's, a launch starts it once the store
+has a state, a first launch's commit starts it (M8a); an account reset's commit and a first launch's rebuild the holes
+with the page. `main` is the M3 world before the step. -/
 def ChatListWorld.afterMain (w : ChatListWorld) (main : World) : Choice → ChatListWorld
   | .kill => w.killed
-  | .launch => w.launched
-  | .commitAccountReset i => if (main.accountResetAnswers[i]?).isSome then w.resetHoles else w
+  | .launch => if main.store.state.isSome then w.launched else w
+  | .commitAccountReset i => if (main.accountResetAnswers[i]?).isSome then w.resetToPage main.resetPage else w
+  | .commitFirstLaunch i =>
+    if (main.firstLaunchAnswers[i]?).isSome && main.store.state.isNone then (w.resetToPage main.resetPage).launched
+    else w
   | _ => w
 
 def CWorld.next (w : CWorld) : CChoice → Option CWorld
@@ -229,6 +248,13 @@ inductive CReachable : CWorld → Prop
     shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
       ClDialog.wellFormed dialogs → (∀ d ∈ dialogs, 0 < d.key.timestamp ∧ d.key.timestamp < nextDate) →
       CReachable { main := World.initial shape baseDate limits policy ptsTotalLimit, cl := { dialogs, nextDate } }
+  /-- A fresh login (M8a): the M3 world's fresh base. -/
+  | fresh (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat)
+      (resetPage : Nat)
+      (dialogs : List ClDialog) (nextDate : Nat) :
+    shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
+      ClDialog.wellFormed dialogs → (∀ d ∈ dialogs, 0 < d.key.timestamp ∧ d.key.timestamp < nextDate) →
+      CReachable { main := World.fresh shape baseDate limits policy ptsTotalLimit resetPage, cl := { dialogs, nextDate } }
   | step : CReachable w → CStep w w' → CReachable w'
 
 /-- A dialog the store lists: a page included it, or the message domain lists it. -/

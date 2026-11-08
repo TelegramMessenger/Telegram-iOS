@@ -214,8 +214,10 @@ def RChoice.quiescent : RChoice → Bool
 commit writes every slot's server read state, keeping a local mark ahead and its push. -/
 def ReadStateWorld.afterMain (w : ReadStateWorld) (main : World) : Choice → ReadStateWorld
   | .kill => w.killed
-  | .launch => w.launched
+  | .launch => if main.store.state.isSome then w.launched else w
   | .commitAccountReset i => if (main.accountResetAnswers[i]?).isSome then w.resetMarks else w
+  | .commitFirstLaunch i =>
+    if (main.firstLaunchAnswers[i]?).isSome && main.store.state.isNone then w.resetMarks.launched else w
   | _ => w
 
 def RWorld.next (w : RWorld) : RChoice → Option RWorld
@@ -240,6 +242,13 @@ inductive RReachable : RWorld → Prop
     shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
       (chats.map (·.key)).Nodup → (∀ c ∈ chats, c.owed) →
       RReachable { main := World.initial shape baseDate limits policy ptsTotalLimit, rs := { chats } }
+  /-- A fresh login (M8a): the M3 world's fresh base. -/
+  | fresh (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat)
+      (resetPage : Nat)
+      (chats : List RsChat) :
+    shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
+      (chats.map (·.key)).Nodup → (∀ c ∈ chats, c.owed) →
+      RReachable { main := World.fresh shape baseDate limits policy ptsTotalLimit resetPage, rs := { chats } }
   | step : RReachable w → RStep w w' → RReachable w'
 
 /-- Nothing of the read state's in flight. -/

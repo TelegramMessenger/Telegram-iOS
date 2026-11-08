@@ -84,6 +84,32 @@ def runs : List WorldRunSummary :=
 #guard (runs.foldl (fun acc r => (acc.zip r.kindCounts).map fun p => p.1 + p.2) (Array.replicate Choice.kinds 0)).all
   (· > 0)
 
+/-! M8a: a fresh login. The server has history before the app's first launch; the launch asks getState, a first launch's
+reset writes the whole state with a page of one chat, the channel machine starts only then, and the world quiesces
+synced. -/
+
+def freshBefore : World :=
+  go (World.fresh Shape.small 1000 Limits.standard {} none 1)
+    [.mutate (.receive (.user 201) none), .mutate (.receive (.user 202) none), .mutate (.receive (.channel 301) none)]
+#guard FreshStore.b freshBefore.store && agreesB freshBefore.store freshBefore.server
+def freshLaunched : World := go freshBefore [.launch, .perform 0, .deliver 0, .perform 0]
+#guard freshLaunched.chan.core.isNone && freshLaunched.requests.map (·.2) == [.getState]
+def freshAnswered : World := go freshLaunched [.answer 0, .deliver 0]
+#guard freshAnswered.effects.length == 1 && (match freshAnswered.effects with
+  | [.firstLaunchReset _ st] => st.pts == freshAnswered.server.pts
+  | _ => false)
+def freshCommitted : World := go freshAnswered [.perform 0, .answerFirstLaunch 0, .commitFirstLaunch 0]
+#guard freshCommitted.store.state.map (·.pts) == some freshAnswered.server.pts && freshCommitted.chan.core.isSome
+#guard agreesB freshCommitted.store freshCommitted.server &&
+  channelsAgreeB freshCommitted.store freshCommitted.server freshCommitted.chan.left
+#guard (freshCommitted.quiesce (2 * freshCommitted.bound + 1)).world.syncedB
+-- Another writer stores a state first: the first launch's commit writes nothing and the core reads what is stored.
+def otherFirst : World :=
+  let w := go freshAnswered [.perform 0, .answerFirstLaunch 0]
+  go { w with store := { w.store with state := some { pts := 1, qts := 0, date := 1000, seq := 0 } } } [.commitFirstLaunch 0]
+#guard otherFirst.store.messages.isEmpty && otherFirst.store.holes.isEmpty && otherFirst.chan.core.isNone
+#guard otherFirst.inbox.getLast? == some (.resetDone ⟨2⟩ (some { pts := 1, qts := 0, date := 1000, seq := 0 }))
+
 /-! The account reset (`differenceTooLong` past the world's `pts_total_limit`): holes below each chat's top, the tops
 stored, the ghost tail deleted, the reply pts installed; then the follow-up poll. -/
 

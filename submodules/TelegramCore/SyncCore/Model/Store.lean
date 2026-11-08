@@ -43,10 +43,17 @@ structure Store where
   /-- By account-wide id, one entry per id. -/
   messages : List (Nat × StoredMessage)
   /-- History the store does not vouch for, per chat: every id below the bound, or every id without one. Only the
-  account reset makes them, and nothing fills them before history moves into the core (M5). -/
+  account reset makes them (the first launch's too), and nothing fills them before history moves into the core (M5). -/
   holes : List (PeerId × Option Nat) := []
   channels : ChannelStore := {}
   deriving DecidableEq, Repr, Inhabited
+
+/-- A store no first launch has written yet (M8a): no state, no message, no hole, nothing of channels. -/
+def FreshStore (store : Store) : Prop :=
+  store.state = none ∧ store.messages = [] ∧ store.holes = [] ∧ store.channels = {}
+
+def FreshStore.b (store : Store) : Bool :=
+  store.state.isNone && store.messages.isEmpty && store.holes.isEmpty && store.channels == {}
 
 def Store.message (store : Store) (id : Nat) : Option StoredMessage :=
   (store.messages.find? (·.1 == id)).map (·.2)
@@ -82,12 +89,26 @@ def Store.inHole (store : Store) (peer : PeerId) (id : Nat) : Bool :=
   store.holes.any fun hole => hole.1 == peer && hole.2.all (id < ·)
 
 /-- A chat's top as the reset's dialogs answer gives it: the top id (none for a chat without one) and the message to
-store (none for a cleared chat's history-clear top). -/
+store (none for a cleared chat's history-clear top). `listed`: the answer's first page lists the chat (M8a); one it
+leaves out is the server's top as of the answer, which the app never learns: the model's bound for the chat's hole. -/
 structure ResetTop where
   peer : PeerId
   top : Option Nat
   message : Option StoredMessage
+  listed : Bool := true
   deriving DecidableEq, Repr, Inhabited
+
+/-- The highest id the store holds in chat `peer`, 0 without one. -/
+def Store.maxStoredId (store : Store) (peer : PeerId) : Nat :=
+  store.messages.foldl (fun acc m => if m.2.peer == peer then max acc m.1 else acc) 0
+
+/-- The hole the reset leaves in a chat: below a listed chat's top (over its whole history without a top); in a chat
+the page leaves out, over every id up to the higher of its top and its newest stored id. Postbox's hole there is the
+whole history, cut above at the first message stored after (`addMessages`' `.UpperHistoryBlock`), and every message
+created after the answer has a higher id: this hole is part of that one, so what the model claims of the store outside
+its holes, Postbox's store has too. -/
+def ResetTop.hole (store : Store) (t : ResetTop) : PeerId × Option Nat :=
+  if t.listed then (t.peer, t.top) else (t.peer, some (max (t.top.getD 0) (store.maxStoredId t.peer) + 1))
 
 /-- Deletes the chat's stored ids above its top, every one of them without a top (the ghost tail,
 `storedCloudMessagesAboveTopMessages`). -/
@@ -102,13 +123,18 @@ def Store.putTop (store : Store) (t : ResetTop) : Store :=
   | some id, none => { store with messages := store.messages.filter (·.1 != id) }
   | none, _ => store
 
-/-- The account reset's write (`_internal_resetAccountState`, one transaction): each chat's ghost tail deleted, its
-top stored and a hole below it (over its whole history without a top), then the stored pts becomes `pts`, qts, date
-and seq kept. -/
+/-- The account reset's write (`_internal_resetAccountState`, one transaction): each listed chat's ghost tail deleted,
+its top stored and a hole below it (over its whole history without a top), every other chat under its hole
+(`ResetTop.hole`), then the stored pts becomes `pts`, qts, date and seq kept. -/
 def Store.resetTo (store : Store) (tops : List ResetTop) (pts : Nat) : Store :=
-  let written := tops.foldl (fun s t => (s.dropGhostTail t).putTop t) store
-  { written with holes := written.holes ++ tops.map (fun t => (t.peer, t.top)),
+  let written := tops.foldl (fun s t => if t.listed then (s.dropGhostTail t).putTop t else s) store
+  { written with holes := written.holes ++ tops.map (ResetTop.hole store),
                  state := store.state.map fun s => { s with pts } }
+
+/-- A first launch's write (M8a: `_internal_resetAccountState(…, installing:)`): the reset's, installing the whole
+`state` (getState's answer) into a store without one. -/
+def Store.firstLaunchTo (store : Store) (tops : List ResetTop) (state : AccountState) : Store :=
+  { store.resetTo tops state.pts with state := some state }
 
 def _root_.SyncCore.StateGuard.holds (guard : StateGuard) (state : Option AccountState) : Bool :=
   match guard with
@@ -193,7 +219,23 @@ def resetChannel (cs : ChannelStore) (ch pts : Nat) (top : Option Nat) (message 
         | some id, some m => { holed with messages := ((ch, id), m) :: (holed.erase ch id).messages }
         | _, _ => holed
       topped.setState ch { pts, invalidated := some (max (current.invalidated.getD pts) pts) }
-  | none => cs.setState ch { pts, invalidated := none }
+  | none =>
+    -- A channel the store has no state for (a first launch, M8a): its top and a hole below it, as Postbox's seeded hole
+    -- over a new channel's history is cut above the top, and the dialog's pts.
+    let holed := cs.writeHole ch top
+    let topped := match top, message with
+      | some id, some m => { holed with messages := ((ch, id), m) :: (holed.erase ch id).messages }
+      | _, _ => holed
+    topped.setState ch { pts, invalidated := none }
+
+/-- The highest id the store holds in channel `ch`, 0 without one. -/
+def maxStoredId (cs : ChannelStore) (ch : Nat) : Nat :=
+  cs.messages.foldl (fun acc m => if m.1.1 == ch then max acc m.1.2 else acc) 0
+
+/-- The account reset's write of a channel its page leaves out: its state kept, a hole over every id up to the higher of
+its top as of the answer and its newest stored id (as `ResetTop.hole`). -/
+def resetUnlisted (cs : ChannelStore) (ch : Nat) (top : Option Nat) : ChannelStore :=
+  { cs with holes := cs.holes ++ [(ch, some (max (top.getD 0) (cs.maxStoredId ch) + 1))] }
 
 def inHole (cs : ChannelStore) (ch id : Nat) : Bool :=
   cs.holes.any fun h => h.1 == ch && h.2.all (id < ·)
