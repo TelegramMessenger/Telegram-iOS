@@ -157,6 +157,11 @@ public final class SlotMachineAnimationNode: ASDisplayNode {
     
     public var success: ((Bool) -> Void)?
     
+    /// Whether the machine is still pulling or spinning: false once every part rests on its frame.
+    public var isAnimating: Bool {
+        return self.backNode.isAnimating || self.frontNode.isAnimating || self.leftReelNode.isAnimating || self.centerReelNode.isAnimating || self.rightReelNode.isAnimating
+    }
+    
     public init(account: Account, size: CGSize = CGSize(width: 184.0, height: 184.0)) {
         self.animationSize = size
         self.backNode = ManagedAnimationNode(size: self.animationSize)
@@ -261,6 +266,16 @@ class DiceAnimatedStickerNode: ASDisplayNode {
     public var trackStack: [ManagedAnimationItem] = []
     public var didTryAdvancingState = false
     
+    /// Whether the reel moves or is about to: a still frame (a reel set to its value at once) does not count.
+    var isAnimating: Bool {
+        if self.trackStack.contains(where: { !$0.isStill }) {
+            return true
+        }
+        guard let item = self.state?.item, !item.isStill else {
+            return false
+        }
+        return item.loop || self.animationNode.isPlaying
+    }
 
     init(account: Account, size: CGSize) {
         self.account = account

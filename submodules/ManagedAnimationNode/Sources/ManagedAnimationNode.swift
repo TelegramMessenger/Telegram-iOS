@@ -141,6 +141,16 @@ public struct ManagedAnimationItem {
     }
 }
 
+public extension ManagedAnimationItem {
+    /// One frame held, which shows no motion however long it is held.
+    var isStill: Bool {
+        if !self.loop, let frames = self.frames, case .still = frames {
+            return true
+        }
+        return false
+    }
+}
+
 open class ManagedAnimationNode: ASDisplayNode {
     public let intrinsicSize: CGSize
     
@@ -155,6 +165,19 @@ open class ManagedAnimationNode: ASDisplayNode {
     public var state: ManagedAnimationState?
     public var trackStack: [ManagedAnimationItem] = []
     public var didTryAdvancingState = false
+    
+    private var isPlayingItem = false
+    
+    /// Whether an item that moves is playing or queued: false once the last one has played out, and for a still frame.
+    public var isAnimating: Bool {
+        if self.trackStack.contains(where: { !$0.isStill }) {
+            return true
+        }
+        guard self.isPlayingItem, let item = self.state?.item else {
+            return false
+        }
+        return !item.isStill
+    }
     
     private var previousTimestamp: Double?
     private var delta: Double?
@@ -210,10 +233,12 @@ open class ManagedAnimationNode: ASDisplayNode {
     open func advanceState() {
         guard !self.trackStack.isEmpty else {
             self.displayLink.isPaused = true
+            self.isPlayingItem = false
             return
         }
         
         let item = self.trackStack.removeFirst()
+        self.isPlayingItem = true
         
         if let state = self.state, state.item.source == item.source {
             self.state = ManagedAnimationState(displaySize: self.intrinsicSize, item: item, current: state)
@@ -312,6 +337,7 @@ open class ManagedAnimationNode: ASDisplayNode {
     public func trackTo(item: ManagedAnimationItem, immediately: Bool = false) {
         if immediately {
             self.trackStack.removeAll()
+            self.isPlayingItem = true
             if let state = self.state, state.item.source == item.source {
                 self.state = ManagedAnimationState(displaySize: self.intrinsicSize, item: item, current: state)
             } else {

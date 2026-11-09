@@ -166,6 +166,12 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
     
     private var forceStopAnimations = false
     
+    // A dice's rolls besides the one a sent dice makes to the server's value (`ChatDiceRollPolicy`): whether it is on
+    // screen, to roll each time it comes on, and whether the last roll was such a replay, which must not set off the
+    // sent dice's win effect again.
+    private var diceIsOnScreen = false
+    private var isReplayingDice = false
+    
     private var hapticFeedback: HapticFeedback?
     private var haptic: EmojiHaptic?
     private var mediaPlayer: MediaPlayer?
@@ -437,7 +443,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                 let animationNode = SlotMachineAnimationNode(account: item.context.account)
                 if !item.message.effectivelyIncoming(item.context.account.peerId) {
                     animationNode.success = { [weak self] onlyHaptic in
-                        if let strongSelf = self, let item = strongSelf.item {
+                        if let strongSelf = self, let item = strongSelf.item, !strongSelf.isReplayingDice {
                             item.controllerInteraction.animateDiceSuccess(true, !onlyHaptic)
                         }
                     }
@@ -447,7 +453,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                 let animationNode = ManagedDiceAnimationNode(context: item.context, emoji: telegramDice.emoji.strippedEmoji)
                 if !item.message.effectivelyIncoming(item.context.account.peerId) {
                     animationNode.success = { [weak self] in
-                        if let strongSelf = self, let item = strongSelf.item {
+                        if let strongSelf = self, let item = strongSelf.item, !strongSelf.isReplayingDice {
                             item.controllerInteraction.animateDiceSuccess(true, true)
                         }
                     }
@@ -518,6 +524,11 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
         }
         
         self.setupNode(item: item)
+        
+        if let telegramDice = self.telegramDice, (telegramDice.value ?? 0) == 0 {
+            // Being sent: the roll to the server's value is the real one.
+            self.isReplayingDice = false
+        }
         
         if let telegramDice = self.telegramDice, let diceNode = self.animationNode as? SlotMachineAnimationNode {
             if let value = telegramDice.value {
@@ -661,6 +672,13 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
         }
         
         let isPlaying = self.visibilityStatus == true && !self.forceStopAnimations
+        
+        if self.telegramDice != nil, self.diceIsOnScreen != isPlaying {
+            self.diceIsOnScreen = isPlaying
+            if isPlaying {
+                self.rollDice(.appearance)
+            }
+        }
         
         var effectiveVisibility = self.visibility
         if !isPlaying {
@@ -2742,6 +2760,7 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                     }
                 } else if let dice = self.telegramDice {
                     return .optionalAction({
+                        self.rollDice(.tap)
                         item.controllerInteraction.displayDiceTooltip(dice)
                     })
                 } else if let emojiFile = self.emojiFile {
@@ -3083,28 +3102,39 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
         
         self.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
         
-        self.rollReceivedDice()
+        self.rollDice(.arrival)
     }
     
     override public func animateArrival() {
         super.animateArrival()
         
-        self.rollReceivedDice()
+        self.rollDice(.arrival)
     }
     
-    /// A received dice shows its final face from `setupItem`; one that comes in while the chat is open rolls to it
-    /// instead.
-    private func rollReceivedDice() {
-        if let telegramDice = self.telegramDice, let item = self.item, item.message.effectivelyIncoming(item.context.account.peerId) {
-            if let value = telegramDice.value, value != 0 {
-                if let diceNode = self.animationNode as? ManagedDiceAnimationNode {
-                    diceNode.setState(.rolling)
-                    diceNode.setState(.value(value, false))
-                } else if let diceNode = self.animationNode as? SlotMachineAnimationNode {
-                    diceNode.setState(.rolling)
-                    diceNode.setState(.value(value, false))
-                }
-            }
+    /// A dice shows its final face from `setupItem`, and rolls to it again when `ChatDiceRollPolicy` says so: when it
+    /// comes in, comes on screen, or is tapped.
+    private func rollDice(_ trigger: ChatDiceRollTrigger) {
+        guard let telegramDice = self.telegramDice, let item = self.item, let value = telegramDice.value else {
+            return
+        }
+        let isAnimating: Bool
+        if let diceNode = self.animationNode as? ManagedDiceAnimationNode {
+            isAnimating = diceNode.isAnimating
+        } else if let diceNode = self.animationNode as? SlotMachineAnimationNode {
+            isAnimating = diceNode.isAnimating
+        } else {
+            return
+        }
+        guard ChatDiceRollPolicy.shouldRoll(trigger, value: value, isIncoming: item.message.effectivelyIncoming(item.context.account.peerId), isAnimating: isAnimating, animationsStopped: self.forceStopAnimations) else {
+            return
+        }
+        self.isReplayingDice = true
+        if let diceNode = self.animationNode as? ManagedDiceAnimationNode {
+            diceNode.setState(.rolling)
+            diceNode.setState(.value(value, false))
+        } else if let diceNode = self.animationNode as? SlotMachineAnimationNode {
+            diceNode.setState(.rolling)
+            diceNode.setState(.value(value, false))
         }
     }
     
