@@ -77,11 +77,11 @@ never a chat's first population, older history loading in, a pass without it (an
 messages included) or the fast send.
 
 `//submodules/TelegramUI/Components/Chat/ManagedDiceAnimationNode:ManagedDiceAnimationNodeTests` covers
-`ChatDiceRollPolicy`, when a dice message (🎲 🎯 🏀 ⚽ 🎳 🎰) rolls to its value again as the chat's animated stickers
-and emoji replay: when a received one arrives, each time one comes on screen (the chat opening, a scroll back) unless
-sticker animations are stopped, and on a tap; never without its value (a sent dice rolls to the server's on its own),
-never over a roll still running. The two product choices (a roll per appearance rather than a loop, a tap replaying as
-well as showing the tooltip) are its constants.
+`ChatDiceRollPolicy`, when a dice message (🎲 🎯 🏀 ⚽ 🎳 🎰) rolls to its value, after Telegram Android: a received one
+when it arrives or is first seen unread (Android's `wasUnread`), unless sticker animations are stopped; not again when it
+comes back on screen or its chat is opened again, nor on a tap (the tooltip only), and never in a loop. Never without
+its value (a sent dice rolls to the server's on its own), never over a roll still running. Replaying on appearance and
+on a tap are its two product constants, off.
 
 `//submodules/TelegramUI/Components/InteractiveTextComponent:InteractiveTextComponentTests` covers
 `InteractiveTextNode`'s layout of a truncated line (a story caption's "Show more", a collapsed quote): custom emoji
