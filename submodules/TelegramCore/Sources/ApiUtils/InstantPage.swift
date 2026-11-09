@@ -216,17 +216,21 @@ extension InstantPageBlock {
     /// `path` is the sequence's path in the page, in the scheme `InstantPage.noAnimatePaths` and the V2 layout's
     /// `pathPrefix` use (a block's path is the sequence's plus its index after splicing). The path of each block
     /// spliced from a group with `no_animate`, nested groups included, goes into `noAnimatePaths`.
-    static func blocks(apiBlocks: [Api.PageBlock], path: [Int], noAnimatePaths: inout Set<[Int]>) -> [InstantPageBlock] {
+    static func blocks(apiBlocks: [Api.PageBlock], path: [Int], noAnimatePaths: inout Set<[Int]>, onGroup: ((Api.PageBlock.Cons_pageBlockGroup, Range<Int>) -> Void)? = nil) -> [InstantPageBlock] {
         var result: [InstantPageBlock] = []
-        InstantPageBlock.appendSplicingGroups(apiBlocks, noAnimate: false, path: path, to: &result, noAnimatePaths: &noAnimatePaths)
+        InstantPageBlock.appendSplicingGroups(apiBlocks, noAnimate: false, path: path, to: &result, noAnimatePaths: &noAnimatePaths, onGroup: onGroup)
         return result
     }
 
-    private static func appendSplicingGroups(_ apiBlocks: [Api.PageBlock], noAnimate: Bool, path: [Int], to result: inout [InstantPageBlock], noAnimatePaths: inout Set<[Int]>) {
+    private static func appendSplicingGroups(_ apiBlocks: [Api.PageBlock], noAnimate: Bool, path: [Int], to result: inout [InstantPageBlock], noAnimatePaths: inout Set<[Int]>, onGroup: ((Api.PageBlock.Cons_pageBlockGroup, Range<Int>) -> Void)? = nil) {
         for apiBlock in apiBlocks {
             if case let .pageBlockGroup(group) = apiBlock {
+                let start = result.count
                 let groupNoAnimate = noAnimate || (group.flags & (1 << 1)) != 0
                 InstantPageBlock.appendSplicingGroups(group.blocks, noAnimate: groupNoAnimate, path: path, to: &result, noAnimatePaths: &noAnimatePaths)
+                if start < result.count {
+                    onGroup?(group, start ..< result.count)
+                }
             } else {
                 let blockPath = path + [result.count]
                 if noAnimate {
