@@ -37,9 +37,10 @@ final class InstantPageBlockQuoteCollapsedWireTests: XCTestCase {
             collapsed: collapsed)
     }
 
-    // MARK: The one shape that survives
+    // MARK: A lone paragraph: `pageBlockBlockquote`
 
-    /// A quote of exactly ONE paragraph encodes as `pageBlockBlockquote`, which carries `flags.0`.
+    /// A quote of exactly ONE paragraph encodes as `pageBlockBlockquote`, the form older recipients
+    /// understand, which carries `collapsed` in its `flags.0`.
     func test_singleParagraphQuoteKeepsCollapsedAcrossTheWire() {
         let sent = self.quote(paragraphs: ["a long enough quote to be worth collapsing"], collapsed: true)
         XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), true)
@@ -50,41 +51,61 @@ final class InstantPageBlockQuoteCollapsedWireTests: XCTestCase {
         XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), false)
     }
 
-    // MARK: The gap
+    // MARK: Every other shape: `pageBlockBlockquoteBlocks`
 
-    /// **Everything else loses the flag.** `apiInputBlock` can only reach for
-    /// `pageBlockBlockquoteBlocks` once a quote holds more than a lone paragraph, and that
-    /// constructor has no `flags` field at all — so a collapsed quote the reader can actually
-    /// collapse (four lines and up is usually four Returns, not one wrapped sentence) arrives
-    /// expanded and un-collapsible.
-    ///
-    /// Pinned as a test rather than left as a comment because the symptom — "it was collapsed in the
-    /// composer and is not collapsed in the chat" — reads as a rendering bug and sends you looking in
-    /// the wrong module. Closing it needs `pageBlockBlockquoteBlocks flags:# collapsed:flags.0?true`,
-    /// which is a coordinated schema change; when that lands, this assertion is the one that fails.
-    func test_multiParagraphQuoteLosesCollapsedAcrossTheWire() {
+    /// Anything but a lone paragraph encodes as `pageBlockBlockquoteBlocks`, whose `flags.0` is
+    /// `collapsed` too. A quote long enough to collapse (four lines and up is usually four Returns,
+    /// not one wrapped sentence) takes this form, so it is the shape that matters most.
+    func test_multiParagraphQuoteKeepsCollapsedAcrossTheWire() {
         let sent = self.quote(paragraphs: ["first line", "second line", "third line", "fourth line"], collapsed: true)
-        XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), false, "known gap: pageBlockBlockquoteBlocks has no flags")
+        XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), true)
+    }
+
+    func test_multiParagraphQuoteKeepsNotCollapsedAcrossTheWire() {
+        let sent = self.quote(paragraphs: ["first line", "second line"], collapsed: false)
+        XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), false)
     }
 
     /// Not about paragraph COUNT — about the shape. A quote holding one heading takes the same
-    /// flagless constructor as a four-paragraph one.
-    func test_singleNonParagraphQuoteAlsoLosesCollapsed() {
+    /// constructor as a four-paragraph one.
+    func test_singleNonParagraphQuoteKeepsCollapsedAcrossTheWire() {
         let sent = InstantPageBlock.blockQuote(
             blocks: [.heading(text: .plain("a heading"), level: 2)],
             caption: .empty,
             collapsed: true)
-        XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), false)
+        XCTAssertEqual(self.collapsedState(self.wireRoundTrip(sent)), true)
+    }
+
+    /// The inner blocks and the caption travel unchanged beside the flag.
+    func test_multiBlockQuoteKeepsItsBlocksAndCaptionAcrossTheWire() {
+        let sent = InstantPageBlock.blockQuote(
+            blocks: [.paragraph(.plain("one")), .heading(text: .plain("two"), level: 3)],
+            caption: .plain("Ada"),
+            collapsed: true)
+        XCTAssertEqual(self.wireRoundTrip(sent), sent)
     }
 
     /// The encoder's fork, asserted directly, so a future edit that changes WHICH constructor is
-    /// chosen shows up here rather than only as a lost flag three tests down.
-    func test_encoderPicksTheFlaglessConstructorForAnythingButALoneParagraph() {
+    /// chosen shows up here rather than only as a changed flag above.
+    func test_encoderPicksTheLegacyConstructorOnlyForALoneParagraph() {
         guard case .pageBlockBlockquote = self.quote(paragraphs: ["only"], collapsed: true).apiInputBlock() else {
-            return XCTFail("a lone paragraph must take the constructor that has flags")
+            return XCTFail("a lone paragraph must take pageBlockBlockquote")
         }
-        guard case .pageBlockBlockquoteBlocks = self.quote(paragraphs: ["one", "two"], collapsed: true).apiInputBlock() else {
+        guard case let .pageBlockBlockquoteBlocks(data) = self.quote(paragraphs: ["one", "two"], collapsed: true).apiInputBlock() else {
             return XCTFail("more than one block must take pageBlockBlockquoteBlocks")
         }
+        XCTAssertEqual(data.flags & (1 << 0), 1 << 0)
+    }
+
+    // MARK: `pageBlockGroup`
+
+    /// This build has no model for a group, so it decodes as `.unsupported` (V2's "please update"
+    /// pill) rather than failing the page.
+    func test_groupDecodesAsUnsupported() {
+        let group = Api.PageBlock.pageBlockGroup(Api.PageBlock.Cons_pageBlockGroup(
+            flags: 0,
+            id: nil,
+            blocks: [.pageBlockParagraph(Api.PageBlock.Cons_pageBlockParagraph(text: .textPlain(Api.RichText.Cons_textPlain(text: "inside"))))]))
+        XCTAssertEqual(InstantPageBlock(apiBlock: group), .unsupported)
     }
 }

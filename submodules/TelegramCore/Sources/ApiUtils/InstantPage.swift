@@ -256,11 +256,10 @@ extension InstantPageBlock {
                 let (flags, text, caption) = (pageBlockBlockquoteData.flags, pageBlockBlockquoteData.text, pageBlockBlockquoteData.caption)
                 self = .blockQuote(blocks: [.paragraph(RichText(apiText: text))], caption: RichText(apiText: caption), collapsed: (flags & (1 << 0)) != 0)
             case let .pageBlockBlockquoteBlocks(pageBlockBlockquoteBlocksData):
-                // `pageBlockBlockquoteBlocks` has no `collapsed` flag, so a quote arriving in this form is
-                // not collapsed as far as the wire is concerned — `false`, not "unknown". Keeping every
-                // cloud-received quote non-nil is what lets `==` read the field without spurious inequality
-                // against locally-composed blocks (which always hold a concrete Bool).
-                self = .blockQuote(blocks: pageBlockBlockquoteBlocksData.blocks.map { InstantPageBlock(apiBlock: $0) }, caption: RichText(apiText: pageBlockBlockquoteBlocksData.caption), collapsed: false)
+                // Always a concrete Bool, never nil: locally composed quotes hold one too, so `==` reads
+                // the field without spurious inequality.
+                let (flags, blocks, caption) = (pageBlockBlockquoteBlocksData.flags, pageBlockBlockquoteBlocksData.blocks, pageBlockBlockquoteBlocksData.caption)
+                self = .blockQuote(blocks: blocks.map { InstantPageBlock(apiBlock: $0) }, caption: RichText(apiText: caption), collapsed: (flags & (1 << 0)) != 0)
             case let .pageBlockPullquote(pageBlockPullquoteData):
                 let (text, caption) = (pageBlockPullquoteData.text, pageBlockPullquoteData.caption)
                 self = .pullQuote(text: RichText(apiText: text), caption: RichText(apiText: caption))
@@ -344,6 +343,9 @@ extension InstantPageBlock {
                 self = .thinking(RichText(apiText: pageBlockThinking.text))
             case .inputPageBlockMap:
                 self = .unsupported
+            case .pageBlockGroup:
+                // No model for a group (its `id`, `no_animate` and children) yet: shown as unsupported.
+                self = .unsupported
         }
     }
     
@@ -391,6 +393,9 @@ extension InstantPageBlock {
                 return .pageBlockList(Api.PageBlock.Cons_pageBlockList(items: items.map { $0.apiInputPageListItem() }))
             }
         case let .blockQuote(blocks, caption, collapsed):
+            // An empty or single-paragraph quote keeps the older `pageBlockBlockquote`, which older
+            // recipients understand; every other shape needs `pageBlockBlockquoteBlocks`. Both carry
+            // `collapsed` in `flags.0`.
             let quoteFlags: Int32 = collapsed == true ? (1 << 0) : 0
             if blocks.isEmpty {
                 return .pageBlockBlockquote(Api.PageBlock.Cons_pageBlockBlockquote(flags: quoteFlags, text: RichText.empty.apiRichText(), caption: caption.apiRichText()))
@@ -398,11 +403,7 @@ extension InstantPageBlock {
             if blocks.count == 1, case let .paragraph(text) = blocks[0] {
                 return .pageBlockBlockquote(Api.PageBlock.Cons_pageBlockBlockquote(flags: quoteFlags, text: text.apiRichText(), caption: caption.apiRichText()))
             }
-            // `pageBlockBlockquoteBlocks` has no `collapsed` flag in the schema, so a multi-block quote
-            // sends without it and arrives expanded. Not an oversight — see the "Known gap" section of
-            // docs/superpowers/specs/2026-07-31-inline-button-split-and-blockquote-collapsed-design.md.
-            // Fixing it needs `pageBlockBlockquoteBlocks flags:# collapsed:flags.0?true` server-side.
-            return .pageBlockBlockquoteBlocks(Api.PageBlock.Cons_pageBlockBlockquoteBlocks(blocks: blocks.compactMap { $0.apiInputBlock(mediaIdRemap: mediaIdRemap) }, caption: caption.apiRichText()))
+            return .pageBlockBlockquoteBlocks(Api.PageBlock.Cons_pageBlockBlockquoteBlocks(flags: quoteFlags, blocks: blocks.compactMap { $0.apiInputBlock(mediaIdRemap: mediaIdRemap) }, caption: caption.apiRichText()))
         case let .pullQuote(text, caption):
             return .pageBlockPullquote(Api.PageBlock.Cons_pageBlockPullquote(text: text.apiRichText(), caption: caption.apiRichText()))
         case let .image(id, caption, url, webpageId, spoiler):

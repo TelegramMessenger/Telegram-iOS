@@ -739,7 +739,7 @@ A quote the author marked collapsed renders as a **three-line preview** that fad
 - **The caption is never budgeted.** It is the quote's attribution — chrome, not content.
 - **The frame view stays `isUserInteractionEnabled = false`.** An interactive view would take the touch before `tapActionAtPoint` ran, so a link inside the visible three lines would toggle the quote instead of opening. The host resolves the tap through `collapsibleQuoteAt(point:)`, after its URL and entity hits.
 - **`layoutQuoteText` is NOT the single-paragraph blockquote path**, whatever the comment there says: its only caller is `.pullQuote`, and every `.blockQuote` goes through `layoutBlockQuote`. Its frame item is pinned `.notCollapsible`.
-- **Recipients only see this for SINGLE-PARAGRAPH quotes.** `pageBlockBlockquoteBlocks` has no `collapsed` field in the schema, so a multi-block quote loses the flag in transit (`apiInputBlock` picks that form for anything but a lone `.paragraph`). Local surfaces — composer, send preview, article editor, drafts — honour it for every shape. Closing the gap needs `pageBlockBlockquoteBlocks flags:# collapsed:flags.0?true` server-side.
+- **The flag survives the wire in every shape.** Both quote constructors carry `collapsed` in `flags.0`: `pageBlockBlockquote` (empty or a lone `.paragraph`) and `pageBlockBlockquoteBlocks` (everything else), in `InstantPage.swift`'s `init(apiBlock:)` and `apiInputBlock`, pinned by `InstantPageBlockQuoteCollapsedWireTests`. The Instant View reader (V1, `InstantPageLayout.swift`) ignores the flag and always lays a quote out expanded.
 
 ### Testability
 
@@ -853,7 +853,7 @@ Spec: [`docs/superpowers/specs/2026-05-29-instantpage-blockquote-blocks-design.m
 |---|---|
 | `submodules/TelegramCore/Sources/SyncCore/SyncCore_InstantPage.swift` | Enum case shape; Postbox coding (legacy `"t"` lift → new `"b"` object array); equality (array-aware, mirrors `.collage`); FlatBuffers codec. |
 | `submodules/TelegramCore/FlatSerialization/Models/InstantPageBlock.fbs` | `InstantPageBlock_BlockQuote`: `text` (now optional, legacy fallback) + `caption (required)` + new `blocks:[InstantPageBlock] (id: 2)`. **Source of truth**; Bazel regenerates the `*_generated.swift`. |
-| `submodules/TelegramCore/Sources/ApiUtils/InstantPage.swift` | Parse both `pageBlockBlockquote` (lift text→`[.paragraph]`) and `pageBlockBlockquoteBlocks`; encode legacy-when-possible. |
+| `submodules/TelegramCore/Sources/ApiUtils/InstantPage.swift` | Parse both `pageBlockBlockquote` (lift text→`[.paragraph]`) and `pageBlockBlockquoteBlocks`, each with `collapsed` in `flags.0`; encode legacy-when-possible. |
 | `submodules/InstantPageUI/Sources/InstantPageV2Layout.swift` | `layoutBlockQuote(blocks:…)` recurses into children; legacy single-paragraph fast path delegates to `layoutQuoteText` (the renamed shared text core, also used by `.pullQuote`). |
 | `submodules/InstantPageUI/Sources/InstantPageLayout.swift` | V1 `.blockQuote` arm recurses via `layoutInstantPageBlock(...)`; same single-paragraph fast path. |
 | `submodules/BrowserUI/Sources/BrowserMarkdown.swift` | Forward: one quote carrying all child blocks. Entity-expressibility gate (below). |
