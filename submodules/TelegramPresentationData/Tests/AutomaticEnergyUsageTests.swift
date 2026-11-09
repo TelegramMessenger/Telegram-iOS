@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 import TelegramPresentationData
 
-// Automatic power saving goes by the battery percentage iOS shows (UIDevice.batteryLevel rounded) and, as the
+// Automatic power saving goes by the reported battery percentage (UIDevice.batteryLevel rounded) and, as the
 // setting's "When Below N%" says, turns on when it is below N.
 final class AutomaticEnergyUsageTests: XCTestCase {
     func testTurnsOnBelowTheThreshold() {
@@ -25,7 +25,8 @@ final class AutomaticEnergyUsageTests: XCTestCase {
         XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.16))
     }
 
-    // #202: the status bar shows 43%; "When Below 44%" must turn it on, "When Below 43%" must not.
+    // #202, when iOS reports the status bar's 43% exactly: "When Below 44%" turns it on, "When Below 43%" does not.
+    // The reporter's iOS 17+ device reports it as 0.45 instead: testFivePercentQuantisedLevels.
     func testShownFortyThreePercentWithAThresholdOfFortyFour() {
         XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 44, batteryLevel: 0.43))
         XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 43, batteryLevel: 0.43))
@@ -64,7 +65,7 @@ final class AutomaticEnergyUsageTests: XCTestCase {
         XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 96, batteryLevel: -1.0))
     }
 
-    func testBatteryPercentageMatchesTheShownOne() {
+    func testBatteryPercentageRoundsTheReportedLevel() {
         for percentage in 0 ... 100 {
             XCTAssertEqual(batteryPercentage(level: Float(percentage) / 100.0), percentage)
         }
