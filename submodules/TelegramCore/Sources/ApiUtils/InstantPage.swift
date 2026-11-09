@@ -56,25 +56,26 @@ public extension InstantPageListItem {
 }
 
 extension InstantPageListItem {
-    init(apiListItem: Api.PageListItem) {
+    /// `path`: the item's own path (the list's path plus the item's index), see `InstantPageBlock.blocks(apiBlocks:path:noAnimatePaths:)`.
+    init(apiListItem: Api.PageListItem, path: [Int], noAnimatePaths: inout Set<[Int]>) {
         switch apiListItem {
             case let .pageListItemText(pageListItemTextData):
                 let text = pageListItemTextData.text
                 self = .text(RichText(apiText: text), nil, InstantPageListItem.checkedFromApiFlags(pageListItemTextData.flags))
             case let .pageListItemBlocks(pageListItemBlocksData):
                 let blocks = pageListItemBlocksData.blocks
-                self = .blocks(blocks.map({ InstantPageBlock(apiBlock: $0) }), nil, InstantPageListItem.checkedFromApiFlags(pageListItemBlocksData.flags))
+                self = .blocks(InstantPageBlock.blocks(apiBlocks: blocks, path: path, noAnimatePaths: &noAnimatePaths), nil, InstantPageListItem.checkedFromApiFlags(pageListItemBlocksData.flags))
         }
     }
     
-    init(apiListOrderedItem: Api.PageListOrderedItem) {
+    init(apiListOrderedItem: Api.PageListOrderedItem, path: [Int], noAnimatePaths: inout Set<[Int]>) {
         switch apiListOrderedItem {
             case let .pageListOrderedItemText(pageListOrderedItemTextData):
                 let (num, text) = (pageListOrderedItemTextData.num, pageListOrderedItemTextData.text)
                 self = .text(RichText(apiText: text), num, InstantPageListItem.checkedFromApiFlags(pageListOrderedItemTextData.flags))
             case let .pageListOrderedItemBlocks(pageListOrderedItemBlocksData):
                 let (num, blocks) = (pageListOrderedItemBlocksData.num, pageListOrderedItemBlocksData.blocks)
-                self = .blocks(blocks.map({ InstantPageBlock(apiBlock: $0) }), num, InstantPageListItem.checkedFromApiFlags(pageListOrderedItemBlocksData.flags))
+                self = .blocks(InstantPageBlock.blocks(apiBlocks: blocks, path: path, noAnimatePaths: &noAnimatePaths), num, InstantPageListItem.checkedFromApiFlags(pageListOrderedItemBlocksData.flags))
         }
     }
     
@@ -211,7 +212,39 @@ extension InstantPageRelatedArticle {
 }
 
 extension InstantPageBlock {
+    /// A sequence of API blocks, with every `pageBlockGroup` replaced by its children: a group has no look of its own.
+    /// `path` is the sequence's path in the page, in the scheme `InstantPage.noAnimatePaths` and the V2 layout's
+    /// `pathPrefix` use (a block's path is the sequence's plus its index after splicing). The path of each block
+    /// spliced from a group with `no_animate`, nested groups included, goes into `noAnimatePaths`.
+    static func blocks(apiBlocks: [Api.PageBlock], path: [Int], noAnimatePaths: inout Set<[Int]>) -> [InstantPageBlock] {
+        var result: [InstantPageBlock] = []
+        InstantPageBlock.appendSplicingGroups(apiBlocks, noAnimate: false, path: path, to: &result, noAnimatePaths: &noAnimatePaths)
+        return result
+    }
+
+    private static func appendSplicingGroups(_ apiBlocks: [Api.PageBlock], noAnimate: Bool, path: [Int], to result: inout [InstantPageBlock], noAnimatePaths: inout Set<[Int]>) {
+        for apiBlock in apiBlocks {
+            if case let .pageBlockGroup(group) = apiBlock {
+                let groupNoAnimate = noAnimate || (group.flags & (1 << 1)) != 0
+                InstantPageBlock.appendSplicingGroups(group.blocks, noAnimate: groupNoAnimate, path: path, to: &result, noAnimatePaths: &noAnimatePaths)
+            } else {
+                let blockPath = path + [result.count]
+                if noAnimate {
+                    noAnimatePaths.insert(blockPath)
+                }
+                result.append(InstantPageBlock(apiBlock: apiBlock, path: blockPath, noAnimatePaths: &noAnimatePaths))
+            }
+        }
+    }
+
+    /// One block outside any page: paths and `no_animate` marks are dropped.
     init(apiBlock: Api.PageBlock) {
+        var noAnimatePaths = Set<[Int]>()
+        self.init(apiBlock: apiBlock, path: [], noAnimatePaths: &noAnimatePaths)
+    }
+
+    /// `path`: this block's path in the page; see `blocks(apiBlocks:path:noAnimatePaths:)`.
+    init(apiBlock: Api.PageBlock, path: [Int], noAnimatePaths: inout Set<[Int]>) {
         switch apiBlock {
             case .pageBlockUnsupported:
                 self = .unsupported
@@ -259,7 +292,7 @@ extension InstantPageBlock {
                 // Always a concrete Bool, never nil: locally composed quotes hold one too, so `==` reads
                 // the field without spurious inequality.
                 let (flags, blocks, caption) = (pageBlockBlockquoteBlocksData.flags, pageBlockBlockquoteBlocksData.blocks, pageBlockBlockquoteBlocksData.caption)
-                self = .blockQuote(blocks: blocks.map { InstantPageBlock(apiBlock: $0) }, caption: RichText(apiText: caption), collapsed: (flags & (1 << 0)) != 0)
+                self = .blockQuote(blocks: InstantPageBlock.blocks(apiBlocks: blocks, path: path, noAnimatePaths: &noAnimatePaths), caption: RichText(apiText: caption), collapsed: (flags & (1 << 0)) != 0)
             case let .pageBlockPullquote(pageBlockPullquoteData):
                 let (text, caption) = (pageBlockPullquoteData.text, pageBlockPullquoteData.caption)
                 self = .pullQuote(text: RichText(apiText: text), caption: RichText(apiText: caption))
@@ -275,7 +308,8 @@ extension InstantPageBlock {
                 self = .video(id: MediaId(namespace: Namespaces.Media.CloudFile, id: videoId), caption: InstantPageCaption(apiCaption: caption), autoplay: (flags & (1 << 0)) != 0, loop: (flags & (1 << 1)) != 0, spoiler: (flags & (1 << 2)) != 0)
             case let .pageBlockCover(pageBlockCoverData):
                 let cover = pageBlockCoverData.cover
-                self = .cover(InstantPageBlock(apiBlock: cover))
+                // The layout lays a cover's block out at the cover's own path.
+                self = .cover(InstantPageBlock(apiBlock: cover, path: path, noAnimatePaths: &noAnimatePaths))
             case let .pageBlockEmbed(pageBlockEmbedData):
                 let (flags, url, html, posterPhotoId, w, h, caption) = (pageBlockEmbedData.flags, pageBlockEmbedData.url, pageBlockEmbedData.html, pageBlockEmbedData.posterPhotoId, pageBlockEmbedData.w, pageBlockEmbedData.h, pageBlockEmbedData.caption)
                 var dimensions: PixelDimensions?
@@ -285,13 +319,13 @@ extension InstantPageBlock {
                 self = .webEmbed(url: url, html: html, dimensions: dimensions, caption: InstantPageCaption(apiCaption: caption), stretchToWidth: (flags & (1 << 0)) != 0, allowScrolling: (flags & (1 << 3)) != 0, coverId: posterPhotoId.flatMap { MediaId(namespace: Namespaces.Media.CloudImage, id: $0) })
             case let .pageBlockEmbedPost(pageBlockEmbedPostData):
                 let (url, webpageId, authorPhotoId, author, date, blocks, caption) = (pageBlockEmbedPostData.url, pageBlockEmbedPostData.webpageId, pageBlockEmbedPostData.authorPhotoId, pageBlockEmbedPostData.author, pageBlockEmbedPostData.date, pageBlockEmbedPostData.blocks, pageBlockEmbedPostData.caption)
-                self = .postEmbed(url: url, webpageId: webpageId == 0 ? nil : MediaId(namespace: Namespaces.Media.CloudWebpage, id: webpageId), avatarId: authorPhotoId == 0 ? nil : MediaId(namespace: Namespaces.Media.CloudImage, id: authorPhotoId), author: author, date: date, blocks: blocks.map({ InstantPageBlock(apiBlock: $0) }), caption: InstantPageCaption(apiCaption: caption))
+                self = .postEmbed(url: url, webpageId: webpageId == 0 ? nil : MediaId(namespace: Namespaces.Media.CloudWebpage, id: webpageId), avatarId: authorPhotoId == 0 ? nil : MediaId(namespace: Namespaces.Media.CloudImage, id: authorPhotoId), author: author, date: date, blocks: InstantPageBlock.blocks(apiBlocks: blocks, path: path, noAnimatePaths: &noAnimatePaths), caption: InstantPageCaption(apiCaption: caption))
             case let .pageBlockCollage(pageBlockCollageData):
                 let (items, caption) = (pageBlockCollageData.items, pageBlockCollageData.caption)
-                self = .collage(items: items.map({ InstantPageBlock(apiBlock: $0) }), caption: InstantPageCaption(apiCaption: caption))
+                self = .collage(items: InstantPageBlock.blocks(apiBlocks: items, path: path, noAnimatePaths: &noAnimatePaths), caption: InstantPageCaption(apiCaption: caption))
             case let .pageBlockSlideshow(pageBlockSlideshowData):
                 let (items, caption) = (pageBlockSlideshowData.items, pageBlockSlideshowData.caption)
-                self = .slideshow(items: items.map({ InstantPageBlock(apiBlock: $0) }), caption: InstantPageCaption(apiCaption: caption))
+                self = .slideshow(items: InstantPageBlock.blocks(apiBlocks: items, path: path, noAnimatePaths: &noAnimatePaths), caption: InstantPageCaption(apiCaption: caption))
             case let .pageBlockChannel(pageBlockChannelData):
                 let apiChat = pageBlockChannelData.channel
                 self = .channelBanner(parseTelegramGroupOrChannel(chat: apiChat) as? TelegramChannel)
@@ -306,13 +340,21 @@ extension InstantPageBlock {
                 self = .table(title: RichText(apiText: title), rows: rows.map({ InstantPageTableRow(apiTableRow: $0) }), bordered: (flags & (1 << 0)) != 0, striped: (flags & (1 << 1)) != 0, compact: (flags & (1 << 2)) != 0)
             case let .pageBlockList(pageBlockListData):
                 let items = pageBlockListData.items
-                self = .list(items: items.map({ InstantPageListItem(apiListItem: $0) }), ordered: false)
+                var listItems: [InstantPageListItem] = []
+                for (index, item) in items.enumerated() {
+                    listItems.append(InstantPageListItem(apiListItem: item, path: path + [index], noAnimatePaths: &noAnimatePaths))
+                }
+                self = .list(items: listItems, ordered: false)
             case let .pageBlockOrderedList(pageBlockOrderedListData):
                 let items = pageBlockOrderedListData.items
-                self = .list(items: items.map({ InstantPageListItem(apiListOrderedItem: $0) }), ordered: true)
+                var listItems: [InstantPageListItem] = []
+                for (index, item) in items.enumerated() {
+                    listItems.append(InstantPageListItem(apiListOrderedItem: item, path: path + [index], noAnimatePaths: &noAnimatePaths))
+                }
+                self = .list(items: listItems, ordered: true)
             case let .pageBlockDetails(pageBlockDetailsData):
                 let (flags, blocks, title) = (pageBlockDetailsData.flags, pageBlockDetailsData.blocks, pageBlockDetailsData.title)
-                self = .details(title: RichText(apiText: title), blocks: blocks.map({ InstantPageBlock(apiBlock: $0) }), expanded: (flags & (1 << 0)) != 0)
+                self = .details(title: RichText(apiText: title), blocks: InstantPageBlock.blocks(apiBlocks: blocks, path: path, noAnimatePaths: &noAnimatePaths), expanded: (flags & (1 << 0)) != 0)
             case let .pageBlockRelatedArticles(pageBlockRelatedArticlesData):
                 let (title, articles) = (pageBlockRelatedArticlesData.title, pageBlockRelatedArticlesData.articles)
                 self = .relatedArticles(title: RichText(apiText: title), articles: articles.map({ InstantPageRelatedArticle(apiRelatedArticle: $0) }))
@@ -343,9 +385,12 @@ extension InstantPageBlock {
                 self = .thinking(RichText(apiText: pageBlockThinking.text))
             case .inputPageBlockMap:
                 self = .unsupported
-            case .pageBlockGroup:
-                // No model for a group (its `id`, `no_animate` and children) yet: shown as unsupported.
-                self = .unsupported
+            case let .pageBlockGroup(group):
+                // Every sequence splices a group's children into itself (`blocks(apiBlocks:path:noAnimatePaths:)`),
+                // so this is only reached where one block must stand, a cover: a lone child takes its place.
+                var ignoredPaths = Set<[Int]>()
+                let children = InstantPageBlock.blocks(apiBlocks: group.blocks, path: path, noAnimatePaths: &ignoredPaths)
+                self = children.count == 1 ? children[0] : .unsupported
         }
     }
     
@@ -497,6 +542,8 @@ extension InstantPage {
                 media[id] = file
             }
         }
-        self.init(blocks: blocks.map({ InstantPageBlock(apiBlock: $0) }), rawMedia: media, isComplete: isComplete, rtl: rtl, url: url, views: views)
+        var noAnimatePaths = Set<[Int]>()
+        let pageBlocks = InstantPageBlock.blocks(apiBlocks: blocks, path: [], noAnimatePaths: &noAnimatePaths)
+        self.init(blocks: pageBlocks, rawMedia: media, isComplete: isComplete, rtl: rtl, url: url, views: views, noAnimatePaths: noAnimatePaths)
     }
 }

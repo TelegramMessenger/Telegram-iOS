@@ -75,7 +75,9 @@ extension RichTextMessageAttribute {
             }
             let isRtl = (richMessage.flags & (1 << 0)) != 0
             let isPartial = (richMessage.flags & (1 << 1)) != 0
-            let instantPage = InstantPage(blocks: richMessage.blocks.map({ InstantPageBlock(apiBlock: $0) }), rawMedia: media, isComplete: !isPartial, rtl: isRtl, url: "", views: nil)
+            var noAnimatePaths = Set<[Int]>()
+            let blocks = InstantPageBlock.blocks(apiBlocks: richMessage.blocks, path: [], noAnimatePaths: &noAnimatePaths)
+            let instantPage = InstantPage(blocks: blocks, rawMedia: media, isComplete: !isPartial, rtl: isRtl, url: "", views: nil, noAnimatePaths: noAnimatePaths)
             self.init(instantPage: instantPage, fullInstantPage: nil)
         }
     }

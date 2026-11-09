@@ -96,16 +96,4 @@ final class InstantPageBlockQuoteCollapsedWireTests: XCTestCase {
         }
         XCTAssertEqual(data.flags & (1 << 0), 1 << 0)
     }
-
-    // MARK: `pageBlockGroup`
-
-    /// This build has no model for a group, so it decodes as `.unsupported` (V2's "please update"
-    /// pill) rather than failing the page.
-    func test_groupDecodesAsUnsupported() {
-        let group = Api.PageBlock.pageBlockGroup(Api.PageBlock.Cons_pageBlockGroup(
-            flags: 0,
-            id: nil,
-            blocks: [.pageBlockParagraph(Api.PageBlock.Cons_pageBlockParagraph(text: .textPlain(Api.RichText.Cons_textPlain(text: "inside"))))]))
-        XCTAssertEqual(InstantPageBlock(apiBlock: group), .unsupported)
-    }
 }
