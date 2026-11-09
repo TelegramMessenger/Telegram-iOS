@@ -689,7 +689,9 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   (`requiresInnerState`): a page without a state is no store to continue from. `LeanSyncCoreHostTests`:
   `testAFirstLaunchSendsOneBatch`, `testPinsComeFromTheRootAnswer`, `testAResentStateIsNotWritten`,
   `testAnUnchainedPageIsNotWritten`, `testAnArchiveErrorWritesAnEmptyArchivePage`, `testAForumTopicIsAFollowUp`,
-  `testAStaleBatchIsSentAgain`.
+  `testAStaleBatchIsSentAgain`. On the truth timeline a fresh login's page is stored after one round trip (`pageRT` 1, after
+  the batch's three requests; M8a's was 2: getState, then the reset's requests), which `testCatchUpTimeline` checks on the
+  core path. The proofs: `first_page_one_round_trip`, `batch_answer_commits` (`SyncCore/CLAUDE.md`).
 - **The other machines start at the first state** (M8a, as the model's world does: `cl_silent_before_state` and the
   other domains' likewise). Until the host learns of a stored state, only the account machine and the priority machine
   run (`SyncCoreHost.othersStarted`). The host learns of one at the poll's read finding one (`syncCoreReadPollInputs`,
