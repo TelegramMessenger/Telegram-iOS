@@ -5065,13 +5065,13 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         textRect.origin.x = topRect.minX
                         textRect.size.height -= 1.0
                         textRect.size.width += 16.0
-
+                        
                         var compoundHighlightingSnapshotView: UIView?
-                        if transition.isAnimated, let currentItem, currentItem.editing != item.editing, !compoundHighlightingNode.rects.isEmpty, let snapshotView = compoundHighlightingNode.view.snapshotContentTree() {
+                        if transition.isAnimated, let currentItem, currentItem.editing != item.editing, !compoundHighlightingNode.rects.isEmpty, !compoundHighlightingNode.alpha.isZero, let snapshotView = compoundHighlightingNode.view.snapshotContentTree() {
                             compoundHighlightingSnapshotView = snapshotView
                             compoundHighlightingNode.view.superview?.insertSubview(snapshotView, aboveSubview: compoundHighlightingNode.view)
                         }
-
+                        
                         compoundHighlightingNode.frame = CGRect(origin: CGPoint(x: authorNodeFrame.minX, y: authorNodeFrame.minY), size: CGSize(width: textNodeFrame.maxX - authorNodeFrame.minX, height: textNodeFrame.maxY - authorNodeFrame.minY))
                         
                         let midY = floor((topForumTopicRect.minY + textRect.maxY) / 2.0) + 1.0
@@ -5085,17 +5085,17 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         compoundHighlightingNode.inset = 0.0
                         compoundHighlightingNode.outerRadius = floor(finalBottomRect.height * 0.5)
                         compoundHighlightingNode.innerRadius = 4.0
-
+                        
                         let previousCompoundHighlightingRects = compoundHighlightingNode.rects
                         compoundHighlightingNode.updateRects([
                             finalTopRect,
                             finalBottomRect
                         ], color: theme.pinnedItemBackgroundColor.mixedWith(theme.unreadBadgeInactiveBackgroundColor, alpha: 0.1))
-
+                        
                         if let compoundHighlightingSnapshotView {
                             if previousCompoundHighlightingRects != compoundHighlightingNode.rects {
-                                // The pill is redrawn at its new size, like the preview text: crossfade from the old shape, moving with the row's content.
-                                compoundHighlightingSnapshotView.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak compoundHighlightingSnapshotView] _ in
+                                // Crossfade the pill from its old shape, as the preview text does.
+                                compoundHighlightingSnapshotView.layer.animateAlpha(from: compoundHighlightingSnapshotView.alpha, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak compoundHighlightingSnapshotView] _ in
                                     compoundHighlightingSnapshotView?.removeFromSuperview()
                                 })
                                 compoundHighlightingNode.layer.animateAlpha(from: 0.0, to: compoundHighlightingNode.alpha, duration: 0.18)
@@ -5163,7 +5163,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     }
                     
                     if let currentTextSnapshotView, let snapshotSuperview = currentTextSnapshotView.superview, let textSuperview = strongSelf.textNode.textNode.view.superview {
-                        // A forum's topic preview keeps its text inside compoundTextButtonNode, whose own frame carries the row's motion: the target is in the snapshot's superview's coordinates, not the content container's.
+                        // In the snapshot's superview: compoundTextButtonNode for a forum's topic preview.
                         transition.updatePosition(layer: currentTextSnapshotView.layer, position: textSuperview.convert(strongSelf.textNode.textNode.frame.origin, to: snapshotSuperview))
                     }
                     
