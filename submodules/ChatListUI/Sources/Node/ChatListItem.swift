@@ -823,6 +823,23 @@ func chatListCommunityPreviewAuthor(authorTitle: String?, authorId: EnginePeer.I
     return authorTitle
 }
 
+/// The topic a message search result names on its author line, from the thread info of the message's thread.
+func chatListSearchResultTopic(chatPeer: EngineRenderedPeer, message: EngineMessage, accountPeerId: EnginePeer.Id) -> EngineChatList.ForumTopicData? {
+    // A Saved Messages sub-chat is not a topic: its thread info has no title and a default colour, which drew a blank
+    // topic icon under the preview's first letters. The row already names a saved message's original author.
+    if chatPeer.peerId == accountPeerId {
+        return nil
+    }
+    guard let threadId = message.threadId, let associatedThreadInfo = message.associatedThreadInfo else {
+        return nil
+    }
+    var threadPeer: EnginePeer?
+    if case let .channel(channel) = chatPeer.peer, channel.isMonoForum {
+        threadPeer = message.peers[EnginePeer.Id(threadId)].flatMap(EnginePeer.init)
+    }
+    return EngineChatList.ForumTopicData(id: threadId, title: associatedThreadInfo.title, iconFileId: associatedThreadInfo.icon, iconColor: associatedThreadInfo.iconColor, maxOutgoingReadMessageId: message.id, isUnread: false, threadPeer: threadPeer)
+}
+
 public struct ChatListItemFilterData: Equatable {
     public var excludesArchived: Bool
     
@@ -2568,12 +2585,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     forumTopicData = forumTopicDataValue
                     topForumTopicItems = topForumTopicItemsValue
                 
-                    if item.interaction.searchTextHighightState != nil, threadInfo == nil, topForumTopicItems.isEmpty, let message = messagesValue.first, let threadId = message.threadId, let associatedThreadInfo = message.associatedThreadInfo {
-                        var threadPeer: EnginePeer?
-                        if case let .channel(channel) = peerValue.peer, channel.isMonoForum {
-                            threadPeer = message.peers[EnginePeer.Id(threadId)].flatMap(EnginePeer.init)
-                        }
-                        topForumTopicItems = [EngineChatList.ForumTopicData(id: threadId, title: associatedThreadInfo.title, iconFileId: associatedThreadInfo.icon, iconColor: associatedThreadInfo.iconColor, maxOutgoingReadMessageId: message.id, isUnread: false, threadPeer: threadPeer)]
+                    if item.interaction.searchTextHighightState != nil, threadInfo == nil, topForumTopicItems.isEmpty, let message = messagesValue.first, let topic = chatListSearchResultTopic(chatPeer: peerValue, message: message, accountPeerId: item.context.account.peerId) {
+                        topForumTopicItems = [topic]
                     }
                     
                     switch peerValue.peer {
