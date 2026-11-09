@@ -2054,6 +2054,15 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
     std::vector<ptrdiff_t> before;
     std::vector<const StructurePatch*> landing;
     RenderString newInput{JSAllocator<char>(rt)};
+    // Twidget edit 110: each parent whose children moved within it, with its kept children's litehtml elements and
+    // pieces in DOM order, and the room its render input's content takes while it is put in that order.
+    struct Reorder {
+        Node* node = nullptr;
+        litehtml::element::ptr parent;
+        std::vector<litehtml::element::ptr> order;
+    };
+    std::vector<Reorder> reorders;
+    RenderString permuted{JSAllocator<char>(rt)};
     std::vector<RenderNodeMap::node_type> nodeGraveyard;
     std::vector<RenderElementMap::node_type> elementGraveyard;
     RenderSubtreeTotals totals;
@@ -2196,12 +2205,52 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
         // can_replace_text takes it), after the insertions. Any other node goes and is built again where it is, its
         // parent's children reconciled as a removal's and an insertion's are; a <style>'s is built again with its
         // sheet. A state change alone is set in place (step 4).
+        // Twidget edit 110: a node moved within its parent, outside walk mode (mapped, journaled removed, and now a
+        // child of the dirty parent its element or first piece is under) keeps its entry, and its own changes are set
+        // in place as a kept node's; its parent's litehtml children are put in DOM order (move_children). One that goes
+        // with something removed, moved elsewhere or built again goes with it.
+        std::unordered_set<Node*> moved;
+        std::unordered_set<Node*> reordered;
+        // A <style> moved, or a node holding one, changes the order the sheets apply in: it goes and is built again, its
+        // sheet read again in tree order (twidget edit 81). Each <style>'s ancestors, once, when a move is first seen.
+        std::unordered_set<const Node*> holdsSheet;
+        bool sheetsWalked = false;
+        if (!walk) {
+            for (const JournalEntry& journaled : m_journal.entries()) {
+                Node* node = journaled.node.get();
+                auto self = m_current.nodes.find(node);
+                if ((journaled.kinds & journalBit(JournalKind::Removed)) == 0 || self == m_current.nodes.end() ||
+                    !node->parent() || !dirtySet.count(node->parent())) {
+                    continue;
+                }
+                if (!sheetsWalked) {
+                    sheetsWalked = true;
+                    for (const auto& [sheetNode, sheet] : m_current.sheets) {
+                        for (const Node* up = sheetNode; up && holdsSheet.insert(up).second; up = up->parent()) {
+                        }
+                    }
+                }
+                if (holdsSheet.count(node)) {
+                    continue;
+                }
+                const RenderEntry& entry = self->second;
+                const litehtml::element::ptr at =
+                    entry.element ? entry.element : (entry.pieces.empty() ? nullptr : entry.pieces.front());
+                const litehtml::element::ptr up = at ? at->parent() : nullptr;
+                auto parent = up ? m_current.elements.find(up.get()) : m_current.elements.end();
+                if (parent != m_current.elements.end() && parent->second == node->parent()) {
+                    moved.insert(node);
+                    reordered.insert(node->parent());
+                }
+            }
+        }
         std::vector<Node*> builtAgain;
         std::unordered_set<const Node*> setInPlace;
         for (const JournalEntry& journaled : m_journal.entries()) {
             constexpr JournalKinds kContent = journalBit(JournalKind::Text) | journalBit(JournalKind::Attribute);
             Node& node = *journaled.node;
-            if ((journaled.kinds & kContent) == 0 || (journaled.kinds & journalBit(JournalKind::Removed)) != 0 ||
+            if ((journaled.kinds & kContent) == 0 ||
+                ((journaled.kinds & journalBit(JournalKind::Removed)) != 0 && !moved.count(&node)) ||
                 !m_current.nodes.count(&node) || !node.parent()) {
                 continue;
             }
@@ -2410,14 +2459,14 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
         };
         // 2. What goes. Every removal is planned, and counted, before anything is built: a move from A to B keeps its
         // old element under A until A is reconciled, so B must see it as gone. A node that was mapped and removed in the
-        // task (moved, within its parent or out of it, or gone) has a Removed entry: it goes, and is built again where it
-        // is now.
+        // task (moved out of its parent, or gone) has a Removed entry: it goes, and is built again where it is now; one
+        // moved within its parent stays (above).
         // Each once: walking the cut can build again a node the journal moved.
         std::vector<Node*> goners;
         std::unordered_set<Node*> gone;
         for (const JournalEntry& journaled : m_journal.entries()) {
             if ((journaled.kinds & journalBit(JournalKind::Removed)) != 0 && m_current.nodes.count(journaled.node.get()) &&
-                gone.insert(journaled.node.get()).second) {
+                !moved.count(journaled.node.get()) && gone.insert(journaled.node.get()).second) {
                 goners.push_back(journaled.node.get());
             }
         }
@@ -2580,11 +2629,21 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
             // <table>) has the second and not the first.
             std::vector<size_t> waiting;
             std::vector<size_t> waitingInput;
+            Reorder* reorder = nullptr;
+            if (reordered.count(&parent)) {
+                reorders.push_back({&parent, entry.element, {}});
+                reorder = &reorders.back();
+            }
             for (size_t k = 0; k < parent.childCount(); k++) {
                 Node* child = parent.childAt(k);
                 auto kept = m_current.nodes.find(child);
                 if (kept != m_current.nodes.end() && !releasedSet.count(child)) {
                     const RenderEntry& anchor = kept->second;
+                    if (reorder && anchor.element) {
+                        reorder->order.push_back(anchor.element);
+                    } else if (reorder) {
+                        reorder->order.insert(reorder->order.end(), anchor.pieces.begin(), anchor.pieces.end());
+                    }
                     litehtml::element::ptr at =
                         anchor.element ? anchor.element : (anchor.pieces.empty() ? nullptr : anchor.pieces.front());
                     if (at) {
@@ -2721,6 +2780,11 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
         for (const litehtml::element::ptr& element : removals) {
             if (!document.can_remove_subtree(element, &growth)) {
                 return this->refusedBy("refused by can_remove_subtree", document);
+            }
+        }
+        for (const Reorder& reorder : reorders) {
+            if (!document.can_move_children(reorder.parent)) {
+                return this->refusedBy("refused by can_move_children", document);
             }
         }
         for (const Insertion& insertion : insertions) {
@@ -2882,6 +2946,9 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
                 total = total - patch.length + (patch.to - patch.from);
             }
             newInput.reserve(total);
+            if (!reorders.empty()) {
+                permuted.reserve(total);
+            }
             from = 0;
             for (StructurePatch& patch : patches) {
                 newInput.append(m_current.input.data() + from, patch.offset - from);
@@ -2922,6 +2989,12 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
         for (const litehtml::element::ptr& element : removals) {
             if (!document.remove_subtree(element)) {
                 this->stopInternally(ctx, "remove_subtree refused");
+            }
+        }
+        // Twidget edit 110: the kept children in DOM order, so that each insertion's anchor is where it belongs.
+        for (const Reorder& reorder : reorders) {
+            if (!document.move_children(reorder.parent, reorder.order)) {
+                this->stopInternally(ctx, "move_children refused");
             }
         }
         for (const Insertion& insertion : insertions) {
@@ -2978,8 +3051,8 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
             this->stopInternally(ctx, "set_pseudo_classes refused");
         }
         // The maps. What went moves to the graveyards (freed after the publish), the kept entries' places move with the
-        // patches, and what came takes its place from its patch. A node built again (moved, or built again where it is)
-        // keeps its key, as one a replaced document element keeps (Task 10b).
+        // patches, and what came takes its place from its patch. A node built again (moved to another parent, or built
+        // again where it is) keeps its key, as one a replaced document element keeps (Task 10b).
         for (auto& [node, entry] : staging.nodes) {
             if (auto kept = m_current.nodes.find(node); kept != m_current.nodes.end()) {
                 entry.key = kept->second.key;
@@ -3101,6 +3174,64 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
             own.entry->units = own.units;
             if (keepInput && own.entry->inputOffset != kNoRenderInput) {
                 own.entry->inputLength = own.escaped.size();
+            }
+        }
+        // Twidget edit 110: each reordered parent's content in the render input, which the patches above left in the
+        // children's old order, put in DOM order: its children's places are its content, each taken with its subtree's
+        // entries to where it now goes.
+        if (keepInput) {
+            for (const Reorder& reorder : reorders) {
+                const RenderEntry& self = m_current.nodes.find(reorder.node)->second;
+                if (self.inputOffset == kNoRenderInput || self.inputEnd == kNoRenderInput) {
+                    continue;
+                }
+                const size_t from = self.inputOffset + self.inputLength;
+                const size_t to = self.inputEnd - self.endTagLength;
+                auto place = [&](Node* child, size_t& start, size_t& end) {
+                    auto kept = m_current.nodes.find(child);
+                    if (kept == m_current.nodes.end() || kept->second.inputOffset == kNoRenderInput) {
+                        return false;
+                    }
+                    const RenderEntry& entry = kept->second;
+                    start = entry.inputOffset;
+                    end = entry.element ? entry.inputEnd : entry.inputOffset + entry.inputLength;
+                    return true;
+                };
+                permuted.clear();
+                size_t start = 0;
+                size_t end = 0;
+                for (size_t k = 0; k < reorder.node->childCount(); k++) {
+                    if (place(reorder.node->childAt(k), start, end)) {
+                        if (start < from || end > to || end < start) {
+                            this->stopInternally(ctx, "a moved child's input outside its parent's");
+                        }
+                        permuted.append(m_current.input.data() + start, end - start);
+                    }
+                }
+                if (permuted.size() != to - from) {
+                    this->stopInternally(ctx, "a reordered parent's input not its children's");
+                }
+                size_t at = from;
+                for (size_t k = 0; k < reorder.node->childCount(); k++) {
+                    Node* child = reorder.node->childAt(k);
+                    if (!place(child, start, end)) {
+                        continue;
+                    }
+                    const ptrdiff_t delta = ptrdiff_t(at) - ptrdiff_t(start);
+                    for (Node* node = delta ? child : nullptr; node; node = node->nextInTreeOrder(child)) {
+                        auto kept = m_current.nodes.find(node);
+                        if (kept == m_current.nodes.end() || kept->second.inputOffset == kNoRenderInput) {
+                            continue;
+                        }
+                        RenderEntry& entry = kept->second;
+                        entry.inputOffset = size_t(ptrdiff_t(entry.inputOffset) + delta);
+                        if (entry.element && entry.inputEnd != kNoRenderInput) {
+                            entry.inputEnd = size_t(ptrdiff_t(entry.inputEnd) + delta);
+                        }
+                    }
+                    at += end - start;
+                }
+                std::copy(permuted.begin(), permuted.end(), m_current.input.begin() + ptrdiff_t(from));
             }
         }
         // Twidget edit 84: near a cap the commit replays the style pass, within the patch's step limit.

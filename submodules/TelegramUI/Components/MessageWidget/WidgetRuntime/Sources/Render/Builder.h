@@ -174,11 +174,13 @@ struct RenderEntry {
     /// length of its end tag, so its content ends at inputEnd - endTagLength (Task 9 inserts and removes there).
     size_t inputEnd = kNoRenderInput;
     size_t endTagLength = 0;
-    /// Its place among the build's Text and element entries, in tree order: orders two entries at the same inputOffset.
+    /// Its place among the build's Text and element entries, in tree order as it was made (a node moved within its
+    /// parent keeps it, twidget edit 110): orders two entries at the same inputOffset.
     uint32_t seq = 0;
-    /// Task 10b: its NodeKey in the RenderTree (LayerTree.h), given the first time a mirror asks and carried to the entry
-    /// the structure patch (RenderTree::flushStructure, a moved node) or a replaced document element's build
-    /// (RenderTree::flushRoot) makes for the same node; 0 until then.
+    /// Task 10b: its NodeKey in the RenderTree (LayerTree.h), given the first time a mirror asks and carried to the
+    /// entry the structure patch (RenderTree::flushStructure, a node moved to another parent; one moved within its
+    /// parent keeps its entry) or a replaced document element's build (RenderTree::flushRoot) makes for the same node;
+    /// 0 until then.
     uint64_t key = 0;
 };
 

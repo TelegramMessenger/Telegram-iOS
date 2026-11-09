@@ -18,6 +18,11 @@ thread_local litehtml::paint_visitor* litehtml::g_paint_visitor = nullptr;
 litehtml::render_item::render_item(std::shared_ptr<element> _src_el) :
     m_element(std::move(_src_el))
 {
+    read_outlines();
+}
+
+void litehtml::render_item::read_outlines()
+{
     document::ptr doc = src_el()->get_document();
     auto          fm  = css().get_font_metrics();
 
@@ -31,10 +36,19 @@ litehtml::render_item::render_item(std::shared_ptr<element> _src_el) :
     m_padding.top    = doc->to_pixels(src_el()->css().get_padding().top, fm, 0_px);
     m_padding.bottom = doc->to_pixels(src_el()->css().get_padding().bottom, fm, 0_px);
 
-    m_borders.left   = doc->to_pixels(src_el()->css().get_borders().left.width, fm, 0_px);
-    m_borders.right  = doc->to_pixels(src_el()->css().get_borders().right.width, fm, 0_px);
-    m_borders.top    = doc->to_pixels(src_el()->css().get_borders().top.width, fm, 0_px);
-    m_borders.bottom = doc->to_pixels(src_el()->css().get_borders().bottom.width, fm, 0_px);
+    m_borders = style_borders();
+}
+
+litehtml::margins litehtml::render_item::style_borders() const
+{
+    document::ptr doc = src_el()->get_document();
+    auto          fm  = css().get_font_metrics();
+    margins       borders;
+    borders.left   = doc->to_pixels(src_el()->css().get_borders().left.width, fm, 0_px);
+    borders.right  = doc->to_pixels(src_el()->css().get_borders().right.width, fm, 0_px);
+    borders.top    = doc->to_pixels(src_el()->css().get_borders().top.width, fm, 0_px);
+    borders.bottom = doc->to_pixels(src_el()->css().get_borders().bottom.width, fm, 0_px);
+    return borders;
 }
 
 bool litehtml::render_item::same_layout_input(const layout_entry& entry, const containing_block_context& cb, bool second_pass)
@@ -472,6 +486,10 @@ void litehtml::render_item::render_positioned(render_type rt)
 
         if(process)
         {
+            // Telegram (VENDOR.md edits 20, 102): the box before the writes below, for the render observer. A block's
+            // flow pass rendered the item first (its static position), which saved it; a flex container's lays out no
+            // positioned child, so its first write is here.
+            el->observe_geometry();
             containing_block_context containing_block_size;
             if(el_position == element_position_fixed || (is_root() && !src_el()->is_positioned()))
             {

@@ -752,7 +752,8 @@ def test(bazel, arguments):
     bazel_command_line.set_build_number('10000')
 
     if arguments.target is not None:
-        bazel_command_line.invoke_test(test_patterns=[arguments.target], test_filter=arguments.testFilter)
+        # Several targets go to one bazel invocation, which runs them in parallel.
+        bazel_command_line.invoke_test(test_patterns=arguments.target, test_filter=arguments.testFilter)
     else:
         # A suite runs four tests at a time: each iOS test boots a simulator of its own, and at bazel's default (one per
         # core) the simulators starve each other into timeouts.
@@ -998,8 +999,9 @@ if __name__ == '__main__':
     testParser.add_argument(
         '--target',
         type=str,
+        action='append',
         default=None,
-        help='A bazel test target to run instead of a suite.'
+        help='A bazel test target to run instead of a suite; repeat it to run several in one invocation, in parallel.'
     )
     testParser.add_argument(
         '--testFilter',

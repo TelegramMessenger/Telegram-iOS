@@ -35,7 +35,8 @@ minutes, mostly the two TelegramCore targets side by side. **Every change to sta
 (`Sources/State/`, `TelegramCore/SyncCore/`, `Tests/StateSync/`, `third-party/lean-runtime/`); no CI job does. The suites
 are `TEST_SUITES` in `Make.py`; a suite runs four tests at a time (`TEST_SUITE_JOBS`), since more at once timed tests
 out and filled the disk, and those tagged `exclusive` (timed checks that broke beside other tests) alone after the rest.
-`--target <label>` runs one test instead (or one package's, `//<package>:all`), e.g.:
+`--target <label>` runs one test instead (or one package's, `//<package>:all`); repeated, it runs several side by
+side in one bazel run, e.g.:
 
 ```sh
 source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \

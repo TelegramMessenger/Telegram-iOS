@@ -75,7 +75,7 @@ namespace litehtml
         pixel_t   spread;
         web_color color;
         bool      inset = false;
-        // Telegram (VENDOR.md edit 92): a `::before` or an `::after` draws it.
+        // Telegram (VENDOR.md edit 119): a `::before` or an `::after` draws it.
         bool      generated = false;
     };
 

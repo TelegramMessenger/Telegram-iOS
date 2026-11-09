@@ -596,6 +596,30 @@ namespace litehtml
         return rules;
     }
 
+    // Telegram (VENDOR.md edit 99).
+    namespace
+    {
+        void var_names(const litehtml::css_token_vector& tokens, std::vector<std::string>& out)
+        {
+            for(const auto& token : tokens)
+            {
+                if(token.type == litehtml::CV_FUNCTION && litehtml::lowcase(token.name()) == "var" && !token.value.empty())
+                    out.push_back(token.value[0].name());
+                var_names(token.value, out);
+            }
+        }
+    } // namespace
+
+    void litehtml::html_tag::matched_var_uses(std::vector<std::pair<std::string, std::vector<std::string>>>& out) const
+    {
+        m_style.for_each_var_property([&out](string_id name, const css_token_vector& tokens) {
+            const std::string& text = _s(name);
+            std::vector<std::string> names;
+            var_names(tokens, names);
+            out.emplace_back(text.compare(0, 8, "-lh-raw-") == 0 ? text.substr(8) : text, std::move(names));
+        });
+    }
+
     // Telegram (VENDOR.md edit 78).
     void litehtml::html_tag::apply_matching_pass_generated(const litehtml::css& stylesheet, bool after)
     {
@@ -1682,7 +1706,7 @@ namespace litehtml
         return false;
     }
 
-    // Telegram (VENDOR.md edit 92): `generated`, the drawing element is a `::before` or an `::after`.
+    // Telegram (VENDOR.md edit 119): `generated`, the drawing element is a `::before` or an `::after`.
     static shadow_paint shadow_paint_for(const box_shadow& shadow, bool generated)
     {
         shadow_paint paint;
