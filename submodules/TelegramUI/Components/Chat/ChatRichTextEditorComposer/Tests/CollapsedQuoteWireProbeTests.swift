@@ -23,6 +23,10 @@ import RichTextEditorCore
 /// then these are CHARACTERIZATION tests: they assert what the code does, and the multi-block one
 /// documents a known loss rather than blessing a bug. When the schema gains the field, that test
 /// should FAIL and be rewritten to assert preservation.
+///
+/// The loss no longer reaches a quote of flat text (issue #199): that one is entity-expressible and
+/// goes as text + `.BlockQuote(isCollapsed: true)`, which keeps the fold. Only a folded quote the
+/// entity set cannot express (an author line, nested structure) takes the rich path.
 final class CollapsedQuoteWireProbeTests: XCTestCase {
     private func para(_ id: String, _ text: String) -> Block {
         .paragraph(ParagraphBlock(id: BlockID(id), runs: [TextRun(text: text)]))
@@ -42,11 +46,12 @@ final class CollapsedQuoteWireProbeTests: XCTestCase {
         return (collapsed, blocks.count, content.isEntityExpressible())
     }
 
-    /// A folded quote is never entity-expressible, so the composer always takes the RICH path for
-    /// one. That is the only path that could carry a fold at all, and it is intact.
-    func test_aFoldedQuoteAlwaysTakesTheRichPath() {
-        XCTAssertFalse(sent(foldedQuote(children: [para("a", "one")])).entityExpressible)
-        XCTAssertFalse(sent(foldedQuote(children: [para("a", "one"), para("b", "two")])).entityExpressible)
+    /// A folded quote of flat text is entity-expressible, so the composer sends it as text + a
+    /// collapsed blockquote entity, whatever its paragraph count; one with an author line is not.
+    func test_aFoldedFlatQuoteTakesTheTextPath() {
+        XCTAssertTrue(sent(foldedQuote(children: [para("a", "one")])).entityExpressible)
+        XCTAssertTrue(sent(foldedQuote(children: [para("a", "one"), para("b", "two")])).entityExpressible)
+        XCTAssertFalse(sent(foldedQuote(children: [para("a", "one")], author: "Ada")).entityExpressible)
     }
 
     /// Every CLIENT hop preserves the flag, whatever the quote's shape. The loss is at the wire.

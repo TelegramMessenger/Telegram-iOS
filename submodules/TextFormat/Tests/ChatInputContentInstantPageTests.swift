@@ -641,7 +641,7 @@ final class ChatInputContentInstantPageTests: XCTestCase {
         ])
         XCTAssertFalse(nested.isEntityExpressible(), "nested blockQuote → not entity-expressible")
 
-        // Collapsed single-paragraph quote → not entity-expressible.
+        // Collapsed single-paragraph quote → entity-expressible (`.BlockQuote(isCollapsed: true)`).
         let collapsed = ChatInputContent(blocks: [
             .blockQuote(ChatInputBlockQuote(
                 content: ChatInputContent(blocks: [
@@ -649,7 +649,7 @@ final class ChatInputContentInstantPageTests: XCTestCase {
                 ]),
                 collapsed: true))
         ])
-        XCTAssertFalse(collapsed.isEntityExpressible(), "collapsed blockQuote → not entity-expressible")
+        XCTAssertTrue(collapsed.isEntityExpressible(), "collapsed flat blockQuote → entity-expressible")
     }
 
     // 20. Pull-quote author line round-trips with a PLAIN author, and the emitted InstantPage caption is

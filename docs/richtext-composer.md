@@ -676,7 +676,10 @@ when the message is sent — a separate send-path change.
   keeps its collapsed state across devices — `pageBlockBlockquote` carries `collapsed:flags.0?true`.
   A quote with two or more blocks still serializes as `pageBlockBlockquoteBlocks`, which has no such
   flag, and arrives expanded. Closing that needs a server-side
-  `pageBlockBlockquoteBlocks flags:# collapsed:flags.0?true`.
+  `pageBlockBlockquoteBlocks flags:# collapsed:flags.0?true`. Only a collapsed quote the entity set
+  cannot express (an author line, nested structure) reaches that path: a collapsed quote of flat text is
+  entity-expressible, so the composer stays on the legacy field and sends it as text +
+  `.BlockQuote(isCollapsed: true)`, which keeps the fold at any line count (`CollapsedQuoteSendRouteTests`).
 - **Custom-emoji `enableAnimation`** has no `RichText` carrier, so it canonicalizes to `true` on the reverse
   (re-derived at decoration; pinned by `test_customEmoji_enableAnimationFalse`).
 - **Forum/monoforum topic drafts** and **folder/archived dialog drafts** are not restored on the `fetchChatList`
