@@ -555,8 +555,8 @@ public func batteryPercentage(level: Float) -> Int? {
     return Int((level * 100.0).rounded())
 }
 
-// Automatic power saving goes by the percentage the user sees, not the raw level: 0.153 shows as 15%, which a
-// threshold of 15% must catch.
+// Automatic power saving goes by the percentage the user sees, not the raw level. For whole-percent levels the two
+// agree; a fractional level (0.153, shown as 15%) must still meet a threshold of 15%.
 public func automaticEnergyUsageShouldBeOn(activationThreshold: Int32, batteryLevel: Float) -> Bool {
     if activationThreshold <= 4 {
         return false

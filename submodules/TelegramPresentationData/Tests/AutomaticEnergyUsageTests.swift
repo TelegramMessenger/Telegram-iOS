@@ -18,6 +18,7 @@ final class AutomaticEnergyUsageTests: XCTestCase {
         XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.16))
     }
 
+    // A regression guard: whole-percent levels already compared right before the rounding.
     func testEveryWholePercentage() {
         for threshold: Int32 in 5 ... 95 {
             for percentage in 0 ... 100 {
