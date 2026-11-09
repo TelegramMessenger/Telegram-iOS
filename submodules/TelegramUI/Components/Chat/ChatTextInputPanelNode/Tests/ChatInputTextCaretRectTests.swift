@@ -23,13 +23,17 @@ final class ChatInputTextCaretRectTests: XCTestCase {
         }
     }
 
-    private let font = UIFont.systemFont(ofSize: 17.0)
+    private var font = UIFont.systemFont(ofSize: 17.0)
+    private var topInset: CGFloat = 0.0
 
     private func makeTextView(_ text: NSAttributedString) -> ChatInputTextView {
         let textView = ChatInputTextView(disableTiling: true)
         textView.frame = CGRect(x: 0.0, y: 0.0, width: 300.0, height: 400.0)
+        textView.defaultTextContainerInset = UIEdgeInsets(top: self.topInset, left: 0.0, bottom: 0.0, right: 0.0)
         textView.attributedText = text
+        textView.updateTextContainerInset()
         textView.layoutIfNeeded()
+        XCTAssertEqual(textView.textContainerInset.top, self.topInset)
         return textView
     }
 
@@ -82,6 +86,37 @@ final class ChatInputTextCaretRectTests: XCTestCase {
             let caret = self.caretRect(textView, at: offset)
             XCTAssertEqual(caret.maxY - outroCaret.minY, plainOverlap, accuracy: 1.0, "offset \(offset): \(caret), next line \(outroCaret)")
         }
+    }
+
+    /// The field's text starts below a top inset (the composer's vertical insets, more above a quote).
+    func testCaretBesideACollapsedQuoteFollowsTheTopInset() {
+        self.topInset = 9.0
+        self.testCaretBesideACollapsedQuoteSitsAtTheBottomOfItsLine()
+        self.testCaretAfterACollapsedQuoteIsOneLineTall()
+    }
+
+    /// Settings ▸ Text Size changes the field's font: the caret follows it as a plain line's does.
+    func testCaretBesideACollapsedQuoteFollowsTheFontSize() {
+        for size in [13.0, 23.0] as [CGFloat] {
+            self.font = UIFont.systemFont(ofSize: size)
+            self.testCaretBesideACollapsedQuoteSitsAtTheBottomOfItsLine()
+            self.testCaretAfterACollapsedQuoteIsOneLineTall()
+        }
+    }
+
+    /// Text typed right after a collapsed quote, in its paragraph, wraps below it (the quote is as wide as the
+    /// line): a caret in that text is UIKit's.
+    func testCaretInTextWrappedAfterACollapsedQuoteIsUnchanged() {
+        let text = NSMutableAttributedString(attributedString: self.plain("Intro\n"))
+        let quote = NSMutableAttributedString(attachment: TallCollapsedQuoteAttachment())
+        quote.addAttribute(.font, value: self.font, range: NSRange(location: 0, length: quote.length))
+        text.append(quote)
+        text.append(self.plain("Hi"))
+        let textView = self.makeTextView(text)
+        for offset in [8, 9] {
+            XCTAssertEqual(self.caretRect(textView, at: offset).height, self.plainLineCaretHeight(), accuracy: 0.5, "offset \(offset)")
+        }
+        XCTAssertGreaterThan(self.caretRect(textView, at: 9).minY, self.caretRect(textView, at: 6).maxY - 4.0, "the typed text is below the quote")
     }
 
     /// Lines of plain text around the quote keep UIKit's caret.
