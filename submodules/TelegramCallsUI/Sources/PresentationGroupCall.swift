@@ -2093,6 +2093,7 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                     }
 
                     self.ssrcMapping.removeAll()
+                    self.appliedParticipantVolumes.removeAll()
                     for participant in joinCallResult.state.participants {
                         if let ssrc = participant.ssrc, let participantPeer = participant.peer {
                             self.ssrcMapping[ssrc] = SsrcMapping(peerId: participantPeer.id, isPresentation: false)
@@ -3550,7 +3551,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
     }
     
     /// A participant's volume from the participant list (the user's stored choice, or 0 for a participant muted by the
-    /// user). Logged when it changes: a volume reset or re-applied after a reconnect shows up as a `GroupCall` line.
+    /// user). Logged when it changes, and once more after each join (the cache is cleared with `ssrcMapping`), so a
+    /// volume reset or re-applied after a reconnect shows up as a `GroupCall` line.
     private func applyParticipantVolume(ssrc: UInt32, volume: Double) {
         if self.appliedParticipantVolumes.updateValue(volume, forKey: ssrc) != volume {
             Logger.shared.log("GroupCall", "participant volume ssrc=\(ssrc) volume=\(volume)")
@@ -3567,8 +3569,8 @@ public final class PresentationGroupCallImpl: PresentationGroupCall {
                 ssrcs.append(ssrc)
             }
         }
-        if sync {
-            // Only the final value of a slider drag: the drag itself sends one value per step.
+        if sync || volume == 0 {
+            // The final value of a slider drag (the drag itself sends one value per step), or a mute for the user only.
             Logger.shared.log("GroupCall", "participant volume set by the user: peer=\(peerId) volume=\(Double(volume) / 10000.0) ssrcs=\(ssrcs)")
         }
         if !ssrcs.isEmpty && sync {
