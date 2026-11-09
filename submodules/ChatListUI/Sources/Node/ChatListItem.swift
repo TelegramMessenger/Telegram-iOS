@@ -825,8 +825,8 @@ func chatListCommunityPreviewAuthor(authorTitle: String?, authorId: EnginePeer.I
 
 /// The topic a message search result names on its author line, from the thread info of the message's thread.
 func chatListSearchResultTopic(chatPeer: EngineRenderedPeer, message: EngineMessage, accountPeerId: EnginePeer.Id) -> EngineChatList.ForumTopicData? {
-    // A Saved Messages sub-chat is not a topic: its thread info has no title and a default colour, which drew a blank
-    // topic icon under the preview's first letters. The row already names a saved message's original author.
+    // A Saved Messages sub-chat is not a topic: its thread info has no title or icon, so it would draw as an empty
+    // topic chip. This also covers the account's own "My Notes" thread.
     if chatPeer.peerId == accountPeerId {
         return nil
     }

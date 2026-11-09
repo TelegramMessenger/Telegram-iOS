@@ -11,8 +11,8 @@ final class ChatListSearchResultTopicTests: XCTestCase {
     private let otherUserId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(2))
     private let channelId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(100))
 
-    private func user(_ id: PeerId) -> TelegramUser {
-        return TelegramUser(id: id, accessHash: nil, firstName: "U", lastName: nil, username: nil, phone: nil, photo: [], botInfo: nil, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
+    private func user(_ id: PeerId, botInfo: BotUserInfo? = nil) -> TelegramUser {
+        return TelegramUser(id: id, accessHash: nil, firstName: "U", lastName: nil, username: nil, phone: nil, photo: [], botInfo: botInfo, restrictionInfo: nil, flags: [], emojiStatus: nil, usernames: [], storiesHidden: nil, nameColor: nil, backgroundEmojiId: nil, profileColor: nil, profileBackgroundEmojiId: nil, subscriberCount: nil, verificationIconFileId: nil)
     }
 
     private func channel(flags: TelegramChannelFlags) -> TelegramChannel {
@@ -46,6 +46,14 @@ final class ChatListSearchResultTopicTests: XCTestCase {
         let topic = chatListSearchResultTopic(chatPeer: self.row(self.channel(flags: .isMonoforum)), message: message, accountPeerId: self.accountPeerId)
         XCTAssertEqual(topic?.id, self.otherUserId.toInt64())
         XCTAssertEqual(topic?.threadPeer?.id, self.otherUserId)
+    }
+
+    func testABotForumMessageNamesItsTopic() {
+        let bot = self.user(self.otherUserId, botInfo: BotUserInfo(flags: [.hasForum], inlinePlaceholder: nil))
+        let info = EngineMessage.AssociatedThreadInfo(title: "Ideas", icon: nil, iconColor: 0x6FB9F0, isClosed: false)
+        let topic = chatListSearchResultTopic(chatPeer: self.row(bot), message: self.message(in: self.otherUserId, threadId: 3, threadInfo: info), accountPeerId: self.accountPeerId)
+        XCTAssertEqual(topic?.id, 3)
+        XCTAssertEqual(topic?.title, "Ideas")
     }
 
     func testASavedMessagesSubChatIsNoTopic() {
