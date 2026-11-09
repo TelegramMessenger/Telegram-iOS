@@ -224,7 +224,7 @@ theorem cl_next_frame {w w' : ChatListWorld} {c : ClChoice} (h : w.next c = some
       obtain ⟨x, _, rfl⟩ := h
       obtain ⟨s, hc⟩ := Option.isSome_iff_exists.mp hsome
       have hc1 : ({ w with inbox := w.inbox.eraseIdx i } : ChatListWorld).core = some s := hc
-      obtain ⟨h1, h2, h3, h4⟩ := feed_fields { w with inbox := w.inbox.eraseIdx i } x
+      obtain ⟨h1, h2, h3, h4, -⟩ := feed_fields { w with inbox := w.inbox.eraseIdx i } x
       refine ⟨by rw [feed_core _ x hc1, hc]; rfl, fun a ha => Or.inl (by rw [h3] at ha; exact ha),
         Or.inl ⟨h1, h4, fun _ => ?_⟩⟩
       unfold ChatListWorld.feed; rw [hc1]
@@ -239,7 +239,7 @@ theorem cl_next_frame {w w' : ChatListWorld} {c : ClChoice} (h : w.next c = some
     · split at h
       · cases h
         rename_i core _ hc _ _
-        obtain ⟨h1, h2, h3, h4⟩ := feed_fields w (.wanted (ChatListWorld.root _))
+        obtain ⟨h1, h2, h3, h4, -⟩ := feed_fields w (.wanted (ChatListWorld.root _))
         refine ⟨by rw [feed_core _ _ hc, hc]; rfl, fun a ha => Or.inl (by rw [h3] at ha; exact ha),
           Or.inl ⟨h1, h4, fun _ => ?_⟩⟩
         unfold ChatListWorld.feed; rw [hc]
@@ -248,7 +248,7 @@ theorem cl_next_frame {w w' : ChatListWorld} {c : ClChoice} (h : w.next c = some
   | unwant =>
     simp only [ChatListWorld.next, Option.map_eq_some_iff] at h
     obtain ⟨hh, hs, rfl⟩ := h
-    obtain ⟨h1, h2, h3, h4⟩ := feed_fields w (.unwanted hh)
+    obtain ⟨h1, h2, h3, h4, -⟩ := feed_fields w (.unwanted hh)
     have hv : (w.feed (.unwanted hh)).viewing = w.viewing := by unfold ChatListWorld.feed; split <;> rfl
     rcases Option.eq_none_or_eq_some w.core with hc | ⟨s, hc⟩
     · rw [feed_none w _ hc]; exact ⟨rfl, fun a ha => Or.inl ha, Or.inl ⟨rfl, rfl, fun _ => rfl⟩⟩
@@ -302,7 +302,7 @@ theorem pageOf_below {w : ChatListWorld} (k : KeysOk w) (h : ChatList.HoleIndex)
     ∀ p, w.pageOf h = some p → h.covers p.key = true ∧ 0 < p.key.timestamp := by
   intro p hp
   obtain ⟨hm, hc⟩ := highestDialog_mem hp
-  exact ⟨hc, (k p hm).1⟩
+  exact ⟨((Bool.and_eq_true _ _).mp hc).1, (k p hm).1⟩
 
 theorem MInv.killed (w : ChatListWorld) : MInv w.killed :=
   { off := fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩, on := fun s hs => by simp [ChatListWorld.killed] at hs }
@@ -474,15 +474,15 @@ theorem CInv.step {w w' : CWorld} (ci : CInv w) (inv : Proofs.Inv w.main) (hs : 
 
 theorem cInv_always {w : CWorld} (h : CReachable w) : CInv w := by
   induction h with
-  | initial shape baseDate limits policy ptsTotalLimit dialogs nextDate _ _ _ hwf hkeys =>
-    exact { cl := clInv_always (CReachable.initial shape baseDate limits policy ptsTotalLimit dialogs nextDate
-              ‹_› ‹_› ‹_› hwf hkeys),
+  | initial shape baseDate limits policy ptsTotalLimit dialogs nextDate pinned _ _ _ hwf hkeys hpn hps =>
+    exact { cl := clInv_always (CReachable.initial shape baseDate limits policy ptsTotalLimit dialogs nextDate pinned
+              ‹_› ‹_› ‹_› hwf hkeys hpn hps),
             m := { off := fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩, on := fun s hs => by simp at hs },
             link := by simp [World.initial],
             keys := hkeys, pages := fun e he => by simp at he }
-  | fresh shape baseDate limits policy ptsTotalLimit resetPage dialogs nextDate _ _ _ hwf hkeys =>
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage dialogs nextDate pinned _ _ _ hwf hkeys hpn hps =>
     exact { cl := clInv_always (CReachable.fresh shape baseDate limits policy ptsTotalLimit resetPage dialogs nextDate
-              ‹_› ‹_› ‹_› hwf hkeys),
+              pinned ‹_› ‹_› ‹_› hwf hkeys hpn hps),
             m := { off := fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩, on := fun s hs => by simp at hs },
             link := by simp [World.fresh, World.initial],
             keys := hkeys, pages := fun e he => by simp at he }
@@ -495,18 +495,27 @@ theorem cl_silent_before_state {w : CWorld} (h : CReachable w) : w.main.store.st
   rw [hn] at this
   simpa using this
 
-/-! ### A first launch's page (M8a) -/
+/-! ### A first launch's page (M8a, with the pinned chats M8b) -/
 
-/-- What the reset's page leaves after `k` fills of the top hole over the dialogs `ds`: the included chats are as many
-as the fills (or all), each above every chat left out, and one hole covers exactly the chats left out (none once every
-chat is included). -/
-structure PageAfter (ds : List ClDialog) (s : ChatListStore) (k : Nat) : Prop where
+/-- The dialogs the pages list (M8b): the ones not pinned. -/
+abbrev unpinnedOf (P : List Nat) (ds : List ClDialog) : List ClDialog := ds.filter (fun d => !P.contains d.peer)
+
+/-- The inclusions that are not pinned chats. -/
+abbrev unpinnedIn (P : List Nat) (l : List Nat) : List Nat := l.filter (fun p => !P.contains p)
+
+/-- What the reset's page leaves after `k` fills of the top hole over the dialogs `ds` with the pinned chats `P`: the
+unpinned chats included are as many as the fills (or all), each above every unpinned chat left out; every pinned chat
+is included after the first fill (before it, only the top hole is open); and one hole covers exactly the unpinned
+chats left out (none once every chat is included). -/
+structure PageAfter (ds : List ClDialog) (P : List Nat) (s : ChatListStore) (k : Nat) : Prop where
   nodup : s.included.Nodup
   sub : ∀ p ∈ s.included, p ∈ ds.map (·.peer)
-  count : s.included.length = min k ds.length
-  order : ∀ d ∈ ds, ∀ d' ∈ ds, d.peer ∈ s.included → d'.peer ∉ s.included → d.key.above d'.key = true
+  count : (unpinnedIn P s.included).length = min k (unpinnedOf P ds).length
+  order : ∀ d ∈ ds, ∀ d' ∈ ds, P.contains d.peer = false → P.contains d'.peer = false → d.peer ∈ s.included →
+    d'.peer ∉ s.included → d.key.above d'.key = true
+  pinned : (∀ p ∈ P, p ∈ s.included) ∨ (k = 0 ∧ ChatList.topIndex ∈ s.holes)
   hole : (s.holes = [] ∧ ∀ d ∈ ds, d.peer ∈ s.included) ∨
-    ∃ h, s.holes = [h] ∧ ∀ d ∈ ds, h.covers d.key = true ↔ d.peer ∉ s.included
+    ∃ h, s.holes = [h] ∧ ∀ d ∈ ds, P.contains d.peer = false → (h.covers d.key = true ↔ d.peer ∉ s.included)
 
 theorem eq_of_peer_eq : ∀ {ds : List ClDialog}, (ds.map (·.peer)).Nodup → ∀ {d e : ClDialog}, d ∈ ds → e ∈ ds →
     d.peer = e.peer → d = e
@@ -519,120 +528,263 @@ theorem eq_of_peer_eq : ∀ {ds : List ClDialog}, (ds.map (·.peer)).Nodup → �
     · subst he'; exact (hn.1 (by rw [← h]; exact List.mem_map_of_mem hd')).elim
     · exact eq_of_peer_eq hn.2 hd' he' h
 
-/-- Every chat included: the inclusions are the chats' peers, as many. -/
-theorem included_length {ds : List ClDialog} (hwf : ClDialog.wellFormed ds) {s : ChatListStore}
-    (hn : s.included.Nodup) (hsub : ∀ p ∈ s.included, p ∈ ds.map (·.peer)) (hall : ∀ d ∈ ds, d.peer ∈ s.included) :
-    s.included.length = ds.length := by
-  have h1 := hn.length_le_of_subset (fun p hp => hsub p hp)
-  have h2 := hwf.1.length_le_of_subset (l₂ := s.included) (fun p hp => by
-    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hp; exact hall d hd)
+/-- Every unpinned chat included: as many unpinned inclusions as unpinned chats. -/
+theorem unpinned_included_length {ds : List ClDialog} (hwf : ClDialog.wellFormed ds) {P : List Nat}
+    {s : ChatListStore} (hn : s.included.Nodup) (hsub : ∀ p ∈ s.included, p ∈ ds.map (·.peer))
+    (hall : ∀ d ∈ ds, P.contains d.peer = false → d.peer ∈ s.included) :
+    (unpinnedIn P s.included).length = (unpinnedOf P ds).length := by
+  have hnf : (unpinnedIn P s.included).Nodup := hn.filter _
+  have h1 : (unpinnedIn P s.included).length ≤ ((unpinnedOf P ds).map (·.peer)).length := by
+    apply hnf.length_le_of_subset
+    intro p hp
+    simp only [List.mem_filter] at hp
+    obtain ⟨hpi, hpn⟩ := hp
+    obtain ⟨d, hd, rfl⟩ := List.mem_map.mp (hsub p hpi)
+    exact List.mem_map_of_mem (List.mem_filter.mpr ⟨hd, hpn⟩)
+  have h2 : ((unpinnedOf P ds).map (·.peer)).length ≤ (unpinnedIn P s.included).length := by
+    apply List.Nodup.length_le_of_subset
+    · exact hwf.1.sublist (List.Sublist.map _ List.filter_sublist)
+    · intro p hp
+      obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hp
+      obtain ⟨hdm, hdp⟩ := List.mem_filter.mp hd
+      exact List.mem_filter.mpr ⟨hall d hdm (by simpa using hdp), hdp⟩
   simp only [List.length_map] at h1 h2
   omega
 
-theorem pageAfter_zero (w : ChatListWorld) : PageAfter w.dialogs w.resetHoles.store 0 :=
+/-- An unpinned chat left out: fewer unpinned inclusions than unpinned chats. -/
+theorem unpinned_included_lt {ds : List ClDialog} (hwf : ClDialog.wellFormed ds) {P : List Nat}
+    {s : ChatListStore} (hn : s.included.Nodup) (hsub : ∀ p ∈ s.included, p ∈ ds.map (·.peer)) {r : ClDialog}
+    (hrm : r ∈ ds) (hrp : P.contains r.peer = false) (hrn : r.peer ∉ s.included) :
+    (unpinnedIn P s.included).length < (unpinnedOf P ds).length := by
+  have hru : r ∈ unpinnedOf P ds := List.mem_filter.mpr ⟨hrm, by simpa using hrp⟩
+  have hnf : (unpinnedIn P s.included).Nodup := hn.filter _
+  have := hnf.length_le_of_subset
+    (l₂ := ((unpinnedOf P ds).map (·.peer)).erase r.peer) (fun p hpm => by
+      simp only [List.mem_filter] at hpm
+      obtain ⟨hpi, hpn⟩ := hpm
+      have hne : p ≠ r.peer := fun h' => hrn (h' ▸ hpi)
+      obtain ⟨d, hd, rfl⟩ := List.mem_map.mp (hsub p hpi)
+      exact (List.mem_erase_of_ne hne).mpr (List.mem_map_of_mem (List.mem_filter.mpr ⟨hd, hpn⟩)))
+  rw [List.length_erase_of_mem (List.mem_map_of_mem hru), List.length_map] at this
+  have : 0 < (unpinnedOf P ds).length := List.length_pos_of_mem hru
+  omega
+
+theorem unpinnedIn_snoc {P l : List Nat} {x : Nat} (hx : P.contains x = false) :
+    (unpinnedIn P (l ++ [x])).length = (unpinnedIn P l).length + 1 := by
+  have hs : List.filter (fun p => !P.contains p) [x] = [x] := by
+    show (match !P.contains x with | true => [x] | false => []) = [x]
+    rw [hx]; rfl
+  show (List.filter (fun p => !P.contains p) (l ++ [x])).length = (List.filter (fun p => !P.contains p) l).length + 1
+  rw [List.filter_append, List.length_append, hs, List.length_singleton]
+
+theorem mem_write_included (s : ChatListStore) (h : ChatList.HoleIndex) (page : Page) {q : Nat}
+    (hq : q ∈ s.included) : q ∈ (s.write h page).included := by
+  unfold ChatListStore.write; cases page <;> simp [hq]
+
+theorem mem_writePinned_of (s : ChatListStore) (h : ChatList.HoleIndex) (page : Page) (P : List Nat) {q : Nat}
+    (hq : q ∈ (s.write h page).included) : q ∈ (s.writePinned h page P).included := by
+  unfold ChatListStore.writePinned; split
+  · exact List.mem_append_right _ hq
+  · exact hq
+
+theorem mem_writePinned_top (s : ChatListStore) (h : ChatList.HoleIndex) (page : Page) (P : List Nat)
+    (htop : h = ChatList.topIndex) {q : Nat} (hq : q ∈ P) : q ∈ (s.writePinned h page P).included := by
+  unfold ChatListStore.writePinned
+  rw [if_pos (by simp [htop])]
+  by_cases hin : (s.write h page).included.contains q = true
+  · exact List.mem_append_right _ (List.contains_iff_mem.mp hin)
+  · exact List.mem_append_left _ (List.mem_filter.mpr ⟨hq, by simpa using hin⟩)
+
+theorem mem_writePinned_inv (s : ChatListStore) (h : ChatList.HoleIndex) (page : Page) (P : List Nat) (q : Nat)
+    (hq : q ∈ (s.writePinned h page P).included) : q ∈ (s.write h page).included ∨ q ∈ P := by
+  unfold ChatListStore.writePinned at hq
+  dsimp only at hq
+  split at hq
+  · rcases List.mem_append.mp hq with h1 | h1
+    · exact Or.inr (List.mem_filter.mp h1).1
+    · exact Or.inl h1
+  · exact Or.inl hq
+
+theorem nodup_writePinned (s : ChatListStore) (h : ChatList.HoleIndex) (page : Page) (P : List Nat)
+    (hn : (s.write h page).included.Nodup) (hP : P.Nodup) : (s.writePinned h page P).included.Nodup := by
+  unfold ChatListStore.writePinned; dsimp only; split
+  · refine List.nodup_append.mpr ⟨hP.filter _, hn, fun a ha b hb hab => ?_⟩
+    have := (List.mem_filter.mp ha).2
+    subst hab
+    rw [List.contains_iff_mem.mpr hb] at this
+    cases this
+  · exact hn
+
+theorem unpinned_writePinned (s : ChatListStore) (h : ChatList.HoleIndex) (page : Page) (P : List Nat) :
+    unpinnedIn P (s.writePinned h page P).included = unpinnedIn P (s.write h page).included := by
+  unfold ChatListStore.writePinned; split
+  · simp only [unpinnedIn, List.filter_append]
+    have hnil : (P.filter (fun p => !(s.write h page).included.contains p)).filter (fun p => !P.contains p) = [] := by
+      apply List.eq_nil_iff_forall_not_mem.mpr
+      intro a ha
+      have h1 := (List.mem_filter.mp (List.mem_filter.mp ha).1).1
+      have h2 := (List.mem_filter.mp ha).2
+      rw [List.contains_iff_mem.mpr h1] at h2
+      cases h2
+    rw [hnil, List.nil_append]
+  · rfl
+
+theorem pageAfter_zero (w : ChatListWorld) : PageAfter w.dialogs w.pinned w.resetHoles.store 0 :=
   { nodup := by simp [ChatListWorld.resetHoles], sub := fun _ h => by simp [ChatListWorld.resetHoles] at h,
     count := by simp [ChatListWorld.resetHoles],
-    order := fun _ _ _ _ h => by simp [ChatListWorld.resetHoles] at h,
-    hole := .inr ⟨ChatList.topIndex, rfl, fun d _ => by simp [ChatListWorld.resetHoles, covers_top]⟩ }
+    order := fun _ _ _ _ _ _ h => by simp [ChatListWorld.resetHoles] at h,
+    pinned := .inr ⟨rfl, by simp [ChatListWorld.resetHoles]⟩,
+    hole := .inr ⟨ChatList.topIndex, rfl, fun d _ _ => by simp [ChatListWorld.resetHoles, covers_top]⟩ }
 
-/-- One fill of the top hole: the highest chat left out is included and the hole moves below it. -/
-theorem pageAfter_fillTop {ds : List ClDialog} (hwf : ClDialog.wellFormed ds) (hpos : ∀ d ∈ ds, 0 < d.key.timestamp)
-    {W : ChatListWorld} (hd : W.dialogs = ds) {k : Nat} (hp : PageAfter ds W.store k) :
-    PageAfter ds W.fillTop.store (k + 1) := by
+/-- One fill of the top hole: the highest unpinned chat left out is included and the hole moves below it; the top's
+own fill includes every pinned chat. -/
+theorem pageAfter_fillTop {ds : List ClDialog} {P : List Nat} (hwf : ClDialog.wellFormed ds)
+    (hpos : ∀ d ∈ ds, 0 < d.key.timestamp) (hPn : P.Nodup) (hPs : ∀ p ∈ P, p ∈ ds.map (·.peer))
+    {W : ChatListWorld} (hd : W.dialogs = ds) (hP : W.pinned = P) {k : Nat} (hp : PageAfter ds P W.store k) :
+    PageAfter ds P W.fillTop.store (k + 1) := by
   rcases hp.hole with ⟨hnil, hall⟩ | ⟨h, hh, hcov⟩
   · -- every chat included: nothing is left to fill
     have hW : W.fillTop = W := by simp [ChatListWorld.fillTop, ChatListWorld.firstHole, hnil]
     rw [hW]
-    have hlen := included_length hwf hp.nodup hp.sub hall
-    exact { hp with count := by have := hp.count; omega }
-  · have hW : W.fillTop = { W with store := W.store.write h (W.pageOf h) } := by
+    have hlen := unpinned_included_length hwf hp.nodup hp.sub (P := P) (fun d hd _ => hall d hd)
+    have hpin : ∀ q ∈ P, q ∈ W.store.included := by
+      rcases hp.pinned with hin | ⟨-, ht⟩
+      · exact hin
+      · rw [hnil] at ht; cases ht
+    exact { hp with count := by have := hp.count; omega, pinned := .inl hpin }
+  · have hW : W.fillTop = { W with store := W.store.writePinned h (W.pageOf h) W.pinned } := by
       simp [ChatListWorld.fillTop, ChatListWorld.firstHole, hh]
     rw [hW]
-    show PageAfter ds (W.store.write h (W.pageOf h)) (k + 1)
+    show PageAfter ds P (W.store.writePinned h (W.pageOf h) W.pinned) (k + 1)
+    -- after the write every pinned chat is included: the top's write includes them, any other finds them included
+    have hpin_after : ∀ page : Page, ∀ q ∈ P, q ∈ (W.store.writePinned h page P).included := by
+      intro page q hq
+      by_cases htop : h = ChatList.topIndex
+      · exact mem_writePinned_top W.store h page P htop hq
+      · rcases hp.pinned with hin | ⟨-, ht⟩
+        · exact mem_writePinned_of W.store h page P (mem_write_included W.store h page (hin q hq))
+        · rw [hh] at ht; simp at ht; exact absurd ht.symm htop
     unfold ChatListWorld.pageOf
-    rw [hd]
-    cases hpg : highestDialog (fun d => h.covers d.key) ds with
+    rw [hd, hP]
+    cases hpg : highestDialog (fun d => h.covers d.key && !P.contains d.peer) ds with
     | none =>
-      -- nothing below the hole: every chat included, the hole closed
-      have hall : ∀ d ∈ ds, d.peer ∈ W.store.included := by
-        intro d hdm
+      -- nothing unpinned below the hole: every unpinned chat included, the hole closed
+      have hall : ∀ d ∈ ds, P.contains d.peer = false → d.peer ∈ W.store.included := by
+        intro d hdm hdp
         apply Classical.byContradiction
         intro hni
-        obtain ⟨r, hr, _⟩ := highestDialog_spec (p := fun d => h.covers d.key) hwf.1 hwf.2 d hdm ((hcov d hdm).mpr hni)
+        obtain ⟨r, hr, _⟩ := highestDialog_spec (p := fun d => h.covers d.key && !P.contains d.peer) hwf.1 hwf.2 d
+          hdm (by rw [Bool.and_eq_true]; exact ⟨(hcov d hdm hdp).mpr hni, by rw [hdp]; rfl⟩)
         rw [hpg] at hr; cases hr
-      have hlen := included_length hwf hp.nodup hp.sub hall
-      refine { nodup := hp.nodup, sub := hp.sub, count := by have := hp.count; simp [ChatListStore.write]; omega,
-               order := fun d hdm d' hd' h1 h2 => hp.order d hdm d' hd' h1 h2, hole := .inl ⟨?_, hall⟩ }
-      simp [ChatListStore.write, hh]
+      have hlen := unpinned_included_length hwf hp.nodup hp.sub hall
+      refine { nodup := nodup_writePinned W.store h none P hp.nodup hPn, sub := ?_, count := ?_, order := ?_,
+               pinned := .inl (hpin_after none), hole := .inl ⟨?_, ?_⟩ }
+      · intro q hq
+        rcases mem_writePinned_inv W.store h none P q hq with hq | hq
+        · exact hp.sub q hq
+        · exact hPs q hq
+      · rw [unpinned_writePinned]
+        show (unpinnedIn P W.store.included).length = min (k + 1) (unpinnedOf P ds).length
+        have := hp.count; omega
+      · intro d hdm d' hd' hdp hd'p h1 h2
+        have h1' : d.peer ∈ W.store.included := by
+          rcases mem_writePinned_inv W.store h none P d.peer h1 with h | h
+          · exact h
+          · rw [List.contains_iff_mem.mpr h] at hdp; cases hdp
+        have h2' : d'.peer ∉ W.store.included := fun h' => h2 (mem_writePinned_of W.store h none P h')
+        exact hp.order d hdm d' hd' hdp hd'p h1' h2'
+      · rw [writePinned_holes]; simp [ChatListStore.write, hh]
+      · intro d hdm
+        by_cases hdp : P.contains d.peer = true
+        · exact hpin_after none d.peer (List.contains_iff_mem.mp hdp)
+        · exact mem_writePinned_of W.store h none P (hall d hdm (by simpa using hdp))
     | some r =>
       obtain ⟨hrm, hrc⟩ := highestDialog_mem hpg
-      have hrn : r.peer ∉ W.store.included := (hcov r hrm).mp hrc
-      -- the highest chat left out is above every other chat left out
-      have hhigh : ∀ e ∈ ds, e.peer ∉ W.store.included → e = r ∨ r.key.above e.key = true := by
-        intro e he hne
-        obtain ⟨r', hr', hor⟩ := highestDialog_spec (p := fun d => h.covers d.key) hwf.1 hwf.2 e he ((hcov e he).mpr hne)
+      obtain ⟨hrh, hrp'⟩ := (Bool.and_eq_true _ _).mp hrc
+      have hrp : P.contains r.peer = false := by simpa using hrp'
+      have hrn : r.peer ∉ W.store.included := (hcov r hrm hrp).mp hrh
+      -- the highest unpinned chat left out is above every other unpinned chat left out
+      have hhigh : ∀ e ∈ ds, P.contains e.peer = false → e.peer ∉ W.store.included → e = r ∨ r.key.above e.key = true := by
+        intro e he hep hne
+        obtain ⟨r', hr', hor⟩ := highestDialog_spec (p := fun d => h.covers d.key && !P.contains d.peer) hwf.1 hwf.2
+          e he (by rw [Bool.and_eq_true]; exact ⟨(hcov e he hep).mpr hne, by rw [hep]; rfl⟩)
         rw [hpg] at hr'; cases hr'; exact hor
-      have hlt : W.store.included.length < ds.length := by
-        have := hp.nodup.length_le_of_subset (l₂ := (ds.map (·.peer)).erase r.peer) (fun p hpm => by
-          have hne : p ≠ r.peer := fun h' => hrn (h' ▸ hpm)
-          exact (List.mem_erase_of_ne hne).mpr (hp.sub p hpm))
-        rw [List.length_erase_of_mem (List.mem_map_of_mem hrm), List.length_map] at this
-        have : 0 < ds.length := List.length_pos_of_mem hrm
-        omega
+      have hlt := unpinned_included_lt hwf hp.nodup hp.sub hrm hrp hrn
       have hnotop : r.key ≠ ChatList.topIndex := by
         intro h'; have := hpos r hrm; rw [h'] at this; simp [ChatList.topIndex] at this
       have hcovr : ∀ e : ClDialog, r.key.covers e.key = r.key.above e.key := by
         intro e; simp [ChatList.HoleIndex.covers, hnotop]
-      simp only [ChatListStore.write]
-      refine { nodup := ?_, sub := ?_, count := ?_, order := ?_, hole := .inr ⟨r.key, ?_, ?_⟩ }
-      · exact List.nodup_append.mpr ⟨hp.nodup, by simp, fun a ha b hb => by
+      have hwinc : (W.store.write h (some r)).included = W.store.included ++ [r.peer] := rfl
+      have hwnd : (W.store.write h (some r)).included.Nodup := by
+        rw [hwinc]
+        exact List.nodup_append.mpr ⟨hp.nodup, by simp, fun a ha b hb => by
           simp only [List.mem_singleton] at hb; subst hb; exact fun h' => hrn (h' ▸ ha)⟩
+      have hin_new : ∀ q, q ∈ W.store.included ++ [r.peer] → q ∈ (W.store.writePinned h (some r) P).included :=
+        fun q hq => mem_writePinned_of W.store h (some r) P (by rw [hwinc]; exact hq)
+      have hin_inv : ∀ q, q ∈ (W.store.writePinned h (some r) P).included → P.contains q = false →
+          q ∈ W.store.included ++ [r.peer] := by
+        intro q hq hqp
+        rcases mem_writePinned_inv W.store h (some r) P q hq with h | h
+        · rwa [hwinc] at h
+        · rw [List.contains_iff_mem.mpr h] at hqp; cases hqp
+      refine { nodup := nodup_writePinned W.store h (some r) P hwnd hPn, sub := ?_, count := ?_, order := ?_,
+               pinned := .inl (hpin_after (some r)), hole := .inr ⟨r.key, ?_, ?_⟩ }
       · intro q hq
-        rcases List.mem_append.mp hq with hq | hq
-        · exact hp.sub q hq
-        · simp only [List.mem_singleton] at hq; subst hq; exact List.mem_map_of_mem hrm
-      · have := hp.count; simp only [List.length_append, List.length_singleton]; omega
-      · intro d hdm d' hd' h1 h2
-        have h2' : d'.peer ∉ W.store.included := fun h' => h2 (List.mem_append_left _ h')
-        have hd'r : d'.peer ≠ r.peer := fun h' => h2 (List.mem_append_right _ (by rw [h']; simp))
-        rcases List.mem_append.mp h1 with h1 | h1
-        · exact hp.order d hdm d' hd' h1 h2'
+        rcases mem_writePinned_inv W.store h (some r) P q hq with hq | hq
+        · rw [hwinc] at hq
+          rcases List.mem_append.mp hq with hq | hq
+          · exact hp.sub q hq
+          · simp only [List.mem_singleton] at hq; subst hq; exact List.mem_map_of_mem hrm
+        · exact hPs q hq
+      · rw [unpinned_writePinned, hwinc, unpinnedIn_snoc hrp]
+        have := hp.count; omega
+      · intro d hdm d' hd' hdp hd'p h1 h2
+        have h1w := hin_inv d.peer h1 hdp
+        have h2' : d'.peer ∉ W.store.included := fun h' => h2 (hin_new _ (List.mem_append_left _ h'))
+        have hd'r : d'.peer ≠ r.peer := fun h' => h2 (hin_new _ (by rw [h']; simp))
+        rcases List.mem_append.mp h1w with h1 | h1
+        · exact hp.order d hdm d' hd' hdp hd'p h1 h2'
         · simp only [List.mem_singleton] at h1
           have hdr : d = r := eq_of_peer_eq hwf.1 hdm hrm h1
           subst hdr
-          rcases hhigh d' hd' h2' with he | he
+          rcases hhigh d' hd' hd'p h2' with he | he
           · exact absurd (by rw [he]) hd'r
           · exact he
-      · simp [hh]
-      · intro e he
+      · rw [writePinned_holes]; simp [ChatListStore.write, hh]
+      · intro e he hep
         rw [hcovr]
         constructor
         · intro habove hin
-          rcases List.mem_append.mp hin with hin | hin
-          · have := hp.order e he r hrm hin hrn
+          rcases List.mem_append.mp (hin_inv e.peer hin hep) with hin | hin
+          · have := hp.order e he r hrm hep hrp hin hrn
             rw [above_asymm habove] at this; cases this
           · simp only [List.mem_singleton] at hin
             have her : e = r := eq_of_peer_eq hwf.1 he hrm hin
             subst her; rw [above_irrefl] at habove; cases habove
         · intro hni
-          have hni' : e.peer ∉ W.store.included := fun h' => hni (List.mem_append_left _ h')
-          have her : e.peer ≠ r.peer := fun h' => hni (List.mem_append_right _ (by rw [h']; simp))
-          rcases hhigh e he hni' with h' | h'
+          have hni' : e.peer ∉ W.store.included := fun h' => hni (hin_new _ (List.mem_append_left _ h'))
+          have her : e.peer ≠ r.peer := fun h' => hni (hin_new _ (by rw [h']; simp))
+          rcases hhigh e he hep hni' with h' | h'
           · exact absurd (by rw [h']) her
           · exact h'
 
 theorem pageAfter_fillTopTimes {w : ChatListWorld} (hwf : ClDialog.wellFormed w.dialogs)
-    (hpos : ∀ d ∈ w.dialogs, 0 < d.key.timestamp) : ∀ n, PageAfter w.dialogs (w.resetHoles.fillTopTimes n).store n
+    (hpos : ∀ d ∈ w.dialogs, 0 < d.key.timestamp) (hPn : w.pinned.Nodup)
+    (hPs : ∀ p ∈ w.pinned, p ∈ w.dialogs.map (·.peer)) :
+    ∀ n, PageAfter w.dialogs w.pinned (w.resetHoles.fillTopTimes n).store n
   | 0 => pageAfter_zero w
   | n + 1 => by
     obtain ⟨s, hs⟩ := fillTopTimes_eq w.resetHoles n
     have hd : (w.resetHoles.fillTopTimes n).dialogs = w.dialogs := by rw [hs]; rfl
-    exact pageAfter_fillTop hwf hpos hd (pageAfter_fillTopTimes hwf hpos n)
+    have hP : (w.resetHoles.fillTopTimes n).pinned = w.pinned := by rw [hs]; rfl
+    exact pageAfter_fillTop hwf hpos hPn hPs hd hP (pageAfter_fillTopTimes hwf hpos hPn hPs n)
 
-/-- Closing a hole nothing is below keeps the page: the inclusions stay, and every chat is included. -/
-theorem pageAfter_closeIfComplete {ds : List ClDialog} (hwf : ClDialog.wellFormed ds)
-    (hpos : ∀ d ∈ ds, 0 < d.key.timestamp) {W : ChatListWorld} (hd : W.dialogs = ds) {k : Nat}
-    (hp : PageAfter ds W.store k) : PageAfter ds W.closeIfComplete.store k := by
+/-- Closing a hole nothing unpinned is below keeps the page: the unpinned inclusions stay, and every chat is
+included. -/
+theorem pageAfter_closeIfComplete {ds : List ClDialog} {P : List Nat} (hwf : ClDialog.wellFormed ds)
+    (hpos : ∀ d ∈ ds, 0 < d.key.timestamp) (hPn : P.Nodup) (hPs : ∀ p ∈ P, p ∈ ds.map (·.peer))
+    {W : ChatListWorld} (hd : W.dialogs = ds) (hP : W.pinned = P) {k : Nat} (hp : PageAfter ds P W.store k) :
+    PageAfter ds P W.closeIfComplete.store k := by
   cases hf : W.firstHole with
   | none => simp only [ChatListWorld.closeIfComplete, hf]; exact hp
   | some h =>
@@ -641,26 +793,38 @@ theorem pageAfter_closeIfComplete {ds : List ClDialog} (hwf : ClDialog.wellForme
     | none =>
       have hW : W.closeIfComplete = W.fillTop := by
         simp only [ChatListWorld.closeIfComplete, hf, hpg, Option.isNone_none, ite_true]
-      have hW2 : W.fillTop = { W with store := W.store.write h none } := by
+      have hW2 : W.fillTop = { W with store := W.store.writePinned h none W.pinned } := by
         simp only [ChatListWorld.fillTop, hf, hpg]
-      have hnext := pageAfter_fillTop hwf hpos hd hp
+      have hnext := pageAfter_fillTop hwf hpos hPn hPs hd hP hp
+      have hc : (unpinnedIn P (W.store.writePinned h none W.pinned).included).length =
+          min k (unpinnedOf P ds).length := by
+        rw [hP, unpinned_writePinned]
+        exact hp.count
       rw [hW, hW2]
       rw [hW2] at hnext
-      exact { hnext with count := by simp only [ChatListStore.write]; exact hp.count }
+      have hpin : ∀ q ∈ P, q ∈ (W.store.writePinned h none W.pinned).included := by
+        rcases hnext.pinned with hin | ⟨hk, -⟩
+        · exact hin
+        · exact absurd hk (Nat.succ_ne_zero k)
+      exact { hnext with count := hc, pinned := .inl hpin }
 
 theorem pageAfter_resetToPage {w : ChatListWorld} (hwf : ClDialog.wellFormed w.dialogs)
-    (hpos : ∀ d ∈ w.dialogs, 0 < d.key.timestamp) (page : Nat) : PageAfter w.dialogs (w.resetToPage page).store page := by
+    (hpos : ∀ d ∈ w.dialogs, 0 < d.key.timestamp) (hPn : w.pinned.Nodup)
+    (hPs : ∀ p ∈ w.pinned, p ∈ w.dialogs.map (·.peer)) (page : Nat) :
+    PageAfter w.dialogs w.pinned (w.resetToPage page).store page := by
   obtain ⟨s, hs⟩ := fillTopTimes_eq w.resetHoles page
   have hd : (w.resetHoles.fillTopTimes page).dialogs = w.dialogs := by rw [hs]; rfl
-  exact pageAfter_closeIfComplete hwf hpos hd (pageAfter_fillTopTimes hwf hpos page)
+  have hP : (w.resetHoles.fillTopTimes page).pinned = w.pinned := by rw [hs]; rfl
+  exact pageAfter_closeIfComplete hwf hpos hPn hPs hd hP (pageAfter_fillTopTimes hwf hpos hPn hPs page)
 
-/-- A first launch's write lists the reset's page (M8a): right after it the chat list's machine runs, and the chats
-included are the `resetPage` highest (all, if fewer), each above every chat left out, under one hole that covers
-exactly the chats left out, and none when every chat is included. -/
+/-- A first launch's write lists the reset's page (M8a, with its pinned chats M8b): right after it the chat list's
+machine runs; every pinned chat is included (when `resetPage` is positive), and the unpinned chats included are the
+`resetPage` highest (all, if fewer), each above every unpinned chat left out, under one hole that covers exactly those,
+and none when every chat is included. -/
 theorem cl_first_launch_lists_page {w w' : CWorld} (h : CReachable w) {i : Nat}
     (hn : w.next (.main (.commitFirstLaunch i)) = some w') (hs : w.main.store.state = none) :
     w'.cl.core.isSome = true ∧ w'.cl.dialogs = w.cl.dialogs ∧
-      PageAfter w'.cl.dialogs w'.cl.store w.main.resetPage := by
+      PageAfter w'.cl.dialogs w'.cl.pinned w'.cl.store w.main.resetPage := by
   have ci := cInv_always h
   simp only [CWorld.next, Option.map_eq_some_iff] at hn
   obtain ⟨m, hm, rfl⟩ := hn
@@ -669,10 +833,13 @@ theorem cl_first_launch_lists_page {w w' : CWorld} (h : CReachable w) {i : Nat}
     simp [ChatListWorld.afterMain, hx, hs]
   obtain ⟨s0, hs0⟩ := resetToPage_eq w.cl w.main.resetPage
   have hd : (w.cl.resetToPage w.main.resetPage).dialogs = w.cl.dialogs := by rw [hs0]
+  have hP : (w.cl.resetToPage w.main.resetPage).pinned = w.cl.pinned := by rw [hs0]
   refine ⟨by simp [hafter, ChatListWorld.launched], by rw [hafter]; exact hd, ?_⟩
   rw [hafter]
-  show PageAfter (w.cl.resetToPage w.main.resetPage).dialogs (w.cl.resetToPage w.main.resetPage).store w.main.resetPage
-  rw [hd]
-  exact pageAfter_resetToPage ci.cl.wf (fun d hd => (ci.keys d hd).1) w.main.resetPage
+  show PageAfter (w.cl.resetToPage w.main.resetPage).dialogs (w.cl.resetToPage w.main.resetPage).pinned
+    (w.cl.resetToPage w.main.resetPage).store w.main.resetPage
+  rw [hd, hP]
+  exact pageAfter_resetToPage ci.cl.wf (fun d hd => (ci.keys d hd).1) ci.cl.pinnedWf.1 ci.cl.pinnedWf.2
+    w.main.resetPage
 
 end Model

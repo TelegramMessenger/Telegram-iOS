@@ -673,9 +673,13 @@ extension ServerModelCanonical {
         case .accountReset:
             lines.append("pts \(ServerModelCanonical.optional(state?.pts))")
         }
-        for peerId in transaction.chatListGetAllPeerIds() where transaction.getPeerChatListInclusion(peerId).groupId == .root {
+        for peerId in transaction.chatListGetAllPeerIds() {
+            let groupId = transaction.getPeerChatListInclusion(peerId).groupId
+            guard groupId == .root || groupId == Namespaces.PeerGroup.archive else {
+                continue
+            }
             let name = ServerModelCanonical.peerName(peerId)
-            lines.append("included \(name)")
+            lines.append("\(groupId == .root ? "included" : "archived") \(name)")
             if form == .accountReset, let channelState = transaction.getPeerChatState(peerId) as? ChannelState {
                 lines.append("channel \(name) \(channelState.pts)")
             }
@@ -685,11 +689,27 @@ extension ServerModelCanonical {
                 lines.append("hole \(name) \(ServerModelCanonical.holesUpTo(transaction.getHoles(peerId: peerId, namespace: Namespaces.Message.Cloud), top: top))")
             }
         }
+        // The root list's pins, in order (M8b: the reset's page lists every pinned chat first).
+        let pinned = transaction.getPinnedItemIds(groupId: .root).map { item -> String in
+            switch item {
+            case let .peer(peerId):
+                return ServerModelCanonical.peerName(peerId)
+            }
+        }
+        lines.append("pinned \(pinned.joined(separator: " "))")
         for hole in transaction.allChatListHoles(groupId: .root) {
             if hole.index == MessageIndex.absoluteUpperBound() {
                 lines.append("listhole top")
             } else {
                 lines.append("listhole \(ServerModelCanonical.peerName(hole.index.id.peerId)) \(hole.index.id.id) \(hole.index.timestamp)")
+            }
+        }
+        // The archive's holes: the reset puts one at its top (`ResetState.swift`: peer 0, id 1, `Int32.max - 1`).
+        for hole in transaction.allChatListHoles(groupId: Namespaces.PeerGroup.archive) {
+            if hole.index.id.peerId.namespace == Namespaces.Peer.Empty && hole.index.id.id == 1 && hole.index.timestamp == Int32.max - 1 {
+                lines.append("archivehole top")
+            } else {
+                lines.append("archivehole \(ServerModelCanonical.peerName(hole.index.id.peerId)) \(hole.index.id.id) \(hole.index.timestamp)")
             }
         }
         return lines

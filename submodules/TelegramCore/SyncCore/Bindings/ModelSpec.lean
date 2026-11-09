@@ -48,7 +48,8 @@ def modelSpec : BindingSpec := {
     { name := ``Model.WireRequest.describe },
     { name := ``Model.worldRun },
     { name := ``Model.firstLaunchWrite },
-    { name := ``Model.accountResetWrite }
+    { name := ``Model.accountResetWrite },
+    { name := ``Model.Server.arrange }
   ]
   exportModule := `SyncModelExport
   swiftPrefix := "SyncModel"

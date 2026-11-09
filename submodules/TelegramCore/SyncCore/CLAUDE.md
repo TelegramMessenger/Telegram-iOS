@@ -180,12 +180,17 @@ requires `0 < limits.differenceSlice` and `0 < limits.channelTooLongMessages`.
 Since M8a a first launch is an account reset. A launch over a store without a state asks getState, and the reset that
 follows (`firstLaunchReset`) commits getState's whole state with the reset's page in one write (`commitFirstLaunch`,
 `Store.firstLaunchTo`), or writes nothing when another writer stored a state first; the account reset
-(`commitAccountReset`) writes nothing into a store without a state. The page is the `resetPage` (50) most recent tops,
-channels among them (`World.pagePeers`). A listed chat gets its top and a hole below it; a chat the page leaves out a
+(`commitAccountReset`) writes nothing into a store without a state. The page is the root list's pinned chats with a
+top, in the server's pin order, then the `resetPage` (50) most recent tops of the root list's other chats, channels
+among them (`World.pagePeers`); the archive's page is its `archivePage` (32) most recent tops (`World.archivePeers`).
+The server's pins and archive are a static arrangement (`Shape.pinned`/`archived`, `Server.arrange`). A listed chat
+(on either page, `World.pageLists`) gets its top and a hole below it; a chat the pages leave out a
 hole up to the higher of its top as of the answer and its newest stored id (`ResetTop.hole`), so what the model claims
 outside its holes, Postbox's whole-history hole (cut above by the next stored message) claims too; a listed channel its
-state, top and hole (`ChannelStore.resetDialogs`). The chat list holds the page and a hole below it, none when the page
-holds every chat (`ChatListWorld.resetToPage`). The channel machine and the domain machines (chat list, topic lists,
+state, top and hole (`ChannelStore.resetDialogs`). The chat-list world models the root list only: its pinned chats stay
+dialogs, which pages skip (`pageOf`) and the top hole's write includes first (`ChatListStore.writePinned`); it holds the
+pins, the page and a hole below it, none when the page holds every unpinned chat (`ChatListWorld.resetToPage`). The
+archive stays outside it: the reset's lines carry the archive page and its top hole (`listLines`). The channel machine and the domain machines (chat list, topic lists,
 read state, outbox, follow-ups) start at the first stored state: a launch starts them only over a store with one, and
 the first launch's commit starts them (`channelsStarted`, each domain's `afterMain`). The host does the same
 (`SyncCoreHost.othersStarted`, `docs/state-sync.md` "The other machines start at the first state").
@@ -200,9 +205,10 @@ Where each theorem is checked:
   `ModelProofsTest` runs it in `Make.py test --suite sync` too). First launches (M8a, `Proofs/World/FirstLaunch.lean`):
   `first_launch_atomic` (a reachable store without a state holds nothing: no message, no hole, nothing of channels),
   `channel_silent_before_state`, `ext_never_installs_state`; each domain's `*_silent_before_state` (`cl_`, `tl_`, `rs_`,
-  `ob_`, `rf_`: its machine has not started while the store has no state); `cl_first_launch_lists_page` (`Link`: right
-  after the commit the chat-list machine runs and the store holds the `resetPage` highest chats, each above every chat
-  left out, under one hole covering exactly those, none when every chat is included). Every theorem below holds over
+  `ob_`, `rf_`: its machine has not started while the store has no state); `cl_first_launch_lists_page` (`Link`,
+  `PageAfter`: right after the commit the chat-list machine runs and the store holds every pinned chat and the
+  `resetPage` highest unpinned chats, each above every unpinned chat left out, under one hole covering exactly those,
+  none when every chat is included). Every theorem below holds over
   fresh worlds too:
   the server's three laws (`ServerLaws`); what a commit does to `Agrees` (`Commit`); the world invariant `Inv`
   (`Invariant`); safety, `agrees_always`, `pts_monotone`, `deletes_only_known` over the store's account part
@@ -261,10 +267,9 @@ Where each theorem is checked:
   arm) and `storeChanged` arrives; `differenceTooLong` and the reset; the legacy inputs; a store that holds its state
   from the first launch's commit on (getState and the first-launch reset); `launched` only to a new core; chain ends not
   taken. What stays trusted there: that the host writes what the model's reset commits write (differential test 2, both
-  resets) and starts its other machines where the model does (`LeanSyncCoreHostTests`). Not covered yet: pinned
-  chats and the archive in the reset's page. The model's page is the `resetPage` most recent tops, while the host's
-  lists every pinned chat first (`getPinnedDialogs`) and writes the archive's first page; the worlds hold no pin or
-  archived chat, and neither differential test reaches one. The rows for
+  resets) and starts its other machines where the model does (`LeanSyncCoreHostTests`); the differential test arranges
+  pins and archived chats on both servers (`mirrorArrangement`). The worlds' servers keep their pins and archive fixed:
+  a pin, unpin or move to the archive after the reset is not reached. The rows for
   AUTH_KEY_DUPLICATED, flood waits and definite errors, `withQts`/`withSeq`/`withDate`/`updatePts` groups, web-page
   records, `launched` to a running core, a taken chain end and `channelResetsEnded`, and the reset's
   `dialogsNotModified` and stale-answer restart (a first launch's too) are checked only by the `#guard`s in

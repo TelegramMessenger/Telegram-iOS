@@ -67,11 +67,21 @@ def Server.peerOfKey (server : Server) (key : Nat) : String :=
   | some p => p.toPeerId.canonical
   | none => s!"?{key}"
 
-/-- The server's chat list as the chat-list world holds it: every chat with a top, keyed by its top's date and id and
-its `orderKey`. -/
+/-- The server's root list as the chat-list world holds it: every chat with a top outside the archive, keyed by its
+top's date and id and its `orderKey`. -/
 def Server.clDialogs (server : Server) : List ClDialog :=
-  server.ranked.map fun r => { peer := r.chat.orderKey,
-                               key := { timestamp := r.key.date, messageId := r.key.id, peer := r.key.peer } }
+  (server.ranked.filter fun r => !server.archived.contains r.chat).map fun r =>
+    { peer := r.chat.orderKey, key := { timestamp := r.key.date, messageId := r.key.id, peer := r.key.peer } }
+
+/-- The chat-list world of the server's root list before the reset: its dialogs and its pinned chats with a top. -/
+def resetChatList (w : World) : ChatListWorld :=
+  { dialogs := w.server.clDialogs, nextDate := 0, pinned := w.pinnedPeers.map Peer.orderKey }
+
+/-- The lists' lines beside the root's: the root's pins in order, the archive page's chats, and the archive's hole at
+its top, which the reset always writes (`ResetState.swift`). -/
+def listLines (w : World) : List String :=
+  s!"pinned {" ".intercalate (w.pinnedPeers.map (·.toPeerId.canonical))}" ::
+  "archivehole top" :: w.archivePeers.map fun p => s!"archived {p.toPeerId.canonical}"
 
 def ChatListStore.canonical (s : ChatListStore) (server : Server) : List String :=
   s.included.map (fun p => s!"included {server.peerOfKey p}") ++
@@ -89,7 +99,7 @@ def resetLines (w : World) (tops : List ResetTop) (dialogs : List (Nat × Nat ×
     List String :=
   (tops.filter (·.listed)).flatMap (w.store.topLines ·) ++
   (dialogs.filter (·.2.2.listed)).flatMap (fun d => w.store.channels.topLines d.1 d.2.2.top) ++
-  cl.store.canonical w.server
+  cl.store.canonical w.server ++ listLines w
 
 /-- The first launch's write (`commitFirstLaunch`) over a fresh store, with getState's answer the server's state: the
 whole state, every stored message, the listed chats' tops and holes, every channel state, the root list. -/
@@ -105,7 +115,7 @@ def firstLaunchWrite (server : Server) (page : Nat) : String :=
     match answered.next (.commitFirstLaunch 0) with
     | none => "no commit"
     | some w =>
-      let cl := ({ dialogs := server.clDialogs, nextDate := 0 } : ChatListWorld).afterMain answered (.commitFirstLaunch 0)
+      let cl := (resetChatList answered).afterMain answered (.commitFirstLaunch 0)
       let stateLine := match w.store.state with
         | some s => s!"state {s.pts} {s.qts} {s.date} {s.seq}"
         | none => "state -"
@@ -131,7 +141,7 @@ def accountResetWrite (server : Server) (page : Nat) (pts : Nat) : String :=
     match answered.next (.commitAccountReset 0) with
     | none => "no commit"
     | some w =>
-      let cl := ({ dialogs := server.clDialogs, nextDate := 0 } : ChatListWorld).afterMain answered (.commitAccountReset 0)
+      let cl := (resetChatList answered).afterMain answered (.commitAccountReset 0)
       let channels := (dialogs.filter (·.2.2.listed)).filterMap fun d =>
         (w.store.channels.state d.1).map fun s => s!"channel c{d.1} {s.pts}"
       "\n".intercalate (s!"pts {w.store.pts}" :: channels ++ resetLines w tops dialogs cl)

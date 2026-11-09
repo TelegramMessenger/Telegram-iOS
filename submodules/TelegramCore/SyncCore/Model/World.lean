@@ -302,22 +302,39 @@ def Server.resetTop (server : Server) (chat : Peer) : ResetTop :=
       | .message m => some (StoredMessage.ofRecord m.record)
       | .historyClear .. => none }
 
-/-- The chats a reset's dialogs answer lists (`getDialogs` and `getPinnedDialogs`, M8a): the `resetPage` most recent
-tops, channels among them (`Server.ranked`). -/
-def World.pagePeers (w : World) : List Peer := (w.server.ranked.take w.resetPage).map (·.chat)
+/-- The root list's pinned chats the reset's page lists: those with a top, in pin order (`Server.chatListPage`'s first
+page; M8b). -/
+def World.pinnedPeers (w : World) : List Peer := w.server.pinned.filter fun chat => (w.server.top? chat).isSome
+
+/-- The root list's page (`getDialogs` of the root's top, M8b): every pinned chat with a top first, then the
+`resetPage` most recent tops of the other chats outside the archive, channels among them (`Server.ranked`). -/
+def World.pagePeers (w : World) : List Peer :=
+  w.pinnedPeers ++ ((w.server.ranked.filter fun r =>
+    !w.server.pinned.contains r.chat && !w.server.archived.contains r.chat).take w.resetPage).map (·.chat)
+
+/-- The archive's first page: 32 chats, as the app asks (`FetchChatList.swift`). -/
+def World.archivePage : Nat := 32
+
+/-- The archive's page: its `archivePage` most recent tops, pinned chats left out (they are the root's). -/
+def World.archivePeers (w : World) : List Peer :=
+  ((w.server.ranked.filter fun r =>
+    w.server.archived.contains r.chat && !w.server.pinned.contains r.chat).take World.archivePage).map (·.chat)
+
+/-- Whether the reset's answer lists the chat: the root list's page or the archive's. -/
+def World.pageLists (w : World) (chat : Peer) : Bool := w.pagePeers.contains chat || w.archivePeers.contains chat
 
 /-- The reset's dialogs answer: every private chat's and basic group's top as the server has it now (`Server.chats`;
 the channels' are `resetChannelDialogs`), `listed` when the page lists it; one it leaves out is the hole's bound
 (`ResetTop.hole`), which the app never learns. -/
 def World.resetTops (w : World) : List ResetTop :=
-  w.server.chats.map fun st => { w.server.resetTop st.peer with listed := w.pagePeers.contains st.peer }
+  w.server.chats.map fun st => { w.server.resetTop st.peer with listed := w.pageLists st.peer }
 
 /-- The same answer's member channels: each one's pts and top, `listed` as the chats'. -/
 def World.resetChannelDialogs (w : World) : List (Nat × Nat × ResetTop) :=
   w.server.shape.channels.filterMap fun c =>
     if w.chan.left.contains c then none
     else (w.server.channelPts? c).map fun pts =>
-      (c, pts, { w.server.resetTop (.channel c) with listed := w.pagePeers.contains (.channel c) })
+      (c, pts, { w.server.resetTop (.channel c) with listed := w.pageLists (.channel c) })
 
 /-- The reset's write of the channels its answer names: a listed one's state, top and hole (`resetChannel`), one the
 page leaves out under its hole, its state kept (`resetUnlisted`). -/

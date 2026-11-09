@@ -46,6 +46,18 @@ final class ResetWriteDifferentialTests: XCTestCase {
     }
 
     /// The app starts: a new manager on the core path and `reset()`, to rest.
+    /// The chat list's arrangement (pins and the archive, `TruthWorld.arrangeChatList`, which the session draws with
+    /// `chatList: true`), mirrored into the model (`Server.arrange`, no pts moves on either side). In the large shape user
+    /// 323, a quiet chat whose top is below the 50th, is pinned too, so a pinned chat beyond the page is always there.
+    private static func mirrorArrangement(_ servers: ServerModelDriver, seed: UInt64) {
+        let world = servers.world
+        if seed % 5 == 0, !world.archived.contains(.user(323)), !world.pinned.contains(.user(323)) {
+            world.pinned.append(.user(323))
+        }
+        let archived = world.archived.sorted(by: { $0.description < $1.description })
+        syncModelArrange(server: servers.model, pinned: world.pinned.map(modelPeer), archived: archived.map(modelPeer))
+    }
+
     private static func launch(_ driver: TruthSessionDriver, after what: String) {
         driver.launchCount += 1
         let stateManager = driver.fixture.makeStateManager(network: driver.network, useLeanSyncCore: true)
@@ -61,7 +73,8 @@ final class ResetWriteDifferentialTests: XCTestCase {
         var failures: [String] = []
         for seed in ResetWriteDifferentialTests.seeds {
             let servers = ServerModelDriver(seed: seed, shape: ResetWriteDifferentialTests.shape(seed), limits: TruthLimits())
-            let driver = try TruthSessionDriver(world: servers.world, ptsTotalLimit: nil, seed: seed, chatList: false, freshLogin: true)
+            let driver = try TruthSessionDriver(world: servers.world, ptsTotalLimit: nil, seed: seed, chatList: true, freshLogin: true)
+            ResetWriteDifferentialTests.mirrorArrangement(servers, seed: seed)
             driver.fixture.seedAccount(state: nil)
             ResetWriteDifferentialTests.launch(driver, after: "first launch")
             if !driver.server.requestNames.contains("messages.getDialogs") {
@@ -89,7 +102,8 @@ final class ResetWriteDifferentialTests: XCTestCase {
         var failures: [String] = []
         for seed in ResetWriteDifferentialTests.seeds {
             let servers = ServerModelDriver(seed: seed, shape: ResetWriteDifferentialTests.shape(seed), limits: TruthLimits())
-            let driver = try TruthSessionDriver(world: servers.world, ptsTotalLimit: 3, seed: seed, chatList: false)
+            let driver = try TruthSessionDriver(world: servers.world, ptsTotalLimit: 3, seed: seed, chatList: true)
+            ResetWriteDifferentialTests.mirrorArrangement(servers, seed: seed)
             driver.kill()
             var random = TruthRandom(seed: seed ^ 0x7e5e7)
             let chats = servers.world.chats()
