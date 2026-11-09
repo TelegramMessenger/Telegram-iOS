@@ -6,8 +6,8 @@ public enum ConformanceRunFile {
     public static let platform = "ios"
     public static let renderer = "telegram-native"
     /// The vendored conformance set (`third-party/widget-sandbox`, VENDOR.md).
-    public static let framework = "v0.6.2"
-    public static let commit = "e837e6c"
+    public static let framework = "v0.6.3"
+    public static let commit = "7a2ec35"
 
     /// `crops`: run key (`ConformanceRun.key`) → stage name → the crop's path, relative to the run file.
     public static func encode(runs: [ConformanceRun], crops: [String: [String: String]], engine: String, date: Date) throws -> Data {

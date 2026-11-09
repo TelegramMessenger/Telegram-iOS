@@ -446,6 +446,8 @@ public:
     uint64_t renderBytes() const { return m_current.bytes; }
     /// The elements the published build rendered (Ruling E9), for tests.
     size_t renderedElements() const { return m_current.elementCount; }
+    /// The most boxes one layout of this tree laid out afresh (twidget edit 202 counts them; layOut's budget bounds them).
+    uint64_t mostLayoutBoxes() const { return m_mostLayoutBoxes; }
     /// Profile 1's text units the published build counts (V4 plan, Task 7), for tests.
     TextUnits renderedTextUnits() const { return m_current.textUnits; }
     /// The published build, for the cut walk (RenderCut.h) and tests.
@@ -593,9 +595,15 @@ private:
     /// An inconsistency (LayerMirror::Inconsistent): posts the host diagnostic `render-internal` with `why`, stops the
     /// widget (StopReason::Internal) and throws Aborted. The published state stays as it was.
     [[noreturn]] void stopInternally(JSContext* ctx, const char* why);
+    /// Lays `document` out at the container's width within the layout budget, and gives its natural width. widget-sandbox
+    /// v0.6.3 (corpus/attacks/render-nested-*): one layout lays out at most kLayoutBoxes + kLayoutBoxesPerElement per
+    /// element boxes afresh (twidget edit 202), upstream's bound; past it the layout stops short and the widget stops
+    /// (Runtime::stopForLayout) with nothing published.
+    double layOut(JSContext* ctx, litehtml::document& document, size_t elements);
     void installPatch(MirrorPublish& published);
 
     JSContext* m_ctx;
+    uint64_t m_mostLayoutBoxes = 0;
     /// The main document, whose listeners this is one of: held, so the destructor can unregister.
     Ref<Document> m_document;
     /// Declared before the build: a litehtml document calls its container until it is destroyed.

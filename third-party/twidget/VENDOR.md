@@ -3174,6 +3174,43 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
      `external_test.cpp` (`testAPseudoElementsShadowSaysSo`) and WidgetRuntime's
      `testAShadowSaysWhetherAPseudoElementDrewIt` (the published tree and the recorder's, before and after a patch).
 
+Edits 200 to 203 answer widget-sandbox v0.6.3's `corpus/attacks/render-*` pages, markup alone that exhausted a renderer
+(numbered from 200, apart from the fine-grained patches' edits).
+
+200. **A repeating gradient that cannot be drawn is its average colour** (`background.cpp` `prepare_color_points`,
+     `average_color`, `kMaxRepeatedColorPoints`). A repeat whose period is zero or not finite, or whose repeats would make
+     more than 4,096 colour points (a period far below a pixel), is drawn as two points of one colour: css-images-3's
+     average of the same stops with the first moved to 0 and the last to 1 (spaced evenly when all sit at one offset),
+     integrated in premultiplied colour, hints not followed. Before, `repeat_color_points` added periods until the last
+     offset reached 1, so a zero period (`repeating-linear-gradient(red 50%, blue 50%)`) never ended: past 2 GB in a
+     second (61 GB before it was killed). `fork_test.cpp` checks the page's boxes: the four that cannot be drawn are
+     `#800080`, 10 px and 1 px stripes stay stripes.
+201. **A list marker outside its counter style's range is decimal** (`html_tag.cpp` `get_list_marker_text`):
+     css-counter-styles gives lower-roman and upper-roman 1 to 3999 and the alphabetic styles (latin, alpha, greek) 1
+     and up. Roman numerals repeated `m` per thousand, so `<ol start=2000000000>` made markers of two million letters,
+     measured and drawn on every layout; the alphabetic styles drew nothing for 0 or below. `fork_test.cpp` checks
+     `2000000000.`, `mmmcmxcix.`, `4000.`, `0.`, `-2.` and `AB.`.
+202. **A layout budget** (`document.h` `set_layout_budget`, `charge_layout`, `layouts_fresh`, `layout_over_budget`;
+     `document.cpp` `render`; `render_item.cpp` `render`, `measure`). Each `render()` counts the boxes laid out afresh
+     (`render_item::render` past its cache, a measurement included); past the budget every further box returns at
+     once, laid out by nothing and cached by nothing, until the next `render()`. 0 (the default) is no budget.
+     WidgetRuntime sets 100,000 + 50 per element, upstream's bound (`RenderTree::layOut`), and stops the widget past it.
+     A box that measures its children several times and caches two measurements repeats the work at every level of
+     nested flex, grid or table boxes: 40 nested flex boxes, 2^40 layouts, never ended. The heaviest corpus document
+     lays out 5,163 boxes, 4.5% of its budget (`RenderCorpusTests` prints it and requires under 10%).
+203. **A value past 16,384 tokens after `var()` substitution is invalid at computed-value time** (`style.cpp`
+     `resolve_vars`, `kMaxSubstitutedTokens`, `substituted_tokens`; `style::subst_vars`), css-variables' long variables,
+     upstream's cap. The count covers nested blocks and is checked before each splice is copied, so a value that would
+     pass it is never built. A custom property whose `var()` does not resolve (past the cap, none and no fallback, a
+     cycle) is the guaranteed-invalid value, stored as `initial` (edit 33), so a `var()` reading it takes its fallback
+     at once: edit 57 kept its tokens, and each reader repeated the failing substitution. A refusal of the style-byte
+     budget still drops the declaration (edit 21). Before, nine properties each referring to the one before ten times
+     (10^9 tokens) were spliced until the document's 16 MB style budget refused, which dropped the declaration instead
+     of taking its fallback and cut the whole document. `fork_test.cpp` checks the page's `#fallback` (120 px) and
+     `#unset` (margin 0), a reader of an invalid property taking its fallback, and no style-budget hit; the doubling
+     chains of `testVarSplicesAreBudgeted` and WidgetRuntime's `testDeclarationAmplificationIsMeasured` are now invalid
+     at `--a1` and reach no budget.
+
 ## The iOS font resolver
 
 `ResolveFont`'s twin keeps the macOS resolution order and generic-family names verbatim: each

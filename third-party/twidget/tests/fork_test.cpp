@@ -34,6 +34,13 @@ struct GradientContainer : litehtml_test::TestContainer {
     }
     void draw_linear_gradient(litehtml::uint_ptr, const litehtml::background_layer&, const litehtml::background_layer::linear_gradient& g) override { record(g); }
     void draw_conic_gradient(litehtml::uint_ptr, const litehtml::background_layer&, const litehtml::background_layer::conic_gradient& g) override { record(g); }
+    void draw_radial_gradient(litehtml::uint_ptr, const litehtml::background_layer&, const litehtml::background_layer::radial_gradient& g) override { record(g); }
+};
+
+// Records the text of every draw_text call (a list marker's text included).
+struct TextContainer : litehtml_test::TestContainer {
+    std::vector<std::string> texts;
+    void draw_text(litehtml::uint_ptr, const char* text, litehtml::uint_ptr, litehtml::web_color, const litehtml::position&) override { texts.push_back(text); }
 };
 
 // Records the fill colour of every path the document draws, as "r,g,b" joined by spaces.
@@ -576,6 +583,98 @@ int main() {
         CHECK(float(g.y) == float(a.y) && float(g.bottom()) == float(d.bottom()) && float(g.width) == float(r1.width));
         litehtml::position none;
         CHECK(table && !table->part_placement(by_id(doc, "a").get(), none));
+    }
+
+    // Edit 200 (widget-sandbox v0.6.3, corpus/attacks/render-gradient-zero-period): a repeating gradient whose period is
+    // zero is its stops' average colour (css-images-3), and so is one whose repeats would make more than 4,096 colour
+    // points (a sub-pixel period). Unrolled, the zero period never ended and grew without bound.
+    {
+        GradientContainer g;
+        auto doc = litehtml_test::layout(g, "<body style='margin:0'>"
+            "<div style='width:300px;height:60px;background:repeating-linear-gradient(to right,red 50%,blue 50%)'></div>"
+            "<div style='width:300px;height:40px;background:repeating-radial-gradient(red 10px,blue 10px)'></div>"
+            "<div style='width:300px;height:40px;background:repeating-conic-gradient(red 90deg,blue 90deg)'></div>"
+            "<div style='width:300px;height:40px;background:repeating-linear-gradient(to right,red 0,red 0.001px,blue 0.001px,blue 0.002px)'></div>"
+            "<div style='width:300px;height:40px;background:repeating-linear-gradient(to right,red 0 10px,blue 10px 20px)'></div>"
+            "<div style='width:300px;height:40px;background:repeating-linear-gradient(to right,red 0 1px,blue 1px 2px)'></div>"
+            "</body>");
+        doc->draw(0, litehtml::pixel_t(0.0f), litehtml::pixel_t(0.0f), nullptr);
+        CHECK(g.stops.size() == 6);
+        for (size_t i = 0; i < 4 && i < g.stops.size(); i++) {
+            if (g.stops[i] != "0:128,0,128 1:128,0,128")
+                std::printf("  gradient %zu: %.200s\n", i, g.stops[i].c_str());
+            CHECK(g.stops[i] == "0:128,0,128 1:128,0,128");
+        }
+        // 10px stripes over 300px: 15 periods of four stops, drawn as stripes.
+        if (g.stops.size() > 4) {
+            CHECK(g.stops[4].find("255,0,0") != std::string::npos && g.stops[4].find("0,0,255") != std::string::npos);
+            CHECK(g.stops[4].size() < 4096);
+        }
+        // 1px stripes: 300 periods of four stops, under the cap, still stripes.
+        if (g.stops.size() > 5)
+            CHECK(g.stops[5].find("255,0,0") != std::string::npos && g.stops[5].find("128,0,128") == std::string::npos);
+    }
+
+    // Edit 201 (widget-sandbox v0.6.3, corpus/attacks/render-marker-huge-start): a list marker outside its counter
+    // style's range is decimal (css-counter-styles: roman 1 to 3999, the alphabetic styles 1 and up). Roman numerals
+    // of start=2000000000 were two million letters per marker.
+    {
+        TextContainer t;
+        auto doc = litehtml_test::layout(t, "<body style='margin:0'>"
+            "<ol start=2000000000 style='list-style-type:upper-roman'><li>a</li><li>b</li></ol>"
+            "<ol start=3998 style='list-style-type:lower-roman'><li>c</li><li>d</li><li>e</li></ol>"
+            "<ol start=0 style='list-style-type:lower-alpha'><li>f</li></ol>"
+            "<ol start=-2 style='list-style-type:lower-greek'><li>g</li></ol>"
+            "<ol start=28 style='list-style-type:upper-alpha'><li>h</li></ol>"
+            "</body>");
+        doc->draw(0, litehtml::pixel_t(0.0f), litehtml::pixel_t(0.0f), nullptr);
+        std::string markers;
+        for (const auto& text : t.texts) {
+            if (!text.empty() && text.back() == '.')
+                markers += (markers.empty() ? "" : " ") + text;
+        }
+        if (markers != "2000000000. 2000000001. mmmcmxcviii. mmmcmxcix. 4000. 0. -2. AB.")
+            std::printf("  markers: %.200s\n", markers.c_str());
+        CHECK(markers == "2000000000. 2000000001. mmmcmxcviii. mmmcmxcix. 4000. 0. -2. AB.");
+    }
+
+    // Edit 203 (widget-sandbox v0.6.3, corpus/attacks/render-var-expansion): a value past 16,384 tokens after var()
+    // substitution is invalid at computed-value time (css-variables' long variables), unbuilt: a custom property past it
+    // has the guaranteed-invalid value, so a var() reading it takes its fallback, and one with none leaves its
+    // declaration unset. So does a custom property that reads a missing one. Before, --a9's 10^9 tokens were spliced
+    // until the document's style-byte budget refused, which dropped the declaration and cut the document.
+    {
+        litehtml_test::TestContainer c;
+        std::string vars = ":root{--a0:1px;";
+        for (int level = 1; level <= 9; level++) {
+            vars += "--a" + std::to_string(level) + ":";
+            for (int k = 0; k < 10; k++)
+                vars += (k ? " " : "") + std::string("var(--a") + std::to_string(level - 1) + ")";
+            vars += ";";
+        }
+        vars += "--missing-reader:var(--nothing);--ok:var(--a3)}";
+        const auto started = std::chrono::steady_clock::now();
+        auto doc = litehtml_test::layout(c, "<style>" + vars + "</style><body style='margin:0'>"
+            "<div id=fallback style='width:var(--a9,120px);height:24px'></div>"
+            "<div id=unset style='margin-left:var(--a8);width:80px;height:24px'></div>"
+            "<div id=invalid style='width:var(--missing-reader,70px);height:10px'></div>"
+            "<div id=ok style='width:calc(var(--a0) * 0 + 40px);height:10px'></div>"
+            "</body>");
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        const auto fallback = by_id(doc, "fallback")->get_placement(), unset = by_id(doc, "unset")->get_placement();
+        const auto invalid = by_id(doc, "invalid")->get_placement(), ok = by_id(doc, "ok")->get_placement();
+        if (float(fallback.width) != 120.0f || float(unset.x) != 0.0f || float(invalid.width) != 70.0f)
+            std::printf("  var: fallback %g wide, unset at %g, invalid %g wide (%.1f ms)\n", float(fallback.width), float(unset.x),
+                        float(invalid.width), ms);
+        CHECK(float(fallback.width) == 120.0f);
+        CHECK(float(unset.x) == 0.0f && float(unset.width) == 80.0f);
+        CHECK(float(invalid.width) == 70.0f);
+        CHECK(float(ok.width) == 40.0f);
+        // The values the cap admits are charged (3.3 MB here, a 16,384-token value among them); the budget is not hit.
+        if (doc->style_bytes_limited())
+            std::printf("  var: %zu style bytes charged, limited\n", doc->style_bytes_charged());
+        CHECK(!doc->style_bytes_limited());
+        CHECK(ms < 2000.0);
     }
 
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }

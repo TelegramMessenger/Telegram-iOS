@@ -445,8 +445,10 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   a URL, only the decoded bytes of an accepted image; the placeholder is the one SVG it is ever handed. Nothing in the runtime or the libraries compiled into it opens a URL, a file or a socket:
   `testNoIOInTheRuntime` scans 313 source files for it (a text scan, not a proof: its known gaps are in M1b's carry-over, in `feature/message-widgets`' history),
   `testAttackCorpusLoadsNothing` runs every attack document (and checks that `regexp-delete-recompile`'s replace used
-  the recompiled pattern, QuickJS's RegExp deletion fix, widget-sandbox v0.6.1, and that `parser-scope-oob` compiles
-  and sums to 187, v0.6.2's parser scope fix) and `testLoadsAreRefused` pins each
+  the recompiled pattern, QuickJS's RegExp deletion fix, widget-sandbox v0.6.1, that `parser-scope-oob` compiles
+  and sums to 187, v0.6.2's parser scope fix, and what each of v0.6.3's `render-*` pages must draw or do: the nested
+  flex, grid and table boxes stop at the layout limit, the gradients and markers draw, the over-long variable takes its
+  fallback with the style budget untouched) and `testLoadsAreRefused` pins each
   path. The fork's SVG
   painter never loads an `<image>` (`testAttackCorpusLoadsNothing` prints that a nested `data:` image is not decoded).
 - **The tree is plain data and outlives its document.** A `LayerTree` holds no `Node*`, no litehtml pointer and no
@@ -1347,6 +1349,7 @@ reader select of the published layout, built on the widget's queue while its bub
 | A `data:` image's pixels | 1024² as its header claims (PNG, GIF, WebP, JPEG read from the decoded start), under both policies | `Host/DataImageSize.cpp`, `CSSPolicy` `imageSource` | the 48 px placeholder; unreadable bytes are a broken image | `MAX_IMAGE_PIXELS` (upstream's constant) |
 | Nodes (V4) | 50,000: the document node, every element, Text and Comment, rendered or not, a `<script>`'s children aside (the render walk's bound; compat's only node cap) | `kMaxRenderNodes` | the walk stops (`nodes`) | profile 1 `MAX_NODES` |
 | Document nodes (v0.6.0) | 2,000 elements, Texts and Comments in the document (a `<script>`'s Text included, the doctype not), compared when a batch is applied, before it is rendered (compat: none) | `Limits::documentNodes`, `RenderTree::checkDocumentNodes` (a walk, again only after operations) | a stop ("Node limit exceeded: N nodes in the document (max 2000)"); the published tree stays | `MAX_DOCUMENT_NODES` (`checkTotals`) |
+| Boxes laid out in one layout (v0.6.3) | 100,000 + 50 per element, counted by the litehtml fork in every layout of the build and the patches (a box laid out afresh, a measurement included; under every policy: a layout past it would not end). The heaviest corpus document lays out 5,163, 4.5% of its budget | twidget edit 202, `RenderTree::layOut` | a stop ("Layout limit exceeded: one layout laid out more than N boxes (max 100000 + 50 per element)", the `layout-limit` diagnostic); nothing of that layout is published | twidget's layout bound (`renderer-violation: layout limit`) |
 | Heavy boxes (v0.6.0) | 16 boxes with a blurred box-shadow, a filter, a backdrop-filter or opacity below 1 (a disabled or pressed `<button>`'s opacity aside), or a running animation of one of them; of them 2 with backdrop-filter (compat: not counted) | `Render/PaintPolicy` (the rule, ported), `PaintLedger`, `RenderTree::countPaint` | a stop ("Paint limit exceeded: 17 boxes with shadows, filters or transparency (max 16)" / "… N boxes with backdrop-filter (max 2)", the `paint-limit` / `backdrop-limit` diagnostic); the frame that passed it is the frozen one, drawn without the effects | `PAINT_HEAVY_BOXES`, `PAINT_BACKDROP_BOXES` (paint-policy.ts) |
 | A refused `<img src>` (V4) | the 48 × 48 placeholder, `twplaceholder:` | `WidgetContainer::kPlaceholderURL`, `placeholderSVG` | — | the reference's placeholder; the element loads at 48 × 48 |
 | `matchMedia` query (V4) | 1,024 UTF-16 units as written | `MediaQueries.h` `kMaxMatchMediaUnits` | `matches` is false | the reference host's query length |
