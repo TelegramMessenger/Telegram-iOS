@@ -261,7 +261,10 @@ Where each theorem is checked:
   arm) and `storeChanged` arrives; `differenceTooLong` and the reset; the legacy inputs; a store that holds its state
   from the first launch's commit on (getState and the first-launch reset); `launched` only to a new core; chain ends not
   taken. What stays trusted there: that the host writes what the model's reset commits write (differential test 2, both
-  resets) and starts its other machines where the model does (`LeanSyncCoreHostTests`). The rows for
+  resets) and starts its other machines where the model does (`LeanSyncCoreHostTests`). Not covered yet: pinned
+  chats and the archive in the reset's page. The model's page is the `resetPage` most recent tops, while the host's
+  lists every pinned chat first (`getPinnedDialogs`) and writes the archive's first page; the worlds hold no pin or
+  archived chat, and neither differential test reaches one. The rows for
   AUTH_KEY_DUPLICATED, flood waits and definite errors, `withQts`/`withSeq`/`withDate`/`updatePts` groups, web-page
   records, `launched` to a running core, a taken chain end and `channelResetsEnded`, and the reset's
   `dialogsNotModified` and stale-answer restart (a first launch's too) are checked only by the `#guard`s in
