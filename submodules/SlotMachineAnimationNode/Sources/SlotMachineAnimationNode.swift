@@ -266,7 +266,7 @@ class DiceAnimatedStickerNode: ASDisplayNode {
     public var trackStack: [ManagedAnimationItem] = []
     public var didTryAdvancingState = false
     
-    /// Whether the reel moves or is about to: a still frame (a reel set to its value at once) does not count.
+    /// Whether the reel moves or is about to: a `.still` item (a reel set to its value at once) does not count.
     var isAnimating: Bool {
         if self.trackStack.contains(where: { !$0.isStill }) {
             return true

@@ -167,9 +167,10 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
     private var forceStopAnimations = false
     
     // A dice's rolls besides the one a sent dice makes to the server's value (`ChatDiceRollPolicy`): whether it is on
-    // screen, to roll each time it comes on, and whether the last roll was such a replay, which must not set off the
-    // sent dice's win effect again.
+    // screen, to roll each time it comes on, the appearance whose roll is pending, and whether the last roll was such a
+    // replay, which must not set off the sent dice's win effect again.
     private var diceIsOnScreen = false
+    private var diceAppearance = 0
     private var isReplayingDice = false
     
     private var hapticFeedback: HapticFeedback?
@@ -673,10 +674,20 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
         
         let isPlaying = self.visibilityStatus == true && !self.forceStopAnimations
         
-        if self.telegramDice != nil, self.diceIsOnScreen != isPlaying {
-            self.diceIsOnScreen = isPlaying
-            if isPlaying {
-                self.rollDice(.appearance)
+        // On screen, not in focus: closing a sheet or the media viewer over the chat is no appearance. A roll draws on
+        // the main thread, so it waits for the dice to stay on screen a moment, which a dice a fast scroll only passes
+        // does not.
+        if self.telegramDice != nil, self.diceIsOnScreen != (self.visibilityStatus == true) {
+            self.diceIsOnScreen = self.visibilityStatus == true
+            self.diceAppearance += 1
+            if self.diceIsOnScreen {
+                let appearance = self.diceAppearance
+                Queue.mainQueue().after(0.4, { [weak self] in
+                    guard let self, self.diceAppearance == appearance else {
+                        return
+                    }
+                    self.rollDice(.appearance)
+                })
             }
         }
         

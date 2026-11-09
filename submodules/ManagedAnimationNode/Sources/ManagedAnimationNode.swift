@@ -142,7 +142,7 @@ public struct ManagedAnimationItem {
 }
 
 public extension ManagedAnimationItem {
-    /// One frame held, which shows no motion however long it is held.
+    /// A `.still` item: one frame held, which shows no motion however long it is held.
     var isStill: Bool {
         if !self.loop, let frames = self.frames, case .still = frames {
             return true
@@ -168,7 +168,7 @@ open class ManagedAnimationNode: ASDisplayNode {
     
     private var isPlayingItem = false
     
-    /// Whether an item that moves is playing or queued: false once the last one has played out, and for a still frame.
+    /// Whether an item that moves is playing or queued: false once the last one has played out, and for a `.still` item.
     public var isAnimating: Bool {
         if self.trackStack.contains(where: { !$0.isStill }) {
             return true

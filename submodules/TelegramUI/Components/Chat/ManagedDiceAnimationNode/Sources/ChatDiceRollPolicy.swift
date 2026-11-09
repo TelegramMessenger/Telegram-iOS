@@ -4,7 +4,7 @@ import Foundation
 public enum ChatDiceRollTrigger {
     /// The message came in while the chat was open.
     case arrival
-    /// The message came on screen: the chat opened, it was scrolled back into view, or sticker animations were resumed.
+    /// The message came on screen: the chat opened, or it was scrolled back into view.
     case appearance
     /// The message was tapped.
     case tap
@@ -21,7 +21,7 @@ public enum ChatDiceRollPolicy {
     /// besides showing the dice tooltip.
     public static let rollsOnAppearance = true
     public static let rollsOnTap = true
-
+    
     public static func shouldRoll(
         _ trigger: ChatDiceRollTrigger,
         value: Int32?,
