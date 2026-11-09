@@ -382,7 +382,7 @@ final class ChatInputContentModelTests: XCTestCase {
         XCTAssertFalse(content.isEntityExpressible(options: [.quotesRequireRichContent]))
     }
 
-    /// With `.quotesRequireRichContent`, a non-collapsed flat single-paragraph `.blockQuote` is no longer
+    /// With `.quotesRequireRichContent`, a flat single-paragraph `.blockQuote` is no longer
     /// entity-expressible — so quote-bearing content routes onto the rich (InstantPage) path — while a plain /
     /// code-only content stays entity-expressible. A flat collapsed `.blockQuote` is entity-expressible by
     /// default (the entity carries the fold) and, like any quote, not with the option.

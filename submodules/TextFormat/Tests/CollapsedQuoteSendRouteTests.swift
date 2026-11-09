@@ -67,6 +67,18 @@ final class CollapsedQuoteSendRouteTests: XCTestCase {
         ])
     }
 
+    /// A collapsed quote loaded back from its entities (a `.textEntities` draft restore, a sent message
+    /// opened for editing) is the same flat collapsed quote, not a quote nested in a quote: the nested
+    /// form is not entity-expressible and would latch the composer to the native editor again.
+    func test_collapsedQuoteReloadedFromEntities_isTheSameFlatCollapsedQuote() {
+        let content = chatInputContent(from: legacyCollapsedInput())
+        let sent = chatComposerTextMessages(effectiveInputText: expandedInputStateAttributedString(attributedString(from: content))).pieces[0]
+        let reloaded = chatInputContent(from: chatInputStateStringWithAppliedEntities(sent.text.string, entities: sent.entities))
+        XCTAssertEqual(reloaded, content)
+        XCTAssertTrue(reloaded.isEntityExpressible())
+        XCTAssertEqual(sentEntities(reloaded), sent.entities)
+    }
+
     /// The entity blockquote holds one level of flat text and no author: a collapsed quote beyond that
     /// still needs the rich path.
     func test_collapsedQuoteTheEntitySetCannotExpress_staysRich() {

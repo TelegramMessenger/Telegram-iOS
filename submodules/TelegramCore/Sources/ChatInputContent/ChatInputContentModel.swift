@@ -264,7 +264,8 @@ public struct ChatInputContent: Equatable {
 
         /// Treat a blockquote as NOT entity-expressible, so quote-bearing content is routed onto the rich
         /// (InstantPage) path even though message entities could represent it.
-        /// The default (no options) keeps a flat non-collapsed single-paragraph blockquote entity-expressible.
+        /// The default (no options) keeps a flat blockquote (body paragraphs, no author), collapsed or not,
+        /// entity-expressible.
         public static let quotesRequireRichContent = EntityExpressibleOptions(rawValue: 1 << 0)
     }
 

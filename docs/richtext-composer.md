@@ -93,10 +93,10 @@ Conversions:
   crashed at `AdaptedPostboxEncoder.swift:94` when a draft containing a `.media` block was persisted (it is
   encoded by `ChatInputMedia.encode(to:)`) — fixed by giving it the same custom keyed Codable.
 
-`isEntityExpressible(options:)` is the routing switch: text / quote / collapsed-quote / code / mention / date /
-custom-emoji-in-body are entity-expressible (normal text+entities path); heading / list / table / media are
-not (→ structured `.instantPage` path). The `EntityExpressibleOptions` bag narrows this: with
-`.quotesRequireRichContent`, a `.quote` paragraph and a `.collapsedQuote` are treated as NOT entity-expressible,
+`isEntityExpressible(options:)` is the routing switch: text / a flat `.blockQuote` (body paragraphs, no author),
+collapsed or not / code / mention / date / custom-emoji-in-body are entity-expressible (normal text+entities path);
+heading / list / table / media are not (→ structured `.instantPage` path). The `EntityExpressibleOptions` bag
+narrows this: with `.quotesRequireRichContent`, any `.blockQuote` is treated as NOT entity-expressible,
 so quote-bearing content routes onto the rich path even though entities could represent it (opted into by the
 send-options preview and the attachment-menu rich-editor send — see §5).
 
