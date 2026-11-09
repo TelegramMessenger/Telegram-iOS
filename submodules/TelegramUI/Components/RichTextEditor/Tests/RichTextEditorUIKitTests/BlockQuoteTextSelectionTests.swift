@@ -81,19 +81,35 @@ final class BlockQuoteTextSelectionTests: XCTestCase {
         XCTAssertEqual(v.selTo, r.globalStart + 11, "\"line\"")
     }
 
-    /// Dragging the selection's end handle out of the quote, and its start handle out of the other side.
-    func testASelectionInsideTheQuoteExtendsAcrossItsBoundary() {
+    /// The handle pan's `.began` → `.changed` path (`handleSelectionHandlePan`): grab an endpoint at its caret, then
+    /// move the touch.
+    private func drag(_ v: DocumentCanvasView, from: Int, to point: CGPoint) {
+        let grab = v.caretRect(for: DocumentTextPosition(from))
+        let grabPoint = CGPoint(x: grab.midX, y: grab.midY)
+        guard let end = v.nearerSelectionEndpoint(toGlobal: from) else { return XCTFail("no endpoint at \(from)") }
+        v.captureSelectionDragOffset(endpoint: end, touch: grabPoint)
+        let target = v.selectionDragPosition(forTouch: point)
+        if end == .anchor { v.setSelectionAnchor(global: target) } else { v.setSelectionHead(global: target) }
+    }
+
+    /// Dragging the selected word's end handle out of the quote to the line below, then its start handle out to the
+    /// line above: the selection spans the quote, and its highlight covers both quote lines.
+    func testDraggingTheHandlesOutOfTheQuoteSelectsAcrossIt() {
         let v = canvas()
-        let q = region(v, "q2")
-        let intro = region(v, "i")
-        let outro = region(v, "o")
-        v.selectWord(at: q.globalStart + 2)
-        XCTAssertEqual(v.selectionDragPosition(forTouch: point(v, outro, offset: 5)), outro.globalStart + 5)
-        XCTAssertEqual(v.selectionDragPosition(forTouch: point(v, intro, offset: 3)), intro.globalStart + 3)
-        v.setSelectionForTesting(anchor: intro.globalStart + 3, head: outro.globalStart + 5)
+        let q1 = region(v, "q1"), q2 = region(v, "q2")
+        let intro = region(v, "i"), outro = region(v, "o")
+        v.selectWord(at: q2.globalStart + 2)
+        drag(v, from: v.selTo, to: point(v, outro, offset: 5))
+        XCTAssertEqual(v.selFrom, q2.globalStart)
+        XCTAssertEqual(v.selTo, outro.globalStart + 5)
+        drag(v, from: v.selFrom, to: point(v, intro, offset: 3))
         XCTAssertEqual(v.selFrom, intro.globalStart + 3)
         XCTAssertEqual(v.selTo, outro.globalStart + 5)
-        XCTAssertFalse(v.selectionRects(globalFrom: v.selFrom, globalTo: v.selTo).isEmpty)
+        let highlight = v.selectionRects(globalFrom: v.selFrom, globalTo: v.selTo)
+        for (name, r) in [("First line", q1), ("Second line", q2)] {
+            let line = v.caretRect(for: DocumentTextPosition(r.globalStart + 1))
+            XCTAssertTrue(highlight.contains { $0.intersects(line) }, "the highlight covers \(name)")
+        }
     }
 }
 #endif

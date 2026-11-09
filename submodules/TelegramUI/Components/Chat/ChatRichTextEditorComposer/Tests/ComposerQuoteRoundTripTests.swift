@@ -3,6 +3,7 @@ import Foundation
 import TelegramCore
 import TextFormat
 import RichTextEditorCore
+import RichTextEditorUIKit
 @testable import ChatRichTextEditorComposer
 
 /// A quote keeps exactly one level through the composer's hand-offs (issue #199): the plain field's text →
@@ -76,8 +77,17 @@ final class ComposerQuoteRoundTripTests: XCTestCase {
         XCTAssertEqual(editorShape.depth, 1, "\(name): content → editor", file: file, line: line)
         XCTAssertEqual(editorShape.count, 1, "\(name): content → editor", file: file, line: line)
 
+        // The editor holds it (`RichTextAttachmentScreen` sets `editor.document` and reads it back on sync and send):
+        // the canvas rebuilds the document from its boxes.
+        let editor = RichTextEditorView(frame: CGRect(x: 0.0, y: 0.0, width: 320.0, height: 600.0))
+        editor.document = document
+        editor.layoutIfNeeded()
+        let edited = editor.document
+        XCTAssertEqual(self.documentQuoteShape(edited.blocks).depth, 1, "\(name): editor", file: file, line: line)
+        XCTAssertEqual(self.documentQuoteShape(edited.blocks).count, 1, "\(name): editor", file: file, line: line)
+
         // Closing it: the editor's document back to the field.
-        let back = chatInputContent(fromDocument: document, media: media, emojiFiles: emojiFiles)
+        let back = chatInputContent(fromDocument: edited, media: media, emojiFiles: emojiFiles)
         XCTAssertEqual(back, content, "\(name): editor → content", file: file, line: line)
         let backField = chatInputContent(from: attributedString(from: back))
         XCTAssertEqual(backField, content, "\(name): content → field → content", file: file, line: line)
