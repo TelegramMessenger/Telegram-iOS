@@ -77,8 +77,9 @@ never a chat's first population, older history loading in, a pass without it (an
 messages included) or the fast send.
 
 `//submodules/TelegramUI/Components/Chat/ManagedDiceAnimationNode:ManagedDiceAnimationNodeTests` covers
-`ChatDiceRollPolicy`, when a dice message (🎲 🎯 🏀 ⚽ 🎳 🎰) rolls to its value, after Telegram Android: a received one
-when it arrives or is first seen unread (Android's `wasUnread`), unless sticker animations are stopped; not again when it
+`ChatDiceRollPolicy`, when a dice message (🎲 🎯 🏀 ⚽ 🎳 🎰) rolls to its value, after Telegram Android: one that arrives
+(received, or sent from another device unless forwarded) or a received one first seen unread (Android's `wasUnread`,
+`isUnseen`), unless sticker animations are stopped; not again when it
 comes back on screen or its chat is opened again, nor on a tap (the tooltip only), and never in a loop. Never without
 its value (a sent dice rolls to the server's on its own), never over a roll still running. Replaying on appearance and
 on a tap are its two product constants, off.

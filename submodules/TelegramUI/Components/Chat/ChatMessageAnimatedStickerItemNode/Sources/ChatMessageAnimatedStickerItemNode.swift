@@ -685,6 +685,10 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
                 self.diceIsOnScreen = self.visibilityStatus == true
                 self.diceAppearance += 1
                 self.diceSettledOnScreen = false
+                if !self.diceIsOnScreen {
+                    // Not to be played on a later resume while it is back on screen.
+                    self.diceHeldBackRoll = nil
+                }
                 if self.diceIsOnScreen {
                     let appearance = self.diceAppearance
                     Queue.mainQueue().after(0.4, { [weak self] in
@@ -3156,20 +3160,23 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
             return
         }
         let isIncoming = item.message.effectivelyIncoming(item.context.account.peerId)
-        // Unseen as the one-time sticker effects are: received unread, read in this visit to the chat, not yet played.
-        var isUnseen = false
-        if item.message.flags.contains(.Incoming), let unreadRange = item.controllerInteraction.unreadMessageRange[UnreadMessageRangeKey(peerId: item.message.id.peerId, namespace: item.message.id.namespace)], unreadRange.contains(item.message.id.id) {
-            isUnseen = !item.controllerInteraction.seenOneTimeAnimatedMedia.contains(item.message.id)
-        }
-        guard ChatDiceRollPolicy.shouldRoll(trigger, value: value, isIncoming: isIncoming, isUnseen: isUnseen, isAnimating: isAnimating, animationsStopped: self.forceStopAnimations) else {
-            if self.forceStopAnimations, ChatDiceRollPolicy.shouldRoll(trigger, value: value, isIncoming: isIncoming, isUnseen: isUnseen, isAnimating: isAnimating, animationsStopped: false) {
+        let isForwarded = item.message.forwardInfo != nil
+        let isUnseen = ChatDiceRollPolicy.isUnseen(
+            isIncoming: item.message.flags.contains(.Incoming),
+            messageId: item.message.id.id,
+            unreadRange: item.controllerInteraction.unreadMessageRange[UnreadMessageRangeKey(peerId: item.message.id.peerId, namespace: item.message.id.namespace)],
+            alreadyRolled: item.controllerInteraction.seenOneTimeAnimatedMedia.contains(item.message.id)
+        )
+        guard ChatDiceRollPolicy.shouldRoll(trigger, value: value, isIncoming: isIncoming, isForwarded: isForwarded, isUnseen: isUnseen, isAnimating: isAnimating, animationsStopped: self.forceStopAnimations) else {
+            if self.forceStopAnimations, ChatDiceRollPolicy.shouldRoll(trigger, value: value, isIncoming: isIncoming, isForwarded: isForwarded, isUnseen: isUnseen, isAnimating: isAnimating, animationsStopped: false) {
                 self.diceHeldBackRoll = trigger
             }
             return
         }
         self.diceHeldBackRoll = nil
         item.controllerInteraction.seenOneTimeAnimatedMedia.insert(item.message.id)
-        self.isReplayingDice = true
+        // A dice sent from another device that comes in is the sent roll there, win effect included (as on Android).
+        self.isReplayingDice = trigger != .arrival
         if let diceNode = self.animationNode as? ManagedDiceAnimationNode {
             diceNode.setState(.rolling)
             diceNode.setState(.value(value, false))
