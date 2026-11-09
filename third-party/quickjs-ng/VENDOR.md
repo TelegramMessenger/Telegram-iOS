@@ -36,7 +36,7 @@ css-tree, recursed deeply; a widget's own script can too).
 
 ## Changes
 
-Re-apply these after taking a newer upstream; the diff above shows them.
+Re-apply these after taking a newer upstream; the diff above shows them (change 13 until upstream takes a fix).
 
 1. **The interrupt poll every 100 operations** (2026-10-14, the message-widgets final review's R1). **Reverted
    2026-10-30** (the CPU-clock limits plan, Task 2): the widget's limits are widget-sandbox's, on the thread CPU clock,
@@ -247,3 +247,20 @@ Re-apply these after taking a newer upstream; the diff above shows them.
     - Pinned by `tests/quickjs_host_test.c`, `test_dumps_never_follow_ndebug`: in the suite's default build (no
       `NDEBUG`) `JS_SetDumpFlags(rt, ~0)` keeps nothing and `JS_GetDumpFlags` answers 0, which is what both do with the
       dumps compiled out. Before the change it answered the 24 bits of the flags field (the RED run).
+13. **A class constructor is patched only into reserved bytecode** (2026-11-09, found checking TelegramMessenger/quickjs
+    `09bb809`, widget-sandbox v0.6.2; upstream's and quickjs-ng's master still have the bug).
+    - What: `js_parse_class` reserves four bytes for the constructor's constant-pool index (`emit_u32` after
+      `OP_push_const`, at `ctor_cpool_offset`) and patches them with `put_u32` once the class body is parsed. It now
+      fails the parse when the function's bytecode buffer recorded an allocation failure (`fd->byte_code.error`)
+      instead of patching.
+    - Why: a failed `emit_u32` (the buffer could not grow under the memory limit) leaves `ctor_cpool_offset` at the
+      buffer's end, so the patch wrote four bytes past it: a heap write out of bounds, in reach of a compile that
+      runs out of memory, the class of bug v0.6.2's `push_scope` fix closed. ASan found it with upstream's own sweep at
+      1 KB steps (its 48 KB step misses it), on pristine `09bb809` too.
+    - Pinned by `tests/quickjs_host_test.c`, `test_parser_out_of_memory`: upstream's scope-heavy program compiled
+      under every memory ceiling 1 KB apart, from none to enough, with a guard allocator that follows each large block
+      with guard bytes; 17 were overwritten before the change (the RED run), none after. An ASan build of the same
+      sweep (default allocator, 1 KB and 256 B steps) is clean.
+    - Left alone: under the same sweep the parser sometimes reports a wrong error for memory (a `SyntaxError`, or an
+      exception with none pending) instead of "out of memory". No memory is corrupted; the runtime reports it as the
+      script's error (`Runtime::runScript`) and the widget's next allocation meets the limit.

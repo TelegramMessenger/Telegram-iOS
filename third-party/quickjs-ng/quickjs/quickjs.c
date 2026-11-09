@@ -26946,6 +26946,10 @@ static __exception int js_parse_class(JSParseState *s, bool is_class_expr,
             goto fail;
     }
     /* patch the constant pool index for the constructor */
+    /* Fork change 13 (VENDOR.md): the emit_u32 that reserved these four bytes may have failed for memory, leaving
+       ctor_cpool_offset at the end of the buffer: patch only bytes that were reserved. */
+    if (fd->byte_code.error)
+        goto fail;
     put_u32(fd->byte_code.buf + ctor_cpool_offset, ctor_fd->parent_cpool_idx);
 
     /* store the class source code in the constructor. */

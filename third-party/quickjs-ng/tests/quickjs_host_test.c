@@ -1,4 +1,4 @@
-// Fork changes 3-12 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a host-class global object, host time and randomness, an uncatchable error through a Promise executor, a host hook at the memory limit, the host's stop, the loaded-module walks charged, no dumps without an explicit opt-in.
+// Fork changes 3-13 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a host-class global object, host time and randomness, an uncatchable error through a Promise executor, a host hook at the memory limit, the host's stop, the loaded-module walks charged, no dumps without an explicit opt-in, a class constructor patched only into reserved bytecode.
 #include "quickjs.h"
 
 #include <stdint.h>
@@ -987,6 +987,129 @@ static void test_dumps_never_follow_ndebug(void)
     JS_FreeRuntime(rt);
 }
 
+/* Fork change 13: a class's constructor index is patched into the bytecode only when the emit that reserved its slot
+   succeeded. js_parse_class reserves four bytes after OP_push_const (emit_u32) and patches them once the class body is
+   parsed (put_u32 at ctor_cpool_offset); when the parser's allocation for that emit failed under the memory limit, the
+   buffer never grew and the patch wrote four bytes past its end. The guard allocator below follows every block the
+   runtime's malloc functions hand out (the large ones; the slabs' small blocks are not seen) with guard bytes, checked
+   when the block is resized or freed. A scope-heavy program (upstream's sweep for TelegramMessenger/quickjs 09bb809's
+   push_scope fix, whose 48 KB step missed this) is compiled under every memory ceiling from none to enough, 1 KB
+   apart: each either fails or compiles, and no guard is touched (17 were before the change). */
+typedef struct {
+    size_t size;
+    size_t pad; /* keeps the block 16-byte aligned */
+} GuardHeader;
+enum { kGuardBytes = 16, kGuardByte = 0xa5 };
+static int guard_breaches = 0;
+
+static unsigned char *guard_base(const void *ptr)
+{
+    return (unsigned char *)ptr - sizeof(GuardHeader);
+}
+
+static void guard_check(const void *ptr)
+{
+    const unsigned char *base = guard_base(ptr);
+    const unsigned char *guard = base + sizeof(GuardHeader) + ((const GuardHeader *)base)->size;
+    for (int i = 0; i < kGuardBytes; i++) {
+        if (guard[i] != kGuardByte) {
+            guard_breaches++;
+            return;
+        }
+    }
+}
+
+static void *guard_place(unsigned char *base, size_t size)
+{
+    if (!base)
+        return NULL;
+    ((GuardHeader *)base)->size = size;
+    memset(base + sizeof(GuardHeader) + size, kGuardByte, kGuardBytes);
+    return base + sizeof(GuardHeader);
+}
+
+static void *guard_malloc(void *opaque, size_t size)
+{
+    (void)opaque;
+    return guard_place(malloc(sizeof(GuardHeader) + size + kGuardBytes), size);
+}
+
+static void *guard_calloc(void *opaque, size_t count, size_t size)
+{
+    void *ptr = guard_malloc(opaque, count * size);
+    if (ptr)
+        memset(ptr, 0, count * size);
+    return ptr;
+}
+
+static void guard_free(void *opaque, void *ptr)
+{
+    (void)opaque;
+    if (!ptr)
+        return;
+    guard_check(ptr);
+    free(guard_base(ptr));
+}
+
+static void *guard_realloc(void *opaque, void *ptr, size_t size)
+{
+    if (!ptr)
+        return guard_malloc(opaque, size);
+    guard_check(ptr);
+    return guard_place(realloc(guard_base(ptr), sizeof(GuardHeader) + size + kGuardBytes), size);
+}
+
+static size_t guard_usable_size(const void *ptr)
+{
+    return ((const GuardHeader *)guard_base(ptr))->size;
+}
+
+static void test_parser_out_of_memory(void)
+{
+    static const JSMallocFunctions guarded = {guard_calloc, guard_malloc, guard_free, guard_realloc, guard_usable_size};
+    static char src[1 << 16];
+    size_t len = 0;
+    for (int unit = 0; unit < 48; unit++) {
+        int n = snprintf(src + len, sizeof(src) - len,
+            "{let a=0;if(a){let b=1;}for(let i=0;i<1;i++){let c=i;}"
+            "for(const z of[0]){let q=z;}try{let d=2;}catch(e){let f=3;}"
+            "switch(a){case 0:{let g=4;}}with({}){let w=0;}}\n"
+            "function fn%d(){let h=0;{let k=1;}return h;}\n"
+            "class C%d{#p=0;m(){let x=0;}static{let y=1;}}\n"
+            "class D%d extends C%d{}\n",
+            unit, unit, unit, unit);
+        CHECK(n > 0 && (size_t)n < sizeof(src) - len);
+        len += (size_t)n;
+    }
+    int failed = 0;
+    int compiled = 0;
+    guard_breaches = 0;
+    for (size_t headroom = 0; headroom < ((size_t)4 << 20) && !compiled; headroom += 1024) {
+        JSRuntime *rt = JS_NewRuntime2(&guarded, NULL);
+        JSContext *ctx = JS_NewContext(rt);
+        JSMemoryUsage stats;
+        JS_ComputeMemoryUsage(rt, &stats);
+        JS_SetMemoryLimit(rt, (size_t)stats.malloc_size + headroom);
+        JSValue ret = JS_Eval(ctx, src, len, "<scopes>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+        if (JS_IsException(ret)) {
+            failed++;
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            compiled++;
+        }
+        JS_SetMemoryLimit(rt, 0);
+        JS_FreeValue(ctx, ret);
+        JS_FreeContext(ctx);
+        JS_FreeRuntime(rt);
+    }
+    /* Not vacuous: the sweep failed under the low ceilings and compiled once there was enough. */
+    CHECK(failed > 100);
+    CHECK(compiled == 1);
+    if (guard_breaches)
+        printf("  %d guard breach(es) over %d failed compiles\n", guard_breaches, failed);
+    CHECK(guard_breaches == 0);
+}
+
 int main(void)
 {
     test_host_autoinit();
@@ -1002,6 +1125,7 @@ int main(void)
     test_stopped_prepare_stack_trace();
     test_stopped_disposal();
     test_dumps_never_follow_ndebug();
+    test_parser_out_of_memory();
     if (failures) {
         printf("%d failure(s)\n", failures);
         return 1;
