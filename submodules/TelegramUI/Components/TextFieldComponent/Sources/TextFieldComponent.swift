@@ -173,8 +173,9 @@ public final class TextFieldComponent: Component {
     public let present: (ViewController) -> Void
     public let paste: (PasteData) -> Void
     public let returnKeyAction: (() -> Void)?
-    /// For a field whose Return types a new line (no `returnKeyAction`): what a hardware ⌘Return does. Setting it also
-    /// makes a plain hardware Return type a new line, which the text view's Return key command would otherwise swallow.
+    /// For a field whose Return types a new line: what a hardware ⌘Return does (ignored while `returnKeyAction` is set).
+    /// Setting it also makes a plain hardware Return type a new line, which the text view's Return key command would
+    /// otherwise swallow.
     public let commandReturnKeyAction: (() -> Void)?
     public let backspaceKeyAction: (() -> Void)?
     
@@ -314,6 +315,9 @@ public final class TextFieldComponent: Component {
             return false
         }
         if lhs.returnKeyType != rhs.returnKeyType {
+            return false
+        }
+        if (lhs.commandReturnKeyAction == nil) != (rhs.commandReturnKeyAction == nil) {
             return false
         }
         if lhs.keyboardType != rhs.keyboardType {
