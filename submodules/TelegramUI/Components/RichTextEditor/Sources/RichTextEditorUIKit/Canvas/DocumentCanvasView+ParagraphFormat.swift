@@ -203,7 +203,13 @@ extension DocumentCanvasView {
     /// quote that is all the document holds. The composer's Format ▸ Quote.
     func toggleBlockQuote() {
         let lo = min(selFrom, selTo), hi = max(selFrom, selTo)
-        let touched = allLeafRegions().filter { lo <= $0.globalStart + $0.length && hi >= $0.globalStart }
+        // Nothing in a table cell, as `wrapInBlockQuote` refuses there.
+        guard !isInsideTable(lo), !isInsideTable(hi) else { return }
+        // A range's end is exclusive (a caret's is not): lines selected up to the start of the next line, as
+        // Shift+→ at a line's end or a handle at the next line's left edge leaves them, do not touch that line.
+        let touched = allLeafRegions().filter {
+            lo <= $0.globalStart + $0.length && (lo == hi ? hi >= $0.globalStart : hi > $0.globalStart)
+        }
         guard let first = touched.first, let last = touched.last,
               let quote = enclosingBlockQuote(at: first.globalStart),
               let lastQuote = enclosingBlockQuote(at: last.globalStart),

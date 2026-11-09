@@ -67,6 +67,27 @@ final class BlockQuoteToggleTests: XCTestCase {
         XCTAssertEqual(depth(c.currentBlocks()), 1, "\(c.currentBlocks())")
     }
 
+    /// A selection of the quote's lines that ends at the start of the next line (Shift+→ at the quote's end, a handle
+    /// dropped at the next line's left edge) touches only the quote: the end of a range is exclusive.
+    func test_selectionEndingAtTheNextLinesStart_removesTheQuote() {
+        let c = quoted()
+        let q1 = region(c, "q1"), outro = region(c, "o")
+        c.setSelectionForTesting(anchor: q1.globalStart, head: outro.globalStart)
+        c.toggleBlockQuote()
+        XCTAssertEqual(depth(c.currentBlocks()), 0, "\(c.currentBlocks())")
+    }
+
+    /// Inside a table cell (in a quote) Quote does nothing, as `wrapInBlockQuote` does there.
+    func test_caretInATableCellInAQuote_changesNothing() {
+        let cell = Cell(id: BlockID("c"), blocks: [para("cp", "Cell")])
+        let table = Block.table(TableBlock(id: BlockID("t"), columns: [ColumnSpec(width: 200)], rows: [Row(id: BlockID("r"), cells: [cell])]))
+        let c = canvas([.blockQuote(BlockQuote(id: BlockID("q"), children: [para("q1", "Line"), table], collapsed: false))])
+        let r = region(c, "cp")
+        c.setSelectionForTesting(anchor: r.globalStart + 1, head: r.globalStart + 1)
+        c.toggleBlockQuote()
+        XCTAssertEqual(depth(c.currentBlocks()), 1, "\(c.currentBlocks())")
+    }
+
     /// A selection from plain text into a quote wraps: it is not all in one quote.
     func test_selectionFromPlainTextIntoAQuote_wraps() {
         let c = quoted()
