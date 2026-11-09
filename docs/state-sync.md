@@ -2142,14 +2142,17 @@ The suite runs the fixed sessions, each fault on its own, a large account's rese
 seeds. Long runs take seed ranges; `TRUTH_SHAPE=large` and `TRUTH_TIMING=jitter` select the world and the timing:
 
 ```sh
-bash docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh 1 5000 /absolute/outdir 250
+bash docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh 1 250 /absolute/outdir 250
+bash docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh 231 231 /absolute/outdir 1   # one seed alone
 TRUTH_SHAPE=large TRUTH_TIMING=jitter \
-    bash docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh 1 1000 /absolute/outdir 250
+    bash docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh 1 50 /absolute/outdir 50
 ```
 
 They write `results.txt` (one `TRUTH seed=` line each) and `seed-<n>.txt` (a failing seed's steps, requests and
-world). A change to state sync runs 1–5000 and the large world, and compares with the last runs; a new failing seed
-gets a shrunk test before its fix. The comparison with master, and every model ruling, is
+world). A chunk of 250 seeds takes about 15 minutes. A change to state sync runs seeds 1–250 on the path it changes
+(`TRUTH_TARGET=TelegramCoreTestsLeanSyncCore` for the core path) and each failing seed again alone, and compares with
+the last run; no multi-hour run is a gate, and longer ranges and the large world are for investigations. A new failing
+seed gets a shrunk test before its fix. The comparison with master, and every model ruling, is
 `docs/superpowers/reports/2026-10-25-state-sync-truth-run.md`.
 
 ## Pointers

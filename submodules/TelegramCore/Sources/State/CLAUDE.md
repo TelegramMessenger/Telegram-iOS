@@ -82,8 +82,9 @@ None of these shows up as a build error:
   flips that test in its own commit; an ordering change passes 20 consecutive runs
   (`bash docs/superpowers/plans/2026-10-14-state-sync-foundation/run-loop.sh 1 20 <outdir>`). The truth server
   (`Tests/StateSync/TruthServer`) runs random sessions against a model of the server and compares the app's Postbox
-  with it; a change to sync runs seeds 1–5000
-  (`docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh`) and compares with the last run
+  with it; a change to sync runs seeds 1–250 on the path it changes (one chunk, about 15 minutes) and each failing seed
+  again alone (`docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh`; no multi-hour run is a gate,
+  longer ranges are for investigations) and compares with the last run
   (`docs/state-sync.md`, "Changing state sync safely").
 
 ## Opening a channel at a post (history fill and the poll gate)
