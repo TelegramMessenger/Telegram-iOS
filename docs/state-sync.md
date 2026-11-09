@@ -277,8 +277,14 @@ true, a non-zero number, "1", "true" and "yes" are on, anything else is off, fai
 Settings ▸ "Lean sync core [Restart App]" (`LeanSyncCoreSettings.useLeanSyncCore`) overrides it, in every build too:
 Server key (nil, also when nothing is stored), On, Off. The override is the app's, in the account manager's shared data
 as the network engine's switch is, so it applies to every account and Clear Database keeps it; the key is each
-account's. `storedUseLeanSyncCore` resolves both when an account opens (the override read in the account manager
-transaction just before), for every account `accountWithId` builds and for the notification extension's
+account's. A store that holds no configuration (after Clear Database; a login, whose record keeps its id) opens on the
+key the account's last confirmed configuration had, which the main app records in the account manager too
+(`LeanSyncCoreServerKeys`, false as well; a logged-out account's counts until a live one has a key), else on the
+newest any account got. A login asks `help.getAppConfig` once before authorization (the server answers it over an
+unauthenticated connection; checked on a fresh install) and records the key for the account it becomes
+(`recordLoginLeanSyncCoreKey`, `LeanSyncCoreLoginKeyTests`), so a new install's first launch follows the server too.
+`storedUseLeanSyncCore` resolves all of it when an account opens (the account manager's part read in the transaction
+just before), for every account `accountWithId` builds and for the notification extension's
 `standaloneStateManager`, so a change takes effect at the next launch of each, as the Rust engine's kill switch does. The
 old path's code is unchanged; both paths share the interpretation, the replay, the event hub and `MainAppPollRead`
 (the coordinator is the old path's alone since M3 Task 6).

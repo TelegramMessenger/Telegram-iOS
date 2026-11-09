@@ -52,8 +52,12 @@ None of these shows up as a build error:
   `standaloneStateManager`, on the Lean sync core's path (`useLeanSyncCore`; `docs/state-sync.md`, "The core path"),
   from the next launch. Debug Settings ▸ "Lean sync core [Restart App]" overrides it in every build (Server key, On,
   Off) for every account: the override is the app's (`LeanSyncCoreSettings`, account manager shared data, as the network
-  engine's switch), so Clear Database keeps it. Both are resolved in one place, `storedUseLeanSyncCore`
-  (`LeanSyncCoreSwitch.swift`).
+  engine's switch), so Clear Database keeps it. A store without a configuration (after Clear Database; a login, whose
+  record keeps its id) opens on the key the account's last confirmed configuration had, which the main app keeps in the
+  account manager too (`LeanSyncCoreServerKeys`, false as well), else on the newest any account got. A login asks
+  `help.getAppConfig` once before authorization (the server answers it unauthenticated) and records its key for the
+  new account, so a new install's first launch follows the server too (`recordLoginLeanSyncCoreKey`). All of it is
+  resolved in one place, `storedUseLeanSyncCore` (`LeanSyncCoreSwitch.swift`).
 - **On the core path channels are the channel machine's** (M3; `docs/state-sync.md`, "Channels are the channel
   machine's"): pushed channel updates, gap and view polls, channel resets and the extension's channel work go through
   `Sources/State/Core/SyncCoreChannelExecutors.swift`, each write guarded by its own channel's state. Code on the shared
