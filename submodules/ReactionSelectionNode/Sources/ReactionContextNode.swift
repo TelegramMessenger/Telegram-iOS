@@ -1660,22 +1660,21 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             
             let sourceBackgroundFrame = self.calculateBackgroundFrame(containerSize: size, insets: backgroundInsets, anchorRect: animateInFromAnchorRect, contentSize: CGSize(width: visualBackgroundFrame.height, height: contentHeight), centerAligned: false).0
             
-            let barGrowsFromSource = self.backgroundNode.animateInFromAnchorRect(size: visualBackgroundFrame.size, sourceBackgroundFrame: sourceBackgroundFrame.offsetBy(dx: -visualBackgroundFrame.minX, dy: -visualBackgroundFrame.minY), barStartsGrowing: { [weak self] in
-                guard let self else {
+            // The content opens on its own at the bar's scheduled start, on the bar's spring. It never waits for the bar
+            // past that: a main queue busy past the delay starts the bar late, and the content held at its source until
+            // then left an empty bar for as long (#207, the Saved Messages tag picker after a share-sheet forward).
+            let contentClipStart = CACurrentMediaTime() + springDelay * UIView.animationDurationFactor()
+            self.backgroundNode.animateInFromAnchorRect(size: visualBackgroundFrame.size, sourceBackgroundFrame: sourceBackgroundFrame.offsetBy(dx: -visualBackgroundFrame.minX, dy: -visualBackgroundFrame.minY), barStartsGrowing: { [weak self] in
+                guard let self, reactionContextContentClipFollowsBar(barStart: CACurrentMediaTime(), contentClipStart: contentClipStart) else {
                     return
                 }
+                // On time, the content restarts on the bar's own spring, in the bar's transaction.
                 let barGrowth = ReactionContextBackgroundNode.glassBarGrowth
                 self.animateContentClipIn(from: sourceBackgroundFrame, to: visualBackgroundFrame, duration: barGrowth.duration, delay: 0.0, stiffness: barGrowth.stiffness, damping: barGrowth.damping)
             })
             
             self.animateInInfo = (sourceBackgroundFrame.minX - visualBackgroundFrame.minX, visualBackgroundFrame.width)
-            if barGrowsFromSource {
-                // Held at the source until the glass bar starts growing (later under load than the delay), so the content
-                // never shows past it; `barStartsGrowing` replaces these with the bar's own spring, in the bar's transaction.
-                self.animateContentClipIn(from: sourceBackgroundFrame, to: visualBackgroundFrame, duration: springDuration, delay: 2.0, stiffness: 900.0, damping: springDamping)
-            } else {
-                self.animateContentClipIn(from: sourceBackgroundFrame, to: visualBackgroundFrame, duration: springDuration, delay: springDelay, stiffness: 900.0, damping: springDamping)
-            }
+            self.animateContentClipIn(from: sourceBackgroundFrame, to: visualBackgroundFrame, duration: springDuration, delay: springDelay, stiffness: 900.0, damping: springDamping)
         } else if let animateOutToAnchorRect = animateOutToAnchorRect {
             let targetBackgroundFrame = self.calculateBackgroundFrame(containerSize: size, insets: backgroundInsets, anchorRect: animateOutToAnchorRect, contentSize: CGSize(width: visibleContentWidth, height: contentHeight), centerAligned: false).0
             
