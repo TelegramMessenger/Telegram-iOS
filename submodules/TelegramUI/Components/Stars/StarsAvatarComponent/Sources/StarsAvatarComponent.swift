@@ -12,10 +12,34 @@ import BundleIconComponent
 import MultilineTextComponent
 import GiftItemComponent
 
+/// A white disc with the swap arrows cut out, the counterpart of `Wallet/TransactionArrow` for an exchange.
+private let exchangeTransactionIcon: UIImage? = {
+    guard let swapIcon = UIImage(bundleImageName: "Wallet/Swap")?.cgImage else {
+        return nil
+    }
+    return generateImage(CGSize(width: 28.0, height: 28.0), contextGenerator: { size, context in
+        let bounds = CGRect(origin: CGPoint(), size: size)
+        context.clear(bounds)
+        context.setFillColor(UIColor.white.cgColor)
+        context.fillEllipse(in: bounds)
+        context.setBlendMode(.destinationOut)
+        let iconSize = CGSize(width: 16.0, height: 16.0)
+        // Flipped vertically: the asset's "↑↓" reads "↓↑", as the design has it.
+        context.translateBy(x: 0.0, y: size.height)
+        context.scaleBy(x: 1.0, y: -1.0)
+        context.draw(swapIcon, in: CGRect(
+            origin: CGPoint(x: floor((size.width - iconSize.width) * 0.5), y: floor((size.height - iconSize.height) * 0.5)),
+            size: iconSize
+        ))
+    })
+}()
+
 public final class StarsAvatarComponent: Component {
     public enum Direction: Equatable {
         case incoming
         case outgoing
+        /// Value went both ways, e.g. an on-chain gift purchase (Grams out, the gift in).
+        case exchange
     }
 
     public enum Peer: Equatable {
@@ -448,7 +472,7 @@ public final class StarsAvatarComponent: Component {
                         direction: .vertical
                     )
                     iconRotation = .pi
-                case .outgoing:
+                case .outgoing, .exchange:
                     self.backgroundView.image = generateGradientFilledCircleImage(
                         diameter: size.width,
                         colors: [
@@ -461,7 +485,11 @@ public final class StarsAvatarComponent: Component {
                 self.backgroundView.isHidden = false
                 self.iconView.isHidden = false
                 self.avatarNode.isHidden = true
-                self.iconView.image = UIImage(bundleImageName: "Wallet/TransactionArrow")
+                if case .exchange = direction {
+                    self.iconView.image = exchangeTransactionIcon
+                } else {
+                    self.iconView.image = UIImage(bundleImageName: "Wallet/TransactionArrow")
+                }
             case .search:
                 iconInset = 6.0
                 self.backgroundView.image = generateGradientFilledCircleImage(
