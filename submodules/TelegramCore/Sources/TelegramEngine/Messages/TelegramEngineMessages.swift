@@ -1178,8 +1178,9 @@ public extension TelegramEngine {
             return _internal_requestForumTopicsPage(account: self.account, peerId: peerId, query: query, iconEmojiId: iconEmojiId, isClosed: isClosed, offset: offset, limit: limit)
         }
 
-        public func searchForumTopics(peerId: EnginePeer.Id, query: String) -> Signal<[EngineChatList.Item], NoError> {
-            return _internal_searchForumTopics(account: self.account, peerId: peerId, query: query)
+        /// `iconEmojiId`: only the topics with that custom icon (a forum group's, not a bot's); `query` may then be nil.
+        public func searchForumTopics(peerId: EnginePeer.Id, query: String?, iconEmojiId: Int64? = nil) -> Signal<[EngineChatList.Item], NoError> {
+            return _internal_searchForumTopics(account: self.account, peerId: peerId, query: query, iconEmojiId: iconEmojiId)
         }
         
         public func editMessageFactCheck(messageId: EngineMessage.Id, text: String, entities: [MessageTextEntity]) -> Signal<Never, NoError> {
