@@ -31,7 +31,7 @@ WR_TEST(testTheVendoredVersionsAgree) {
     if (!json) {
         return;
     }
-    CHECK_EQ((*json)["version"].asString(), std::string("0.6.1"));
+    CHECK_EQ((*json)["version"].asString(), std::string("0.6.2"));
     CHECK_EQ((*json)["version"].asString(), std::string(twidget::version::VERSION));
     CHECK_EQ(int((*json)["protocol"].asNumber(-1)), twidget::version::PROTOCOL);
     CHECK_EQ(int((*json)["profile"].asNumber(-1)), twidget::version::PROFILE);

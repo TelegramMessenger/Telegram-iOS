@@ -5,13 +5,13 @@
   "platform": "ios",
   "renderer": "telegram-native",
   "engine": "iOS 26.5, iPhone18,3 simulator",
-  "framework": "v0.6.1",
+  "framework": "v0.6.2",
   "policy": "strict",
   "features": [
    "webAnimations"
   ],
-  "date": "2026-11-07T17:24:53Z",
-  "commit": "3acba1b"
+  "date": "2026-11-09T14:29:00Z",
+  "commit": "e837e6c"
  },
  "summary": {
   "in": {
@@ -5709,7 +5709,7 @@
      "kind": "check",
      "name": "document.timeline.currentTime is a number",
      "status": "pass",
-     "detail": "94.3659999370575",
+     "detail": "100.39995831251144",
      "theme": "light",
      "width": 390
     },
@@ -6753,7 +6753,7 @@
      "kind": "check",
      "name": "requestAnimationFrame: three frames with increasing timestamps",
      "status": "pass",
-     "detail": "39,55,72",
+     "detail": "9,25,41",
      "theme": "light",
      "width": 390
     }

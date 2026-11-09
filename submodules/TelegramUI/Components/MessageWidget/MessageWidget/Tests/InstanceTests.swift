@@ -286,7 +286,7 @@ class InstanceTests: MessageWidgetTestCase {
         }
         RecordingURLProtocol.reset()
         let pages = WidgetCorpus.files(in: "attacks")
-        XCTAssertEqual(pages.count, 120)
+        XCTAssertEqual(pages.count, 121)
         var rafBurnFrames: String?
         var rafBurnReason: String?
         var layoutLoopReason: String?

@@ -6,9 +6,9 @@ and the test that pins it. Plus a 40-line C shim (`shim/qjs_shim.c`, `include/qj
 widget-sandbox `packages/ios/Sources/CQuickJS` at commit 862eec8.
 
 **Upstream is [TelegramMessenger/quickjs](https://github.com/TelegramMessenger/quickjs)**, itself a quickjs-ng fork:
-`quickjs/` and `include/quickjs.h` are its `master` at `1a402cb` (quickjs-ng `9b06171`, v0.17.0 and 21 commits, with
-TelegramMessenger's 32 on top) merged with the changes below. To see them, diff against that commit's files:
-`git -C <clone> show 1a402cb:quickjs.c | diff - third-party/quickjs-ng/quickjs/quickjs.c` (likewise `quickjs.h`;
+`quickjs/` and `include/quickjs.h` are its `master` at `09bb809` (quickjs-ng `9b06171`, v0.17.0 and 21 commits, with
+TelegramMessenger's 35 on top) merged with the changes below. To see them, diff against that commit's files:
+`git -C <clone> show 09bb809:quickjs.c | diff - third-party/quickjs-ng/quickjs/quickjs.c` (likewise `quickjs.h`;
 every other engine file is upstream's unchanged). To take a newer upstream, three-way merge each file with the
 previous upstream commit as the base (`git merge-file`), then run the suites named below. Since M1d
 the app ships no precompiled bytecode (the widget-sandbox `.qbc` bundles were deleted with the old runtime), so the

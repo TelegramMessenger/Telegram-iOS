@@ -445,7 +445,8 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   a URL, only the decoded bytes of an accepted image; the placeholder is the one SVG it is ever handed. Nothing in the runtime or the libraries compiled into it opens a URL, a file or a socket:
   `testNoIOInTheRuntime` scans 313 source files for it (a text scan, not a proof: its known gaps are in M1b's carry-over, in `feature/message-widgets`' history),
   `testAttackCorpusLoadsNothing` runs every attack document (and checks that `regexp-delete-recompile`'s replace used
-  the recompiled pattern: QuickJS's RegExp deletion fix, widget-sandbox v0.6.1) and `testLoadsAreRefused` pins each
+  the recompiled pattern, QuickJS's RegExp deletion fix, widget-sandbox v0.6.1, and that `parser-scope-oob` compiles
+  and sums to 187, v0.6.2's parser scope fix) and `testLoadsAreRefused` pins each
   path. The fork's SVG
   painter never loads an `<image>` (`testAttackCorpusLoadsNothing` prints that a nested `data:` image is not decoded).
 - **The tree is plain data and outlives its document.** A `LayerTree` holds no `Node*`, no litehtml pointer and no
@@ -1967,6 +1968,11 @@ The corpus is `third-party/widget-sandbox/corpus` (`//third-party/widget-sandbox
 
 ## Open
 
+- **sdk-v1 §5.1's gradient bubble** (widget-sandbox v0.6.2's tag, upstream `3959d40`): an outgoing bubble with a gradient
+  that holds a widget is painted in one colour, the `bg_color` passed, over its whole size (header, caption,
+  reactions; the selection overlay over it), so a widget that paints its own background meets it with no edge. This
+  client still draws the theme's gradient under the widget; its `bg_color` is already the gradient's average
+  (`messageWidgetTheme`, `MessageWidgetChatTheme.swift`).
 - **widget-sandbox v0.6.0's deferred minors** (the final review of `e471fb84b4..5ce852fa5f`; none stops an honest widget
   wrongly):
   - every flush with live animations walks them and rebuilds each running script animation's paint from its keyframes

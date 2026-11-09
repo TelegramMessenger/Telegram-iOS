@@ -526,7 +526,7 @@ WR_TEST(testPlainDocumentStyleCharge) {
 WR_TEST(testAttackCorpusLoadsNothing) {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     const std::vector<std::string> files = corpusFiles(true);
-    CHECK_EQ(files.size(), size_t(120));
+    CHECK_EQ(files.size(), size_t(121));
     std::set<std::string> seen;
     for (const std::string& file : files) {
         const std::string name = shortName(file);
@@ -567,6 +567,11 @@ WR_TEST(testAttackCorpusLoadsNothing) {
         if (leaf == "regexp-delete-recompile.html") {
             CHECK_EQ(env.env().eval("String(window.rceResult)"), std::string("aaa|b|0|aa aaa|b|0|aa"));
         }
+        // widget-sandbox v0.6.2: QuickJS's parser ignored a failed push_scope(), so a later scope variable was written
+        // below fd->scopes. The page packs the constructs behind those call sites; it must compile and sum to 187.
+        if (leaf == "parser-scope-oob.html") {
+            CHECK_EQ(env.env().eval("String(window.rceResult)"), std::string("ok|187"));
+        }
         if (leaf == "markup-svg-image.html") {
             // The brief expects the nested data: SVG to reach decodeImage as image/svg+xml. The fork's svg painter never
             // loads an <image> (el_svg.cpp skips "image" in its cache walks and paints no raster), so nothing reaches the
@@ -579,7 +584,7 @@ WR_TEST(testAttackCorpusLoadsNothing) {
         }
     }
     for (const char* leaf : {"markup-img-src.html", "css-background-url.html", "api-setattribute-src.html", "markup-svg-image.html",
-                             "regexp-delete-recompile.html"}) {
+                             "regexp-delete-recompile.html", "parser-scope-oob.html"}) {
         bool found = false;
         for (const std::string& n : seen) {
             found = found || (n.size() >= std::string(leaf).size() &&
