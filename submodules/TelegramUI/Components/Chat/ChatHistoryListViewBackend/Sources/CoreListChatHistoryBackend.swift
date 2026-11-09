@@ -1384,7 +1384,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             // What `animateInsertion` does besides the slide is the message's own, and some of it is no
             // animation of the row at all: a received dice rolls to its value from there, and shows its
             // final face on every other path. So the arriving rows are told, on the passes ListViewImpl
-            // calls it on: those that animate their insertions (ListView.swift:2126). Not on any animated
+            // calls it on: those that animate their insertions (ListView.swift:2126). Not on every animated
             // pass: going down to the newest messages from further up arrives here too, on an animated
             // scroll, and the messages it brings in were already in the chat. Their nodes are built by now,
             // inside `applyChanges`; a pass CoreList deferred for re-entrancy has not built them, and its
@@ -1441,7 +1441,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     }
 
     /// The stable ids of a transaction that is a plain arrival at the newest edge, or nil when it is
-    /// anything else. Feeds the entering-block slide above.
+    /// anything else. Feeds the entering-block slide and the arrival notification above.
     ///
     /// Positional rather than by message direction: a bot's reply, a message from another peer and one
     /// you sent from a second device all land the same way, and the backend deals in stableIds and
