@@ -443,21 +443,28 @@ extension AccountStateManager.Impl {
                 return
             }
             let channels = moved.with { $0 }
-            self.accountResetDisposable.set(postbox.transaction { transaction -> (AuthorizedAccountState.State?, [(PeerId, SyncCoreChannelState?)]) in
+            self.accountResetDisposable.set(postbox.transaction { transaction -> (AuthorizedAccountState.State?, [(PeerId, SyncCoreChannelState?)], Set<SyncCoreChatListHoleKey>) in
                 let stored = (transaction.getState() as? AuthorizedAccountState)?.state
                 let states = channels.map { peerId in
                     (peerId, (transaction.getPeerChatState(peerId) as? ChannelState).map(SyncCoreChannelState.init))
                 }
-                return (stored, states)
-            }.start(next: { [weak self, weak host] stored, states in
+                // The chat-list holes after the write, which rebuilt them.
+                var holes = Set<SyncCoreChatListHoleKey>()
+                for groupId in [PeerGroupId.root, Namespaces.PeerGroup.archive] {
+                    for hole in transaction.allChatListHoles(groupId: groupId) {
+                        holes.insert(SyncCoreChatListHoleKey(ChatListHolesEntry(groupId: groupId, hole: hole)))
+                    }
+                }
+                return (stored, states, holes)
+            }.start(next: { [weak self, weak host] stored, states, holes in
                 queue.async {
                     guard let host else {
                         return
                     }
                     if stored != nil {
                         // A first launch's write (or a state another writer stored meanwhile): the other machines start
-                        // (M8a), before the channels the write moved are told.
-                        host.startOthers()
+                        // (M8a), before the channels the write moved are told, without the wants of holes it removed.
+                        host.startOthers(storedChatListHoles: holes)
                     }
                     host.feed(.resetDone(token: token, stored: stored.map { SyncCoreAccountState($0) }))
                     for (peerId, state) in states where peerId.namespace == Namespaces.Peer.CloudChannel {

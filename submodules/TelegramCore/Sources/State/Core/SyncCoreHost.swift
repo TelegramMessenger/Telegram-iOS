@@ -301,7 +301,11 @@ final class SyncCoreHost {
 
     /// The first stored state the host learns of (M8a): the other machines start, each input kept for them going to its
     /// machine in the order it came (`beforeStart`). An install with a stored state starts them at the launch's read.
-    func startOthers() {
+    /// After a reset's write, which rebuilt the chat list, `storedChatListHoles` are the holes the store has: a kept want
+    /// of a hole the write removed is not given (the model's chat-list machine starts with no want at that write, and a
+    /// want the store no longer has is unwanted), so its page is not asked; the views want their new holes as they show
+    /// them.
+    func startOthers(storedChatListHoles: Set<SyncCoreChatListHoleKey>? = nil) {
         assert(self.queue.isCurrent())
         if self.othersStarted || self.isTornDown {
             return
@@ -313,6 +317,9 @@ final class SyncCoreHost {
         for pending in kept {
             if self.isTornDown {
                 break
+            }
+            if let storedChatListHoles, case let .chatList(.wanted(hole)) = pending, !storedChatListHoles.contains(SyncCoreChatListHoleKey(hole)) {
+                continue
             }
             self.enqueue(pending)
         }

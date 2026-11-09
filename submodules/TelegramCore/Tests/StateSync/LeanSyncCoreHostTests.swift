@@ -633,7 +633,50 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         }
         self.stateManager.showChatListHoles([ChatListHolesEntry(groupId: .root, hole: below)])
 
-        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs, count: 2), "the hole below page one was not requested: \(self.server.requestNames)")
+        // The hole below page one is asked, from page one's last dialog (top 100). The seeded hole is not asked again:
+        // its want, kept from before the first state, is for a hole the write removed.
+        let offsets = { () -> [Int32] in
+            return self.server.requests.compactMap { request -> Int32? in
+                if case let .getDialogs(_, _, offsetId, _, _) = decodeTruthRequest(name: request.name, payload: request.payload) {
+                    return offsetId
+                }
+                return nil
+            }
+        }
+        self.fixture.eventually { offsets().contains(100) }
+        XCTAssertEqual(offsets(), [0, 100], "getDialogs offsets: the reset's top page, then the hole below page one only")
+    }
+
+    /// M8a: a chat-list want kept from before the first state names a hole the first launch's write removed: it is not
+    /// sent when the others start (the model's chat-list machine starts with no want at that write, and a want the store
+    /// no longer has is unwanted), even when the view shows its new holes only after they started.
+    func testAKeptWantOfAHoleTheWriteRemovedIsNotSent() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptFirstLaunch(page: nil)
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        guard let seeded = self.seededRootHole() else {
+            XCTFail("no seeded root hole")
+            return
+        }
+        self.stateManager.showChatListHoles([ChatListHolesEntry(groupId: .root, hole: seeded)])
+        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs))
+        let page = StateSyncApi.dialogsSlice(count: 500, dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerUser(200), topMessage: 100)],
+            messages: [StateSyncApi.privateMessage(id: 100, peerUserId: 200, fromUserId: 200, date: self.baseDate)],
+            users: [StateSyncApi.user(id: 200)])
+        self.server.on(Name.getDialogs, .hold)
+        XCTAssertTrue(self.server.release(Name.getDialogs, with: .result(page)))
+        // The others start at the write, before the chain's getDifference.
+        XCTAssertTrue(self.server.waitForRequest(Name.getDifference))
+        self.drainOperationQueue()
+        let topPages = self.server.requests.filter { request in
+            if case let .getDialogs(_, _, offsetId, _, _) = decodeTruthRequest(name: request.name, payload: request.payload) {
+                return offsetId == 0
+            }
+            return false
+        }
+        XCTAssertEqual(topPages.count, 1, "the top page was asked again after the write: \(self.server.requestNames)")
+        XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getPinnedDialogs }.count, 1)
     }
 
     /// M8a: a user's outbox change before the first state is kept, never dropped: it is sent once the others start.

@@ -676,7 +676,9 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   and a view may want something before the launch (`testANeverLaunchedCoreHoldsNothing`). Until then every input for the channel, chat-list, topic-list,
   history, read-state, outbox and follow-up machines waits in `beforeStart`, in the order it came: a view's want, a
   watch, a user's outbox change and an owed reset are kept, never dropped. `startOthers()` gives them to their machines
-  before the reset's `resetDone` and the channels its write moved. A channel push before then is dropped, as a push
+  before the reset's `resetDone` and the channels its write moved, but for a chat-list want of a hole the write removed
+  (it rebuilt the chat list; the view wants its new holes as it shows them, and the model's machine starts with no
+  want: `testAKeptWantOfAHoleTheWriteRemovedIsNotSent`). A channel push before then is dropped, as a push
   before a launch is. The getDifference after the first state names the channels that moved, and a channel left
   behind is polled when opened. So a first launch sends nothing but getState and its reset's page before its commit
   (`LeanSyncCoreHostTests`: `testNothingButTheAccountSendsBeforeTheFirstState`,
