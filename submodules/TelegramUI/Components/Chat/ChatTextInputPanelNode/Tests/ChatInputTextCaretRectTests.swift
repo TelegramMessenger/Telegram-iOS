@@ -1,0 +1,93 @@
+import XCTest
+import UIKit
+import TextFormat
+import ChatInputTextNode
+
+/// The legacy composer's caret is one line of the typing font tall everywhere, next to a collapsed quote too.
+///
+/// A collapsed quote is ONE attachment character whose bounds are the whole preview (up to three lines plus
+/// padding), sitting on the baseline. Its line fragment is that tall, and UIKit's caret beside it took the
+/// fragment's height, so the caret before or after a collapsed quote was as tall as the quote (issue #199
+/// review, MR !202).
+final class ChatInputTextCaretRectTests: XCTestCase {
+    private final class TallCollapsedQuoteAttachment: NSTextAttachment, ChatInputTextCollapsedQuoteAttachment {
+        let text = NSAttributedString(string: "one\ntwo\nthree")
+        static let height: CGFloat = 80.0
+
+        override func attachmentBounds(for textContainer: NSTextContainer?, proposedLineFragment lineFrag: CGRect, glyphPosition position: CGPoint, characterIndex charIndex: Int) -> CGRect {
+            return CGRect(origin: CGPoint(), size: CGSize(width: lineFrag.width, height: TallCollapsedQuoteAttachment.height))
+        }
+
+        override func image(forBounds imageBounds: CGRect, textContainer: NSTextContainer?, characterIndex charIndex: Int) -> UIImage? {
+            return nil
+        }
+    }
+
+    private let font = UIFont.systemFont(ofSize: 17.0)
+
+    private func makeTextView(_ text: NSAttributedString) -> ChatInputTextView {
+        let textView = ChatInputTextView(disableTiling: true)
+        textView.frame = CGRect(x: 0.0, y: 0.0, width: 300.0, height: 400.0)
+        textView.attributedText = text
+        textView.layoutIfNeeded()
+        return textView
+    }
+
+    private func plain(_ string: String) -> NSAttributedString {
+        return NSAttributedString(string: string, attributes: [.font: self.font])
+    }
+
+    /// `"Intro\n" + [collapsed quote] + "\nOutro"`.
+    private func textWithCollapsedQuote() -> NSAttributedString {
+        let result = NSMutableAttributedString(attributedString: self.plain("Intro\n"))
+        let quote = NSMutableAttributedString(attachment: TallCollapsedQuoteAttachment())
+        quote.addAttribute(.font, value: self.font, range: NSRange(location: 0, length: quote.length))
+        result.append(quote)
+        result.append(self.plain("\nOutro"))
+        return result
+    }
+
+    private func caretRect(_ textView: ChatInputTextView, at offset: Int) -> CGRect {
+        let position = textView.position(from: textView.beginningOfDocument, offset: offset)!
+        return textView.caretRect(for: position)
+    }
+
+    /// The height of the caret in a line of plain text of the same font.
+    private func plainLineCaretHeight() -> CGFloat {
+        let textView = self.makeTextView(self.plain("Intro"))
+        return self.caretRect(textView, at: 2).height
+    }
+
+    func testCaretAfterACollapsedQuoteIsOneLineTall() {
+        let textView = self.makeTextView(self.textWithCollapsedQuote())
+        let caret = self.caretRect(textView, at: 7)
+        XCTAssertEqual(caret.height, self.plainLineCaretHeight(), accuracy: 1.0, "caret after a collapsed quote: \(caret)")
+    }
+
+    func testCaretBeforeACollapsedQuoteIsOneLineTall() {
+        let textView = self.makeTextView(self.textWithCollapsedQuote())
+        let caret = self.caretRect(textView, at: 6)
+        XCTAssertEqual(caret.height, self.plainLineCaretHeight(), accuracy: 1.0, "caret before a collapsed quote: \(caret)")
+    }
+
+    /// The one-line caret sits on the quote's line, at its bottom (the attachment stands on the baseline): it
+    /// meets the next line's caret exactly as the carets of two lines of plain text meet.
+    func testCaretBesideACollapsedQuoteSitsAtTheBottomOfItsLine() {
+        let plainView = self.makeTextView(self.plain("Intro\nOutro"))
+        let plainOverlap = self.caretRect(plainView, at: 2).maxY - self.caretRect(plainView, at: 8).minY
+
+        let textView = self.makeTextView(self.textWithCollapsedQuote())
+        let outroCaret = self.caretRect(textView, at: 10)
+        for offset in [6, 7] {
+            let caret = self.caretRect(textView, at: offset)
+            XCTAssertEqual(caret.maxY - outroCaret.minY, plainOverlap, accuracy: 1.0, "offset \(offset): \(caret), next line \(outroCaret)")
+        }
+    }
+
+    /// Lines of plain text around the quote keep UIKit's caret.
+    func testCaretInPlainTextIsUnchanged() {
+        let textView = self.makeTextView(self.textWithCollapsedQuote())
+        XCTAssertEqual(self.caretRect(textView, at: 2).height, self.plainLineCaretHeight(), accuracy: 0.5)
+        XCTAssertEqual(self.caretRect(textView, at: 10).height, self.plainLineCaretHeight(), accuracy: 0.5)
+    }
+}
