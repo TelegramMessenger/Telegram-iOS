@@ -192,6 +192,7 @@ lean_proof_check(
         "Proofs/World/LivenessStep.lean",
         "Proofs/World/LivenessExt.lean",
         "Proofs/World/LivenessMeasure.lean",
+        "Proofs/World/OneRoundTrip.lean",
         "Proofs/Channels/Live.lean",
         "Proofs/Channels/Emit.lean",
         "Proofs/World/ChannelLiveness.lean",

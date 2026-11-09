@@ -214,7 +214,16 @@ Where each theorem is checked:
   `ob_`, `rf_`: its machine has not started while the store has no state); `cl_first_launch_lists_page` (`Link`,
   `PageAfter`: right after the commit the chat-list machine runs and the store holds every pinned chat and the
   `resetPage` highest unpinned chats, each above every unpinned chat left out, under one hole covering exactly those,
-  none when every chat is included). Every theorem below holds over
+  none when every chat is included). The first page in one round trip (M8b, `Proofs/World/OneRoundTrip.lean`):
+  `first_page_one_round_trip` (in every reachable world whose store has no state, every request the app's core has
+  sent or is sending is the batch, `Request.firstPage`; its running head is the launch's read, the batch or its retry,
+  or the batch's commit (`NoBasis`), never a getDifference or a reset; at most one batch is in flight, sent, held as its
+  state or as its page; a batch is sent only when nothing of another is left), and `first_commit_from_one_batch` (every
+  page a batch holds and every first launch's answer the write takes is a state with a page the server computed at or
+  after it, `FirstAnswerOk`). Both are corollaries of the invariants (`linv_of_reachable`: `LCore.projNone`,
+  `storedPoll`, `LInbox.one`; `ResetsInv`). `batch_answer_commits` pins the row itself: with the batch running, its state
+  goes straight to its commit as the one effect, any other answer sends the batch again after the backoff; a row that
+  waits before the commit, or sends a getDifference first, fails it. Every theorem below holds over
   fresh worlds too:
   the server's three laws (`ServerLaws`); what a commit does to `Agrees` (`Commit`); the world invariant `Inv`
   (`Invariant`); safety, `agrees_always`, `pts_monotone`, `deletes_only_known` over the store's account part
@@ -273,9 +282,15 @@ Where each theorem is checked:
   arm) and `storeChanged` arrives; `differenceTooLong` and the reset; the legacy inputs; a store that holds its state
   from the first launch's commit on (the batch and its commit); `launched` only to a new core; chain ends not
   taken. What stays trusted there: that the host writes what the model's reset commits write (differential test 2, both
-  resets) and starts its other machines where the model does (`LeanSyncCoreHostTests`); that a batch the host uses had its
-  pages computed after its state (S-1: each request sent once, both pages under `invokeAfterMsg`,
-  `NetworkFirstLaunchBatch`, `FirstLaunchBatchTests`); the differential test arranges
+  resets) and starts its other machines where the model does (`LeanSyncCoreHostTests`); the first launch's batch's
+  three assumptions (M8b): S-1, the server runs a request sent under `invokeAfterMsg(m)` after `m` (the world computes
+  the pages at `answerFirstPages`, after the state's `.answer`); E-1, the answers the core gets come from one execution
+  of each request, enforced by the engines (each reports a request's transmissions and whether it went out chained,
+  `NetworkEngineResponseInfo`; `Network.requestFirstLaunchBatch` answers `.repeatNeeded` otherwise and the host sends
+  the batch again; `MTRequestTransmissionTests`, the Rust engine's mapping test, `FirstLaunchBatchTests`); S-2 (owner,
+  2026-11-08), a chat list's top page carries every pinned chat of the list, in pin order, whatever its limit, the
+  archive's too (the host takes the root's pins from its dialogs' pinned flags, no getPinnedDialogs:
+  `testPinsComeFromTheRootAnswer`); the differential test arranges
   pins and archived chats on both servers (`mirrorArrangement`). The worlds' servers keep their pins and archive fixed:
   a pin, unpin or move to the archive after the reset is not reached. The rows for
   AUTH_KEY_DUPLICATED, flood waits and definite errors, `withQts`/`withSeq`/`withDate`/`updatePts` groups, web-page
