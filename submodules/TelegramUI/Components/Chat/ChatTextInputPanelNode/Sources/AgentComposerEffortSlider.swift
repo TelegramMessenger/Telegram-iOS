@@ -5,6 +5,7 @@ import AsyncDisplayKit
 import ContextUI
 import TelegramPresentationData
 import AccountContext
+import TelegramCore
 
 /// The effort slider at the bottom of the agent composer's menu (Figma "Menu Slider · Effort"): a separator
 /// line, "Effort" with the chosen step's title, and a 30 pt track of five steps filled up to its knob.
@@ -14,11 +15,11 @@ import AccountContext
 /// faster and denser with every step. Max adds the agent's light: a flowing aurora in the fill, a glow under the track,
 /// light spiralling into the knob as into a black hole, and a physical push when the knob gets there.
 final class AgentComposerEffortSliderItem: ContextMenuCustomItem {
-    private let efforts: [AgentChatPlaceholderOptions.Effort]
-    private let effort: AgentChatPlaceholderOptions.Effort
-    private let effortChanged: (AgentChatPlaceholderOptions.Effort) -> Void
+    private let efforts: [AgentComposerEffort]
+    private let effort: AgentComposerEffort
+    private let effortChanged: (AgentComposerEffort) -> Void
 
-    init(efforts: [AgentChatPlaceholderOptions.Effort], effort: AgentChatPlaceholderOptions.Effort, effortChanged: @escaping (AgentChatPlaceholderOptions.Effort) -> Void) {
+    init(efforts: [AgentComposerEffort], effort: AgentComposerEffort, effortChanged: @escaping (AgentComposerEffort) -> Void) {
         self.efforts = efforts
         self.effort = effort
         self.effortChanged = effortChanged
@@ -29,10 +30,33 @@ final class AgentComposerEffortSliderItem: ContextMenuCustomItem {
     }
 }
 
-extension AgentChatPlaceholderOptions.Effort {
+/// A step of the effort slider: the agent's effort and its title.
+struct AgentComposerEffort: Equatable {
+    let effort: EngineAgentEffort
+    let title: String
+
+    init(_ effort: EngineAgentEffort, strings: PresentationStrings) {
+        self.effort = effort
+        switch effort {
+        case .fast:
+            self.title = strings.Agent_Effort_Fast
+        case .medium:
+            self.title = strings.Agent_Effort_Medium
+        case .expert:
+            self.title = strings.Agent_Effort_Expert
+        case .ultra:
+            self.title = strings.Agent_Effort_Ultra
+        }
+    }
+
+    /// The slider's steps, lowest first.
+    static func all(strings: PresentationStrings) -> [AgentComposerEffort] {
+        return EngineAgentEffort.allCases.map { AgentComposerEffort($0, strings: strings) }
+    }
+
     /// The top step, which the slider and the composer's chip light up.
     var isMax: Bool {
-        return self.id == "max"
+        return self.effort == .ultra
     }
 }
 
@@ -53,8 +77,8 @@ private func interpolateColor(_ from: UIColor, _ to: UIColor, _ fraction: CGFloa
     return UIColor(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t, blue: b1 + (b2 - b1) * t, alpha: a1 + (a2 - a1) * t)
 }
 
-/// The fill's two colors at a position on the track, in steps (0 is Low, 4 is Max): blue up to Extra High, the
-/// steps told apart by their sand; only Max turns violet.
+/// The fill's two colors at a position on the track, in color stops (0 is the lowest step, 4 the top one): blue up to
+/// the step below the top, the steps told apart by their sand; only the top step turns violet.
 private func fillColors(position: CGFloat) -> (UIColor, UIColor) {
     let clamped = max(0.0, min(CGFloat(fillColorStops.count - 1), position))
     let index = min(fillColorStops.count - 2, Int(floor(clamped)))
@@ -269,10 +293,10 @@ private final class AgentComposerEffortSliderNode: ASDisplayNode, ContextMenuCus
     private static let bottomInset: CGFloat = 21.0
 
     private var presentationData: PresentationData
-    private let efforts: [AgentChatPlaceholderOptions.Effort]
+    private let efforts: [AgentComposerEffort]
     /// The last step's position: the knob runs from 0 (the lowest effort) to this.
     private let lastStep: CGFloat
-    private let effortChanged: (AgentChatPlaceholderOptions.Effort) -> Void
+    private let effortChanged: (AgentComposerEffort) -> Void
 
     private let separatorView = UIView()
     private let titleLabel = UILabel()
@@ -316,7 +340,7 @@ private final class AgentComposerEffortSliderNode: ASDisplayNode, ContextMenuCus
     private let hapticFeedback = HapticFeedback()
     private var animator: ConstantDisplayLinkAnimator?
 
-    private var effort: AgentChatPlaceholderOptions.Effort
+    private var effort: AgentComposerEffort
     /// The knob's position in steps, 0 (Low) to 4 (Max). While a finger drags the knob it is the slider's value; from
     /// the moment the finger lifts a spring carries it to `targetKnobPosition`, a step, and the slider's knob with it.
     private var knobPosition: CGFloat
@@ -334,7 +358,7 @@ private final class AgentComposerEffortSliderNode: ASDisplayNode, ContextMenuCus
         return false
     }
 
-    init(presentationData: PresentationData, efforts: [AgentChatPlaceholderOptions.Effort], effort: AgentChatPlaceholderOptions.Effort, effortChanged: @escaping (AgentChatPlaceholderOptions.Effort) -> Void) {
+    init(presentationData: PresentationData, efforts: [AgentComposerEffort], effort: AgentComposerEffort, effortChanged: @escaping (AgentComposerEffort) -> Void) {
         self.presentationData = presentationData
         self.efforts = efforts
         self.lastStep = CGFloat(max(1, efforts.count - 1))
@@ -546,7 +570,7 @@ private final class AgentComposerEffortSliderNode: ASDisplayNode, ContextMenuCus
     }
 
     /// The chosen step's title; "Max" is written in the violet of the Max fill.
-    private func makeValueView(effort: AgentChatPlaceholderOptions.Effort) -> UIView {
+    private func makeValueView(effort: AgentComposerEffort) -> UIView {
         if effort.isMax {
             let label = UILabel()
             label.attributedText = NSAttributedString(string: effort.title, font: Font.semibold(17.0), textColor: .white)
@@ -573,7 +597,7 @@ private final class AgentComposerEffortSliderNode: ASDisplayNode, ContextMenuCus
 
     /// Shows the current step's title. With a previous step, the titles roll: the old one leaves upwards (downwards
     /// when the effort goes down) through a blur and the new one comes in from the other side.
-    private func updateValueView(previous: AgentChatPlaceholderOptions.Effort?) {
+    private func updateValueView(previous: AgentComposerEffort?) {
         let newView = self.makeValueView(effort: self.effort)
         let width = self.valueContainer.bounds.width
         newView.frame.origin = CGPoint(x: width - newView.frame.width, y: 0.0)
@@ -703,7 +727,8 @@ private final class AgentComposerEffortSliderNode: ASDisplayNode, ContextMenuCus
         let fillFrame = CGRect(x: 0.0, y: 0.0, width: min(trackWidth, knobX + thumbWidth * 0.5 + 3.0), height: Self.trackHeight)
         self.fillView.frame = fillFrame
         self.fillGradientLayer.frame = CGRect(origin: CGPoint(), size: fillFrame.size)
-        let (startColor, endColor) = fillColors(position: self.knobPosition)
+        // The color stops span the track whatever its number of steps.
+        let (startColor, endColor) = fillColors(position: self.knobPosition / self.lastStep * CGFloat(fillColorStops.count - 1))
         self.fillGradientLayer.colors = [startColor.cgColor, endColor.cgColor]
         self.auroraLayer.opacity = Float(maxness)
 

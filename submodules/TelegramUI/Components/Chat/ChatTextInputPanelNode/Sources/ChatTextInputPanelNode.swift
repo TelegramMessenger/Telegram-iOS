@@ -345,9 +345,19 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private let agentContainerExtraSideInset: CGFloat = 8.0
     private let agentContainerExtraBottomInset: CGFloat = 5.0
     private var agentToolbarView: AgentComposerToolbarView?
-    private var agentSelection: AgentChatPlaceholderOptions.Selection?
-    private var agentSelectionPeerId: EnginePeer.Id?
-    private let agentSelectionDisposable = MetaDisposable()
+    /// The agent's settings (account-wide): its model and effort, which the chip shows and its menu changes. Kept fresh
+    /// by the context while an agent chat is open.
+    private var agentSettingsContext: AgentSettingsContext?
+    private var agentSettings: EngineAgentSettings?
+    private let agentSettingsDisposable = MetaDisposable()
+    /// The first page of the active provider's models, for the chip's menu.
+    private var agentModels: (provider: String, models: [EngineAgentModel])?
+    private let agentModelsDisposable = MetaDisposable()
+    private let agentSetModelDisposable = MetaDisposable()
+    private let agentSetEffortDisposable = MetaDisposable()
+    /// A pick shown before the server confirms it, so the chip has its new width as the menu folds back into it.
+    private var agentPendingModel: EngineAgentModel?
+    private var agentPendingEffort: EngineAgentEffort?
     // A chip's menu morphs out of it and back; closed too soon after opening, the morph glitches.
     private let agentMenuCooldown = ContextMenuCooldown()
     /// A chip's menu is up, or UIKit's morph still holds the chip it folded into: the composer's glass does not stretch
@@ -1187,7 +1197,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     deinit {
         self.statusDisposable.dispose()
-        self.agentSelectionDisposable.dispose()
+        self.agentSettingsDisposable.dispose()
+        self.agentModelsDisposable.dispose()
+        self.agentSetModelDisposable.dispose()
+        self.agentSetEffortDisposable.dispose()
         self.agentMenuCooldown.cancel()
         self.dictationLanguageUsageDisposable.dispose()
         self.alwaysAIDisposable.dispose()
@@ -1886,7 +1899,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.isAgentLayout = isAgentLayout
         let isAgentCollapsed = self.resolveIsAgentCollapsed(interfaceState)
         self.isAgentCollapsed = isAgentCollapsed
-        self.updateAgentSelection(interfaceState: interfaceState, isAgentLayout: isAgentLayout)
+        self.updateAgentSettings(isAgentLayout: isAgentLayout)
         
         let previousAdditionalSideInsets = self.validLayout?.4
         self.validLayout = (width, leftInset, rightInset, bottomInset, additionalSideInsets, maxHeight, maxOverlayHeight, metrics, isSecondary, isMediaInputExpanded, deviceMetrics)
@@ -6445,30 +6458,101 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         return isAgentBotPeer(appConfiguration: context.currentAppConfiguration.with { $0 }, peerId: user.id)
     }
     
-    private func updateAgentSelection(interfaceState: ChatPresentationInterfaceState, isAgentLayout: Bool) {
-        let peerId = isAgentLayout ? interfaceState.renderedPeer?.peerId : nil
-        if self.agentSelectionPeerId == peerId {
+    private func updateAgentSettings(isAgentLayout: Bool) {
+        guard isAgentLayout, let context = self.context else {
+            if self.agentSettingsContext != nil {
+                self.agentSettingsContext = nil
+                self.agentSettings = nil
+                self.agentModels = nil
+                self.agentPendingModel = nil
+                self.agentPendingEffort = nil
+                self.agentSettingsDisposable.set(nil)
+                self.agentModelsDisposable.set(nil)
+                self.agentSetModelDisposable.set(nil)
+                self.agentSetEffortDisposable.set(nil)
+            }
             return
         }
-        self.agentSelectionPeerId = peerId
-        self.agentSelection = nil
-        guard let peerId else {
-            self.agentSelectionDisposable.set(nil)
+        if self.agentSettingsContext != nil {
             return
         }
-        self.agentSelection = AgentChatPlaceholderOptions.shared.selection(peerId: peerId)
-        self.agentSelectionDisposable.set((AgentChatPlaceholderOptions.shared.selectionSignal(peerId: peerId)
-        |> deliverOnMainQueue).startStrict(next: { [weak self] selection in
-            guard let self, self.agentSelection != selection else {
+        let settingsContext = context.engine.agent.settingsContext()
+        self.agentSettingsContext = settingsContext
+        self.agentSettingsDisposable.set((settingsContext.state
+        |> map { $0.settings }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
+            guard let self else {
                 return
             }
-            self.agentSelection = selection
+            self.agentSettings = settings
+            self.updateAgentModels()
             self.requestLayout(transition: .animated(duration: 0.2, curve: .easeInOut))
         }))
     }
     
+    /// The provider whose models the agent uses.
+    private var agentProvider: String? {
+        guard let settings = self.agentSettings else {
+            return nil
+        }
+        return settings.activeProvider ?? settings.keys.first?.provider
+    }
+    
+    /// Loads the first page of the provider's models when the provider changes.
+    private func updateAgentModels() {
+        guard let settingsContext = self.agentSettingsContext, let provider = self.agentProvider else {
+            return
+        }
+        if let agentModels = self.agentModels, agentModels.provider == provider {
+            return
+        }
+        self.agentModels = (provider, [])
+        self.agentModelsDisposable.set((settingsContext.models(provider: provider)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] page in
+            guard let self, self.agentModels?.provider == provider else {
+                return
+            }
+            self.agentModels = (provider, page.models)
+        }, error: { [weak self] _ in
+            // Tried again when the menu opens.
+            guard let self, self.agentModels?.provider == provider else {
+                return
+            }
+            self.agentModels = nil
+        }))
+    }
+    
+    /// The model the chip shows: a pick not yet confirmed, or the settings' model.
+    private var agentModelId: String? {
+        return self.agentPendingModel?.id ?? self.agentSettings?.model
+    }
+    
+    private var agentModelTitle: String? {
+        if let model = self.agentPendingModel {
+            return model.name
+        }
+        return self.agentSettings?.modelName ?? self.agentSettings?.model
+    }
+    
+    private var agentEffortSupported: Bool {
+        if let model = self.agentPendingModel {
+            return model.effortSupported
+        }
+        return self.agentSettings?.effortSupported ?? false
+    }
+    
+    private var agentEffort: EngineAgentEffort {
+        return self.agentPendingEffort ?? self.agentSettings?.effort ?? .medium
+    }
+    
+    /// The chip lights up at the top effort, when the model has effort at all.
+    private var isAgentEffortMax: Bool {
+        return self.agentEffortSupported && self.agentEffort == .ultra
+    }
+    
     private func updateAgentToolbar(isAgentLayout: Bool, isCollapsed: Bool, containerSize: CGSize, interfaceState: ChatPresentationInterfaceState, glassTintColor: GlassBackgroundView.TintColor, isEnabled: Bool, alpha: CGFloat, transition: ContainedViewLayoutTransition) {
-        guard isAgentLayout, let selection = self.agentSelection else {
+        guard isAgentLayout else {
             if let agentToolbarView = self.agentToolbarView {
                 self.agentToolbarView = nil
                 agentToolbarView.removeFromSuperview()
@@ -6496,15 +6580,59 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateFrame(view: agentToolbarView, frame: toolbarFrame)
         transition.updateAlpha(layer: agentToolbarView.layer, alpha: alpha)
         agentToolbarView.isUserInteractionEnabled = alpha > 0.0
-        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: selection.model.title, effortTitle: selection.effort.title, isMax: selection.effort.isMax, isChipHidden: isCollapsed, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
+        // Without a model yet (the settings still loading, or no key) there is no chip.
+        let modelTitle = self.agentModelTitle
+        let effortTitle = self.agentEffortSupported ? AgentComposerEffort(self.agentEffort, strings: interfaceState.strings).title : ""
+        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: modelTitle ?? "", effortTitle: effortTitle, isMax: self.isAgentEffortMax, isChipHidden: isCollapsed || modelTitle == nil, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
     }
     
-    /// Lays the chips out at the new value before the menu starts closing: the closing morph shrinks back into the
-    /// chip's frame as it is then, so the chip must already have its new width.
-    private func applyAgentSelection(_ selection: AgentChatPlaceholderOptions.Selection, peerId: EnginePeer.Id) {
-        self.agentSelection = selection
+    /// Picks a model: the chip is laid out at it before the menu starts closing (the closing morph shrinks back into
+    /// the chip's frame as it is then, so the chip must already have its new width), and the server is told.
+    private func setAgentModel(_ model: EngineAgentModel) {
+        guard let settingsContext = self.agentSettingsContext, model.id != self.agentModelId else {
+            return
+        }
+        self.agentPendingModel = model
         self.requestLayout(transition: .immediate)
-        AgentChatPlaceholderOptions.shared.update(peerId: peerId, { _ in selection })
+        self.agentSetModelDisposable.set((settingsContext.setModel(model.id)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
+            guard let self else {
+                return
+            }
+            self.agentSettings = settings
+            self.agentPendingModel = nil
+            self.requestLayout(transition: .animated(duration: 0.2, curve: .easeInOut))
+        }, error: { [weak self] _ in
+            // The chip goes back to the model the server has.
+            guard let self else {
+                return
+            }
+            self.agentPendingModel = nil
+            self.requestLayout(transition: .animated(duration: 0.2, curve: .easeInOut))
+        }))
+    }
+    
+    private func setAgentEffort(_ effort: EngineAgentEffort) {
+        guard let settingsContext = self.agentSettingsContext, effort != self.agentEffort else {
+            return
+        }
+        self.agentPendingEffort = effort
+        self.requestLayout(transition: .immediate)
+        self.agentSetEffortDisposable.set((settingsContext.setEffort(effort)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
+            guard let self else {
+                return
+            }
+            self.agentSettings = settings
+            self.agentPendingEffort = nil
+            self.requestLayout(transition: .animated(duration: 0.2, curve: .easeInOut))
+        }, error: { [weak self] _ in
+            guard let self else {
+                return
+            }
+            self.agentPendingEffort = nil
+            self.requestLayout(transition: .animated(duration: 0.2, curve: .easeInOut))
+        }))
     }
     
     /// On iOS 26 a menu that morphs out of a chip still held by the previous menu's close morph shows its contents
@@ -6532,30 +6660,32 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     private func openAgentMenu(sourceView: UIView) {
-        guard let context = self.context, let peerId = self.agentSelectionPeerId, let selection = self.agentSelection else {
+        guard let context = self.context, let currentModelId = self.agentModelId else {
             return
         }
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let options = AgentChatPlaceholderOptions.shared
         
-        var items: [ContextMenuItem] = options.models.map { model in
-            return .custom(AgentComposerModelItem(model: model, isSelected: model == selection.model, action: { [weak self] in
-                guard let self, var updated = self.agentSelection else {
-                    return
-                }
-                updated.model = model
-                self.applyAgentSelection(updated, peerId: peerId)
+        // The first page of the provider's models; while it loads (or if it failed), the current model alone.
+        var models = self.agentModels?.models ?? []
+        if models.isEmpty {
+            models = [EngineAgentModel(id: currentModelId, name: self.agentModelTitle ?? currentModelId, description: nil, iconEmojiId: nil, effortSupported: self.agentEffortSupported)]
+            if self.agentModels == nil {
+                self.updateAgentModels()
+            }
+        }
+        var items: [ContextMenuItem] = models.map { model in
+            return .custom(AgentComposerModelItem(model: model, isSelected: model.id == currentModelId, action: { [weak self] in
+                self?.setAgentModel(model)
             }, dismissDelay: { [weak self] in
                 return self?.agentMenuCooldown.dismissDelay ?? 0.0
             }), false)
         }
-        items.append(.custom(AgentComposerEffortSliderItem(efforts: options.efforts, effort: selection.effort, effortChanged: { [weak self] effort in
-            guard let self, var updated = self.agentSelection else {
-                return
-            }
-            updated.effort = effort
-            self.applyAgentSelection(updated, peerId: peerId)
-        }), false))
+        // A model without effort has no slider.
+        if self.agentEffortSupported {
+            items.append(.custom(AgentComposerEffortSliderItem(efforts: AgentComposerEffort.all(strings: presentationData.strings), effort: AgentComposerEffort(self.agentEffort, strings: presentationData.strings), effortChanged: { [weak self] effort in
+                self?.setAgentEffort(effort.effort)
+            }), false))
+        }
         
         let controller = makeContextController(
             presentationData: presentationData,
@@ -6587,7 +6717,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     /// goes.
     private func agentMenuStartedFolding(menuId: Int) {
         Queue.mainQueue().after(0.27, { [weak self] in
-            guard let self, self.agentMenuId == menuId, self.isAgentLayout, let selection = self.agentSelection, selection.effort.isMax else {
+            guard let self, self.agentMenuId == menuId, self.isAgentLayout, self.isAgentEffortMax else {
                 return
             }
             self.rippleAroundAgentField()

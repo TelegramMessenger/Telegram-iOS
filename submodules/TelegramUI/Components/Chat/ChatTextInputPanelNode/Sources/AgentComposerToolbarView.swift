@@ -78,7 +78,10 @@ final class AgentComposerToolbarView: UIView {
             } else {
                 effortColor = theme.list.itemSecondaryTextColor
             }
-            title.append(NSAttributedString(string: " " + effort, font: Font.medium(15.0), textColor: effortColor))
+            // A model without effort shows its name alone.
+            if !effort.isEmpty {
+                title.append(NSAttributedString(string: " " + effort, font: Font.medium(15.0), textColor: effortColor))
+            }
             self.titleView.attributedText = title
             let titleSize = self.titleView.updateLayout(CGSize(width: 240.0, height: height))
 
