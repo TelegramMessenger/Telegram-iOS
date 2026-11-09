@@ -555,8 +555,9 @@ public func batteryPercentage(level: Float) -> Int? {
     return Int((level * 100.0).rounded())
 }
 
-// Automatic power saving goes by the percentage the user sees, not the raw level. For whole-percent levels the two
-// agree; a fractional level (0.153, shown as 15%) must still meet a threshold of 15%.
+// Automatic power saving goes by the percentage the user sees, not the raw level, and turns on when it is below the
+// threshold, as the setting says ("When Below N%"): at 43% for "When Below 44%", not at 44%.
+// iOS 17+ rounds batteryLevel to 5% steps (a shown 43% arrives as 0.45); nothing public reports it finer.
 public func automaticEnergyUsageShouldBeOn(activationThreshold: Int32, batteryLevel: Float) -> Bool {
     if activationThreshold <= 4 {
         return false
@@ -564,7 +565,7 @@ public func automaticEnergyUsageShouldBeOn(activationThreshold: Int32, batteryLe
         return true
     } else {
         if let percentage = batteryPercentage(level: batteryLevel) {
-            return percentage <= Int(activationThreshold)
+            return percentage < Int(activationThreshold)
         } else {
             return false
         }

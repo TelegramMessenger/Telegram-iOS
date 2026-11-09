@@ -2,14 +2,21 @@ import Foundation
 import XCTest
 import TelegramPresentationData
 
-// Automatic power saving goes by the battery percentage iOS shows, which is UIDevice.batteryLevel rounded.
+// Automatic power saving goes by the battery percentage iOS shows (UIDevice.batteryLevel rounded) and, as the
+// setting's "When Below N%" says, turns on when it is below N.
 final class AutomaticEnergyUsageTests: XCTestCase {
-    func testTurnsOnWhenTheShownPercentageReachesTheThreshold() {
-        // 0.153 and 0.146 both show as 15%.
-        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.153))
-        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.146))
-        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.15))
+    func testTurnsOnBelowTheThreshold() {
         XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.14))
+        // 0.144 shows as 14%.
+        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.144))
+    }
+
+    func testStaysOffAtTheThreshold() {
+        // 0.146, 0.15 and 0.153 all show as 15%, which is not below 15%.
+        XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.146))
+        XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.15))
+        XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.153))
+        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 16, batteryLevel: 0.153))
     }
 
     func testStaysOffAboveTheThreshold() {
@@ -18,21 +25,33 @@ final class AutomaticEnergyUsageTests: XCTestCase {
         XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.16))
     }
 
-    // A regression guard: whole-percent levels already compared right before the rounding.
+    // #202: the status bar shows 43%; "When Below 44%" must turn it on, "When Below 43%" must not.
+    func testShownFortyThreePercentWithAThresholdOfFortyFour() {
+        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 44, batteryLevel: 0.43))
+        XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 43, batteryLevel: 0.43))
+        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 44, batteryLevel: 0.42))
+        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 44, batteryLevel: 0.41))
+    }
+
+    // iOS 17+ rounds UIDevice.batteryLevel to 5% steps, so a shown 43% arrives as 0.45: the decision can only go
+    // by that.
+    func testFivePercentQuantisedLevels() {
+        XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 44, batteryLevel: 0.45))
+        XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 45, batteryLevel: 0.45))
+        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 46, batteryLevel: 0.45))
+        XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.15))
+        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.1))
+        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 17, batteryLevel: 0.15))
+        XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 17, batteryLevel: 0.2))
+    }
+
     func testEveryWholePercentage() {
         for threshold: Int32 in 5 ... 95 {
             for percentage in 0 ... 100 {
                 let level = Float(percentage) / 100.0
-                XCTAssertEqual(automaticEnergyUsageShouldBeOn(activationThreshold: threshold, batteryLevel: level), percentage <= Int(threshold), "threshold \(threshold), level \(level)")
+                XCTAssertEqual(automaticEnergyUsageShouldBeOn(activationThreshold: threshold, batteryLevel: level), percentage < Int(threshold), "threshold \(threshold), level \(level)")
             }
         }
-    }
-
-    func testFivePercentQuantisedLevels() {
-        XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.2))
-        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.15))
-        XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 17, batteryLevel: 0.15))
-        XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 17, batteryLevel: 0.2))
     }
 
     func testUnknownLevelKeepsItOff() {
