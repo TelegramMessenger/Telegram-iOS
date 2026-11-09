@@ -479,7 +479,7 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
     /// clipped to the bar grows on it too, from the bar's `glassBarStartsGrowing` when the bar starts on time.
     static let glassBarGrowth: (duration: Double, stiffness: CGFloat, damping: CGFloat) = (0.5, 900.0, 104.0)
     /// When the glass bar is scheduled to start growing, after `animateInFromAnchorRect` (a main-queue timer, later under
-    /// load); content clipped to the bar opens on its own then.
+    /// load); content clipped to the bar opens on its own just after (`reactionContextContentClipDelay`).
     static let glassBarGrowthDelay: Double = 0.11
     
     func animateIn() {

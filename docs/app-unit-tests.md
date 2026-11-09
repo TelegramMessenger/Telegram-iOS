@@ -140,10 +140,10 @@ that top is reached, for one that fits, and for a live draft (a streamed reply s
 linked without AccountContext), among it `reactionContextBackgroundContentBounds`, what the reaction panel's background
 (the glass) covers. Its tail's circles widen it only when the tail is shown: a hidden tail can point well past the panel
 (a story's input row, wider than iPhone Duo's landscape card), and the glass reached out to it. Circles under the panel
-give the same bounds as before. `reactionContextContentClipFollowsBar` decides whether an opening picker's content,
-which opens on its own at the glass bar's scheduled start, restarts on the bar's animation: only for a bar that starts on
-time. Content that waited for a bar delayed by a busy main queue left an empty bar for up to 2 s (#207, the Saved
-Messages tag picker under the "Forwarded to Saved Messages" toast).
+give the same bounds as before. `reactionContextContentClipDelay` and `reactionContextContentClipFollowsBar` time an
+opening picker's content: it opens on its own a frame or two after the glass bar's scheduled start, and restarts on the
+bar's animation only for a bar that starts before that. Content that waited for a bar delayed by a busy main queue left
+an empty bar for up to 2 s (#207, the Saved Messages tag picker under the "Forwarded to Saved Messages" toast).
 
 `//submodules/ContactsPeerItem:ContactsPeerItemTests` covers `ContactItemHighlighting`, the Contacts list's highlight of
 the chat a split view's detail pane shows. When the split goes away (folding iPhone Duo) it clears the selection with no

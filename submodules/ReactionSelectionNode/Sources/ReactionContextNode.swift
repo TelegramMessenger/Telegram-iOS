@@ -1655,13 +1655,14 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         if let animateInFromAnchorRect = animateInFromAnchorRect, !self.reduceMotion {
             let sourceBackgroundFrame = self.calculateBackgroundFrame(containerSize: size, insets: backgroundInsets, anchorRect: animateInFromAnchorRect, contentSize: CGSize(width: visualBackgroundFrame.height, height: contentHeight), centerAligned: false).0
             
-            // The content opens on its own at the bar's scheduled start, on the bar's spring. It never waits for the bar
-            // past that: a main queue busy past the delay starts the bar late, and the content held at its source until
-            // then left an empty bar for as long (#207, the Saved Messages tag picker after a share-sheet forward). A bar
-            // that late lets the content show before its glass, until the main queue gets to the bar.
+            // The content opens on its own just after the bar's scheduled start, on the bar's spring, and restarts on the
+            // bar's own animation if the bar starts before that. It never waits for the bar longer: a main queue busy past
+            // the delay starts the bar late, and the content held at its source until then left an empty bar for as long
+            // (#207, the Saved Messages tag picker after a share-sheet forward). A bar that late lets the content show
+            // before its glass, until the main queue gets to the bar.
             let barGrowth = ReactionContextBackgroundNode.glassBarGrowth
-            let barGrowthDelay = ReactionContextBackgroundNode.glassBarGrowthDelay
-            let contentClipStart = CACurrentMediaTime() + barGrowthDelay * UIView.animationDurationFactor()
+            let contentClipDelay = reactionContextContentClipDelay(barGrowthDelay: ReactionContextBackgroundNode.glassBarGrowthDelay)
+            let contentClipStart = CACurrentMediaTime() + contentClipDelay * UIView.animationDurationFactor()
             self.backgroundNode.animateInFromAnchorRect(size: visualBackgroundFrame.size, sourceBackgroundFrame: sourceBackgroundFrame.offsetBy(dx: -visualBackgroundFrame.minX, dy: -visualBackgroundFrame.minY), barStartsGrowing: { [weak self] in
                 guard let self, reactionContextContentClipFollowsBar(barStart: CACurrentMediaTime(), contentClipStart: contentClipStart) else {
                     return
@@ -1671,7 +1672,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             })
             
             self.animateInInfo = (sourceBackgroundFrame.minX - visualBackgroundFrame.minX, visualBackgroundFrame.width)
-            self.animateContentClipIn(from: sourceBackgroundFrame, to: visualBackgroundFrame, duration: barGrowth.duration, delay: barGrowthDelay, stiffness: barGrowth.stiffness, damping: barGrowth.damping)
+            self.animateContentClipIn(from: sourceBackgroundFrame, to: visualBackgroundFrame, duration: barGrowth.duration, delay: contentClipDelay, stiffness: barGrowth.stiffness, damping: barGrowth.damping)
         } else if let animateOutToAnchorRect = animateOutToAnchorRect {
             let targetBackgroundFrame = self.calculateBackgroundFrame(containerSize: size, insets: backgroundInsets, anchorRect: animateOutToAnchorRect, contentSize: CGSize(width: visibleContentWidth, height: contentHeight), centerAligned: false).0
             
