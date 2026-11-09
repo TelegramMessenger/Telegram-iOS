@@ -208,6 +208,13 @@ litehtml::rendered_width litehtml::render_item::render(pixel_t x, pixel_t y,
         fmt_ctx->pop_position(x + content_left, y + content_top);
     }
     m_layout_dirty = false;
+    // Telegram (VENDOR.md edit 202): a box finished past the budget laid its children out with nothing: nothing is kept.
+    if(doc && doc->layout_over_budget())
+    {
+        m_layout_dirty      = true;
+        m_last_layout.valid = false;
+        return ret;
+    }
     if(cacheable && doc)
     {
         m_layout_epoch = doc->layout_epoch();

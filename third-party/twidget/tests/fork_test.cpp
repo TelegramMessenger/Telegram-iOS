@@ -638,6 +638,35 @@ int main() {
         CHECK(markers == "2000000000. 2000000001. mmmcmxcviii. mmmcmxcix. 4000. 0. -2. AB.");
     }
 
+    // Edit 202 (widget-sandbox v0.6.3, corpus/attacks/render-nested-*): a layout budget. Nested flex boxes measure their
+    // children several times at every level, 2^depth layouts: past the budget the layout stops short, at once; with no
+    // budget (0, the default) it lays everything out; an honest document stays far under.
+    {
+        std::string nested;
+        for (int i = 0; i < 10; i++) nested += "<div style='display:flex'>";
+        nested += "deep";
+        for (int i = 0; i < 10; i++) nested += "</div>";
+        litehtml_test::TestContainer c;
+        auto doc = litehtml::document::createFromString(litehtml::estring("<body style='margin:0'>" + nested + "</body>"), &c);
+        doc->render(litehtml::pixel_t(300.0f));
+        const uint64_t unbudgeted = doc->layouts_fresh();
+        CHECK(!doc->layout_over_budget() && unbudgeted > 4000);
+        auto fresh = litehtml::document::createFromString(litehtml::estring("<body style='margin:0'>" + nested + "</body>"), &c);
+        fresh->set_layout_budget(1000);
+        const auto started = std::chrono::steady_clock::now();
+        fresh->render(litehtml::pixel_t(300.0f));
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        CHECK(fresh->layout_over_budget() && fresh->layouts_fresh() == 1001);
+        CHECK(ms < 100.0);
+        // The next layout has the whole budget again (what the first finished is reused) and stops at it again.
+        fresh->render(litehtml::pixel_t(300.0f));
+        CHECK(fresh->layout_over_budget() && fresh->layouts_fresh() <= 1001);
+        auto honest = litehtml_test::layout(c, "<body><div style='display:flex'><p>a</p><p>b</p></div><ul><li>c</li><li>d</li></ul></body>");
+        CHECK(!honest->layout_over_budget() && honest->layouts_fresh() < 100);
+        std::printf("  edit 202: depth 10 lays out %llu boxes unbudgeted; a budget of 1000 stops in %.2f ms\n",
+                    (unsigned long long)unbudgeted, ms);
+    }
+
     // Edit 203 (widget-sandbox v0.6.3, corpus/attacks/render-var-expansion): a value past 16,384 tokens after var()
     // substitution is invalid at computed-value time (css-variables' long variables), unbuilt: a custom property past it
     // has the guaranteed-invalid value, so a var() reading it takes its fallback, and one with none leaves its

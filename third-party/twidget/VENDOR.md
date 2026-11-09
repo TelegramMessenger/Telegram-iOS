@@ -3193,11 +3193,13 @@ Edits 200 to 203 answer widget-sandbox v0.6.3's `corpus/attacks/render-*` pages,
 202. **A layout budget** (`document.h` `set_layout_budget`, `charge_layout`, `layouts_fresh`, `layout_over_budget`;
      `document.cpp` `render`; `render_item.cpp` `render`, `measure`). Each `render()` counts the boxes laid out afresh
      (`render_item::render` past its cache, a measurement included); past the budget every further box returns at
-     once, laid out by nothing and cached by nothing, until the next `render()`. 0 (the default) is no budget.
+     once, laid out by nothing, and no box finished past it keeps a layout or a measurement (its children returned
+     nothing), until the next `render()`. 0 (the default) is no budget.
      WidgetRuntime sets 100,000 + 50 per element, upstream's bound (`RenderTree::layOut`), and stops the widget past it.
      A box that measures its children several times and caches two measurements repeats the work at every level of
      nested flex, grid or table boxes: 40 nested flex boxes, 2^40 layouts, never ended. The heaviest corpus document
-     lays out 5,163 boxes, 4.5% of its budget (`RenderCorpusTests` prints it and requires under 10%).
+     lays out 5,163 boxes, 4.5% of its budget (`RenderCorpusTests` prints it and requires under 10%). `fork_test.cpp`:
+     10 nested flex boxes lay out 800,515 boxes with no budget and stop in 0.2 ms at a budget of 1,000.
 203. **A value past 16,384 tokens after `var()` substitution is invalid at computed-value time** (`style.cpp`
      `resolve_vars`, `kMaxSubstitutedTokens`, `substituted_tokens`; `style::subst_vars`), css-variables' long variables,
      upstream's cap. The count covers nested blocks and is checked before each splice is copied, so a value that would
