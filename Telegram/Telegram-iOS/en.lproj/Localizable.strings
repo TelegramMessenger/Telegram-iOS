@@ -17400,6 +17400,9 @@ Error: %8$@";
 "Agent.Effort.Medium" = "Medium";
 "Agent.Effort.Expert" = "Expert";
 "Agent.Effort.Ultra" = "Ultra";
+"Agent.Models.Search" = "Search Models";
+"Agent.Models.NotFound" = "No models found";
+"Agent.AddYourKey" = "Add API Key";
 
 "Chat.SideList.Open" = "Show Chat List";
 "Chat.SideList.Close" = "Hide Chat List";

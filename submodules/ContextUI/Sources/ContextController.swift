@@ -751,6 +751,9 @@ public protocol ContextController: ViewController, StandalonePresentableControll
     typealias HandledTouchEvent = ContextControllerHandledTouchEvent
     
     var dismissed: (() -> Void)? { get set }
+    /// Right before the menu starts to close, while its content is still where it was. `dismissed` comes after the
+    /// closing animation has begun, which may already have taken a text field in the menu out of its place.
+    var willDismiss: (() -> Void)? { get set }
     var dismissedForCancel: (() -> Void)? { get set }
     var passthroughTouchEvent: ((UIView, CGPoint) -> HandledTouchEvent)? { get set }
     var passthroughHitTest: ((CGPoint) -> UIView?)? { get set }
