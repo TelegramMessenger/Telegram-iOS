@@ -60,6 +60,15 @@ public class RichTextMessageAttribute: MessageAttribute, Equatable {
 
 extension RichTextMessageAttribute {
     convenience init(apiRichMessage: Api.RichMessage) {
+        self.init(instantPage: Self.parseRichMessage(apiRichMessage, isStreamingDraft: false).page, fullInstantPage: nil)
+    }
+
+    static func parseStreamingDraft(_ apiRichMessage: Api.RichMessage) -> (RichTextMessageAttribute, [TypingDraftBlockGroup]) {
+        let parsed = Self.parseRichMessage(apiRichMessage, isStreamingDraft: true)
+        return (RichTextMessageAttribute(instantPage: parsed.page, fullInstantPage: nil), parsed.groups)
+    }
+
+    private static func parseRichMessage(_ apiRichMessage: Api.RichMessage, isStreamingDraft: Bool) -> (page: InstantPage, groups: [TypingDraftBlockGroup]) {
         switch apiRichMessage {
         case let .richMessage(richMessage):
             var media: [MediaId: Media] = [:]
@@ -75,8 +84,21 @@ extension RichTextMessageAttribute {
             }
             let isRtl = (richMessage.flags & (1 << 0)) != 0
             let isPartial = (richMessage.flags & (1 << 1)) != 0
-            let instantPage = InstantPage(blocks: richMessage.blocks.map({ InstantPageBlock(apiBlock: $0) }), rawMedia: media, isComplete: !isPartial, rtl: isRtl, url: "", views: nil)
-            self.init(instantPage: instantPage, fullInstantPage: nil)
+            var blocks: [InstantPageBlock] = []
+            var groups: [TypingDraftBlockGroup] = []
+            for block in richMessage.blocks {
+                if case let .pageBlockGroup(group) = block {
+                    let start = blocks.count
+                    blocks.append(contentsOf: group.blocks.map { InstantPageBlock(apiBlock: $0) })
+                    if isStreamingDraft && blocks.count > start {
+                        groups.append(TypingDraftBlockGroup(id: group.id, noAnimate: (group.flags & (1 << 1)) != 0, blockRange: start ..< blocks.count))
+                    }
+                } else {
+                    blocks.append(InstantPageBlock(apiBlock: block))
+                }
+            }
+            let instantPage = InstantPage(blocks: blocks, rawMedia: media, isComplete: !isPartial, rtl: isRtl, url: "", views: nil)
+            return (instantPage, groups)
         }
     }
 
