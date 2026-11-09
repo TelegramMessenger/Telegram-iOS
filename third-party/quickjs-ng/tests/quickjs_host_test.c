@@ -1,4 +1,4 @@
-// Fork changes 3-13 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a host-class global object, host time and randomness, an uncatchable error through a Promise executor, a host hook at the memory limit, the host's stop, the loaded-module walks charged, no dumps without an explicit opt-in, a class constructor patched only into reserved bytecode.
+// Fork changes 3-13 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a host-class global object, host time and randomness, an uncatchable error through a Promise executor, a host hook at the memory limit, the host's stop, the loaded-module walks charged, no dumps without an explicit opt-in, a class constructor patched only into reserved bytecode (with upstream's out-of-memory parser fixes).
 #include "quickjs.h"
 
 #include <stdint.h>
@@ -987,14 +987,17 @@ static void test_dumps_never_follow_ndebug(void)
     JS_FreeRuntime(rt);
 }
 
-/* Fork change 13: a class's constructor index is patched into the bytecode only when the emit that reserved its slot
-   succeeded. js_parse_class reserves four bytes after OP_push_const (emit_u32) and patches them once the class body is
-   parsed (put_u32 at ctor_cpool_offset); when the parser's allocation for that emit failed under the memory limit, the
-   buffer never grew and the patch wrote four bytes past its end. The guard allocator below follows every block the
-   runtime's malloc functions hand out (the large ones; the slabs' small blocks are not seen) with guard bytes, checked
-   when the block is resized or freed. A scope-heavy program (upstream's sweep for TelegramMessenger/quickjs 09bb809's
-   push_scope fix, whose 48 KB step missed this) is compiled under every memory ceiling from none to enough, 1 KB
-   apart: each either fails or compiles, and no guard is touched (17 were before the change). */
+/* Out-of-memory compiles: TelegramMessenger/quickjs 09bb809 (a failed push_scope() let scope_level reach -1),
+   b02310a (a failed new_label() was used as label -1) and fork change 13 (a class's constructor index patched past the
+   bytecode when the emit that reserved it failed). Two programs, upstream's sweeps for those fixes (a scope-heavy one
+   with classes, a label-heavy one), are compiled under every memory ceiling from none to enough, 1 KB apart (upstream's
+   48 KB step missed change 13): each compile either fails or succeeds.
+   - With a guard allocator (the runtime's large blocks; the slabs' small ones are not seen), every block has guard
+     bytes on both sides, checked when it is resized or freed: a stray write is a breach in any build (change 13's
+     put_u32 made 17 before it).
+   - With the default allocator, the same sweep is what ASan checks: run this suite with
+     `--copt=-fsanitize=address --copt=-fno-omit-frame-pointer --linkopt=-fsanitize=address` (the arena then hands
+     every block to malloc, JS_ARENA_LARGE_BLOCKS_ONLY). The label bug read label_slots[-1], which no guard sees. */
 typedef struct {
     size_t size;
     size_t pad; /* keeps the block 16-byte aligned */
@@ -1002,17 +1005,18 @@ typedef struct {
 enum { kGuardBytes = 16, kGuardByte = 0xa5 };
 static int guard_breaches = 0;
 
+/* [GuardHeader][kGuardBytes][the block][kGuardBytes] */
 static unsigned char *guard_base(const void *ptr)
 {
-    return (unsigned char *)ptr - sizeof(GuardHeader);
+    return (unsigned char *)ptr - sizeof(GuardHeader) - kGuardBytes;
 }
 
 static void guard_check(const void *ptr)
 {
-    const unsigned char *base = guard_base(ptr);
-    const unsigned char *guard = base + sizeof(GuardHeader) + ((const GuardHeader *)base)->size;
+    const unsigned char *block = ptr;
+    const size_t size = ((const GuardHeader *)guard_base(ptr))->size;
     for (int i = 0; i < kGuardBytes; i++) {
-        if (guard[i] != kGuardByte) {
+        if (block[-1 - i] != kGuardByte || block[size + i] != kGuardByte) {
             guard_breaches++;
             return;
         }
@@ -1024,14 +1028,16 @@ static void *guard_place(unsigned char *base, size_t size)
     if (!base)
         return NULL;
     ((GuardHeader *)base)->size = size;
-    memset(base + sizeof(GuardHeader) + size, kGuardByte, kGuardBytes);
-    return base + sizeof(GuardHeader);
+    unsigned char *block = base + sizeof(GuardHeader) + kGuardBytes;
+    memset(block - kGuardBytes, kGuardByte, kGuardBytes);
+    memset(block + size, kGuardByte, kGuardBytes);
+    return block;
 }
 
 static void *guard_malloc(void *opaque, size_t size)
 {
     (void)opaque;
-    return guard_place(malloc(sizeof(GuardHeader) + size + kGuardBytes), size);
+    return guard_place(malloc(sizeof(GuardHeader) + kGuardBytes + size + kGuardBytes), size);
 }
 
 static void *guard_calloc(void *opaque, size_t count, size_t size)
@@ -1056,7 +1062,7 @@ static void *guard_realloc(void *opaque, void *ptr, size_t size)
     if (!ptr)
         return guard_malloc(opaque, size);
     guard_check(ptr);
-    return guard_place(realloc(guard_base(ptr), sizeof(GuardHeader) + size + kGuardBytes), size);
+    return guard_place(realloc(guard_base(ptr), sizeof(GuardHeader) + kGuardBytes + size + kGuardBytes), size);
 }
 
 static size_t guard_usable_size(const void *ptr)
@@ -1064,33 +1070,18 @@ static size_t guard_usable_size(const void *ptr)
     return ((const GuardHeader *)guard_base(ptr))->size;
 }
 
-static void test_parser_out_of_memory(void)
+/* Compiles `src` under every ceiling 1 KB apart until it compiles; counts the failed compiles. */
+static int parser_sweep(const char *src, size_t len, const JSMallocFunctions *functions)
 {
-    static const JSMallocFunctions guarded = {guard_calloc, guard_malloc, guard_free, guard_realloc, guard_usable_size};
-    static char src[1 << 16];
-    size_t len = 0;
-    for (int unit = 0; unit < 48; unit++) {
-        int n = snprintf(src + len, sizeof(src) - len,
-            "{let a=0;if(a){let b=1;}for(let i=0;i<1;i++){let c=i;}"
-            "for(const z of[0]){let q=z;}try{let d=2;}catch(e){let f=3;}"
-            "switch(a){case 0:{let g=4;}}with({}){let w=0;}}\n"
-            "function fn%d(){let h=0;{let k=1;}return h;}\n"
-            "class C%d{#p=0;m(){let x=0;}static{let y=1;}}\n"
-            "class D%d extends C%d{}\n",
-            unit, unit, unit, unit);
-        CHECK(n > 0 && (size_t)n < sizeof(src) - len);
-        len += (size_t)n;
-    }
     int failed = 0;
     int compiled = 0;
-    guard_breaches = 0;
     for (size_t headroom = 0; headroom < ((size_t)4 << 20) && !compiled; headroom += 1024) {
-        JSRuntime *rt = JS_NewRuntime2(&guarded, NULL);
+        JSRuntime *rt = functions ? JS_NewRuntime2(functions, NULL) : JS_NewRuntime();
         JSContext *ctx = JS_NewContext(rt);
         JSMemoryUsage stats;
         JS_ComputeMemoryUsage(rt, &stats);
         JS_SetMemoryLimit(rt, (size_t)stats.malloc_size + headroom);
-        JSValue ret = JS_Eval(ctx, src, len, "<scopes>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
+        JSValue ret = JS_Eval(ctx, src, len, "<parser>", JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY);
         if (JS_IsException(ret)) {
             failed++;
             JS_FreeValue(ctx, JS_GetException(ctx));
@@ -1103,11 +1094,51 @@ static void test_parser_out_of_memory(void)
         JS_FreeRuntime(rt);
     }
     /* Not vacuous: the sweep failed under the low ceilings and compiled once there was enough. */
-    CHECK(failed > 100);
     CHECK(compiled == 1);
-    if (guard_breaches)
-        printf("  %d guard breach(es) over %d failed compiles\n", guard_breaches, failed);
-    CHECK(guard_breaches == 0);
+    return failed;
+}
+
+static void test_parser_out_of_memory(void)
+{
+    static const JSMallocFunctions guarded = {guard_calloc, guard_malloc, guard_free, guard_realloc, guard_usable_size};
+    static char scopes[1 << 16];
+    static char labels[1 << 16];
+    size_t scopes_len = 0;
+    for (int unit = 0; unit < 48; unit++) {
+        int n = snprintf(scopes + scopes_len, sizeof(scopes) - scopes_len,
+            "{let a=0;if(a){let b=1;}for(let i=0;i<1;i++){let c=i;}"
+            "for(const z of[0]){let q=z;}try{let d=2;}catch(e){let f=3;}"
+            "switch(a){case 0:{let g=4;}}with({}){let w=0;}}\n"
+            "function fn%d(){let h=0;{let k=1;}return h;}\n"
+            "class C%d{#p=0;m(){let x=0;}static{let y=1;}}\n"
+            "class D%d extends C%d{}\n",
+            unit, unit, unit, unit);
+        CHECK(n > 0 && (size_t)n < sizeof(scopes) - scopes_len);
+        scopes_len += (size_t)n;
+    }
+    /* A for-of, a C-style for and an array destructuring each mint labels; 600 units grow label_slots. */
+    size_t labels_len = 0;
+    for (int unit = 0; unit < 600; unit++) {
+        int n = snprintf(labels + labels_len, sizeof(labels) - labels_len,
+            "for(const z%d of[0]){let q=z%d;}for(let i%d=0;i%d<1;i%d++){let c=i%d;}let[a%d,b%d]=[0,1];\n",
+            unit, unit, unit, unit, unit, unit, unit, unit);
+        CHECK(n > 0 && (size_t)n < sizeof(labels) - labels_len);
+        labels_len += (size_t)n;
+    }
+    const struct {
+        const char *name;
+        const char *src;
+        size_t len;
+    } programs[] = {{"scopes", scopes, scopes_len}, {"labels", labels, labels_len}};
+    for (size_t i = 0; i < sizeof(programs) / sizeof(programs[0]); i++) {
+        CHECK(parser_sweep(programs[i].src, programs[i].len, NULL) > 100);
+        guard_breaches = 0;
+        int failed = parser_sweep(programs[i].src, programs[i].len, &guarded);
+        CHECK(failed > 100);
+        if (guard_breaches)
+            printf("  %s: %d guard breach(es) over %d failed compiles\n", programs[i].name, guard_breaches, failed);
+        CHECK(guard_breaches == 0);
+    }
 }
 
 int main(void)

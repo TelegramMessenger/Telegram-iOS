@@ -6,9 +6,9 @@ and the test that pins it. Plus a 40-line C shim (`shim/qjs_shim.c`, `include/qj
 widget-sandbox `packages/ios/Sources/CQuickJS` at commit 862eec8.
 
 **Upstream is [TelegramMessenger/quickjs](https://github.com/TelegramMessenger/quickjs)**, itself a quickjs-ng fork:
-`quickjs/` and `include/quickjs.h` are its `master` at `09bb809` (quickjs-ng `9b06171`, v0.17.0 and 21 commits, with
-TelegramMessenger's 35 on top) merged with the changes below. To see them, diff against that commit's files:
-`git -C <clone> show 09bb809:quickjs.c | diff - third-party/quickjs-ng/quickjs/quickjs.c` (likewise `quickjs.h`;
+`quickjs/` and `include/quickjs.h` are its `master` at `b02310a` (quickjs-ng `9b06171`, v0.17.0 and 21 commits, with
+TelegramMessenger's 36 on top) merged with the changes below. To see them, diff against that commit's files:
+`git -C <clone> show b02310a:quickjs.c | diff - third-party/quickjs-ng/quickjs/quickjs.c` (likewise `quickjs.h`;
 every other engine file is upstream's unchanged). To take a newer upstream, three-way merge each file with the
 previous upstream commit as the base (`git merge-file`), then run the suites named below. Since M1d
 the app ships no precompiled bytecode (the widget-sandbox `.qbc` bundles were deleted with the old runtime), so the
@@ -257,10 +257,12 @@ Re-apply these after taking a newer upstream; the diff above shows them (change 
       buffer's end, so the patch wrote four bytes past it: a heap write out of bounds, in reach of a compile that
       runs out of memory, the class of bug v0.6.2's `push_scope` fix closed. ASan found it with upstream's own sweep at
       1 KB steps (its 48 KB step misses it), on pristine `09bb809` too.
-    - Pinned by `tests/quickjs_host_test.c`, `test_parser_out_of_memory`: upstream's scope-heavy program compiled
-      under every memory ceiling 1 KB apart, from none to enough, with a guard allocator that follows each large block
-      with guard bytes; 17 were overwritten before the change (the RED run), none after. An ASan build of the same
-      sweep (default allocator, 1 KB and 256 B steps) is clean.
+    - Pinned by `tests/quickjs_host_test.c`, `test_parser_out_of_memory`: upstream's scope-heavy and label-heavy
+      programs (its sweeps for `09bb809` and `b02310a`) compiled under every memory ceiling 1 KB apart, from none to
+      enough, with a guard allocator that puts guard bytes on both sides of each large block (17 overwritten before
+      the change, the RED run; none after), and with the default allocator, which is what ASan checks when the suite
+      runs with `--copt=-fsanitize=address --copt=-fno-omit-frame-pointer --linkopt=-fsanitize=address` (clean; on
+      `09bb809` it reports `b02310a`'s `label_slots[-1]` read in `js_parse_for_in_of`).
     - Left alone: under the same sweep the parser sometimes reports a wrong error for memory (a `SyntaxError`, or an
       exception with none pending) instead of "out of memory". No memory is corrupted; the runtime reports it as the
       script's error (`Runtime::runScript`) and the widget's next allocation meets the limit.
