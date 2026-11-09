@@ -67,6 +67,8 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
         var workerIndex: Int = -1
         /// On `engineQueue`: disposed by its caller, so a delayed answer is not delivered.
         var cancelled = false
+        /// What its answer reports about how it went out.
+        var info = NetworkEngineResponseInfo(timestamp: 0.0, networkType: 0, duration: 0.0)
 
         init(request: NetworkEngineRequest, index: Int, name: String) {
             self.request = request
@@ -118,6 +120,13 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     let kind: NetworkEngineKind = .mtProtoKit
     let datacenterId: Int
     let engineQueue = Queue(name: "ScriptedServer.engine")
+
+    /// What an answer reports about how its request went out (`NetworkEngineResponseInfo`): one message id, unless
+    /// `answerTransmissions` names the request; chained when its `dependsOn` accepts an earlier request in the log
+    /// (the request it depends on is logged first, as an engine sends it first), unless `unchained` names it. Set
+    /// them before the first request.
+    var answerTransmissions: [String: Int] = [:]
+    var unchained = Set<String>()
 
     /// A delay before each answer and push is delivered, in seconds, by the request's name (\"push\" for a push); nil
     /// or 0: none. An answer is still produced when its request arrives, as a server produces it, and delivered after
@@ -633,6 +642,10 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
         }
         let answered: DispatchSemaphore? = earlyAnswerBarrier != nil && !self.engineQueue.isCurrent() ? DispatchSemaphore(value: 0) : nil
         let entry = Entry(request: request, index: index, name: name)
+        let chained = request.dependsOn.map { dependsOn in
+            self.log[..<index].contains(where: { dependsOn($0.metadata) })
+        } ?? false
+        entry.info = NetworkEngineResponseInfo(timestamp: 0.0, networkType: 0, duration: 0.0, transmissions: self.answerTransmissions[name] ?? 1, sentAfterDependency: chained && !self.unchained.contains(name))
         // Scheduled under the lock: a test that saw this request in the log and then calls
         // `release` is ordered after it on `engineQueue`.
         self.engineQueue.justDispatch {
@@ -689,7 +702,7 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
 
     /// On `engineQueue`.
     private func deliver(_ answer: ScriptedAnswer, to entry: Entry) {
-        let info = NetworkEngineResponseInfo(timestamp: 0.0, networkType: 0, duration: 0.0)
+        let info = entry.info
         if case .hold = answer {
         } else {
             self.condition.lock()

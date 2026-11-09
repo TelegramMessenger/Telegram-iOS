@@ -8,11 +8,17 @@
 @implementation MTRequestResponseInfo
 
 - (instancetype)initWithNetworkType:(int32_t)networkType timestamp:(double)timestamp duration:(double)duration {
+    return [self initWithNetworkType:networkType timestamp:timestamp duration:duration transmissions:1 sentAfterDependency:false];
+}
+
+- (instancetype)initWithNetworkType:(int32_t)networkType timestamp:(double)timestamp duration:(double)duration transmissions:(int32_t)transmissions sentAfterDependency:(bool)sentAfterDependency {
     self = [super init];
     if (self != nil) {
         _networkType = networkType;
         _timestamp = timestamp;
         _duration = duration;
+        _transmissions = transmissions;
+        _sentAfterDependency = sentAfterDependency;
     }
     return self;
 }

@@ -1492,6 +1492,32 @@ public final class Network: NSObject {
         }
     }
     
+    /// The first launch's batch (M8b): `updates.getState`, then the root list's and the archive's top pages
+    /// (`messages.getDialogs` from the top, pinned chats included), each page sent with `invokeAfterMsg` to the
+    /// state, so the server computes both pages after the state. Waits for all three answers. `.answered` only when
+    /// each went out under one message id and both pages carried the chain; otherwise `.repeatNeeded`, and nothing
+    /// of the batch may be used. getState's error fails the signal; a page's error answer is that page's result.
+    func requestFirstLaunchBatch(rootLimit: Int32, archiveLimit: Int32) -> Signal<NetworkFirstLaunchBatch, MTRpcError> {
+        let requestService = self.requestService
+        let requestGate = self.requestGate
+        return Signal { [requestService, requestGate] subscriber in
+            let batch = Int64.random(in: Int64.min ... Int64.max)
+            let collector = FirstLaunchBatchCollector(subscriber: subscriber)
+            let disposables = DisposableSet()
+            // In this order: a page depends on the latest earlier pending request its tag accepts.
+            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.updates.getState(), tag: FirstLaunchBatchTag(batch: batch, isState: true), completed: { result in
+                collector.stateAnswered(result)
+            }), to: requestService))
+            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 0, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: rootLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, isState: false), completed: { result in
+                collector.pageAnswered(root: true, result)
+            }), to: requestService))
+            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 1 << 0, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: archiveLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, isState: false), completed: { result in
+                collector.pageAnswered(root: false, result)
+            }), to: requestService))
+            return disposables
+        }
+    }
+
     func updateNetworkSpeedLimitedEventNotifyInterval(value: Double) {
         let _ = self.networkSpeedLimitedEventState.with { state in
             state.notifyInterval = value
@@ -1527,6 +1553,146 @@ func networkRequestErrorPolicy(automaticFloodWait: Bool, onFloodWaitError: ((Str
         }
         return true
     }
+}
+
+/// What the first launch's batch answered (`Network.requestFirstLaunchBatch`).
+enum NetworkFirstLaunchBatch {
+    /// Each request went out under one message id and both pages carried `invokeAfterMsg` to the state: the server
+    /// ran each once, the pages after the state. A page's error answer is that page's result.
+    case answered(state: Api.updates.State, root: NetworkFirstLaunchPage, archive: NetworkFirstLaunchPage)
+    /// A request may have run more than once, or a page before the state: the batch is sent again whole.
+    case repeatNeeded
+}
+
+/// One page of the batch: its dialogs, or the error the server answered it with (`MTRpcError` is not an `Error`).
+enum NetworkFirstLaunchPage {
+    case dialogs(Api.messages.Dialogs)
+    case error(MTRpcError)
+}
+
+/// A batch request's answer with its `NetworkEngineResponseInfo`, or its error.
+private enum FirstLaunchBatchAnswer<T> {
+    case value(T, NetworkEngineResponseInfo)
+    case error(MTRpcError)
+}
+
+/// Orders a batch's pages after its own `getState`, never after another batch's.
+private struct FirstLaunchBatchTag: NetworkRequestDependencyTag {
+    let batch: Int64
+    let isState: Bool
+
+    func shouldDependOn(other: NetworkRequestDependencyTag) -> Bool {
+        guard !self.isState, let other = other as? FirstLaunchBatchTag else {
+            return false
+        }
+        return other.isState && other.batch == self.batch
+    }
+}
+
+/// One request of the batch, completed with its answer and the answer's `NetworkEngineResponseInfo`.
+private func firstLaunchBatchRequest<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: FirstLaunchBatchTag, completed: @escaping (FirstLaunchBatchAnswer<T>) -> Void) -> NetworkEngineRequest {
+    return NetworkEngineRequest(
+        payload: data.1.makeData(),
+        metadata: WrappedRequestMetadata(metadata: WrappedFunctionDescription(data.0), tag: tag),
+        shortMetadata: WrappedRequestShortMetadata(shortMetadata: WrappedShortFunctionDescription(data.0)),
+        parse: { response in
+            if let result = data.2.parse(Buffer(data: response)) {
+                return BoxedMessage(result)
+            }
+            return nil
+        },
+        options: NetworkEngineRequestOptions(),
+        shouldContinueAfterError: networkRequestErrorPolicy(automaticFloodWait: true, onFloodWaitError: nil, failOnServerErrors: false),
+        dependsOn: networkRequestDependency(tag: tag),
+        acknowledged: nil,
+        progress: nil,
+        completed: { result in
+            switch result {
+            case let .success(response):
+                if let value = (response.result as! BoxedMessage).body as? T {
+                    completed(.value(value, response.info))
+                } else {
+                    completed(.error(MTRpcError(errorCode: 500, errorDescription: "TL_VERIFICATION_ERROR")))
+                }
+            case let .failure(failure):
+                completed(.error(failure.error))
+            }
+        }
+    )
+}
+
+/// Collects the batch's three answers and puts its result once.
+private final class FirstLaunchBatchCollector {
+    private let lock = NSLock()
+    private let subscriber: Subscriber<NetworkFirstLaunchBatch, MTRpcError>
+    private var state: (Api.updates.State, NetworkEngineResponseInfo)?
+    private var root: FirstLaunchBatchAnswer<Api.messages.Dialogs>?
+    private var archive: FirstLaunchBatchAnswer<Api.messages.Dialogs>?
+    private var isFinished = false
+
+    init(subscriber: Subscriber<NetworkFirstLaunchBatch, MTRpcError>) {
+        self.subscriber = subscriber
+    }
+
+    func stateAnswered(_ answer: FirstLaunchBatchAnswer<Api.updates.State>) {
+        switch answer {
+        case let .value(value, info):
+            self.lock.lock()
+            self.state = (value, info)
+            self.lock.unlock()
+            self.finishIfAnswered()
+        case let .error(error):
+            self.lock.lock()
+            let finish = !self.isFinished
+            self.isFinished = true
+            self.lock.unlock()
+            if finish {
+                self.subscriber.putError(error)
+            }
+        }
+    }
+
+    func pageAnswered(root: Bool, _ answer: FirstLaunchBatchAnswer<Api.messages.Dialogs>) {
+        self.lock.lock()
+        if root {
+            self.root = answer
+        } else {
+            self.archive = answer
+        }
+        self.lock.unlock()
+        self.finishIfAnswered()
+    }
+
+    private func finishIfAnswered() {
+        self.lock.lock()
+        guard !self.isFinished, let state = self.state, let root = self.root, let archive = self.archive else {
+            self.lock.unlock()
+            return
+        }
+        self.isFinished = true
+        self.lock.unlock()
+        self.subscriber.putNext(firstLaunchBatchResult(state: state, root: root, archive: archive))
+        self.subscriber.putCompletion()
+    }
+}
+
+/// S-1 holds only when the server ran each request once and both pages after the state.
+private func firstLaunchBatchResult(state: (Api.updates.State, NetworkEngineResponseInfo), root: FirstLaunchBatchAnswer<Api.messages.Dialogs>, archive: FirstLaunchBatchAnswer<Api.messages.Dialogs>) -> NetworkFirstLaunchBatch {
+    if state.1.transmissions != 1 {
+        return .repeatNeeded
+    }
+    func page(_ answer: FirstLaunchBatchAnswer<Api.messages.Dialogs>) -> NetworkFirstLaunchPage? {
+        switch answer {
+        case let .value(dialogs, info):
+            return info.transmissions == 1 && info.sentAfterDependency ? .dialogs(dialogs) : nil
+        case let .error(error):
+            return .error(error)
+        }
+    }
+    guard let rootPage = page(root), let archivePage = page(archive) else {
+        return .repeatNeeded
+    }
+    return .answered(state: state.0, root: rootPage, archive: archivePage)
 }
 
 private func networkRequestDependency(tag: NetworkRequestDependencyTag?) -> ((WrappedRequestMetadata) -> Bool)? {
