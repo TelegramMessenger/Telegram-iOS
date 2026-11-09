@@ -122,6 +122,51 @@ final class ChatInputTextCaretRectTests: XCTestCase {
         XCTAssertEqual(self.caretRect(textView, at: 7).minY, self.caretRect(textView, at: 8).minY, accuracy: 0.5, "the caret after the quote is on the wrapped line")
     }
 
+    // MARK: - Expanded block quotes and code blocks
+
+    /// `"Intro\n" + block("First\nSecond\nThird") + "\nOutro"`: the block's lines at offsets 6...10, 12...18 and
+    /// 19...24, Outro's at 26.
+    private func textWithBlock(_ kind: ChatTextInputTextQuoteAttribute.Kind) -> NSAttributedString {
+        let result = NSMutableAttributedString(attributedString: self.plain("Intro\nFirst\nSecond\nThird\nOutro"))
+        result.addAttribute(ChatTextInputAttributes.block, value: ChatTextInputTextQuoteAttribute(kind: kind, isCollapsed: false), range: NSRange(location: 6, length: 18))
+        return result
+    }
+
+    /// The layout adds paragraph spacing above a block's first line and below its last, inside those lines'
+    /// fragments: the caret on them is as tall as on the block's middle line, and the spacing stays outside it.
+    private func checkBlockCarets(_ kind: ChatTextInputTextQuoteAttribute.Kind) {
+        let textView = self.makeTextView(self.textWithBlock(kind))
+        let middle = self.caretRect(textView, at: 14)
+        for offset in [6, 8, 11, 19, 22, 24] {
+            XCTAssertEqual(self.caretRect(textView, at: offset).height, middle.height, accuracy: 0.5, "\(kind) offset \(offset)")
+        }
+        // The first line's caret meets the middle line's as two lines of plain text meet, the last line's too.
+        let plainView = self.makeTextView(self.plain("Intro\nOutro"))
+        let plainOverlap = self.caretRect(plainView, at: 2).maxY - self.caretRect(plainView, at: 8).minY
+        XCTAssertEqual(self.caretRect(textView, at: 8).maxY - middle.minY, plainOverlap, accuracy: 1.0, "\(kind) first line")
+        XCTAssertEqual(middle.maxY - self.caretRect(textView, at: 22).minY, plainOverlap, accuracy: 1.0, "\(kind) last line")
+    }
+
+    func testCaretOnEveryLineOfAQuoteIsOneLineTall() {
+        self.checkBlockCarets(.quote)
+    }
+
+    func testCaretOnEveryLineOfACodeBlockIsOneLineTall() {
+        self.checkBlockCarets(.code(language: nil))
+    }
+
+    func testCaretOnEveryLineOfAQuoteFollowsTheTopInset() {
+        self.topInset = 9.0
+        self.checkBlockCarets(.quote)
+    }
+
+    /// The lines around a block keep UIKit's caret.
+    func testCaretAroundABlockIsUnchanged() {
+        let textView = self.makeTextView(self.textWithBlock(.quote))
+        XCTAssertEqual(self.caretRect(textView, at: 2).height, self.plainLineCaretHeight(), accuracy: 0.5)
+        XCTAssertEqual(self.caretRect(textView, at: 28).height, self.plainLineCaretHeight(), accuracy: 0.5)
+    }
+
     /// Lines of plain text around the quote keep UIKit's caret.
     func testCaretInPlainTextIsUnchanged() {
         let textView = self.makeTextView(self.textWithCollapsedQuote())

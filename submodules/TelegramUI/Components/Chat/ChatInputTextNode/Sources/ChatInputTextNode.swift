@@ -1632,10 +1632,48 @@ public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate,
     
     override public func caretRect(for position: UITextPosition) -> CGRect {
         let rect = super.caretRect(for: position)
-        if let collapsedQuoteRect = self.caretRectBesideCollapsedQuote(at: self.offset(from: self.beginningOfDocument, to: position), proposedRect: rect) {
+        let offset = self.offset(from: self.beginningOfDocument, to: position)
+        if let collapsedQuoteRect = self.caretRectBesideCollapsedQuote(at: offset, proposedRect: rect) {
             return collapsedQuoteRect
         }
+        if let blockLineRect = self.caretRectWithoutParagraphSpacing(at: offset, proposedRect: rect) {
+            return blockLineRect
+        }
         return rect
+    }
+    
+    /// The layout manager's delegate puts 8pt of paragraph spacing above a block quote's or code block's first
+    /// line and below its last (`paragraphSpacingBeforeGlyphAt` / `AfterGlyphAt`). TextKit 1 makes that spacing
+    /// part of the line fragment, and UIKit's caret spans the whole fragment, so a caret on such a line was the
+    /// spacing taller than on the block's other lines. This drops the spacing from the caret: the line's used
+    /// rect is the fragment without it.
+    private func caretRectWithoutParagraphSpacing(at offset: Int, proposedRect: CGRect) -> CGRect? {
+        let textStorage = self.textStorage
+        let layoutManager = self.layoutManager
+        for characterIndex in [offset, offset - 1] {
+            guard characterIndex >= 0 && characterIndex < textStorage.length else {
+                continue
+            }
+            let glyphIndex = layoutManager.glyphIndexForCharacter(at: characterIndex)
+            let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil).offsetBy(dx: 0.0, dy: self.textContainerInset.top)
+            // The caret is on the line of one of its neighbours; the other may be on the previous or next line.
+            guard lineRect.minY <= proposedRect.midY && proposedRect.midY <= lineRect.maxY else {
+                continue
+            }
+            let usedRect = layoutManager.lineFragmentUsedRect(forGlyphAt: glyphIndex, effectiveRange: nil).offsetBy(dx: 0.0, dy: self.textContainerInset.top)
+            let scale = self.traitCollection.displayScale > 0.0 ? self.traitCollection.displayScale : 1.0
+            let spacingAbove = max(0.0, ((usedRect.minY - lineRect.minY) * scale).rounded() / scale)
+            let spacingBelow = max(0.0, ((lineRect.maxY - usedRect.maxY) * scale).rounded() / scale)
+            if spacingAbove == 0.0 && spacingBelow == 0.0 {
+                return nil
+            }
+            let height = proposedRect.height - spacingAbove - spacingBelow
+            guard height >= 1.0 else {
+                return nil
+            }
+            return CGRect(x: proposedRect.minX, y: proposedRect.minY + spacingAbove, width: proposedRect.width, height: height)
+        }
+        return nil
     }
     
     /// A collapsed quote is one attachment character as tall as its whole preview, standing on the baseline,
