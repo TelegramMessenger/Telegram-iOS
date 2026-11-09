@@ -1065,6 +1065,57 @@ final class ShareWithPeersScreenComponent: Component {
             controller.present(promptController, in: .window(.root))
         }
         
+        // The space after the "post as" section, above the categories.
+        fileprivate static let sendAsSectionBottomSpacing: CGFloat = 24.0
+        
+        private func isSendAsGroup(stateValue: ShareWithPeersScreen.State) -> Bool {
+            if let sendAsPeerId = self.sendAsPeerId, sendAsPeerId.isGroupOrChannel == true {
+                if let selectedPeer = stateValue.sendAsPeers.first(where: { $0.id == sendAsPeerId }) {
+                    if case let .channel(channel) = selectedPeer, case .group = channel.info {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+        
+        // The footers under a story's options and under its cover: update() measures them as updateScrolling() draws them.
+        private func storyOptionsFooterText(component: ShareWithPeersScreenComponent, environment: ViewControllerComponentContainer.Environment, isSendAsGroup: Bool) -> String {
+            let footerValue = environment.strings.Story_Privacy_KeepOnMyPageHours(Int32(component.timeout / 3600))
+            if case let .stories(_, count) = component.stateContext.subject, count > 1 {
+                if let sendAsPeerId = self.sendAsPeerId, sendAsPeerId.isGroupOrChannel == true {
+                    return isSendAsGroup ? environment.strings.Story_Privacy_KeepOnGroupPageManyInfo(footerValue).string : environment.strings.Story_Privacy_KeepOnChannelPageManyInfo(footerValue).string
+                } else {
+                    return environment.strings.Story_Privacy_KeepOnMyPageManyInfo(footerValue).string
+                }
+            } else {
+                if let sendAsPeerId = self.sendAsPeerId, sendAsPeerId.isGroupOrChannel == true {
+                    return isSendAsGroup ? environment.strings.Story_Privacy_KeepOnGroupPageInfo(footerValue).string : environment.strings.Story_Privacy_KeepOnChannelPageInfo(footerValue).string
+                } else {
+                    return environment.strings.Story_Privacy_KeepOnMyPageInfo(footerValue).string
+                }
+            }
+        }
+        
+        private func storyCoverFooterText(component: ShareWithPeersScreenComponent, environment: ViewControllerComponentContainer.Environment, isSendAsGroup: Bool) -> String {
+            var footerText = environment.strings.Story_Privacy_ChooseCoverInfo
+            if let sendAsPeerId = self.sendAsPeerId, sendAsPeerId.isGroupOrChannel == true {
+                footerText = isSendAsGroup ? environment.strings.Story_Privacy_ChooseCoverGroupInfo : environment.strings.Story_Privacy_ChooseCoverChannelInfo
+            }
+            if component.coverItem == nil {
+                footerText = environment.strings.Stories_Post_AlbumFooter
+            }
+            return footerText
+        }
+        
+        private func storyFooterComponent(text: String, theme: PresentationTheme) -> AnyComponent<Empty> {
+            return AnyComponent(MultilineTextComponent(
+                text: .plain(NSAttributedString(string: text, font: Font.regular(13.0), textColor: theme.list.freeTextColor)),
+                maximumNumberOfLines: 0,
+                lineSpacing: 0.2
+            ))
+        }
+        
         private func updateScrolling(transition: ComponentTransition) {
             guard let component = self.component, let environment = self.environment, let itemLayout = self.itemLayout else {
                 return
@@ -1073,14 +1124,7 @@ final class ShareWithPeersScreenComponent: Component {
                 return
             }
             
-            var isSendAsGroup = false
-            if let sendAsPeerId = self.sendAsPeerId, sendAsPeerId.isGroupOrChannel == true {
-                if let selectedPeer = stateValue.sendAsPeers.first(where: { $0.id == sendAsPeerId }) {
-                    if case let .channel(channel) = selectedPeer, case .group = channel.info {
-                        isSendAsGroup = true
-                    }
-                }
-            }
+            let isSendAsGroup = self.isSendAsGroup(stateValue: stateValue)
             
             var topOffset = -self.scrollView.bounds.minY + itemLayout.topInset
             topOffset = max(0.0, topOffset)
@@ -1411,7 +1455,7 @@ final class ShareWithPeersScreenComponent: Component {
                         }
                     }
                     if hasCategories {
-                        sectionOffset += 24.0
+                        sectionOffset += ShareWithPeersScreenComponent.View.sendAsSectionBottomSpacing
                     }
                 } else if section.id == 2 {
                     for i in 0 ..< component.categoryItems.count {
@@ -1851,29 +1895,10 @@ final class ShareWithPeersScreenComponent: Component {
                         self.visibleSectionFooters[section.id] = sectionFooter
                     }
                     
-                    let footerValue = environment.strings.Story_Privacy_KeepOnMyPageHours(Int32(component.timeout / 3600))
-                    var footerText: String
-                    if case let .stories(_, count) = component.stateContext.subject, count > 1 {
-                        if let sendAsPeerId = self.sendAsPeerId, sendAsPeerId.isGroupOrChannel == true {
-                            footerText = isSendAsGroup ? environment.strings.Story_Privacy_KeepOnGroupPageManyInfo(footerValue).string : environment.strings.Story_Privacy_KeepOnChannelPageManyInfo(footerValue).string
-                        } else {
-                            footerText = environment.strings.Story_Privacy_KeepOnMyPageManyInfo(footerValue).string
-                        }
-                    } else {
-                        if let sendAsPeerId = self.sendAsPeerId, sendAsPeerId.isGroupOrChannel == true {
-                            footerText = isSendAsGroup ? environment.strings.Story_Privacy_KeepOnGroupPageInfo(footerValue).string : environment.strings.Story_Privacy_KeepOnChannelPageInfo(footerValue).string
-                        } else {
-                            footerText = environment.strings.Story_Privacy_KeepOnMyPageInfo(footerValue).string
-                        }
-                    }
-                                        
+                    let footerText = self.storyOptionsFooterText(component: component, environment: environment, isSendAsGroup: isSendAsGroup)
                     let footerSize = sectionFooter.update(
                         transition: sectionFooterTransition,
-                        component: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: footerText, font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)),
-                            maximumNumberOfLines: 0,
-                            lineSpacing: 0.2
-                        )),
+                        component: self.storyFooterComponent(text: footerText, theme: environment.theme),
                         environment: {},
                         containerSize: CGSize(width: itemLayout.containerSize.width - 16.0 * 2.0, height: itemLayout.contentHeight)
                     )
@@ -2024,21 +2049,10 @@ final class ShareWithPeersScreenComponent: Component {
                         self.visibleSectionFooters[section.id] = sectionFooter
                     }
                     
-                    var footerText = environment.strings.Story_Privacy_ChooseCoverInfo
-                    if let sendAsPeerId = self.sendAsPeerId, sendAsPeerId.isGroupOrChannel == true {
-                        footerText = isSendAsGroup ? environment.strings.Story_Privacy_ChooseCoverGroupInfo : environment.strings.Story_Privacy_ChooseCoverChannelInfo
-                    }
-                    if component.coverItem == nil {
-                        footerText = environment.strings.Stories_Post_AlbumFooter
-                    }
-                    
+                    let footerText = self.storyCoverFooterText(component: component, environment: environment, isSendAsGroup: isSendAsGroup)
                     let footerSize = sectionFooter.update(
                         transition: sectionFooterTransition,
-                        component: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: footerText, font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)),
-                            maximumNumberOfLines: 0,
-                            lineSpacing: 0.2
-                        )),
+                        component: self.storyFooterComponent(text: footerText, theme: environment.theme),
                         environment: {},
                         containerSize: CGSize(width: itemLayout.containerSize.width - 16.0 * 2.0, height: itemLayout.contentHeight)
                     )
@@ -2681,6 +2695,7 @@ final class ShareWithPeersScreenComponent: Component {
             )
                         
             var footersTotalHeight: CGFloat = 0.0
+            let isSendAsGroup = self.effectiveStateValue.flatMap { self.isSendAsGroup(stateValue: $0) } ?? false
             if case let .stories(editing, _) = component.stateContext.subject {
                 let body = MarkdownAttributeSet(font: Font.regular(13.0), textColor: environment.theme.list.freeTextColor)
                 let bold = MarkdownAttributeSet(font: Font.semibold(13.0), textColor: environment.theme.list.freeTextColor)
@@ -2723,28 +2738,9 @@ final class ShareWithPeersScreenComponent: Component {
                 }
                 
                 if !editing {
-                    let footerValue = environment.strings.Story_Privacy_KeepOnMyPageHours(Int32(component.timeout / 3600))
-                    let secondFooterText = environment.strings.Story_Privacy_KeepOnMyPageInfo(footerValue).string
                     let secondFooterSize = self.footerTemplateItem.update(
                         transition: transition,
-                        component: AnyComponent(MultilineTextComponent(
-                            text: .markdown(text: secondFooterText, attributes: MarkdownAttributes(
-                                body: body,
-                                bold: bold,
-                                link: link,
-                                linkAttribute: { url in
-                                    return ("URL", url)
-                                }
-                            )),
-                            maximumNumberOfLines: 0,
-                            lineSpacing: 0.1,
-                            highlightColor: .clear,
-                            highlightAction: { _ in
-                                return nil
-                            },
-                            tapAction: { _, _ in
-                            }
-                        )),
+                        component: self.storyFooterComponent(text: self.storyOptionsFooterText(component: component, environment: environment, isSendAsGroup: isSendAsGroup), theme: environment.theme),
                         environment: {},
                         containerSize: CGSize(width: itemsContainerWidth - 16.0 * 2.0, height: 1000.0)
                     )
@@ -3296,16 +3292,28 @@ final class ShareWithPeersScreenComponent: Component {
             }
                         
             let itemContainerSize = CGSize(width: itemsContainerWidth, height: availableSize.height)
+            // What updateScrolling() lays out beyond the sections and the footers above, so the content height reaches the last footer.
             var contentBottomInset = footersTotalHeight
             if hasCategories && sections.contains(where: { $0.id == 0 }) {
-                // The space updateScrolling() leaves after the "post as" section, so the content height reaches the last footer.
-                contentBottomInset += 24.0
+                contentBottomInset += ShareWithPeersScreenComponent.View.sendAsSectionBottomSpacing
+            }
+            if case .stories = component.stateContext.subject, sections.contains(where: { $0.id == 4 }) {
+                // The cover's footer, below the last section.
+                let coverFooterSize = self.footerTemplateItem.update(
+                    transition: .immediate,
+                    component: self.storyFooterComponent(text: self.storyCoverFooterText(component: component, environment: environment, isSendAsGroup: isSendAsGroup), theme: environment.theme),
+                    environment: {},
+                    containerSize: CGSize(width: itemsContainerWidth - 16.0 * 2.0, height: 1000.0)
+                )
+                contentBottomInset += coverFooterSize.height + 7.0
             }
             var itemLayout = ItemLayout(style: itemLayoutStyle, containerSize: itemContainerSize, containerInset: containerInset, bottomInset: contentBottomInset, topInset: topInset, sideInset: sideInset, navigationHeight: navigationHeight, sections: sections)
+            // The room left above the bottom panel by the content at the top of the screen.
+            let contentSpareHeight = availableSize.height - bottomPanelHeight - bottomPanelInset - containerInset - itemLayout.contentHeight
             if case .stories = component.stateContext.subject {
                 // The resting height above is an estimate that can fall short of the content (a short or zoomed screen,
                 // longer footers): the sheet rises until its content ends above the bottom panel, or reaches the top.
-                let fittingTopInset = max(0.0, availableSize.height - bottomPanelHeight - bottomPanelInset - containerInset - itemLayout.contentHeight)
+                let fittingTopInset = max(0.0, contentSpareHeight)
                 if topInset > fittingTopInset {
                     topInset = fittingTopInset
                     itemLayout.topInset = topInset
@@ -3323,7 +3331,7 @@ final class ShareWithPeersScreenComponent: Component {
                 // The sheet rests on the bottom and is dragged down to dismiss; where its content does not fit above the
                 // bottom panel even at the top of the screen (a short landscape window, such as iPhone Duo's, or a narrow
                 // phone with a cover) it scrolls instead.
-                let contentFits = containerInset + itemLayout.contentHeight <= availableSize.height - bottomPanelHeight - bottomPanelInset
+                let contentFits = contentSpareHeight >= 0.0
                 let scrolls = (availableSize.width < 393.0 && hasCover) || !contentFits
                 stoppedScrolling = self.scrollView.isScrollEnabled && !scrolls
                 self.scrollView.isScrollEnabled = scrolls
