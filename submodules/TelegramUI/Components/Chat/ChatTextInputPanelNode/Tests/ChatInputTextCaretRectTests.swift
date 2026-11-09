@@ -98,14 +98,17 @@ final class ChatInputTextCaretRectTests: XCTestCase {
     /// Settings ▸ Text Size changes the field's font: the caret follows it as a plain line's does.
     func testCaretBesideACollapsedQuoteFollowsTheFontSize() {
         for size in [13.0, 23.0] as [CGFloat] {
-            self.font = UIFont.systemFont(ofSize: size)
-            self.testCaretBesideACollapsedQuoteSitsAtTheBottomOfItsLine()
-            self.testCaretAfterACollapsedQuoteIsOneLineTall()
+            XCTContext.runActivity(named: "\(size)pt") { _ in
+                self.font = UIFont.systemFont(ofSize: size)
+                self.testCaretBesideACollapsedQuoteSitsAtTheBottomOfItsLine()
+                self.testCaretAfterACollapsedQuoteIsOneLineTall()
+            }
         }
     }
 
     /// Text typed right after a collapsed quote, in its paragraph, wraps below it (the quote is as wide as the
-    /// line): a caret in that text is UIKit's.
+    /// line): a caret in that text is UIKit's, including the one right after the quote, which UIKit puts at the
+    /// start of the wrapped line and which must not be pulled up onto the quote's line.
     func testCaretInTextWrappedAfterACollapsedQuoteIsUnchanged() {
         let text = NSMutableAttributedString(attributedString: self.plain("Intro\n"))
         let quote = NSMutableAttributedString(attachment: TallCollapsedQuoteAttachment())
@@ -113,10 +116,10 @@ final class ChatInputTextCaretRectTests: XCTestCase {
         text.append(quote)
         text.append(self.plain("Hi"))
         let textView = self.makeTextView(text)
-        for offset in [8, 9] {
+        for offset in [7, 8, 9] {
             XCTAssertEqual(self.caretRect(textView, at: offset).height, self.plainLineCaretHeight(), accuracy: 0.5, "offset \(offset)")
         }
-        XCTAssertGreaterThan(self.caretRect(textView, at: 9).minY, self.caretRect(textView, at: 6).maxY - 4.0, "the typed text is below the quote")
+        XCTAssertEqual(self.caretRect(textView, at: 7).minY, self.caretRect(textView, at: 8).minY, accuracy: 0.5, "the caret after the quote is on the wrapped line")
     }
 
     /// Lines of plain text around the quote keep UIKit's caret.
