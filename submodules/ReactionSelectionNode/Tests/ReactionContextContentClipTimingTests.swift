@@ -12,8 +12,9 @@ final class ReactionContextContentClipTimingTests: XCTestCase {
     }
 
     // A main queue busy past the bar's delay starts the bar late: the content, already opening on its own schedule, is
-    // not put back at its source to wait for it.
+    // not put back at its source to wait for it, nor stepped back by a restart a frame or more into its opening.
     func testALateBarIsNotFollowed() {
+        XCTAssertFalse(reactionContextContentClipFollowsBar(barStart: 10.12, contentClipStart: 10.11))
         XCTAssertFalse(reactionContextContentClipFollowsBar(barStart: 10.3, contentClipStart: 10.11))
         XCTAssertFalse(reactionContextContentClipFollowsBar(barStart: 12.11, contentClipStart: 10.11))
     }

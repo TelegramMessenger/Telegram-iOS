@@ -462,7 +462,7 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
             self.updateGlassDrops(largeCircleFrame: layout.largeCircleFrame, smallCircleFrame: layout.smallCircleFrame, isVisible: layout.displaysTail, transition: .immediate, componentTransition: ComponentTransition(animation: .curve(duration: 0.4, curve: .bounce(stiffness: 900.0, damping: 88.0))))
         }
         
-        DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 0.11 * UIView.animationDurationFactor(), execute: { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + ReactionContextBackgroundNode.glassBarGrowthDelay * UIView.animationDurationFactor(), execute: { [weak self] in
             guard let self, self.glassBarSourceFrame != nil, !self.glassTailIsDismissed, let layout = self.glassTailLayout else {
                 return
             }
@@ -476,8 +476,11 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
     }
     
     /// The spring the glass bar grows out of its source on (UIKit's, overridden to this `CASpringAnimation`); content
-    /// clipped to the bar grows on it too, from the bar's `glassBarStartsGrowing`.
+    /// clipped to the bar grows on it too, from the bar's `glassBarStartsGrowing` when the bar starts on time.
     static let glassBarGrowth: (duration: Double, stiffness: CGFloat, damping: CGFloat) = (0.5, 900.0, 104.0)
+    /// When the glass bar is scheduled to start growing, after `animateInFromAnchorRect` (a main-queue timer, later under
+    /// load); content clipped to the bar opens on its own then.
+    static let glassBarGrowthDelay: Double = 0.11
     
     func animateIn() {
         let smallCircleDuration: Double = 0.4

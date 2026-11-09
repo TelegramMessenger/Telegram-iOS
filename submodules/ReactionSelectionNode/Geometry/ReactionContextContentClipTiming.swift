@@ -1,8 +1,9 @@
 import Foundation
 
 /// How late the glass bar of an opening picker may start growing out of its source and still have the content clipped
-/// to it restart on the bar's own animation (a timer firing a few milliseconds after its delay, under one frame).
-public let reactionContextContentClipResyncTolerance: Double = 1.0 / 30.0
+/// to it restart on the bar's own animation: a timer firing a few milliseconds after its delay, within one 120 Hz frame.
+/// The restart goes back to the source, so a later one would show the content stepping back.
+public let reactionContextContentClipResyncTolerance: Double = 1.0 / 120.0
 
 /// Whether the content's clip, which opens on its own at `contentClipStart` (the bar's scheduled start, on the bar's
 /// spring), restarts on the bar's animation when the bar starts growing at `barStart` (both in `CACurrentMediaTime`).
