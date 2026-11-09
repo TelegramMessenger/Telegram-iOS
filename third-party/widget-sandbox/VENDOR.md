@@ -3,10 +3,10 @@
 Taken from `~/build/widget-sandbox` at the tag **`v0.6.2`** (`e837e6c`, 2026-11-09).
 - **v0.6.2:** a QuickJS hardening release: the parser ignored a failed `push_scope()` at fourteen call sites, so a scope
   allocation failing mid-compile let `scope_level` reach -1 and `add_scope_var` write below `fd->scopes`; pinned as
-  TelegramMessenger/quickjs `09bb809`, which `third-party/quickjs-ng` is merged at. From this tag: the
-  `parser-scope-oob` attack and the version stamps. The tag also carries sdk-v1 §5.1's new rule for an outgoing
-  gradient bubble holding a widget (painted in `bg_color`), which this client does not follow yet (the runtime
-  record's "Open").
+  TelegramMessenger/quickjs `09bb809`, which `third-party/quickjs-ng` is merged at (with its change 13, a second
+  parser write past the bytecode on the same out-of-memory path). From this tag: the `parser-scope-oob` attack and the
+  version stamps. The tag also carries sdk-v1 §5.1's rule that a gradient bubble holding a widget is painted in
+  `bg_color` (the message widgets guide, "A bubble with a gradient is one colour").
 - **v0.6.1:** a QuickJS security release: seven upstream memory-safety fixes (a RegExp deletion that ran freed
   bytecode, reachable from widget JS, among them), pinned as TelegramMessenger/quickjs `1a402cb`. Our engine is
   `third-party/quickjs-ng`, which tracks that fork and is merged at that commit (its VENDOR.md), so the fixes come

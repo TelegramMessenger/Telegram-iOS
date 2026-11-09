@@ -1968,11 +1968,6 @@ The corpus is `third-party/widget-sandbox/corpus` (`//third-party/widget-sandbox
 
 ## Open
 
-- **sdk-v1 §5.1's gradient bubble** (widget-sandbox v0.6.2's tag, upstream `3959d40`): an outgoing bubble with a gradient
-  that holds a widget is painted in one colour, the `bg_color` passed, over its whole size (header, caption,
-  reactions; the selection overlay over it), so a widget that paints its own background meets it with no edge. This
-  client still draws the theme's gradient under the widget; its `bg_color` is already the gradient's average
-  (`messageWidgetTheme`, `MessageWidgetChatTheme.swift`).
 - **widget-sandbox v0.6.0's deferred minors** (the final review of `e471fb84b4..5ce852fa5f`; none stops an honest widget
   wrongly):
   - every flush with live animations walks them and rebuilds each running script animation's paint from its keyframes
