@@ -11,17 +11,25 @@ batch, the difference's channel resets, the reset itself) runs as the host's eff
 namespace SyncCore.Account
 
 inductive Request where
-  | getState
+  /-- The first launch's batch (M8b): `updates.getState`, then the root list's and the archive's top pages
+  (`messages.getDialogs`, `rootLimit` and `archiveLimit` dialogs), each sent with `invokeAfterMsg` to the state, so the
+  server computes both after the state. -/
+  | firstPage (rootLimit archiveLimit : Nat)
   /-- `updates.getDifference` with the state's pts, qts and date and the poll's `pts_total_limit` (none sends no
   limit); the state is also what the answer's write plan is guarded by. -/
   | getDifference (state : AccountState) (ptsTotalLimit : Option Nat)
   deriving DecidableEq, Repr, Inhabited
 
+/-- The batch a first launch sends: the root's first page of 50 and the archive's of 32 (the model's `resetPage` and
+`World.archivePage`). -/
+def Request.firstLaunchBatch : Request := .firstPage 50 32
+
 /-- A request's answer. A difference carries the host's content (the raw answer), which its plan hands back to the
 executor; its message and update records are what the model reads (the host may leave them empty: no row reads
 them). -/
 inductive Answer (H : Type) where
-  | state (state : AccountState)
+  /-- The batch's answer: the server's state. Its pages are the host's, held with the batch until its commit. -/
+  | firstPage (state : AccountState)
   | differenceEmpty (date seq : Nat) (content : H)
   | difference (messages : Array (MessageRecord H)) (updates : Array (UpdateRecord H)) (state : AccountState)
       (content : H)
@@ -110,9 +118,9 @@ inductive Effect (H : Type) where
   | waitBeforeReset (token : Token) (n : Nat)
   /-- `_internal_resetAccountState` to `pts`. -/
   | resetAccount (token : Token) (pts : Nat)
-  /-- A first launch (no stored state): `_internal_resetAccountState` installing `state`, getState's answer, with the
-  first page, in one transaction that writes nothing unless the record has no state yet (M8a). -/
-  | firstLaunchReset (token : Token) (state : AccountState)
+  /-- A first launch (no stored state): `_internal_resetAccountState` installing `state` with the pages the batch
+  `batch` answered (M8b), in one transaction that writes nothing unless the record has no state yet (M8a). -/
+  | firstLaunchCommit (token : Token) (batch : Token) (state : AccountState)
   /-- Deliver these events to `AccountStateEventHub`, in order (the host unions them). -/
   | dispatch (token : Token) (events : Array H)
   /-- Offer the chain's events to the channel-reset coordinator (`endDifferenceChain`). -/
@@ -129,7 +137,7 @@ inductive Effect (H : Type) where
 /-- The token whose result the effect comes back with, if it has one. -/
 def Effect.token? : Effect H → Option Token
   | .readPollInputs token | .send token _ | .commit token _ | .replayPrebuilt token _ | .startTimer token _
-  | .waitBeforeReset token _ | .resetAccount token _ | .firstLaunchReset token _ | .dispatch token _
+  | .waitBeforeReset token _ | .resetAccount token _ | .firstLaunchCommit token _ _ | .dispatch token _
   | .endChain token _ | .runCustom token _ | .probe token => some token
   | .barrierPassed _ _ | .status _ => none
 

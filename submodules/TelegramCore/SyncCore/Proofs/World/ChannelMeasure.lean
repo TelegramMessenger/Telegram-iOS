@@ -647,19 +647,39 @@ theorem cm_step {w w' : World} (L : CL w) (M : CM w) (cinv : ChInv w) (inv : Inv
       have A := askAfterCommit_plain (w := { w with effects := w.effects.eraseIdx i }.commitMoved t p)
         (cl_same L rfl rfl (commit_isSome hpok w.store)) M1 hok p (w.store.commit p).result
       exact cm_same A.2.1 rfl rfl (by unfold World.chIds; rw [askAfterCommit_server]; rfl)
+    | firstLaunchCommit t b st =>
+      -- the batch's commit (M8b): the reset's dialogs and the server's delivery marks, no channel's id
+      have hids : ({ w with effects := w.effects.eraseIdx i }.performEffect (.firstLaunchCommit t b st)).chIds =
+          w.chIds := by
+        unfold World.chIds
+        rcases performEffect_server_cases { w with effects := w.effects.eraseIdx i } (.firstLaunchCommit t b st) with
+          hs | ⟨l, hs⟩
+        · rw [hs]
+        · have hk := ids_setDelivered_foldIte ({ w with effects := w.effects.eraseIdx i } : World).server l
+          unfold IdsKeep at hk; rw [hs, hk]
+      obtain ⟨tops, ps, s', rd, _, heq⟩ :=
+        performEffect_firstLaunchCommit_shape { w with effects := w.effects.eraseIdx i } t b st
+      rw [heq] at hids ⊢
+      refine cm_build M rfl M.tok rfl (fun e h => h) M.tooLong (fun y hy => ?_) (fun y hy => ?_) M.owedNodup
+        M.inboxItems
+      · rw [hids]; exact M.asked y hy
+      · rw [hids]; exact M.owed y hy
     | _ => exact same _ rfl rfl rfl
   | answer i =>
     simp only [World.next] at h
     split at h
     · rename_i request hr
       simp only [Option.map_eq_some_iff] at h
-      obtain ⟨⟨s', a⟩, hans, rfl⟩ := h
+      obtain ⟨⟨s', a⟩, hans, h⟩ := h
       have hs' : s' = w.server := by
         simp only [World.answerOf, Option.map_eq_some_iff] at hans
         obtain ⟨_, _, he⟩ := hans
         simp only [Prod.mk.injEq] at he
         rw [← he.1, account_answers_keep_server]
       subst hs'
+      split at h
+      · subst h; exact cm_build M rfl M.tok rfl (fun e h => h) M.tooLong M.asked M.owed M.owedNodup M.inboxItems
+      subst h
       refine cm_build M rfl M.tok rfl (fun e h => h) M.tooLong (fun x hx => ?_) M.owed M.owedNodup M.inboxItems
       rcases List.mem_append.mp hx with hx | hx
       · exact M.asked x hx
@@ -713,7 +733,7 @@ theorem cm_step {w w' : World} (L : CL w) (M : CM w) (cinv : ChInv w) (inv : Inv
     refine cm_build M rfl M.tok rfl (fun e h => h) M.tooLong (fun y hy => ?_) (fun y hy => ?_) M.owedNodup M.inboxItems
     · unfold World.chIds; rw [hk]; exact M.asked y hy
     · unfold World.chIds; rw [hk]; exact M.owed y hy
-  | answerFirstLaunch i =>
+  | answerFirstPages i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨x, _, rfl⟩ := h
     have hk := ids_setDelivered_foldIte w.server w.resetChannelDialogs

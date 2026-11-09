@@ -15,11 +15,11 @@ open SyncCore SyncCore.Account
 variable {H : Type}
 
 def _root_.SyncCore.Account.Running.isReset : Running H → Bool
-  | .resetWait .. | .reset .. | .firstLaunchReset .. => true
+  | .resetWait .. | .reset .. | .firstLaunchCommit .. => true
   | _ => false
 
 def _root_.SyncCore.Account.Effect.isReset : Effect H → Bool
-  | .waitBeforeReset .. | .resetAccount .. | .firstLaunchReset .. => true
+  | .waitBeforeReset .. | .resetAccount .. | .firstLaunchCommit .. => true
   | _ => false
 
 /-- No entry runs a reset's wait or the reset. -/

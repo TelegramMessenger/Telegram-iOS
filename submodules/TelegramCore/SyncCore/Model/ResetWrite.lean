@@ -2,8 +2,8 @@ import Model.ChatListWorld
 
 /-!
 The reset's write as a canonical text (M8a, `ResetWriteDifferentialTests`): the model's first-launch commit and account
-reset commit, run by the world's own moves (`answerFirstLaunch` / `commitFirstLaunch`, `answerAccountReset` /
-`commitAccountReset`, and the chat list's `afterMain`) over a server, printed one fact per line. The test reads the
+reset commit, run by the world's own moves (`answerFirstPages`, the commit's perform and `commitFirstLaunch`;
+`answerAccountReset` and `commitAccountReset`; the chat list's `afterMain`) over a server, printed one fact per line. The test reads the
 host's write back from Postbox into the same lines (`ServerModelCanonical.store`) and compares them as sets: what the
 model claims the reset writes is what the host writes.
 
@@ -101,15 +101,18 @@ def resetLines (w : World) (tops : List ResetTop) (dialogs : List (Nat × Nat ×
   (dialogs.filter (·.2.2.listed)).flatMap (fun d => w.store.channels.topLines d.1 d.2.2.top) ++
   cl.store.canonical w.server ++ listLines w
 
-/-- The first launch's write (`commitFirstLaunch`) over a fresh store, with getState's answer the server's state: the
-whole state, every stored message, the listed chats' tops and holes, every channel state, the root list. -/
+/-- The first launch's write (`commitFirstLaunch`) over a fresh store, with the batch's state the server's (M8b): its
+pages computed (`answerFirstPages`), the core's commit performed with them, then the write: the whole state, every
+stored message, the listed chats' tops and holes, every channel state, the root list. -/
 def firstLaunchWrite (server : Server) (page : Nat) : String :=
   let state : AccountState := { pts := server.pts, qts := server.qts, date := server.date, seq := server.seq }
-  let token : Token := ⟨0⟩
-  let start := { resetWorld server page { state := none, messages := [] } with firstLaunches := [(token, state)] }
-  match start.next (.answerFirstLaunch 0) with
+  let batch : Token := ⟨0⟩
+  let token : Token := ⟨1⟩
+  let start := { resetWorld server page { state := none, messages := [] } with firstLaunches := [(batch, state)] }
+  match start.next (.answerFirstPages 0) with
   | none => "no answer"
-  | some answered =>
+  | some held =>
+    let answered := held.performEffect (.firstLaunchCommit token batch state)
     let tops := ((answered.firstLaunchAnswers.head?).map (·.2.2)).getD []
     let dialogs := ((answered.chan.resetDialogs.head?).map (·.2)).getD []
     match answered.next (.commitFirstLaunch 0) with

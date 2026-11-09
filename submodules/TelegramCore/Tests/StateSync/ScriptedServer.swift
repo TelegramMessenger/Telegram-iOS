@@ -32,6 +32,8 @@ struct ScriptedRequest {
     /// `Api.functions.….1.makeData()` to check every argument.
     let payload: Data
     let metadata: WrappedRequestMetadata
+    /// Whether its answer reports it chained (`NetworkEngineResponseInfo.sentAfterDependency`).
+    var chained: Bool = false
     /// When it arrived and when its answer was handed to `Network`, in seconds on the server's monotonic clock
     /// (`ScriptedServer.now`); nil while unanswered (held, cancelled, or unscripted).
     let sentAt: Double
@@ -121,12 +123,6 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     let datacenterId: Int
     let engineQueue = Queue(name: "ScriptedServer.engine")
 
-    /// What an answer reports about how its request went out (`NetworkEngineResponseInfo`): one message id, unless
-    /// `answerTransmissions` names the request; chained when its `dependsOn` accepts an earlier request in the log
-    /// (the request it depends on is logged first, as an engine sends it first), unless `unchained` names it. Set
-    /// them before the first request.
-    var answerTransmissions: [String: Int] = [:]
-    var unchained = Set<String>()
 
     /// A delay before each answer and push is delivered, in seconds, by the request's name (\"push\" for a push); nil
     /// or 0: none. An answer is still produced when its request arrives, as a server produces it, and delivered after
@@ -137,6 +133,8 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     // Guarded by `condition`.
     private let condition = NSCondition()
     private var log: [ScriptedRequest] = []
+    private var resentOnce: [String: Int] = [:]
+    private var unchainedOnce: [String: Int] = [:]
     private var oneShotHandlers: [String: [Handler]] = [:]
     private var persistentHandlers: [String: Handler] = [:]
     private var earlyAnswerBarriers: [String: [() -> Void]] = [:]
@@ -236,6 +234,22 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
     func alwaysWorker(_ name: String, _ answer: @escaping Handler) {
         self.condition.lock()
         self.workerPersistentHandlers[name] = answer
+        self.condition.unlock()
+    }
+
+    /// What an answer reports about how its request went out (`NetworkEngineResponseInfo`): one message id, and
+    /// chained when its `dependsOn` accepts an earlier request in the log (the request it depends on is logged first, as
+    /// an engine sends it first). The next request named `name` instead reports two message ids (it went out again).
+    func answerAsResent(_ name: String) {
+        self.condition.lock()
+        self.resentOnce[name, default: 0] += 1
+        self.condition.unlock()
+    }
+
+    /// The next request named `name` reports itself not chained (sent without `invokeAfterMsg`).
+    func answerUnchained(_ name: String) {
+        self.condition.lock()
+        self.unchainedOnce[name, default: 0] += 1
         self.condition.unlock()
     }
 
@@ -642,10 +656,20 @@ final class ScriptedServer: NetworkEngine, NetworkEngineSession, NetworkEngineRe
         }
         let answered: DispatchSemaphore? = earlyAnswerBarrier != nil && !self.engineQueue.isCurrent() ? DispatchSemaphore(value: 0) : nil
         let entry = Entry(request: request, index: index, name: name)
-        let chained = request.dependsOn.map { dependsOn in
+        var chained = request.dependsOn.map { dependsOn in
             self.log[..<index].contains(where: { dependsOn($0.metadata) })
         } ?? false
-        entry.info = NetworkEngineResponseInfo(timestamp: 0.0, networkType: 0, duration: 0.0, transmissions: self.answerTransmissions[name] ?? 1, sentAfterDependency: chained && !self.unchained.contains(name))
+        if let count = self.unchainedOnce[name], count > 0 {
+            self.unchainedOnce[name] = count - 1
+            chained = false
+        }
+        var transmissions = 1
+        if let count = self.resentOnce[name], count > 0 {
+            self.resentOnce[name] = count - 1
+            transmissions = 2
+        }
+        self.log[index].chained = chained
+        entry.info = NetworkEngineResponseInfo(timestamp: 0.0, networkType: 0, duration: 0.0, transmissions: transmissions, sentAfterDependency: chained)
         // Scheduled under the lock: a test that saw this request in the log and then calls
         // `release` is ordered after it on `engineQueue`.
         self.engineQueue.justDispatch {

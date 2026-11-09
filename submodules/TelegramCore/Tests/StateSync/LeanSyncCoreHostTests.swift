@@ -405,8 +405,8 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         return StateSyncApi.state(pts: 300, qts: 7, date: self.baseDate, seq: 20)
     }
 
-    /// getState, the first page (`page`, or the held one) and the pinned chats as a first launch asks them, and every
-    /// getDifference empty.
+    /// The first launch's batch (M8b): getState, the root's page (`page`, or the held one) and an empty archive page, and
+    /// every getDifference empty.
     private func scriptFirstLaunch(page: Api.messages.Dialogs?) {
         self.server.on(Name.getState, .result(self.firstLaunchState))
         if let page {
@@ -414,7 +414,7 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         } else {
             self.server.on(Name.getDialogs, .hold)
         }
-        self.server.on(Name.getPinnedDialogs, .result(StateSyncApi.peerDialogs(state: self.firstLaunchState)))
+        self.server.on(Name.getDialogs, .result(StateSyncApi.dialogs()))
         self.server.always(Name.getDifference, { _ in .result(StateSyncApi.differenceEmpty(date: self.baseDate + 5, seq: 20)) })
     }
 
@@ -574,6 +574,167 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertNotNil(self.fixture.message(self.messageId(user, 101)))
     }
 
+    // MARK: - M8b: the first launch is one batch
+
+    /// The batch's answers (getState, then the root's page and the archive's, as the batch sends them), and every
+    /// getDifference empty.
+    private func scriptBatch(pts: Int32 = 300, root: Api.messages.Dialogs, archive: ScriptedAnswer = .result(StateSyncApi.dialogs())) {
+        self.server.on(Name.getState, .result(StateSyncApi.state(pts: pts, qts: 7, date: self.baseDate, seq: 20)))
+        self.server.on(Name.getDialogs, .result(root))
+        self.server.on(Name.getDialogs, archive)
+        self.server.always(Name.getDifference, { _ in .result(StateSyncApi.differenceEmpty(date: self.baseDate + 5, seq: 20)) })
+    }
+
+    private func runFirstLaunch() {
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        self.isUpdating.wait { $0.last == false }
+        self.drainOperationQueue()
+    }
+
+    /// The requests before the first poll after the write (the account's getDifference, a channel's).
+    private var requestsBeforeTheFirstPoll: [ScriptedRequest] {
+        return Array(self.server.requests.prefix(while: { $0.name != Name.getDifference && $0.name != Name.getChannelDifference }))
+    }
+
+    private func userDialogsPage(pinned: [Int64], unpinned: [Int64]) -> Api.messages.Dialogs {
+        let ids = pinned + unpinned
+        return StateSyncApi.dialogs(
+            dialogs: ids.map { id in StateSyncApi.dialog(peer: StateSyncApi.peerUser(id), topMessage: Int32(id), pinned: pinned.contains(id)) },
+            messages: ids.map { id in StateSyncApi.privateMessage(id: Int32(id), peerUserId: id, fromUserId: id, date: self.baseDate - Int32(id)) },
+            users: ids.map { id in StateSyncApi.user(id: id) })
+    }
+
+    /// M8b: a first launch sends one batch, getState and then the root's and the archive's top pages, each chained to the
+    /// state (`invokeAfterMsg`), and nothing else before its write: no pinned chats' request, no topics' request.
+    func testAFirstLaunchSendsOneBatch() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptBatch(root: self.channelPage(pts: 70))
+        self.server.always(Name.getChannelDifference, { _ in .result(StateSyncApi.channelDifferenceEmpty(pts: 70)) })
+        self.runFirstLaunch()
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
+        let batch = self.requestsBeforeTheFirstPoll
+        XCTAssertEqual(batch.map(\.name), [Name.getState, Name.getDialogs, Name.getDialogs], "log: \(self.server.requestNames)")
+        guard batch.count == 3 else {
+            return
+        }
+        XCTAssertEqual(batch[1].payload, Api.functions.messages.getDialogs(flags: 0, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 50, hash: 0).1.makeData(), "the root's top page, pinned chats included")
+        XCTAssertEqual(batch[2].payload, Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 32, hash: 0).1.makeData(), "the archive's top page (folder_id is flags.1)")
+        XCTAssertFalse(batch[0].chained)
+        XCTAssertTrue(batch[1].chained && batch[2].chained, "the pages are not chained to the state")
+        XCTAssertFalse(self.server.requestNames.contains(Name.getPinnedDialogs), "log: \(self.server.requestNames)")
+    }
+
+    /// M8b: the root's pinned chats come from its answer, in the answer's order (the dialogs' `pinned` flag): no
+    /// getPinnedDialogs.
+    func testPinsComeFromTheRootAnswer() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptBatch(root: self.userDialogsPage(pinned: [202, 201], unpinned: [203]))
+        self.runFirstLaunch()
+
+        let pinned = self.fixture.transaction { $0.getPinnedItemIds(groupId: .root) } ?? []
+        XCTAssertEqual(pinned, [.peer(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(202))), .peer(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(201)))])
+        for id: Int64 in [201, 202, 203] {
+            XCTAssertTrue(self.includedInChatList(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(id))), "\(id) not included")
+        }
+        XCTAssertFalse(self.server.requestNames.contains(Name.getPinnedDialogs))
+    }
+
+    /// M8b, Review Focus 2: the batch's getState went out under a second message id (the server may have run it after the
+    /// pages): nothing of that batch is written, and the batch goes again after the backoff.
+    func testAResentStateIsNotWritten() {
+        self.fixture.seedAccount(state: nil)
+        self.server.answerAsResent(Name.getState)
+        self.scriptBatch(pts: 300, root: StateSyncApi.dialogs())
+        self.scriptBatch(pts: 310, root: StateSyncApi.dialogs())
+        self.runFirstLaunch()
+
+        XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getState }.count, 2, "log: \(self.server.requestNames)")
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 310)
+    }
+
+    /// M8b, Review Focus 1: a page sent without `invokeAfterMsg` (its getState held back) may have been computed before
+    /// the state: nothing of that batch is written, and the batch goes again after the backoff.
+    func testAnUnchainedPageIsNotWritten() {
+        self.fixture.seedAccount(state: nil)
+        self.server.answerUnchained(Name.getDialogs)
+        self.scriptBatch(pts: 300, root: StateSyncApi.dialogs())
+        self.scriptBatch(pts: 310, root: StateSyncApi.dialogs())
+        self.runFirstLaunch()
+
+        XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getState }.count, 2, "log: \(self.server.requestNames)")
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 310)
+    }
+
+    /// M8b, Review Focus 3: the archive answers a definite error (no folder): the write proceeds with an empty archive
+    /// page, the archive's hole at its top, and the archive is not asked again before the write.
+    func testAnArchiveErrorWritesAnEmptyArchivePage() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptBatch(root: self.channelPage(pts: 70), archive: .error(code: 400, text: "FOLDER_ID_INVALID"))
+        self.server.always(Name.getChannelDifference, { _ in .result(StateSyncApi.channelDifferenceEmpty(pts: 70)) })
+        self.runFirstLaunch()
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
+        XCTAssertTrue(self.includedInChatList(StateSyncFixture.channelPeerId(301)))
+        let archiveHoles = self.fixture.transaction { $0.allChatListHoles(groupId: Namespaces.PeerGroup.archive) } ?? []
+        XCTAssertFalse(archiveHoles.isEmpty, "no hole at the archive's top")
+        XCTAssertEqual(self.requestsBeforeTheFirstPoll.map(\.name), [Name.getState, Name.getDialogs, Name.getDialogs], "log: \(self.server.requestNames)")
+    }
+
+    /// M8b, Review Focus 5: a forum on page 1 whose topic the answer does not carry in full. The page is written without
+    /// waiting for the topic (no getForumTopicsByID before the write; the follow-ups' request, unanswered here, comes
+    /// after it); the topic is a follow-up registered in the write's transaction (`pendingForumThreadInfos`), which the
+    /// follow-ups' machine asks once the first state starts it (A8).
+    func testAForumTopicIsAFollowUp() {
+        self.fixture.seedAccount(state: nil)
+        let forum: Api.Chat = .channel(.init(flags: (1 << 8) | (1 << 13) | (1 << 30), flags2: 0, id: 420, accessHash: 1, title: "F420", username: nil, photo: .chatPhotoEmpty, date: 1, restrictionReason: nil, adminRights: nil, bannedRights: nil, defaultBannedRights: nil, participantsCount: nil, usernames: nil, storiesMaxId: nil, color: nil, profileColor: nil, emojiStatus: nil, level: nil, subscriptionUntilDate: nil, botVerificationIcon: nil, sendPaidMessagesStars: nil, linkedMonoforumId: nil, linkedCommunityId: nil, pinnedMsgId: nil))
+        let header: Api.MessageReplyHeader = .messageReplyHeader(.init(flags: (1 << 3) | (1 << 4), replyToMsgId: 7, replyToPeerId: nil, replyFrom: nil, replyMedia: nil, replyToTopId: nil, quoteText: nil, quoteEntities: nil, quoteOffset: nil, todoItemId: nil, pollOption: nil, quoteRich: nil))
+        let message: Api.Message = .message(.init(flags: (1 << 3) | (1 << 8), flags2: 0, id: 40, fromId: StateSyncApi.peerUser(205), fromBoostsApplied: nil, fromRank: nil, peerId: StateSyncApi.peerChannel(420), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: header, date: self.baseDate, message: "in topic 7", media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+        let page = StateSyncApi.dialogs(dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(420), topMessage: 40, pts: 70)],
+            messages: [message], chats: [forum], users: [StateSyncApi.user(id: 205)])
+        self.scriptBatch(root: page)
+        self.server.always(Name.getChannelDifference, { _ in .result(StateSyncApi.channelDifferenceEmpty(pts: 70)) })
+        self.runFirstLaunch()
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
+        XCTAssertNotNil(self.fixture.message(MessageId(peerId: StateSyncFixture.channelPeerId(420), namespace: Namespaces.Message.Cloud, id: 40)))
+        let names = self.server.requestNames
+        XCTAssertEqual(Array(names.prefix(3)), [Name.getState, Name.getDialogs, Name.getDialogs], "log: \(names)")
+        XCTAssertEqual(self.requestsBeforeTheFirstPoll.map(\.name).filter { $0 != "messages.getForumTopicsByID" }, [Name.getState, Name.getDialogs, Name.getDialogs], "log: \(names)")
+        let pending = self.fixture.transaction { transaction in
+            return transaction.getPreferencesEntry(key: PreferencesKeys.pendingForumThreadInfos)?.get(PendingForumThreadInfos.self)?.items ?? []
+        } ?? []
+        XCTAssertEqual(pending.map { PeerAndBoundThreadId(peerId: PeerId($0.peerId), threadId: $0.threadId) }, [PeerAndBoundThreadId(peerId: StateSyncFixture.channelPeerId(420), threadId: 7)])
+    }
+
+    /// M8b: answers too old to store by the time the write runs (`FetchedAnswerAge`) write nothing, and the core sends
+    /// the batch again; the host never fetches the page again itself.
+    func testAStaleBatchIsSentAgain() {
+        let maximum = FetchedAnswerAge.maximum
+        self.addTeardownBlock {
+            FetchedAnswerAge.maximum = maximum
+        }
+        FetchedAnswerAge.maximum = -1.0
+        self.fixture.seedAccount(state: nil)
+        self.scriptBatch(root: StateSyncApi.dialogs())
+        self.server.on(Name.getState, .hold)
+        self.server.on(Name.getDialogs, .result(StateSyncApi.dialogs()))
+        self.server.on(Name.getDialogs, .result(StateSyncApi.dialogs()))
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+
+        XCTAssertTrue(self.server.waitForRequest(Name.getState, count: 2), "log: \(self.server.requestNames)")
+        XCTAssertNil(self.fixture.accountState()?.state, "the stale batch was written")
+        FetchedAnswerAge.maximum = maximum
+        XCTAssertTrue(self.server.release(Name.getState, with: .result(self.firstLaunchState)))
+        self.isUpdating.wait { $0.last == false }
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
+        XCTAssertEqual(self.requestsBeforeTheFirstPoll.map(\.name), [Name.getState, Name.getDialogs, Name.getDialogs, Name.getState, Name.getDialogs, Name.getDialogs], "log: \(self.server.requestNames)")
+    }
+
     // MARK: - M8a: the other machines start at the first state
 
     private func seededRootHole() -> ChatListHole? {
@@ -604,8 +765,8 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         self.managerQueueRoundTrip()
 
         let names = self.server.requestNames
-        XCTAssertTrue(names.allSatisfy { [Name.getState, Name.getDialogs, Name.getPinnedDialogs].contains($0) }, "log: \(names)")
-        XCTAssertEqual(names.filter { $0 == Name.getDialogs }.count, 1, "the shown hole was filled before the first state: \(names)")
+        XCTAssertTrue(names.allSatisfy { [Name.getState, Name.getDialogs].contains($0) }, "log: \(names)")
+        XCTAssertEqual(names.filter { $0 == Name.getDialogs }.count, 2, "the shown hole was filled before the first state: \(names)")
         XCTAssertNil(self.fixture.accountState()?.state)
     }
 
@@ -644,7 +805,7 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
             }
         }
         self.fixture.eventually { offsets().contains(100) }
-        XCTAssertEqual(offsets(), [0, 100], "getDialogs offsets: the reset's top page, then the hole below page one only")
+        XCTAssertEqual(offsets(), [0, 0, 100], "getDialogs offsets: the batch's two top pages, then the hole below page one only")
     }
 
     /// M8a: a chat-list want kept from before the first state names a hole the first launch's write removed: it is not
@@ -670,13 +831,13 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertTrue(self.server.waitForRequest(Name.getDifference))
         self.drainOperationQueue()
         let topPages = self.server.requests.filter { request in
-            if case let .getDialogs(_, _, offsetId, _, _) = decodeTruthRequest(name: request.name, payload: request.payload) {
-                return offsetId == 0
+            if case let .getDialogs(folderId, _, offsetId, _, _) = decodeTruthRequest(name: request.name, payload: request.payload) {
+                return offsetId == 0 && (folderId ?? 0) == 0
             }
             return false
         }
-        XCTAssertEqual(topPages.count, 1, "the top page was asked again after the write: \(self.server.requestNames)")
-        XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getPinnedDialogs }.count, 1)
+        XCTAssertEqual(topPages.count, 1, "the root's top page was asked again after the write: \(self.server.requestNames)")
+        XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getPinnedDialogs }.count, 0)
     }
 
     /// M8a: a user's outbox change before the first state is kept, never dropped: it is sent once the others start.

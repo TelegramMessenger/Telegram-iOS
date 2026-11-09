@@ -422,13 +422,14 @@ theorem askAfterCommit_rd (w : World) (p : Account.WritePlan Unit) (r : Account.
     · rfl
   · rfl
 
-theorem performEffect_rd (w : World) (e : Account.Effect Unit) :
+theorem performEffect_rd (w : World) (e : Account.Effect Unit) (hne : ∀ t b st, e ≠ .firstLaunchCommit t b st) :
     (w.performEffect e).chan.resetDialogs = w.chan.resetDialogs := by
   cases e with
   | commit t p =>
     rw [performEffect_commit_def]; exact askAfterCommit_rd _ _ _
   | endChain t ev =>
     rw [performEffect_endChain_def]; exact askNamedResets_rd _
+  | firstLaunchCommit t b st => exact absurd rfl (hne t b st)
   | _ => rfl
 
 theorem channelsStarted_rd (w : World) : w.channelsStarted.chan.resetDialogs = w.chan.resetDialogs := by
@@ -479,16 +480,34 @@ theorem chPerformEffect_rd (w : World) (e : Channels.Effect Unit) :
     (w.chPerformEffect e).chan.resetDialogs = w.chan.resetDialogs := by
   cases e <;> simp only [World.chPerformEffect] <;> (try rw [(feed_chan _ _).1]) <;> rfl
 
-/-- What a step does to the dialogs: nothing, one answer's added, one answer's written, or all gone. -/
+/-- What a step does to the dialogs: nothing, one answer's added, one answer's written, all gone, or a batch's
+held pages' added (M8b). -/
 theorem next_rd {w w' : World} {c : Choice} (h : w.next c = some w') :
     w'.chan.resetDialogs = w.chan.resetDialogs ∨
       (∃ t, w'.chan.resetDialogs = w.chan.resetDialogs ++ [(t, w.resetChannelDialogs)]) ∨
-      (∃ t, w'.chan.resetDialogs = w.chan.resetDialogs.filter (·.1 != t)) ∨ w'.chan.resetDialogs = [] := by
+      (∃ t, w'.chan.resetDialogs = w.chan.resetDialogs.filter (·.1 != t)) ∨ w'.chan.resetDialogs = [] ∨
+      (∃ t x, x ∈ w.batchPages ∧ w'.chan.resetDialogs = w.chan.resetDialogs ++ [(t, x.2.2.2)]) := by
   have hext : ∀ (v : World) (e : Account.Effect Unit), (v.extPerformEffect e).chan = v.chan := by
     intro v e; cases e <;> rfl
   cases c
   case commitAccountReset i => exact .inr (.inr (.inl (commitAccountReset_rd h)))
   case commitFirstLaunch i => exact .inr (.inr (.inl (commitFirstLaunch_rd h)))
+  case perform i =>
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨e, _, rfl⟩ := h
+    cases e with
+    | firstLaunchCommit t b st =>
+      simp only [World.performEffect]
+      split
+      · rename_i page hfind
+        exact .inr (.inr (.inr (.inr ⟨t, page, List.mem_of_find?_eq_some hfind, rfl⟩)))
+      · exact .inr (.inl ⟨t, rfl⟩)
+    | _ => exact .inl (performEffect_rd _ _ (fun _ _ _ h => by cases h))
+  case answer i =>
+    simp only [World.next] at h; split at h
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, h⟩ := h
+      split at h <;> (subst h; exact .inl rfl)
+    · cases h
   all_goals simp only [World.next] at h
   all_goals first
     | (simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h)
@@ -498,12 +517,115 @@ theorem next_rd {w w' : World} {c : Choice} (h : w.next c = some w') :
     | skip
   all_goals first
     | exact .inl rfl
-    | (apply Or.inl; simp only [mutated_rd, chFeed_rd, performEffect_rd, launched_rd, chPerformEffect_rd,
+    | (apply Or.inl; simp only [mutated_rd, chFeed_rd, launched_rd, chPerformEffect_rd,
         (feed_chan _ _).1, (extFeed_chan _ _).1, hext]; done)
-    | exact .inr (.inr (.inr rfl))
+    | exact .inr (.inr (.inr (.inl rfl)))
     | (cases h)
     | exact .inr (.inl ⟨_, rfl⟩)
     | (apply Or.inr; apply Or.inr; apply Or.inl; exact ⟨_, by rw [chFeed_fold_rd]⟩)
+
+theorem chFeed_bp (w : World) (i : Channels.Input Unit) : (w.chFeed i).batchPages = w.batchPages := by
+  unfold World.chFeed; split <;> rfl
+
+theorem channelsStarted_bp (w : World) : w.channelsStarted.batchPages = w.batchPages := by
+  unfold World.channelsStarted; dsimp only; split
+  · rfl
+  · rw [chFeed_bp]
+
+theorem launched_bp (w : World) : w.launched.batchPages = w.batchPages := by
+  unfold World.launched; dsimp only; split
+  · rw [channelsStarted_bp, (feed_parts _ _).2.2.2]
+  · rw [(feed_parts _ _).2.2.2]
+
+theorem chFeedIte_fold_bp {α : Type} (l : List α) (p : α → Bool) (f : α → Channels.Input Unit) (w : World) :
+    (l.foldl (fun w d => if p d then w.chFeed (f d) else w) w).batchPages = w.batchPages := by
+  induction l generalizing w with
+  | nil => rfl
+  | cons d rest ih =>
+    simp only [List.foldl_cons]; rw [ih]
+    split
+    · rw [chFeed_bp]
+    · rfl
+
+theorem chFeed_fold_bp {α : Type} (l : List α) (f : α → Channels.Input Unit) (w : World) :
+    (l.foldl (fun w d => w.chFeed (f d)) w).batchPages = w.batchPages := by
+  induction l generalizing w with
+  | nil => rfl
+  | cons d rest ih => simp only [List.foldl_cons]; rw [ih, chFeed_bp]
+
+theorem chPerformEffect_bp (w : World) (e : Channels.Effect Unit) :
+    (w.chPerformEffect e).batchPages = w.batchPages := by
+  cases e <;> simp only [World.chPerformEffect] <;> (try rw [(feed_parts _ _).2.2.2]) <;> rfl
+
+/-- What a step does to the batches' held pages (M8b): each one after it was there before, or is the batch's
+just answered, with the server's dialogs as of the step. -/
+theorem next_pages {w w' : World} {c : Choice} (h : w.next c = some w') :
+    ∀ x ∈ w'.batchPages, x ∈ w.batchPages ∨ x.2.2.2 = w.resetChannelDialogs := by
+  suffices H : w'.batchPages = w.batchPages ∨
+      (∃ y, w'.batchPages = w.batchPages ++ [y] ∧ y.2.2.2 = w.resetChannelDialogs) ∨
+      (∀ x ∈ w'.batchPages, x ∈ w.batchPages) by
+    intro x hx
+    rcases H with he | ⟨y, he, hy⟩ | hs
+    · rw [he] at hx; exact .inl hx
+    · rw [he] at hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact .inl hx
+      · simp only [List.mem_singleton] at hx; subst hx; exact .inr hy
+    · exact .inl (hs x hx)
+  have hext : ∀ (v : World) (e : Account.Effect Unit), (v.extPerformEffect e).batchPages = v.batchPages := by
+    intro v e; cases e <;> rfl
+  cases c
+  case perform i =>
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨e, _, rfl⟩ := h
+    cases e with
+    | firstLaunchCommit t b st =>
+      refine .inr (.inr fun x hx => ?_)
+      simp only [World.performEffect] at hx
+      split at hx
+      · exact (List.mem_filter.mp hx).1
+      · exact hx
+    | _ => exact .inl rfl
+  case answer i =>
+    simp only [World.next] at h; split at h
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, h⟩ := h
+      split at h <;> (subst h; exact .inl rfl)
+    · cases h
+  case answerFirstPages i =>
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h
+    exact .inr (.inl ⟨_, rfl, rfl⟩)
+  case kill =>
+    simp only [World.next] at h; split at h
+    · simp only [Option.some.injEq] at h; subst h
+      exact .inr (.inr fun x hx => by simp [World.killed] at hx)
+    · cases h
+  case commitAccountReset i =>
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨x, _, rfl⟩ := h
+    refine .inl ?_
+    split
+    · simp only [chFeedIte_fold_bp]
+    · rfl
+  case commitFirstLaunch i =>
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨x, _, rfl⟩ := h
+    refine .inl ?_
+    split
+    · simp only [chFeedIte_fold_bp]
+      split
+      · rfl
+      · simp only [channelsStarted_bp]
+    · rfl
+  all_goals simp only [World.next] at h
+  all_goals first
+    | (simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h)
+    | (split at h <;> (try simp only [Option.map_eq_some_iff, Option.some.injEq] at h) <;>
+        (try obtain ⟨_, _, rfl⟩ := h) <;> (try subst h))
+    | (simp only [Option.some.injEq] at h; subst h)
+    | skip
+  all_goals first
+    | exact .inl rfl
+    | (apply Or.inl; simp only [mutated_pages, chFeed_bp, launched_bp, chPerformEffect_bp, channelsStarted_bp,
+        (feed_parts _ _).2.2.2, (extFeed_parts _ _).2.2.2, hext, chFeed_fold_bp]; done)
+    | (cases h)
 
 theorem resetChannelDialogs_keys (w : World) :
     w.resetChannelDialogs.map (·.1) =
@@ -526,45 +648,68 @@ theorem resetChannelDialogs_keys (w : World) :
     · simp only [↓reduceIte, Bool.not_true, Bool.false_and, Bool.false_eq_true]
       exact ih
 
-theorem dialogsOk_of_reachable {w : World} (h : Reachable w) : DialogsOk w := by
+/-- The server's dialogs as a reset takes them: distinct server channels. -/
+theorem resetChannelDialogs_ok {w : World} (inv : Inv w) :
+    (w.resetChannelDialogs.map (·.1)).Nodup ∧ ∀ d ∈ w.resetChannelDialogs, d.1 ∈ w.chIds := by
+  have hg := good_of_inv inv
+  have hk := resetChannelDialogs_keys w
+  refine ⟨?_, fun d hd => ?_⟩
+  · rw [hk]
+    have : w.server.shape.channels.Nodup := by rw [shape_chIds inv]; exact hg.ids
+    exact this.sublist List.filter_sublist
+  · have hm : d.1 ∈ w.resetChannelDialogs.map (·.1) := List.mem_map.mpr ⟨d, hd, rfl⟩
+    rw [hk] at hm
+    have hp := (List.mem_filter.mp hm).2
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hp
+    apply Classical.byContradiction; intro hn'
+    have : w.server.channelPts? d.1 = none := by
+      apply channelPts?_none_of
+      intro q hq hq1
+      apply hn'
+      obtain ⟨c', hc', he'⟩ := List.mem_map.mp hq
+      exact List.mem_map.mpr ⟨c', hc', by rw [← hq1, ← he']⟩
+    rw [this] at hp; simp at hp
+
+/-- The batches' held pages' dialogs (M8b), as the reset's: distinct server channels. -/
+def PagesOk (w : World) : Prop :=
+  ∀ x ∈ w.batchPages, (x.2.2.2.map (·.1)).Nodup ∧ ∀ d ∈ x.2.2.2, d.1 ∈ w.chIds
+
+theorem dialogsPagesOk_of_reachable {w : World} (h : Reachable w) : DialogsOk w ∧ PagesOk w := by
   induction h with
-  | initial => intro x hx; simp [World.initial] at hx
-  | fresh => intro x hx; simp [World.fresh, World.initial] at hx
+  | initial => exact ⟨fun x hx => by simp [World.initial] at hx, fun x hx => by simp [World.initial] at hx⟩
+  | fresh =>
+    exact ⟨fun x hx => by simp [World.fresh, World.initial] at hx, fun x hx => by simp [World.fresh, World.initial] at hx⟩
   | step hr s ih =>
     rename_i w0 w1
     have hids := step_chIds hr s
-    have inv := inv_of_reachable hr
-    have hg := good_of_inv inv
+    have F := resetChannelDialogs_ok (inv_of_reachable hr)
     obtain ⟨c, hn⟩ := s
     have keep : ∀ x ∈ w0.chan.resetDialogs, (x.2.map (·.1)).Nodup ∧ ∀ d ∈ x.2, d.1 ∈ w1.chIds := fun x hx => by
-      rw [hids]; exact ih x hx
-    rcases next_rd hn with he | ⟨t, he⟩ | ⟨t, he⟩ | he
-    · intro x hx; rw [he] at hx; exact keep x hx
-    · intro x hx
-      rw [he] at hx
-      rcases List.mem_append.mp hx with hx | hx
-      · exact keep x hx
-      · simp only [List.mem_singleton] at hx; subst hx
-        have hk := resetChannelDialogs_keys w0
-        refine ⟨?_, fun d hd => ?_⟩
-        · rw [hk]
-          have : w0.server.shape.channels.Nodup := by rw [shape_chIds inv]; exact hg.ids
-          exact this.sublist List.filter_sublist
-        · have hm : d.1 ∈ w0.resetChannelDialogs.map (·.1) := List.mem_map.mpr ⟨d, hd, rfl⟩
-          rw [hk] at hm
-          have hp := (List.mem_filter.mp hm).2
-          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hp
-          rw [hids]
-          apply Classical.byContradiction; intro hn'
-          have : w0.server.channelPts? d.1 = none := by
-            apply channelPts?_none_of
-            intro q hq hq1
-            apply hn'
-            obtain ⟨c', hc', he'⟩ := List.mem_map.mp hq
-            exact List.mem_map.mpr ⟨c', hc', by rw [← hq1, ← he']⟩
-          rw [this] at hp; simp at hp
-    · intro x hx; rw [he] at hx; exact keep x (List.mem_filter.mp hx).1
-    · intro x hx; rw [he] at hx; cases hx
+      rw [hids]; exact ih.1 x hx
+    have keepP : ∀ x ∈ w0.batchPages, (x.2.2.2.map (·.1)).Nodup ∧ ∀ d ∈ x.2.2.2, d.1 ∈ w1.chIds := fun x hx => by
+      rw [hids]; exact ih.2 x hx
+    have fresh : (w0.resetChannelDialogs.map (·.1)).Nodup ∧ ∀ d ∈ w0.resetChannelDialogs, d.1 ∈ w1.chIds := by
+      rw [hids]; exact F
+    refine ⟨?_, fun x hx => ?_⟩
+    · rcases next_rd hn with he | ⟨t, he⟩ | ⟨t, he⟩ | he | ⟨t, y, hy, he⟩
+      · intro x hx; rw [he] at hx; exact keep x hx
+      · intro x hx
+        rw [he] at hx
+        rcases List.mem_append.mp hx with hx | hx
+        · exact keep x hx
+        · simp only [List.mem_singleton] at hx; subst hx; exact fresh
+      · intro x hx; rw [he] at hx; exact keep x (List.mem_filter.mp hx).1
+      · intro x hx; rw [he] at hx; cases hx
+      · intro x hx
+        rw [he] at hx
+        rcases List.mem_append.mp hx with hx | hx
+        · exact keep x hx
+        · simp only [List.mem_singleton] at hx; subst hx; exact keepP y hy
+    · rcases next_pages hn x hx with hx | hx
+      · exact keepP x hx
+      · rw [hx]; exact fresh
+
+theorem dialogsOk_of_reachable {w : World} (h : Reachable w) : DialogsOk w := (dialogsPagesOk_of_reachable h).1
 
 /-! ### Sums over distinct server channels -/
 
@@ -1106,11 +1251,26 @@ theorem delta_step {w w' : World} (h : Reachable w) (hwat : w.chan.watches = [])
     cases e with
     | endChain t ev => exact endChain_delta h hwat t ev
     | commit t p => exact commit_delta h hwat t p he
+    | firstLaunchCommit t b st =>
+      -- the batch's commit (M8b): the reset's dialogs (not priced) and the server's delivery marks
+      rename_i i
+      have hp : PtsKeep w.server
+          ({ w with effects := w.effects.eraseIdx i }.performEffect (.firstLaunchCommit t b st)).server := by
+        rcases performEffect_server_cases { w with effects := w.effects.eraseIdx i } (.firstLaunchCommit t b st) with
+          hs | ⟨l, hs⟩
+        · rw [hs]; try rfl
+        · rw [hs]; exact pts_setDelivered_foldIte _ _
+      obtain ⟨tops, ps, s', rd, _, heq⟩ :=
+        performEffect_firstLaunchCommit_shape { w with effects := w.effects.eraseIdx i } t b st
+      have hm : ({ w with effects := w.effects.eraseIdx i }.performEffect (.firstLaunchCommit t b st)).chMeasure =
+          w.chMeasure := by
+        rw [heq] at hp ⊢; exact chMeasure_congr hp rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      exact same hm
     | _ => exact same (chMeasure_eq_of rfl rfl rfl)
   · -- answer
     simp only [World.next] at hn; split at hn
-    · simp only [Option.map_eq_some_iff] at hn; obtain ⟨⟨s', a⟩, ha, rfl⟩ := hn
-      exact same (chMeasure_congr (pts_answerOf ha) rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+    · simp only [Option.map_eq_some_iff] at hn; obtain ⟨⟨s', a⟩, ha, hn⟩ := hn
+      split at hn <;> (subst hn; exact same (chMeasure_congr (pts_answerOf ha) rfl rfl rfl rfl rfl rfl rfl rfl rfl))
     · cases hn
   · -- deliver
     simp only [World.next] at hn; split at hn
@@ -1131,7 +1291,7 @@ theorem delta_step {w w' : World} (h : Reachable w) (hwat : w.chan.watches = [])
     exact same (chMeasure_congr (pts_setDelivered_foldIte _ _) rfl rfl rfl rfl rfl rfl rfl rfl rfl)
   · -- commitAccountReset
     exact commitReset_delta h hwat hn
-  · -- answerFirstLaunch
+  · -- answerFirstPages
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn
     exact same (chMeasure_congr (pts_setDelivered_foldIte _ _) rfl rfl rfl rfl rfl rfl rfl rfl rfl)
   · -- commitFirstLaunch

@@ -36,7 +36,7 @@ def Matches : Running Unit → Effect Unit → Prop
   | .commit t _, .replayPrebuilt t' _ => t = t'
   | .resetWait t _, .waitBeforeReset t' _ => t = t'
   | .reset t P, .resetAccount t' P' => t = t' ∧ P = P'
-  | .firstLaunchReset t st _, .firstLaunchReset t' st' => t = t' ∧ st = st'
+  | .firstLaunchCommit t b st _, .firstLaunchCommit t' b' st' => t = t' ∧ b = b' ∧ st = st'
   | .endChain t _, .endChain t' _ => t = t'
   | .dispatch t, .dispatch t' _ => t = t'
   | .custom t, .runCustom t' _ => t = t'
@@ -578,12 +578,13 @@ theorem emits_onAnswered {s : Server} {c : State Unit} (h : QueueGenuine s c.que
             (by intro t p hp; cases hp)
         · exact emits_forHead h hne _ (.startTimer ⟨c.nextToken⟩ (retryDelay (failures + 1))) (by simp [Effect.token?])
             rfl (by intro t p hp; cases hp)
-  · rename_i op t' failures rest hq
+  · rename_i op t' _ _ failures rest hq
     have hne : c.queue ≠ [] := by rw [hq]; simp
-    unfold State.onGetStateAnswer
+    unfold State.onFirstPageAnswer
     split
     · rename_i st
-      exact emits_effectForHead h hne _ (.firstLaunchReset ⟨c.nextToken⟩ st) (by simp [Effect.token?]) ⟨rfl, rfl⟩
+      exact emits_effectForHead h hne _ (.firstLaunchCommit ⟨c.nextToken⟩ t' st) (by simp [Effect.token?])
+        ⟨rfl, rfl, rfl⟩
         (by intro t p hp; cases hp)
     · exact emits_forHead h hne _ (.startTimer ⟨c.nextToken⟩ (retryDelay (failures + 1))) (by simp [Effect.token?])
         rfl (by intro t p hp; cases hp)
@@ -598,7 +599,7 @@ theorem emits_onResetDone {s : Server} {c : State Unit} {P : WritePlan Unit → 
       (by simp [Entry.groups?])) (wf_pushFront_pop c _ hwf)) (running_pushFront _ _)
   · rename_i op t st0 f rest hq
     have hne : c.queue ≠ [] := by rw [hq]; simp
-    unfold State.onFirstLaunchResetDone
+    unfold State.onFirstLaunchCommitDone
     split
     · rename_i x
       apply emits_src_none
@@ -855,7 +856,7 @@ def Addressed : Running Unit → Input Unit → Prop
   | .retry t _ _, .timerFired t' => t = t'
   | .resetWait t _, .timerFired t' => t = t'
   | .reset t _, .resetDone t' _ => t = t'
-  | .firstLaunchReset t _ _, .resetDone t' _ => t = t'
+  | .firstLaunchCommit t _ _ _, .resetDone t' _ => t = t'
   | .endChain t _, .chainEnded t' _ => t = t'
   | .dispatch t, .dispatched t' _ => t = t'
   | .custom t, .customDone t' => t = t'
@@ -1153,10 +1154,10 @@ def _root_.SyncCore.Account.Input.token? : Input Unit → Option Token
 def inFlight (effects : List (Effect Unit)) (inbox : List (Input Unit)) : Nat :=
   (effects.filter Effect.isCommit).length + (inbox.filter Input.isCommitted).length
 
-/-- An answer to a getDifference from `basis` with `limit`: a failure, or the answer of a server the current one
-extends. -/
+/-- An answer to a getDifference from `basis` with `limit`: a failure or a first launch's batch's answer (no plan comes
+of either, M8b), or the answer of a server the current one extends. -/
 def AnswerOk (s : Server) (limits : Limits) (basis : AccountState) (limit : Option Nat) (a : Answer Unit) : Prop :=
-  (∃ e, a = .failed e) ∨
+  ((∃ e, a = .failed e) ∨ ∃ st, a = .firstPage st) ∨
   ∃ shape s₀, ServerReachable shape s₀ ∧ Extends s₀ s ∧
     (s₀.difference limits basis.pts limit).toAnswer = some a
 
@@ -1187,9 +1188,9 @@ structure CoreInv (s : Server) (limits : Limits) (E : List (Effect Unit)) (R : L
   replyBound : RB s.pts c
   resetEffects : ∀ t P, Effect.resetAccount t P ∈ E → P ≤ s.pts
   tooLong : ∀ t P, Input.answered t (.differenceTooLong P) ∈ I → P ≤ s.pts
-  /-- A first launch's reset's state, and getState's answers, are at most the server's (M8a). -/
-  firstEffects : ∀ t st, Effect.firstLaunchReset t st ∈ E → st.pts ≤ s.pts
-  stateAnswers : ∀ t st, Input.answered t (.state st) ∈ I → st.pts ≤ s.pts
+  /-- A first launch's commit's state, and the batches' answers, are at most the server's (M8a). -/
+  firstEffects : ∀ t b st, Effect.firstLaunchCommit t b st ∈ E → st.pts ≤ s.pts
+  stateAnswers : ∀ t st, Input.answered t (.firstPage st) ∈ I → st.pts ≤ s.pts
 
 /-- A process (the app or the extension): its inbox holds results, nothing is in flight without its core. -/
 structure Proc (s : Server) (limits : Limits) (core : Option (State Unit)) (E : List (Effect Unit))
@@ -1218,7 +1219,8 @@ def FirstAnswerOk (s : Server) (x : Token × AccountState × List ResetTop) : Pr
 
 structure ResetsInv (s : Server) (core : Option (State Unit)) (resets : List (Token × Nat))
     (answers : List (Token × Nat × List ResetTop)) (firsts : List (Token × AccountState))
-    (firstAnswers : List (Token × AccountState × List ResetTop)) : Prop where
+    (firstAnswers : List (Token × AccountState × List ResetTop))
+    (pages : List (Token × AccountState × List ResetTop × List (Nat × Nat × ResetTop))) : Prop where
   idle : core = none → resets = [] ∧ answers = []
   freshResets : ∀ c, core = some c → ∀ x ∈ resets, x.1.n < c.nextToken
   freshAnswers : ∀ c, core = some c → ∀ x ∈ answers, x.1.n < c.nextToken
@@ -1230,6 +1232,8 @@ structure ResetsInv (s : Server) (core : Option (State Unit)) (resets : List (To
   freshFirstAnswers : ∀ c, core = some c → ∀ x ∈ firstAnswers, x.1.n < c.nextToken
   firstLe : ∀ x ∈ firsts, x.2.pts ≤ s.pts
   firstAnswersOk : ∀ x ∈ firstAnswers, FirstAnswerOk s x
+  /-- The pages a batch's answer holds (M8b): computed after its state, as a first launch's commit takes them. -/
+  pagesOk : ∀ x ∈ pages, FirstAnswerOk s (x.1, x.2.1, x.2.2.1)
 
 structure Inv (w : World) : Prop where
   shape : ∃ shape, shape.chats.Nodup ∧ ServerReachable shape w.server
@@ -1238,6 +1242,7 @@ structure Inv (w : World) : Prop where
   app : Proc w.server w.limits w.core w.effects w.requests w.inbox w.timers
   ext : Proc w.server w.limits w.ext w.extEffects w.extRequests w.extInbox w.extTimers
   resets : ResetsInv w.server w.core w.accountResets w.accountResetAnswers w.firstLaunches w.firstLaunchAnswers
+    w.batchPages
 
 theorem Inv.agrees {w : World} (inv : Inv w) : Agrees w.store w.server := by
   obtain ⟨shape, _, h⟩ := inv.shape
@@ -1330,14 +1335,14 @@ theorem coreInv_step {s : Server} {l : Limits} {E R I T : _} {I' : List (Input U
     · exact ci.resetEffects t P he
     · exact cb.2 _ he t P rfl
   -- a first launch's reset the step emits is the stepped core's head, whose pts the reply bound bounds
-  have firstEff : ∀ t x, Effect.firstLaunchReset t x ∈ E ++ st.effects.toList → x.pts ≤ s.pts := by
-    intro t x he
+  have firstEff : ∀ t b x, Effect.firstLaunchCommit t b x ∈ E ++ st.effects.toList → x.pts ≤ s.pts := by
+    intro t b x he
     rcases (memEff _).mp he with he | he
-    · exact ci.firstEffects t x he
+    · exact ci.firstEffects t b x he
     · obtain ⟨ρ'', hρ'', hm⟩ := em.running _ he (by simp [Effect.token?])
       cases ρ'' with
-      | firstLaunchReset t' x' f' =>
-        obtain ⟨_, rfl⟩ := hm
+      | firstLaunchCommit t' b' x' f' =>
+        obtain ⟨_, _, rfl⟩ := hm
         exact rb_running cb.1 hρ'' _ rfl
       | _ => simp [Matches] at hm
   by_cases hcase : ∃ ρ, c.running? = some ρ ∧ ¬ Addressed ρ i
@@ -1845,7 +1850,8 @@ theorem commit_ok {shape : Shape} {s : Server} (h : ServerReachable shape s) {st
       have hsome : ∀ r : WritePlan Unit, (store.apply r).state.isSome = true := by
         intro r; rw [apply_state, hst]; cases r.state <;> rfl
       apply commitFacts_congr (X := store.apply q) _ hqm hqp hqh (by rw [hsome, hsome]) (keysNodup_apply si.keys _)
-      rcases ha with ⟨e, rfl⟩ | ⟨shape0, s₀, hr0, hext, hans⟩
+      rcases ha with (⟨e, rfl⟩ | ⟨_, rfl⟩) | ⟨shape0, s₀, hr0, hext, hans⟩
+      · simp [differencePlan] at hq
       · simp [differencePlan] at hq
       · have hans := difference_limit_free hans hq
         have hs0 : s₀.pts ≤ s.pts := pts_le_of_extends hr0 h hext
@@ -2005,7 +2011,7 @@ theorem coreInv_lists {s : Server} {l : Limits} {E R I T} {c : State Unit} (ci :
     (hI : ∀ x ∈ I', x ∈ I ∨ ((∀ t, x.token? = some t → t.n < c.nextToken) ∧
       ∀ t a, x = .answered t a → (∀ basis limit f, c.running? = some (.request t (.getDifference basis limit) f) →
         AnswerOk s l basis limit a) ∧ (∀ P, a = .differenceTooLong P → P ≤ s.pts) ∧
-        ∀ st, a = .state st → st.pts ≤ s.pts))
+        ∀ st, a = .firstPage st → st.pts ≤ s.pts))
     (hT : ∀ t ∈ T', t ∈ T ∨ t.n < c.nextToken)
     (hcount : inFlight E' I' ≤ inFlight E I)
     (hcd : ∀ t r, Input.committed t r ∈ I' → Input.committed t r ∈ I ∨ ∃ a, c.running? = some (.commit t a)) :
@@ -2013,7 +2019,7 @@ theorem coreInv_lists {s : Server} {l : Limits} {E R I T} {c : State Unit} (ci :
   refine ⟨ci.wf, ci.queue, fun e he => ci.freshEffects e (hE e he), ?_, ?_, ?_, fun t r he => ci.sends t r (hE _ he),
     ?_, ?_, Nat.le_trans hcount ci.inFlight, fun t p he => ci.commitHead t p (hE _ he),
     fun t f he => ci.prebuiltHead t f (hE _ he), ?_, ci.replyBound, fun t P he => ci.resetEffects t P (hE _ he), ?_,
-    fun t x he => ci.firstEffects t x (hE _ he), ?_⟩
+    fun t b x he => ci.firstEffects t b x (hE _ he), ?_⟩
   · intro r hr
     rcases hR r hr with h | h
     · exact ci.freshRequests r h
@@ -2067,7 +2073,8 @@ theorem coreInv_extend {s s' : Server} {l : Limits} {E R I T} {c : State Unit} (
     fun t p he => ⟨(ci.commitHead t p he).1, planOk_extend (ci.commitHead t p he).2 hext⟩, ci.prebuiltHead,
     ci.committedHead, fun x hx r hr P hP => Nat.le_trans (ci.replyBound x hx r hr P hP) hle,
     fun t P he => Nat.le_trans (ci.resetEffects t P he) hle, fun t P hx => Nat.le_trans (ci.tooLong t P hx) hle,
-    fun t x he => Nat.le_trans (ci.firstEffects t x he) hle, fun t x hx => Nat.le_trans (ci.stateAnswers t x hx) hle⟩
+    fun t b x he => Nat.le_trans (ci.firstEffects t b x he) hle,
+    fun t x hx => Nat.le_trans (ci.stateAnswers t x hx) hle⟩
 
 theorem proc_extend {s s' : Server} {l : Limits} {core : Option (State Unit)} {E R I T}
     (pr : Proc s l core E R I T) (hext : Extends s s') (hle : s.pts ≤ s'.pts) : Proc s' l core E R I T :=
@@ -2125,26 +2132,31 @@ theorem storeInv_extend {shape : Shape} {s s' : Server} (h : ServerReachable sha
 
 theorem resetsInv_extend {s s' : Server} {core : Option (State Unit)} {resets : List (Token × Nat)}
     {answers : List (Token × Nat × List ResetTop)} {firsts : List (Token × AccountState)}
-    {firstAnswers : List (Token × AccountState × List ResetTop)} (ri : ResetsInv s core resets answers firsts firstAnswers)
+    {firstAnswers : List (Token × AccountState × List ResetTop)}
+    {pages : List (Token × AccountState × List ResetTop × List (Nat × Nat × ResetTop))}
+    (ri : ResetsInv s core resets answers firsts firstAnswers pages)
     (hext : Extends s s') (hle : s.pts ≤ s'.pts) (hstep : ∀ shape, ServerReachable shape s → ServerReachable shape s') :
-    ResetsInv s' core resets answers firsts firstAnswers :=
+    ResetsInv s' core resets answers firsts firstAnswers pages :=
   ⟨ri.idle, ri.freshResets, ri.freshAnswers, fun x hx => Nat.le_trans (ri.replyLe x hx) hle, fun x hx => by
     obtain ⟨shape, sa, hnd, ha, hs, he, hP, ht⟩ := ri.answersOk x hx
     exact ⟨shape, sa, hnd, ha, hstep shape hs, he.trans hext, hP, ht⟩,
     ri.firstIdle, ri.freshFirsts, ri.freshFirstAnswers, fun x hx => Nat.le_trans (ri.firstLe x hx) hle, fun x hx => by
     obtain ⟨shape, sa, hnd, ha, hs, he, hP, ht⟩ := ri.firstAnswersOk x hx
+    exact ⟨shape, sa, hnd, ha, hstep shape hs, he.trans hext, hP, ht⟩, fun x hx => by
+    obtain ⟨shape, sa, hnd, ha, hs, he, hP, ht⟩ := ri.pagesOk x hx
     exact ⟨shape, sa, hnd, ha, hstep shape hs, he.trans hext, hP, ht⟩⟩
 
 theorem resetsInv_advance {s : Server} {c c' : State Unit} {resets : List (Token × Nat)}
     {answers : List (Token × Nat × List ResetTop)} {firsts : List (Token × AccountState)}
     {firstAnswers : List (Token × AccountState × List ResetTop)}
-    (ri : ResetsInv s (some c) resets answers firsts firstAnswers)
-    (h : c.nextToken ≤ c'.nextToken) : ResetsInv s (some c') resets answers firsts firstAnswers :=
+    {pages : List (Token × AccountState × List ResetTop × List (Nat × Nat × ResetTop))}
+    (ri : ResetsInv s (some c) resets answers firsts firstAnswers pages)
+    (h : c.nextToken ≤ c'.nextToken) : ResetsInv s (some c') resets answers firsts firstAnswers pages :=
   ⟨fun h' => (by cases h'), fun c'' hc x hx => (by cases hc; exact Nat.lt_of_lt_of_le (ri.freshResets c rfl x hx) h),
     fun c'' hc x hx => by cases hc; exact Nat.lt_of_lt_of_le (ri.freshAnswers c rfl x hx) h, ri.replyLe, ri.answersOk,
     fun h' => (by cases h'), fun c'' hc x hx => (by cases hc; exact Nat.lt_of_lt_of_le (ri.freshFirsts c rfl x hx) h),
     fun c'' hc x hx => by cases hc; exact Nat.lt_of_lt_of_le (ri.freshFirstAnswers c rfl x hx) h, ri.firstLe,
-    ri.firstAnswersOk⟩
+    ri.firstAnswersOk, ri.pagesOk⟩
 
 /-! ### A core's step, as the app and the extension take it -/
 
@@ -2159,7 +2171,7 @@ structure StepOk (s : Server) (c : State Unit) (i : Input Unit) (st : Stepped Un
 theorem stepOk_app {s : Server} {l : Limits} {E R I T} {c : State Unit} (ci : CoreInv s l E R I T c)
     (i : Input Unit) (hi : ∀ gs src, i = .pushed gs src → Genuine s gs)
     (htl : ∀ t P, i = .answered t (.differenceTooLong P) → P ≤ s.pts)
-    (hst : ∀ t st, i = .answered t (.state st) → st.pts ≤ s.pts) : StepOk s c i (c.step i) :=
+    (hst : ∀ t st, i = .answered t (.firstPage st) → st.pts ≤ s.pts) : StepOk s c i (c.step i) :=
   ⟨emits_step ci.queue ci.wf i hi, freshFrom_step c i, wf_step c i ci.wf,
     fun _ h hna => step_keeps_running ci.wf h i hna, cb_step c i (fun t P h _ _ _ _ _ => htl t P h) hst ci.replyBound⟩
 
@@ -2239,7 +2251,7 @@ theorem proc_perform {s : Server} {l : Limits} {core : Option (State Unit)} {E R
 theorem proc_reply {s : Server} {l : Limits} {core : Option (State Unit)} {E R I T}
     (pr : Proc s l core E R I T) {i : Nat} {t : Token} {r : Request} (hr : R[i]? = some (t, r)) (a : Answer Unit)
     (hok : ∀ basis limit, r = .getDifference basis limit → AnswerOk s l basis limit a)
-    (htl : ∀ P, a = .differenceTooLong P → P ≤ s.pts) (hst : ∀ x, a = .state x → x.pts ≤ s.pts) :
+    (htl : ∀ P, a = .differenceTooLong P → P ≤ s.pts) (hst : ∀ x, a = .firstPage x → x.pts ≤ s.pts) :
     Proc s l core E (R.eraseIdx i) (I ++ [.answered t a]) T := by
   have hmem : (t, r) ∈ R := List.mem_of_getElem? hr
   cases hc : core with
@@ -2264,6 +2276,32 @@ theorem proc_reply {s : Server} {l : Limits} {core : Option (State Unit)} {E R I
     · exact fun t h => .inl h
     · unfold inFlight; simp [List.filter_append, Input.isCommitted]
     · intro t' r' hx; simp at hx; exact .inl hx
+
+/-- A first launch's batch's answer goes in (M8b), with its pages computed: its token is fresh, its state at most the
+server's, and no plan comes of it. -/
+theorem proc_batchAnswer {s : Server} {l : Limits} {core : Option (State Unit)} {E R I T}
+    (pr : Proc s l core E R I T) {c : State Unit} (hc : core = some c) {t : Token} {st : AccountState}
+    (hfresh : t.n < c.nextToken) (hst : st.pts ≤ s.pts) :
+    Proc s l core E R (I ++ [.answered t (.firstPage st)]) T := by
+  subst hc
+  have ci := pr.inv c rfl
+  refine ⟨fun x hx => ?_, fun h => (by cases h), fun c' h => ?_⟩
+  · rcases List.mem_append.mp hx with hx | hx
+    · exact pr.tokens x hx
+    · simp at hx; subst hx; rfl
+  cases h
+  apply coreInv_lists ci E R _ T (fun x hx => hx) (fun x hx => .inl hx)
+  · intro x hx
+    rcases List.mem_append.mp hx with hx | hx
+    · exact .inl hx
+    · simp at hx; subst hx
+      refine .inr ⟨fun t' ht' => ?_, fun t' a' h => ?_⟩
+      · simp [Input.token?] at ht'; subst ht'; exact hfresh
+      · simp at h; obtain ⟨rfl, rfl⟩ := h
+        exact ⟨fun _ _ _ _ => .inl (.inr ⟨st, rfl⟩), fun P h => (by cases h), fun x h => by cases h; exact hst⟩
+  · exact fun t h => .inl h
+  · unfold inFlight; simp [List.filter_append, Input.isCommitted]
+  · intro t' r' hx; simp at hx; exact .inl hx
 
 theorem proc_fire {s : Server} {l : Limits} {core : Option (State Unit)} {E R I T}
     (pr : Proc s l core E R I T) {i : Nat} {t : Token} (ht : T[i]? = some t) :
@@ -2321,7 +2359,7 @@ theorem answerOf_tooLong {w : World} {r : Request} {s' : Server} {P : Nat}
   simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
   obtain ⟨a', ha', _, rfl⟩ := h
   cases r with
-  | getState => simp [Request.wire, Server.answer, WireAnswer.toAnswer] at ha'
+  | firstPage _ _ => simp [Request.wire, Server.answer, WireAnswer.toAnswer] at ha'
   | getDifference basis limit =>
     simp only [Request.wire, Server.answer, Option.bind_some] at ha'
     unfold Server.difference at ha'
@@ -2333,12 +2371,12 @@ theorem answerOf_tooLong {w : World} {r : Request} {s' : Server} {P : Nat}
 
 /-- getState's answer is the server's state: at most its pts (M8a). -/
 theorem answerOf_state {w : World} {r : Request} {s' : Server} {st : AccountState}
-    (h : w.answerOf r = some (s', .state st)) : st.pts ≤ w.server.pts := by
+    (h : w.answerOf r = some (s', .firstPage st)) : st.pts ≤ w.server.pts := by
   unfold World.answerOf at h
   simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
   obtain ⟨a', ha', _, rfl⟩ := h
   cases r with
-  | getState =>
+  | firstPage _ _ =>
     simp only [Request.wire, Server.answer, Option.bind_some] at ha'
     simp [WireAnswer.toAnswer] at ha'
     rw [← ha']; simp [WireState.toState, Server.state]
@@ -2603,7 +2641,7 @@ theorem inv_feed {w : World} (inv : Inv w) {c : State Unit} (hcore : w.core = so
     (I' : List (Input Unit)) (P' : List (Array (UpdateGroup Unit))) (o n : Nat)
     (hi : ∀ gs src, i = .pushed gs src → Genuine w.server gs)
     (htl : ∀ t P, i = .answered t (.differenceTooLong P) → P ≤ w.server.pts)
-    (hst : ∀ t st, i = .answered t (.state st) → st.pts ≤ w.server.pts)
+    (hst : ∀ t st, i = .answered t (.firstPage st) → st.pts ≤ w.server.pts)
     (hans : ∀ t a, i = .answered t a → ∀ basis limit f,
       c.running? = some (.request t (.getDifference basis limit) f) → AnswerOk w.server w.limits basis limit a)
     (hsub : ∀ x ∈ I', x ∈ w.inbox)
@@ -2644,7 +2682,7 @@ theorem inv_appInit {w : World} (inv : Inv w) (hcore : w.core = none) :
   obtain ⟨f1, f2⟩ := ri.firstIdle rfl
   refine ⟨inv.shape, inv.store, inv.pushes, ⟨pr.tokens, fun h => (by cases h), fun c h => ?_⟩, inv.ext,
     ⟨fun h => (by cases h), fun c _ x hx => ?_, fun c _ x hx => ?_, ri.replyLe, ri.answersOk,
-      fun h => (by cases h), fun c _ x hx => ?_, fun c _ x hx => ?_, ri.firstLe, ri.firstAnswersOk⟩⟩
+      fun h => (by cases h), fun c _ x hx => ?_, fun c _ x hx => ?_, ri.firstLe, ri.firstAnswersOk, ri.pagesOk⟩⟩
   · cases h
     show CoreInv _ _ w.effects w.requests w.inbox w.timers _
     rw [he, hr, hi, ht]; exact coreInv_initial _
@@ -2713,6 +2751,15 @@ theorem core_of_mem {s : Server} {l : Limits} {core : Option (State Unit)} {E R 
   | none => rw [hc] at pr; rw [(pr.idle rfl).1] at he; cases he
   | some c => exact ⟨c, rfl⟩
 
+/-- Dropping held pages keeps the invariant (M8b). -/
+theorem inv_filterPages {w : World} (inv : Inv w)
+    (f : Token × AccountState × List ResetTop × List (Nat × Nat × ResetTop) → Bool) :
+    Inv { w with batchPages := w.batchPages.filter f } :=
+  ⟨inv.shape, inv.store, inv.pushes, inv.app, inv.ext,
+    ⟨inv.resets.idle, inv.resets.freshResets, inv.resets.freshAnswers, inv.resets.replyLe, inv.resets.answersOk,
+      inv.resets.firstIdle, inv.resets.freshFirsts, inv.resets.freshFirstAnswers, inv.resets.firstLe,
+      inv.resets.firstAnswersOk, fun y hy => inv.resets.pagesOk y (List.mem_filter.mp hy).1⟩⟩
+
 theorem inv_perform {w : World} (inv : Inv w) {i : Nat} {e : Effect Unit} (he : w.effects[i]? = some e) :
     Inv ({ w with effects := w.effects.eraseIdx i }.performEffect e) := by
   have hmem : e ∈ w.effects := List.mem_of_getElem? he
@@ -2739,7 +2786,7 @@ theorem inv_perform {w : World} (inv : Inv w) {i : Nat} {e : Effect Unit} (he : 
     have ri := inv.resets
     refine ⟨inv.shape, inv.store, inv.pushes, proc_perform_drop inv.app he, inv.ext,
       ⟨fun h => ?_, fun c' h x hx => ?_, ri.freshAnswers, fun x hx => ?_, ri.answersOk,
-        ri.firstIdle, ri.freshFirsts, ri.freshFirstAnswers, ri.firstLe, ri.firstAnswersOk⟩⟩
+        ri.firstIdle, ri.freshFirsts, ri.freshFirstAnswers, ri.firstLe, ri.firstAnswersOk, ri.pagesOk⟩⟩
     · rw [hcore] at h; cases h
     · rcases List.mem_append.mp hx with hx | hx
       · exact ri.freshResets c' h x hx
@@ -2747,18 +2794,40 @@ theorem inv_perform {w : World} (inv : Inv w) {i : Nat} {e : Effect Unit} (he : 
     · rcases List.mem_append.mp hx with hx | hx
       · exact ri.replyLe x hx
       · simp at hx; subst hx; exact ci.resetEffects t P hmem
-  | firstLaunchReset t st =>
+  | firstLaunchCommit t b st =>
     have ri := inv.resets
-    refine ⟨inv.shape, inv.store, inv.pushes, proc_perform_drop inv.app he, inv.ext,
-      ⟨ri.idle, ri.freshResets, ri.freshAnswers, ri.replyLe, ri.answersOk,
-        fun h => ?_, fun c' h x hx => ?_, ri.freshFirstAnswers, fun x hx => ?_, ri.firstAnswersOk⟩⟩
-    · rw [hcore] at h; cases h
-    · rcases List.mem_append.mp hx with hx | hx
-      · exact ri.freshFirsts c' h x hx
-      · simp at hx; subst hx; rw [hcore] at h; cases h; exact ci.freshEffects _ hmem t rfl
-    · rcases List.mem_append.mp hx with hx | hx
-      · exact ri.firstLe x hx
-      · simp at hx; subst hx; exact ci.firstEffects t st hmem
+    obtain ⟨shape, hnd, hreach⟩ := inv.shape
+    have hfresh : ∀ c', w.core = some c' → t.n < c'.nextToken := fun c' h => by
+      rw [hcore] at h; cases h; exact ci.freshEffects _ hmem t rfl
+    have hle : st.pts ≤ w.server.pts := ci.firstEffects t b st hmem
+    -- The commit with pages `tops` whose answer is fine.
+    have commit : ∀ tops, FirstAnswerOk w.server (t, st, tops) →
+        Inv { w with effects := w.effects.eraseIdx i, firstLaunchAnswers := w.firstLaunchAnswers ++ [(t, st, tops)] } :=
+      fun tops hok => ⟨inv.shape, inv.store, inv.pushes, proc_perform_drop inv.app he, inv.ext,
+        ⟨ri.idle, ri.freshResets, ri.freshAnswers, ri.replyLe, ri.answersOk,
+          fun h => (by rw [hcore] at h; cases h), ri.freshFirsts, fun c' h y hy => by
+            rcases List.mem_append.mp hy with hy | hy
+            · exact ri.freshFirstAnswers c' h y hy
+            · simp at hy; subst hy; exact hfresh c' h,
+          ri.firstLe, fun y hy => by
+            rcases List.mem_append.mp hy with hy | hy
+            · exact ri.firstAnswersOk y hy
+            · simp at hy; subst hy; exact hok, ri.pagesOk⟩⟩
+    show Inv (World.performEffect _ (.firstLaunchCommit t b st))
+    simp only [World.performEffect]
+    split
+    · rename_i page hfind
+      have hpage := List.mem_of_find?_eq_some hfind
+      have hst : page.2.1 = st := by
+        have := List.find?_some hfind
+        simp only [Bool.and_eq_true, beq_iff_eq] at this
+        exact this.2
+      have hok : FirstAnswerOk w.server (t, st, page.2.2.1) := by
+        obtain ⟨shape', sa, hnd', ha, hs, hext, hP, ht⟩ := ri.pagesOk page hpage
+        exact ⟨shape', sa, hnd', ha, hs, hext, hst ▸ hP, ht⟩
+      exact inv_chan (inv_filterPages (commit page.2.2.1 hok) _) _
+    · exact inv_chan (inv_marks (commit _ ⟨shape, w.server, hnd, hreach, hreach, Extends.refl _, hle, _, rfl⟩)
+        (marks_setDelivered_listed _ _)) _
   | dispatch t ev =>
     exact ⟨inv.shape, inv.store, inv.pushes,
       proc_perform_input inv.app he _ rfl rfl (fun _ _ h => by cases h) rfl, inv.ext, inv.resets⟩
@@ -2806,7 +2875,7 @@ theorem inv_extPerform {w : World} (inv : Inv w) {i : Nat} {e : Effect Unit} (he
     exact ⟨inv.shape, inv.store, inv.pushes, inv.app, proc_perform_timer inv.ext he rfl, inv.resets⟩
   | waitBeforeReset t d => exact drop
   | resetAccount t P => exact drop
-  | firstLaunchReset t st => exact drop
+  | firstLaunchCommit t st => exact drop
   | dispatch t ev => exact drop
   | endChain t ev => exact drop
   | runCustom t id => exact drop
@@ -2826,6 +2895,49 @@ theorem inv_answer {w : World} (inv : Inv w) {i : Nat} {t : Token} {r : Request}
       .inr ⟨shape, w.server, hreach, Extends.refl _, hdiff basis limit hreq⟩)
       (fun P hP => answerOf_tooLong (by subst hP; exact hans))
       (fun x hx => answerOf_state (by subst hx; exact hans)), inv.ext, inv.resets⟩
+
+/-- A request leaves without an answer for the core yet (M8b: the batch's state waits for its pages). -/
+theorem proc_dropRequest {s : Server} {l : Limits} {core : Option (State Unit)} {E R I T}
+    (pr : Proc s l core E R I T) (i : Nat) : Proc s l core E (R.eraseIdx i) I T := by
+  cases hc : core with
+  | none =>
+    rw [hc] at pr
+    obtain ⟨h1, h2, h3, h4⟩ := pr.idle rfl
+    exact ⟨pr.tokens, fun _ => ⟨h1, by rw [h2]; simp, h3, h4⟩, fun c h => by cases h⟩
+  | some c =>
+    rw [hc] at pr
+    have ci := pr.inv c rfl
+    refine ⟨pr.tokens, fun h => (by cases h), fun c' h => ?_⟩
+    cases h
+    exact coreInv_lists ci E _ I T (fun x hx => hx) (fun x hx => .inl (mem_eraseIdx hx)) (fun x hx => .inl hx)
+      (fun t h => .inl h) (Nat.le_refl _) (fun t r hx => .inl hx)
+
+/-- The batch's state (M8b): its request leaves, and the state waits for the pages the server computes after it. -/
+theorem inv_answerBatch {w : World} (inv : Inv w) {i : Nat} {t : Token} {r : Request}
+    (hr : w.requests[i]? = some (t, r)) {s' : Server} {st : AccountState}
+    (hans : w.answerOf r = some (s', .firstPage st)) :
+    Inv { w with server := s', requests := w.requests.eraseIdx i, firstLaunches := w.firstLaunches ++ [(t, st)] } := by
+  have hle := answerOf_state hans
+  obtain ⟨hs, _⟩ := answerOf_spec hans
+  subst hs
+  have hmem : (t, r) ∈ w.requests := List.mem_of_getElem? hr
+  have ri := inv.resets
+  have hc : ∃ c, w.core = some c := by
+    cases h : w.core with
+    | none => have pr := inv.app; rw [h] at pr; rw [(pr.idle rfl).2.1] at hmem; cases hmem
+    | some c => exact ⟨c, rfl⟩
+  obtain ⟨c, hcore⟩ := hc
+  have ci := inv.app.inv c hcore
+  refine ⟨inv.shape, inv.store, inv.pushes, proc_dropRequest inv.app i, inv.ext,
+    ⟨ri.idle, ri.freshResets, ri.freshAnswers, ri.replyLe, ri.answersOk,
+      fun h => (by rw [hcore] at h; cases h), fun c' h y hy => ?_, ri.freshFirstAnswers,
+      fun y hy => ?_, ri.firstAnswersOk, ri.pagesOk⟩⟩
+  · rcases List.mem_append.mp hy with hy | hy
+    · exact ri.freshFirsts c' h y hy
+    · simp at hy; subst hy; rw [hcore] at h; cases h; exact ci.freshRequests _ hmem
+  · rcases List.mem_append.mp hy with hy | hy
+    · exact ri.firstLe y hy
+    · simp at hy; subst hy; exact hle
 
 theorem inv_extAnswer {w : World} (inv : Inv w) {i : Nat} {t : Token} {r : Request}
     (hr : w.extRequests[i]? = some (t, r)) {s' : Server} {a : Answer Unit} (hans : w.answerOf r = some (s', a)) :
@@ -2848,7 +2960,7 @@ theorem inv_answerReset {w : World} (inv : Inv w) {i : Nat} {x : Token × Nat} (
   refine ⟨inv.shape, inv.store, inv.pushes, inv.app, inv.ext,
     ⟨fun h => ?_, fun c h y hy => ri.freshResets c h y (mem_eraseIdx hy), fun c h y hy => ?_,
       fun y hy => ri.replyLe y (mem_eraseIdx hy), fun y hy => ?_,
-      ri.firstIdle, ri.freshFirsts, ri.freshFirstAnswers, ri.firstLe, ri.firstAnswersOk⟩⟩
+      ri.firstIdle, ri.freshFirsts, ri.freshFirstAnswers, ri.firstLe, ri.firstAnswersOk, ri.pagesOk⟩⟩
   · rw [(ri.idle h).1] at hmem; cases hmem
   · rcases List.mem_append.mp hy with hy | hy
     · exact ri.freshAnswers c h y hy
@@ -2885,7 +2997,7 @@ theorem inv_commitReset {w : World} (inv : Inv w) {i : Nat} {x : Token × Nat ×
   · exact ⟨fun h => (by rw [hcore] at h; cases h), fun c' h y hy => ri.freshResets c' h y hy,
       fun c' h y hy => ri.freshAnswers c' h y (mem_eraseIdx hy), ri.replyLe,
       fun y hy => ri.answersOk y (mem_eraseIdx hy),
-      ri.firstIdle, ri.freshFirsts, ri.freshFirstAnswers, ri.firstLe, ri.firstAnswersOk⟩
+      ri.firstIdle, ri.freshFirsts, ri.freshFirstAnswers, ri.firstLe, ri.firstAnswersOk, ri.pagesOk⟩
 
 /-- An account reset over a store without a state writes nothing (M8a): the core hears what is stored. -/
 theorem inv_commitResetSkip {w : World} (inv : Inv w) {i : Nat} {x : Token × Nat × List ResetTop}
@@ -2909,25 +3021,30 @@ theorem inv_commitResetSkip {w : World} (inv : Inv w) {i : Nat} {x : Token × Na
   · exact ⟨fun h => (by rw [hcore] at h; cases h), fun c' h y hy => ri.freshResets c' h y hy,
       fun c' h y hy => ri.freshAnswers c' h y (mem_eraseIdx hy), ri.replyLe,
       fun y hy => ri.answersOk y (mem_eraseIdx hy),
-      ri.firstIdle, ri.freshFirsts, ri.freshFirstAnswers, ri.firstLe, ri.firstAnswersOk⟩
+      ri.firstIdle, ri.freshFirsts, ri.freshFirstAnswers, ri.firstLe, ri.firstAnswersOk, ri.pagesOk⟩
 
-theorem inv_answerFirstLaunch {w : World} (inv : Inv w) {i : Nat} {x : Token × AccountState}
+/-- A batch's pages (M8b), computed after its state: held with it, and its answer goes in. -/
+theorem inv_answerFirstPages {w : World} (inv : Inv w) {i : Nat} {x : Token × AccountState}
     (hx : w.firstLaunches[i]? = some x) :
     Inv { w with firstLaunches := w.firstLaunches.eraseIdx i,
-                 firstLaunchAnswers := w.firstLaunchAnswers ++ [(x.1, x.2, w.resetTops)] } := by
+                 batchPages := w.batchPages ++ [(x.1, x.2, w.resetTops, w.resetChannelDialogs)],
+                 inbox := w.inbox ++ [.answered x.1 (.firstPage x.2)] } := by
   have hmem := List.mem_of_getElem? hx
   have ri := inv.resets
   obtain ⟨shape, hnd, hreach⟩ := inv.shape
-  refine ⟨inv.shape, inv.store, inv.pushes, inv.app, inv.ext,
+  have hc : ∃ c, w.core = some c := by
+    cases h : w.core with
+    | none => rw [(ri.firstIdle h).1] at hmem; cases hmem
+    | some c => exact ⟨c, rfl⟩
+  obtain ⟨c, hcore⟩ := hc
+  refine ⟨inv.shape, inv.store, inv.pushes,
+    proc_batchAnswer inv.app hcore (ri.freshFirsts c hcore x hmem) (ri.firstLe x hmem), inv.ext,
     ⟨ri.idle, ri.freshResets, ri.freshAnswers, ri.replyLe, ri.answersOk,
-      fun h => ?_, fun c h y hy => ri.freshFirsts c h y (mem_eraseIdx hy), fun c h y hy => ?_,
-      fun y hy => ri.firstLe y (mem_eraseIdx hy), fun y hy => ?_⟩⟩
-  · rw [(ri.firstIdle h).1] at hmem; cases hmem
+      fun h => ?_, fun c h y hy => ri.freshFirsts c h y (mem_eraseIdx hy), ri.freshFirstAnswers,
+      fun y hy => ri.firstLe y (mem_eraseIdx hy), ri.firstAnswersOk, fun y hy => ?_⟩⟩
+  · rw [hcore] at h; cases h
   · rcases List.mem_append.mp hy with hy | hy
-    · exact ri.freshFirstAnswers c h y hy
-    · simp at hy; subst hy; exact ri.freshFirsts c h x hmem
-  · rcases List.mem_append.mp hy with hy | hy
-    · exact ri.firstAnswersOk y hy
+    · exact ri.pagesOk y hy
     · simp at hy; subst hy
       exact ⟨shape, w.server, hnd, hreach, hreach, Extends.refl _, ri.firstLe x hmem, _, rfl⟩
 
@@ -2959,7 +3076,7 @@ theorem inv_commitFirstLaunch {w : World} (inv : Inv w) {i : Nat} {x : Token × 
   · exact ⟨ri.idle, ri.freshResets, ri.freshAnswers, ri.replyLe, ri.answersOk,
       fun h => (by rw [hcore] at h; cases h), ri.freshFirsts,
       fun c' h y hy => ri.freshFirstAnswers c' h y (mem_eraseIdx hy), ri.firstLe,
-      fun y hy => ri.firstAnswersOk y (mem_eraseIdx hy)⟩
+      fun y hy => ri.firstAnswersOk y (mem_eraseIdx hy), ri.pagesOk⟩
 
 /-- A first launch's reset that finds a state stored writes nothing (M8a): the core hears what is stored. -/
 theorem inv_commitFirstLaunchSkip {w : World} (inv : Inv w) {i : Nat} {x : Token × AccountState × List ResetTop}
@@ -2983,7 +3100,7 @@ theorem inv_commitFirstLaunchSkip {w : World} (inv : Inv w) {i : Nat} {x : Token
   · exact ⟨ri.idle, ri.freshResets, ri.freshAnswers, ri.replyLe, ri.answersOk,
       fun h => (by rw [hcore] at h; cases h), ri.freshFirsts,
       fun c' h y hy => ri.freshFirstAnswers c' h y (mem_eraseIdx hy), ri.firstLe,
-      fun y hy => ri.firstAnswersOk y (mem_eraseIdx hy)⟩
+      fun y hy => ri.firstAnswersOk y (mem_eraseIdx hy), ri.pagesOk⟩
 
 
 theorem inv_step {w w' : World} (inv : Inv w) (s : Step w w') : Inv w' := by
@@ -3037,13 +3154,20 @@ theorem inv_step {w w' : World} (inv : Inv w) (s : Step w w') : Inv w' := by
     split at h
     · rename_i request hr
       simp only [Option.map_eq_some_iff] at h
-      obtain ⟨⟨s', a⟩, hans, rfl⟩ := h
-      exact inv_chan (inv_answer inv hr hans) _
+      obtain ⟨⟨s', a⟩, hans, h⟩ := h
+      split at h
+      · rename_i st _ ha
+        subst h
+        dsimp only at ha
+        subst ha
+        exact inv_answerBatch inv hr hans
+      · subst h
+        exact inv_chan (inv_answer inv hr hans) _
     · cases h
   | fail i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨⟨t, r⟩, hr, rfl⟩ := h
-    exact ⟨inv.shape, inv.store, inv.pushes, proc_reply inv.app hr _ (fun _ _ _ => .inl ⟨_, rfl⟩)
+    exact ⟨inv.shape, inv.store, inv.pushes, proc_reply inv.app hr _ (fun _ _ _ => .inl (.inl ⟨_, rfl⟩))
       (fun P h => by cases h) (fun x h => by cases h), inv.ext, inv.resets⟩
   | deliver i =>
     simp only [World.next] at h
@@ -3072,7 +3196,7 @@ theorem inv_step {w w' : World} (inv : Inv w) (s : Step w w') : Inv w' := by
       exact ⟨inv.shape, inv.store, fun p hp => (by cases hp), proc_none, inv.ext,
         ⟨fun _ => ⟨rfl, rfl⟩, fun c h => (by cases h), fun c h => (by cases h), fun x hx => (by cases hx),
           fun x hx => (by cases hx), fun _ => ⟨rfl, rfl⟩, fun c h => (by cases h), fun c h => (by cases h),
-          fun x hx => (by cases hx), fun x hx => (by cases hx)⟩⟩
+          fun x hx => (by cases hx), fun x hx => (by cases hx), fun x hx => (by cases hx)⟩⟩
     · cases h
   | launch =>
     simp only [World.next] at h
@@ -3092,10 +3216,10 @@ theorem inv_step {w w' : World} (inv : Inv w) (s : Step w w') : Inv w' := by
     · rename_i hst
       exact inv_chFeed_fold_ite (inv_chan (inv_storeChannels (inv_commitReset inv hx hst) _) _) _ _ _
     · exact inv_chan (inv_commitResetSkip inv hx) _
-  | answerFirstLaunch i =>
+  | answerFirstPages i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨x, hx, rfl⟩ := h
-    exact inv_chan (inv_marks (inv_answerFirstLaunch inv hx) (marks_setDelivered_listed _ _)) _
+    exact inv_chan (inv_marks (inv_answerFirstPages inv hx) (marks_setDelivered_listed _ _)) _
   | commitFirstLaunch i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨x, hx, rfl⟩ := h
@@ -3134,7 +3258,7 @@ theorem inv_step {w w' : World} (inv : Inv w) (s : Step w w') : Inv w' := by
   | extFail i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨⟨t, r⟩, hr, rfl⟩ := h
-    exact ⟨inv.shape, inv.store, inv.pushes, inv.app, proc_reply inv.ext hr _ (fun _ _ _ => .inl ⟨_, rfl⟩)
+    exact ⟨inv.shape, inv.store, inv.pushes, inv.app, proc_reply inv.ext hr _ (fun _ _ _ => .inl (.inl ⟨_, rfl⟩))
       (fun P h => by cases h) (fun x h => by cases h), inv.resets⟩
   | extDeliver i =>
     simp only [World.next] at h
@@ -3286,7 +3410,7 @@ theorem inv_initial {shape : Shape} (hnd : shape.chats.Nodup) (baseDate : Nat)
     fun p hp => (by cases hp), proc_none, proc_none,
     ⟨fun _ => ⟨rfl, rfl⟩, fun c h => (by cases h), fun c h => (by cases h), fun x hx => (by cases hx),
       fun x hx => (by cases hx), fun _ => ⟨rfl, rfl⟩, fun c h => (by cases h), fun c h => (by cases h),
-      fun x hx => (by cases hx), fun x hx => (by cases hx)⟩⟩
+      fun x hx => (by cases hx), fun x hx => (by cases hx), fun x hx => (by cases hx)⟩⟩
   · show Store.message (World.initial shape baseDate limits policy ptsTotalLimit).store id = (Server.make shape baseDate).record id
     rw [hrec]; rfl
   · have h' : ((Server.make shape baseDate).record id).isSome = true := h
@@ -3309,7 +3433,7 @@ theorem inv_fresh {shape : Shape} (hnd : shape.chats.Nodup) (baseDate : Nat)
     fun p hp => (by cases hp), proc_none, proc_none,
     ⟨fun _ => ⟨rfl, rfl⟩, fun c h => (by cases h), fun c h => (by cases h), fun x hx => (by cases hx),
       fun x hx => (by cases hx), fun _ => ⟨rfl, rfl⟩, fun c h => (by cases h), fun c h => (by cases h),
-      fun x hx => (by cases hx), fun x hx => (by cases hx)⟩⟩
+      fun x hx => (by cases hx), fun x hx => (by cases hx), fun x hx => (by cases hx)⟩⟩
 
 theorem inv_of_reachable {w : World} (h : Reachable w) : Inv w := by
   induction h with
@@ -3350,7 +3474,7 @@ theorem askAfterCommit_limits (w : World) (p : Account.WritePlan Unit) (r : Acco
   obtain ⟨x, cw, h⟩ := askAfterCommit_eq w p r; rw [h]
 
 theorem performEffect_limits (w : World) (e : Effect Unit) : (w.performEffect e).limits = w.limits := by
-  cases e <;> rfl
+  cases e <;> first | rfl | (simp only [World.performEffect]; split <;> rfl)
 
 theorem extPerformEffect_limits (w : World) (e : Effect Unit) : (w.extPerformEffect e).limits = w.limits := by
   cases e <;> rfl

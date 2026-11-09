@@ -92,27 +92,28 @@ theorem cr_onDifferenceAnswer (s : State H) (b : AccountState) (l : Option Nat) 
       · exact cr_endChain ..
       · exact cr_effectForHead ..
 
-theorem cr_onGetStateAnswer (s : State H) (f : Nat) (a : Answer H) : CR s (s.onGetStateAnswer f a) := by
-  unfold State.onGetStateAnswer; split
+theorem cr_onFirstPageAnswer (s : State H) (b : Token) (f : Nat) (a : Answer H) :
+    CR s (s.onFirstPageAnswer b f a) := by
+  unfold State.onFirstPageAnswer; split
   · exact cr_effectForHead ..
   · exact cr_effectForHead ..
 
 theorem cr_onAnswered (s : State H) (a : Answer H) : CR s (s.onAnswered a) := by
   unfold State.onAnswered; split
   · exact cr_onDifferenceAnswer ..
-  · exact cr_onGetStateAnswer ..
+  · exact cr_onFirstPageAnswer ..
   · exact cr_none _
 
-theorem cr_onFirstLaunchResetDone (s : State H) (st : Option AccountState) (f : Nat) :
-    CR s (s.onFirstLaunchResetDone st f) := by
-  unfold State.onFirstLaunchResetDone; split
+theorem cr_onFirstLaunchCommitDone (s : State H) (st : Option AccountState) (f : Nat) :
+    CR s (s.onFirstLaunchCommitDone st f) := by
+  unfold State.onFirstLaunchCommitDone; split
   · exact cr_start _
   · exact cr_effectForHead ..
 
 theorem cr_onResetDone (s : State H) (st : Option AccountState) : CR s (s.onResetDone st) := by
   unfold State.onResetDone; split
   · exact cr_start _
-  · exact cr_onFirstLaunchResetDone ..
+  · exact cr_onFirstLaunchCommitDone ..
   · exact cr_none _
 
 theorem cr_restart (s : State H) (ev : Array H) : CR s (s.restart ev) :=

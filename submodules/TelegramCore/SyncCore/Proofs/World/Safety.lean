@@ -120,11 +120,13 @@ theorem step_store {w w' : World} (inv : Inv w) (s : Step w w') : StoreChange w 
     | endChain t ev =>
       obtain ⟨b, x, cw, hw⟩ := performEffect_endChain { w with effects := w.effects.eraseIdx i } t ev
       rw [hw]; exact .inl rfl
+    | firstLaunchCommit t b st =>
+      simp only [World.performEffect]; split <;> exact .inl rfl
     | _ => exact .inl rfl
   | answer i =>
     simp only [World.next] at h
     split at h
-    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact .inl rfl
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; split <;> exact .inl rfl
     · cases h
   | fail i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact .inl rfl
@@ -149,7 +151,7 @@ theorem step_store {w w' : World} (inv : Inv w) (s : Step w w') : StoreChange w 
       · exact channelsStarted_keeps (StoreChange w) (fun _ _ h => h) (feedOf _ _ rfl)
       · exact feedOf _ _ rfl
     · cases h
-  | answerAccountReset i | answerFirstLaunch i =>
+  | answerAccountReset i | answerFirstPages i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact .inl rfl
   | commitAccountReset i =>
     simp only [World.next, Option.map_eq_some_iff] at h
@@ -364,7 +366,7 @@ theorem extension_never_resets {w : World} (h : Reachable w) :
     | mutate m =>
       simp only [World.next, Option.some.injEq] at h; subst h
       exact same _ (mutated_store w m).2.1 (mutated_store w m).2.2
-    | duplicatePush i | dropPush i | fail i | fire i | answerAccountReset i | answerFirstLaunch i =>
+    | duplicatePush i | dropPush i | fail i | fire i | answerAccountReset i | answerFirstPages i =>
       simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact keep _ rfl (fun x hx => hx)
     | commitAccountReset i =>
       simp only [World.next, Option.map_eq_some_iff] at h
@@ -395,11 +397,14 @@ theorem extension_never_resets {w : World} (h : Reachable w) :
       | endChain t ev =>
         obtain ⟨b, x, cw, hw⟩ := performEffect_endChain { w with effects := w.effects.eraseIdx i } t ev
         rw [hw]; exact keep _ rfl (fun x hx => hx)
+      | firstLaunchCommit t b st =>
+        simp only [World.performEffect]; split <;> exact keep _ rfl (fun x hx => hx)
       | _ => exact keep _ rfl (fun x hx => hx)
     | answer i =>
       simp only [World.next] at h
       split at h
-      · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact keep _ rfl (fun x hx => hx)
+      · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h
+        split <;> exact keep _ rfl (fun x hx => hx)
       · cases h
     | deliverPush i | deliver i =>
       simp only [World.next] at h

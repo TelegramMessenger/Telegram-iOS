@@ -36,7 +36,7 @@ deliver, answer, fire, the account reset's answer and write, a first launch's, t
 machine's work, push, session reset, launch; last, opening a channel that is behind. -/
 def World.quiescentChoice? (w : World) : Option Choice :=
   [Choice.unwatch 0, .perform 0, .deliver 0, .answer 0, .fire 0, .answerAccountReset 0, .commitAccountReset 0,
-    .answerFirstLaunch 0, .commitFirstLaunch 0, .extPerform 0,
+    .answerFirstPages 0, .commitFirstLaunch 0, .extPerform 0,
     .extDeliver 0, .extAnswer 0, .extFire 0, .chPerform 0, .chDeliver 0, .chAnswer 0, .chFire 0, .deliverPush 0,
     .chDeliverPush 0, .deliverReset, .launch].find? (fun c => (w.next c).isSome) |>.orElse fun _ =>
     (w.server.shape.channels.map Choice.openChannel).find? fun c => (w.next c).isSome
@@ -151,7 +151,7 @@ def choiceOf (w : World) (kind index : Nat) : Choice :=
   | 36 => .leave ((w.server.shape.channels.filter (!w.chan.left.contains ·)).getD index 0)
   | 37 => .rejoin (w.chan.left.getD index 0)
   | 38 => .openChannel ((w.server.shape.channels.filter w.channelBehind).getD index 0)
-  | 39 => .answerFirstLaunch index
+  | 39 => .answerFirstPages index
   | 40 => .commitFirstLaunch index
   | _ => .addPrebuilt
 

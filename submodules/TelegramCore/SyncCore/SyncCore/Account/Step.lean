@@ -47,8 +47,9 @@ inductive Running (H : Type) where
   /-- The wait before a reset to `pts` (`consecutiveResetDelay`). -/
   | resetWait (token : Token) (pts : Nat)
   | reset (token : Token) (pts : Nat)
-  /-- A first launch's reset, installing getState's answer; `failures`, the backoff's count if it writes nothing. -/
-  | firstLaunchReset (token : Token) (state : AccountState) (failures : Nat)
+  /-- A first launch's commit (M8b): the state the batch `batch` answered, installed with its pages; `failures`, the
+  backoff's count if it writes nothing. -/
+  | firstLaunchCommit (token : Token) (batch : Token) (state : AccountState) (failures : Nat)
   /-- The coordinator's answer to the chain's end; the chain's events. -/
   | endChain (token : Token) (events : Array H)
   | dispatch (token : Token)
@@ -93,7 +94,7 @@ def initial (policy : Policy) : State H :=
 
 def Running.token : Running H → Token
   | .readInputs token | .timer token | .request token _ _ | .retry token _ _ | .commit token _ | .resetWait token _
-  | .reset token _ | .firstLaunchReset token _ _ | .endChain token _ | .dispatch token | .custom token
+  | .reset token _ | .firstLaunchCommit token _ _ _ | .endChain token _ | .dispatch token | .custom token
   | .probe token => token
 
 /-- The head is running and waits for `t`. -/
@@ -318,13 +319,14 @@ queues a batch, which finds no stored state and becomes a poll (`runBatch`). -/
 def State.onPushed (s : State H) (groups : Array (UpdateGroup H)) (source : H) : Stepped H :=
   { s with queue := absorb s.queue groups source }.start
 
-/-- The poll's inputs read: getDifference from the state read, with the limit, or getState without one. -/
+/-- The poll's inputs read: getDifference from the state read, with the limit, or the first launch's batch without
+one. -/
 def State.onPollInputs (s : State H) (inputs : PollInputs) : Stepped H :=
   match s.queue with
   | { running := some (.readInputs _), .. } :: _ =>
     match inputs.stored with
     | some stored => { s with stored := inputs.stored }.sendForHead (.getDifference stored inputs.ptsTotalLimit) 0
-    | none => { s with stored := inputs.stored }.sendForHead .getState 0
+    | none => { s with stored := inputs.stored }.sendForHead .firstLaunchBatch 0
   | _ => Stepped.none s
 
 def State.onTimer (s : State H) : Stepped H :=
@@ -358,31 +360,33 @@ def State.onDifferenceAnswer (s : State H) (basis : AccountState) (limit : Optio
       if answer.isAuthKeyDuplicated then { s with resets := 0 }.endChain s.headEvents
       else s.retryForHead (.getDifference basis limit) (failures + 1)
 
-/-- getState's answer, asked only without a stored state: a first launch, run as the account reset that installs it
-with the first page (M8a). -/
-def State.onGetStateAnswer (s : State H) (failures : Nat) : Answer H → Stepped H
-  | .state state => s.effectForHead (.firstLaunchReset s.token state failures) (.firstLaunchReset s.token state)
-  | _ => s.retryForHead .getState (failures + 1)
+/-- The batch's answer, asked only without a stored state: a first launch, committed as the account reset that installs
+the state with the batch's pages (M8a, M8b); any other answer sends the batch again after the backoff. -/
+def State.onFirstPageAnswer (s : State H) (batch : Token) (failures : Nat) : Answer H → Stepped H
+  | .firstPage state =>
+    s.effectForHead (.firstLaunchCommit s.token batch state failures) (.firstLaunchCommit s.token batch state)
+  | _ => s.retryForHead .firstLaunchBatch (failures + 1)
 
 def State.onAnswered (s : State H) (answer : Answer H) : Stepped H :=
   match s.queue with
   | { running := some (.request _ (.getDifference basis limit) failures), .. } :: _ =>
     s.onDifferenceAnswer basis limit failures answer
-  | { running := some (.request _ .getState failures), .. } :: _ => s.onGetStateAnswer failures answer
+  | { running := some (.request batch (.firstPage _ _) failures), .. } :: _ => s.onFirstPageAnswer batch failures answer
   | _ => Stepped.none s
 
-/-- The first-launch reset ended (M8a): with a state stored, the chain goes on with a poll from it, as after a reset;
-with none (no record, so it wrote nothing), getState again after the backoff, never at once. -/
-def State.onFirstLaunchResetDone (s : State H) (stored : Option AccountState) (failures : Nat) : Stepped H :=
+/-- The first launch's commit ended (M8a): with a state stored, the chain goes on with a poll from it, as after a reset;
+with none (no record, or answers too old to store, so it wrote nothing), the batch again after the backoff, never at
+once. -/
+def State.onFirstLaunchCommitDone (s : State H) (stored : Option AccountState) (failures : Nat) : Stepped H :=
   match stored with
   | some _ => ({ s.pop with stored, resets := 0 }.pushFront (.fetchDifference s.headEvents)).start
-  | none => { s with stored := none }.retryForHead .getState (failures + 1)
+  | none => { s with stored := none }.retryForHead .firstLaunchBatch (failures + 1)
 
 /-- The reset ended: the chain goes on with a poll at the head, from the state the store now holds. -/
 def State.onResetDone (s : State H) (stored : Option AccountState) : Stepped H :=
   match s.queue with
   | { running := some (.reset _ _), .. } :: _ => ({ s.pop with stored }.pushFront (.fetchDifference s.headEvents)).start
-  | { running := some (.firstLaunchReset _ _ failures), .. } :: _ => s.onFirstLaunchResetDone stored failures
+  | { running := some (.firstLaunchCommit _ _ _ failures), .. } :: _ => s.onFirstLaunchCommitDone stored failures
   | _ => Stepped.none s
 
 /-- The restart arm: the chain's events so far go in, then a new poll replaces the queue at once (Q6). -/
@@ -512,9 +516,9 @@ def State.step (s : State H) (input : Input H) : Stepped H :=
 /-! ### The notification extension (`DifferencePolicy.notificationExtension`)
 
 `standalonePollDifference`: the same queue, but its poll keeps the stored date (`.verifiedKeepingStoredDate`; the host
-asks with `Int32.max` as the date), never resets (differenceTooLong ends it, invariant 13), asks no `getState` without
-a stored state, gathers and delivers no events, and asks no coordinator (its channel resets are inline, in the
-executor). Every other input is the app's row. -/
+asks with `Int32.max` as the date), never resets (differenceTooLong ends it, invariant 13), sends no first-launch
+batch without a stored state, gathers and delivers no events, and asks no coordinator (its channel resets are inline, in
+the executor). Every other input is the app's row. -/
 
 /-- A difference's plan with the stored date and seq kept: the plan's state is what the store will hold. The seq is kept
 too (the truth server's drafts, B; owner, 2026-11-05: its recommended fix, taken under the standing instruction): the
@@ -550,9 +554,9 @@ def State.extensionOnAnswered (s : State H) (answer : Answer H) : Stepped H :=
   match s.queue with
   | { running := some (.request _ (.getDifference basis limit) failures), .. } :: _ =>
     s.extensionOnDifferenceAnswer basis limit failures answer
-  -- It never asks getState (no stored state ends its poll), so an answer to one ends its poll too: it never runs a first
-  -- launch's reset (M8a).
-  | { running := some (.request _ .getState _), .. } :: _ => s.extensionEnd
+  -- It never sends the first launch's batch (no stored state ends its poll), so an answer to one ends its poll too: it
+  -- never runs a first launch's commit (M8a).
+  | { running := some (.request _ (.firstPage _ _) _), .. } :: _ => s.extensionEnd
   | _ => Stepped.none s
 
 /-- A difference's commit: a slice goes on, the last one ends the poll; one not written polls again. -/

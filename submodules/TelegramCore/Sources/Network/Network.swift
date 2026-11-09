@@ -1504,14 +1504,16 @@ public final class Network: NSObject {
             let batch = Int64.random(in: Int64.min ... Int64.max)
             let collector = FirstLaunchBatchCollector(subscriber: subscriber)
             let disposables = DisposableSet()
-            // In this order: a page depends on the latest earlier pending request its tag accepts.
+            // In this order: a page depends on the latest earlier pending request its tag accepts. The root's page sends no
+            // folder (the main list); the archive's names folder 1 (`folder_id` is flags.1, `exclude_pinned` flags.0, unset
+            // in both: the pinned chats come with each page).
             disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.updates.getState(), tag: FirstLaunchBatchTag(batch: batch, isState: true), completed: { result in
                 collector.stateAnswered(result)
             }), to: requestService))
             disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 0, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: rootLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, isState: false), completed: { result in
                 collector.pageAnswered(root: true, result)
             }), to: requestService))
-            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 1 << 0, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: archiveLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, isState: false), completed: { result in
+            disposables.add(requestGate.add(firstLaunchBatchRequest(Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: archiveLimit, hash: 0), tag: FirstLaunchBatchTag(batch: batch, isState: false), completed: { result in
                 collector.pageAnswered(root: false, result)
             }), to: requestService))
             return disposables

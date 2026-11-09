@@ -173,9 +173,9 @@ theorem cq_onTimer (s : State H) (h : RQ Q s) : CQ Q s.onTimer := by
     exact cq_effectForHead s _ _ (fun P hP => by cases hP; exact hb) (fun _ P he => by cases he; exact hb) h
   · exact cq_none s h
 
-theorem cq_onFirstLaunchResetDone (s : State H) (st : Option AccountState) (f : Nat) (h : RQ Q s) :
-    CQ Q (s.onFirstLaunchResetDone st f) := by
-  unfold State.onFirstLaunchResetDone
+theorem cq_onFirstLaunchCommitDone (s : State H) (st : Option AccountState) (f : Nat) (h : RQ Q s) :
+    CQ Q (s.onFirstLaunchCommitDone st f) := by
+  unfold State.onFirstLaunchCommitDone
   split
   · exact cq_start _ (rq_pushFront _ _ (rq_pop s h))
   · exact cq_retryForHead _ _ _ h
@@ -184,13 +184,13 @@ theorem cq_onResetDone (s : State H) (st : Option AccountState) (h : RQ Q s) : C
   unfold State.onResetDone
   split
   · exact cq_start _ (rq_pushFront _ _ (rq_pop s h))
-  · exact cq_onFirstLaunchResetDone s _ _ h
+  · exact cq_onFirstLaunchCommitDone s _ _ h
   · exact cq_none s h
 
 /-- A first launch's reset runs to getState's pts, of which `Q` holds when it holds of the answer's. -/
-theorem cq_onGetStateAnswer (s : State H) (f : Nat) (a : Answer H) (ha : ∀ st, a = .state st → Q st.pts)
-    (h : RQ Q s) : CQ Q (s.onGetStateAnswer f a) := by
-  unfold State.onGetStateAnswer
+theorem cq_onFirstPageAnswer (s : State H) (b : Token) (f : Nat) (a : Answer H)
+    (ha : ∀ st, a = .firstPage st → Q st.pts) (h : RQ Q s) : CQ Q (s.onFirstPageAnswer b f a) := by
+  unfold State.onFirstPageAnswer
   split
   · rename_i st
     exact cq_effectForHead s _ _ (fun P hP => by cases hP; exact ha st rfl) (fun _ _ he => by cases he) h
@@ -381,13 +381,13 @@ theorem cq_onDifferenceAnswer (s : State H) (basis : AccountState) (limit : Opti
 theorem cq_onAnswered (s : State H) (a : Answer H)
     (ha : ∀ P, a = .differenceTooLong P → ∀ t basis limit f,
       (s.queue.head?).bind (·.running) = some (.request t (.getDifference basis limit) f) → Q P)
-    (hs : ∀ st, a = .state st → Q st.pts) (h : RQ Q s) :
+    (hs : ∀ st, a = .firstPage st → Q st.pts) (h : RQ Q s) :
     CQ Q (s.onAnswered a) := by
   unfold State.onAnswered
   split
   · rename_i op t basis limit f rest hq
     exact cq_onDifferenceAnswer s _ _ _ a (fun P hP => ha P hP t basis limit f (by rw [hq]; rfl)) h
-  · exact cq_onGetStateAnswer s _ _ hs h
+  · exact cq_onFirstPageAnswer s _ _ _ hs h
   · exact cq_none s h
 
 theorem cq_onPollInputs (s : State H) (i : PollInputs) (h : RQ Q s) : CQ Q (s.onPollInputs i) := by
@@ -402,7 +402,7 @@ theorem cq_onPollInputs (s : State H) (i : PollInputs) (h : RQ Q s) : CQ Q (s.on
 theorem cq_step (s : State H) (i : Input H)
     (hi : ∀ t P, i = .answered t (.differenceTooLong P) → ∀ t' basis limit f,
       (s.queue.head?).bind (·.running) = some (.request t' (.getDifference basis limit) f) → Q P)
-    (hs : ∀ t st, i = .answered t (.state st) → Q st.pts)
+    (hs : ∀ t st, i = .answered t (.firstPage st) → Q st.pts)
     (h : RQ Q s) : CQ Q (s.step i) := by
   cases i with
   | pollInputs t inputs =>

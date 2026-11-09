@@ -299,7 +299,8 @@ theorem acct_step {w w' : World} (h : Reachable w) {ch : Choice} (hqs : ch.quies
     exact samec (perform_core _ _)
   · -- answer
     simp only [World.next] at hn; split at hn
-    · simp only [Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn; exact samec rfl
+    · simp only [Option.map_eq_some_iff] at hn; obtain ⟨_, _, hn⟩ := hn
+      split at hn <;> (subst hn; exact samec rfl)
     · cases hn
   · -- deliver
     simp only [World.next] at hn; split at hn
@@ -342,7 +343,7 @@ theorem acct_step {w w' : World} (h : Reachable w) {ch : Choice} (hqs : ch.quies
     split
     · exact fold_ite_keeps (fun v : World => v.core = w.core) (fun _ _ h => h) _ _ _ rfl
     · rfl
-  · -- answerFirstLaunch
+  · -- answerFirstPages
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn; exact samec rfl
   · -- commitFirstLaunch
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn

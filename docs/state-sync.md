@@ -648,9 +648,10 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   (the truth timeline's "before" measure) turns the app's back to resolving first. `LeanSyncCoreRefsTests`.
 - **A poll reads before it asks** (decision 4): `readPollInputs` is `MainAppPollRead` in one transaction; its
   invalidated channels are the channel machine's (above). The limit rides in the request, so retries resend it.
-- **The core owns retries** (decision 8): `send` issues getDifference (`requestDifference`, `.mainApp`) or
-  updates.getState once, with no `retryRequest`; every `MTRpcError` crosses as a definite error. AUTH_KEY_DUPLICATED
-  (406) ends the cycle; anything else is retried after `min(5000, 200 · n)` ms.
+- **The core owns retries** (decision 8): `send` issues getDifference (`requestDifference`, `.mainApp`) or the first
+  launch's batch once, with no `retryRequest`; every getDifference `MTRpcError` crosses as a definite error.
+  AUTH_KEY_DUPLICATED (406) ends the cycle; anything else is retried after `min(5000, 200 · n)` ms. The batch's
+  failures cross as transient ones and are retried alike.
 - **Commits** (decisions 5 and 6). A batch: `initialStateWithUpdateGroups` over the pushed groups without the channel
   machine's updates and `updateChannelPts` groups (M4, M3's follow-up 2: a peer only a channel update names no longer
   rejects the account's part with `missingPeers`, and the channel commit's own snapshot asks its explicit polls), the
@@ -664,15 +665,31 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   request's state or its answer: the machine makes none) is answered
   `rejected` with no state found, so the poll asks again rather than waiting for an answer that never comes. DEBUG builds
   assert after every applied commit that the stored state is the one the machine planned (the runtime audit).
-- **A first launch is an account reset** (M8a). Without an inner state the poll asks updates.getState, and its answer
-  is the effect `firstLaunchReset` (`syncCoreFirstLaunchReset`): `_internal_resetAccountState(…, installing:)`, the
-  reset's requests and its one transaction, which installs getState's whole state (pts, qts, date, seq) with the first
-  page, its channels' states included. It writes nothing unless the record is still there with no inner state (another
-  writer, or none); `resetDone` then reads what is stored, and the machine asks getState again after the backoff
-  (`min(5000, 200 · n)` ms) when there is still none. With a state stored, the chain goes on with a getDifference from
-  it, as after a reset. A push meanwhile waits behind the reset. The extension never asks getState (no stored state
-  ends its poll) and never runs this reset. The `differenceTooLong` reset, the other way round, writes nothing into a
-  record without an inner state (`requiresInnerState`): a page without a state is no store to continue from.
+- **A first launch is one batch, then an account reset's write** (M8a, M8b). Without an inner state the poll sends
+  the request `firstPage 50 32` (`syncCoreSendFirstLaunchBatch`): `Network.requestFirstLaunchBatch`, updates.getState
+  and the root list's and the archive's top pages (`messages.getDialogs` from the top, the root's with its pinned
+  chats, 50 and 32), each page sent with `invokeAfterMsg` to the state, so the server computes both after it: one round
+  trip. The batch is used only when each request went out under one message id and both pages carried the chain
+  (`NetworkFirstLaunchBatch.answered`); otherwise (`.repeatNeeded`), and on getState's or the root page's error, the
+  core gets a transient failure and sends the whole batch again after the backoff. The archive's error is an empty
+  archive page. The host builds the page from the two answers (`fetchedFirstLaunchPage`: the root's pinned chats are
+  its dialogs flagged pinned, in the answer's order, no getPinnedDialogs; every chat of the archive's page is the
+  archive's), holds it by the batch's token (`SyncCoreHost.firstLaunchPages`, dropped once committed, when the next
+  batch is sent and at teardown) and gives the core the state (`Answer.firstPage`). Its effect `firstLaunchCommit`
+  (`syncCoreFirstLaunchCommit`) is `_internal_resetAccountState(…, installing:, prefetched:)`: no request of its own,
+  one transaction that installs the batch's whole state (pts, qts, date, seq) with the page, its channels' states
+  included. A forum topic of the page's messages that is neither stored nor carried in full is a follow-up registered
+  in that transaction (`pendingForumThreadInfos`; no getForumTopicsByID before the write), custom emoji too. It writes
+  nothing unless the record is still there with no inner state (another writer, or none), nor when the answers are
+  too old to store (`FetchedAnswerAge`, measured from before the batch went out); `resetDone` then reads what is
+  stored, and the machine sends the batch again after the backoff (`min(5000, 200 · n)` ms) when there is still none.
+  With a state stored, the chain goes on with a getDifference from it, as after a reset. A push meanwhile waits behind
+  the commit. The extension never sends the batch (no stored state ends its poll) and never runs this reset. The
+  `differenceTooLong` reset, the other way round, writes nothing into a record without an inner state
+  (`requiresInnerState`): a page without a state is no store to continue from. `LeanSyncCoreHostTests`:
+  `testAFirstLaunchSendsOneBatch`, `testPinsComeFromTheRootAnswer`, `testAResentStateIsNotWritten`,
+  `testAnUnchainedPageIsNotWritten`, `testAnArchiveErrorWritesAnEmptyArchivePage`, `testAForumTopicIsAFollowUp`,
+  `testAStaleBatchIsSentAgain`.
 - **The other machines start at the first state** (M8a, as the model's world does: `cl_silent_before_state` and the
   other domains' likewise). Until the host learns of a stored state, only the account machine and the priority machine
   run (`SyncCoreHost.othersStarted`). The host learns of one at the poll's read finding one (`syncCoreReadPollInputs`,
@@ -686,7 +703,7 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   (it rebuilt the chat list; the view wants its new holes as it shows them, and the model's machine starts with no
   want: `testAKeptWantOfAHoleTheWriteRemovedIsNotSent`). A channel push before then is dropped, as a push
   before a launch is. The getDifference after the first state names the channels that moved, and a channel left
-  behind is polled when opened. So a first launch sends nothing but getState and its reset's page before its commit
+  behind is polled when opened. So a first launch sends nothing but its batch before its commit
   (`LeanSyncCoreHostTests`: `testNothingButTheAccountSendsBeforeTheFirstState`,
   `testTheShownHoleIsFilledOnceTheOthersStart`, `testAnOutboxChangeBeforeTheFirstStateIsSentAfterIt`). The
   extension's core starts with them: it never installs a state.
@@ -1851,9 +1868,9 @@ Requests per scenario, from the code and the harness's `requestNames`. Transacti
   info `resolveForumThreads` finds missing is taken from there (a `.ResetForumTopic`, or `threadInfos`) and not
   requested; one already stored is left as it is, as before (`AnswerForumTopicsTests`).
 - **`pollStateUpdateCompletion`:** 1 `help.test` each time the barrier reaches the head alone; it holds the head.
-- **Launch / `reset()`:** 1 getDifference chain; without an inner state, first 1 `updates.getState`, then on the core
-  path the first-launch reset's requests (as `differenceTooLong`'s reset: `getDialogs` + `getPinnedDialogs`, a folder's
-  `getDialogs`, topics), before that chain.
+- **Launch / `reset()`:** 1 getDifference chain; without an inner state, first 1 `updates.getState` (the old path),
+  or on the core path the first launch's batch (M8b: `updates.getState` and two `getDialogs`, the root's and the
+  archive's, chained to it, one round trip), before that chain.
 - **Long offline within `pts_total_limit`:** one getDifference per slice, each with its own snapshot, resolve, replay.
 - **`stateChangedMeanwhile` / refused difference replay:** +1 getDifference at once, no backoff (Q6).
 - **`differenceTooLong`:** at least 4: getDifference, `getDialogs` + `getPinnedDialogs`, the follow-up getDifference

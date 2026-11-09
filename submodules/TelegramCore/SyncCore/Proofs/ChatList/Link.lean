@@ -62,6 +62,12 @@ theorem next_core_isSome {w w' : World} {c : Choice} (h : w.next c = some w') (h
   cases c
   case commitAccountReset i => rw [commitAccountReset_core h]
   case commitFirstLaunch i => rw [commitFirstLaunch_core h]
+  case answer i =>
+    simp only [World.next] at h
+    split at h
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, h⟩ := h
+      split at h <;> (subst h; rfl)
+    · cases h
   all_goals (simp only [World.next] at h <;> (repeat (split at h)) <;>
     (try simp only [Option.map_eq_some_iff, Option.some.injEq] at h) <;> (try obtain ⟨_, _, h⟩ := h) <;>
     (try subst h) <;> (try contradiction))
@@ -75,7 +81,7 @@ theorem next_state_isSome {w w' : World} (inv : Proofs.Inv w) {c : Choice} (h : 
   cases c with
   | commitFirstLaunch i => exact absurd rfl (hf i)
   | mutate m => simp only [World.next, Option.some.injEq] at h; subst h; rw [(Proofs.mutated_store w m).1]
-  | duplicatePush i | dropPush i | fail i | fire i | answerAccountReset i | answerFirstLaunch i | extFail i
+  | duplicatePush i | dropPush i | fail i | fire i | answerAccountReset i | answerFirstPages i | extFail i
     | extFire i | chDuplicatePush _ | chDropPush _ | chFail _ | chFire _ =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; rfl
   | deliverPush i | deliver i =>
@@ -101,8 +107,18 @@ theorem next_state_isSome {w w' : World} (inv : Proofs.Inv w) {c : Choice} (h : 
     | endChain t ev =>
       obtain ⟨b, x, cw, hw⟩ := Proofs.performEffect_endChain { w with effects := w.effects.eraseIdx i } t ev
       rw [hw]
+    | firstLaunchCommit t b st =>
+      obtain ⟨tops, ps, s', rd, _, hw⟩ :=
+        Proofs.performEffect_firstLaunchCommit_shape { w with effects := w.effects.eraseIdx i } t b st
+      rw [hw]
     | _ => rfl
-  | answer i | extAnswer i | chAnswer i =>
+  | answer i =>
+    simp only [World.next] at h
+    split at h
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, h⟩ := h
+      split at h <;> (subst h; rfl)
+    · cases h
+  | extAnswer i | chAnswer i =>
     simp only [World.next] at h
     split at h
     · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; rfl

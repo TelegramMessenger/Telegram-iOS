@@ -123,8 +123,9 @@ logs), `editFolders` (archiving a chat unpins it, as the server does), `pinnedEl
 
 Differential test 2 (`ResetWriteDifferentialTests`, M8a) keeps "the model writes what the host writes" true for the
 reset, on the core path. One seed's world runs on the truth server, where the real host performs the reset into
-Postbox, and on the model server, where `Model/ResetWrite.lean` runs the world's own moves (`answerFirstLaunch` then
-`commitFirstLaunch`, `answerAccountReset` then `commitAccountReset`, the chat list's `afterMain`). Both print canonical
+Postbox, and on the model server, where `Model/ResetWrite.lean` runs the world's own moves (`answerFirstPages`, the
+commit's `firstLaunchCommit` effect, then `commitFirstLaunch`; `answerAccountReset` then `commitAccountReset`; the chat
+list's `afterMain`). Both print canonical
 lines (`ServerModelCanonical.store`), compared as sets: for a first launch over an empty store, everything (the whole
 state, every stored message, each listed chat's top and its holes up to it, every channel state, the root list's
 inclusions and holes); for an account reset, what it writes whatever the store held (the pts, the listed chats' and
@@ -177,9 +178,14 @@ the stored pts is stored. `ChannelAgrees` says the same of each channel, over th
 part (`Store.channels`). The domain is any shape, channels included (one chat is the smallest); `Reachable` also
 requires `0 < limits.differenceSlice` and `0 < limits.channelTooLongMessages`.
 
-Since M8a a first launch is an account reset. A launch over a store without a state asks getState, and the reset that
-follows (`firstLaunchReset`) commits getState's whole state with the reset's page in one write (`commitFirstLaunch`,
-`Store.firstLaunchTo`), or writes nothing when another writer stored a state first; the account reset
+Since M8a a first launch is an account reset, and since M8b one batch: a launch over a store without a state sends
+`firstPage 50 32` (`Request.firstLaunchBatch`), getState with the root list's and the archive's top pages, one request in
+`World.requests`. Its `.answer` holds the server's state (`firstLaunches`); `.answerFirstPages` computes the pages then,
+after the state, as `invokeAfterMsg` makes the server do (S-1), holds them in `batchPages` under the batch's token and
+delivers `Answer.firstPage`; a failure fails the whole batch. The core's `firstLaunchCommit t batch st` effect takes the
+held page of `(batch, st)` into `firstLaunchAnswers` (with no held page, which no run reaches, it computes the page
+then), and `commitFirstLaunch` writes the state with the page in one write (`Store.firstLaunchTo`), or nothing when
+another writer stored a state first; the account reset
 (`commitAccountReset`) writes nothing into a store without a state. The page is the root list's pinned chats with a
 top, in the server's pin order, then the `resetPage` (50) most recent tops of the root list's other chats, channels
 among them (`World.pagePeers`); the archive's page is its `archivePage` (32) most recent tops (`World.archivePeers`).
@@ -265,9 +271,11 @@ Where each theorem is checked:
   message, an edit, a deletion) and `[.reset]`; differences whose other updates are edits, deletions and `.other`;
   transient failures only; two writers (the app's core and the extension's), so a commit can be rejected (Q6's restart
   arm) and `storeChanged` arrives; `differenceTooLong` and the reset; the legacy inputs; a store that holds its state
-  from the first launch's commit on (getState and the first-launch reset); `launched` only to a new core; chain ends not
+  from the first launch's commit on (the batch and its commit); `launched` only to a new core; chain ends not
   taken. What stays trusted there: that the host writes what the model's reset commits write (differential test 2, both
-  resets) and starts its other machines where the model does (`LeanSyncCoreHostTests`); the differential test arranges
+  resets) and starts its other machines where the model does (`LeanSyncCoreHostTests`); that a batch the host uses had its
+  pages computed after its state (S-1: each request sent once, both pages under `invokeAfterMsg`,
+  `NetworkFirstLaunchBatch`, `FirstLaunchBatchTests`); the differential test arranges
   pins and archived chats on both servers (`mirrorArrangement`). The worlds' servers keep their pins and archive fixed:
   a pin, unpin or move to the archive after the reset is not reached. The rows for
   AUTH_KEY_DUPLICATED, flood waits and definite errors, `withQts`/`withSeq`/`withDate`/`updatePts` groups, web-page

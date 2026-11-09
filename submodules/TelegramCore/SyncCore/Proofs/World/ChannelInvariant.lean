@@ -1047,11 +1047,15 @@ structure ChInv (w : World) : Prop where
   dialogs : ∀ x ∈ w.chan.resetDialogs, ∀ d ∈ x.2, DialogOk w.server d
   /-- The channel machine's results on their way: never a push (pushes come from `chan.pushes`). -/
   plain : ∀ x ∈ w.chan.inbox, ∀ g src, x ≠ .pushed g src
+  /-- The channels' dialogs a first launch's batch holds with its pages (M8b), as the reset's. -/
+  pages : ∀ x ∈ w.batchPages, ∀ d ∈ x.2.2.2, DialogOk w.server d
 
 theorem chInv_congr {w w' : World} (inv : ChInv w) (hs : w'.server = w.server)
-    (hst : w'.store.channels = w.store.channels) (hc : w'.chan = w.chan) : ChInv w' := by
-  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := inv
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> (try rw [hs]) <;> (try rw [hst]) <;> (try rw [hc]) <;> assumption
+    (hst : w'.store.channels = w.store.channels) (hc : w'.chan = w.chan) (hp : w'.batchPages = w.batchPages) :
+    ChInv w' := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := inv
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> (try rw [hs]) <;> (try rw [hst]) <;> (try rw [hc]) <;> (try rw [hp]) <;>
+    assumption
 
 theorem chInv_grow {w : World} (hg : GoodChannels w.server) {s' : Server} (hg' : GoodChannels s')
     (hgrow : ChanGrows w.server s') (inv : ChInv w) : ChInv { w with server := s' } :=
@@ -1063,21 +1067,25 @@ theorem chInv_grow {w : World} (hg : GoodChannels w.server) {s' : Server} (hg' :
    fun core h => stateOk_grow hgrow (inv.core core h),
    fun t p h => chPlanOk_grow hgrow (inv.plans t p h),
    fun t req a h => chAnswerOk_grow hgrow (inv.answers t req a h),
-   fun x hx d hd => dialogOk_grow hgrow (inv.dialogs x hx d hd), inv.plain⟩
+   fun x hx d hd => dialogOk_grow hgrow (inv.dialogs x hx d hd), inv.plain,
+   fun x hx d hd => dialogOk_grow hgrow (inv.pages x hx d hd)⟩
 
 theorem feed_parts (w : World) (i : Account.Input Unit) :
-    (w.feed i).server = w.server ∧ (w.feed i).store = w.store ∧ (w.feed i).chan = w.chan := by
-  unfold World.feed; split <;> exact ⟨rfl, rfl, rfl⟩
+    (w.feed i).server = w.server ∧ (w.feed i).store = w.store ∧ (w.feed i).chan = w.chan ∧
+      (w.feed i).batchPages = w.batchPages := by
+  unfold World.feed; split <;> exact ⟨rfl, rfl, rfl, rfl⟩
 
 theorem extFeed_parts (w : World) (i : Account.Input Unit) :
-    (w.extFeed i).server = w.server ∧ (w.extFeed i).store = w.store ∧ (w.extFeed i).chan = w.chan := by
-  unfold World.extFeed; split <;> exact ⟨rfl, rfl, rfl⟩
+    (w.extFeed i).server = w.server ∧ (w.extFeed i).store = w.store ∧ (w.extFeed i).chan = w.chan ∧
+      (w.extFeed i).batchPages = w.batchPages := by
+  unfold World.extFeed; split <;> exact ⟨rfl, rfl, rfl, rfl⟩
 
 theorem chInv_feed {w : World} (inv : ChInv w) (i : Account.Input Unit) : ChInv (w.feed i) :=
-  chInv_congr inv (feed_parts w i).1 (by rw [(feed_parts w i).2.1]) (feed_parts w i).2.2
+  chInv_congr inv (feed_parts w i).1 (by rw [(feed_parts w i).2.1]) (feed_parts w i).2.2.1 (feed_parts w i).2.2.2
 
 theorem chInv_extFeed {w : World} (inv : ChInv w) (i : Account.Input Unit) : ChInv (w.extFeed i) :=
-  chInv_congr inv (extFeed_parts w i).1 (by rw [(extFeed_parts w i).2.1]) (extFeed_parts w i).2.2
+  chInv_congr inv (extFeed_parts w i).1 (by rw [(extFeed_parts w i).2.1]) (extFeed_parts w i).2.2.1
+    (extFeed_parts w i).2.2.2
 
 /-- The channel machine takes an input whose pushes are the channel's own and whose answers the world vouches for. -/
 theorem chInv_chFeed {w : World} (hg : GoodChannels w.server) (inv : ChInv w) (i : Channels.Input Unit)
@@ -1087,7 +1095,7 @@ theorem chInv_chFeed {w : World} (hg : GoodChannels w.server) (inv : ChInv w) (i
   split
   · rename_i core hcore
     have hS := Channels.sound_step (inv.core core hcore) i hpush
-    refine ⟨inv.store, inv.pushes, fun c h => ?_, fun t p hp => ?_, inv.answers, inv.dialogs, inv.plain⟩
+    refine ⟨inv.store, inv.pushes, fun c h => ?_, fun t p hp => ?_, inv.answers, inv.dialogs, inv.plain, inv.pages⟩
     · cases h; exact hS.state
     · rcases List.mem_append.mp hp with hp | hp
       · exact inv.plans t p hp
@@ -1210,6 +1218,9 @@ theorem mutated_parts (w : World) (m : Mutation) :
   · exact ⟨rfl, rfl, .inl rfl⟩
   · exact ⟨rfl, rfl, .inl rfl⟩
 
+theorem mutated_pages (w : World) (m : Mutation) : (w.mutated m).batchPages = w.batchPages := by
+  unfold World.mutated; dsimp only; split <;> (try split) <;> rfl
+
 theorem chInv_mutate {w : World} (inv : Inv w) (cinv : ChInv w) (m : Mutation) : ChInv (w.mutated m) := by
   have hg := good_of_inv inv
   have hg' := good_of_inv (inv_mutate inv m)
@@ -1217,10 +1228,10 @@ theorem chInv_mutate {w : World} (inv : Inv w) (cinv : ChInv w) (m : Mutation) :
   rw [hs] at hg'
   have base := chInv_grow hg hg' (chanGrows_mutate w.server m) cinv
   rcases hch with hch | ⟨c, e, hc, he, hch⟩
-  · exact chInv_congr base hs (by rw [hst]) hch
+  · exact chInv_congr base hs (by rw [hst]) hch (mutated_pages w m)
   · refine ⟨by rw [hs, hst]; exact base.store, fun x hx => ?_, by rw [hs, hch]; exact base.core,
       by rw [hs, hch]; exact base.plans, by rw [hs, hch]; exact base.answers, by rw [hs, hch]; exact base.dialogs,
-      by rw [hch]; exact base.plain⟩
+      by rw [hch]; exact base.plain, by rw [hs, mutated_pages w m]; exact base.pages⟩
     rw [hch] at hx
     rw [hs]
     rcases List.mem_append.mp hx with hx | hx
@@ -1264,7 +1275,7 @@ theorem chInv_channelsStarted {w : World} (hg : GoodChannels w.server) (inv : Ch
   have started : ChInv { w with chan := { w.chan with
       core := some (Channels.initial { limit := w.limits.differenceSlice }) } } :=
     ⟨inv.store, inv.pushes, fun c h => (by cases h; intro e he; cases he), inv.plans, inv.answers, inv.dialogs,
-      inv.plain⟩
+      inv.plain, inv.pages⟩
   split
   · exact started
   · refine chInv_chFeed_plain ?_ started _ ?_ ?_
@@ -1289,7 +1300,7 @@ theorem chInv_askNamedResets {w : World} (hg : GoodChannels w.server) (cinv : Ch
   · exact cinv
   · refine chInv_chFeed_plain ?_ ?_ _ ?_ ?_
     · exact hg
-    · exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, cinv.dialogs, cinv.plain⟩
+    · exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, cinv.dialogs, cinv.plain, cinv.pages⟩
     · intro g src h; cases h
     · intro t r a h; cases h
 
@@ -1302,26 +1313,34 @@ theorem chInv_askAfterCommit {w : World} (hg : GoodChannels w.server) (cinv : Ch
     · exact cinv
   · exact cinv
 
+theorem askNamedResets_batchPages (w : World) : w.askNamedResets.batchPages = w.batchPages := by
+  obtain ⟨_, _, h⟩ := askNamedResets_eq w; rw [h]
+
+theorem askAfterCommit_batchPages (w : World) (p : Account.WritePlan Unit) (r : Account.CommitResult Unit) :
+    (w.askAfterCommit p r).batchPages = w.batchPages := by
+  obtain ⟨_, _, h⟩ := askAfterCommit_eq w p r; rw [h]
+
 theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.limits.channelTooLongMessages)
     (s : Step w w') : ChInv w' := by
   have hg := good_of_inv inv
   have hg' := good_of_inv (inv_step inv s)
   obtain ⟨c, h⟩ := s
-  have same : ∀ v : World, v.server = w.server → v.store.channels = w.store.channels → v.chan = w.chan → ChInv v :=
-    fun v h1 h2 h3 => chInv_congr cinv h1 h2 h3
+  have same : ∀ v : World, v.server = w.server → v.store.channels = w.store.channels → v.chan = w.chan →
+      v.batchPages = w.batchPages → ChInv v :=
+    fun v h1 h2 h3 h4 => chInv_congr cinv h1 h2 h3 h4
   cases c with
   | mutate m => simp only [World.next, Option.some.injEq] at h; subst h; exact chInv_mutate inv cinv m
   | duplicatePush i | dropPush i | fail i | fire i =>
-    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl rfl rfl
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl rfl rfl rfl
   | deliverPush i | deliver i =>
     simp only [World.next] at h
     split at h
-    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; apply chInv_feed; exact same _ rfl rfl rfl
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; apply chInv_feed; exact same _ rfl rfl rfl rfl
     · cases h
   | deliverReset | foreground | addCustom | addBarrier | removeBarrier _ | addPrebuilt =>
     simp only [World.next] at h
     split at h
-    · simp only [Option.some.injEq] at h; subst h; apply chInv_feed; exact same _ rfl rfl rfl
+    · simp only [Option.some.injEq] at h; subst h; apply chInv_feed; exact same _ rfl rfl rfl rfl
     · cases h
   | perform i =>
     simp only [World.next, Option.map_eq_some_iff] at h
@@ -1329,30 +1348,62 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
     cases e with
     | commit t p =>
       exact chInv_congr (chInv_askAfterCommit (w := { w with effects := w.effects.eraseIdx i }.commitMoved t p) hg
-        (same _ rfl (store_commit_channels _ _) rfl) p _)
+        (same _ rfl (store_commit_channels _ _) rfl rfl) p _)
         (askAfterCommit_server ({ w with effects := w.effects.eraseIdx i }.commitMoved t p) p _).symm rfl rfl
+        (askAfterCommit_batchPages ({ w with effects := w.effects.eraseIdx i }.commitMoved t p) p _).symm
     | endChain t ev =>
       show ChInv (World.performEffect _ (.endChain t ev))
       unfold World.performEffect
       dsimp only
       exact chInv_congr (chInv_askNamedResets (w := { w with effects := w.effects.eraseIdx i }) hg
-        (same _ rfl rfl rfl)) (askNamedResets_server { w with effects := w.effects.eraseIdx i }).symm rfl rfl
-    | _ => exact same _ rfl rfl rfl
+        (same _ rfl rfl rfl rfl)) (askNamedResets_server { w with effects := w.effects.eraseIdx i }).symm rfl rfl
+        (askNamedResets_batchPages { w with effects := w.effects.eraseIdx i }).symm
+    | firstLaunchCommit t b st =>
+      -- The batch's pages held (M8b), or the page computed now with its channels marked delivered.
+      show ChInv (World.performEffect _ (.firstLaunchCommit t b st))
+      simp only [World.performEffect]
+      split
+      · rename_i page hfind
+        have hpage := List.mem_of_find?_eq_some hfind
+        refine ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, fun y hy d hd => ?_, cinv.plain,
+          fun y hy d hd => cinv.pages y (List.mem_filter.mp hy).1 d hd⟩
+        rcases List.mem_append.mp hy with hy | hy
+        · exact cinv.dialogs y hy d hd
+        · simp only [List.mem_singleton] at hy; subst hy; exact cinv.pages page hpage d hd
+      · have hgrow := chanGrows_setDelivered_listed w.server w.resetChannelDialogs
+        have hgF : GoodChannels (w.resetChannelDialogs.foldl
+            (fun server d => if d.2.2.listed then server.setDelivered d.1 d.2.1 else server) w.server) := by
+          obtain ⟨shape, hnd, hr⟩ := inv.shape
+          exact goodChannels_of_reachable hnd ((marks_setDelivered_listed w.server w.resetChannelDialogs).2 shape hr)
+        have base := chInv_grow hg hgF hgrow cinv
+        refine ⟨base.store, base.pushes, base.core, base.plans, base.answers, fun y hy d hd => ?_, base.plain,
+          base.pages⟩
+        rcases List.mem_append.mp hy with hy | hy
+        · exact base.dialogs y hy d hd
+        · simp only [List.mem_singleton] at hy
+          subst hy
+          exact dialogOk_grow hgrow (dialogOk_resetChannelDialogs hg d hd)
+    | _ => exact same _ rfl rfl rfl rfl
   | answer i =>
     simp only [World.next] at h
     split at h
     · simp only [Option.map_eq_some_iff] at h
       obtain ⟨⟨s', a⟩, hans, rfl⟩ := h
       obtain ⟨hs, _⟩ := answerOf_spec hans
-      exact ⟨by rw [hs]; exact cinv.store, by rw [hs]; exact cinv.pushes, by rw [hs]; exact cinv.core,
-        by rw [hs]; exact cinv.plans, by rw [hs]; exact cinv.answers, by rw [hs]; exact cinv.dialogs, cinv.plain⟩
+      split
+      · exact ⟨by rw [hs]; exact cinv.store, by rw [hs]; exact cinv.pushes, by rw [hs]; exact cinv.core,
+          by rw [hs]; exact cinv.plans, by rw [hs]; exact cinv.answers, by rw [hs]; exact cinv.dialogs, cinv.plain,
+          by rw [hs]; exact cinv.pages⟩
+      · exact ⟨by rw [hs]; exact cinv.store, by rw [hs]; exact cinv.pushes, by rw [hs]; exact cinv.core,
+          by rw [hs]; exact cinv.plans, by rw [hs]; exact cinv.answers, by rw [hs]; exact cinv.dialogs, cinv.plain,
+          by rw [hs]; exact cinv.pages⟩
     · cases h
   | kill =>
     simp only [World.next] at h
     split at h
     · simp only [Option.some.injEq] at h; subst h
       exact ⟨cinv.store, fun x hx => (by cases hx), fun c h => (by cases h), fun t p hp => (by cases hp),
-        fun t r a h => (by cases h), fun x hx => (by cases hx), fun x hx => (by cases hx)⟩
+        fun t r a h => (by cases h), fun x hx => (by cases hx), fun x hx => (by cases hx), fun x hx => (by cases hx)⟩
     · cases h
   | launch =>
     simp only [World.next] at h
@@ -1361,19 +1412,32 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
       unfold World.launched
       dsimp only
       have fed : ChInv ({ w with core := some (Account.initial w.policy) }.feed .launched) :=
-        chInv_feed (same { w with core := some (Account.initial w.policy) } rfl rfl rfl) _
+        chInv_feed (same { w with core := some (Account.initial w.policy) } rfl rfl rfl rfl) _
       split
       · exact chInv_channelsStarted (by rw [(feed_parts _ _).1]; exact hg) fed
       · exact fed
     · cases h
-  | answerAccountReset i | answerFirstLaunch i =>
+  | answerAccountReset i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨x, _, rfl⟩ := h
     have hgrow := chanGrows_setDelivered_listed w.server w.resetChannelDialogs
     have base := chInv_grow hg hg' hgrow cinv
-    refine ⟨base.store, base.pushes, base.core, base.plans, base.answers, fun y hy d hd => ?_, base.plain⟩
+    refine ⟨base.store, base.pushes, base.core, base.plans, base.answers, fun y hy d hd => ?_, base.plain, base.pages⟩
     rcases List.mem_append.mp hy with hy | hy
     · exact base.dialogs y hy d hd
+    · simp only [List.mem_singleton] at hy
+      subst hy
+      exact dialogOk_grow hgrow (dialogOk_resetChannelDialogs hg d hd)
+  | answerFirstPages i =>
+    -- The batch's pages (M8b): its channels' dialogs held with them, the listed ones marked delivered.
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨x, _, rfl⟩ := h
+    have hgrow := chanGrows_setDelivered_listed w.server w.resetChannelDialogs
+    have base := chInv_grow hg hg' hgrow cinv
+    refine ⟨base.store, base.pushes, base.core, base.plans, base.answers, base.dialogs, base.plain,
+      fun y hy d hd => ?_⟩
+    rcases List.mem_append.mp hy with hy | hy
+    · exact base.pages y hy d hd
     · simp only [List.mem_singleton] at hy
       subst hy
       exact dialogOk_grow hgrow (dialogOk_resetChannelDialogs hg d hd)
@@ -1399,44 +1463,44 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
            · exact hg
            · rw [channelsStarted_server]; exact hg)
       · first
-        | exact ⟨hst, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain⟩
+        | exact ⟨hst, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain, cinv.pages⟩
         | (split
-           · exact ⟨hst, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain⟩
-           · exact chInv_channelsStarted hg ⟨hst, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain⟩)
+           · exact ⟨hst, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain, cinv.pages⟩
+           · exact chInv_channelsStarted hg ⟨hst, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain, cinv.pages⟩)
       · intro _ _ _ h; cases h
       · intro _ _ _ _ h; cases h
-    · exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain⟩
+    · exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, hdl, cinv.plain, cinv.pages⟩
   | extLaunch | extKill =>
     simp only [World.next] at h
     split at h
     · simp only [Option.some.injEq] at h; subst h
-      first | (apply chInv_extFeed; exact same _ rfl rfl rfl) | exact same _ rfl rfl rfl
+      first | (apply chInv_extFeed; exact same _ rfl rfl rfl rfl) | exact same _ rfl rfl rfl rfl
     · cases h
   | extPerform i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨e, _, rfl⟩ := h
     cases e with
-    | commit t p => exact same _ rfl (store_commit_channels _ _) rfl
-    | _ => exact same _ rfl rfl rfl
+    | commit t p => exact same _ rfl (store_commit_channels _ _) rfl rfl
+    | _ => exact same _ rfl rfl rfl rfl
   | extAnswer i =>
     simp only [World.next] at h
     split at h
     · simp only [Option.map_eq_some_iff] at h
       obtain ⟨⟨s', a⟩, hans, rfl⟩ := h
       obtain ⟨hs, _⟩ := answerOf_spec hans
-      exact same _ hs rfl rfl
+      exact same _ hs rfl rfl rfl
     · cases h
   | extFail i | extFire i =>
-    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl rfl rfl
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl rfl rfl rfl
   | extDeliver i =>
     simp only [World.next] at h
     split at h
-    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; apply chInv_extFeed; exact same _ rfl rfl rfl
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; apply chInv_extFeed; exact same _ rfl rfl rfl rfl
     · cases h
   | chDuplicatePush i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨push, hp, rfl⟩ := h
-    refine ⟨cinv.store, fun x hx => ?_, cinv.core, cinv.plans, cinv.answers, cinv.dialogs, cinv.plain⟩
+    refine ⟨cinv.store, fun x hx => ?_, cinv.core, cinv.plans, cinv.answers, cinv.dialogs, cinv.plain, cinv.pages⟩
     rcases List.mem_append.mp hx with hx | hx
     · exact cinv.pushes x hx
     · simp only [List.mem_singleton] at hx; subst hx; exact cinv.pushes _ (List.mem_of_getElem? hp)
@@ -1444,11 +1508,11 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨_, _, rfl⟩ := h
     exact ⟨cinv.store, fun x hx => cinv.pushes x (mem_eraseIdx hx), cinv.core, cinv.plans, cinv.answers, cinv.dialogs,
-      cinv.plain⟩
+      cinv.plain, cinv.pages⟩
   | chFail i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨⟨t, r⟩, _, rfl⟩ := h
-    refine ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, fun t' r' a' hx => ?_, cinv.dialogs, fun x hx => ?_⟩
+    refine ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, fun t' r' a' hx => ?_, cinv.dialogs, fun x hx => ?_, cinv.pages⟩
     · rcases List.mem_append.mp hx with hx | hx
       · exact cinv.answers t' r' a' hx
       · simp only [List.mem_singleton, Channels.Input.answered.injEq] at hx
@@ -1462,7 +1526,7 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
   | chFire i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨_, _, rfl⟩ := h
-    refine ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, fun t' r' a' hx => ?_, cinv.dialogs, fun x hx => ?_⟩
+    refine ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, fun t' r' a' hx => ?_, cinv.dialogs, fun x hx => ?_, cinv.pages⟩
     · rcases List.mem_append.mp hx with hx | hx
       · exact cinv.answers t' r' a' hx
       · simp at hx
@@ -1483,7 +1547,7 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
       case hg => exact hg1
       case inv =>
         exact ⟨base.store, fun x hx => base.pushes x (mem_eraseIdx hx), base.core, base.plans, base.answers,
-          base.dialogs, base.plain⟩
+          base.dialogs, base.plain, base.pages⟩
       case hp =>
         intro g src hgs u hu
         simp only [Channels.Input.pushed.injEq] at hgs
@@ -1501,18 +1565,18 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
       fun t p hp => cinv.plans t p (mem_eraseIdx hp)
     cases e with
     | readState t c =>
-      refine ⟨cinv.store, cinv.pushes, cinv.core, plans', fun t' r' a' hx => ?_, cinv.dialogs, fun x hx => ?_⟩
+      refine ⟨cinv.store, cinv.pushes, cinv.core, plans', fun t' r' a' hx => ?_, cinv.dialogs, fun x hx => ?_, cinv.pages⟩
       · rcases List.mem_append.mp hx with hx | hx
         · exact cinv.answers t' r' a' hx
         · simp at hx
       · rcases List.mem_append.mp hx with hx | hx
         · exact cinv.plain x hx
         · simp only [List.mem_singleton] at hx; subst hx; intro g src h; cases h
-    | send t r => exact ⟨cinv.store, cinv.pushes, cinv.core, plans', cinv.answers, cinv.dialogs, cinv.plain⟩
-    | startTimer t d => exact ⟨cinv.store, cinv.pushes, cinv.core, plans', cinv.answers, cinv.dialogs, cinv.plain⟩
+    | send t r => exact ⟨cinv.store, cinv.pushes, cinv.core, plans', cinv.answers, cinv.dialogs, cinv.plain, cinv.pages⟩
+    | startTimer t d => exact ⟨cinv.store, cinv.pushes, cinv.core, plans', cinv.answers, cinv.dialogs, cinv.plain, cinv.pages⟩
     | commit t p =>
       refine ⟨commit_storeOk hg cinv.store (cinv.plans t p hmem), cinv.pushes, cinv.core, plans',
-        fun t' r' a' hx => ?_, cinv.dialogs, fun x hx => ?_⟩
+        fun t' r' a' hx => ?_, cinv.dialogs, fun x hx => ?_, cinv.pages⟩
       · rcases List.mem_append.mp hx with hx | hx
         · exact cinv.answers t' r' a' hx
         · simp at hx
@@ -1522,7 +1586,7 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
     | resetsSettled =>
       show ChInv (World.feed _ _)
       apply chInv_feed
-      exact ⟨cinv.store, cinv.pushes, cinv.core, plans', cinv.answers, cinv.dialogs, cinv.plain⟩
+      exact ⟨cinv.store, cinv.pushes, cinv.core, plans', cinv.answers, cinv.dialogs, cinv.plain, cinv.pages⟩
   | chAnswer i =>
     simp only [World.next] at h
     split at h
@@ -1532,7 +1596,7 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
       have hgrow := chanGrows_chAnswerOf hans
       have hg1 : GoodChannels s' := hg'
       have base := chInv_grow hg hg1 hgrow cinv
-      refine ⟨base.store, base.pushes, base.core, base.plans, fun t' r' a' hx => ?_, base.dialogs, fun x hx => ?_⟩
+      refine ⟨base.store, base.pushes, base.core, base.plans, fun t' r' a' hx => ?_, base.dialogs, fun x hx => ?_, base.pages⟩
       · rcases List.mem_append.mp hx with hx | hx
         · exact base.answers t' r' a' hx
         · simp only [List.mem_singleton, Channels.Input.answered.injEq] at hx
@@ -1555,7 +1619,7 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
       case hg => exact hg
       case inv =>
         exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, fun t r a hx => cinv.answers t r a (mem_eraseIdx hx),
-          cinv.dialogs, fun x hx => cinv.plain x (mem_eraseIdx hx)⟩
+          cinv.dialogs, fun x hx => cinv.plain x (mem_eraseIdx hx), cinv.pages⟩
       case hp => intro g src hgs; exact absurd hgs (cinv.plain input hmem g src)
       case ha => intro t r a hx; subst hx; exact cinv.answers t r a hmem
     · cases h
@@ -1565,7 +1629,7 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
     · simp only [Option.some.injEq] at h; subst h
       refine chInv_chFeed_plain ?_ ?_ _ ?_ ?_
       · exact hg
-      · exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, cinv.dialogs, cinv.plain⟩
+      · exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, cinv.dialogs, cinv.plain, cinv.pages⟩
       · intro g src h; cases h
       · intro t r a h; cases h
     · cases h
@@ -1574,14 +1638,14 @@ theorem chInv_step {w w' : World} (inv : Inv w) (cinv : ChInv w) (hlim : 0 < w.l
     obtain ⟨_, _, rfl⟩ := h
     refine chInv_chFeed_plain ?_ ?_ _ ?_ ?_
     · exact hg
-    · exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, cinv.dialogs, cinv.plain⟩
+    · exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, cinv.dialogs, cinv.plain, cinv.pages⟩
     · intro g src h; cases h
     · intro t r a h; cases h
   | leave c =>
     simp only [World.next] at h
     split at h
     · simp only [Option.some.injEq] at h; subst h
-      exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, cinv.dialogs, cinv.plain⟩
+      exact ⟨cinv.store, cinv.pushes, cinv.core, cinv.plans, cinv.answers, cinv.dialogs, cinv.plain, cinv.pages⟩
     · cases h
 
 /-! ### Every reachable world has it -/
@@ -1610,7 +1674,7 @@ theorem chInv_initial {shape : Shape} (baseDate : Nat) (limits : Limits) (policy
     obtain ⟨_, _, rfl⟩ := hc
     exact ⟨rfl, rfl, rfl⟩
   refine ⟨fun c hc => .inr ?_, fun x hx => (by cases hx), fun core h => (by cases h), fun t p h => (by cases h),
-    fun t r a h => (by cases h), fun x hx => (by cases hx), fun x hx => (by cases hx)⟩
+    fun t r a h => (by cases h), fun x hx => (by cases hx), fun x hx => (by cases hx), fun x hx => (by cases hx)⟩
   obtain ⟨c', hc', hl⟩ := lookup_map_mem _ c hc
   refine ⟨_, hl, by rw [(hmk c' hc').1, (hmk c hc).1]; exact Nat.le_refl _, fun id => .inr ⟨fun _ => ?_, fun _ ⟨e, he, _⟩ => ?_⟩⟩
   · show ChannelStore.message {} c.id id = _
@@ -1625,7 +1689,8 @@ theorem chInv_fresh {shape : Shape} (baseDate : Nat) (limits : Limits) (policy :
     (ptsTotalLimit : Option Nat) (resetPage : Nat) :
     ChInv (World.fresh shape baseDate limits policy ptsTotalLimit resetPage) :=
   ⟨fun _ _ => .inl ⟨rfl, fun _ => rfl⟩, fun x hx => (by cases hx), fun core h => (by cases h),
-    fun t p h => (by cases h), fun t r a h => (by cases h), fun x hx => (by cases hx), fun x hx => (by cases hx)⟩
+    fun t p h => (by cases h), fun t r a h => (by cases h), fun x hx => (by cases hx), fun x hx => (by cases hx),
+    fun x hx => (by cases hx)⟩
 
 theorem inv_chInv_of_reachable {w : World} (h : Reachable w) : Inv w ∧ ChInv w := by
   induction h with

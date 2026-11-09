@@ -481,7 +481,7 @@ theorem startPlain_ok {w W : World} {s : State Unit} (P : StartPre w s) {E₀ : 
 theorem answerOf_some (w : World) (r : Request) : (w.answerOf r).isSome := by
   unfold World.answerOf
   cases r with
-  | getState => simp [Request.wire, Server.answer, WireAnswer.toAnswer]
+  | firstPage _ _ => simp [Request.wire, Server.answer, WireAnswer.toAnswer]
   | getDifference s l =>
     simp only [Request.wire, Server.answer, Option.bind_some, Option.isSome_map]
     unfold Server.difference

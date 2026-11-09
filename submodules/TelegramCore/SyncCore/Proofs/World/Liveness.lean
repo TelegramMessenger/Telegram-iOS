@@ -51,6 +51,17 @@ theorem pts_quiescent {w w' : World} {c : Choice} (hq : c.quiescent = true) (hn 
   cases c
   case commitAccountReset i => exact same (commitAccountReset_server hn)
   case commitFirstLaunch i => exact same (commitFirstLaunch_server hn)
+  case perform i =>
+    -- the batch's commit may mark the channels its page lists delivered (M8b)
+    simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨e, _, rfl⟩ := hn
+    rcases performEffect_server_cases { w with effects := w.effects.eraseIdx i } e with hs | ⟨l, hs⟩
+    · exact same hs
+    · rw [hs]; exact pts_setDelivered_foldIte _ _
+  case answer i =>
+    simp only [World.next] at hn; split at hn
+    · simp only [Option.map_eq_some_iff] at hn; obtain ⟨_, ha, hn⟩ := hn
+      split at hn <;> (subst hn; exact pts_answerOf ha)
+    · cases hn
   all_goals simp only [Choice.quiescent, Bool.false_eq_true] at hq
   all_goals simp only [World.next] at hn
   all_goals first
@@ -61,7 +72,7 @@ theorem pts_quiescent {w w' : World} {c : Choice} (hq : c.quiescent = true) (hn 
   all_goals first
     | (cases hn)
     | exact same rfl
-    | (apply same; simp [feed_server, extFeed_server, chFeed_server, performEffect_server, extPerformEffect_server,
+    | (apply same; simp [feed_server, extFeed_server, chFeed_server, extPerformEffect_server,
         chPerformEffect_server, launched_server, chFeed_fold_server]; done)
     | exact pts_answerOf ‹_›
     | exact pts_setDelivered_foldIte _ _

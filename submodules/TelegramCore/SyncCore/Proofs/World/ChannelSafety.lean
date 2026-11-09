@@ -73,6 +73,9 @@ theorem step_channels {w w' : World} (s : Step w w') : ChannelChange w w' := by
     | endChain t ev =>
       obtain ⟨b, o, cw, hw⟩ := performEffect_endChain { w with effects := w.effects.eraseIdx i } t ev
       rw [hw]; exact .inl ⟨rfl, rfl⟩
+    | firstLaunchCommit t b st =>
+      show ChannelChange w (World.performEffect _ (.firstLaunchCommit t b st))
+      simp only [World.performEffect]; split <;> exact same _ rfl
     | _ => exact same _ rfl
   | extPerform i =>
     simp only [World.next, Option.map_eq_some_iff] at h

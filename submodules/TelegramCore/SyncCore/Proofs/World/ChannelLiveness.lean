@@ -284,6 +284,12 @@ theorem cl_step {w w' : World} (L : CL w) (inv : Inv w) (P : ∀ x ∈ w.chan.in
       exact cl_same (cl_askAfterCommit (cl_same (w' := { w with effects := w.effects.eraseIdx i }.commitMoved t p)
         L rfl rfl (commit_isSome hok w.store)) _ _) rfl (by rw [askAfterCommit_core]; rfl)
         (by simp only [askAfterCommit_state, World.withChannelsOf])
+    | firstLaunchCommit t b st =>
+      -- Only the reset's dialogs move in the channel world (M8b), which carries no item of them.
+      obtain ⟨tops, ps, s', rd, _, heq⟩ :=
+        performEffect_firstLaunchCommit_shape { w with effects := w.effects.eraseIdx i } t b st
+      rw [heq]
+      exact cl_congr L rfl rfl (fun x => by simp only [World.chItems]) (fun h => L.idle h)
     | _ => exact cl_same L rfl rfl
   | kill =>
     simp only [World.next] at h

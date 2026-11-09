@@ -83,8 +83,9 @@ final class DifferenceCharacterizationTests: StateSyncTestCase {
         self.makeStateManager()
         self.server.on(Name.getState, .result(state))
         if StateSyncFixture.useLeanSyncCore {
+            // M8b: the batch's two pages, the root's and the archive's.
             self.server.on(Name.getDialogs, .result(StateSyncApi.dialogs()))
-            self.server.on(Name.getPinnedDialogs, .result(StateSyncApi.peerDialogs(state: state)))
+            self.server.on(Name.getDialogs, .result(StateSyncApi.dialogs()))
         }
         self.server.on(Name.getDifference, .result(StateSyncApi.differenceEmpty(date: self.baseDate + 5, seq: 20)))
         self.fixture.resetStateManager()
@@ -94,10 +95,7 @@ final class DifferenceCharacterizationTests: StateSyncTestCase {
 
         let names = self.server.requestNames
         if StateSyncFixture.useLeanSyncCore {
-            XCTAssertEqual(names.count, 4, "log: \(names)")
-            XCTAssertEqual(names.first, Name.getState)
-            XCTAssertEqual(Set(names.dropFirst().prefix(2)), [Name.getDialogs, Name.getPinnedDialogs])
-            XCTAssertEqual(names.last, Name.getDifference)
+            XCTAssertEqual(names, [Name.getState, Name.getDialogs, Name.getDialogs, Name.getDifference], "log: \(names)")
             self.assertGetDifference(3, pts: 300, date: self.baseDate, qts: 7)
         } else {
             XCTAssertEqual(names, [Name.getState, Name.getDifference])

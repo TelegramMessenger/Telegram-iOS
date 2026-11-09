@@ -63,6 +63,15 @@ theorem itemsLen_perform {w : World} {i : Nat} {e : Effect Unit} (he : w.effects
     simp only [Effect.item?, Option.isSome_some, ite_true] at hl
     simp only [List.length_append, List.length_cons, List.length_nil]
     omega
+  case firstLaunchCommit t b st =>
+    obtain ⟨tops, ps, s', cw, _, heq⟩ :=
+      performEffect_firstLaunchCommit_shape { w with effects := w.effects.eraseIdx i } t b st
+    rw [heq]
+    simp only [World.items, List.length_append, List.length_map]
+    rw [h2, h1]
+    simp only [Effect.item?, Option.isSome_some, ite_true] at hl
+    simp only [List.length_append, List.length_cons, List.length_nil]
+    omega
   all_goals simp only [World.performEffect, World.withChannelsOf, World.items, List.length_append, List.length_map, List.filterMap_append,
     List.filterMap_cons, List.filterMap_nil, Input.item?] <;> rw [h2, h1] <;>
     simp only [Effect.item?, Option.isSome_some, Option.isSome_none, ite_true, Bool.false_eq_true, ite_false] at hl <;>
@@ -189,7 +198,12 @@ theorem linbox_perform {w : World} (L : LInv w) (B : LInbox w) {i : Nat} {e : Ef
     rcases mem_append_one hx with hx | rfl
     · exact B.ok x hx
     · exact hok
-  | send | startTimer | waitBeforeReset | resetAccount | firstLaunchReset | barrierPassed | status =>
+  | firstLaunchCommit t b st =>
+    obtain ⟨tops, ps, s', cw, _, heq⟩ :=
+      performEffect_firstLaunchCommit_shape { w with effects := w.effects.eraseIdx i } t b st
+    rw [heq] at hx ⊢
+    exact B.ok x hx
+  | send | startTimer | waitBeforeReset | resetAccount | barrierPassed | status =>
     simp only [World.performEffect] at hx ⊢; exact B.ok x hx
   | replayPrebuilt | dispatch | runCustom | probe =>
     simp only [World.performEffect] at hx ⊢
@@ -207,6 +221,22 @@ theorem linbox_reply {w : World} (B : LInbox w) {i : Nat} {t : Token} {r : Reque
     (s' : Server) (a : Answer Unit) :
     LInbox ({ w with server := s', requests := w.requests.eraseIdx i, inbox := w.inbox ++ [Input.answered t a] } : World) :=
   linbox_add B (Nat.le_of_eq (itemsLen_reply hr _ _)) rfl (Nat.le_refl _) trivial
+
+theorem itemsLen_answerBatch {w : World} {i : Nat} {t : Token} {r : Request} (hr : w.requests[i]? = some (t, r))
+    (s' : Server) (st : AccountState) :
+    ({ w with server := s', requests := w.requests.eraseIdx i,
+               firstLaunches := w.firstLaunches ++ [(t, st)] } : World).items.length = w.items.length := by
+  have hlt : i < w.requests.length := lt_of_getElem? hr
+  simp only [World.items, List.length_append, List.length_map, List.length_cons, List.length_nil,
+    List.length_eraseIdx_of_lt hlt]
+  omega
+
+/-- The batch's state (M8b): its request's item moves to it, the inbox as it was. -/
+theorem linbox_answerBatch {w : World} (B : LInbox w) {i : Nat} {t : Token} {r : Request}
+    (hr : w.requests[i]? = some (t, r)) (s' : Server) (st : AccountState) :
+    LInbox ({ w with server := s', requests := w.requests.eraseIdx i,
+                     firstLaunches := w.firstLaunches ++ [(t, st)] } : World) :=
+  linbox_congr B (Nat.le_of_eq (itemsLen_answerBatch hr _ _)) (fun x hx => hx) (Nat.le_refl _)
 
 theorem linbox_fire {w : World} (B : LInbox w) {i : Nat} {t : Token} (ht : w.timers[i]? = some t) :
     LInbox ({ w with timers := w.timers.eraseIdx i, inbox := w.inbox ++ [Input.timerFired t] } : World) :=
@@ -246,13 +276,12 @@ theorem linbox_commitReset {w : World} (L : LInv w) (B : LInbox w) {i : Nat} {x 
       rw [hs0] at hp'; simp only [Option.map_some, Option.some.injEq] at hp'; subst hp'
       exact ⟨hP, Nat.le_of_eq hpS.symm⟩
 
-theorem itemsLen_answerFirstLaunch {w : World} {i : Nat} {x : Token × AccountState}
-    (hx : w.firstLaunches[i]? = some x) (tops : List ResetTop) :
-    ({ w with firstLaunches := w.firstLaunches.eraseIdx i,
-               firstLaunchAnswers := w.firstLaunchAnswers ++ [(x.1, x.2, tops)] } : World).items.length =
-      w.items.length := by
+theorem itemsLen_answerFirstPages {w : World} {i : Nat} {x : Token × AccountState}
+    (hx : w.firstLaunches[i]? = some x) (ps : List (Token × AccountState × List ResetTop × List (Nat × Nat × ResetTop)))
+    (s' : Server) : (answerFirstW w i x ps s').items.length = w.items.length := by
   have hlt : i < w.firstLaunches.length := lt_of_getElem? hx
-  simp only [World.items, List.length_append, List.length_map, List.length_cons, List.length_nil,
+  simp only [answerFirstW, World.items, List.length_append, List.length_map, List.filterMap_append,
+    List.filterMap_cons, List.filterMap_nil, Input.item?, List.length_cons, List.length_nil,
     List.length_eraseIdx_of_lt hlt]
   omega
 
@@ -265,10 +294,10 @@ theorem itemsLen_commitFirstLaunch {w : World} {i : Nat} {x : Token × AccountSt
     List.filterMap_nil, Input.item?, List.length_cons, List.length_nil, List.length_eraseIdx_of_lt hlt]
   omega
 
-theorem linbox_answerFirstLaunch {w : World} (B : LInbox w) {i : Nat} {x : Token × AccountState}
-    (hx : w.firstLaunches[i]? = some x) (tops : List ResetTop) (s' : Server) (cw : ChannelWorld) :
-    LInbox (answerFirstW w i x tops s' cw) :=
-  linbox_congr B (Nat.le_of_eq (itemsLen_answerFirstLaunch hx _)) (fun x hx => hx) (Nat.le_refl _)
+theorem linbox_answerFirstPages {w : World} (B : LInbox w) {i : Nat} {x : Token × AccountState}
+    (hx : w.firstLaunches[i]? = some x) (ps : List (Token × AccountState × List ResetTop × List (Nat × Nat × ResetTop)))
+    (s' : Server) : LInbox (answerFirstW w i x ps s') :=
+  linbox_add B (Nat.le_of_eq (itemsLen_answerFirstPages hx _ _)) rfl (Nat.le_refl _) trivial
 
 /-- A first launch's reset taken (M8a): its answer is the one item, so no other input waits in the inbox, and its
 result is the store's state. -/
@@ -579,7 +608,7 @@ theorem head_of_running {c : State Unit} {ρ : Running Unit} (h : c.running? = s
 theorem noReset_of {c : State Unit} {ρ : Running Unit} (h : c.running? = some ρ) (hρ : ρ.cls ≠ .timer)
     (hρ' : ρ.cls ≠ .reset) : NoResetRunning c := by
   intro t P
-  refine ⟨fun h' => ?_, fun h' => ?_, fun st f h' => ?_⟩ <;> rw [h] at h' <;> cases h' <;>
+  refine ⟨fun h' => ?_, fun h' => ?_, fun b st f h' => ?_⟩ <;> rw [h] at h' <;> cases h' <;>
     simp [Running.cls] at hρ hρ'
 
 /-- A core whose head is past its poll's initial state has a projection. -/
@@ -806,10 +835,11 @@ theorem row_chainEnded {w w' W : World} {c : State Unit} (lc : LCore w c) (hwf :
 /-! ### Rows that keep the head and change what it runs -/
 
 theorem noReset_of' {c : State Unit} {ρ : Running Unit} (h : c.running? = some ρ)
-    (hρ : ∀ t P, ρ ≠ .resetWait t P ∧ ρ ≠ .reset t P ∧ ∀ st f, ρ ≠ .firstLaunchReset t st f) : NoResetRunning c := by
+    (hρ : ∀ t P, ρ ≠ .resetWait t P ∧ ρ ≠ .reset t P ∧ ∀ b st f, ρ ≠ .firstLaunchCommit t b st f) :
+    NoResetRunning c := by
   intro t P; rw [h]
   exact ⟨fun h' => (hρ t P).1 (Option.some.inj h'), fun h' => (hρ t P).2.1 (Option.some.inj h'),
-    fun st f h' => (hρ t P).2.2 st f (Option.some.inj h')⟩
+    fun b st f h' => (hρ t P).2.2 b st f (Option.some.inj h')⟩
 
 theorem no_answer_of_items_nil {W : World} (h : W.items = []) (t : Token) (a : Answer Unit) :
     Input.answered t a ∉ W.inbox := by
@@ -934,11 +964,11 @@ theorem row_resetDone {w w' W : World} {c : State Unit} (lc : LCore w c) (hwf : 
       (fun _ x rest' h => by rw [hsq] at h; cases h; exact ⟨_, rfl⟩) (fun _ => by rw [hsq]; simp) inert_nil
       (by simpa using A) hcov0
 
-/-- A first launch's reset ended (M8a): with a state stored, the chain goes on with a poll from it; with none (it
-wrote nothing), getState again after the backoff. -/
+/-- A first launch's commit ended (M8a): with a state stored, the chain goes on with a poll from it; with none (it
+wrote nothing), the batch again after the backoff. -/
 theorem row_firstLaunchDone {w w' W : World} {c : State Unit} (lc : LCore w c) (hwf : WF c) (hst : w'.store = w.store)
-    (hnoItems : w'.items = []) {t : Token} {st0 : AccountState} {f : Nat}
-    (hrun : c.running? = some (.firstLaunchReset t st0 f))
+    (hnoItems : w'.items = []) {t b0 : Token} {st0 : AccountState} {f : Nat}
+    (hrun : c.running? = some (.firstLaunchCommit t b0 st0 f))
     {st : Option AccountState} (hin : ∀ p, st = some p → 1 ≤ p.pts ∧ p.pts ≤ w.store.pts)
     (A : After w' W (c.onResetDone st).effects.toList) :
     LCore W (c.onResetDone st).state ∧
@@ -946,11 +976,11 @@ theorem row_firstLaunchDone {w w' W : World} {c : State Unit} (lc : LCore w c) (
   obtain ⟨op, rest, hq⟩ := head_of_running hrun
   have hv := lc.valid _ (by rw [hq]; exact List.mem_cons_self ..)
   obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
-  have heq0 : c.onResetDone st = c.onFirstLaunchResetDone st f := by unfold State.onResetDone; rw [hq]
+  have heq0 : c.onResetDone st = c.onFirstLaunchCommitDone st f := by unfold State.onResetDone; rw [hq]
   rw [heq0] at A ⊢
   cases st with
   | some p =>
-    have heq : c.onFirstLaunchResetDone (some p) f =
+    have heq : c.onFirstLaunchCommitDone (some p) f =
         (({ c.pop with stored := some p, resets := 0 } : State Unit).pushFront (.fetchDifference c.headEvents)).start :=
       rfl
     rw [heq] at A ⊢
@@ -967,8 +997,8 @@ theorem row_firstLaunchDone {w w' W : World} {c : State Unit} (lc : LCore w c) (
       (fun e _ _ => ⟨⟨.fetchDifference c.headEvents, none⟩, by rw [hsq]; exact List.mem_cons_self .., trivial⟩) inert_nil
       (by simpa using A)
   | none =>
-    have heq : c.onFirstLaunchResetDone none f =
-        ({ c with stored := none } : State Unit).effectForHead (.retry c.token .getState (f + 1))
+    have heq : c.onFirstLaunchCommitDone none f =
+        ({ c with stored := none } : State Unit).effectForHead (.retry c.token .firstLaunchBatch (f + 1))
           (.startTimer c.token (retryDelay (f + 1))) := rfl
     rw [heq] at A ⊢
     exact effectForHead_row (c' := { c with stored := none }) lc hwf hst hnoItems hq rfl _ _ A trivial rfl
@@ -987,7 +1017,7 @@ theorem row_timer {w w' W : World} {c : State Unit} (lc : LCore w c) (hwf : WF c
   have hidle := idle_rest hwf hq
   cases ρ with
   | timer t =>
-    have hnr := noReset_of' hrun (fun _ _ => ⟨by simp, by simp, fun _ _ => by simp⟩)
+    have hnr := noReset_of' hrun (fun _ _ => ⟨by simp, by simp, fun _ _ _ => by simp⟩)
     cases op with
     | batchUpdates gs src =>
       obtain ⟨b, hb⟩ := stored_of_head lc hq (fun ev h => by cases h)
@@ -1009,7 +1039,7 @@ theorem row_timer {w w' W : World} {c : State Unit} (lc : LCore w c) (hwf : WF c
     | _ => simp [Entry.valid] at hv
   | retry t r f =>
     obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
-    have hnr := noReset_of' hrun (fun _ _ => ⟨by simp, by simp, fun _ _ => by simp⟩)
+    have hnr := noReset_of' hrun (fun _ _ => ⟨by simp, by simp, fun _ _ _ => by simp⟩)
     have heq : c.onTimer = c.effectForHead (.request c.token r f) (.send c.token r) := by
       unfold State.onTimer; rw [hq]; rfl
     rw [heq] at A ⊢
@@ -1022,7 +1052,7 @@ theorem row_timer {w w' W : World} {c : State Unit} (lc : LCore w c) (hwf : WF c
       obtain ⟨ev, hev, hnb⟩ := lc.storedPoll hn _ _ hq
       refine ⟨ev0, rfl, ?_⟩
       cases r with
-      | getState => trivial
+      | firstPage _ _ => trivial
       | getDifference => simp [NoBasis] at hnb
     · intro e _ _ a ha
       exact absurd (A.inbox ▸ ha) (no_answer_of_items_nil hnoItems _ _)
@@ -1073,11 +1103,11 @@ theorem row_read {w w' W : World} {c : State Unit} (lc : LCore w c) (hwf : WF c)
       omega
   | none =>
     have heq : c.onPollInputs inp = ({ c with stored := inp.stored } : State Unit).effectForHead
-        (.request c.token .getState 0) (.send c.token .getState) := by
+        (.request c.token .firstLaunchBatch 0) (.send c.token .firstLaunchBatch) := by
       unfold State.onPollInputs; rw [hq]; simp only [hp]; rfl
     rw [heq] at A ⊢
     refine effectForHead_row (c' := { c with stored := inp.stored }) lc hwf hst hnoItems hq rfl
-      (.request c.token .getState 0) (.send c.token .getState) A
+      (.request c.token .firstLaunchBatch 0) (.send c.token .firstLaunchBatch) A
       trivial rfl (fun _ _ h => by cases h) (fun _ _ h => by cases h)
       (fun p' hp' _ => by have h' : inp.stored = some p' := hp'; rw [hp] at h'; cases h')
       (fun _ _ _ _ h => by rcases h with h | h <;> cases h)
@@ -1111,7 +1141,7 @@ theorem row_answered {w w' W : World} {c : State Unit} (lc : LCore w c) (hwf : W
   obtain ⟨op, rest, hq⟩ := head_of_running hrun
   have hv := lc.valid _ (by rw [hq]; exact List.mem_cons_self ..)
   obtain ⟨ev0, rfl⟩ : ∃ ev, op = .fetchDifference ev := by cases op <;> simp [Entry.valid] at hv ⊢
-  have hnr := noReset_of' hrun (fun _ _ => ⟨by simp, by simp, fun _ _ => by simp⟩)
+  have hnr := noReset_of' hrun (fun _ _ => ⟨by simp, by simp, fun _ _ _ => by simp⟩)
   have hproj : ∀ p, c.stored = some p → p.pts ≤ w.store.pts := fun p hp => lc.projLe p hp hnr
   have noAns : ∀ t' a', Input.answered t' a' ∉ W.inbox := fun t' a' h => no_answer_of_items_nil hnoItems _ _ (A.inbox ▸ h)
   have hcovA : ∀ e, EntryCovers w.inbox c ⟨.fetchDifference ev0, some (.request t r f)⟩ e → AnswerCovers a e :=
@@ -1157,14 +1187,16 @@ theorem row_answered {w w' W : World} {c : State Unit} (lc : LCore w c) (hwf : W
           | differenceSlice m u st0 c0 =>
             simp only [differencePlan, Option.some.injEq] at hdp; subst hdp
             simp only [Option.getD_some] at hst'; subst hst'
-            rcases hok b l rfl with ⟨e, he⟩ | ⟨shape, s₀, _, _, hd⟩
+            rcases hok b l rfl with (⟨e, he⟩ | ⟨_, he⟩) | ⟨shape, s₀, _, _, hd⟩
+            · cases he
             · cases he
             · have := slice_advances hn hd
               exact ⟨b, rfl, rfl, Nat.le_of_lt this, fun _ => this⟩
           | difference m u st0 c0 =>
             simp only [differencePlan, Option.some.injEq] at hdp; subst hdp
             simp only [Option.getD_some] at hst'; subst hst'
-            rcases hok b l rfl with ⟨e, he⟩ | ⟨shape, s₀, _, _, hd⟩
+            rcases hok b l rfl with (⟨e, he⟩ | ⟨_, he⟩) | ⟨shape, s₀, _, _, hd⟩
+            · cases he
             · cases he
             · exact ⟨b, rfl, rfl, Nat.le_of_lt (difference_above hd), fun h => by simp [Answer.isSlice] at h⟩
           | differenceEmpty d sq c0 =>
@@ -1185,23 +1217,23 @@ theorem row_answered {w w' W : World} {c : State Unit} (lc : LCore w c) (hwf : W
           (fun _ _ h => by cases h) (fun p hp _ => hproj p hp) ?_ (fun hn => by rw [hsb] at hn; cases hn)
           (fun _ _ _ => trivial)
         intro t' b' l' f' h; rcases h with h | h <;> cases h; exact hbasis
-  | getState =>
-    have heq0 : c.onAnswered a = c.onGetStateAnswer f a := by unfold State.onAnswered; rw [hq]
+  | firstPage _ _ =>
+    have heq0 : c.onAnswered a = c.onFirstPageAnswer t f a := by unfold State.onAnswered; rw [hq]
     rw [heq0] at A ⊢
-    by_cases hs : ∃ st, a = .state st
-    · -- the first launch's reset (M8a): the head runs it, a reset's item on its way
+    by_cases hs : ∃ st, a = .firstPage st
+    · -- the first launch's commit (M8a, M8b): the head runs it, a reset's item on its way
       obtain ⟨st, rfl⟩ := hs
-      have heq : c.onGetStateAnswer f (.state st) =
-          c.effectForHead (.firstLaunchReset c.token st f) (.firstLaunchReset c.token st) := rfl
+      have heq : c.onFirstPageAnswer t f (.firstPage st) =
+          c.effectForHead (.firstLaunchCommit c.token t st f) (.firstLaunchCommit c.token t st) := rfl
       rw [heq] at A ⊢
       refine effectForHead_row (hnone := lc.projNone) lc hwf hst hnoItems hq rfl _ _ A trivial rfl
         (fun _ _ h => by cases h) (fun _ _ h => by cases h) ?_ (fun _ _ _ _ h => by rcases h with h | h <;> cases h)
         (fun _ => ⟨ev0, rfl, trivial⟩) (fun _ _ _ => trivial)
       intro p _ hn
       exact absurd (by simp [State.effectForHead, State.runHead, State.bump, State.running?, hq, State.token])
-        ((hn c.token 0).2.2 st f)
-    · have heq : c.onGetStateAnswer f a = c.retryForHead .getState (f + 1) := by
-        unfold State.onGetStateAnswer; split
+        ((hn c.token 0).2.2 t st f)
+    · have heq : c.onFirstPageAnswer t f a = c.retryForHead .firstLaunchBatch (f + 1) := by
+        unfold State.onFirstPageAnswer; split
         · rename_i st; exact absurd ⟨st, rfl⟩ hs
         · rfl
       rw [heq] at A ⊢

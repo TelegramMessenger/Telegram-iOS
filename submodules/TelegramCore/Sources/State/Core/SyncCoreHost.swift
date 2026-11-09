@@ -245,6 +245,9 @@ final class SyncCoreHost {
     var chainEndPts: Int32?
     /// The running reset's place in its row (`waitBeforeReset n`), for the reset's log line.
     var resetCount = 0
+    /// The first launch's batches' pages (M8b), by the batch's token: what `firstLaunchCommit` writes with the batch's
+    /// state. Dropped once committed, when the next batch is sent, and at teardown.
+    var firstLaunchPages: [UInt64: SyncCoreFirstLaunchPage] = [:]
 
     init(queue: Queue, gapWaitTimeout: Double, kind: SyncCorePolicyKind = .mainApp, refsSkeletons: SyncCoreRefsSkeletons = SyncCoreRefsSkeletons()) {
         self.queue = queue
@@ -1837,8 +1840,8 @@ final class SyncCoreHost {
             self.impl?.syncCoreWaitBeforeReset(self, token: token, n: n)
         case let .resetAccount(token, pts):
             self.impl?.syncCoreResetAccount(self, token: token, pts: pts)
-        case let .firstLaunchReset(token, state):
-            self.impl?.syncCoreFirstLaunchReset(self, token: token, state: state)
+        case let .firstLaunchCommit(token, batch, state):
+            self.impl?.syncCoreFirstLaunchCommit(self, token: token, batch: batch, state: state)
         case let .dispatch(token, events):
             self.impl?.syncCoreDispatch(self, token: token, events: syncCoreEvents(events))
         case let .endChain(token, events):
@@ -1917,6 +1920,7 @@ final class SyncCoreHost {
         self.isTornDown = true
         self.inbox.removeAll()
         self.beforeStart.removeAll()
+        self.firstLaunchPages.removeAll()
         for (_, disposable) in self.inFlight {
             disposable.dispose()
         }

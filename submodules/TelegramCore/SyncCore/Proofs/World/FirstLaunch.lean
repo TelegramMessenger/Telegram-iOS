@@ -159,11 +159,11 @@ theorem silent_withChannelsOf {w v : World} (hw : w.store.holes = []) (hv : Sile
   ⟨hv.1, hv.2.1, hw, hv.2.2.2⟩
 
 theorem silent_feed {v : World} (hs : Silent v) (i : Account.Input Unit) : Silent (v.feed i) := by
-  obtain ⟨_, hst, hch⟩ := feed_parts v i
+  obtain ⟨_, hst, hch, _⟩ := feed_parts v i
   unfold Silent; rw [hst, hch]; exact hs
 
 theorem silent_extFeed {v : World} (hs : Silent v) (i : Account.Input Unit) : Silent (v.extFeed i) := by
-  obtain ⟨_, hst, hch⟩ := extFeed_parts v i
+  obtain ⟨_, hst, hch, _⟩ := extFeed_parts v i
   unfold Silent; rw [hst, hch]; exact hs
 
 theorem silent_commit {v : World} (hs : Silent v) (p : Account.WritePlan Unit) :
@@ -186,10 +186,15 @@ theorem silent_step {w w' : World} (hs : Silent w) (hn : w.store.state = none) (
     obtain ⟨_, hst, hch⟩ := mutated_parts w m
     unfold Silent; rw [hst]
     rcases hch with hch | ⟨_, _, _, _, hch⟩ <;> rw [hch] <;> exact hs
-  | duplicatePush _ | dropPush _ | fail _ | fire _ | answerAccountReset _ | answerFirstLaunch _ | extFail _
+  | duplicatePush _ | dropPush _ | fail _ | fire _ | answerAccountReset _ | answerFirstPages _ | extFail _
     | extFire _ | chDuplicatePush _ | chDropPush _ | chFail _ | chFire _ =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact hs
-  | answer _ | extAnswer _ | chAnswer _ =>
+  | answer _ =>
+    simp only [World.next] at h
+    split at h
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; split <;> exact hs
+    · cases h
+  | extAnswer _ | chAnswer _ =>
     simp only [World.next] at h
     split at h
     · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact hs
@@ -233,6 +238,9 @@ theorem silent_step {w w' : World} (hs : Silent w) (hn : w.store.state = none) (
       exact silent_withChannelsOf (w := { w with effects := w.effects.eraseIdx i })
         (v := { w with effects := w.effects.eraseIdx i }.askNamedResets) hs.2.2.1
         (silent_askNamedResets (v := { w with effects := w.effects.eraseIdx i }) hs)
+    | firstLaunchCommit t b st =>
+      show Silent (World.performEffect _ (.firstLaunchCommit t b st))
+      simp only [World.performEffect]; split <;> exact hs
     | _ => exact hs
   | extPerform i =>
     simp only [World.next, Option.map_eq_some_iff] at h

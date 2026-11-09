@@ -112,9 +112,14 @@ structure World where
   accountResets : List (Token × Nat)
   /-- Their dialogs answers, computed when the server answered, not yet written. -/
   accountResetAnswers : List (Token × Nat × List ResetTop)
-  /-- First launches' resets started (`firstLaunchReset`, M8a), not yet answered: the token and getState's answer. -/
+  /-- First launches' batches whose state the server answered (M8b), their pages not computed yet: the batch's token
+  and the state. -/
   firstLaunches : List (Token × AccountState) := []
-  /-- Their dialogs answers, computed when the server answered, not yet written. -/
+  /-- Batches answered in full (`answerFirstPages`), their answer on its way to the core: the batch's token, the state,
+  and the pages the server computed after it (the tops and the channels' dialogs), held for the commit. -/
+  batchPages : List (Token × AccountState × List ResetTop × List (Nat × Nat × ResetTop)) := []
+  /-- First launches' commits (`firstLaunchCommit`): the commit's token, the state and the page's tops, not yet
+  written. -/
   firstLaunchAnswers : List (Token × AccountState × List ResetTop) := []
   /-- How many chats a reset's dialogs answer lists, most recent top first (the app's first page, 50; `World.pagePeers`). -/
   resetPage : Nat := 50
@@ -205,6 +210,48 @@ def World.contextPending (w : World) : Bool :=
   | some core => core.contextPending
   | none => false
 
+/-- A chat's top in the reset's dialogs answer: its id, and the message to store (none for a cleared chat's top). -/
+def Server.resetTop (server : Server) (chat : Peer) : ResetTop :=
+  let top := server.top? chat
+  { peer := chat.toPeerId, top := top.map (·.id),
+    message := top.bind fun t => match t.message with
+      | .message m => some (StoredMessage.ofRecord m.record)
+      | .historyClear .. => none }
+
+/-- The root list's pinned chats the reset's page lists: those with a top, in pin order (`Server.chatListPage`'s first
+page; M8b). -/
+def World.pinnedPeers (w : World) : List Peer := w.server.pinned.filter fun chat => (w.server.top? chat).isSome
+
+/-- The root list's page (`getDialogs` of the root's top, M8b): every pinned chat with a top first, then the
+`resetPage` most recent tops of the other chats outside the archive, channels among them (`Server.ranked`). -/
+def World.pagePeers (w : World) : List Peer :=
+  w.pinnedPeers ++ ((w.server.ranked.filter fun r =>
+    !w.server.pinned.contains r.chat && !w.server.archived.contains r.chat).take w.resetPage).map (·.chat)
+
+/-- The archive's first page: 32 chats, as the app asks (`FetchChatList.swift`). -/
+def World.archivePage : Nat := 32
+
+/-- The archive's page: its `archivePage` most recent tops, pinned chats left out (they are the root's). -/
+def World.archivePeers (w : World) : List Peer :=
+  ((w.server.ranked.filter fun r =>
+    w.server.archived.contains r.chat && !w.server.pinned.contains r.chat).take World.archivePage).map (·.chat)
+
+/-- Whether the reset's answer lists the chat: the root list's page or the archive's. -/
+def World.pageLists (w : World) (chat : Peer) : Bool := w.pagePeers.contains chat || w.archivePeers.contains chat
+
+/-- The reset's dialogs answer: every private chat's and basic group's top as the server has it now (`Server.chats`;
+the channels' are `resetChannelDialogs`), `listed` when the page lists it; one it leaves out is the hole's bound
+(`ResetTop.hole`), which the app never learns. -/
+def World.resetTops (w : World) : List ResetTop :=
+  w.server.chats.map fun st => { w.server.resetTop st.peer with listed := w.pageLists st.peer }
+
+/-- The same answer's member channels: each one's pts and top, `listed` as the chats'. -/
+def World.resetChannelDialogs (w : World) : List (Nat × Nat × ResetTop) :=
+  w.server.shape.channels.filterMap fun c =>
+    if w.chan.left.contains c then none
+    else (w.server.channelPts? c).map fun pts =>
+      (c, pts, { w.server.resetTop (.channel c) with listed := w.pageLists (.channel c) })
+
 /-- The host performs an effect: a poll's inputs are read from the store with the world's `pts_total_limit`, a
 request goes out, a commit runs on the store, a timer starts (the reset's wait too), an account reset asks for the
 dialogs, events are delivered; a difference's commit asks the channels its answer named (`askAfterCommit`), and the
@@ -224,7 +271,20 @@ def World.performEffect (w : World) : Account.Effect Unit → World
     moved.withChannelsOf (moved.askAfterCommit plan committed.result)
   | .startTimer token _ | .waitBeforeReset token _ => { w with timers := w.timers ++ [token] }
   | .resetAccount token pts => { w with accountResets := w.accountResets ++ [(token, pts)] }
-  | .firstLaunchReset token st => { w with firstLaunches := w.firstLaunches ++ [(token, st)] }
+  | .firstLaunchCommit token batch st =>
+    -- The pages held with the batch (M8b), whose state the core commits.
+    match w.batchPages.find? (fun p => p.1 == batch && p.2.1 == st) with
+    | some page =>
+      { w with batchPages := w.batchPages.filter (fun p => !(p.1 == batch && p.2.1 == st)),
+               firstLaunchAnswers := w.firstLaunchAnswers ++ [(token, st, page.2.2.1)],
+               chan := { w.chan with resetDialogs := w.chan.resetDialogs ++ [(token, page.2.2.2)] } }
+    | none =>
+      -- No pages held for it (no world reaches this): the server computes them now, as a fetch of the page would.
+      let dialogs := w.resetChannelDialogs
+      { w with firstLaunchAnswers := w.firstLaunchAnswers ++ [(token, st, w.resetTops)],
+               server := dialogs.foldl (fun server d => if d.2.2.listed then server.setDelivered d.1 d.2.1 else server)
+                 w.server,
+               chan := { w.chan with resetDialogs := w.chan.resetDialogs ++ [(token, dialogs)] } }
   | .dispatch token _ => { w with inbox := w.inbox ++ [.dispatched token none] }
   | .endChain token _ =>
     -- The chain is taken while the coordinator's context still waits for a reset its slices started (any named
@@ -291,50 +351,9 @@ def World.chAnswerOf (w : World) (request : Channels.Request) : Option (Server �
 
 def World.killed (w : World) : World :=
   { w with core := none, effects := [], requests := [], inbox := [], timers := [], pushes := [], owedResets := 0,
-           accountResets := [], accountResetAnswers := [], firstLaunches := [], firstLaunchAnswers := [],
+           accountResets := [], accountResetAnswers := [], firstLaunches := [], batchPages := [],
+           firstLaunchAnswers := [],
            chan := { left := w.chan.left } }
-
-/-- A chat's top in the reset's dialogs answer: its id, and the message to store (none for a cleared chat's top). -/
-def Server.resetTop (server : Server) (chat : Peer) : ResetTop :=
-  let top := server.top? chat
-  { peer := chat.toPeerId, top := top.map (·.id),
-    message := top.bind fun t => match t.message with
-      | .message m => some (StoredMessage.ofRecord m.record)
-      | .historyClear .. => none }
-
-/-- The root list's pinned chats the reset's page lists: those with a top, in pin order (`Server.chatListPage`'s first
-page; M8b). -/
-def World.pinnedPeers (w : World) : List Peer := w.server.pinned.filter fun chat => (w.server.top? chat).isSome
-
-/-- The root list's page (`getDialogs` of the root's top, M8b): every pinned chat with a top first, then the
-`resetPage` most recent tops of the other chats outside the archive, channels among them (`Server.ranked`). -/
-def World.pagePeers (w : World) : List Peer :=
-  w.pinnedPeers ++ ((w.server.ranked.filter fun r =>
-    !w.server.pinned.contains r.chat && !w.server.archived.contains r.chat).take w.resetPage).map (·.chat)
-
-/-- The archive's first page: 32 chats, as the app asks (`FetchChatList.swift`). -/
-def World.archivePage : Nat := 32
-
-/-- The archive's page: its `archivePage` most recent tops, pinned chats left out (they are the root's). -/
-def World.archivePeers (w : World) : List Peer :=
-  ((w.server.ranked.filter fun r =>
-    w.server.archived.contains r.chat && !w.server.pinned.contains r.chat).take World.archivePage).map (·.chat)
-
-/-- Whether the reset's answer lists the chat: the root list's page or the archive's. -/
-def World.pageLists (w : World) (chat : Peer) : Bool := w.pagePeers.contains chat || w.archivePeers.contains chat
-
-/-- The reset's dialogs answer: every private chat's and basic group's top as the server has it now (`Server.chats`;
-the channels' are `resetChannelDialogs`), `listed` when the page lists it; one it leaves out is the hole's bound
-(`ResetTop.hole`), which the app never learns. -/
-def World.resetTops (w : World) : List ResetTop :=
-  w.server.chats.map fun st => { w.server.resetTop st.peer with listed := w.pageLists st.peer }
-
-/-- The same answer's member channels: each one's pts and top, `listed` as the chats'. -/
-def World.resetChannelDialogs (w : World) : List (Nat × Nat × ResetTop) :=
-  w.server.shape.channels.filterMap fun c =>
-    if w.chan.left.contains c then none
-    else (w.server.channelPts? c).map fun pts =>
-      (c, pts, { w.server.resetTop (.channel c) with listed := w.pageLists (.channel c) })
 
 /-- The reset's write of the channels its answer names: a listed one's state, top and hole (`resetChannel`), one the
 page leaves out under its hole, its state kept (`resetUnlisted`). -/
@@ -392,10 +411,11 @@ inductive Choice where
   | answerAccountReset (i : Nat)
   /-- The host writes an answered reset (one transaction) and the core hears that it ended. -/
   | commitAccountReset (i : Nat)
-  /-- The server answers a first launch's reset's dialogs (M8a). -/
-  | answerFirstLaunch (i : Nat)
-  /-- The host writes an answered first launch's reset, only into a store with no state (one transaction), and the core
-  hears that it ended; the channel machine starts with the first state. -/
+  /-- The server computes the pages of a first launch's batch whose state it answered, after it (M8b, S-1), and the
+  batch's answer goes to the core. -/
+  | answerFirstPages (i : Nat)
+  /-- The host writes a first launch's commit, only into a store with no state (one transaction), and the core hears
+  that it ended; the channel machine starts with the first state. -/
   | commitFirstLaunch (i : Nat)
   /-- The notification extension starts (a notification arrived) and polls once. -/
   | extLaunch
@@ -476,13 +496,13 @@ def Choice.kind : Choice → Nat
   | .leave _ => 36
   | .rejoin _ => 37
   | .openChannel _ => 38
-  | .answerFirstLaunch _ => 39
+  | .answerFirstPages _ => 39
   | .commitFirstLaunch _ => 40
 
 /-- What a quiescent world still does: no mutation, no fault, the app launched. -/
 def Choice.quiescent : Choice → Bool
   | .deliverPush _ | .deliverReset | .perform _ | .answer _ | .deliver _ | .fire _ | .launch
-  | .answerAccountReset _ | .commitAccountReset _ | .answerFirstLaunch _ | .commitFirstLaunch _ => true
+  | .answerAccountReset _ | .commitAccountReset _ | .answerFirstPages _ | .commitFirstLaunch _ => true
   -- The extension's running poll ends; no new extension launch, fault or local change.
   | .extPerform _ | .extAnswer _ | .extDeliver _ | .extFire _ => true
   | .extLaunch | .extKill | .extFail _ | .foreground | .addCustom | .addBarrier | .removeBarrier _ | .addPrebuilt => false
@@ -507,9 +527,15 @@ def World.next (w : World) : Choice → Option World
   | .answer i =>
     match w.requests[i]? with
     | some request => (w.answerOf request.2).map fun answered =>
-      { w with server := answered.1, requests := w.requests.eraseIdx i,
-               inbox := w.inbox ++ [.answered request.1 answered.2],
-               chan := { w.chan with asked := w.chan.asked ++ w.tooLongChannels request.2 } }
+      match request.2, answered.2 with
+      | .firstPage .., .firstPage st =>
+        -- The batch's state (M8b): the server computes its pages after it (`answerFirstPages`), then it goes in.
+        { w with server := answered.1, requests := w.requests.eraseIdx i,
+                 firstLaunches := w.firstLaunches ++ [(request.1, st)] }
+      | _, _ =>
+        { w with server := answered.1, requests := w.requests.eraseIdx i,
+                 inbox := w.inbox ++ [.answered request.1 answered.2],
+                 chan := { w.chan with asked := w.chan.asked ++ w.tooLongChannels request.2 } }
     | none => none
   | .fail i => w.requests[i]?.map fun request =>
     { w with requests := w.requests.eraseIdx i, inbox := w.inbox ++ [.answered request.1 (.failed .transient)] }
@@ -542,13 +568,13 @@ def World.next (w : World) : Choice → Option World
       { w with accountResetAnswers := w.accountResetAnswers.eraseIdx i,
                inbox := w.inbox ++ [.resetDone answer.1 w.store.state],
                chan := { w.chan with resetDialogs := w.chan.resetDialogs.filter (·.1 != answer.1) } }
-  | .answerFirstLaunch i => w.firstLaunches[i]?.map fun launch =>
+  | .answerFirstPages i => w.firstLaunches[i]?.map fun launch =>
     let dialogs := w.resetChannelDialogs
     { w with firstLaunches := w.firstLaunches.eraseIdx i,
-             firstLaunchAnswers := w.firstLaunchAnswers ++ [(launch.1, launch.2, w.resetTops)],
+             batchPages := w.batchPages ++ [(launch.1, launch.2, w.resetTops, dialogs)],
+             inbox := w.inbox ++ [.answered launch.1 (.firstPage launch.2)],
              server := dialogs.foldl (fun server d => if d.2.2.listed then server.setDelivered d.1 d.2.1 else server)
-               w.server,
-             chan := { w.chan with resetDialogs := w.chan.resetDialogs ++ [(launch.1, dialogs)] } }
+               w.server }
   | .commitFirstLaunch i => w.firstLaunchAnswers[i]?.map fun answer =>
     let dialogs := ((w.chan.resetDialogs.find? (·.1 == answer.1)).map (·.2)).getD []
     let rest := { w with firstLaunchAnswers := w.firstLaunchAnswers.eraseIdx i,
@@ -739,20 +765,21 @@ def World.work (w : World) : Nat :=
     ((w.ext.map (·.queue.length)).getD 0)
 
 /-- The reply pts an account reset in flight will install: a reset's wait or run, its effect, a differenceTooLong on
-its way to the app's core; and a first launch's state, from getState's answer to its reset's run (M8a). -/
+its way to the app's core; and a first launch's state, from the batch's answer to its commit's run (M8a, M8b; the pages
+held with it, `batchPages`, carry none: the answer on its way carries the state). -/
 def runningReplyPts : Account.Running Unit → Option Nat
   | .resetWait _ pts | .reset _ pts => some pts
-  | .firstLaunchReset _ st _ => some st.pts
+  | .firstLaunchCommit _ _ st _ => some st.pts
   | _ => none
 
 def effectReplyPts : Account.Effect Unit → Option Nat
   | .resetAccount _ pts => some pts
-  | .firstLaunchReset _ st => some st.pts
+  | .firstLaunchCommit _ _ st => some st.pts
   | _ => none
 
 def inputReplyPts : Account.Input Unit → Option Nat
   | .answered _ (.differenceTooLong pts) => some pts
-  | .answered _ (.state st) => some st.pts
+  | .answered _ (.firstPage st) => some st.pts
   | _ => none
 
 /-- The lowest pts the store can be set to: its own, or a reply pts in flight, which a reset's write installs even

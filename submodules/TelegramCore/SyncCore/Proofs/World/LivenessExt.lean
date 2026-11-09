@@ -391,7 +391,8 @@ theorem lext_deliver {w : World} (inv : Inv w) (X : LExt w) (hsl : 0 < w.limits.
         | differenceSlice m u st0 c0 =>
           simp only [extensionDifferencePlan, differencePlan, Option.map_some, Option.some.injEq] at hdp; subst hdp
           refine ⟨b, { st0 with date := b.date, seq := b.seq }, rfl, rfl, ?_⟩
-          rcases ci.answers t' _ hmem b l f hrun with ⟨e, he⟩ | ⟨shape, s₀, _, _, hd⟩
+          rcases ci.answers t' _ hmem b l f hrun with (⟨e, he⟩ | ⟨_, he⟩) | ⟨shape, s₀, _, _, hd⟩
+          · cases he
           · cases he
           · have := slice_advances hsl hd; simpa using this
         | _ => simp [Answer.isSlice] at hsl'
@@ -487,6 +488,7 @@ theorem chFeed_fold_extPart {α : Type} (l : List α) (f : α → Channels.Input
 theorem performEffect_extPart (w : World) (e : Effect Unit) : (w.performEffect e).extPart = w.extPart := by
   cases e
   case endChain t ev => obtain ⟨b, cs, cw, h⟩ := endChain_shape w t ev; rw [h]; rfl
+  case firstLaunchCommit t b st => simp only [World.performEffect]; split <;> rfl
   all_goals rfl
 
 theorem chPerformEffect_extPart (w : World) (e : Channels.Effect Unit) : (w.chPerformEffect e).extPart = w.extPart := by
@@ -530,7 +532,7 @@ theorem lext_step {w w' : World} (inv : Inv w) (X : LExt w) (hsl : 0 < w.limits.
     · cases h
   | answer i =>
     simp only [World.next] at h; split at h
-    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl rfl rfl rfl rfl
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; split <;> exact same _ rfl rfl rfl rfl rfl
     · cases h
   | fail i =>
     simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h; exact same _ rfl rfl rfl rfl rfl

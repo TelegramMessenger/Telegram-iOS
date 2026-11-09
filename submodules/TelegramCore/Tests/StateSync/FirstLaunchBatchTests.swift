@@ -46,12 +46,12 @@ final class FirstLaunchBatchTests: StateSyncTestCase {
         XCTAssertEqual(names, [Name.getState, Name.getDialogs, Name.getDialogs], "getState first, then both pages")
         let requests = self.server.requests
         XCTAssertEqual(requests[1].payload, Api.functions.messages.getDialogs(flags: 0, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 50, hash: 0).1.makeData(), "the root, pinned chats included")
-        XCTAssertEqual(requests[2].payload, Api.functions.messages.getDialogs(flags: 1 << 0, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 32, hash: 0).1.makeData(), "the archive")
+        XCTAssertEqual(requests[2].payload, Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 32, hash: 0).1.makeData(), "the archive (folder_id is flags.1), its pinned chats included")
     }
 
     func testAResentStateAsksForARepeat() {
         self.scriptBatch()
-        self.server.answerTransmissions[Name.getState] = 2
+        self.server.answerAsResent(Name.getState)
         guard case .repeatNeeded = self.runBatch() else {
             XCTFail("a state that went out twice was taken")
             return
@@ -60,7 +60,7 @@ final class FirstLaunchBatchTests: StateSyncTestCase {
 
     func testAnUnchainedPageAsksForARepeat() {
         self.scriptBatch()
-        self.server.unchained.insert(Name.getDialogs)
+        self.server.answerUnchained(Name.getDialogs)
         guard case .repeatNeeded = self.runBatch() else {
             XCTFail("a page sent without invokeAfterMsg was taken")
             return
