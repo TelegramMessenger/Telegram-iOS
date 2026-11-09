@@ -483,14 +483,19 @@ extension AccountStateManager.Impl {
     /// `firstLaunchCommit batch state` (M8b): a first launch (no inner state stored) is the account reset installing the
     /// batch's state with the page the batch fetched (`firstLaunchPages`), in its one transaction, with no request of its
     /// own. It writes nothing unless the record still has no inner state, nor when the answers are too old to store
-    /// (`FetchedAnswerAge`); the machine then reads what is stored (none: the batch again after the backoff). Without
-    /// the batch's page for this state (none held: no run reaches this) the reset fetches the page itself, as M8a's did.
+    /// (`FetchedAnswerAge`); the machine then reads what is stored (none: the batch again after the backoff). The
+    /// batch's page for this state is always held: the model proves its commit finds it (`first_commit_takes_its_batch`).
+    /// Without it (a host bug) the reset fetches the page itself, as M8a's did: correct, but more round trips, so a debug
+    /// build stops there.
     func syncCoreFirstLaunchCommit(_ host: SyncCoreHost, token: SyncCoreToken, batch: SyncCoreToken, state: SyncCoreAccountState) {
         let installing = state.authorized
         let page = host.firstLaunchPages.removeValue(forKey: batch.n)
         var prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64)?
         if let page, page.state == installing {
             prefetched = (chats: page.chats, fetchStartedAt: page.fetchStartedAt, pinnedWriteMark: page.pinnedWriteMark)
+        } else {
+            Logger.shared.log("State", "SyncCoreHost: UNEXPECTED: the first launch's commit has no page of its batch \(batch.n) (held: \(page != nil)); fetching one, more round trips")
+            assertionFailure("a first launch's commit without its batch's page")
         }
         Logger.shared.log("State", "SyncCoreHost: first launch, a reset installing pts \(installing.pts), qts \(installing.qts), date \(installing.date), seq \(installing.seq), \(prefetched == nil ? "fetching its page" : "with the batch's page")")
         self.syncCoreRunReset(host, token: token, pts: installing.pts, keepsHigherStoredPts: false, installing: installing, prefetched: prefetched)

@@ -279,7 +279,8 @@ def World.performEffect (w : World) : Account.Effect Unit → World
                firstLaunchAnswers := w.firstLaunchAnswers ++ [(token, st, page.2.2.1)],
                chan := { w.chan with resetDialogs := w.chan.resetDialogs ++ [(token, page.2.2.2)] } }
     | none =>
-      -- No pages held for it (no world reaches this): the server computes them now, as a fetch of the page would.
+      -- No pages held for it: never without a stored state (`first_commit_takes_its_batch`), and with one the commit
+      -- writes nothing. The server computes them now, as a fetch of the page would.
       let dialogs := w.resetChannelDialogs
       { w with firstLaunchAnswers := w.firstLaunchAnswers ++ [(token, st, w.resetTops)],
                server := dialogs.foldl (fun server d => if d.2.2.listed then server.setDelivered d.1 d.2.1 else server)

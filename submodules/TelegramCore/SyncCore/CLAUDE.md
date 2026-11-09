@@ -220,7 +220,10 @@ Where each theorem is checked:
   or the batch's commit (`NoBasis`), never a getDifference or a reset; at most one batch is in flight, sent, held as its
   state or as its page; a batch is sent only when nothing of another is left), and `first_commit_from_one_batch` (every
   page a batch holds and every first launch's answer the write takes is a state with a page the server computed at or
-  after it, `FirstAnswerOk`). Both are corollaries of the invariants (`linv_of_reachable`: `LCore.projNone`,
+  after it, `FirstAnswerOk`), and `first_commit_takes_its_batch` (without a stored state, every pending
+  `firstLaunchCommit t b st` finds its batch's pages held under `(b, st)`, so the commit takes them and never computes or
+  fetches a page of its own: the `BatchHeld` invariant, through `commit_source`, only the batch's answer emits a commit,
+  for that batch and state). The first two are corollaries of the invariants (`linv_of_reachable`: `LCore.projNone`,
   `storedPoll`, `LInbox.one`; `ResetsInv`). `batch_answer_commits` pins the row itself: with the batch running, its state
   goes straight to its commit as the one effect, any other answer sends the batch again after the backoff; a row that
   waits before the commit, or sends a getDifference first, fails it. Every theorem below holds over
