@@ -26,6 +26,41 @@ func audioInputStateDescription() -> String {
     return "preferredInput=\(preferred) route.inputs=[\(current)] available=[\(available)]"
 }
 
+/// The output side of the session: whether a call is still in voiceChat, where its sound goes and the hardware
+/// volume (bug #205: a group call too loud on wired headphones at the lowest hardware volume).
+public func audioSessionOutputStateDescription(category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions, outputs: [AudioSessionRoutePort], outputVolume: Float) -> String {
+    let outputsDescription = outputs.map({ "\($0.name) [\($0.portType.rawValue)]" }).joined(separator: ", ")
+    return "category=\(category.rawValue) mode=\(mode.rawValue) options=\(options.rawValue) route.outputs=[\(outputsDescription)] outputVolume=\(String(format: "%.3f", outputVolume))"
+}
+
+func audioOutputStateDescription() -> String {
+    let session = AVAudioSession.sharedInstance()
+    return audioSessionOutputStateDescription(category: session.category, mode: session.mode, options: session.categoryOptions, outputs: session.currentRoute.outputs.map(AudioSessionRoutePort.init), outputVolume: session.outputVolume)
+}
+
+public func audioSessionRouteChangeReasonDescription(_ reason: AVAudioSession.RouteChangeReason) -> String {
+    switch reason {
+    case .unknown:
+        return "unknown"
+    case .newDeviceAvailable:
+        return "newDeviceAvailable"
+    case .oldDeviceUnavailable:
+        return "oldDeviceUnavailable"
+    case .categoryChange:
+        return "categoryChange"
+    case .override:
+        return "override"
+    case .wakeFromSleep:
+        return "wakeFromSleep"
+    case .noSuitableRouteForCategory:
+        return "noSuitableRouteForCategory"
+    case .routeConfigurationChange:
+        return "routeConfigurationChange"
+    @unknown default:
+        return "\(reason.rawValue)"
+    }
+}
+
 
 public enum ManagedAudioSessionType: Equatable {
     case ambient
@@ -532,6 +567,8 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
     private var isActiveValue: Bool = false
     private var callKitAudioSessionIsActive: Bool = false
     
+    private var outputVolumeObservation: NSKeyValueObservation?
+
     private let zeroVolumeEvents = ValuePipe<Void>()
     public func didActivateWithZeroVolume() -> Signal<Void, NoError> {
         return self.zeroVolumeEvents.signal()
@@ -545,9 +582,29 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
         super.init()
         
         let queue = self.queue
-        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(), queue: nil, using: { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(), queue: nil, using: { [weak self] notification in
+            let reason = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
             queue.async {
+                if let reason {
+                    managedAudioSessionLog("ManagedAudioSession route change: \(audioSessionRouteChangeReasonDescription(reason))")
+                }
                 self?.updateCurrentAudioRouteInfo()
+            }
+        })
+
+        // The hardware volume buttons during a call: whether they reach the session at all, and the level they leave
+        // the call at, which a call log otherwise never shows.
+        self.outputVolumeObservation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.new], changeHandler: { [weak self] _, _ in
+            queue.async {
+                guard let self, let (type, _) = self.currentTypeAndOutputMode else {
+                    return
+                }
+                switch type {
+                case .voiceCall, .videoCall:
+                    managedAudioSessionLog("ManagedAudioSession output volume changed during \(type): \(audioOutputStateDescription())")
+                default:
+                    break
+                }
             }
         })
         
@@ -595,7 +652,7 @@ public final class ManagedAudioSessionImpl: NSObject, ManagedAudioSession {
     }
     
     private func updateCurrentAudioRouteInfo() {
-        managedAudioSessionLog("ManagedAudioSession current route: \(audioInputStateDescription())")
+        managedAudioSessionLog("ManagedAudioSession current route: \(audioInputStateDescription()) \(audioOutputStateDescription())")
 
         let value = self.isHeadsetPluggedIn()
         if self.isHeadsetPluggedInValue != value {

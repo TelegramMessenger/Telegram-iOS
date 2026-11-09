@@ -25,7 +25,9 @@ helpers rather than in it. It also pins how a call classifies the audio route in
 (`audioSessionOutputs(route:hasLoudspeaker:)` and the Headphones selection `audioSessionWiredHeadsetInput(route:)`,
 over `AudioSessionRoute` snapshots, since `AVAudioSessionPortDescription` cannot be constructed): a wired headset's
 microphone is part of "Headphones", except while a Bluetooth device is the output or the built-in microphone is in use
-over wired headphones, where it stays an item of its own.
+over wired headphones, where it stays an item of its own. And it pins the output state the app log reports on every
+route change (`audioSessionOutputStateDescription`: category, mode, options, outputs, hardware volume) and the route
+change reasons it names.
 
 `//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests` covers the legacy
 composer's Text Size metrics (`ChatTextInputFontMetrics.swift`) against a real `ChatInputTextView` measurement. The
