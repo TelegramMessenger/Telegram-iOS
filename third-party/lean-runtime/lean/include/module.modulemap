@@ -1,0 +1,5 @@
+// SwiftPM only (Package.swift): consumers use lean.h; lean_gmp.h (GMP is off) and lean_libuv.h stay out of the module.
+module LeanRuntime {
+    header "lean/lean.h"
+    export *
+}

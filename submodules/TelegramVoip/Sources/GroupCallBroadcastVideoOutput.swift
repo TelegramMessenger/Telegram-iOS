@@ -1,10 +1,19 @@
-#if os(macOS)
 import Foundation
 import QuartzCore
 import SwiftSignalKit
 import TgVoipWebrtc
 import BroadcastPlayback
 
+// Listener-format video for the views: one decoder per endpoint on its own serial queue (the decoders' thread rule,
+// BroadcastMedia/CLAUDE.md), each part opened when its segment is delivered (again when re-delivered, replacing the
+// earlier one in place), and a 60 Hz timer on that queue taking the frame due at `now - hostTime + offset` of the play
+// in effect (`BroadcastPlayhead`, the audio core's rule). New frames go out as `VideoFrameData` for the endpoint, as the
+// engine's video outputs gave them. A part is released once a later segment plays (the environment contract's freeing
+// of played-out parts) or on `stop`. An endpoint whose last part is behind the playing segment (its tile is no longer
+// requested) is retired at the next play: its decoder, queue and timer go, and a later part brings it back on the same
+// subscription.
+//
+// `deliver`, `play` and `stop` run on the session's thread; `video(endpointId:)` may be subscribed from any thread.
 public final class GroupCallBroadcastVideoOutput {
     private final class Endpoint {
         let id: String
@@ -15,6 +24,7 @@ public final class GroupCallBroadcastVideoOutput {
         var playhead: BroadcastPlayhead
         var shown: (timestampMs: Int64, index: Int32)?
         var timer: DispatchSourceTimer?
+        // The newest segment delivered to it. The session's thread.
         var lastDeliveredMs: Int64 = Int64.min
 
         init(id: String, playhead: BroadcastPlayhead, frames: ValuePipe<OngoingGroupCallContext.VideoFrameData>) {
@@ -27,12 +37,14 @@ public final class GroupCallBroadcastVideoOutput {
     }
 
     private var endpoints: [String: Endpoint] = [:]
+    // Every play so far, so an endpoint that appears later starts on the one in effect.
     private var playhead = BroadcastPlayhead()
     private let pipes = Atomic<[String: ValuePipe<OngoingGroupCallContext.VideoFrameData>]>(value: [:])
 
     public init() {
     }
 
+    // The endpoints with a decoder now (tests). The session's thread.
     var endpointIds: [String] {
         return self.endpoints.keys.sorted()
     }
@@ -64,6 +76,7 @@ public final class GroupCallBroadcastVideoOutput {
         }
     }
 
+    // The playhead enters the segment at `hostTime` (often still ahead).
     public func play(segmentTimestampMs: Int64, hostTime: Double, offsetMs: Int) {
         let play = BroadcastPlayhead.Play(timestampMs: segmentTimestampMs, hostTime: hostTime, offsetMs: offsetMs)
         self.playhead.add(play)
@@ -79,6 +92,7 @@ public final class GroupCallBroadcastVideoOutput {
         }
     }
 
+    // Nothing left to show: its parts are behind the playing segment and no newer one was delivered.
     private func retire(_ endpoint: Endpoint) {
         self.endpoints.removeValue(forKey: endpoint.id)
         endpoint.queue.async {
@@ -92,6 +106,7 @@ public final class GroupCallBroadcastVideoOutput {
         }
     }
 
+    // Releases every decoder and part; waits for each endpoint's queue.
     public func stop() {
         for endpoint in self.endpoints.values {
             endpoint.queue.sync {
@@ -163,6 +178,8 @@ public final class GroupCallBroadcastVideoOutput {
         }
     }
 
+    // The frame is borrowed from its part until the next call on it: the pixel buffer is retained by the frame data, the
+    // planes are copied.
     private static func frameData(_ frame: BroadcastVideoFrame) -> OngoingGroupCallContext.VideoFrameData? {
         if let pixelBuffer = frame.pixelBuffer?.takeUnretainedValue() {
             return OngoingGroupCallContext.VideoFrameData(pixelBuffer: pixelBuffer, rotation: frame.rotation)
@@ -185,4 +202,3 @@ public final class GroupCallBroadcastVideoOutput {
         )
     }
 }
-#endif

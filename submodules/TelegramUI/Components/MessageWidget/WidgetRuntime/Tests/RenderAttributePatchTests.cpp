@@ -722,6 +722,7 @@ WR_TEST(testFontSizeZeroPatchMatchesRebuild) {
 // twidget edit 77: a class on <html> that rules read in an ancestor position is one patch over the document, its reach
 // walked once; a descendant's display that flips with it is replaced and placed.
 WR_TEST(testARootClassPatches) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     std::string page = "<!doctype html><html><head><style>body{margin:0} .dark p{color:#eee} .big b{display:block}</style>"
                        "</head><body>";
     for (int i = 0; i < 600; i++) {

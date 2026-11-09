@@ -1,0 +1,664 @@
+import Foundation
+import Postbox
+import SwiftSignalKit
+internal import TelegramApi
+import MtProtoKit
+
+// The core path's executors (the M2a plan's decisions 4–8, `docs/state-sync.md`, "The core path"): each performs one
+// effect of the account machine with today's code and feeds its answer back to the host that asked, on the queue: the
+// app's core (`Impl.core`) or the notification extension's (`Impl.extensionCore`, `standalonePollDifference`; its
+// read, request and difference commit are the extension's). They run only when the manager was built with
+// `useLeanSyncCore`; the old path never calls them. Every completion holds the host and the Impl weakly and hops to
+// the queue itself, as `runFetchDifference`'s does (Q13).
+
+extension AccountStateManager.Impl {
+    /// `readPollInputs`: the reads of `fetchAndApplyDifference(.mainApp)`, in its one transaction. The channels the
+    /// store owes a reset that another process recorded (another marker: the extension, an earlier launch, the old
+    /// path) go to the channel machine, each once (`askOwedChannelResets`), as the old path's poll hands them to the
+    /// coordinator; `ios_disable_parallel_channel_reset_v2`, the coordinator's key, has no coordinator here (M3).
+    func syncCoreReadPollInputs(_ host: SyncCoreHost, token: SyncCoreToken) {
+        if host.kind == .notificationExtension {
+            self.syncCoreReadExtensionPollInputs(host, token: token)
+            return
+        }
+        let queue = self.queue
+        let currentValidityMarker = self.currentValidityMarker
+        let read = self.postbox.transaction { transaction -> MainAppPollRead in
+            return MainAppPollRead(transaction: transaction, currentValidityMarker: currentValidityMarker)
+        }
+        host.inFlight(token).set(read.start(next: { [weak host] read in
+            queue.async {
+                guard let host else {
+                    return
+                }
+                let stored = read.state?.state
+                if host.kind == .mainApp, let state = read.state {
+                    host.askOwedChannelResets(state.invalidatedChannels.filter {
+                        $0.validityMarker != currentValidityMarker && $0.peerId.namespace == Namespaces.Peer.CloudChannel
+                    }.map { $0.peerId.id._internalGetInt64Value() })
+                }
+                let inputs = SyncCorePollInputs(stored: stored.map { SyncCoreAccountState($0) }, ptsTotalLimit: read.ptsTotalLimit.map { UInt64(clamping: $0) })
+                host.feed(.pollInputs(token: token, inputs: inputs))
+            }
+        }))
+    }
+
+    /// The extension's read (`fetchAndApplyDifference(.notificationExtension)`): it waits for an authorized record in
+    /// `stateView()` and reads the `pts_total_limit` (read again before every try, in `syncCoreSend`).
+    private func syncCoreReadExtensionPollInputs(_ host: SyncCoreHost, token: SyncCoreToken) {
+        let queue = self.queue
+        let postbox = self.postbox
+        let read = postbox.stateView()
+        |> mapToSignal { view -> Signal<AuthorizedAccountState, NoError> in
+            if let state = view.state as? AuthorizedAccountState {
+                return .single(state)
+            } else {
+                return .complete()
+            }
+        }
+        |> take(1)
+        |> mapToSignal { state -> Signal<(AuthorizedAccountState.State?, Int32?), NoError> in
+            return postbox.transaction { transaction -> (AuthorizedAccountState.State?, Int32?) in
+                return (state.state, currentPtsTotalLimit(transaction: transaction))
+            }
+        }
+        host.inFlight(token).set(read.start(next: { [weak host] stored, ptsTotalLimit in
+            queue.async {
+                let inputs = SyncCorePollInputs(stored: stored.map { SyncCoreAccountState($0) }, ptsTotalLimit: ptsTotalLimit.map { UInt64(clamping: $0) })
+                host?.feed(.pollInputs(token: token, inputs: inputs))
+            }
+        }))
+    }
+
+    /// `send`: getDifference (`requestDifference`, `.mainApp`, or the extension's `.notificationExtension` with the
+    /// limit read again before every try) or updates.getState, once; the core owns the retries (decision 8), so every
+    /// `MTRpcError` is fed as a definite answer.
+    func syncCoreSend(_ host: SyncCoreHost, token: SyncCoreToken, request: SyncCoreRequest) {
+        let queue = self.queue
+        switch request {
+        case let .getDifference(state, ptsTotalLimit):
+            let requested = state.authorized
+            let requestStartTime = CFAbsoluteTimeGetCurrent()
+            let network = self.network
+            let signal: Signal<Api.updates.Difference, MTRpcError>
+            if host.kind == .notificationExtension {
+                signal = self.postbox.transaction { transaction -> Int32? in
+                    return currentPtsTotalLimit(transaction: transaction)
+                }
+                |> castError(MTRpcError.self)
+                |> mapToSignal { ptsTotalLimit -> Signal<Api.updates.Difference, MTRpcError> in
+                    return requestDifference(network: network, from: requested, ptsTotalLimit: ptsTotalLimit, policy: .notificationExtension)
+                }
+            } else {
+                signal = requestDifference(network: network, from: requested, ptsTotalLimit: ptsTotalLimit.map { Int32(clamping: $0) }, policy: .mainApp)
+            }
+            host.inFlight(token).set(signal.start(next: { [weak host] difference in
+                logDifferenceAnswer(difference, requestPts: requested.pts, requestStartTime: requestStartTime)
+                queue.async {
+                    host?.feed(.answered(token: token, answer: syncCoreAnswer(difference)))
+                }
+            }, error: { [weak host] error in
+                queue.async {
+                    host?.feed(.answered(token: token, answer: syncCoreFailure(error)))
+                }
+            }))
+        case .getState:
+            let signal = self.network.request(Api.functions.updates.getState())
+            host.inFlight(token).set(signal.start(next: { [weak host] state in
+                queue.async {
+                    host?.feed(.answered(token: token, answer: syncCoreAnswer(state)))
+                }
+            }, error: { [weak host] error in
+                queue.async {
+                    host?.feed(.answered(token: token, answer: syncCoreFailure(error)))
+                }
+            }))
+        }
+    }
+
+    func syncCoreCommit(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreWritePlan) {
+        let plan = AccountStateManager.syncCorePlanForTesting?(plan) ?? plan
+        switch plan.origin {
+        case .batch:
+            self.syncCoreCommitBatch(host, token: token, plan: plan)
+        case .difference:
+            self.syncCoreCommitDifference(host, token: token, plan: plan)
+        case .initialState:
+            self.syncCoreCommitInitialState(host, token: token, plan: plan)
+        }
+    }
+
+    /// A pushed batch (decision 5): the snapshot over every group pushed (`initialStateWithUpdateGroups`), the guard
+    /// against its state, the plan's merges and its state written once, the plan's updates through
+    /// `finalStateWithUpdates`, then the replay in one transaction, as `runProcessBatch`. The machine decides what
+    /// follows; the executor reports the final state's own reason to poll (`forcesPoll`) and `discard`. The push's
+    /// channel part is the channel machine's (M3 Task 6): its spanned updates and `updateChannelPts` groups are not in
+    /// the plan, and the channels the batch would poll go to the channel machine once it is applied.
+    private func syncCoreCommitBatch(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreWritePlan) {
+        // The app stores first (M7b); the extension resolves inline, the thread-info stage once (A6, A7).
+        let references = host.referencePolicy
+        let openPeers = host.refsOpenPeers
+        let skeletons = host.kind == .mainApp ? host.refsSkeletons : nil
+        let postbox = self.postbox
+        let network = self.network
+        let accountPeerId = self.accountPeerId
+        let queue = self.queue
+        let replayer = self.replayer
+
+        var groups: [UpdateGroup] = []
+        for source in plan.sources {
+            if let box = source as? SyncCoreGroupsBox {
+                groups.append(contentsOf: box.groups)
+            }
+        }
+        let pushedGroups = groups
+        let guardState: AuthorizedAccountState.State?
+        switch plan.`guard` {
+        case let .state(s):
+            guardState = s.authorized
+        case .unguarded:
+            guardState = nil
+        case .noState:
+            assertionFailure("a batch plan guarded by no state")
+            guardState = nil
+        }
+        let merges = plan.merges.compactMap { $0 as? SyncCorePeersBox }
+        let updates: [Api.Update] = plan.updates.compactMap { ($0.content as? SyncCoreUpdateBox)?.update }
+        let polls = Atomic<Set<PeerId>>(value: Set())
+        // A channel the push's channel part names without a stored state is polled by the channel machine already
+        // (its updates cannot be sequenced): the batch's explicit poll of it would be a second one.
+        var pushedChannels = Set<PeerId>()
+        for group in pushedGroups {
+            for update in group.updates {
+                if let ranged = apiChannelUpdatePtsRange(update) {
+                    pushedChannels.insert(PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(ranged.channelId)))
+                }
+            }
+        }
+        let polledByChannels = Atomic<Set<PeerId>>(value: Set())
+        let plannedState = plan.state?.authorized
+        let updatesDate = plan.updatesDate.map(syncCoreValue)
+
+        // The snapshot is the account part's (M3's follow-up 2): the channel machine's updates and `updateChannelPts`
+        // groups are its own commits', over their own snapshots, which ask their explicit channel polls. A peer only
+        // they reference no longer rejects the account's part (`missingPeers`, a getDifference), nor do they feed its
+        // reply ids or chat-info resolves. The groups' users and chats stay: they are merged either way.
+        let accountGroups = pushedGroups.compactMap { group -> UpdateGroup? in
+            if case .updateChannelPts = group {
+                return nil
+            }
+            return group.withoutUpdates(where: syncCoreIsChannelUpdate)
+        }
+        let signal = initialStateWithUpdateGroups(postbox: postbox, groups: accountGroups)
+        |> mapToSignal { [weak self] snapshot -> Signal<SyncCoreCommitResult, NoError> in
+            if let guardState = guardState, snapshot.state != guardState {
+                Logger.shared.log("State", "SyncCoreHost: batch planned on \(guardState), stored \(snapshot.state)")
+                return .single(.rejected(found: SyncCoreAccountState(snapshot.state)))
+            }
+            let _ = polledByChannels.swap(pushedChannels.filter { snapshot.channelStates[$0] == nil })
+            var state = snapshot
+            for box in merges {
+                state.mergeChats(box.chats)
+                state.mergeUsers(box.users)
+            }
+            if let plannedState = plannedState {
+                state.updateState(plannedState)
+            }
+            return finalStateWithUpdates(accountPeerId: accountPeerId, postbox: postbox, network: network, state: state, updates: updates, shouldPoll: false, missingUpdates: false, shouldResetChannels: false, updatesDate: updatesDate, asyncResetChannels: nil, channelPolls: { peerIds in
+                let _ = polls.modify { $0.union(peerIds) }
+            }, references: references)
+            |> deliverOn(queue)
+            |> mapToSignal { finalState -> Signal<SyncCoreCommitResult, NoError> in
+                if !finalState.discard && !finalState.state.preCachedResources.isEmpty {
+                    for (resource, data) in finalState.state.preCachedResources {
+                        postbox.mediaBox.storeResourceData(resource.id, data: data)
+                    }
+                }
+                let removePossiblyDeliveredMessagesUniqueIds = self?.removePossiblyDeliveredMessagesUniqueIds ?? Dictionary()
+                return postbox.transaction { transaction -> SyncCoreCommitResult in
+                    if finalState.discard {
+                        return .discarded
+                    }
+                    guard let replayedState = replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction) else {
+                        return .rejected(found: syncCoreStoredState(transaction))
+                    }
+                    syncCoreAuditCommit(plannedState: plannedState, transaction: transaction)
+                    // What the stored messages reference and the store lacks becomes a persisted follow-up (M7b).
+                    syncCoreRegisterReferences(transaction: transaction, messages: syncCoreStoredMessages(state: finalState.state), openPeers: openPeers, skeletons: skeletons)
+                    return .applied(events: syncCoreEventsBox(AccountFinalStateEvents(state: replayedState)), forcesPoll: finalState.shouldPoll)
+                }
+            }
+        }
+        host.inFlight(token).set(signal.start(next: { [weak self, weak host] result in
+            queue.async {
+                guard let host else {
+                    return
+                }
+                host.feed(.committed(token: token, result: result))
+                if case .applied = result {
+                    let requested = polls.with { $0 }.subtracting(polledByChannels.with { $0 })
+                    if !requested.isEmpty {
+                        self?.syncCoreRequestChannelPolls(host, peerIds: requested)
+                    }
+                }
+            }
+        }))
+    }
+
+    /// A difference answer (decision 6): `applyDifferenceAnswer`'s steps, with the states found on a rejection: the
+    /// snapshot against the state the request was made from (the plan's guard), then the replay's own verification.
+    /// The channels the difference names for a reset are written as owed (`invalidatedChannels`, with this launch's
+    /// marker) in the replay's transaction, and the channel machine resets them as soon as the slice commits, beside the
+    /// chain's next slice (the owner, 2026-11-02: "Start after first slice", superseding M3 Task 6's chain-end rule); the
+    /// extension's at once, on its own core (Task 8). The extension's replay keeps the stored date
+    /// (`.verifiedKeepingStoredDate`).
+    private func syncCoreCommitDifference(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreWritePlan) {
+        guard case let .state(basis) = plan.`guard`, let box = plan.sources.first as? SyncCoreDifferenceBox else {
+            // `differencePlan` always sets both. Answered, so that the poll asks again instead of waiting for an
+            // answer that never comes (we never abandon syncing).
+            Logger.shared.log("State", "SyncCoreHost: a difference plan without its request's state or its answer")
+            host.feed(.committed(token: token, result: .rejected(found: nil)))
+            return
+        }
+        let postbox = self.postbox
+        let network = self.network
+        let accountPeerId = self.accountPeerId
+        let queue = self.queue
+        let replayer = self.replayer
+        let requestedFrom = basis.authorized
+        let difference = box.difference
+        let plannedState = plan.state?.authorized
+        let isExtension = host.kind == .notificationExtension
+        let references = host.referencePolicy
+        let openPeers = host.refsOpenPeers
+        let skeletons = isExtension ? nil : host.refsSkeletons
+        let replayPolicy = isExtension ? DifferencePolicy.notificationExtension.replayPolicy : DifferencePolicy.mainApp.replayPolicy
+        let currentValidityMarker = self.currentValidityMarker
+        let asked = Atomic<[(peerId: PeerId, pts: Int32?)]>(value: [])
+        let asyncResetChannels: ([(peer: Peer, pts: Int32?)]) -> Void = { peers in
+            let _ = asked.modify { current in
+                var current = current
+                for peer in peers where peer.peer.id.namespace == Namespaces.Peer.CloudChannel && !current.contains(where: { $0.peerId == peer.peer.id }) {
+                    current.append((peer.peer.id, peer.pts))
+                }
+                return current
+            }
+        }
+
+        let signal = initialStateWithDifference(postbox: postbox, difference: difference)
+        |> mapToSignal { [weak self] snapshot -> Signal<SyncCoreCommitResult, NoError> in
+            if snapshot.initialState.state != requestedFrom {
+                Logger.shared.log("State", "pollDifference initial state \(requestedFrom) != current state \(snapshot.initialState.state)")
+                return .single(.rejected(found: SyncCoreAccountState(snapshot.initialState.state)))
+            }
+            return finalStateWithDifference(accountPeerId: accountPeerId, postbox: postbox, network: network, state: snapshot, difference: difference, asyncResetChannels: asyncResetChannels, references: references, raisesTooLongChannels: false)
+            |> deliverOn(queue)
+            |> mapToSignal { finalState -> Signal<SyncCoreCommitResult, NoError> in
+                if !finalState.state.preCachedResources.isEmpty {
+                    for (resource, data) in finalState.state.preCachedResources {
+                        postbox.mediaBox.storeResourceData(resource.id, data: data)
+                    }
+                }
+                let removePossiblyDeliveredMessagesUniqueIds = self?.removePossiblyDeliveredMessagesUniqueIds ?? Dictionary()
+                return postbox.transaction { transaction -> SyncCoreCommitResult in
+                    guard let replayedState = replayer.applyReplay(finalState, policy: replayPolicy, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction) else {
+                        return .rejected(found: syncCoreStoredState(transaction))
+                    }
+                    syncCoreAuditCommit(plannedState: plannedState, transaction: transaction)
+                    // What the stored messages reference and the store lacks becomes a persisted follow-up (M7b; the
+                    // extension's, what its inline resolve left, A6).
+                    syncCoreRegisterReferences(transaction: transaction, messages: syncCoreStoredMessages(state: finalState.state), openPeers: openPeers, skeletons: skeletons)
+                    let owed = asked.with { $0 }
+                    if !owed.isEmpty, let state = transaction.getState() as? AuthorizedAccountState {
+                        var invalidatedChannels = state.invalidatedChannels.filter { record in !owed.contains(where: { $0.peerId == record.peerId }) }
+                        for channel in owed {
+                            invalidatedChannels.append(AuthorizedAccountState.InvalidatedChannel(peerId: channel.peerId, pts: channel.pts, validityMarker: currentValidityMarker))
+                        }
+                        transaction.setState(state.withInvalidatedChannels(invalidatedChannels))
+                    }
+                    // The difference paths replay whatever the final state's flags say (Q10).
+                    return .applied(events: syncCoreEventsBox(AccountFinalStateEvents(state: replayedState)), forcesPoll: false)
+                }
+            }
+        }
+        host.inFlight(token).set(signal.start(next: { [weak host] result in
+            queue.async {
+                guard let host else {
+                    return
+                }
+                if case .applied = result {
+                    host.chainEndPts = plannedState?.pts
+                    let channelIds = asked.with { $0 }.map { $0.peerId.id._internalGetInt64Value() }
+                    if isExtension {
+                        host.resetChannelsNow(channelIds)
+                    } else {
+                        host.askChannelResets(channelIds, tops: syncCoreChannelTooLongTops(difference))
+                    }
+                }
+                host.feed(.committed(token: token, result: result))
+            }
+        }))
+    }
+
+    /// updates.getState's answer, written into the stored record (`changedState`) when it has no inner state yet, as
+    /// the old path's poll does; a record that has one by now (another writer) or no record is not written.
+    private func syncCoreCommitInitialState(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreWritePlan) {
+        guard let plannedState = plan.state?.authorized else {
+            // `initialStatePlan` always sets it; answered as a difference plan without its guard is.
+            Logger.shared.log("State", "SyncCoreHost: an initial-state plan without its state")
+            host.feed(.committed(token: token, result: .rejected(found: nil)))
+            return
+        }
+        let queue = self.queue
+        let signal = self.postbox.transaction { transaction -> SyncCoreCommitResult in
+            guard let currentState = transaction.getState() as? AuthorizedAccountState else {
+                return .rejected(found: nil)
+            }
+            if let stored = currentState.state {
+                return .rejected(found: SyncCoreAccountState(stored))
+            }
+            transaction.setState(currentState.changedState(plannedState))
+            return .applied(events: nil, forcesPoll: false)
+        }
+        host.inFlight(token).set(signal.start(next: { [weak host] result in
+            queue.async {
+                host?.feed(.committed(token: token, result: result))
+            }
+        }))
+    }
+
+    /// `replayPrebuilt`: `runReplayPrebuilt`'s replay; the caller's completion runs after the answer is fed,
+    /// whatever the replay came to.
+    func syncCoreReplayPrebuilt(_ host: SyncCoreHost, token: SyncCoreToken, box: SyncCorePrebuiltBox) {
+        let finalState = box.finalState
+        if !finalState.state.preCachedResources.isEmpty {
+            for (resource, data) in finalState.state.preCachedResources {
+                self.postbox.mediaBox.storeResourceData(resource.id, data: data)
+            }
+        }
+        let queue = self.queue
+        let replayer = self.replayer
+        let removePossiblyDeliveredMessagesUniqueIds = self.removePossiblyDeliveredMessagesUniqueIds
+        let signal = self.postbox.transaction { transaction -> SyncCoreCommitResult in
+            guard let replayedState = replayer.applyReplay(finalState, policy: .verified, removePossiblyDeliveredMessagesUniqueIds: removePossiblyDeliveredMessagesUniqueIds, transaction: transaction) else {
+                return .rejected(found: syncCoreStoredState(transaction))
+            }
+            return .applied(events: syncCoreEventsBox(AccountFinalStateEvents(state: replayedState)), forcesPoll: false)
+        }
+        host.inFlight(token).set(signal.start(next: { [weak host] result in
+            queue.async {
+                guard let host else {
+                    return
+                }
+                host.feed(.committed(token: token, result: result))
+                box.completion()
+            }
+        }))
+    }
+
+    /// `waitBeforeReset n`: `AccountStateManager.consecutiveResetDelay(n)`, held where the old path holds its delayed
+    /// reset (`accountResetDisposable`, disposed only in `deinit`); no wait for the first reset in a row.
+    func syncCoreWaitBeforeReset(_ host: SyncCoreHost, token: SyncCoreToken, n: UInt64) {
+        let count = Int(clamping: n)
+        host.resetCount = count
+        let resetDelay = AccountStateManager.consecutiveResetDelay(count)
+        if resetDelay > 0.0 {
+            Logger.shared.log("State", "differenceTooLong: reset \(count) in a row in this cycle, waiting \(resetDelay) s first")
+            self.accountResetDisposable.set((Signal<Never, NoError>.complete()
+            |> delay(resetDelay, queue: self.queue)).start(completed: { [weak host] in
+                host?.feed(.timerFired(token: token))
+            }))
+        } else {
+            host.feed(.timerFired(token: token))
+        }
+    }
+
+    /// `resetAccount pts`: `_internal_resetAccountState`, held in `accountResetDisposable`, never lowering a stored pts
+    /// another writer moved past `pts` (D-e); then the stored state is read for the machine's projection, and each
+    /// channel the reset's write moved is the channel machine's `storeChanged` (M3's follow-up 4): it polls from there.
+    func syncCoreResetAccount(_ host: SyncCoreHost, token: SyncCoreToken, pts: UInt64) {
+        let replyPts = syncCoreValue(pts)
+        Logger.shared.log("State", "SyncCoreHost: reset \(host.resetCount) to pts \(replyPts)")
+        let postbox = self.postbox
+        let queue = self.queue
+        let moved = Atomic<Set<PeerId>>(value: Set())
+        let chatListResetEpoch = self.chatListResetEpoch
+        let openPeers = host.refsOpenPeers
+        let skeletons = host.refsSkeletons
+        let reset = _internal_resetAccountState(postbox: postbox, network: self.network, accountPeerId: self.accountPeerId, pts: replyPts, keepsHigherStoredPts: true, wroteChannels: { channels in
+            // Inside the reset's transaction, which rebuilt the chat-list holes: a page sent before it writes nothing.
+            let _ = moved.swap(channels)
+            let _ = chatListResetEpoch.modify { $0 + 1 }
+        }, registerReferences: SyncCoreHost.storesFirst ? { transaction, messages in
+            // The page is stored first; what it references is a follow-up (M7b).
+            syncCoreRegisterReferences(transaction: transaction, messages: messages, openPeers: openPeers, skeletons: skeletons)
+        } : nil)
+        self.accountResetDisposable.set((reset
+        |> deliverOn(queue)).start(completed: { [weak self, weak host] in
+            guard let self else {
+                return
+            }
+            let channels = moved.with { $0 }
+            self.accountResetDisposable.set(postbox.transaction { transaction -> (AuthorizedAccountState.State?, [(PeerId, SyncCoreChannelState?)]) in
+                let stored = (transaction.getState() as? AuthorizedAccountState)?.state
+                let states = channels.map { peerId in
+                    (peerId, (transaction.getPeerChatState(peerId) as? ChannelState).map(SyncCoreChannelState.init))
+                }
+                return (stored, states)
+            }.start(next: { [weak self, weak host] stored, states in
+                queue.async {
+                    guard let host else {
+                        return
+                    }
+                    host.feed(.resetDone(token: token, stored: stored.map { SyncCoreAccountState($0) }))
+                    for (peerId, state) in states where peerId.namespace == Namespaces.Peer.CloudChannel {
+                        host.feedChannel(.storeChanged(channel: SyncCoreChannelId(peerId.id._internalGetInt64Value()), stored: state))
+                    }
+                    // The reset rebuilt the chat list: the first page is read again (M7).
+                    self?.syncCorePriorityReadFirstPage(host)
+                }
+            }))
+        }))
+    }
+
+    /// `dispatch`: `runDispatchEvents`, with the delivered incoming ids for the barriers.
+    func syncCoreDispatch(_ host: SyncCoreHost, token: SyncCoreToken, events: AccountFinalStateEvents) {
+        let completed: () -> Void = { [weak self, weak host] in
+            guard let self else {
+                return
+            }
+            self.eventHub.dispatchAfterNotificationMessages(events)
+            if let updatedQts = events.updatedQts {
+                self.appliedQtsPromise.set(.single(updatedQts))
+            }
+            let incoming: SyncCoreIncomingBox? = events.addedIncomingMessageIds.isEmpty ? nil : SyncCoreIncomingBox(messageIds: events.addedIncomingMessageIds)
+            host?.feed(.dispatched(token: token, incoming: incoming))
+        }
+        self.eventHub.dispatch(events, completed: completed)
+    }
+
+    /// `endChain`: the resets the chain's slices started (each as its slice committed, `askChannelResets`) that still
+    /// run take the chain's end, and the account waits for the channel machine's context to settle (`resetsSettled` →
+    /// `channelResetsEnded`); the events stay the machine's until then.
+    func syncCoreEndChain(_ host: SyncCoreHost, token: SyncCoreToken, events: AccountFinalStateEvents) {
+        let taken = host.chainEndTaken()
+        let endPts = host.chainEndPts.map { "\($0)" } ?? "none"
+        Logger.shared.log("State", "SyncCoreHost: chain ended, pts \(endPts), channel resets running \(taken)")
+        host.chainEndPts = nil
+        host.feed(.chainEnded(token: token, taken: taken))
+    }
+
+    /// `probe`: the barrier's `help.test` round trip (`runStateBarrier`); an error passes too.
+    func syncCoreProbe(_ host: SyncCoreHost, token: SyncCoreToken) {
+        let signal = self.network.request(Api.functions.help.test())
+        |> deliverOn(self.queue)
+        host.inFlight(token).set(signal.start(error: { [weak host] _ in
+            host?.feed(.probed(token: token))
+        }, completed: { [weak host] in
+            host?.feed(.probed(token: token))
+        }))
+    }
+
+    /// `status`: `isUpdating`, and at a cycle's end `significantStateUpdateCompleted`, as `finishPollCycle`.
+    func syncCoreStatus(_ status: SyncCoreSyncStatus) {
+        switch status {
+        case .catchingUp:
+            self.currentIsUpdatingValue = true
+        case .idle:
+            self.currentIsUpdatingValue = false
+            self.eventHub.notifySignificantStateUpdateCompleted()
+        }
+    }
+
+    /// The priority machine's status (M7 decision 4): `chatListCurrent` ends the "Updating…" title on the core path
+    /// (`AccountStateManager.isUpdatingChatList`); every other `isUpdating` consumer still waits for `idle`.
+    func syncCorePriorityStatus(_ status: SyncCorePriorityStatus) {
+        switch status {
+        case .catchingUp:
+            self.currentChatListCatchingUp = true
+        case .chatListCurrent, .idle:
+            self.currentChatListCatchingUp = false
+        }
+    }
+
+    /// The first page (M7 decision 5): the root list's top 20 entries as the store holds them, their channels, and
+    /// whether a chat-list hole lies above the 20th (after a fresh login or an account reset the top is a hole).
+    /// `thenChainEnded`: the chain's end, fed after the page (`endChain`), unless a newer chain started (by the host's
+    /// count of chains).
+    func syncCorePriorityReadFirstPage(_ host: SyncCoreHost, thenChainEnded: Int? = nil) {
+        let queue = self.queue
+        let _ = (self.postbox.transaction { transaction -> ([SyncCoreFirstPageEntry], Bool) in
+            return syncCoreFirstPage(transaction)
+        }).start(next: { [weak host] entries, holeAbove in
+            queue.async {
+                host?.priorityFirstPageRead(entries: entries, holeAbove: holeAbove, thenChainEnded: thenChainEnded)
+            }
+        })
+    }
+
+    /// The foreground's read (decision 4): the stored state, for the machine's projection.
+    func syncCoreReadStoredState(_ host: SyncCoreHost) {
+        let queue = self.queue
+        let _ = (self.postbox.transaction { transaction -> AuthorizedAccountState.State? in
+            return (transaction.getState() as? AuthorizedAccountState)?.state
+        }).start(next: { [weak host] stored in
+            queue.async {
+                host?.feed(.storeChanged(stored: stored.map { SyncCoreAccountState($0) }))
+            }
+        })
+    }
+}
+
+/// The first page's size: the root list's top 20 entries.
+let syncCoreFirstPageSize = 20
+
+/// A root list entry of the first page as the store holds it: its chat and its index (pinned chats rank first).
+struct SyncCoreFirstPageEntry: Equatable {
+    let peerId: PeerId
+    let index: ChatListIndex
+}
+
+/// A channel's newest message as an `updateChannelTooLong` carries it (flags.1: `last_msg_id`, `last_msg_date`).
+struct SyncCoreChannelTop: Equatable {
+    let id: Int32
+    let date: Int32
+}
+
+/// The tops the difference's `updateChannelTooLong`s carry, by channel id (one without flags.1 carries none).
+func syncCoreChannelTooLongTops(_ difference: Api.updates.Difference) -> [Int64: SyncCoreChannelTop] {
+    let updates: [Api.Update]
+    switch difference {
+    case let .difference(data):
+        updates = data.otherUpdates
+    case let .differenceSlice(data):
+        updates = data.otherUpdates
+    case .differenceEmpty, .differenceTooLong:
+        updates = []
+    }
+    var tops: [Int64: SyncCoreChannelTop] = [:]
+    for update in updates {
+        if case let .updateChannelTooLong(data) = update, let id = data.lastMsgId, let date = data.lastMsgDate {
+            tops[data.channelId] = SyncCoreChannelTop(id: id, date: date)
+        }
+    }
+    return tops
+}
+
+/// The first page's channels (M7a): the store's top entries merged with the channels the current catch-up named too
+/// long, each placed by the top its `updateChannelTooLong` carried (a stored one by the later of that and its stored
+/// index, so a pinned chat keeps its place), and the channels among the first `size` of that. The named channel's
+/// message is not stored until its reset, so its place is the server's word, kept in memory only. One whose update
+/// carried no top (an older server) is on the page whatever its place, as M7a's stopgap had every named channel (the
+/// owner, 2026-11-02: "For now we should play it safe").
+func syncCoreRankedFirstPage(store: [SyncCoreFirstPageEntry], named: [UInt64], tops: [UInt64: SyncCoreChannelTop], size: Int = syncCoreFirstPageSize) -> [UInt64] {
+    var ranked: [(peerId: PeerId, index: ChatListIndex)] = store.map { ($0.peerId, $0.index) }
+    var unranked: [UInt64] = []
+    for id in named {
+        guard let top = tops[id] else {
+            unranked.append(id)
+            continue
+        }
+        let peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(Int64(bitPattern: id)))
+        let index = ChatListIndex(pinningIndex: nil, messageIndex: MessageIndex(id: MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: top.id), timestamp: top.date))
+        if let i = ranked.firstIndex(where: { $0.peerId == peerId }) {
+            ranked[i].index = max(ranked[i].index, index)
+        } else {
+            ranked.append((peerId, index))
+        }
+    }
+    ranked.sort(by: { $0.index > $1.index })
+    var channels: [UInt64] = ranked.prefix(size).compactMap { entry -> UInt64? in
+        guard entry.peerId.namespace == Namespaces.Peer.CloudChannel else {
+            return nil
+        }
+        return UInt64(bitPattern: entry.peerId.id._internalGetInt64Value())
+    }
+    for id in unranked where !channels.contains(id) {
+        channels.append(id)
+    }
+    return channels
+}
+
+/// The root list's top `size` entries (pinned chats first, then by index) with their indices, and whether a chat-list
+/// hole lies above the last of them (any hole, when the list has fewer). A chat whose peer the store lacks keeps its
+/// place (M7a's left-open note; the owner, 2026-11-03: "Then do the deferred core items"): before, the page came up
+/// one short and any hole counted as above it, so that catch-up ended only at the cap.
+func syncCoreFirstPage(_ transaction: Transaction, size: Int = syncCoreFirstPageSize) -> ([SyncCoreFirstPageEntry], Bool) {
+    let (indices, holeAmong) = transaction.getTopChatListIndices(groupId: .root, count: size)
+    let entries = indices.map { SyncCoreFirstPageEntry(peerId: $0.messageIndex.id.peerId, index: $0) }
+    let holeAbove: Bool
+    if holeAmong {
+        holeAbove = true
+    } else if entries.count < size {
+        holeAbove = !transaction.allChatListHoles(groupId: .root).isEmpty
+    } else if let last = entries.last {
+        holeAbove = transaction.allChatListHoles(groupId: .root).contains(where: { ChatListIndex(pinningIndex: nil, messageIndex: $0.index) > last.index })
+    } else {
+        holeAbove = false
+    }
+    return (entries, holeAbove)
+}
+
+private func syncCoreStoredState(_ transaction: Transaction) -> SyncCoreAccountState? {
+    return ((transaction.getState() as? AuthorizedAccountState)?.state).map { SyncCoreAccountState($0) }
+}
+
+/// nil for no events: the machine queues no delivery for them, as `insertDispatchEvents` does not.
+private func syncCoreEventsBox(_ events: AccountFinalStateEvents) -> SyncCoreEventsBox? {
+    if events.isEmpty {
+        return nil
+    }
+    return SyncCoreEventsBox(events: events)
+}
+
+/// The runtime audit (spec section 8), DEBUG only: an applied commit wrote exactly the state the machine planned.
+private func syncCoreAuditCommit(plannedState: AuthorizedAccountState.State?, transaction: Transaction) {
+    #if DEBUG
+    if let plannedState = plannedState {
+        let stored = (transaction.getState() as? AuthorizedAccountState)?.state
+        if stored != plannedState {
+            assertionFailure("SyncCoreHost: the commit stored \(String(describing: stored)), the core planned \(plannedState)")
+        }
+    }
+    #endif
+}

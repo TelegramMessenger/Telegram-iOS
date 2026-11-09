@@ -412,7 +412,9 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   profile 1's types and the placeholder (V4), and refuses and counts everything else, and `RenderHost` is never handed
   a URL, only the decoded bytes of an accepted image; the placeholder is the one SVG it is ever handed. Nothing in the runtime or the libraries compiled into it opens a URL, a file or a socket:
   `testNoIOInTheRuntime` scans 313 source files for it (a text scan, not a proof: its known gaps are in M1b's carry-over, in `feature/message-widgets`' history),
-  `testAttackCorpusLoadsNothing` runs the 110 attack documents and `testLoadsAreRefused` pins each path. The fork's SVG
+  `testAttackCorpusLoadsNothing` runs every attack document (and checks that `regexp-delete-recompile`'s replace used
+  the recompiled pattern: QuickJS's RegExp deletion fix, widget-sandbox v0.6.1) and `testLoadsAreRefused` pins each
+  path. The fork's SVG
   painter never loads an `<image>` (`testAttackCorpusLoadsNothing` prints that a nested `data:` image is not decoded).
 - **The tree is plain data and outlives its document.** A `LayerTree` holds no `Node*`, no litehtml pointer and no
   `uint_ptr` handle; fonts and images are held by `std::shared_ptr` and every paint argument is copied. Published, it
@@ -513,7 +515,7 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   own width) and the height. A size change, or a publish that changed everything, answers nil, everything.
 - **Layout queries** (V3, `Sources/DOM/Geometry.cpp`, `IDL/cssom-view.webidl`): `getBoundingClientRect`,
   `getClientRects` (`DOMRect`, `DOMRectList`), the client and scroll sizes (nothing scrolls: `scrollTop`/`scrollLeft`
-  read 0 and ignore writes), `HTMLElement`'s offsets, `document.elementFromPoint` and `innerWidth`/`innerHeight` (the
+  read 0, and their writes and `scroll()`/`scrollTo()`/`scrollBy()` change nothing but count one operation each, v0.6.0), `HTMLElement`'s offsets, `document.elementFromPoint` and `innerWidth`/`innerHeight` (the
   layout width and the document's height: a widget has no viewport). Each flushes what is pending
   (`RenderTree::flushForQuery`) and reads the published layout (`borderBox`, `clientRects`, `nodeAt`, `boxMetrics`).
   The flush runs in a query render scope: its CPU time is the task's layout-query time, kept out of the slice and
@@ -1289,10 +1291,10 @@ reader select of the published layout, built on the widget's queue while its bub
 | Animation events | 4,096 per frame | `AnimationState.h` `kMaxQueuedEvents` | dropped | the reference's `MAX_EVENTS_PER_FRAME` |
 | URL input and href | 1,048,576 UTF-16 code units | `URLParser.h` `kMaxURLLength` | the URL fails to parse (`TypeError`); a setter that would pass it leaves the URL as it was | bounds the parser's native strings (browsers cap near 2 MiB); a stored href always parses back |
 | Widget source | none since V1: the client adds no size check of its own (widget-sandbox v0.1.0, tgw-format.md; integration.md, "The widget payload": the server bounds it); the parse's count limits (above) and the memory limit guard the runtime (`WRSessionTests.testALargeSourceIsNotRefused`); the parse runs outside any slice | `WRSession bootWithSource:`, `ParseLimits` | — | M1d's 256 KiB `kMaxSourceBytes` removed; the parse's work ceiling went with the work units (2026-10-30) |
-| A task's CPU slice | 500 ms of the widget thread's CPU (`cpuLimitMs`) for a boot task (each boot script and the load their own; the parse and the first flush are not the widget's) and otherwise min(500 ms, max(what the JS quota has left, 50 ms)); a wall-clock backstop of max(10 × slice, 5 s) | `wr::CpuLimits`, `MessageWidgetCpuLimits.product`, `Runtime::beginSlice`, `Runtime::interrupt`, the vendored `twidget::CpuBudget::decide` | a stop, `StopReason::Cpu`: "CPU limit exceeded: more than 500 ms of continuous execution (<where>)", naming the quota when it shrank the slice | widget-sandbox v0.3.0's `cpuLimitMs`, the same in every build and under both policies |
-| JS quota | 300 ms of the widget's JS per 1,000 ms window (`cpuQuotaMs`, `cpuQuotaWindowMs`), in ten buckets; our renderer's time is not JS | `EventLoop` (`m_jsBudget`), `twidget::CpuBudget` | deferrable tasks (timer, frame, viewport, resize, theme, bridge) wait apart until the retry time, in order, frames collapsed into one, none dropped; boot, events and visibility run; `cpu-throttled` at most once a second. `cpuKillAfterMs` 0: throttling never stops a widget | `cpuQuotaMs`, `cpuQuotaWindowMs`, `cpuKillAfterMs` |
+| A task's CPU slice | 500 ms of the widget thread's CPU (`cpuLimitMs`) for every task, whatever the JS quota has left (widget-sandbox v0.6.0; until then min(500 ms, max(quota left, 50 ms)) but for a boot task); a wall-clock backstop of max(10 × slice, 5 s) | `wr::CpuLimits`, `MessageWidgetCpuLimits.product`, `Runtime::beginSlice`, `Runtime::interrupt`, the vendored `twidget::CpuBudget::decide` | a stop, `StopReason::Cpu`: "CPU limit exceeded: more than 500 ms of continuous execution (<where>)" | widget-sandbox's `cpuLimitMs`, the same in every build and under both policies |
+| JS quota | 300 ms of the widget's JS per 1,000 ms window (`cpuQuotaMs`, `cpuQuotaWindowMs`), in ten buckets; time a task spends past it is a debt of at most one more quota, paid into the window as its buckets leave (v0.6.0); our renderer's time is not JS | `EventLoop` (`m_jsBudget`), `twidget::CpuBudget` | deferrable tasks (timer, frame, viewport, resize, theme, bridge) wait apart until the retry time, in order, frames collapsed into one, none dropped; boot, events and visibility run; `cpu-throttled` at most once a second. `cpuKillAfterMs` 0: throttling never stops a widget | `cpuQuotaMs`, `cpuQuotaWindowMs`, `cpuKillAfterMs` |
 | Main-thread window | 100 ms per window (`mainThreadQuotaMs`) of the step's layout-query time plus 0.025 ms an operation and 0.002 ms a canvas command (`CpuBudget::opsCostMs`); our renderer's other flushes are charged to no window | `EventLoop::endStep` (`m_hostBudget`) | as the JS quota: deferrable tasks wait | `mainThreadQuotaMs`, upstream's `opsCostMs` |
-| Layout queries | 100 ms of a task's layout-query flushes | `Runtime::queryBudgetSpent` (`kQueryBudgetMs`), `layoutForQuery` | a stop, `StopReason::LayoutQuery`: "Layout query limit exceeded: host queries blocked the renderer for more than 100 ms in one <kind> task (<where>)" | upstream's `queryBudgetMs` |
+| Layout queries | 128 per task, counted as upstream's shim counts round trips (an answer cached by question until the next operation: `Runtime::countQuery`; at most 4,096 cached questions, `kMaxQueryAnswers`, as they live outside the heap), and 1,000 ms of their flushes' time (v0.6.0; 100 ms of time before) | `Runtime::queryLimitHit` (the vendored `CpuBudget::queryLimitHit`), `layoutForQuery` | a stop, `StopReason::LayoutQuery`: "Layout query limit exceeded: more than 128 layout queries in one <kind> task (<where>)" or "… host queries blocked the renderer for more than 1000 ms in one <kind> task (<where>)" | upstream's `queryLimitHit`, `queryLimitReason` |
 | Steps per core task | 256 | `MessageWidgetCore.maximumStepsPerTask`, `drain` | the rest runs at the next wake; a step the CPU windows defer ends the drain | a widget that keeps a task runnable cannot hold its thread: a drain (and the boot's loop) stops once a slice of CPU (`cpuLimitMs`) is spent, whatever its steps' kinds |
 | Memory, stack | 8 MiB (compat 64 MiB), 1 MiB | `WRSession` from `Limits::memoryBytes` | a memory stop is fatal: the runtime goes, the last tree stays | widget-sandbox v0.3.0's `memoryLimitBytes` |
 | Tap slop | 8 CSS px on either axis | `Taps.h` `kTapSlop` | the move is not delivered; once past it, no click | the old renderer's |
@@ -1304,12 +1306,14 @@ reader select of the published layout, built on the widget's queue while its bub
 | Text value | 32,768 UTF-16 units (compat 65,536): a Text's data, a text attribute (`alt label placeholder title value`, `data-*`, `aria-*`), the strings of a `style` or a sheet, a canvas string, a Path2D's data | `Limits::textValueUnits`, `Builder.h` `renderTextFit`, `LimitStops.h` | strict: the widget stops ("Text limit exceeded: a text value of N characters (max 32768)"); compat: the Text renders nothing (`text-node`), the attribute or style is left out (`text-budget`) | widget-sandbox v0.3.0's `maxText` |
 | Document text | 49,152 UTF-16 units (compat 262,144), of which 8,192 complex-script (>= U+0590) | `Limits::textBudgetUnits`, `kComplexTextBudgetUnits` | strict: a stop ("…the document's text is over 49152 characters"); compat, and complex script under both: what does not fit in tree order renders nothing (`text-budget`) | `textBudget`, `complexTextBudget` |
 | Attribute value | 8,192 UTF-16 units, any attribute, an inline style included (compat: none) | `Limits::attributeUnits`, `Builder.cpp` `scanAttributes` | a stop ("Attribute limit exceeded: …") | `maxAttr` |
-| Operations per batch | 10,000 (compat: none), counted as upstream's shim sends a flush's difference (capture.ts): a node's first insertion 2, a later insertion or removal 1, a move (removed and inserted in one batch) 1 in all, an attribute or a text changed in a batch 1 however often, a property of an inline style added before the batch set or removed through the CSSOM 1 per property (a style added in the batch, `cssText` and `setAttribute('style')` 1 in all), nothing for a node first inserted in the same batch, a removal from a tree outside the document (a fragment's, a detached element's) nothing, a sole text replaced by a new one (`textContent`, `replaceChildren` with a string) 1, each canvas drawn on 1; a batch is a task, a frame, or what a layout query flushes | `Runtime::addOps`, `Node::countsChange`, `m_announcedBatch`, `m_removedBatch`, `replaceAllChildren`, `CSSStyleDeclaration::countPropertyChange`, `EventLoop` | a stop ("Ops limit exceeded: N operations in one batch (max 10000)") | `maxOps` (upstream counts its wire batches; ours are the same points) |
+| Operations per batch | 10,000 (compat: none), counted as upstream's shim sends a flush's difference (capture.ts): a renderer call (`scrollTo`, `scrollBy`, `scroll`, the scroll offsets' setters, pointer capture, ResizeObserver's observe and unobserve) 1 (v0.6.0), a node's first insertion 2, a later insertion or removal 1, a move (removed and inserted in one batch) 1 in all, an attribute or a text changed in a batch 1 however often, a property of an inline style added before the batch set or removed through the CSSOM 1 per property (a style added in the batch, `cssText` and `setAttribute('style')` 1 in all), nothing for a node first inserted in the same batch, a removal from a tree outside the document (a fragment's, a detached element's) nothing, a sole text replaced by a new one (`textContent`, `replaceChildren` with a string) 1, each canvas drawn on 1; a batch is a task, a frame, or what a layout query flushes | `Runtime::addOps`, `Node::countsChange`, `m_announcedBatch`, `m_removedBatch`, `replaceAllChildren`, `CSSStyleDeclaration::countPropertyChange`, `EventLoop` | a stop ("Ops limit exceeded: N operations in one batch (max 10000)") | `maxOps` (upstream counts its wire batches; ours are the same points) |
 | CSS rules, `@keyframes` | 400 and 32 over the applied sheets, as written (compat: none); judged by the boot's build, and after it by every patch whose sheets change, over all the applied sheets in tree order (`RenderTree::planSheets`) | `Render/CSSRuleCount.cpp` (a port of upstream's `countCssRules`), `Builder.cpp` | a stop | `maxCssRules`, `maxKeyframes` |
-| Canvas commands | 10,000 to one canvas in one batch (compat 400,000) | `CanvasContext2D` `command` | `RangeError("Canvas limit exceeded: …")` (compat: dropped) | `maxCanvasCmds` |
+| Canvas commands | 4,000 to one canvas in one batch (compat 400,000; 10,000 before v0.6.0) | `CanvasContext2D` `command` | `RangeError("Canvas limit exceeded: …")` (compat: dropped) | `maxCanvasCmds` |
 | Canvas pixels | the connected canvases' width × height together, 2048² (compat: the bitmap allocator's own cap); judged by a walk of the whole document: the boot's build, and after it the cut walk, where a canvas in a new subtree or a canvas resized sends its patch (`Builder.cpp` refuses one outside the walk) | `Builder.cpp` `m_canvasPixels`, `RenderTree.cpp` ("a canvas's size changed") | a stop ("Canvas limit exceeded: canvases of N pixels together (max 4194304)") | `maxCanvasPixels` |
 | A `data:` image's pixels | 1024² as its header claims (PNG, GIF, WebP, JPEG read from the decoded start), under both policies | `Host/DataImageSize.cpp`, `CSSPolicy` `imageSource` | the 48 px placeholder; unreadable bytes are a broken image | `MAX_IMAGE_PIXELS` (upstream's constant) |
-| Nodes (V4) | 50,000: the document node, every element, Text and Comment, rendered or not, a `<script>`'s children aside | `kMaxRenderNodes` | the walk stops (`nodes`) | profile 1 `MAX_NODES` |
+| Nodes (V4) | 50,000: the document node, every element, Text and Comment, rendered or not, a `<script>`'s children aside (the render walk's bound; compat's only node cap) | `kMaxRenderNodes` | the walk stops (`nodes`) | profile 1 `MAX_NODES` |
+| Document nodes (v0.6.0) | 2,000 elements, Texts and Comments in the document (a `<script>`'s Text included, the doctype not), compared when a batch is applied, before it is rendered (compat: none) | `Limits::documentNodes`, `RenderTree::checkDocumentNodes` (a walk, again only after operations) | a stop ("Node limit exceeded: N nodes in the document (max 2000)"); the published tree stays | `MAX_DOCUMENT_NODES` (`checkTotals`) |
+| Heavy boxes (v0.6.0) | 16 boxes with a blurred box-shadow, a filter, a backdrop-filter or opacity below 1 (a disabled or pressed `<button>`'s opacity aside), or a running animation of one of them; of them 2 with backdrop-filter (compat: not counted) | `Render/PaintPolicy` (the rule, ported), `PaintLedger`, `RenderTree::countPaint` | a stop ("Paint limit exceeded: 17 boxes with shadows, filters or transparency (max 16)" / "… N boxes with backdrop-filter (max 2)", the `paint-limit` / `backdrop-limit` diagnostic); the frame that passed it is the frozen one, drawn without the effects | `PAINT_HEAVY_BOXES`, `PAINT_BACKDROP_BOXES` (paint-policy.ts) |
 | A refused `<img src>` (V4) | the 48 × 48 placeholder, `twplaceholder:` | `WidgetContainer::kPlaceholderURL`, `placeholderSVG` | — | the reference's placeholder; the element loads at 48 × 48 |
 | `matchMedia` query (V4) | 1,024 UTF-16 units as written | `MediaQueries.h` `kMaxMatchMediaUnits` | `matches` is false | the reference host's query length |
 | A math function (fidelity) | a tree of at most 64 nodes; 32 arguments to `min()`, `max()` or `clamp()`; nesting to 16 | `calc_node::max_nodes` (twidget edit 48) | the declaration is invalid, so not applied | a cached declaration's one tree is evaluated for every element it styles at every layout, inside a flush that nothing interrupts, and a `var()` splice can make one declaration as large as the style budget |
@@ -1664,6 +1668,47 @@ shown in the window, and the top-up offered for a short balance (§5.13).
    settles); this runtime is the shim and the glue in one, so it refuses the call where it is made, reading at most 256
    values.
 
+## Divergences from widget-sandbox v0.6.0 (for the maintainers)
+
+v0.6.0 (2026-11-02, the launch's limits) is followed as the maintainer's notes ask, with these differences. Each was a
+ruling of the plan's (`docs/superpowers/plans/2026-11-02-message-widgets-v0.6.0.md`).
+
+1. **No bundles, so no stamp.** This client runs none of upstream's bundles or glue, so `VERSION.json`'s stamp check
+   (`bundle-mismatch`) has nothing to check. `VersionTests` checks instead that the vendored `twidget::version`,
+   `sdk_policy.h`'s profile and the runtime's `TelegramWidget.profile` agree with `VERSION.json`.
+2. **No validator.** Our DOM and our renderer's profile enforcement are native and run inside the widget's step, so their
+   time is already the step's (the DOM's in the JS slice; the flush's in our renderer's time, which no window charges,
+   as before). There is no `markLoaded`: we have no text churn bucket (v0.1.0's divergence 1).
+3. **A batch is a task.** Upstream's shim now hands a long flush over in parts of about 1,000 DOM operations, so only
+   method calls, CSSOM properties and one node's own changes can pass its 10,000-operation cap. Our batch stays the
+   task (or a layout query's flush), its DOM operations counted with the rest, so a task of more than 10,000 DOM
+   operations stops here and not upstream. With the 2,000-node cap no honest widget comes near it. Our renderer patches
+   per batch and draws per frame already, so the parts' "draw per frame, not per package" needs nothing.
+4. **Native questions.** `matchMedia`, canvas `measureText` and `isPointInPath` are answered natively here and count
+   no layout query (upstream's are host round trips that count); `innerWidth`/`innerHeight` count none (upstream's are
+   the host's numbers). A script animation's state change does not drop the cached answers (the next operation does).
+5. **An `<svg>` is one box.** Our renderer draws an `<svg>` as one replaced box: the `<svg>` element counts like any
+   box, but its shapes have no box or computed style of their own here, so translucent or filtered shapes inside it
+   count nothing (paint-policy.ts counts SVG elements like HTML ones). Pseudo-elements' animations render nothing here
+   (unchanged), so rule 5 never applies to a `::before`/`::after` (its own values still count).
+6. **The frozen frame without effects** is drawn by the painter (`WRTree.drawsEffects`), not by a stylesheet: every
+   transparency goes, a disabled button's dimming included (upstream keeps a disabled button's), and a box at opacity
+   0 is not drawn (upstream's `visibility: hidden`), a pseudo-element's too (upstream's layer turns a pseudo-element
+   at opacity 0 opaque: its `visibility` fix reaches elements only). Box shadows go as upstream's: an element keeps its
+   layers without blur, a pseudo-element none (each recorded shadow says whether a `::before` or an `::after` drew it,
+   twidget edit 92). The frame is the one that passed the limit, as upstream's.
+7. **For the maintainers: three corpus widgets pass the paint limit once tapped.** Our corpus check presses a 4 × 6 grid
+   on every corpus widget, and three then pass 16 heavy boxes by the rule as written, as any renderer counting by
+   paint-policy.ts would: `generated/without-profile/14-build-a-color-palette-generator-pick-a` (its saved chips each
+   carry a blurred shadow: 17), `htmlbubbles-ported/07-shop/10-shop` (its items fade in with an opacity keyframe: 24),
+   `htmlbubbles-ported/08-analytics/03-bot-bare` (its bars are dimmed with opacity: 25). Like v0.6.0's six reworked
+   widgets, they would mute with colour instead. The check expects them stopped (`pastThePaintLimitOnceTapped`).
+   Mario (this client's `Fixtures/13-mario-super-lite`) painted its level in one task, 8,539 commands to one canvas:
+   it now records the painting and replays it 3,500 commands a task.
+8. **Counting points.** Upstream counts once per animation frame; we count at the end of every flush that changed
+   styles (each batch, a layout query's included), at an animation's start or end, and at every host change. A batch
+   that briefly passes the limit and returns within one frame stops here.
+
 ## What the corpus still trips on
 
 `CorpusTests.testEveryCorpusWidgetStartsAndFetchesNothing` boots every corpus file but `attacks` with no crash and no
@@ -1689,6 +1734,14 @@ Host tests, from the repo root:
 ./build-input/bazel-9.2.0-darwin-arm64 test //third-party/gumbo:GumboForkTests   # alone: its timing case is flaky under load
 ```
 
+widget-sandbox v0.6.0's limits are in `:WidgetRuntimeTests` too: `VersionTests` (the vendored versions agree with
+`VERSION.json`), `PaintPolicyTests` (the heavy-box rule against `fixtures/paint-policy.json`), `HeavyBoxTests` (our
+renderer's count and its stop: conformance `auto/37`–`43`'s shapes), `LayoutQueryLimitTests` (128 queries, 1000 ms, the
+shim's cache keys), and `StrictLimitsTests`, `OpsLimitTests`, `CanvasLimitsTests`, `CSSRuleLimitTests` for the node
+cap, renderer calls, 4000 canvas commands and escaped braces; `LayerTreePainterTests.testAFrameWithoutEffectsDrawsNone`,
+`testAFrameWithoutEffectsDrawsNoPseudoElementShadow` and `testAFrameWithoutEffectsKeepsATransparentPseudoElementHidden`
+(iOS) the stopped frame. Tests of other limits that need more than 2000 nodes or 16 heavy boxes scope those off
+(`wr_test::strictWithoutNodeCap`, `strictWithoutPaintCount`).
 V4's profile suites are in `:WidgetRuntimeTests` (listed under "Profile enforcement (V4)"); the fork's hooks are
 `//third-party/twidget:TwidgetProfileHooksTests`; `:WidgetRuntimeBuilderHtml5libTests` guards that the DOM's parse stays
 unfiltered.
@@ -1816,6 +1869,23 @@ The corpus is `third-party/widget-sandbox/corpus` (`//third-party/widget-sandbox
 
 ## Open
 
+- **widget-sandbox v0.6.0's deferred minors** (the final review of `e471fb84b4..5ce852fa5f`; none stops an honest widget
+  wrongly):
+  - every flush with live animations walks them and rebuilds each running script animation's paint from its keyframes
+    (`RenderTree::countPaint`'s scripted sync): cache it per animation, as upstream's `scriptedPaint` WeakMap does;
+  - the heavy-box ledger is fed under compat too (marks, the CSS-event hook, removal's walk): gate it on
+    `Limits::countsPaint`;
+  - a flush whose batch holds a change of the widget's (a Text's included) marks every element its patch restyled, the
+    elements that only moved animated values included (`RenderTree::markPaintRestyled`), so a widget that changes a
+    Text each frame beside running animations re-reads those boxes every frame (measured on the host: 400 boxes
+    animating `transform` and a Text changed per frame, 400 boxes read per frame; whole-frame CPU within run-to-run
+    noise of the same page without the Text change, 13.8–14.8 ms): mark only what the widget's own changes reach;
+  - nodes inserted under a parent no build renders (a profile-dropped element) do not dirty the journal, so the node
+    cap is checked only at the next batch that does (bounded by the heap);
+  - `WalletContextImpl.widgetWalletKey` reads the TON Connect identity outside `performOperation` (check that
+    `withFfi` alone orders it after a transfer in flight);
+  - Task 8's stress-kit measure run on the harness was not repeated: the tag left `stress/run.schema.json` as it was,
+    and `WidgetHarnessStressTests` runs the runner with the version 2 manifest.
 - **V6, the release checks** (the client spec's §5). The pass by eye of the visual conformance set is done on the
   simulator (light, dark, incoming, the largest text size, every widget re-created by scrolling): every row matches
   its picture but `visual/02`'s tiled row and `visual/13`'s popover and button label, both the set's ("Rendering

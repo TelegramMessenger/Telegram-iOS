@@ -1298,11 +1298,7 @@ private final class StarsTransactionsContextImpl {
     func loadMore(reload: Bool = false) {
         assert(Queue.mainQueue().isCurrent())
         
-        if reload {
-            self.nextOffset = ""
-        }
-        
-        guard !self._state.isLoading, let nextOffset = self.nextOffset else {
+        guard reload || !self._state.isLoading, let nextOffset = reload ? "" : self.nextOffset else {
             return
         }
         
@@ -1310,7 +1306,7 @@ private final class StarsTransactionsContextImpl {
         updatedState.isLoading = true
         self.updateState(updatedState)
                 
-        self.disposable.set((_internal_requestStarsState(account: self.account, peerId: self.peerId, ton: self.ton, mode: self.mode, subscriptionId: nil, offset: nextOffset, limit: self.nextOffset == "" ? 25 : 50)
+        self.disposable.set((_internal_requestStarsState(account: self.account, peerId: self.peerId, ton: self.ton, mode: self.mode, subscriptionId: nil, offset: nextOffset, limit: nextOffset.isEmpty ? 25 : 50)
         |> deliverOnMainQueue).start(next: { [weak self] status in
             guard let self else {
                 return

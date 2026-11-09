@@ -1,28 +1,23 @@
 # CoreList chat-history backend
 
-`CoreListChatHistoryBackend` (`submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend/Sources/CoreListChatHistoryBackend.swift`) is an
-alternative chat-history list backend built on the vendored `CoreList` module's `CoreVirtualListView`
+`CoreListChatHistoryBackend` (`submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend/Sources/CoreListChatHistoryBackend.swift`) is the chat
+history's list backend, built on the vendored `CoreList` module's `CoreVirtualListView`
 (a from-scratch UIKit virtualized list — see `submodules/TelegramUI/Components/CoreList/CLAUDE.md`).
 
 ## Selection
 
 Chosen in `ChatHistoryListNodeImpl.init` and applied by
-`makeListView(rotated:useCoreListBackend:)` (`submodules/TelegramUI/Sources/ChatHistoryListNode.swift`),
-in this order:
+`makeListView(rotated:useCoreListBackend:)` (`submodules/TelegramUI/Sources/ChatHistoryListNode.swift`):
 
-1. **`rotated` is the default.** CoreList backs the rotated history — the bottom-up chat proper, the
-   only surface it has been built and verified against. `rotated` defaults to `false` on that
-   initializer, so every list that does not name it (the overlay audio player's playlist, the
+1. **A rotated list is always CoreList's.** CoreList backs the rotated history — the bottom-up chat
+   proper, the only surface it has been built and verified against. `rotated` defaults to `false` on
+   that initializer, so every list that does not name it (the overlay audio player's playlist, the
    shared-context message list, an embedded chat preview) stays on `ListViewImpl` without saying so.
-2. **`coreListChatBackend`** (Debug Settings) keeps its original meaning — force CoreList on — which
-   after the default flip is only reachable for those non-rotated lists.
-3. **`ios_killswitch_disable_corelist_chat_backend`** (server app config) forces `ListViewImpl`. It
-   outranks the debug switch deliberately: setting it must guarantee no CoreList in the field, and a
-   device-local opt-out for the switch already exists (turn it off).
+2. **`coreListChatBackend`** (Debug Settings) forces CoreList on for those non-rotated lists too.
 
 The chosen backend is published as `ChatHistoryListNodeImpl.usesCoreListBackend`. **Chat-layer code
-that is deliberately CoreList-only must read that**, not re-derive the policy — one site already
-drifted when the default moved and the Debug Settings switch stopped being the whole answer.
+that is deliberately CoreList-only must read that**, not re-derive the policy: a chat controller's history is not
+always rotated (an embedded chat's is not), and the Debug Settings switch moves the non-rotated ones.
 
 See the "ChatHistoryListNode composition" section of `submodules/TelegramUI/Sources/CLAUDE.md` for the backend seam
 (`ChatHistoryListViewBackend`) this conforms to.
@@ -535,6 +530,13 @@ owns the touch.
 `ListViewScroller` (`:22-38`): the scroll pan defers to a two-touch pan on the same view, and to a
 `UIControl` that is already tracking. The second is live here — `ChatMessageActionButtonsNode` puts
 real `UIButton`s inside the list for inline bot keyboards.
+
+Before either, it asks the host (`CoreVirtualListView.scrollPanShouldBegin`), and this backend stays off a
+mostly sideways move whose touch a view under its starting point takes
+(`CoreListChatHistoryBackend.touchTakesHorizontalDrag`, the views' `takesHorizontalDragTest`): a message
+widget's claimed horizontal drag. The widget takes such a drag 4pt in, ahead of the pan's 10pt, but a fast
+swipe or a stalled main thread delivers the first move past both, and the pan began first in that event
+(the widget guide, "Drags are decided per press"). `ListViewImpl` has no such question.
 
 `ListViewScroller`'s one exception (`ListViewTapGestureRecognizer` keeps simultaneity) is **not**
 reproduced. Under `ListViewImpl` it defeats the stopping-tap absorption so the date-header pill and
@@ -1249,9 +1251,12 @@ released-state defect, and the three approaches already known not to fix it are 
 slack-only mechanism.
 
 **The chat arms the latch exactly once per streamed answer.**
-`ChatHistoryListNode.swift:2238-2253` watches the view for a `TypingDraftMessageAttribute`, names the
+`ChatHistoryListNode`'s view update watches the view for a `TypingDraftMessageAttribute`, names the
 last outgoing Cloud message before it as `pinToTopStableId`, and sets `scrollToPinToTopStableId` **only
-when that stableId changes**. `:2521-2530` turns that into a `.top(0.0)` scroll, and
+when that stableId changes**. In an agent's chat (`chatIsAgentChat`: the server's `agent_bot_ids` or the hardcoded
+Agent bot) the newest outgoing message is pinned as soon as it is being sent from here (`.Unsent`), without waiting for
+the first draft; the send transition's scroll to the newest row then arms the latch on it, or the held latch moves to
+it. The pin only moves to a newer message, so a draft of an earlier answer still streaming does not take it back. `:2521-2530` turns that into a `.top(0.0)` scroll, and
 `pointOffset(for:index:height:view:)` (`:369-372`) replaces the requested position wholesale for a
 lowest-pin-to-edge index — `ListViewImpl` does the same at `ListView.swift:3146-3170`, and the chat
 relies on the list to know better. CoreList engages `holdsPinnedRow` when a `scrollTo` names
@@ -1267,6 +1272,12 @@ new pinned message does. That is `ListViewImpl`'s behaviour, and it is why nothi
 The held jump is not: `ListViewImpl` keeps no jump (the chat never sets `experimentalSnapScrollToItem`), so there the
 next pass after any jump re-snaps to the pin. Here a held jump ends it (the user, 2026-10-29: while a scrolled-to
 message is held, a widget resizing keeps its own edge, which a pin pulling the list back would undo).
+
+**A streaming message grows below the screen, not by pushing the screen up.** While a message is a draft or its reveal
+runs (`ChatMessageItemView.isStreamingContent`), the host view reports `growsTowardTopEdge`, so a pass anchored on it
+keeps its far (older) edge: once the content is taller than the screen, what the reader sees holds still and the new
+text extends past the newest edge, with the scroll-to-bottom button showing; content that still fits stays on the
+newest edge. With the prompt pinned, the latch already holds it.
 
 **The slack still has to be computed inside the pass, and that is why it lives in CoreList.** It
 depends on the measured heights of the rows above the pin, which change on every streamed token — and
@@ -1572,8 +1583,7 @@ composition, each with its own non-vacuity control.
 
 ## Deferred items / known limitations
 
-These are still open with the backend now default for the rotated history, and are what
-`ios_killswitch_disable_corelist_chat_backend` exists to roll back if one of them bites:
+These are still open:
 
 1. **Per-item animation selectivity.** The pass transition is now derived from `scrollToItem` /
    `updateSizeAndInsets` / `options` (see Transaction flow), but it applies to the pass as a whole:

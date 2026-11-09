@@ -47,15 +47,14 @@ WR_TEST(testASliceStopsPastItsTime) {
     CHECK_EQ(env.runtime().stopDetail(), std::string("CPU limit exceeded: more than 500 ms of continuous execution (timer)"));
 }
 
-WR_TEST(testAShortSliceSaysWhy) {
+/// widget-sandbox v0.6.0: every task gets the whole slice, so the reason names the slice and the task, never a quota.
+WR_TEST(testTheReasonNamesNoQuota) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(1.0);
     JSEnv env(wr::idl::kTable);
-    env.runtime().setQuotaLeft([] { return 12.0; });
     env.runtime().beginSlice("frame", 50);
     CHECK_EQ(env.eval(kSpin), std::string("ABORTED"));
-    CHECK_EQ(env.runtime().stopDetail(), std::string("CPU limit exceeded: more than 50 ms of continuous execution (frame; CPU quota: 12 ms "
-                                                     "of 300 ms per 1000 ms left, so this frame task got 50 ms)"));
+    CHECK_EQ(env.runtime().stopDetail(), std::string("CPU limit exceeded: more than 50 ms of continuous execution (frame)"));
 }
 
 WR_TEST(testRenderTimeIsNotTheSlices) {
@@ -74,24 +73,26 @@ WR_TEST(testRenderTimeIsNotTheSlices) {
     CHECK(usage.queryMs == 0);
 }
 
-WR_TEST(testQueriesPast100msStop) {
+/// The layout queries' hang guard (widget-sandbox v0.6.0: 1000 ms of their time in one task, 100 ms before), checked at
+/// the slice's next poll as upstream's interrupt handler checks it.
+WR_TEST(testQueriesPast1000msStop) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
     JSEnv env(wr::idl::kTable);
     env.runtime().beginSlice("timer", 500);
     {
         wr::Runtime::RenderScope scope(env.runtime(), true);
-        clock->advance(60);
+        clock->advance(600);
     }
     CHECK(env.runtime().stopReason() == wr::StopReason::None);
     {
         wr::Runtime::RenderScope scope(env.runtime(), true);
-        clock->advance(41);
+        clock->advance(401);
     }
     clock->stepMs = 1.0;
     CHECK_EQ(env.eval(kSpin), std::string("ABORTED"));
     CHECK(env.runtime().stopReason() == wr::StopReason::LayoutQuery);
-    CHECK_EQ(env.runtime().stopDetail(), std::string("Layout query limit exceeded: host queries blocked the renderer for more than 100 ms "
+    CHECK_EQ(env.runtime().stopDetail(), std::string("Layout query limit exceeded: host queries blocked the renderer for more than 1000 ms "
                                                      "in one timer task (timer)"));
 }
 
@@ -195,11 +196,10 @@ WR_TEST(testScriptInsideTheStyleStepStopsAtTheSlice) {
     for (int i = 0; i < 4 && env.env().runtime().stopReason() == wr::StopReason::None; i++) {
         env.env().frame(16);
     }
-    // The timer task flushes: its slice, the 300 ms the quota leaves a timer.
+    // The timer task flushes: its slice, the whole 500 ms every task gets (widget-sandbox v0.6.0).
     CHECK(env.env().runtime().stopReason() == wr::StopReason::Cpu);
     const std::string detail = env.env().runtime().stopDetail();
-    const std::string want = "CPU limit exceeded: more than 300 ms of continuous execution (timer; CPU quota: 300 ms of 300 ms "
-                             "per 1000 ms left, so this timer task got 300 ms)";
+    const std::string want = "CPU limit exceeded: more than 500 ms of continuous execution (timer)";
     if (detail != want) {
         std::printf("  %s\n", detail.c_str());
     }
@@ -282,8 +282,9 @@ WR_TEST(testScriptOutsideAScriptScopeMeetsTheBackstop) {
 }
 
 /// The fix wave's review: getAnimations() flushes the styles as a layout query does, so its flush is the query's time.
-/// A loop that changes a class and asks for the animations stops at the 100 ms of queries; its flushes' time would
-/// otherwise move the slice's deadline on at every call, and nothing would end it.
+/// A loop that changes a class and asks for the animations stops at the per-task query limit (since widget-sandbox
+/// v0.6.0 its 129th call, each one counted); its flushes' time would otherwise move the slice's deadline on at every
+/// call, and nothing would end it.
 WR_TEST(testGetAnimationsFlushesAsAQuery) {
     ScopedCpuLimits limits(wr::CpuLimits{});
     ScopedFakeClock clock(0.0);
@@ -293,7 +294,7 @@ WR_TEST(testGetAnimationsFlushesAsAQuery) {
     CHECK_EQ(env.env().eval("const e = document.getElementById('e'); for (;;) { e.className = e.className ? '' : 'a'; e.getAnimations(); }"),
              std::string("ABORTED"));
     CHECK(env.env().runtime().stopReason() == wr::StopReason::LayoutQuery);
-    // At the flush that passes the 100 ms, as a geometry query stops: not at the next interrupt poll, thousands of
+    // At the query that passes the limit, as a geometry query stops: not at the next interrupt poll, thousands of
     // flushes on.
     if (clock->cpu >= 150) {
         std::printf("  stopped after %g ms of flushes\n", clock->cpu);

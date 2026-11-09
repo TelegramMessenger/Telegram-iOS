@@ -693,7 +693,12 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                     case let .channelFull(channelFullData):
                                         let notifySettings = channelFullData.notifySettings
                                         transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: notifySettings)])
-                                    case .chatFull, .communityFull:
+                                    case let .communityFull(communityFullData):
+                                        // Optional (flags.3): without it the stored settings stay as they are.
+                                        if let notifySettings = communityFullData.notifySettings {
+                                            transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: notifySettings)])
+                                        }
+                                    case .chatFull:
                                         break
                                     }
                                     
@@ -982,9 +987,6 @@ func _internal_fetchAndUpdateCachedPeerData(accountPeerId: PeerId, peerId rawPee
                                             
                                             let parsedPeers = AccumulatedPeers(transaction: transaction, chats: chats, users: users)
                                             updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
-                                            if let notifySettings = communityFullData.notifySettings {
-                                                transaction.updateCurrentPeerNotificationSettings([peerId: TelegramPeerNotificationSettings(apiSettings: notifySettings)])
-                                            }
                                             
                                             let linkedPeers = apiLinkedPeers.map { apiPeer -> CachedCommunityData.CommunityLinkedPeer in
                                                 func boolValue(_ value: Api.Bool?) -> Bool? {

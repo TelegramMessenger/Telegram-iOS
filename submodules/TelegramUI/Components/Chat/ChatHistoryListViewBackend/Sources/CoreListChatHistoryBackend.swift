@@ -91,9 +91,9 @@ private final class CoreListChatScrollMotion {
     }
 }
 
-// PoC alternative ChatHistoryListViewBackend backed by CoreVirtualListView (from the vendored
-// CoreList module). Selected via the `coreListChatBackend` experimental flag; the default
-// ListViewImpl path is unaffected.
+// The ChatHistoryListViewBackend of every rotated chat history, backed by CoreVirtualListView (from
+// the vendored CoreList module). Other lists keep ListViewImpl unless the `coreListChatBackend`
+// experimental flag forces this one (`ChatHistoryListNodeImpl.makeListView`).
 //
 // This is a proof of concept: it targets display / scroll / load-more only. Members outside that
 // scope are safe stubs (no-ops / plain storage) and must never crash. Architecture, invariants, and
@@ -101,7 +101,7 @@ private final class CoreListChatScrollMotion {
 //
 // Made through `makeCoreListChatHistoryBackend(rotated:scrollTrace:)`, the one public entry point: the chat's
 // history and the widget harness both host it.
-final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBackend {
+final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBackend, ListViewItemNodeAccessibilityFocusHost {
     // Matches ListViewImpl's rotation math: the wrapper (ChatHistoryListNodeImpl) applies the chat's
     // π rotation to itself, and each chat item node (ChatMessageItemView.init(rotated:)) applies its
     // own π rotation. Those two compose to upright content in a bottom-anchored inverted list (the
@@ -315,6 +315,11 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         self.coreList.releaseScrollHold()
     }
 
+    func releaseBottomEdgePin() {
+        CoreListScrollTrace.log("RELEASE-BOTTOM-EDGE-PIN \(self.traceLocation())")
+        self.coreList.releaseBottomEdgePin()
+    }
+
     // MARK: - Tracking
     //
     // Parity with `ListViewImpl.isTracking`: a finger is on the list right now. Unlike the two flags
@@ -353,6 +358,11 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     var endedInteractiveDragging: (CGPoint) -> Void = { _ in }
     var didEndScrolling: ((Bool) -> Void)? = nil
     var didEndScrollingWithOverscroll: (() -> Void)? = nil
+    var edgeBumped: ((CGFloat) -> Void)?
+    var scrollSway: ((CFTimeInterval) -> Float)? {
+        return self.scrollTiltProvider
+    }
+    private var edgeBumpTimer: Foundation.Timer?
     // Straight through to the scroll engine's own release hook — no state of ours in between, so the
     // predicate is evaluated at the release rather than at some earlier moment we cached.
     var shouldStopScrolling: ((CGFloat) -> Bool)? {
@@ -774,6 +784,29 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         }
     }
 
+    /// Whether `pan`'s move so far is mostly sideways (`dx >= dy`, the widget recognizer's own test, so a diagonal goes
+    /// one way only) and a view under the point where its touch went down takes that drag for itself
+    /// (`takesHorizontalDragTest`, asked from the hit view up to the pan's view).
+    static func touchTakesHorizontalDrag(of pan: UIPanGestureRecognizer) -> Bool {
+        guard let view = pan.view else {
+            return false
+        }
+        let translation = pan.translation(in: view)
+        guard translation != .zero, abs(translation.x) >= abs(translation.y) else {
+            return false
+        }
+        let location = pan.location(in: view)
+        let down = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        var current = view.hitTest(down, with: nil)
+        while let candidate = current, candidate !== view {
+            if let test = candidate.takesHorizontalDragTest, test(candidate.convert(down, from: view)) {
+                return true
+            }
+            current = candidate.superview
+        }
+        return false
+    }
+
     override init() {
         self.coreList = CoreVirtualListView(forEmbedding: .zero)
         super.init()
@@ -781,6 +814,32 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // gates its history dequeue on isNodeLoaded, mirroring ListViewImpl's eager view load.
         let _ = self.view
         self.view.addSubview(self.coreList)
+
+        // A message widget takes a drag its press claims sideways 4 pt in, ahead of this pan's 10 pt, but a move delivered
+        // past both at once (a fast swipe, or a stalled main thread coalescing the moves) begins this pan first, in that
+        // event, and the widget lets go of a press the chat drags. So the pan asks before beginning, as the back swipe and
+        // swipe-to-reply ask at their start: a move mostly sideways over a view that takes the touch's horizontal drag
+        // leaves the list off the touch. A vertical move never asks: the chat always scrolls.
+        self.coreList.scrollPanShouldBegin = { pan in
+            return !CoreListChatHistoryBackend.touchTakesHorizontalDrag(of: pan)
+        }
+
+        // A flight that bounces off an edge bumps when the content gets there. Each re-bake replaces the
+        // schedule; a flight caught before the edge, or re-baked away from it, bumps nothing.
+        self.coreList.onScrollFlightChanged = { [weak self] flight in
+            guard let self else { return }
+            self.edgeBumpTimer?.invalidate()
+            self.edgeBumpTimer = nil
+            guard let flight, self.edgeBumped != nil, let arrival = flight.edgeArrival else { return }
+            let delay = flight.beginTime + arrival.time - CACurrentMediaTime()
+            guard delay > -0.02 else { return }
+            let velocity = self.rotated ? arrival.velocity : -arrival.velocity
+            self.edgeBumpTimer = Foundation.Timer.scheduledTimer(withTimeInterval: max(0.0, delay), repeats: false, block: { [weak self] _ in
+                guard let self else { return }
+                self.edgeBumpTimer = nil
+                self.edgeBumped?(velocity)
+            })
+        }
 
         self.coreList.onUserScrollDelta = { [weak self] delta, timestamp in
             guard let self, !self.globalIgnoreScrollingEvents else { return }
@@ -1681,6 +1740,77 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         }
     }
 
+    // ListViewImpl.ensureItemNodeVisibleForAccessibilityFocus with this file's substitutions (index and list-space frame
+    // of a loaded row, currentSize/currentInsets): VoiceOver focused a row, so it comes into view with the next row in the
+    // direction of travel showing at the edge, which VoiceOver's next swipe can then reach.
+    private var lastAccessibilityFocusedIndex: Int?
+    private weak var lastAccessibilityFocusedNode: ListViewItemNode?
+
+    func accessibilityItemNodeDidBecomeFocused(_ node: ListViewItemNode, focusedFrame: CGRect?) {
+        guard let index = self.loadedIndex(of: node), let frame = self.loadedFrame(of: node) else {
+            return
+        }
+        let forward = self.lastAccessibilityFocusedIndex.flatMap({ index >= $0 }) ?? true
+        self.lastAccessibilityFocusedIndex = index
+        self.lastAccessibilityFocusedNode = node
+        guard let position = listViewAccessibilityFocusScrollPosition(
+            itemFrame: frame,
+            focusedFrame: focusedFrame.flatMap { self.coreList.convert($0, from: nil) },
+            visibleMinY: self.currentInsets.top,
+            visibleMaxY: self.currentSize.height - self.currentInsets.bottom,
+            forward: forward,
+            peekBefore: index > 0 ? listViewAccessibilityFocusPeek : 0.0,
+            peekAfter: index < self.entries.count - 1 ? listViewAccessibilityFocusPeek : 0.0
+        ) else {
+            return
+        }
+        self.chatHistoryTransaction(
+            deleteIndices: [],
+            insertIndicesAndItems: [],
+            updateIndicesAndItems: [],
+            options: ListViewDeleteAndInsertOptions(),
+            scrollToItem: ListViewScrollToItem(index: index, position: position, animated: false, curve: .Default(duration: nil), directionHint: forward ? .Down : .Up),
+            additionalScrollDistance: 0.0,
+            updateSizeAndInsets: nil,
+            stationaryItemRange: nil,
+            customAnimationTransition: nil,
+            updateOpaqueState: nil,
+            completion: { _ in }
+        )
+    }
+
+    // VoiceOver's three-finger swipe: a page, as ListViewImpl.accessibilityScroll; focus moves to the row now where the
+    // focused one was.
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        let distance = floor(self.currentSize.height - self.currentInsets.top - self.currentInsets.bottom)
+        let scrollDirection: ListViewScrollDirection
+        switch direction {
+        case .down:
+            scrollDirection = self.rotated ? .up : .down
+        default:
+            scrollDirection = self.rotated ? .down : .up
+        }
+        let focusedFrame = self.lastAccessibilityFocusedNode.flatMap { self.loadedFrame(of: $0) }
+        guard self.scrollWithDirection(scrollDirection, distance: distance) else {
+            return false
+        }
+        var target: ListViewItemNode?
+        if let focusedFrame {
+            for hostView in self.itemNodeHostViews {
+                if let itemNode = hostView.itemNode, self.listFrame(of: hostView).intersects(focusedFrame) {
+                    target = itemNode
+                    break
+                }
+            }
+        }
+        if let target {
+            UIAccessibility.post(notification: .layoutChanged, argument: target.view)
+        } else {
+            UIAccessibility.post(notification: .pageScrolled, argument: nil)
+        }
+        return true
+    }
+
     // Parity with ListViewImpl.updateVisibleItemRange (ListView.swift:4673): recompute, and fire
     // displayedItemRangeChanged only when the range actually changed (or when forced). This is the one
     // place displayedItemRange is written. The mirror is committed before the callback fires, so a
@@ -2026,6 +2156,15 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
     // `layoutInsets.top` and the node carries its own π, so under a rotated chat the header's
     // reservation is the node's TOP inset even though it renders at the visual bottom.
     private let rotated: Bool
+
+    // The chat's top edge is its newest edge (the list is rotated): a message still streaming grows past it, below the
+    // screen, instead of pushing up what the reader is reading.
+    var growsTowardTopEdge: Bool {
+        guard self.rotated, let itemNode = self.itemNode as? ChatMessageItemView else {
+            return false
+        }
+        return itemNode.isStreamingContent
+    }
 
     var attachmentBandTrim: CGFloat {
         guard let itemNode = self.itemNode else {

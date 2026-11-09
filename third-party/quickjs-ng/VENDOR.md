@@ -2,9 +2,15 @@
 
 **This is our fork of quickjs-ng (the user, 2026-10-16), not a pristine vendor copy.** Engine-level features
 the message-widget runtime needs go here directly, each recorded below as a numbered change with what it does, why,
-and the test that pins it. It started from quickjs-ng v0.17.0 plus a 40-line C shim (`shim/qjs_shim.c`,
-`include/qjs_shim.h`), copied from widget-sandbox `packages/ios/Sources/CQuickJS` at commit 862eec8.
-`git diff 55b3934a98 -- third-party/quickjs-ng/quickjs third-party/quickjs-ng/include` shows every change. Since M1d
+and the test that pins it. Plus a 40-line C shim (`shim/qjs_shim.c`, `include/qjs_shim.h`), copied from
+widget-sandbox `packages/ios/Sources/CQuickJS` at commit 862eec8.
+
+**Upstream is [TelegramMessenger/quickjs](https://github.com/TelegramMessenger/quickjs)**, itself a quickjs-ng fork:
+`quickjs/` and `include/quickjs.h` are its `master` at `1a402cb` (quickjs-ng `9b06171`, v0.17.0 and 21 commits, with
+TelegramMessenger's 32 on top) merged with the changes below. To see them, diff against that commit's files:
+`git -C <clone> show 1a402cb:quickjs.c | diff - third-party/quickjs-ng/quickjs/quickjs.c` (likewise `quickjs.h`;
+every other engine file is upstream's unchanged). To take a newer upstream, three-way merge each file with the
+previous upstream commit as the base (`git merge-file`), then run the suites named below. Since M1d
 the app ships no precompiled bytecode (the widget-sandbox `.qbc` bundles were deleted with the old runtime), so the
 bytecode format is free to change; the `.qbc` notes in the changes below are history.
 
@@ -12,9 +18,25 @@ Built `-O2` in every configuration, debug included: message widgets run QuickJS 
 limit, and a debug quickjs-ng spends ~10 KB of C stack per JS call (the old runtime's validator,
 css-tree, recursed deeply; a widget's own script can too).
 
+## What upstream decides that a widget sees
+
+- **An `InternalError` cannot be caught** (quickjs-ng #1814), out of memory included (#1810), and TelegramMessenger's
+  `9ddb1b8` makes such an exception a runtime state (`JSRuntime.uncatchable_pending`, read by
+  `js_uncatchable_pending`): until the host takes it with `JS_GetException` outside any JS frame, no catch,
+  finally, Promise executor or reaction, thenable, async function or generator, disposer, iterator `return()` or
+  `Error.prepareStackTrace` sees it or turns it into a value, and every poll throws it again. The interrupt's and the
+  out-of-memory error are built with the memory limit lifted, so the host gets the error, not bare `null`.
+  The native runtime's `classifyFatal` reads an uncatchable error with no latch of its own as an Internal stop, so a
+  script's `new InternalError()` or a string past 2^30 - 1 characters (`InternalError: string too long`, which a rope
+  reaches without allocating it) stops the widget. A stack overflow is a `RangeError` and stays catchable.
+- **`JSInterruptHandler` takes the context** (quickjs-ng #1802): `int (*)(JSContext *, void *)`.
+- **Small allocations come from per-runtime slabs** of `mmap`ed pages (`arena_slab_take`, tagged
+  `JS_ARENA_SLAB_TAG`), not from the runtime's `JSMallocFunctions`; the memory limit still counts every block
+  (`js_malloc_rt`, `js_calloc_rt`, `js_realloc_rt`).
+
 ## Changes
 
-Re-apply these after upgrading; `git diff 55b3934a98 -- third-party/quickjs-ng/quickjs` shows them.
+Re-apply these after taking a newer upstream; the diff above shows them.
 
 1. **The interrupt poll every 100 operations** (2026-10-14, the message-widgets final review's R1). **Reverted
    2026-10-30** (the CPU-clock limits plan, Task 2): the widget's limits are widget-sandbox's, on the thread CPU clock,
@@ -113,19 +135,19 @@ Re-apply these after upgrading; `git diff 55b3934a98 -- third-party/quickjs-ng/q
      runtime gives `Date` the host's clock and seeds `Math.random` from its options (`wr::Runtime::create`).
    - Pinned by `tests/quickjs_host_test.c`, `test_wall_clock_and_random_seed`.
 8. **An uncatchable error through a Promise executor** (2026-10-17, the native runtime's stop latch, M1b plan Global
-   Constraints "Stops are final"; Task 5 fix round 1, ruling R2).
+   Constraints "Stops are final"; Task 5 fix round 1, ruling R2). **Upstream's since the TelegramMessenger/quickjs
+   merge** (`9ddb1b8`): its `js_promise_constructor` propagates whenever `js_uncatchable_pending` says so, which
+   covers the host's stop (change 10). No source change of ours is left; the test below still pins it.
    - What: `js_promise_constructor` returns the exception, still pending, when the executor ends with an uncatchable
      error, instead of rejecting the new promise with it. That is what `js_async_function_resume` and
      `promise_reaction_job` already do. A catchable exception still rejects, as the standard says.
    - Why: the host stops a widget with QuickJS's uncatchable "interrupted" (its interrupt handler). The
      constructor caught it like any exception, so `new Promise(() => { for (;;) {} }); after()` ran `after()` after
      the stop, and `JS_Eval` returned success on a stopped runtime.
-   - Left alone: other places that turn an exception from user code into a rejection keep upstream's behaviour. They
-     are the thenable job, the async generator's resume and `completed_return`, the resolve function's `then` read,
-     `Promise.try`, the `all`/`allSettled`/`any`/`race` iteration, the async-from-sync iterator, `AsyncDisposableStack`
-     disposal and dynamic `import()`. Once the host has stopped the runtime, change 10 bounds such a frame: it runs on
-     at most to the next poll site, which throws again. The runtime also checks its latch after every call into JS
-     returns (`wr::Runtime::leaveScript`, `runScript`).
+   - The other places that turn an exception from user code into a rejection (the thenable job, the async generator,
+     the resolve function's `then` read, `Promise.try`, the `all`/`allSettled`/`any`/`race` iteration,
+     `AsyncDisposableStack` disposal) test `js_uncatchable_pending` too, upstream. The runtime also checks its latch
+     after every call into JS returns (`wr::Runtime::leaveScript`, `runScript`).
    - Pinned by `tests/quickjs_host_test.c`, `test_uncatchable_executor`. A latching handler stops
      `new Promise(() => { for (;;) {} })`. The test checks that `JS_Eval` returns an uncatchable exception, that the
      statement after it never ran, and that a catchable throw from an executor still rejects.
@@ -147,139 +169,68 @@ Re-apply these after upgrading; `git diff 55b3934a98 -- third-party/quickjs-ng/q
      - Contract: there is no context. It runs inside the allocation, from the middle of any engine operation (a GC, a
        parse, building an error), so it must not allocate, run JS, throw or call into QuickJS.
      - Unset (the default; NULL removes it) the allocator is upstream's: the field is read only on the refusal path.
-   - Why: at the limit QuickJS throws an ordinary, catchable `InternalError: out of memory`, or bare `null` when it
-     cannot even build that error (`JS_ThrowError2`), and a promise turns either into a rejection. So a script could
-     catch running out of memory and go on, and the bare `null` could not be told from a script's own `throw null`.
-     The native runtime's hook latches its Memory stop (`wr::Runtime::memoryLimitRefused`); its interrupt handler then
-     says stop at the next poll, whatever was thrown. Bare `null` stays an ordinary exception: the latch, not the value,
-     says the widget ran out of memory.
-   - The residual this left, closed by change 10: the next poll's stop is an error object too (`JS_ThrowInterrupted`),
-     and bare `null` when the refusal left too little memory to build it, so a `try` around the polling code caught
-     every poll. Measured (Task 12a, the 160 KB-array loop at 64 limits around 32 MiB): at one limit,
-     `for (let i = 0; i < 1000000; i++) { try { for (;;) {} } catch (e) {} }` caught all 1,000,000 polls after the latch
-     and ran to its end (126M units past a 50M-unit budget); an outer `for (;;)` never ended.
+   - Why: the native runtime's hook latches its Memory stop at the refusal itself (`wr::Runtime::memoryLimitRefused`),
+     so the stop reads Memory whatever the engine throws then, and its interrupt handler says stop at the next poll.
+     Upstream makes the out-of-memory error uncatchable and builds it with the limit lifted (above), but only until the
+     host takes it; the latch makes the stop final (change 10) and says why the widget stopped.
    - Pinned by `tests/quickjs_host_test.c`, `test_memory_limit_func`: each refusal at the limit (malloc, calloc, a
      growing realloc, a script's `repeat`) calls the hook exactly once with its runtime and opaque, an allocation
      under the limit (growing and shrinking included) never does, nor calloc's overflow or a backing allocator's own
-     NULL, and with the hook removed a refusal still returns NULL and the script still reads `out of memory`.
+     NULL, and with the hook removed a refusal still returns NULL; either way the host gets `InternalError: out of
+     memory`, which the script's catch never sees.
      `test_memory_limit_poll`: after a refusal the hook saw, the very next poll (a call's) asks the handler; with no
      hook a refusal moves no poll. The native runtime's `RuntimeHookTests` pin the stop
      (`testOutOfMemoryStopsAtEveryLimit`, `testOutOfMemoryCannotBeCaught`, `testOutOfMemoryInAPromiseStops`,
      `testAScriptsOwnThrowNullIsCatchable`).
 10. **The host's stop: nothing is catchable once it is set** (2026-10-17, the native runtime's stop latch, M1b plan
-    Global Constraints "Stops are final"; Task 12a fix rounds 1 to 3).
-    - What: `JS_SetStopped(rt)` sets a per-runtime flag (`JSRuntime.stopped`) that nothing clears. While it is set, the
-      one internal test of whether the pending exception escapes every catch, `js_is_uncatchable_exception(rt)`
-      (`rt->stopped || JS_IsUncatchableError(rt->current_exception)`), answers yes for any exception, whatever was
-      thrown. It allocates nothing, runs no JS and cannot fail, so a host can call it from its interrupt handler and its
-      memory-limit hook (change 9). The flag is runtime state, not part of the bytecode format: the `.qbc` files are
-      unaffected.
-    - Every place that decides whether a pending exception can be caught goes through that test
-      (`git grep -n "fork change 10" third-party/quickjs-ng/quickjs` lists them):
-      - the interpreter's `exception:` unwinding in `JS_CallInternal`: catch, finally (both are catch offsets) and the
-        close of a for-of iterator the exception leaves; sync generators and async functions run their bodies through
-        it, and a generator's `throw()` enters it;
-      - inside that unwinding, right after `JS_IteratorClose`: the iterator's `return()` runs JS and can latch the stop
-        after the test above said catchable, and `JS_IteratorClose` keeps the exception it was closing with (dropping
-        `return()`'s, the interrupt included), so the loop stops looking for a catch once the flag is set. It tests the
-        flag alone: the exception still pending is the one the test above decided on;
-      - `js_async_function_resume`: the body's exception (propagated rather than rejected with), and an exception from
-        calling its resolve or reject function, which upstream answers with `abort()` unless it is uncatchable. That
-        happens on a stopped runtime when the call's poll cannot build the interrupt's error and throws `null`;
-      - `promise_reaction_job`;
-      - `js_promise_constructor`, change 8's site;
-      - the two disposal loops, which call every remaining disposer and collect their exceptions into a
-        SuppressedError (or keep the bare exception when that cannot be built) without asking: `js_dispose_resources`
-        (`DisposableStack.prototype.dispose`, and through it a `using` of a stack) and `OP_using_dispose` (a scope's
-        `using` declarations, one opcode per declaration). On a stopped runtime the first disposer to throw ends the
-        disposal with its exception pending. The resources a stack did not reach stay counted in it
-        (`resource_count`), so `js_disposable_stack_clear` releases them with the stack; a scope's variables and its
-        error state go with the frame. These test the flag alone, like the iterator close: unset, the loops are
-        upstream's. Before this a stack of 100,000 `defer`s disposed after a stop at its 1,000th disposer ran 19.5M
-        units past the stop (each remaining disposer throwing at its call's poll and being collected), and a scope of
-        1,000 declarations 99K.
-      `JS_IsUncatchableError` itself is public and takes only a value, so it cannot see a runtime's flag; it still
-      answers for the value alone. Nothing in the engine asks it about the pending exception any more, and the native
-      runtime's classifier reads its own latch before it (`wr::Runtime::classifyFatal`).
-    - Every poll site throws once stopped: `JS_SetStopped` itself, and on a stopped runtime `JS_ThrowInterrupted` (the
-      interrupt's throw from a poll or a regex step check), make every context's next poll ask the handler at once
-      (`js_request_poll`). `JS_ThrowInterrupted` requests it before it builds its error, because building an error can call
-      `Error.prepareStackTrace`, which is JS: that call's first poll throws too. The host's handler says stop at every
-      poll, so from the stop on every poll site throws, the interrupt error's own `prepareStackTrace` call included,
-      whatever absorbed the previous throw, and whether the stop was set from a poll or outside one (a host's native,
-      the memory hook). Before this the next poll came at once only when the interrupt error's own allocation crossed
-      the 100-unit work check, a margin of about 12 units; with `Error.stackTraceLimit = 0` and an earlier stop's error
-      kept alive (its shape cached) it did not, and the next poll was up to `JS_INTERRUPT_COUNTER_INIT` operations away.
-      With the poll requested after the build (fix round 2), a looping `prepareStackTrace` still ran 99 iterations at
-      every stop's throw after the first.
-    - Left alone, each bounded by the rule above (it absorbs at most the one exception thrown inside it; the next poll
-      site, which it reaches before calling any more JS or which is its next call's entry, throws):
-      - the places that turn a single exception into a value as upstream does for its own uncatchable error: change 8's
-        list (the thenable job, the async generator's `completed_return`, the resolve function's `then` read,
-        `Promise.try`, the async-from-sync iterator, dynamic `import()`, module evaluation, whose exception becomes the
-        module's), `js_async_iterator_proto_dispose` (`AsyncIterator.prototype[Symbol.asyncDispose]`: the `return` read
-        and its call each turn an exception into a rejected promise, like `Promise.try`), `JS_IteratorClose` called from
-        C (it keeps the exception it closes with), `build_backtrace`'s `Error.prepareStackTrace` call (one per error
-        built; its exception is dropped; on a stopped runtime its first poll throws, also for the interrupt's own error,
-        whose poll is requested before the build), and a typed array element's conversion under
-        `Reflect.defineProperty` (`JS_SetPropertyValue`, whose exception becomes `false`);
-      - `Promise.all`/`allSettled`/`any`/`race`: the iteration rejects and returns at its first exception;
-      - the async generator's request loop (`js_async_generator_resume_next`): a body's exception completes the generator,
-        and a completed generator settles one more request and returns. The exceptions of its resolving calls are
-        ignored (`js_async_generator_resolve_or_reject`), but the loop goes on only to resume the body again, whose first
-        poll throws;
-      - `AsyncDisposableStack.prototype.disposeAsync`: its first disposer's exception becomes a rejection, and the
-        `then` it chains for each further resource is a call whose exception returns at once. The further disposers
-        run one per job (`js_async_dispose_step`), whose exception `promise_reaction_job` propagates (above).
-    - Audited, for a loop that makes repeated JS calls and goes on after their exceptions (every `JS_GetException` in
-      `quickjs.c`, 36 sites, and every `JS_Call`/`JS_Invoke`/`JS_CallFree` whose result is not checked at once): only the
-      two disposal loops have that shape; the rest are listed above, or stop at the first exception (the Set methods,
-      `Map.prototype.forEach`, `Array.from`, `JSON.stringify`'s `toJSON` and replacer, `instanceof`'s
-      `Symbol.hasInstance`), or are single calls of C resolving functions whose exception is ignored (module loading and
-      evaluation, dynamic `import()`, an async generator's `next` on a wrong receiver), or only clear an exception
-      without JS (the call site objects of `Error.prepareStackTrace`, `build_backtrace`'s save of the pending
-      exception).
-    - Measured (Task 12a fix rounds 1 and 2, a scratch probe: `for (let i = 0; i < 200000; i++)` around each of
-      `Promise.try`, an async generator body, a thenable's `then` getter, `Promise.all`'s iteration, two looping
-      disposers and a for-of's looping `return()`, with memory to spare and with none): every loop ended within 2 polls
-      of the stop, after at most one more iteration.
-    - Why: the host stops a widget for good (its CPU limits, its memory, a count cap, an internal failure) and from then
-      on nothing may run on. QuickJS's own interrupt error is uncatchable, but only as an object: when a refusal at the memory limit
-      leaves too little to build it, QuickJS throws bare `null`, which a script's `try` caught at every poll (change 9's
-      residual; the same with a budget stop that finds memory full). An out-of-memory error, caught once, let a script
-      decide what to do after the stop. With the flag, the stop decides, not the value. A script's own `throw null`
-      before any stop is unchanged: nothing reads `null` as a stop.
-    - Unset (the default, and every runtime that never calls it) the five tests are upstream's
-      `JS_IsUncatchableError(rt->current_exception)`, and the iterator-close and disposal checks and the forced poll in
-      `JS_ThrowInterrupted` never apply: upstream behaviour.
+    Global Constraints "Stops are final"; folded into upstream's uncatchable state at the TelegramMessenger/quickjs
+    merge).
+    - What: `JS_SetStopped(rt)` sets a per-runtime flag (`JSRuntime.stopped`) that nothing clears, and makes every
+      context's next poll ask the handler at once (`js_request_poll`). Two lines of upstream's code read it
+      (`git grep -n "fork change 10" third-party/quickjs-ng/quickjs`):
+      - `js_uncatchable_pending(ctx)`, upstream's one test of whether the pending exception must reach the embedder,
+        answers yes while it is set (`rt->uncatchable_pending || rt->stopped`). Every site upstream guards with it then
+        treats any exception as uncatchable, whatever was thrown, bare `null` included, and whether or not the host has
+        taken one since: catch and finally in the interpreter's unwinding and after an iterator's `return()`, async
+        functions and generators, promise reactions and executors, `Promise.try`, `Promise.all` and its kin, thenables,
+        both disposal loops (`js_dispose_resources`, `OP_using_dispose`), `Error.prepareStackTrace` and
+        `Error.stackTraceLimit`'s `valueOf` (not called at all), a typed array element's conversion under
+        `Reflect.defineProperty` (`git grep -n js_uncatchable_pending third-party/quickjs-ng/quickjs`).
+      - `js_clear_uncatchable_pending` (the host's `JS_GetException` outside any frame, `JS_ResetUncatchableError`)
+        leaves the forced polls in place on a stopped runtime, so after every stop the host absorbed the next poll
+        site asks the handler at once, not `JS_INTERRUPT_COUNTER_INIT` operations later.
+      It allocates nothing, runs no JS and cannot fail, so a host can call it from its interrupt handler and its
+      memory-limit hook (change 9). Unset (the default, and every runtime that never calls it) both lines are upstream's.
+    - Why: upstream's state ends when the host takes the exception; the host's stop is for good (its CPU limits, its
+      memory, a count cap, an internal failure), and from then on nothing may run on, whatever a script throws next. A
+      script's own `throw null` before any stop is unchanged: nothing reads `null` as a stop.
     - Pinned by `tests/quickjs_host_test.c`, `test_stopped`: unset, a thrown `null`, a plain object and a number are
       caught and their finally runs, a promise reaction's `null` rejects and an async function's catch runs after its
       await; set, none of the four scripts' catch or finally runs, nor around the interrupt's error, and an async
       function (before and after its await), a reaction and an executor each propagate a `null`; a stop latched in the
       `return()` of a for-of an exception is leaving skips the catch it was heading for; an async function that returns
-      after the stop, when its resolve call's poll can only throw `null`, propagates instead of aborting the process.
+      after the stop at the memory limit propagates the interrupt's error instead of aborting the process.
       `test_stopped_next_poll`: right after `JS_SetStopped`, and after each stop the C caller absorbed
       (`Error.stackTraceLimit = 0`, the first stop's error kept alive), the next poll site, a call that allocates
       nothing, asks the handler and throws. `test_stopped_prepare_stack_trace`: with a looping `Error.prepareStackTrace`,
-      no stop's throw runs an iteration of it. `test_stopped_disposal`:
-      a native disposer that stops the runtime on its 1,000th (100th) call and throws, in a stack of 100,000 `defer`s
-      disposed by `dispose()` and by `{ using t = s; }`, and in a scope of 1,000 `using` declarations: no disposer runs
-      after it, at most one poll asks the handler, and nothing leaks
-      (`JS_FreeRuntime`'s object-list assertion). Each site was mutated in turn (the flag a no-op, each test back to the
-      value alone, each disposal check and the forced poll removed): every mutation fails the suite. The native
-      runtime's `RuntimeHookTests` (`testAStopIsNotCaughtWhenItsErrorCannotBeBuilt`, `testACpuStopIsNotCaught`,
-      `testOutOfMemoryCannotBeCaught`, `testDisposalEndsAtTheStop`) and `TimerTests`
-      (`testATimerThatCouldNotBeScheduledIsNotKept`) pin it end to end.
+      no stop's throw runs an iteration of it. `test_stopped_disposal`: a native disposer that stops the runtime on its
+      1,000th (100th) call and throws, in a stack of 100,000 `defer`s disposed by `dispose()` and by
+      `{ using t = s; }`, and in a scope of 1,000 `using` declarations: no disposer runs after it, at most one poll asks
+      the handler, and nothing leaks (`JS_FreeRuntime`'s object-list assertion). Without the flag in
+      `js_uncatchable_pending`, 7 checks of `test_stopped` fail; with the clear resetting the polls on a stopped
+      runtime, `test_stopped_next_poll` fails. The native runtime's `RuntimeHookTests`
+      (`testAStopIsNotCaughtWhenItsErrorCannotBeBuilt`, `testACpuStopIsNotCaught`, `testOutOfMemoryCannotBeCaught`,
+      `testDisposalEndsAtTheStop`) and `TimerTests` (`testATimerThatCouldNotBeScheduledIsNotKept`) pin it end to end.
 11. **The walks of a context's loaded modules are charged** (2026-10-17). **Removed 2026-10-30** with change 2, whose
     counter it charged (`JSContext.loaded_module_count`, `js_charge_loaded_modules`): `import.meta`'s walk of the
     loaded modules is upstream's again, and its time is the slice's like any other. The native runtime's module
     normalize hook still refuses every import before `js_find_loaded_module` (`wr::Runtime::refuseModule`).
 12. **No dumps without an explicit opt-in** (2026-10-17, the M1b final review's I1; M1b plan Global Constraints
     "Work").
-    - What: upstream's `#ifndef NDEBUG` / `#define ENABLE_DUMPS` (`quickjs/quickjs.c:84`, upstream's line) now reads
-      `#ifdef TELEGRAM_QJS_ENABLE_DUMPS`. That guard is the whole source change (`git grep -n "fork change 12"
-      third-party/quickjs-ng/quickjs`). Nothing in the tree defines it; `-DTELEGRAM_QJS_ENABLE_DUMPS` in a local
-      `quickjs_copts` turns the dumps back on for debugging, with the cost below.
+    - What: `BUILD`'s `quickjs_copts` define `QJS_DISABLE_DUMPS`, upstream's opt-out (`#if !defined(NDEBUG) &&
+      !defined(QJS_DISABLE_DUMPS)` / `#define ENABLE_DUMPS`), so no configuration compiles the dumps in. No source
+      change. Dropping the define in a local `quickjs_copts` turns them back on for debugging in a build without
+      `NDEBUG`, with the cost below.
     - Why: `ENABLE_DUMPS` does not only compile the dump code in. It adds a list link to every string
       (`JSString.link`) and a list of them to the runtime (`JSRuntime.string_list`), so every string and atom
       allocation is larger. The memory limit and the GC thresholds count them (and so did the work counter, change 2,

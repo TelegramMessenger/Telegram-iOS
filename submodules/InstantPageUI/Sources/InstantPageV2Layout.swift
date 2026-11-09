@@ -689,6 +689,21 @@ public func lastTextLineFrameIfLastItemIsText(in layout: InstantPageV2Layout) ->
     return (lineFrame, isInflatedByAttachment ? 0.0 : 5.0)
 }
 
+/// Whether the page ends on an audio row with nothing below it. The page adds no spacing after one
+/// (`.audio` is flush below) and the row draws its 40pt cover only 2pt short of its 44pt frame, so a
+/// host that stacks reactions directly under the page has to leave the gap itself, as a music message
+/// does (`ChatMessageInteractiveFileNode`'s `preferAdditionalInset`). A row that ends a list item is
+/// not flush: the list's own closing padding is already below it. A file row needs none either: its
+/// icon keeps 6pt clear of its own frame's bottom.
+public func instantPageV2EndsWithAudioRow(_ layout: InstantPageV2Layout) -> Bool {
+    guard let bottomItem = layout.items.max(by: { $0.frame.maxY < $1.frame.maxY }), case .mediaAudio = bottomItem else {
+        return false
+    }
+    // A flush row ends exactly at the content height; the smallest padding a list leaves below one is
+    // 1pt (extra-small text, less the bubble's 2pt edge trim), so half a point tells the two apart.
+    return bottomItem.frame.maxY > layout.contentSize.height - 0.5
+}
+
 /// Returns the frame of the bottom-most laid-out item when that item is full-width visual media
 /// (image / video / cover image / map / slideshow / media placeholder), else nil. Used by the
 /// rich-message bubble to overlay the date/status as an image-style pill on the media's bottom-right
@@ -2970,7 +2985,8 @@ private func layoutCodeBlock(
     // context — and read by nothing — since V2 was written, so V2 code blocks rendered plain while V1's
     // (`attributedStringForPreformattedText`) highlighted. A miss changes nothing.
     applyInstantPageSyntaxHighlight(to: highlightedString, language: language,
-                                    cache: context.cachedMessageSyntaxHighlight)
+                                    cache: context.cachedMessageSyntaxHighlight,
+                                    palette: context.theme.codeSyntaxPalette)
     let attributedString: NSAttributedString = highlightedString
 
     // The code text's x is the PARAGRAPH inset measured from the band's leading edge, which the

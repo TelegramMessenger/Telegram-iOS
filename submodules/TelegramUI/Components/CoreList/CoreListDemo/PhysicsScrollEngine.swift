@@ -186,6 +186,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     public var onWillBeginDragging: (() -> Void)?
     public var onDidEndDragging: (() -> Void)?
     public var shouldStopScrollingOnRelease: ((CGFloat) -> Bool)?
+    public var panShouldBegin: ((UIPanGestureRecognizer) -> Bool)?
     /// The physics scroll position, advanced once per frame by whichever driver is running — NEVER a sample of
     /// the flight. Consumers may read this as many times as they like within a frame and get one coherent
     /// value; a consumer that reads it twice around its own work (the list does, three times per mutation
@@ -258,9 +259,10 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         // analogous `finalizeFlight` and TestScrollEngine.setOffset; required by the
         // 4c §4(b) halt idiom `engine.setOffset(engine.offset)`, where Tasks 4-6 (and the §4(b)
         // halt sites in CoreVirtualListView) rely on this call to halt motion fully.
+        // The core idles first, so the flight's end the catch reports (`onFlightChanged(nil)`) finds it at rest.
+        core.cancelDeceleration()
         if flight != nil { catchFlight() }
         stopDisplayLink()
-        core.cancelDeceleration()
         core.setOffset(y)
     }
     public func reanchorDragToCurrentPosition() {
@@ -280,9 +282,9 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         FlightTrace.shared.log("HALT offset=\(core.offset) flight=\(flight != nil) by \(FlightTrace.callers(4))")
         // Same teardown as `setOffset` minus the offset write: `catchFlight` already snaps the physics and
         // the layer model to the live position and removes the animation, so the content does not move.
+        core.cancelDeceleration()
         if flight != nil { catchFlight() }
         stopDisplayLink()
-        core.cancelDeceleration()
     }
     func syncToPresentedPosition() {
         // Exactly what a sampling tick does first: reseed the physics at the flight's live sample. The CA
@@ -748,13 +750,14 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     /// `.possible`, so it never fires mid-drag.
     private func catchMotionForFingerRest() {
         if flight != nil {
-            catchFlight(braking: true)      // interactive, same as the touch catch — see `catchFlight`
             // The physics stops with the flight, as the stepped branch's does. A drag that begins rebuilds it anyway
             // (`beginDrag`), but one may never begin: an ancestor's pop recognizer wins, or a tracking `UIControl`
             // refuses it. Left `.decelerating` with nothing driving it, the engine reported a deceleration until the next
             // drag (`isScrollDecelerating`) and took the next tap on still content for another catch. The streak was
-            // decided at touch-down (`beginTouchTracking`), and the offset is where the catch put it.
+            // decided at touch-down (`beginTouchTracking`). Idled BEFORE the catch, which sets the offset it caught at and
+            // reports the flight's end (`onFlightChanged(nil)`), so a host told of it is told the content rests.
             core.cancelDeceleration()
+            catchFlight(braking: true)      // interactive, same as the touch catch — see `catchFlight`
         } else if core.isDecelerating {
             stopDisplayLink()
             core.cancelDeceleration()
@@ -910,6 +913,10 @@ extension PhysicsScrollEngine: UIGestureRecognizerDelegate {
     /// through this same override.
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === pan, let view = pan.view else { return true }
+        // First: the two-touch deferral below returns early, and the chat always has its selection pan here.
+        if let panShouldBegin, !panShouldBegin(pan) {
+            return false
+        }
         if let recognizers = view.gestureRecognizers {
             for other in recognizers where other !== pan {
                 if let otherPan = other as? UIPanGestureRecognizer, otherPan.minimumNumberOfTouches == 2 {

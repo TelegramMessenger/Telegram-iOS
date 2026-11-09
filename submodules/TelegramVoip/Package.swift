@@ -40,6 +40,12 @@ let package = Package(
             exclude: [
                 "IpcGroupCallContext.swift",
                 "OngoingCallContext.swift",
+                "GroupCallContext.swift",
+                "BroadcastPartSlice.swift",
+                "GroupCallBroadcastFetcher.swift",
+                "GroupCallBroadcastLevels.swift",
+                "GroupCallBroadcastPlatform.swift",
+                "GroupCallBroadcastVideoOutput.swift",
             ],
             cxxSettings: [
                 .define("WEBRTC_MAC", to: "1", nil),

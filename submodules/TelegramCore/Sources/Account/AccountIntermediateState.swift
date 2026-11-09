@@ -124,8 +124,9 @@ enum AccountStateMutationOperation {
     case AddPeerLiveTypingDraftStop(peerAndThreadId: PeerAndThreadId, randomId: Int64, timestamp: Int32)
     case UpdatePinnedItemIds(PeerGroupId, AccountStateUpdatePinnedItemIdsOperation)
     case UpdatePinnedSavedItemIds(AccountStateUpdatePinnedItemIdsOperation)
-    case UpdateForumTopic(peerId: PeerId, threadId: Int64, components: [TelegramMediaActionType.ForumTopicEditComponent])
-    case StoreForumTopics([Api.ForumTopic], [StoreMessage], PeerId?)
+    /// An answer's `topics` applied to the stored topics (`refreshStoredForumTopics`): the messages and the one chat the
+    /// answer is about, when it is one chat's, say whose topic a deleted one was.
+    case RefreshStoredForumTopics([Api.ForumTopic], [StoreMessage], PeerId?)
     case UpdatePinnedTopic(peerId: PeerId, threadId: Int64, isPinned: Bool)
     case UpdatePinnedTopicOrder(peerId: PeerId, threadIds: [Int64])
     case EditForumTopic(peerId: PeerId, threadId: Int64, components: [TelegramMediaActionType.ForumTopicEditComponent])
@@ -133,7 +134,9 @@ enum AccountStateMutationOperation {
     case UpdateMessageImpressionCount(MessageId, Int32)
     case UpdateInstalledStickerPacks(AccountStateUpdateStickerPacksOperation)
     case UpdateRecentGifs
-    case UpdateChatInputState(PeerId, Int64?, SynchronizeableChatInputState?)
+    /// A server draft (`updateDraftMessage`): the chat, its thread, the draft (nil: cleared) and the server's date of it,
+    /// nil when the update has none.
+    case UpdateChatInputState(PeerId, Int64?, SynchronizeableChatInputState?, Int32?)
     case UpdateCall(Api.PhoneCall)
     case AddCallSignalingData(Int64, Data)
     case UpdateLangPack(String, Api.LangPackDifference?)
@@ -249,6 +252,10 @@ struct AccountMutableState {
     var sentScheduledMessageIds: Set<MessageId>
     
     var resetForumTopicLists: [PeerId: StateResetForumTopics] = [:]
+    /// The forum topics the answers this state was built from carried in full (`addAnswerForumTopics`: a difference,
+    /// a channel difference, a channel reset's dialogs). `resolveForumThreads` takes a missing topic's info from here
+    /// instead of requesting it. A branch starts with its parent's; `merge` takes the branch's. Not persisted.
+    var answerForumTopics: [PeerAndBoundThreadId: StoreMessageHistoryThreadData] = [:]
     
     var storedMessagesByPeerIdAndTimestamp: [PeerId: Set<MessageIndex>]
     var displayAlerts: [(text: String, isDropAuth: Bool)] = []
@@ -259,6 +266,10 @@ struct AccountMutableState {
     
     var preCachedResources: [(MediaResource, Data)] = []
     var preCachedStories: [StoryId: Api.StoryItem] = [:]
+    /// The mark of the pinned lists' server writes when this state was read from the store (`initialStateWithPeerIds`),
+    /// for a pushed pinned order (`setServerPinnedItemIds(since:)`; owner, 2026-11-05: "Epoch guard, both
+    /// (Recommended)"). Nil for a state not read from the store.
+    var pinnedItemsWriteMark: Int64?
     
     var updatedMaxMessageId: Int32?
     var updatedQts: Int32?
@@ -311,7 +322,10 @@ struct AccountMutableState {
     /// resources whole, so those lists start empty here (the initializer leaves them at their empty
     /// defaults): each merged branch would otherwise repeat the parent's.
     func branch() -> AccountMutableState {
-        return AccountMutableState(initialState: self.initialState, operations: self.operations, state: self.state, peers: self.peers, apiChats: self.apiChats, channelStates: self.channelStates, peerChatInfos: self.peerChatInfos, referencedReplyMessageIds: self.referencedReplyMessageIds, referencedGeneralMessageIds: self.referencedGeneralMessageIds, storedMessages: self.storedMessages, storedStories: self.storedStories, sentScheduledMessageIds: self.sentScheduledMessageIds, readInboxMaxIds: self.readInboxMaxIds, storedMessagesByPeerIdAndTimestamp: self.storedMessagesByPeerIdAndTimestamp, namespacesWithHolesFromPreviousState: self.namespacesWithHolesFromPreviousState, updatedOutgoingUniqueMessageIds: self.updatedOutgoingUniqueMessageIds, branchOperationIndex: self.operations.count)
+        var branch = AccountMutableState(initialState: self.initialState, operations: self.operations, state: self.state, peers: self.peers, apiChats: self.apiChats, channelStates: self.channelStates, peerChatInfos: self.peerChatInfos, referencedReplyMessageIds: self.referencedReplyMessageIds, referencedGeneralMessageIds: self.referencedGeneralMessageIds, storedMessages: self.storedMessages, storedStories: self.storedStories, sentScheduledMessageIds: self.sentScheduledMessageIds, readInboxMaxIds: self.readInboxMaxIds, storedMessagesByPeerIdAndTimestamp: self.storedMessagesByPeerIdAndTimestamp, namespacesWithHolesFromPreviousState: self.namespacesWithHolesFromPreviousState, updatedOutgoingUniqueMessageIds: self.updatedOutgoingUniqueMessageIds, branchOperationIndex: self.operations.count)
+        // The branch's operations start with the parent's, whose topics it resolves too.
+        branch.answerForumTopics = self.answerForumTopics
+        return branch
     }
     
     mutating func merge(_ other: AccountMutableState) {
@@ -349,6 +363,20 @@ struct AccountMutableState {
         self.joinChatWebViewDecisions.append(contentsOf: other.joinChatWebViewDecisions)
         
         self.resetForumTopicLists.merge(other.resetForumTopicLists, uniquingKeysWith: { lhs, _ in lhs })
+        self.answerForumTopics.merge(other.answerForumTopics, uniquingKeysWith: { _, rhs in rhs })
+    }
+    
+    /// Keeps the forum topics an answer carries in full (`threadDataOfFullForumTopics`) for `resolveForumThreads`.
+    mutating func addAnswerForumTopics(_ topics: [Api.ForumTopic]?) {
+        self.answerForumTopics.merge(threadDataOfFullForumTopics(topics), uniquingKeysWith: { _, rhs in rhs })
+    }
+
+    /// Applies the `topics` an answer carries to the topics already stored, deleted ones included
+    /// (`.RefreshStoredForumTopics`); `peerId` is the chat the answer is about when it is one chat's.
+    mutating func addRefreshStoredForumTopics(_ topics: [Api.ForumTopic]?, messages: [StoreMessage], peerId: PeerId?) {
+        if let topics, !topics.isEmpty {
+            self.addOperation(.RefreshStoredForumTopics(topics, messages, peerId))
+        }
     }
     
     mutating func addPreCachedResource(_ resource: MediaResource, data: Data) {
@@ -677,8 +705,8 @@ struct AccountMutableState {
         self.addOperation(.UpdateRecentGifs)
     }
     
-    mutating func addUpdateChatInputState(peerId: PeerId, threadId: Int64?, state: SynchronizeableChatInputState?) {
-        self.addOperation(.UpdateChatInputState(peerId, threadId, state))
+    mutating func addUpdateChatInputState(peerId: PeerId, threadId: Int64?, state: SynchronizeableChatInputState?, date: Int32?) {
+        self.addOperation(.UpdateChatInputState(peerId, threadId, state, date))
     }
     
     mutating func addUpdateCall(_ call: Api.PhoneCall) {
@@ -807,7 +835,7 @@ struct AccountMutableState {
     
     mutating func addOperation(_ operation: AccountStateMutationOperation) {
         switch operation {
-        case .DeleteMessages, .DeleteMessagesWithGlobalIds, .EditMessage, .UpsertEphemeralReplacement, .DeleteEphemeralMessages, .UpdateMessagePoll, .UpdateMessageReactions, .UpdateMedia, .ReadOutbox, .MergePeerPresences, .UpdateSecretChat, .AddSecretMessages, .ReadSecretOutbox, .AddPeerInputActivity, .AddPeerLiveTypingDraftUpdate, .AddPeerLiveTypingDraftStop, .UpdateCachedPeerData, .UpdatePinnedItemIds, .UpdatePinnedSavedItemIds, .UpdateForumTopic, .StoreForumTopics, .EditForumTopic, .UpdatePinnedTopic, .UpdatePinnedTopicOrder, .ReadMessageContents, .UpdateMessageImpressionCount, .UpdateInstalledStickerPacks, .UpdateRecentGifs, .UpdateChatInputState, .UpdateCall, .AddCallSignalingData, .UpdateLangPack, .UpdateMinAvailableMessage, .UpdatePeerChatUnreadMark, .UpdatePeerChatInclusion, .RaiseChatListMinTimestamp, .RestoreChatListMinTimestamp, .UpdateTheme, .UpdateWallpaper, .SyncChatListFilters, .UpdateChatListFilterOrder, .UpdateChatListFilter, .UpdateReadThread, .UpdateGroupCallParticipants, .UpdateGroupCall, .UpdateGroupCallChainBlocks, .UpdateGroupCallMessage, .UpdateGroupCallOpaqueMessage, .UpdateMessagesPinned, .UpdateAutoremoveTimeout, .UpdateAttachMenuBots, .UpdateAudioTranscription, .UpdateConfig, .UpdateMessageWidgetData, .UpdateExtendedMedia, .ResetForumTopic, .UpdateStory, .UpdateReadStories, .UpdateStoryStealthMode, .UpdateStorySentReaction, .UpdateNewAuthorization, .UpdateNewBotConnection, .UpdateWebBrowserSettings, .UpdateWebBrowserException, .UpdateStarsBalance, .UpdateStarsRevenueStatus, .UpdateStarsReactionsDefaultPrivacy, .ReportMessageDelivery, .UpdateMonoForumNoPaidException, .UpdateReadFeed, .UpdateStarGiftAuctionState, .UpdateStarGiftAuctionMyState, .UpdateEmojiGameInfo, .UpdateWalletState, .UpdateAgentSettings, .UpdateWalletTransfer, .UpdateWalletTonConnectEvent:
+        case .DeleteMessages, .DeleteMessagesWithGlobalIds, .EditMessage, .UpsertEphemeralReplacement, .DeleteEphemeralMessages, .UpdateMessagePoll, .UpdateMessageReactions, .UpdateMedia, .ReadOutbox, .MergePeerPresences, .UpdateSecretChat, .AddSecretMessages, .ReadSecretOutbox, .AddPeerInputActivity, .AddPeerLiveTypingDraftUpdate, .AddPeerLiveTypingDraftStop, .UpdateCachedPeerData, .UpdatePinnedItemIds, .UpdatePinnedSavedItemIds, .RefreshStoredForumTopics, .EditForumTopic, .UpdatePinnedTopic, .UpdatePinnedTopicOrder, .ReadMessageContents, .UpdateMessageImpressionCount, .UpdateInstalledStickerPacks, .UpdateRecentGifs, .UpdateChatInputState, .UpdateCall, .AddCallSignalingData, .UpdateLangPack, .UpdateMinAvailableMessage, .UpdatePeerChatUnreadMark, .UpdatePeerChatInclusion, .RaiseChatListMinTimestamp, .RestoreChatListMinTimestamp, .UpdateTheme, .UpdateWallpaper, .SyncChatListFilters, .UpdateChatListFilterOrder, .UpdateChatListFilter, .UpdateReadThread, .UpdateGroupCallParticipants, .UpdateGroupCall, .UpdateGroupCallChainBlocks, .UpdateGroupCallMessage, .UpdateGroupCallOpaqueMessage, .UpdateMessagesPinned, .UpdateAutoremoveTimeout, .UpdateAttachMenuBots, .UpdateAudioTranscription, .UpdateConfig, .UpdateMessageWidgetData, .UpdateExtendedMedia, .ResetForumTopic, .UpdateStory, .UpdateReadStories, .UpdateStoryStealthMode, .UpdateStorySentReaction, .UpdateNewAuthorization, .UpdateNewBotConnection, .UpdateWebBrowserSettings, .UpdateWebBrowserException, .UpdateStarsBalance, .UpdateStarsRevenueStatus, .UpdateStarsReactionsDefaultPrivacy, .ReportMessageDelivery, .UpdateMonoForumNoPaidException, .UpdateReadFeed, .UpdateStarGiftAuctionState, .UpdateStarGiftAuctionMyState, .UpdateEmojiGameInfo, .UpdateWalletState, .UpdateAgentSettings, .UpdateWalletTransfer, .UpdateWalletTonConnectEvent:
                 break
             case let .AddMessages(messages, location):
                 for message in messages {
@@ -922,7 +950,12 @@ struct AccountFinalState {
     var shouldPoll: Bool
     var incomplete: Bool
     var discard: Bool
-    
+    /// The channels `finalStateWithChannelRecovery` reset inline (`resetChannels`, one `getPeerDialogs`), with the pts
+    /// each was named with. Their resets ride in `state`: a refused replay drops them with it, so `applyDifferenceAnswer`
+    /// records them for the next poll (`invalidatedChannels`; old seed 1 of the iterate gate, owner, 2026-11-04:
+    /// "Record invalidated (Recommended)").
+    var inlineChannelResets: [(peerId: PeerId, pts: Int32?)] = []
+
     /// What `processBatch` does with a pushed batch's final state. Only that path reads it: the difference paths
     /// and the channel resets replay whatever the flags say (Q10).
     enum FollowUp {

@@ -87,6 +87,8 @@ cc_test(
         "tests/fork_test.cpp",
         "tests/tree_dump.h",
     ],
+    # Alone: the linearity checks compare parse times, which other tests running beside them skewed.
+    tags = ["exclusive"],
     copts = test_copts,
     deps = [":gumbo"],
 )

@@ -4,8 +4,10 @@ import UIKit
 import Display
 import AsyncDisplayKit
 import SwiftSignalKit
+import TelegramUIPreferences
 import TelegramCore
 import TelegramPresentationData
+import TelegramUIPreferences
 import TextFormat
 import AccountContext
 import TouchDownGesture
@@ -37,6 +39,7 @@ import TooltipUI
 import ChatTextInputMediaRecordingButton
 import ChatContextQuery
 import ChatInputTextNode
+import ChatInputDictation
 import ChatInputPanelNode
 import ChatRichTextEditorComposer
 import TelegramNotices
@@ -199,12 +202,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     public let textPlaceholderNode: ImmediateTextNodeWithEntities
     
-    private let glassBackgroundContainer: GlassBackgroundContainerView
+    let glassBackgroundContainer: GlassBackgroundContainerView
     
     public var textLockIconNode: ASImageNode?
     public var contextPlaceholderNode: TextNode?
     public var slowmodePlaceholderNode: ChatTextInputSlowmodePlaceholderNode?
-    private let textInputContainerBackgroundView: GlassBackgroundView
+    let textInputContainerBackgroundView: GlassBackgroundView
     // Bubble-free mode only: the "next channel" island growing out of the text field, while a topic is pulled up.
     private var overscrollIsland: ChatOverscrollIslandHost?
     private let accessoryPanelContainer: UIView
@@ -229,6 +232,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
     private var expandButton: (button: HighlightTrackingButton, icon: UIImageView)?
     private var heightDependentExpandButtonAlpha: CGFloat = 0.0
+    private var isExpandButtonHiddenForDictation = false
 
     public let menuButton: HighlightTrackingButtonNode
     private let menuButtonBackgroundView: GlassBackgroundView
@@ -246,7 +250,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     public let attachmentButton: HighlightTrackingButton
     public let attachmentButtonBackground: GlassBackgroundView
-    private let attachmentButtonIcon: UIImageView
+    let attachmentButtonIcon: UIImageView
     private var commentsButtonIcon: RasterizedCompositionMonochromeLayer?
     private var commentsButtonCenterIcon: UIImageView?
     private var commentsButtonContentsLayer: RasterizedCompositionImageLayer?
@@ -326,6 +330,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     // The agent composer (a chat with a bot from `agent_bot_ids`): one container holding the text and, below it, a
     // row with the attachment button, the model and speed chips, the emoji button and the mic/send button.
     private var isAgentLayout = false
+    /// The agent composer without text and without focus is one row: the attachment button, the placeholder, the emoji
+    /// button and the mic. The model and effort row comes with focus or text.
+    private var isAgentCollapsed = false
+    // Collapsed, the text starts after the attachment button (40pt, 5pt from the container's edge).
+    private let agentCollapsedTextLeftOffset: CGFloat = 38.0
     // Measured from the design: the row is 47pt and its items sit on its centre line; the text row is 1.5pt shorter
     // than the regular field (the row overlaps its bottom padding) and its text starts 2pt lower and 4pt further in.
     private let agentToolbarHeight: CGFloat = 47.0
@@ -350,8 +359,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     /// The last chip menu, which stays in the window until its close morph has let go of the chip.
     private weak var agentMenuController: ViewController?
     private var isAgentMenuOpenWaiting = false
+    /// At Max, the glint the menu's landing sends around the field.
+    private var agentFieldGlowView: AgentComposerContourGlowView?
     
-    private var presentationInterfaceState: ChatPresentationInterfaceState?
+    var presentationInterfaceState: ChatPresentationInterfaceState?
     private var initializedPlaceholder = false
     
     private var keepSendButtonEnabled = false
@@ -368,6 +379,27 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     private let hapticFeedback = HapticFeedback()
     
     public var isAIEnabled: Bool = false
+
+    /// A control floating over the panel (the dictation's Enhance control), in the panel: the chat lines its own
+    /// floating buttons up with it.
+    public var floatingControlFrame: CGRect? {
+        return self.dictationStorage?.floatingControlFrame
+    }
+
+    private var dictationStorage: ChatTextInputPanelDictation?
+    /// The chat whose "Always use in this chat" AI parameters are followed.
+    private var alwaysAIPeerId: EnginePeer.Id?
+    private let alwaysAIDisposable = MetaDisposable()
+    var dictation: ChatTextInputPanelDictation {
+        if let current = self.dictationStorage {
+            return current
+        }
+        let dictation = ChatTextInputPanelDictation(panel: self)
+        self.dictationStorage = dictation
+        return dictation
+    }
+    // The placeholder the chat asks for, kept while dictation shows its own.
+    private var basePlaceholder: (text: String, hasStar: Bool)?
     
     public var inputTextState: ChatTextInputState {
         if let richTextInputNode = self.richTextInputNode {
@@ -408,8 +440,22 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         didSet {
             self.sendActionButtons.micButton.statusBarHost = self.context?.sharedContext.mainWindow?.statusBarHost
             self.mediaActionButtons.micButton.statusBarHost = self.context?.sharedContext.mainWindow?.statusBarHost
+            if self.context !== oldValue {
+                self.dictationLanguageUsage = nil
+                if let context = self.context {
+                    self.dictationLanguageUsageDisposable.set((context.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.dictationLanguageUsage))
+                    |> deliverOnMainQueue).startStrict(next: { [weak self] entry in
+                        self?.dictationLanguageUsage = entry?.get(DictationLanguageUsage.self) ?? .default
+                    }))
+                } else {
+                    self.dictationLanguageUsageDisposable.set(nil)
+                }
+            }
         }
     }
+    /// The languages messages were sent in from this account, read ahead so that dictation can start at once.
+    private(set) var dictationLanguageUsage: DictationLanguageUsage?
+    private let dictationLanguageUsageDisposable = MetaDisposable()
 
     public var micButton: ChatTextInputMediaRecordingButton? {
         return self.mediaActionButtons.micButton
@@ -931,12 +977,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.attachmentButton.addTarget(self, action: #selector(self.attachmentButtonPressed), for: .touchUpInside)
         self.attachmentButton.highligthedChanged = { [weak self] highlighted in
             if let self {
+                // While dictating the button shows dictation's bin over the hidden paperclip.
+                let icon: UIView = self.dictationStorage?.attachmentIconOverride ?? self.attachmentButtonIcon
                 if highlighted {
-                    self.attachmentButtonIcon.layer.removeAnimation(forKey: "opacity")
-                    self.attachmentButtonIcon.alpha = 0.4
+                    icon.layer.removeAnimation(forKey: "opacity")
+                    icon.alpha = 0.4
                 } else {
-                    self.attachmentButtonIcon.alpha = 1.0
-                    self.attachmentButtonIcon.layer.animateAlpha(from: 0.4, to: 1.0, duration: 0.2)
+                    icon.alpha = 1.0
+                    icon.layer.animateAlpha(from: 0.4, to: 1.0, duration: 0.2)
                 }
             }
         }
@@ -1015,7 +1063,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 interfaceInteraction.switchMediaRecordingMode()
             }
         }
-        
         self.sendActionButtons.sendButton.addTarget(self, action: #selector(self.sendButtonPressed), forControlEvents: .touchUpInside)
         self.sendActionButtons.sendContainerNode.alpha = 0.0
         self.sendActionButtons.updateAccessibility()
@@ -1142,8 +1189,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.statusDisposable.dispose()
         self.agentSelectionDisposable.dispose()
         self.agentMenuCooldown.cancel()
+        self.dictationLanguageUsageDisposable.dispose()
+        self.alwaysAIDisposable.dispose()
         self.tooltipController?.dismiss()
         self.currentEmojiSuggestion?.disposable.dispose()
+    }
+    
+    override public func didExitHierarchy() {
+        super.didExitHierarchy()
+        // The chat left the screen: dictation stops listening, what was heard stays.
+        self.dictationStorage?.stopListening()
     }
     
     override public func didLoad() {
@@ -1515,7 +1570,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         var actualTextInputViewInternalInsets = self.textInputViewInternalInsets
         if self.isAgentLayout {
-            actualTextInputViewInternalInsets.left += self.agentTextLeftOffset
+            actualTextInputViewInternalInsets.left += self.isAgentCollapsed ? self.agentCollapsedTextLeftOffset : self.agentTextLeftOffset
         }
         if hasSendAsButton {
             actualTextInputViewInternalInsets.left += 31.0
@@ -1534,6 +1589,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             let updatedMaxHeight = (CGFloat(maxNumberOfLines) * (22.0 + 2.0) + 10.0)
             
             textFieldHeight = max(textFieldMinHeight, unboundTextFieldHeight)
+            if let floor = self.dictationStorage?.textFieldHeightFloor {
+                // Dictation is typing a new text in: the field keeps its height until the text needs more.
+                textFieldHeight = max(textFieldHeight, floor)
+            }
             isOverflow = textFieldHeight > updatedMaxHeight
             textFieldHeight = min(textFieldHeight, updatedMaxHeight)
         } else {
@@ -1571,7 +1630,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     override public func minimalHeight(interfaceState: ChatPresentationInterfaceState, metrics: LayoutMetrics) -> CGFloat {
         let textFieldMinHeight = calclulateTextFieldMinHeight(interfaceState, metrics: metrics)
         var minimalHeight: CGFloat = 14.0 + textFieldMinHeight
-        if self.resolveIsAgentLayout(interfaceState) {
+        // Collapsed, the agent composer is the regular one's size and stands as high.
+        if self.resolveIsAgentLayout(interfaceState) && !self.resolveIsAgentCollapsed(interfaceState) {
             minimalHeight += self.agentContainerExtraBottomInset
             // While a voice or video message records the row is gone, so the panel is as tall as the regular one.
             if interfaceState.inputTextPanelState.mediaRecordingState == nil {
@@ -1761,6 +1821,35 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
     }
     
+    /// Follows the chat's "Always use in this chat" AI parameters (the AI Editor's switch): with them, a send rewrites
+    /// the message first. The dictation controller does that; it is made only once a chat has them.
+    private func updateAlwaysAI(peerId: EnginePeer.Id?) {
+        if self.alwaysAIPeerId == peerId {
+            return
+        }
+        self.alwaysAIPeerId = peerId
+        guard let peerId, let context = self.context else {
+            self.alwaysAIDisposable.set(nil)
+            self.dictationStorage?.alwaysAISettingsUpdated(nil)
+            return
+        }
+        self.alwaysAIDisposable.set((context.engine.data.subscribe(
+            TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.textProcessingAlwaysUse(peerId: peerId))
+        )
+        |> map { entry -> TextProcessingAlwaysUseSettings? in
+            return entry?.get(TextProcessingAlwaysUseSettings.self)
+        }
+        |> distinctUntilChanged
+        |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
+            guard let self else {
+                return
+            }
+            if settings != nil || self.dictationStorage != nil {
+                self.dictation.alwaysAISettingsUpdated(settings)
+            }
+        }))
+    }
+    
     public func requestLayout(transition: ContainedViewLayoutTransition = .immediate) {
         if self.isUpdating {
             return
@@ -1795,6 +1884,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let isAgentLayout = self.resolveIsAgentLayout(interfaceState)
         self.isAgentLayout = isAgentLayout
+        let isAgentCollapsed = self.resolveIsAgentCollapsed(interfaceState)
+        self.isAgentCollapsed = isAgentCollapsed
         self.updateAgentSelection(interfaceState: interfaceState, isAgentLayout: isAgentLayout)
         
         let previousAdditionalSideInsets = self.validLayout?.4
@@ -1928,6 +2019,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateAlpha(layer: self.attachmentButtonBackground.layer, alpha: attachmentButtonAlpha)
         self.attachmentButton.isEnabled = isMediaEnabled && !isRecording
         self.attachmentButton.accessibilityTraits = (!isSlowmodeActive || isMediaEnabled) ? [.button] : [.button, .notEnabled]
+        // With a recorded voice message under preview the button shows a trash can and deletes the recording.
+        if self.customLeftAction == nil && interfaceState.interfaceState.mediaDraftState != nil {
+            self.attachmentButton.accessibilityLabel = interfaceState.strings.VoiceOver_MessageContextDelete
+        } else {
+            self.attachmentButton.accessibilityLabel = interfaceState.strings.VoiceOver_AttachMedia
+        }
         self.attachmentButtonDisabledNode.isHidden = !isSlowmodeActive || isMediaEnabled
         
         let canBypassRestrictions = canBypassRestrictions(chatPresentationInterfaceState: interfaceState)
@@ -1952,7 +2049,32 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let displayBotStartButton = chatDisplaysBotStartButton(interfaceState)
         
-        let inputHasText = !isRecording && !(self.richTextInputNode?.inputContentIsEmpty ?? true)
+        let inputHasActualText = !isRecording && !(self.richTextInputNode?.inputContentIsEmpty ?? true)
+        // While dictating the field is a text field with its send button, before any word has come in too.
+        let isDictating = self.dictationStorage?.isDictating ?? false
+        let inputHasText = !isRecording && (inputHasActualText || isDictating)
+        
+        // A drag from the microphone up and to the left turns a voice recording into dictation.
+        let couldDictate = !sendingTextDisabled && self.dictation.canDictate(interfaceState: interfaceState)
+        let canDictate = couldDictate && ChatInputDictationLanguageIdentification.isDownloaded
+        self.dictationStorage?.chatLocationUpdated(interfaceState.chatLocation)
+        if canDictate {
+            if self.mediaActionButtons.micButton.dictate == nil {
+                self.mediaActionButtons.micButton.dictate = { [weak self] in
+                    return self?.dictation.dictateRequested() ?? false
+                }
+            }
+        } else {
+            self.mediaActionButtons.micButton.dictate = nil
+        }
+        if case let .audio(recorder, _) = interfaceState.inputTextPanelState.mediaRecordingState {
+            if couldDictate {
+                self.dictation.prepareLanguageModel(recorder: recorder)
+            }
+            self.dictation.recordingUpdated(recorder: recorder, canDictate: canDictate)
+        } else {
+            self.dictationStorage?.recordingUpdated(recorder: nil, canDictate: false)
+        }
         
         var hasMenuButton = false
         var menuButtonExpanded = false
@@ -2249,6 +2371,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 }
                 
                 if wasEditingMedia != isEditingMedia || hadMediaDraft != hasMediaDraft || isFirstTime {
+                    let previousAttachmentImage = self.attachmentButtonIcon.image
+                    defer {
+                        // Deleting a voice message plays the bin's own animation there instead.
+                        if !isFirstTime, let previousAttachmentImage, self.attachmentButtonIcon.image !== previousAttachmentImage, self.audioRecordingRemoveAnimationState == nil {
+                            self.animateAttachmentIconReplacement(previousImage: previousAttachmentImage)
+                        }
+                    }
                     if let customLeftAction = self.customLeftAction {
                         switch customLeftAction {
                         case .empty, .toggleExpanded, .settings:
@@ -2853,8 +2982,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         if isAgentLayout {
-            textFieldInsets.left = 8.0 + self.agentContainerExtraSideInset
-            textFieldInsets.right = 8.0 + self.agentContainerExtraSideInset + additionalSideInsets.right / 3.0
+            // Collapsed, the field spans what the regular composer's attachment button, field and mic span; expanded,
+            // it keeps the design's wider margin.
+            let sideInset: CGFloat = isAgentCollapsed ? 8.0 : 8.0 + self.agentContainerExtraSideInset
+            textFieldInsets.left = sideInset
+            textFieldInsets.right = sideInset + additionalSideInsets.right / 3.0
         }
         
         var audioRecordingItemsAlpha: CGFloat = 1.0
@@ -3193,8 +3325,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if let richTextInputNode = self.richTextInputNode {
             transition.updateAlpha(node: richTextInputNode.asNode, alpha: audioRecordingItemsAlpha)
         }
+        // While dictating, the stop button takes the accessory buttons' place.
+        let accessoryItemsAlpha: CGFloat = isDictating ? 0.0 : audioRecordingItemsAlpha
         for (_, button) in self.accessoryItemButtons {
-            transition.updateAlpha(layer: button.layer, alpha: audioRecordingItemsAlpha)
+            transition.updateAlpha(layer: button.layer, alpha: accessoryItemsAlpha)
         }
         
         leftInset += leftMenuInset
@@ -3325,12 +3459,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             })
         }
         
-        let textFieldTopContentOffset = contentHeight + (isAgentLayout ? self.agentTextTopOffset : 0.0)
+        let textFieldTopContentOffset = contentHeight + ((isAgentLayout && !isAgentCollapsed) ? self.agentTextTopOffset : 0.0)
         
         contentHeight += textInputHeight
         contentHeight += textFieldInsets.bottom
         if isAgentLayout {
-            if !isRecording {
+            if !isRecording && !isAgentCollapsed {
                 contentHeight += self.agentToolbarHeight - self.agentToolbarOverlap
             }
         }
@@ -3346,7 +3480,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let textInputContainerBackgroundTransition = ComponentTransition(transition)
         let isTextInputGlassInteractive = !(isAgentLayout && self.isAgentMenuActive)
-        self.textInputContainerBackgroundView.update(size: textInputContainerBackgroundFrame.size, cornerRadius: isAgentLayout ? 20.0 : floor(minimalInputHeight * 0.5), isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: isTextInputGlassInteractive, transition: textInputContainerBackgroundTransition)
+        self.textInputContainerBackgroundView.update(size: textInputContainerBackgroundFrame.size, cornerRadius: (isAgentLayout && !isAgentCollapsed) ? 20.0 : floor(minimalInputHeight * 0.5), isDark: interfaceState.theme.overallDarkAppearance, tintColor: defaultGlassTintColor, isInteractive: isTextInputGlassInteractive, transition: textInputContainerBackgroundTransition)
         if isTextInputGlassInteractive != self.isTextInputGlassInteractive {
             self.isTextInputGlassInteractive = isTextInputGlassInteractive
             // UIKit's stretch (`_UIFlexInteraction`) follows neither change of the effect on an effect view: it stays
@@ -3358,7 +3492,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateFrame(layer: self.textInputBackgroundNode.layer, frame: textInputContainerBackgroundFrame)
         transition.updateAlpha(node: self.textInputBackgroundNode, alpha: audioRecordingItemsAlpha)
         
-        self.updateAgentToolbar(isAgentLayout: isAgentLayout, containerSize: textInputContainerBackgroundFrame.size, interfaceState: interfaceState, glassTintColor: defaultGlassTintColor, isEnabled: isMediaEnabled && !isRecording, alpha: (isRecording ? 0.0 : 1.0) * audioRecordingItemsAlpha, transition: transition)
+        self.updateAgentToolbar(isAgentLayout: isAgentLayout, isCollapsed: isAgentCollapsed, containerSize: textInputContainerBackgroundFrame.size, interfaceState: interfaceState, glassTintColor: defaultGlassTintColor, isEnabled: isMediaEnabled && !isRecording, alpha: (isRecording ? 0.0 : 1.0) * audioRecordingItemsAlpha, transition: transition)
         
         if let removedAccessoryPanelView {
             if let removedAccessoryPanelView = removedAccessoryPanelView as? ChatInputAccessoryPanelView {
@@ -3381,7 +3515,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         var actualTextInputViewInternalInsets = self.textInputViewInternalInsets
         if self.isAgentLayout {
-            actualTextInputViewInternalInsets.left += self.agentTextLeftOffset
+            actualTextInputViewInternalInsets.left += self.isAgentCollapsed ? self.agentCollapsedTextLeftOffset : self.agentTextLeftOffset
         }
         if hasSendAsButton {
             actualTextInputViewInternalInsets.left += 31.0
@@ -3437,6 +3571,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 self.textInputContainerBackgroundView.contentView.insertSubview(slowmodePlaceholderNode.view, aboveSubview: self.textPlaceholderNode.view)
             }
             let placeholderFrame = CGRect(origin: CGPoint(x: actualTextInputViewInternalInsets.left, y: textFieldInsets.top + actualTextInputViewInternalInsets.top + textInputViewRealInsets.top + UIScreenPixel + textFieldTopContentOffset), size: CGSize(width: width - leftInset - rightInset - textFieldInsets.left - textFieldInsets.right - actualTextInputViewInternalInsets.left - actualTextInputViewInternalInsets.right - accessoryButtonsWidth, height: 30.0))
+            slowmodePlaceholderNode.updateTheme(interfaceState.theme)
             slowmodePlaceholderNode.updateState(slowmodeState)
             if slowmodePlaceholderNode.bounds.isEmpty {
                 slowmodePlaceholderNode.frame = placeholderFrame
@@ -3452,22 +3587,27 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
         if (interfaceState.slowmodeState != nil && rightSlowModeInset.isZero && !isScheduledMessages && interfaceState.editMessageState == nil) || interfaceState.inputTextPanelState.contextPlaceholder != nil {
             self.textPlaceholderNode.isHidden = true
-            self.slowmodePlaceholderNode?.isHidden = inputHasText
+            self.slowmodePlaceholderNode?.isHidden = inputHasActualText
         } else {
-            self.textPlaceholderNode.isHidden = inputHasText
+            self.textPlaceholderNode.isHidden = inputHasActualText
             self.slowmodePlaceholderNode?.isHidden = true
         }
         
         var nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - accessoryButtonInset, y: textInputContainerBackgroundFrame.height - minimalInputHeight)
         if isAgentLayout {
             let firstButtonWidth = self.accessoryItemButtons.last?.1.buttonWidth ?? 0.0
-            nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - 68.5 + firstButtonWidth * 0.5, y: textInputContainerBackgroundFrame.height - self.agentToolbarHeight * 0.5 - floor(minimalInputHeight * 0.5))
+            let rowMidY = isAgentCollapsed ? textInputContainerBackgroundFrame.height * 0.5 : textInputContainerBackgroundFrame.height - self.agentToolbarHeight * 0.5
+            // The emoji button stands 7pt from the send capsule, or, closer, from the mic's narrower glyph.
+            let emojiCenterInset: CGFloat = sendButtonIsLaidOut ? 68.5 : 61.0
+            nextButtonTopRight = CGPoint(x: textInputContainerBackgroundFrame.width - emojiCenterInset + firstButtonWidth * 0.5, y: floor(rowMidY - minimalInputHeight * 0.5))
         } else if self.extendedSearchLayout {
             nextButtonTopRight.x -= 46.0
         } else if hasSlowmodeButton {
         } else if inputHasText || hasMediaDraft || hasForward || isEditingMedia {
             nextButtonTopRight.x -= sendActionButtonsSize.width
         }
+        // Dictation's stop button stands where the field's last accessory button (32 pt wide) puts its glyph.
+        let dictationAccessoryFrame = CGRect(x: nextButtonTopRight.x - 33.0, y: nextButtonTopRight.y, width: 34.0, height: minimalInputHeight)
         for (item, button) in self.accessoryItemButtons.reversed() {
             let buttonSize = CGSize(width: button.buttonWidth, height: minimalInputHeight)
             button.updateLayout(item: item, size: buttonSize)
@@ -3477,13 +3617,13 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 button.frame = buttonFrame.offsetBy(dx: -additionalOffset, dy: 0.0)
                 transition.updateFrame(layer: button.layer, frame: buttonFrame)
                 if animatedTransition {
-                    button.layer.animateAlpha(from: 0.0, to: audioRecordingItemsAlpha, duration: 0.25)
+                    button.layer.animateAlpha(from: 0.0, to: accessoryItemsAlpha, duration: 0.25)
                     button.layer.animateScale(from: 0.2, to: 1.0, duration: 0.25)
                 }
             } else {
                 transition.updateFrame(layer: button.layer, frame: buttonFrame)
             }
-            transition.updateAlpha(layer: button.layer, alpha: audioRecordingItemsAlpha)
+            transition.updateAlpha(layer: button.layer, alpha: accessoryItemsAlpha)
             nextButtonTopRight.x -= buttonSize.width
             nextButtonTopRight.x -= accessoryButtonSpacing
             switch item.key {
@@ -3534,8 +3674,20 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         let textPlaceholderSize: CGSize
-        let textPlaceholderMaxWidth: CGFloat = isAgentLayout ? max(1.0, textInputContainerBackgroundFrame.width - actualTextInputViewInternalInsets.left - actualTextInputViewInternalInsets.right) : chatTextInputPlaceholderMaxWidth(textLeftInset: actualTextInputViewInternalInsets.left, buttonsMinX: nextButtonTopRight.x)
+        let textPlaceholderMaxWidth: CGFloat = isAgentLayout ? max(1.0, textInputContainerBackgroundFrame.width - actualTextInputViewInternalInsets.left - actualTextInputViewInternalInsets.right - (isAgentCollapsed ? self.agentTextRightReserve : 0.0)) : chatTextInputPlaceholderMaxWidth(textLeftInset: actualTextInputViewInternalInsets.left, buttonsMinX: nextButtonTopRight.x)
         
+        if let updatedPlaceholder {
+            self.basePlaceholder = (updatedPlaceholder, placeholderHasStar)
+        }
+        if let listeningPlaceholder = self.dictationStorage?.placeholderOverride(strings: interfaceState.strings) {
+            if self.currentPlaceholder != listeningPlaceholder {
+                updatedPlaceholder = listeningPlaceholder
+                placeholderHasStar = false
+            }
+        } else if let basePlaceholder = self.basePlaceholder, self.currentPlaceholder != basePlaceholder.text {
+            updatedPlaceholder = basePlaceholder.text
+            placeholderHasStar = basePlaceholder.hasStar
+        }
         if (updatedPlaceholder != nil && self.currentPlaceholder != updatedPlaceholder) || themeUpdated || fontSizeUpdated {
             let currentPlaceholder = updatedPlaceholder ?? self.currentPlaceholder ?? ""
             self.currentPlaceholder = currentPlaceholder
@@ -3582,7 +3734,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 textLockIconNode = ASImageNode()
                 self.textLockIconNode = textLockIconNode
                 self.textPlaceholderNode.addSubnode(textLockIconNode)
-                
+            }
+            if textLockIconNode.image == nil || themeUpdated {
                 textLockIconNode.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Accessory Panels/TextLockIcon"), color: interfaceState.theme.chat.inputPanel.inputPlaceholderColor)
             }
             
@@ -3648,8 +3801,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
-        // Recording, the row is collapsed and the mic stays at the container's right end, centred in what is left.
-        let agentRowMidY = isRecording ? textInputContainerBackgroundFrame.midY : textInputContainerBackgroundFrame.maxY - self.agentToolbarHeight * 0.5
+        // Recording or collapsed, there is no row and the mic stays at the container's right end, centred in what is left.
+        let agentRowMidY = (isRecording || isAgentCollapsed) ? textInputContainerBackgroundFrame.midY : textInputContainerBackgroundFrame.maxY - self.agentToolbarHeight * 0.5
         var mediaActionButtonsFrame = CGRect(origin: CGPoint(x: textInputContainerBackgroundFrame.maxX + 6.0, y: textInputContainerBackgroundFrame.maxY - mediaActionButtonsSize.height), size: mediaActionButtonsSize)
         let mediaActionButtonsHidden = inputHasText || self.extendedSearchLayout || hasMediaDraft || interfaceState.interfaceState.forwardMessageIds != nil || hasSlowmodeButton || isEditingMedia
         if isAgentLayout {
@@ -3672,6 +3825,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateTransformScale(node: self.mediaActionButtons, scale: mediaActionButtonsScale)
         actionButtonsTransition.updatePosition(node: self.mediaActionButtons, position: mediaActionButtonsFrame.offsetBy(dx: -actionButtonsOffset.x, dy: -actionButtonsOffset.y).center)
         transition.updateBounds(node: self.mediaActionButtons, bounds: CGRect(origin: CGPoint(), size: mediaActionButtonsFrame.size))
+        self.updateAlwaysAI(peerId: interfaceState.chatLocation.peerId)
+        if let dictation = self.dictationStorage {
+            dictation.updateLayout(fieldFrame: textInputContainerBackgroundFrame, cornerRadius: floor(minimalInputHeight * 0.5), accessoryFrame: dictationAccessoryFrame, transition: transition)
+        }
         if let (rect, containerSize) = self.absoluteRect {
             self.mediaActionButtons.updateAbsoluteRect(CGRect(x: rect.origin.x + mediaActionButtonsFrame.origin.x, y: rect.origin.y + mediaActionButtonsFrame.origin.y, width: mediaActionButtonsFrame.width, height: mediaActionButtonsFrame.height), within: containerSize, transition: transition)
         }
@@ -3795,7 +3952,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         var isAIButtonVisible = false
         var attachmentPillHeight: CGFloat = 40.0
         let inputHasNonWhitespaceText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
-        if self.isAIEnabled, inputHasNonWhitespaceText, let node = self.richTextInputNode {
+        if self.isAIEnabled, inputHasNonWhitespaceText, !isDictating, !(self.dictationStorage?.hidesAttachmentAIButton ?? false), let node = self.richTextInputNode {
             let threeLineHeight = self.threeLineFieldHeight(forWidth: baseWidth, node: node, metrics: metrics, bottomInset: bottomInset, textFieldInsets: textFieldInsets)
             if textInputHeight >= threeLineHeight - 0.5 {
                 isAIButtonVisible = true
@@ -3943,7 +4100,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             mediaInputDisabled = false
         }
         
-        self.mediaActionButtons.micButton.fadeDisabled = mediaInputDisabled
+        if self.mediaActionButtons.micButton.fadeDisabled != mediaInputDisabled {
+            self.mediaActionButtons.micButton.fadeDisabled = mediaInputDisabled
+            self.mediaActionButtons.updateAccessibility()
+        }
         
         var viewOnceIsVisible = false
         var recordMoreIsVisible = false
@@ -3968,6 +4128,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         transition.updateSublayerTransformOffset(layer: self.clippingNode.layer, offset: CGPoint(x: 0.0, y: clippingDelta))*/
         
         let viewOnceSize = self.viewOnceButton.update(theme: interfaceState.theme)
+        self.viewOnceButton.accessibilityLabel = interfaceState.strings.MediaPicker_Timer_ViewOnce
         
         var viewOnceButtonY: CGFloat = -105.0
         if isRecording {
@@ -3993,6 +4154,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         let recordMoreSize = self.recordMoreButton.update(theme: interfaceState.theme)
+        self.recordMoreButton.accessibilityLabel = interfaceState.strings.VoiceOver_Recording_RecordMore
         let recordMoreButtonFrame = CGRect(origin: CGPoint(x: width - rightInset - 50.0 - UIScreenPixel, y: -52.0), size: recordMoreSize)
         self.recordMoreButton.bounds = CGRect(origin: .zero, size: recordMoreButtonFrame.size)
         transition.updatePosition(node: self.recordMoreButton, position: recordMoreButtonFrame.center)
@@ -4118,9 +4280,17 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             // button, on all panel widths.
             let isTallPanel = actualTextFieldFrame.height >= 70.0
             let inputHasText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
+            // Not while the words are still coming in: it comes up once the dictation is over.
+            let isDictating = self.dictationStorage?.isDictating ?? false
 
-            let cornerAlpha: CGFloat = (isTallPanel && inputHasText) ? 1.0 : 0.0
+            let cornerAlpha: CGFloat = (isTallPanel && inputHasText && !isDictating) ? 1.0 : 0.0
             self.heightDependentExpandButtonAlpha = isTallPanel ? 1.0 : 0.0
+            if self.isExpandButtonHiddenForDictation != isDictating {
+                self.isExpandButtonHiddenForDictation = isDictating
+                if !isDictating, cornerAlpha > 0.0, transition.isAnimated {
+                    expandButton.icon.layer.animateSpring(from: 0.4 as NSNumber, to: 1.0 as NSNumber, keyPath: "transform.scale", duration: 0.5)
+                }
+            }
             ComponentTransition(transition).setAlpha(view: expandButton.button, alpha: cornerAlpha)
             ComponentTransition(transition).setAlpha(view: expandButton.icon, alpha: cornerAlpha)
         } else {
@@ -4147,7 +4317,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             overscrollIsland.updateAnchor(container: container, anchorFrame: anchorFrame)
         }
 
-        if isAgentLayout {
+        if isAgentLayout && !isAgentCollapsed {
             return contentHeight + self.agentContainerExtraBottomInset
         }
         return contentHeight
@@ -4260,6 +4430,19 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         )
     }
 
+    /// The attachment button's icon changing (the paperclip, the bin of a recorded voice message): the old one goes out
+    /// of focus as the new one comes into it with a small bounce.
+    func animateAttachmentIconReplacement(previousImage: UIImage) {
+        let icon = self.attachmentButtonIcon
+        let outgoing = UIImageView(image: previousImage)
+        outgoing.tintColor = icon.tintColor
+        outgoing.contentMode = icon.contentMode
+        outgoing.frame = icon.frame
+        outgoing.isUserInteractionEnabled = false
+        icon.superview?.insertSubview(outgoing, aboveSubview: icon)
+        chatInputPanelAnimateBlurReplacement(outgoing: outgoing, incoming: icon)
+    }
+
     @objc private func openExpandedInputButtonPressed() {
         self.interfaceInteraction?.openExpandedInput()
     }
@@ -4298,6 +4481,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if self.ignoreChatInputTextNodeDidUpdateText {
             return
         }
+        self.dictationStorage?.userEditedText()
         if let richTextInputNode = self.richTextInputNode, let presentationInterfaceState = self.presentationInterfaceState, let context = self.context {
             let baseFontSize = chatTextInputBaseFontSize(for: presentationInterfaceState.fontSize)
             let fullTranslucency = self.context?.sharedContext.energyUsageSettings.fullTranslucency ?? true
@@ -4359,7 +4543,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
         var hasTracking = false
         var hasTrackingView = false
-        if richTextInputNode.selectedRange.length == 0, richTextInputNode.selectedRange.location > 0, let attributedText = richTextInputNode.attributedText {
+        // A message being rewritten on its way out, ending with an emoji, asks for no suggestions over it.
+        if !(self.dictationStorage?.isRewritingToSend ?? false), richTextInputNode.selectedRange.length == 0, richTextInputNode.selectedRange.location > 0, let attributedText = richTextInputNode.attributedText {
             let selectedSubstring = attributedText.attributedSubstring(from: NSRange(location: 0, length: min(attributedText.length, richTextInputNode.selectedRange.location)))
             if let lastCharacter = selectedSubstring.string.last, String(lastCharacter).isSingleEmoji {
                 let queryLength = (String(lastCharacter) as NSString).length
@@ -4874,7 +5059,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             let transition: ContainedViewLayoutTransition = .immediate
             let inputHasText = !(self.richTextInputNode?.inputContentIsEmptyWhitespaceTrimmed ?? true)
 
-            let cornerAlpha: CGFloat = inputHasText ? self.heightDependentExpandButtonAlpha : 0.0
+            let isDictating = self.dictationStorage?.isDictating ?? false
+            let cornerAlpha: CGFloat = (inputHasText && !isDictating) ? self.heightDependentExpandButtonAlpha : 0.0
             ComponentTransition(transition).setAlpha(view: expandButton.button, alpha: cornerAlpha)
             ComponentTransition(transition).setAlpha(view: expandButton.icon, alpha: cornerAlpha)
         }
@@ -5090,6 +5276,16 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.mediaActionButtons.updateAccessibility()
     }
     
+    /// The text field's height for the text it holds now, as the panel lays it out.
+    func measuredTextFieldHeight() -> CGFloat? {
+        guard let (width, leftInset, rightInset, bottomInset, additionalSideInsets, maxHeight, _, metrics, _, _, deviceMetrics) = self.validLayout, let interfaceState = self.presentationInterfaceState else {
+            return nil
+        }
+        let compactBottomSideInset = self.compactBottomSideInset(bottomInset: bottomInset, deviceMetrics: deviceMetrics)
+        let baseWidth = width - (leftInset + compactBottomSideInset) - self.leftMenuInset - (rightInset + compactBottomSideInset) - self.rightSlowModeInset + self.currentTextInputBackgroundWidthOffset - additionalSideInsets.right
+        return self.calculateTextFieldMetrics(width: baseWidth, sendActionControlsWidth: self.sendActionButtons.bounds.width, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState).textFieldHeight
+    }
+
     private func updateTextHeight(animated: Bool) {
         if let (width, leftInset, rightInset, bottomInset, additionalSideInsets, maxHeight, _, metrics, _, _, deviceMetrics) = self.validLayout, let interfaceState = self.presentationInterfaceState {
             var leftInset = leftInset
@@ -5907,19 +6103,19 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
 
         var attributedString: NSAttributedString?
-        if let data = pasteboard.data(forPasteboardType: "private.telegramtext"), let value = chatInputStateStringFromAppSpecificString(data: data) {
+        if let data = pasteboard.data(forPasteboardType: telegramTextPasteboardType), let value = chatInputStateStringFromAppSpecificString(data: data) {
             attributedString = value
         } else if let data = pasteboard.data(forPasteboardType: "public.rtf") {
             // A list-bearing RTF: iOS's NSAttributedString RTF import flattens lists (no NSTextList), so render
             // the markers as literal text via the structure-preserving RTFImport path; otherwise keep the
             // inline-preserving legacy conversion. (When rich input is enabled, the native-routing branch above
             // has already claimed a list paste — this serves the legacy-only configuration.)
-            attributedString = legacyChatInputAttributedString(fromRTF: data) ?? chatInputStateStringFromRTF(data, type: NSAttributedString.DocumentType.rtf)
+            attributedString = legacyChatInputAttributedString(fromRTF: data) ?? chatInputStateStringFromRTF(data, type: NSAttributedString.DocumentType.rtf, paragraphSpacingAsBlankLines: true)
         } else if let data = pasteboard.data(forPasteboardType: "com.apple.flat-rtfd") {
             if let _ = pasteboard.data(forPasteboardType: "com.apple.notes.richtext"), DeviceModel.current.isIpad, let htmlData = pasteboard.data(forPasteboardType: "public.html") {
-                attributedString = chatInputStateStringFromRTF(htmlData, type: NSAttributedString.DocumentType.html)
+                attributedString = chatInputStateStringFromRTF(htmlData, type: NSAttributedString.DocumentType.html, paragraphSpacingAsBlankLines: true)
             } else {
-                attributedString = legacyChatInputAttributedString(fromRTF: data) ?? chatInputStateStringFromRTF(data, type: NSAttributedString.DocumentType.rtfd)
+                attributedString = legacyChatInputAttributedString(fromRTF: data) ?? chatInputStateStringFromRTF(data, type: NSAttributedString.DocumentType.rtfd, paragraphSpacingAsBlankLines: true)
             }
         }
 
@@ -6116,6 +6312,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     @objc func sendButtonPressed() {
+        if self.dictationStorage?.sendTapped() == true {
+            return
+        }
         if let richTextInputNode = self.richTextInputNode, let presentationInterfaceState = self.presentationInterfaceState, let editMessage = presentationInterfaceState.interfaceState.editMessage, let inputTextMaxLength = editMessage.inputTextMaxLength {
             let textCount = Int32(self.richTextInputNode?.text.count ?? 0)
             let remainingCount = inputTextMaxLength - textCount
@@ -6131,8 +6330,45 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.interfaceInteraction?.sendRecordedMedia(false, self.viewOnce)
             self.viewOnce = false
         } else {
+            self.recordSentLanguage()
             self.sendMessage()
         }
+    }
+
+    /// The next dictation starts in the language this one was found to be in.
+    func recordDictationLanguage(_ language: String) {
+        guard let context = self.context else {
+            return
+        }
+        self.dictationLanguageUsage?.lastDictationLanguage = language
+        let _ = updateDictationLanguageUsage(engine: context.engine, { current in
+            var current = current
+            current.lastDictationLanguage = language
+            return current
+        }).startStandalone()
+    }
+
+    /// Counts the language of the text about to be sent, for dictation to start in the most used one: the dictation's
+    /// when the text was dictated, otherwise the keyboard's.
+    private func recordSentLanguage() {
+        guard let context = self.context, let usage = self.dictationLanguageUsage, let presentationInterfaceState = self.presentationInterfaceState, presentationInterfaceState.interfaceState.editMessage == nil else {
+            return
+        }
+        guard !self.inputTextState.content.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return
+        }
+        var language = self.dictationStorage?.takeDictatedLanguage()
+        if language == nil {
+            language = self.richTextInputNode?.primaryLanguage ?? presentationInterfaceState.interfaceState.inputLanguage
+        }
+        guard let language, let updated = ChatInputDictationLanguageUsage.recording(language, in: usage) else {
+            return
+        }
+        // Counted at once, so that a quick next send doesn't count on the old weights.
+        self.dictationLanguageUsage = updated
+        let _ = updateDictationLanguageUsage(engine: context.engine, { current in
+            return ChatInputDictationLanguageUsage.recording(language, in: current) ?? current
+        }).startStandalone()
     }
     
     @objc func sendAsAvatarButtonPressed() {
@@ -6167,7 +6403,33 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 
     /// The agent layout's text has the whole row except the expand button's corner, when there is one.
     private var agentTextRightReserve: CGFloat {
+        if self.isAgentCollapsed {
+            // The emoji button and the mic share the text's row.
+            return 80.0
+        }
         return (self.enableRichTextInput && self.isAIEnabled) ? 44.0 : 0.0
+    }
+    
+    private func resolveIsAgentCollapsed(_ interfaceState: ChatPresentationInterfaceState) -> Bool {
+        guard self.resolveIsAgentLayout(interfaceState) else {
+            return false
+        }
+        if interfaceState.inputTextPanelState.mediaRecordingState != nil || interfaceState.interfaceState.mediaDraftState != nil || interfaceState.interfaceState.editMessage != nil {
+            return false
+        }
+        switch interfaceState.inputMode {
+        case .none, .inputButtons:
+            break
+        case .text, .media:
+            return false
+        }
+        if self.dictationStorage?.isDictating ?? false {
+            return false
+        }
+        if let richTextInputNode = self.richTextInputNode {
+            return richTextInputNode.inputContentIsEmpty
+        }
+        return interfaceState.interfaceState.effectiveInputState.inputText.length == 0
     }
     
     private func resolveIsAgentLayout(_ interfaceState: ChatPresentationInterfaceState) -> Bool {
@@ -6205,7 +6467,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }))
     }
     
-    private func updateAgentToolbar(isAgentLayout: Bool, containerSize: CGSize, interfaceState: ChatPresentationInterfaceState, glassTintColor: GlassBackgroundView.TintColor, isEnabled: Bool, alpha: CGFloat, transition: ContainedViewLayoutTransition) {
+    private func updateAgentToolbar(isAgentLayout: Bool, isCollapsed: Bool, containerSize: CGSize, interfaceState: ChatPresentationInterfaceState, glassTintColor: GlassBackgroundView.TintColor, isEnabled: Bool, alpha: CGFloat, transition: ContainedViewLayoutTransition) {
         guard isAgentLayout, let selection = self.agentSelection else {
             if let agentToolbarView = self.agentToolbarView {
                 self.agentToolbarView = nil
@@ -6213,7 +6475,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
             return
         }
-        let toolbarFrame = CGRect(origin: CGPoint(x: 0.0, y: containerSize.height - self.agentToolbarHeight), size: CGSize(width: containerSize.width, height: self.agentToolbarHeight))
+        // Collapsed, the toolbar spans the one row: the attachment button is centred in it, the chip is gone.
+        let toolbarHeight = isCollapsed ? containerSize.height : self.agentToolbarHeight
+        let toolbarFrame = CGRect(origin: CGPoint(x: 0.0, y: containerSize.height - toolbarHeight), size: CGSize(width: containerSize.width, height: toolbarHeight))
         var toolbarTransition = transition
         let agentToolbarView: AgentComposerToolbarView
         if let current = self.agentToolbarView {
@@ -6224,17 +6488,15 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.agentToolbarView = agentToolbarView
             self.textInputContainerBackgroundView.contentView.addSubview(agentToolbarView)
             agentToolbarView.attachmentButton.addTarget(self, action: #selector(self.attachmentButtonPressed), for: .touchUpInside)
-            // Either chip opens the same menu: the models, then the effort slider.
-            let chipAction: (AgentComposerToolbarView.Chip) -> Void = { [weak self] chip in
+            // The chip opens the menu: the models, then the effort slider.
+            agentToolbarView.chip.action = { [weak self] chip in
                 self?.openAgentMenuAfterPreviousCloses(sourceView: chip)
             }
-            agentToolbarView.modelChip.action = chipAction
-            agentToolbarView.effortChip.action = chipAction
         }
         transition.updateFrame(view: agentToolbarView, frame: toolbarFrame)
         transition.updateAlpha(layer: agentToolbarView.layer, alpha: alpha)
         agentToolbarView.isUserInteractionEnabled = alpha > 0.0
-        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: selection.model.title, effortTitle: selection.effort.title, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
+        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: selection.model.title, effortTitle: selection.effort.title, isMax: selection.effort.isMax, isChipHidden: isCollapsed, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
     }
     
     /// Lays the chips out at the new value before the menu starts closing: the closing morph shrinks back into the
@@ -6315,8 +6577,49 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         self.agentMenuCooldown.markOpened()
         controller.dismissed = { [weak self, weak controller] in
             self?.restoreAgentGlassStretch(menuId: menuId, controller: controller)
+            self?.agentMenuStartedFolding(menuId: menuId)
         }
         self.interfaceInteraction?.presentGlobalOverlayController(controller, nil)
+    }
+    
+    /// `dismissed` comes as the menu starts folding back into the chip; the fold lands about 0.3 s later. At Max the
+    /// landing is an impulse: a glint goes both ways around the input field from the chip, slowing and fading as it
+    /// goes.
+    private func agentMenuStartedFolding(menuId: Int) {
+        Queue.mainQueue().after(0.27, { [weak self] in
+            guard let self, self.agentMenuId == menuId, self.isAgentLayout, let selection = self.agentSelection, selection.effort.isMax else {
+                return
+            }
+            self.rippleAroundAgentField()
+        })
+    }
+    
+    private func rippleAroundAgentField() {
+        guard let agentToolbarView = self.agentToolbarView else {
+            return
+        }
+        let container = self.textInputContainerBackgroundView.contentView
+        guard container.bounds.width > 0.0 else {
+            return
+        }
+        let glowView: AgentComposerContourGlowView
+        if let current = self.agentFieldGlowView, current.superview === container {
+            glowView = current
+        } else {
+            self.agentFieldGlowView?.removeFromSuperview()
+            glowView = AgentComposerContourGlowView()
+            glowView.color = UIColor(rgb: 0xa66bff)
+            glowView.poolStrength = 0.35
+            glowView.isUserInteractionEnabled = false
+            self.agentFieldGlowView = glowView
+        }
+        container.addSubview(glowView)
+        glowView.frame = container.bounds
+        glowView.update(size: container.bounds.size, cornerRadius: 20.0, inset: 1.0)
+        let chip = agentToolbarView.chip
+        let source = chip.convert(CGPoint(x: chip.bounds.midX, y: chip.bounds.maxY), to: glowView)
+        // Thrown by the landing: fast and drawn out at first, slowing as it fades, the two meeting near the far side.
+        glowView.ripple(from: glowView.nearestPosition(to: source), speed: 1.45, length: 0.075, intensity: 1.0, decay: 1.05, friction: 2.7)
     }
     
     /// The menu stays in the window until the morph has let go of the chip; the glass stretches again from then on.
@@ -6335,6 +6638,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     }
     
     @objc func attachmentButtonPressed() {
+        if self.dictationStorage?.attachmentTapped() == true {
+            return
+        }
         if let presentationInterfaceState = self.presentationInterfaceState, presentationInterfaceState.interfaceState.mediaDraftState != nil {
             self.viewOnce = false
             self.audioRecordingRemoveAnimationState = .previewToAttachButton
@@ -6649,6 +6955,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
 /// Anchors an agent composer chip's menu: the menu grows upward out of the chip and keeps the chip's left edge.
 private final class AgentChipMenuReferenceSource: ContextReferenceContentSource {
     private let sourceView: UIView
+
+    /// The menu opens over the keyboard and leaves it up: picking a model or an effort is part of writing the message.
+    var forceDisplayBelowKeyboard: Bool {
+        return true
+    }
 
     init(sourceView: UIView) {
         self.sourceView = sourceView

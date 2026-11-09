@@ -1,0 +1,720 @@
+import Model.Store
+import SyncCore.Account.Step
+import SyncCore.Channels.Step
+
+/-!
+The world (design section 7): the model server, the network (pushes and requests in flight, answers on their way),
+the store, the core and the effects it has emitted but the host has not performed. `World.next` is every transition
+the environment, the network, the host and the core can make, one `Choice` at a time; `Step` and `QuiescentStep` are
+the relations the theorems are about.
+
+The network's assumptions (the M1b plan's scope items 6 and 8): pushes may be dropped, duplicated, reordered and
+delayed, and a dropped push owes a session reset, delivered later as a push of `[.reset]` (MTProto resends an update
+within its session, and a lost session reaches the client as `networkSessionDidReset`, which pushes `[.reset]`);
+requests may fail transiently; an answer is computed when the server answers and delivered later. A kill drops the
+core and everything in flight; a launch starts a new core from the store.
+
+Channels (M3): the app runs the channel machine beside the account's, launched and killed with it. A channel's log
+entries are pushed as channel groups; its requests are answered by the server's channel answers; the channels a
+difference names too long (`updateChannelTooLong`) are reset as soon as the slice that names them commits, beside the
+chain's next slice, through the coordinator's context (`resetAsked … true`; the owner, 2026-11-02: "Start after first
+slice", superseding M3's chain-end rule), the chain's end is taken while one of them still resets (`endChain` →
+`chainEnded … true`, `resetsSettled` → `channelResetsEnded`), and they stay owed in the store until their reset
+commits. Leaving a channel stands in for CHANNEL_PRIVATE (its requests answer `unavailable`, its pushes stop);
+rejoining is a sighting. Views watch and unwatch channels. The extension does not touch channels here.
+-/
+
+namespace Model
+
+open SyncCore
+
+/-- What the environment does to the server (`TruthWorld`'s mutations). -/
+inductive Mutation where
+  | receive (chat : Peer) (fromUser : Option Nat)
+  | sendFromOtherDevice (chat : Peer)
+  | edit (chat : Peer) (id : Nat)
+  | delete (chat : Peer) (ids : Array Nat)
+  | clearHistory (chat : Peer)
+  | holdClock (holds : Bool)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The chat a mutation acts on, if it acts on one. -/
+def Mutation.chat? : Mutation → Option Peer
+  | .receive c _ | .sendFromOtherDevice c | .edit c _ | .delete c _ | .clearHistory c => some c
+  | .holdClock _ => none
+
+/-- The channel a mutation acts on, if it acts on one: its entry goes to that channel's log. -/
+def Mutation.channel? (m : Mutation) : Option Nat :=
+  match m.chat? with
+  | some (.channel id) => some id
+  | _ => none
+
+/-- A mutation of a channel's chat. -/
+def Mutation.isChannel (m : Mutation) : Bool := (m.chat?.map Peer.isChannel).getD false
+
+def Server.mutate (server : Server) : Mutation → Server × Option LogEntry
+  | .receive chat fromUser => server.receive chat fromUser
+  | .sendFromOtherDevice chat => server.sendFromOtherDevice chat
+  | .edit chat id => server.edit chat id
+  | .delete chat ids => server.delete chat ids
+  | .clearHistory chat => server.clearHistory chat
+  | .holdClock holds => (server.setHoldsClock holds, none)
+
+/-- One private chat: the smallest account domain. -/
+def Shape.oneChat : Shape :=
+  { users := #[201], basicGroups := #[], broadcastChannels := #[], megagroups := #[], groupMembers := #[] }
+
+/-- Two private chats and a basic group, sharing the account's pts and ids. -/
+def Shape.account : Shape :=
+  { users := #[201, 202], basicGroups := #[801], broadcastChannels := #[], megagroups := #[],
+    groupMembers := #[201, 202] }
+
+/-- Small limits, so a short session slices its differences. -/
+def Limits.small : Limits := { differenceSlice := 2, channelDifferenceTooLong := 5, channelTooLongMessages := 2 }
+
+/-- The app's channel machine and what it has in flight, as the account's fields of `World`. -/
+structure ChannelWorld where
+  core : Option (Channels.State Unit) := none
+  effects : List (Channels.Effect Unit) := []
+  requests : List (Token × Channels.Request) := []
+  inbox : List (Channels.Input Unit) := []
+  timers : List Token := []
+  /-- A channel's log entries on their way, with their channel. -/
+  pushes : List (Nat × LogEntry) := []
+  /-- The channels the app's differences named too long since they were last asked (a difference commit asks them). -/
+  asked : List Nat := []
+  /-- The channels views watch, once per view. -/
+  watches : List Nat := []
+  /-- The channels the account has left (CHANNEL_PRIVATE): survives a kill. -/
+  left : List Nat := []
+  /-- An answered account reset's channel dialogs, by the reset's token: each member channel's pts and top. -/
+  resetDialogs : List (Token × List (Nat × Nat × ResetTop)) := []
+  deriving Repr, Inhabited
+
+structure World where
+  limits : Limits
+  policy : Account.Policy
+  server : Server
+  store : Store
+  core : Option (Account.State Unit)
+  /-- Emitted, not yet performed. -/
+  effects : List (Account.Effect Unit)
+  /-- Sent, not yet answered. -/
+  requests : List (Token × Account.Request)
+  /-- Answers, commit results and timer fires on their way to the core. -/
+  inbox : List (Account.Input Unit)
+  timers : List Token
+  pushes : List (Array (UpdateGroup Unit))
+  owedResets : Nat
+  /-- The `pts_total_limit` every poll reads (the app configuration's); none sends no limit. -/
+  ptsTotalLimit : Option Nat
+  /-- Account resets started (`resetAccount`), not yet answered: the token and the reply pts. -/
+  accountResets : List (Token × Nat)
+  /-- Their dialogs answers, computed when the server answered, not yet written. -/
+  accountResetAnswers : List (Token × Nat × List ResetTop)
+  /-- The notification extension's core (`Policy.notificationExtension`) on the same store, and what it has in flight,
+  as the app's fields above. -/
+  ext : Option (Account.State Unit)
+  extEffects : List (Account.Effect Unit)
+  extRequests : List (Token × Account.Request)
+  extInbox : List (Account.Input Unit)
+  extTimers : List Token
+  /-- The next id a custom operation or a barrier subscriber gets. -/
+  nextLegacyId : Nat
+  /-- The app's commits the store's guard rejected so far (a run's measure of how often another writer got there
+  first). -/
+  rejections : Nat
+  chan : ChannelWorld := {}
+  deriving Repr, Inhabited
+
+/-- The server made from the shape, a store holding its state and no message (its snapshot), the core not launched. -/
+def World.initial (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy)
+    (ptsTotalLimit : Option Nat := none) : World :=
+  let server := Server.make shape baseDate
+  { limits, policy, server,
+    store := { state := some { pts := server.pts, qts := server.qts, date := server.date, seq := server.seq },
+               messages := [],
+               channels := { states := server.channels.map fun c => (c.id, { pts := c.pts, invalidated := none }) } },
+    core := none, effects := [], requests := [], inbox := [], timers := [], pushes := [], owedResets := 0,
+    ptsTotalLimit, accountResets := [], accountResetAnswers := [], ext := none, extEffects := [], extRequests := [],
+    extInbox := [], extTimers := [], nextLegacyId := 0, rejections := 0 }
+
+/-- The core takes `input`; its effects join the ones not yet performed. -/
+def World.feed (w : World) (input : Account.Input Unit) : World :=
+  match w.core with
+  | some core =>
+    let stepped := core.step input
+    { w with core := some stepped.state, effects := w.effects ++ stepped.effects.toList }
+  | none => w
+
+/-- The server mutates; its log entry, if any, is pushed: an account entry as an account group, a channel's as that
+channel's (none for a channel the account left). -/
+def World.mutated (w : World) (m : Mutation) : World :=
+  let result := w.server.mutate m
+  match result.2, m.channel? with
+  | some e, some c =>
+    if w.chan.left.contains c then { w with server := result.1 }
+    else { w with server := result.1, chan := { w.chan with pushes := w.chan.pushes ++ [(c, e)] } }
+  | some e, none => { w with server := result.1, pushes := w.pushes ++ [#[e.group]] }
+  | none, _ => { w with server := result.1 }
+
+/-- The channel core takes `input`; its effects join the ones not yet performed. -/
+def World.chFeed (w : World) (input : Channels.Input Unit) : World :=
+  match w.chan.core with
+  | some core =>
+    let stepped := core.step input
+    { w with chan := { w.chan with core := some stepped.state, effects := w.chan.effects ++ stepped.effects.toList } }
+  | none => w
+
+/-- The channels the answers named too long since the last ask: owed (persisted) and handed to the channel machine's
+context (`resetAsked … true`). -/
+def World.askNamedResets (w : World) : World :=
+  if w.chan.asked.isEmpty then w
+  else
+    let asked := w.chan.asked.eraseDups
+    { w with store := { w.store with channels := { w.store.channels with
+               owed := (w.store.channels.owed ++ asked).eraseDups } },
+             chan := { w.chan with asked := [] } }.chFeed (.resetAsked (asked.map (⟨·⟩)) true)
+
+/-- A difference slice that commits starts the resets of the channels its answer named too long at once, beside the
+chain's next slice (the owner, 2026-11-02: "Start after first slice", superseding M3's chain-end rule). -/
+def World.askAfterCommit (w : World) (plan : Account.WritePlan Unit) : Account.CommitResult Unit → World
+  | .applied .. => if plan.origin = .difference then w.askNamedResets else w
+  | _ => w
+
+/-- `w` with the store's channel part and the channel world of `v` (an ask moves only those). -/
+def World.withChannelsOf (w v : World) : World :=
+  { w with store := { w.store with channels := v.store.channels }, chan := v.chan }
+
+/-- The coordinator's context still waits for a reset. -/
+def World.contextPending (w : World) : Bool :=
+  match w.chan.core with
+  | some core => core.contextPending
+  | none => false
+
+/-- The host performs an effect: a poll's inputs are read from the store with the world's `pts_total_limit`, a
+request goes out, a commit runs on the store, a timer starts (the reset's wait too), an account reset asks for the
+dialogs, events are delivered; a difference's commit asks the channels its answer named (`askAfterCommit`), and the
+chain's end is taken while the context still waits for one. The legacy inputs' effects are never emitted here. -/
+def World.performEffect (w : World) : Account.Effect Unit → World
+  | .readPollInputs token =>
+    { w with inbox := w.inbox ++ [.pollInputs token { stored := w.store.state, ptsTotalLimit := w.ptsTotalLimit }] }
+  | .send token request => { w with requests := w.requests ++ [(token, request)] }
+  | .commit token plan =>
+    let committed := w.store.commit plan
+    let rejected := match committed.result with
+      | .rejected _ => 1
+      | _ => 0
+    let moved : World :=
+      { w with store := committed.store, inbox := w.inbox ++ [Account.Input.committed token committed.result],
+               rejections := w.rejections + rejected }
+    moved.withChannelsOf (moved.askAfterCommit plan committed.result)
+  | .startTimer token _ | .waitBeforeReset token _ => { w with timers := w.timers ++ [token] }
+  | .resetAccount token pts => { w with accountResets := w.accountResets ++ [(token, pts)] }
+  | .dispatch token _ => { w with inbox := w.inbox ++ [.dispatched token none] }
+  | .endChain token _ =>
+    -- The chain is taken while the coordinator's context still waits for a reset its slices started (any named
+    -- channel not asked yet is asked now).
+    let asked := w.askNamedResets
+    { w.withChannelsOf asked with inbox := w.inbox ++ [.chainEnded token asked.contextPending] }
+  | .runCustom token _ => { w with inbox := w.inbox ++ [.customDone token] }
+  | .probe token => { w with inbox := w.inbox ++ [.probed token] }
+  -- A prebuilt replay writes nothing to the account domain in this world.
+  | .replayPrebuilt token _ => { w with inbox := w.inbox ++ [.committed token (.applied none false)] }
+  | .barrierPassed .. | .status _ => w
+
+/-- The extension's core takes `input` (`stepExtension`: the core runs `Policy.notificationExtension`). -/
+def World.extFeed (w : World) (input : Account.Input Unit) : World :=
+  match w.ext with
+  | some core =>
+    let stepped := core.stepExtension input
+    { w with ext := some stepped.state, extEffects := w.extEffects ++ stepped.effects.toList }
+  | none => w
+
+/-- The extension's host (`standalonePollDifference`): the poll's read, its requests and commits, its timers. It
+delivers no events and asks no coordinator, and the extension's policy emits neither, nor a reset. -/
+def World.extPerformEffect (w : World) : Account.Effect Unit → World
+  | .readPollInputs token =>
+    { w with extInbox := w.extInbox ++ [.pollInputs token { stored := w.store.state, ptsTotalLimit := w.ptsTotalLimit }] }
+  | .send token request => { w with extRequests := w.extRequests ++ [(token, request)] }
+  | .commit token plan =>
+    let committed := w.store.commit plan
+    { w with store := committed.store, extInbox := w.extInbox ++ [.committed token committed.result] }
+  | .startTimer token _ => { w with extTimers := w.extTimers ++ [token] }
+  | _ => w
+
+def World.extKilled (w : World) : World :=
+  { w with ext := none, extEffects := [], extRequests := [], extInbox := [], extTimers := [] }
+
+/-- The channel host: requests go out, commits run on the store's channel part, timers start, and the coordinator's
+context ends when the channel machine has settled it. -/
+def World.chPerformEffect (w : World) : Channels.Effect Unit → World
+  | .readState token channel =>
+    { w with chan := { w.chan with inbox := w.chan.inbox ++ [.stateRead token (w.store.channels.state channel.id)] } }
+  | .send token request => { w with chan := { w.chan with requests := w.chan.requests ++ [(token, request)] } }
+  | .commit token plan =>
+    let committed := w.store.channels.commit plan
+    { w with store := { w.store with channels := committed.1 },
+             chan := { w.chan with inbox := w.chan.inbox ++ [.committed token committed.2] } }
+  | .startTimer token _ => { w with chan := { w.chan with timers := w.chan.timers ++ [token] } }
+  -- The coordinator's context ends at once (`cycleEnded` is a direct call, not a result on its way).
+  | .resetsSettled => w.feed (.channelResetsEnded none)
+
+/-- The server's answer to a channel request and the server after it. A channel the account left answers
+`unavailable`; a member channel with no top (every message deleted) has no dialog in the model's answer, where the
+real server lists a joined channel's dialog, so it answers the channel's pts. -/
+def World.chAnswerOf (w : World) (request : Channels.Request) : Option (Server × Channels.Answer Unit) :=
+  let channel := request.channel.id
+  if w.chan.left.contains channel then some (w.server, .unavailable)
+  else
+    let answered := w.server.answer w.limits request.wire
+    match answered.2.bind (WireAnswer.toChannelAnswer channel) with
+    | some answer => some (answered.1, answer)
+    | none =>
+      match request, w.server.channelPts? channel with
+      | .dialog _, some pts => some (answered.1.setDelivered channel pts, .dialog (some pts) none #[] ())
+      | _, _ => none
+
+def World.killed (w : World) : World :=
+  { w with core := none, effects := [], requests := [], inbox := [], timers := [], pushes := [], owedResets := 0,
+           accountResets := [], accountResetAnswers := [], chan := { left := w.chan.left } }
+
+/-- A chat's top in the reset's dialogs answer: its id, and the message to store (none for a cleared chat's top). -/
+def Server.resetTop (server : Server) (chat : Peer) : ResetTop :=
+  let top := server.top? chat
+  { peer := chat.toPeerId, top := top.map (·.id),
+    message := top.bind fun t => match t.message with
+      | .message m => some (StoredMessage.ofRecord m.record)
+      | .historyClear .. => none }
+
+/-- The reset's dialogs answer (`getDialogs`, `getPinnedDialogs`): every private chat's and basic group's top as the
+server has it now (`Server.chats`; the channels' are `resetChannelDialogs`). One answer covers every chat (the model's
+shapes have fewer than the reset's first page of 50). -/
+def World.resetTops (w : World) : List ResetTop := w.server.chats.map fun st => w.server.resetTop st.peer
+
+/-- The same answer's member channels: each one's pts and top. -/
+def World.resetChannelDialogs (w : World) : List (Nat × Nat × ResetTop) :=
+  w.server.shape.channels.filterMap fun c =>
+    if w.chan.left.contains c then none
+    else (w.server.channelPts? c).map fun pts => (c, pts, w.server.resetTop (.channel c))
+
+/-- The app starts both machines; the channel machine resets the channels the store still owes. Its polls ask for
+`differenceSlice` entries (a DEBUG build's 2 under the small limits), so channel differences are partial too. -/
+def World.launched (w : World) : World :=
+  let started := { w with core := some (Account.initial w.policy),
+                          chan := { w.chan with core := some (Channels.initial { limit := w.limits.differenceSlice }) } }.feed
+    .launched
+  if started.store.channels.owed.isEmpty then started
+  else started.chFeed (.resetAsked (started.store.channels.owed.map (⟨·⟩)) false)
+
+/-- The server's answer to `request` and the server after it, when it is one the account domain takes. -/
+def World.answerOf (w : World) (request : Account.Request) : Option (Server × Account.Answer Unit) :=
+  let answered := w.server.answer w.limits request.wire
+  (answered.2.bind WireAnswer.toAnswer).map fun answer => (answered.1, answer)
+
+/-- The channels the server's answer to the app's request names too long. -/
+def World.tooLongChannels (w : World) (request : Account.Request) : List Nat :=
+  ((w.server.answer w.limits request.wire).2.map WireAnswer.tooLongChannels).getD []
+
+/-- A member channel whose stored pts is behind the server's, with the app's channel machine idle for it. -/
+def World.channelBehind (w : World) (c : Nat) : Bool :=
+  match w.chan.core with
+  | none => false
+  | some core =>
+    let entry := core.get ⟨c⟩
+    (w.server.channelPts? c).isSome && !w.chan.left.contains c && entry.idle && !entry.wantPoll &&
+      !entry.wantReset && entry.held.isEmpty &&
+      decide (((w.store.channels.state c).map (·.pts)).getD 0 < (w.server.channelPts? c).getD 0)
+
+/-- One transition, by its kind and the index of what it acts on. -/
+inductive Choice where
+  | mutate (m : Mutation)
+  | duplicatePush (i : Nat)
+  | dropPush (i : Nat)
+  | deliverPush (i : Nat)
+  | deliverReset
+  | perform (i : Nat)
+  | answer (i : Nat)
+  | fail (i : Nat)
+  | deliver (i : Nat)
+  | fire (i : Nat)
+  | kill
+  | launch
+  /-- The server answers an account reset's dialogs. -/
+  | answerAccountReset (i : Nat)
+  /-- The host writes an answered reset (one transaction) and the core hears that it ended. -/
+  | commitAccountReset (i : Nat)
+  /-- The notification extension starts (a notification arrived) and polls once. -/
+  | extLaunch
+  | extKill
+  | extPerform (i : Nat)
+  | extAnswer (i : Nat)
+  | extFail (i : Nat)
+  | extDeliver (i : Nat)
+  | extFire (i : Nat)
+  /-- The app comes to the foreground: the host reads the stored state and feeds `storeChanged`. -/
+  | foreground
+  /-- The legacy inputs: `addCustomOperation`, `pollStateUpdateCompletion` and its cancellation,
+  `addReplayAsynchronouslyBuiltFinalState`. -/
+  | addCustom
+  | addBarrier
+  | removeBarrier (subscriber : Nat)
+  | addPrebuilt
+  /-- The channel machine's transitions, as the account's. -/
+  | chDuplicatePush (i : Nat)
+  | chDropPush (i : Nat)
+  | chDeliverPush (i : Nat)
+  | chPerform (i : Nat)
+  | chAnswer (i : Nat)
+  | chFail (i : Nat)
+  | chDeliver (i : Nat)
+  | chFire (i : Nat)
+  /-- A view watches the channel, or the `i`-th watch ends. -/
+  | watch (channel : Nat)
+  | unwatch (i : Nat)
+  /-- The account leaves the channel (its requests answer CHANNEL_PRIVATE), or joins it again (a sighting). -/
+  | leave (channel : Nat)
+  | rejoin (channel : Nat)
+  /-- A user opens a member channel whose stored pts is behind the server's while the channel machine has nothing for
+  it (as the truth oracle's `converge()`: pushes delivered to a core that was killed before it wrote them are lost to
+  every sync path until the chat is opened). -/
+  | openChannel (channel : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+def Choice.kinds : Nat := 39
+
+def Choice.kind : Choice → Nat
+  | .mutate _ => 0
+  | .duplicatePush _ => 1
+  | .dropPush _ => 2
+  | .deliverPush _ => 3
+  | .deliverReset => 4
+  | .perform _ => 5
+  | .answer _ => 6
+  | .fail _ => 7
+  | .deliver _ => 8
+  | .fire _ => 9
+  | .kill => 10
+  | .launch => 11
+  | .answerAccountReset _ => 12
+  | .commitAccountReset _ => 13
+  | .extLaunch => 14
+  | .extKill => 15
+  | .extPerform _ => 16
+  | .extAnswer _ => 17
+  | .extFail _ => 18
+  | .extDeliver _ => 19
+  | .extFire _ => 20
+  | .foreground => 21
+  | .addCustom => 22
+  | .addBarrier => 23
+  | .removeBarrier _ => 24
+  | .addPrebuilt => 25
+  | .chDuplicatePush _ => 26
+  | .chDropPush _ => 27
+  | .chDeliverPush _ => 28
+  | .chPerform _ => 29
+  | .chAnswer _ => 30
+  | .chFail _ => 31
+  | .chDeliver _ => 32
+  | .chFire _ => 33
+  | .watch _ => 34
+  | .unwatch _ => 35
+  | .leave _ => 36
+  | .rejoin _ => 37
+  | .openChannel _ => 38
+
+/-- What a quiescent world still does: no mutation, no fault, the app launched. -/
+def Choice.quiescent : Choice → Bool
+  | .deliverPush _ | .deliverReset | .perform _ | .answer _ | .deliver _ | .fire _ | .launch
+  | .answerAccountReset _ | .commitAccountReset _ => true
+  -- The extension's running poll ends; no new extension launch, fault or local change.
+  | .extPerform _ | .extAnswer _ | .extDeliver _ | .extFire _ => true
+  | .extLaunch | .extKill | .extFail _ | .foreground | .addCustom | .addBarrier | .removeBarrier _ | .addPrebuilt => false
+  | .mutate _ | .duplicatePush _ | .dropPush _ | .fail _ | .kill => false
+  -- The channel machine's work ends and views stop watching (a quiescent world watches nothing); no new watch, fault
+  -- or membership change.
+  | .chDeliverPush _ | .chPerform _ | .chAnswer _ | .chDeliver _ | .chFire _ | .unwatch _ | .openChannel _ => true
+  | .chDuplicatePush _ | .chDropPush _ | .chFail _ | .watch _ | .leave _ | .rejoin _ => false
+
+def World.next (w : World) : Choice → Option World
+  | .mutate m => some (w.mutated m)
+  | .duplicatePush i => w.pushes[i]?.map fun push => { w with pushes := w.pushes ++ [push] }
+  | .dropPush i => w.pushes[i]?.map fun _ =>
+    { w with pushes := w.pushes.eraseIdx i, owedResets := w.owedResets + 1 }
+  | .deliverPush i =>
+    if w.core.isSome then w.pushes[i]?.map fun push => { w with pushes := w.pushes.eraseIdx i }.feed (.pushed push ())
+    else none
+  | .deliverReset =>
+    if w.core.isSome && 0 < w.owedResets then some ({ w with owedResets := w.owedResets - 1 }.feed (.pushed #[.reset] ()))
+    else none
+  | .perform i => w.effects[i]?.map fun effect => { w with effects := w.effects.eraseIdx i }.performEffect effect
+  | .answer i =>
+    match w.requests[i]? with
+    | some request => (w.answerOf request.2).map fun answered =>
+      { w with server := answered.1, requests := w.requests.eraseIdx i,
+               inbox := w.inbox ++ [.answered request.1 answered.2],
+               chan := { w.chan with asked := w.chan.asked ++ w.tooLongChannels request.2 } }
+    | none => none
+  | .fail i => w.requests[i]?.map fun request =>
+    { w with requests := w.requests.eraseIdx i, inbox := w.inbox ++ [.answered request.1 (.failed .transient)] }
+  | .deliver i =>
+    if w.core.isSome then w.inbox[i]?.map fun input => { w with inbox := w.inbox.eraseIdx i }.feed input else none
+  | .fire i => w.timers[i]?.map fun token =>
+    { w with timers := w.timers.eraseIdx i, inbox := w.inbox ++ [.timerFired token] }
+  | .kill => if w.core.isSome then some w.killed else none
+  | .launch => if w.core.isNone then some w.launched else none
+  | .answerAccountReset i => w.accountResets[i]?.map fun reset =>
+    let dialogs := w.resetChannelDialogs
+    { w with accountResets := w.accountResets.eraseIdx i,
+             accountResetAnswers := w.accountResetAnswers ++ [(reset.1, reset.2, w.resetTops)],
+             server := dialogs.foldl (fun server d => server.setDelivered d.1 d.2.1) w.server,
+             chan := { w.chan with resetDialogs := w.chan.resetDialogs ++ [(reset.1, dialogs)] } }
+  | .commitAccountReset i => w.accountResetAnswers[i]?.map fun answer =>
+    let dialogs := ((w.chan.resetDialogs.find? (·.1 == answer.1)).map (·.2)).getD []
+    let channels := dialogs.foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) w.store.channels
+    let store := { w.store.resetTo answer.2.2 answer.2.1 with channels }
+    -- The host tells the channel machine about every channel it wrote (decision 4's second writer).
+    let reset := { w with store, accountResetAnswers := w.accountResetAnswers.eraseIdx i,
+                          inbox := w.inbox ++ [.resetDone answer.1 store.state],
+                          chan := { w.chan with resetDialogs := w.chan.resetDialogs.filter (·.1 != answer.1) } }
+    dialogs.foldl (fun w d => w.chFeed (.storeChanged ⟨d.1⟩ (channels.state d.1))) reset
+  | .extLaunch => if w.ext.isNone then some ({ w with ext := some (Account.initial { kind := .notificationExtension }) }.extFeed .launched)
+    else none
+  | .extKill => if w.ext.isSome then some w.extKilled else none
+  | .extPerform i => w.extEffects[i]?.map fun effect => { w with extEffects := w.extEffects.eraseIdx i }.extPerformEffect effect
+  | .extAnswer i =>
+    match w.extRequests[i]? with
+    | some request => (w.answerOf request.2).map fun answered =>
+      { w with server := answered.1, extRequests := w.extRequests.eraseIdx i,
+               extInbox := w.extInbox ++ [.answered request.1 answered.2] }
+    | none => none
+  | .extFail i => w.extRequests[i]?.map fun request =>
+    { w with extRequests := w.extRequests.eraseIdx i, extInbox := w.extInbox ++ [.answered request.1 (.failed .transient)] }
+  | .extDeliver i =>
+    if w.ext.isSome then w.extInbox[i]?.map fun input => { w with extInbox := w.extInbox.eraseIdx i }.extFeed input
+    else none
+  | .extFire i => w.extTimers[i]?.map fun token =>
+    { w with extTimers := w.extTimers.eraseIdx i, extInbox := w.extInbox ++ [.timerFired token] }
+  | .foreground => if w.core.isSome then some (w.feed (.storeChanged w.store.state)) else none
+  | .addCustom => if w.core.isSome then some ({ w with nextLegacyId := w.nextLegacyId + 1 }.feed (.customAdded w.nextLegacyId))
+    else none
+  | .addBarrier => if w.core.isSome then some ({ w with nextLegacyId := w.nextLegacyId + 1 }.feed (.barrierAdded w.nextLegacyId))
+    else none
+  | .removeBarrier s => if w.core.isSome && s < w.nextLegacyId then some (w.feed (.barrierRemoved s)) else none
+  | .addPrebuilt => if w.core.isSome then some (w.feed (.prebuiltAdded ())) else none
+  | .chDuplicatePush i => w.chan.pushes[i]?.map fun push => { w with chan := { w.chan with pushes := w.chan.pushes ++ [push] } }
+  | .chDropPush i => w.chan.pushes[i]?.map fun _ =>
+    { w with chan := { w.chan with pushes := w.chan.pushes.eraseIdx i }, owedResets := w.owedResets + 1 }
+  | .chDeliverPush i =>
+    if w.chan.core.isSome then w.chan.pushes[i]?.map fun push =>
+      let c := push.1
+      { w with server := w.server.noteDelivered c push.2.pts, chan := { w.chan with pushes := w.chan.pushes.eraseIdx i } }.chFeed
+        (.pushed (.updates ⟨c⟩ (w.store.channels.state c) true #[push.2.update]) ())
+    else none
+  | .chPerform i => w.chan.effects[i]?.map fun effect =>
+    { w with chan := { w.chan with effects := w.chan.effects.eraseIdx i } }.chPerformEffect effect
+  | .chAnswer i =>
+    match w.chan.requests[i]? with
+    | some request => (w.chAnswerOf request.2).map fun answered =>
+      { w with server := answered.1, chan := { w.chan with requests := w.chan.requests.eraseIdx i,
+                                                           inbox := w.chan.inbox ++ [.answered request.1 request.2 answered.2] } }
+    | none => none
+  | .chFail i => w.chan.requests[i]?.map fun request =>
+    { w with chan := { w.chan with requests := w.chan.requests.eraseIdx i,
+                                   inbox := w.chan.inbox ++ [.answered request.1 request.2 (.failed .transient)] } }
+  | .chDeliver i =>
+    if w.chan.core.isSome then w.chan.inbox[i]?.map fun input =>
+      { w with chan := { w.chan with inbox := w.chan.inbox.eraseIdx i } }.chFeed input
+    else none
+  | .chFire i => w.chan.timers[i]?.map fun token =>
+    { w with chan := { w.chan with timers := w.chan.timers.eraseIdx i, inbox := w.chan.inbox ++ [.timerFired token] } }
+  | .watch c =>
+    if w.chan.core.isSome && w.server.shape.channels.contains c then
+      some ({ w with chan := { w.chan with watches := w.chan.watches ++ [c] } }.chFeed (.watched ⟨c⟩))
+    else none
+  | .unwatch i => w.chan.watches[i]?.map fun c =>
+    { w with chan := { w.chan with watches := w.chan.watches.eraseIdx i } }.chFeed (.unwatched ⟨c⟩)
+  | .leave c =>
+    if w.server.shape.channels.contains c && !w.chan.left.contains c then
+      some { w with chan := { w.chan with left := w.chan.left ++ [c] } }
+    else none
+  | .openChannel c => if w.channelBehind c then some (w.chFeed (.opened ⟨c⟩)) else none
+  | .rejoin c =>
+    if w.chan.left.contains c then
+      some ({ w with chan := { w.chan with left := w.chan.left.filter (· != c) } }.chFeed (.sighted ⟨c⟩))
+    else none
+
+inductive Step : World → World → Prop
+  | next (c : Choice) : w.next c = some w' → Step w w'
+
+def Choice.isUnwatch : Choice → Bool
+  | .unwatch _ => true
+  | _ => false
+
+/-- A quiescent move: a quiescent choice while no view watches, else an unwatch (M3 decision 9: view polls are not
+quiescent steps, a watched channel polls for ever; a quiescent world watches nothing). -/
+inductive QuiescentStep : World → World → Prop
+  | next (c : Choice) : c.quiescent = true → (w.chan.watches = [] ∨ c.isUnwatch = true) → w.next c = some w' →
+      QuiescentStep w w'
+
+inductive ServerReachable (shape : Shape) : Server → Prop
+  | make (d : Nat) : ServerReachable shape (Server.make shape d)
+  | mutate (m : Mutation) : ServerReachable shape s → ServerReachable shape (s.mutate m).1
+  /-- What the app has been sent of a channel moves (a push, a channel answer, a dialog): nothing else does. -/
+  | setDelivered (c p : Nat) : ServerReachable shape s → ServerReachable shape (s.setDelivered c p)
+  | noteDelivered (c p : Nat) : ServerReachable shape s → ServerReachable shape (s.noteDelivered c p)
+
+inductive Reachable : World → Prop
+  /-- A shape that lists each chat once, differences that take at least one entry, and too-long channel answers that
+  carry at least the newest message. -/
+  | initial (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat) :
+    shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
+      Reachable (World.initial shape baseDate limits policy ptsTotalLimit)
+  | step : Reachable w → Step w w' → Reachable w'
+
+/-! ### Agreement and sync -/
+
+/-- The ids an entry creates, edits or deletes. -/
+def LogEntry.ids (e : LogEntry) : List Nat :=
+  match e.event with
+  | .newMessage m | .edit m => [m.id]
+  | .delete _ ids => ids.toList
+
+def LogEntry.touches (e : LogEntry) (id : Nat) : Bool := e.ids.contains id
+
+def LogEntry.creates (e : LogEntry) (id : Nat) : Bool :=
+  match e.event with
+  | .newMessage m => m.id == id
+  | _ => false
+
+def LogEntry.deletes (e : LogEntry) (id : Nat) : Bool :=
+  match e.event with
+  | .delete _ ids => ids.contains id
+  | _ => false
+
+/-- An id in one of the store's holes, by the chat the store or the server has it in. -/
+def Store.excused (store : Store) (server : Server) (id : Nat) : Bool :=
+  (store.message id).any (fun m => store.inHole m.peer id) || (server.record id).any (fun m => store.inHole m.peer id)
+
+/-- Agrees (design section 7) for the account domain, outside the store's holes: (A1) a message id no log entry above
+the stored pts touches is stored exactly as the server has it, both absent included; (A2) a message the server has that
+was created at or below the stored pts is stored, at some version. -/
+def Agrees (store : Store) (server : Server) : Prop :=
+  store.state.isSome ∧
+  (∀ id, (∀ e ∈ server.accountLog, store.pts < e.pts → e.touches id = false) →
+    store.message id = server.record id ∨ store.excused server id = true) ∧
+  (∀ id, (server.record id).isSome → (∃ e ∈ server.accountLog, e.pts ≤ store.pts ∧ e.creates id = true) →
+    (store.message id).isSome ∨ store.excused server id = true)
+
+def Synced (w : World) : Prop :=
+  w.store.state.map (·.pts) = some w.server.pts ∧
+    ∀ id, w.store.message id = w.server.record id ∨ w.store.excused w.server id = true
+
+/-! ### Channels: agreement and sync, per channel -/
+
+/-- The server's message `id` of channel `c` as the store would hold it. -/
+def Server.channelRecord (server : Server) (c id : Nat) : Option StoredMessage :=
+  (server.message? (.channel c) id).map StoredMessage.ofMessage
+
+def Server.channelLog (server : Server) (c : Nat) : List LogEntry := ((server.channel? c).map (·.log)).getD []
+
+/-- Agrees for channel `c` outside its holes, as `Agrees` for the account: (C1) an id no entry above the stored pts
+touches is stored as the server has it; (C2) a message created at or below the stored pts is stored. A channel the
+account left is no domain of the store's (spec 7). -/
+def ChannelAgrees (store : Store) (server : Server) (left : List Nat) (c : Nat) : Prop :=
+  c ∉ left → ∃ st, store.channels.state c = some st ∧
+    (∀ id, (∀ e ∈ server.channelLog c, st.pts < e.pts → e.touches id = false) →
+      store.channels.message c id = server.channelRecord c id ∨ store.channels.inHole c id = true) ∧
+    (∀ id, (server.channelRecord c id).isSome → (∃ e ∈ server.channelLog c, e.pts ≤ st.pts ∧ e.creates id = true) →
+      (store.channels.message c id).isSome ∨ store.channels.inHole c id = true)
+
+def ChannelSynced (w : World) (c : Nat) : Prop :=
+  c ∉ w.chan.left → (w.store.channels.state c).map (·.pts) = w.server.channelPts? c ∧
+    ∀ id, w.store.channels.message c id = w.server.channelRecord c id ∨ w.store.channels.inHole c id = true
+
+def Terminal (w : World) : Prop := ∀ w', ¬ QuiescentStep w w'
+
+inductive QuiescentRun : World → Nat → World → Prop
+  | refl (w : World) : QuiescentRun w 0 w
+  | step : QuiescentStep w w₁ → QuiescentRun w₁ n w₂ → QuiescentRun w (n + 1) w₂
+
+/-- What is still pending: pushes, owed resets, effects, requests, inputs, timers and the core's queue. -/
+def World.work (w : World) : Nat :=
+  w.pushes.length + w.owedResets + w.effects.length + w.requests.length + w.inbox.length + w.timers.length +
+    w.accountResets.length + w.accountResetAnswers.length + ((w.core.map (·.queue.length)).getD 0) +
+    w.extEffects.length + w.extRequests.length + w.extInbox.length + w.extTimers.length +
+    ((w.ext.map (·.queue.length)).getD 0)
+
+/-- The reply pts an account reset in flight will install: a reset's wait or run, its effect, a differenceTooLong on
+its way to the app's core. -/
+def runningReplyPts : Account.Running Unit → Option Nat
+  | .resetWait _ pts | .reset _ pts => some pts
+  | _ => none
+
+def effectReplyPts : Account.Effect Unit → Option Nat
+  | .resetAccount _ pts => some pts
+  | _ => none
+
+def inputReplyPts : Account.Input Unit → Option Nat
+  | .answered _ (.differenceTooLong pts) => some pts
+  | _ => none
+
+/-- The lowest pts the store can be set to: its own, or a reply pts in flight, which a reset's write installs even
+below the stored pts when the other writer moved the store past it meanwhile. -/
+def World.floor (w : World) : Nat :=
+  let replies := ((w.core.map fun c => c.queue.filterMap fun e => e.running.bind runningReplyPts).getD []) ++
+    w.effects.filterMap effectReplyPts ++ w.inbox.filterMap inputReplyPts ++ w.accountResets.map (·.2) ++
+    w.accountResetAnswers.map (·.2.1)
+  replies.foldl min w.store.pts
+
+/-- What the account's measure is at most (`World.bound` counts it with the channels'): its work, priced in the gap from
+the floor to the server's pts. -/
+def World.acctBound (w : World) : Nat := 128 * (w.work + 1) * (w.server.pts - w.floor + 2)
+
+/-- Every id the store holds or the log touches: any other is absent on both sides. -/
+def checkedIds (store : Store) (server : Server) : List Nat :=
+  store.messages.map (·.1) ++ server.accountLog.flatMap LogEntry.ids
+
+def untouchedAfterB (log : List LogEntry) (pts id : Nat) : Bool :=
+  log.all fun e => !(decide (pts < e.pts) && e.touches id)
+
+def createdAtOrBeforeB (log : List LogEntry) (pts id : Nat) : Bool :=
+  log.any fun e => decide (e.pts ≤ pts) && e.creates id
+
+/-- `Agrees`, checked over `checkedIds`. -/
+def agreesB (store : Store) (server : Server) : Bool :=
+  store.state.isSome && (checkedIds store server).all fun id =>
+    (!untouchedAfterB server.accountLog store.pts id || store.message id == server.record id ||
+      store.excused server id) &&
+    (!((server.record id).isSome && createdAtOrBeforeB server.accountLog store.pts id) || (store.message id).isSome ||
+      store.excused server id)
+
+/-- Every id of channel `c` the store holds or its log touches. -/
+def channelCheckedIds (store : Store) (server : Server) (c : Nat) : List Nat :=
+  (store.channels.messages.filter (·.1.1 == c)).map (·.1.2) ++ (server.channelLog c).flatMap LogEntry.ids
+
+/-- `ChannelAgrees` for every channel of the shape, checked over `channelCheckedIds`. -/
+def channelsAgreeB (store : Store) (server : Server) (left : List Nat) : Bool :=
+  server.shape.channels.all fun c => left.contains c ||
+    match store.channels.state c with
+    | none => false
+    | some st => (channelCheckedIds store server c).all fun id =>
+      let excused := store.channels.inHole c id
+      (!untouchedAfterB (server.channelLog c) st.pts id || store.channels.message c id == server.channelRecord c id ||
+        excused) &&
+      (!((server.channelRecord c id).isSome && createdAtOrBeforeB (server.channelLog c) st.pts id) ||
+        (store.channels.message c id).isSome || excused)
+
+def World.channelsSyncedB (w : World) : Bool :=
+  w.server.shape.channels.all fun c => w.chan.left.contains c ||
+    ((w.store.channels.state c).map (·.pts) == w.server.channelPts? c &&
+      (channelCheckedIds w.store w.server c).all fun id =>
+        w.store.channels.message c id == w.server.channelRecord c id || w.store.channels.inHole c id)
+
+def World.syncedB (w : World) : Bool :=
+  w.store.state.map (·.pts) == some w.server.pts &&
+    (checkedIds w.store w.server).all fun id =>
+      w.store.message id == w.server.record id || w.store.excused w.server id
+
+end Model

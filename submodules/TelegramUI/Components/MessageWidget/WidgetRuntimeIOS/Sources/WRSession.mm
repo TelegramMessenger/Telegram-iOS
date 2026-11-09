@@ -4,6 +4,7 @@
 #import <Security/Security.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <exception>
 #include <memory>
@@ -130,8 +131,11 @@ public:
 @interface WRTree () {
 @public
     std::shared_ptr<const wr::LayerTree> _tree;
+    std::atomic<bool> _drawsEffects;
 }
 - (instancetype)initWithTree:(std::shared_ptr<const wr::LayerTree>)tree;
+/// The widget stopped at the paint limit: from now on this tree draws without its effects.
+- (void)dropEffects;
 @end
 
 @interface WRSelectableText ()
@@ -177,6 +181,7 @@ public:
 - (instancetype)initWithTree:(std::shared_ptr<const wr::LayerTree>)tree {
     if ((self = [super init])) {
         _tree = std::move(tree);
+        _drawsEffects = true;
     }
     return self;
 }
@@ -190,9 +195,17 @@ public:
     return uint32_t(color.red) << 24 | uint32_t(color.green) << 16 | uint32_t(color.blue) << 8 | uint32_t(color.alpha);
 }
 
+- (BOOL)drawsEffects {
+    return _drawsEffects.load();
+}
+
+- (void)dropEffects {
+    _drawsEffects = false;
+}
+
 - (CGImageRef)copyImageOfRect:(CGRect)rect scale:(CGFloat)scale effects:(WREffectStore*)effects {
     try {
-        return wr::ios::LayerTreePainter::copyImage(*_tree, rect, scale, [effects store]);
+        return wr::ios::LayerTreePainter::copyImage(*_tree, rect, scale, [effects store], _drawsEffects.load());
     } catch (...) {
         return nullptr;
     }
@@ -490,6 +503,13 @@ static WRStepResult stepOf(wr::StepResult result) {
         _lastTree = tree;
         _lastTreeObject = [[WRTree alloc] initWithTree:tree];
         _contentSize = size;
+    }
+    // widget-sandbox v0.6.0's paint limit: the frozen frame (this publish's tree, or the last one) draws without the
+    // effects that cost, as upstream's renderer draws its stopped widget.
+    if (_runtime->paintStopped()) {
+        [_lastTreeObject dropEffects];
+        // Every tile is drawn again without the effects, not only what the stopping batch changed (the final review's I1).
+        _pending.reset();
     }
     _refusedLoads = render->refusedLoads();
     if (_runtime->stopReason() == wr::StopReason::Memory && !_failed) {

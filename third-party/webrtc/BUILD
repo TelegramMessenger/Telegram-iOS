@@ -4,11 +4,15 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_cc//cc:objc_library.bzl", "objc_library")
 
+# A debug build of the app: WebRTC without NDEBUG (RTC_DCHECKs on). Host (macOS, Linux) builds always define NDEBUG,
+# in every compilation mode, as the host tests, the tgcalls CLI and the broadcast runner do in their own copts: a host
+# test built with `-c dbg` (`Make.py test`) would otherwise see other class layouts than the WebRTC it links.
 config_setting(
     name = "debug_build",
     values = {
         "compilation_mode": "dbg",
     },
+    constraint_values = ["@platforms//os:ios"],
     visibility = ["//visibility:public"],
 )
 
@@ -946,6 +950,7 @@ webrtc_headers = [
     "modules/video_capture/video_capture_impl.h",
     "modules/video_coding/chain_diff_calculator.h",
     "modules/video_coding/codecs/av1/av1_svc_config.h",
+    "modules/video_coding/codecs/av1/dav1d_decoder.h",
     "modules/video_coding/codecs/av1/libaom_av1_encoder.h",
     "modules/video_coding/codecs/h264/h264_color_space.h",
     "modules/video_coding/codecs/h264/h264_decoder_impl.h",
@@ -2158,6 +2163,7 @@ webrtc_sources = [
     "modules/video_capture/video_capture_impl.cc",
     "modules/video_coding/chain_diff_calculator.cc",
     "modules/video_coding/codecs/av1/av1_svc_config.cc",
+    "modules/video_coding/codecs/av1/dav1d_decoder.cc",
     "modules/video_coding/codecs/h264/h264.cc",
     "modules/video_coding/codecs/h264/h264_color_space.cc",
     "modules/video_coding/codecs/h264/h264_decoder_impl.cc",
@@ -3209,6 +3215,7 @@ cc_library(
         "//third-party/libyuv",
         "//third-party/libvpx:vpx",
         "//submodules/ffmpeg",
+        "//third-party/dav1d:dav1d_webrtc",
         "//third-party/openh264",
         ":field_trials_header",
         "//third-party/webrtc/crc32c",

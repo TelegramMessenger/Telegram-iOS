@@ -3,8 +3,8 @@ import Postbox
 import SwiftSignalKit
 
 /// State-sync settings set from Debug Settings. They live in the account's preferences
-/// (`PreferencesKeys.stateSyncDebugSettings`), so the transaction that starts a poll can read them, and TelegramCore
-/// honours them only in DEBUG builds: a release build never reads them.
+/// (`PreferencesKeys.stateSyncDebugSettings`), so the transaction that starts a poll can read them; TelegramCore
+/// honours them in every build. The Lean sync core's override is the app's, not the account's: `LeanSyncCoreSettings`.
 public struct StateSyncDebugSettings: Codable, Equatable {
     /// Replaces the app-configuration `pts_total_limit` (`currentPtsTotalLimit`). nil: no override, the app
     /// configuration decides. Below 1: no limit. Otherwise the limit sent; a small value (10) makes a short offline

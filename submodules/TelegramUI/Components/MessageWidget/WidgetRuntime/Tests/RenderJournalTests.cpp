@@ -517,6 +517,7 @@ WR_TEST(testFlushIsNotReentrant) {
 }
 
 WR_TEST(testRenderTreeReleasesNodes) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     RenderEnv env(kEmpty);
     env.env().eval("gc()");
     const size_t before = env.env().runtime().liveObjects();

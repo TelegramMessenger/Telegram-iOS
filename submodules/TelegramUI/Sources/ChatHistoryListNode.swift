@@ -484,6 +484,20 @@ private struct ChatHistoryAnimatedEmojiConfiguration {
 private var nextClientId: Int32 = 1
 
 public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, ChatHistoryListNode {
+    /// Incoming messages arrived while the chat was open (not ones loaded with another window); true if one
+    /// of them is a sticker.
+    var onFreshIncomingMessages: ((_ hasSticker: Bool) -> Void)?
+    /// Reactions the peer has just put on the account's messages.
+    var onFreshIncomingReactions: (([MessageReaction.Reaction]) -> Void)?
+    /// The history's momentum hit its newest or oldest edge (`ChatHistoryListViewBackend.edgeBumped`).
+    var onEdgeBump: ((CGFloat) -> Void)? {
+        get { return self.listView.edgeBumped }
+        set { self.listView.edgeBumped = newValue }
+    }
+    /// The history's scroll sway (`ChatHistoryListViewBackend.scrollSway`).
+    var scrollSway: ((CFTimeInterval) -> Float)? {
+        return self.listView.scrollSway
+    }
     static let fixedAdMessageStableId: UInt32 = UInt32.max - 5000
 
     private let listView: ChatHistoryListViewBackend
@@ -579,6 +593,16 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         let id = self.nextHistoryLocationId
         self.nextHistoryLocationId += 5
         return id
+    }
+
+    /// The messages of the view the chat shows. A navigation hands them to its next view, which a hole added since (a
+    /// channel's too-long answer, after which every hole change remakes the view) then never hides: the chat does not
+    /// blink empty while the hole is filled again (`ChatHistoryLocationInput.keptMessageIds`).
+    private func shownMessageIds() -> Set<EngineMessage.Id> {
+        guard let historyView = (self.listView.opaqueTransactionState as? ChatHistoryTransactionOpaqueState)?.historyView else {
+            return Set()
+        }
+        return Set(historyView.originalView.entries.map { $0.message.id })
     }
     
     private let ignoreMessagesInTimestampRangePromise = ValuePromise<ClosedRange<Int32>?>(nil)
@@ -693,6 +717,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private var appliedPlayingMessageId: (MessageIndex, Bool)? = nil
     
     private(set) var isScrollAtBottomPosition = false
+    // A live streamed draft (a bot's reply still arriving) is at least partly on screen. Drafts are not part of the
+    // history for reading: while one is in view the reader is at the end of it, though the reply has grown past the
+    // bottom of the screen, so the message that ends the stream is read as it is stored, as at the bottom.
+    private var isStreamingDraftOnScreen = false
     public var isScrollAtBottomPositionUpdated: (() -> Void)?
     
     private var interactiveReadActionDisposable: Disposable?
@@ -709,6 +737,42 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private var messageReadMetricsTrackerDisposable: Disposable?
     private var messageReadMetricsTrackerPendingMetrics: [TelegramMessageReadMetric] = []
     private var messageReadMetricsTrackerPendingMetricTimer: Foundation.Timer?
+    private var messageReadMetricsEnded: Bool = false
+    /// The recommendation the chat was opened for from News: its reads carry it
+    /// (`EngineFeedRecommendationVisit.attribution`). The app coming back after more than
+    /// `EngineFeedRecommendationVisit.backgroundLimit` in the background ends it.
+    var feedRecommendationVisit: EngineFeedRecommendationVisit? {
+        didSet {
+            if self.feedRecommendationVisit != oldValue {
+                // A read whose attribution changes ends, and a new one begins (`MessageReadMetricsTracker`).
+                self.updateMessageReadTracker()
+            }
+            if self.feedRecommendationVisit == nil {
+                self.feedRecommendationVisitForegroundDisposable?.dispose()
+                self.feedRecommendationVisitForegroundDisposable = nil
+                self.feedRecommendationVisitBackgroundSince = nil
+            } else if self.feedRecommendationVisitForegroundDisposable == nil {
+                self.feedRecommendationVisitForegroundDisposable = (self.context.sharedContext.applicationBindings.applicationInForeground
+                |> distinctUntilChanged
+                |> deliverOnMainQueue).startStrict(next: { [weak self] inForeground in
+                    guard let self else {
+                        return
+                    }
+                    let now = CFAbsoluteTimeGetCurrent()
+                    if !inForeground {
+                        self.feedRecommendationVisitBackgroundSince = now
+                    } else if let since = self.feedRecommendationVisitBackgroundSince {
+                        self.feedRecommendationVisitBackgroundSince = nil
+                        if !EngineFeedRecommendationVisit.survivesBackground(duration: now - since) {
+                            self.feedRecommendationVisit = nil
+                        }
+                    }
+                })
+            }
+        }
+    }
+    private var feedRecommendationVisitForegroundDisposable: Disposable?
+    private var feedRecommendationVisitBackgroundSince: Double?
     
     public private(set) var hasAnyMessages: Bool = false
     public var hasAnyMessagesUpdated: ((Bool) -> Void)?
@@ -819,6 +883,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     private let initTimestamp: Double
     
     var pinToTopStableId: EngineMessage.StableId?
+    // An agent's chat (`chatIsAgentChat`) pins a message to the top as soon as it is sent from here, not when the
+    // answer's first draft arrives.
+    private let pinsSentMessagesAtOnce: Bool
 
     // Configures the rotation on the concrete backend before it is upcast to the protocol, so the
     // construction-only `rotated` flag need not appear on the ChatHistoryListViewBackend contract.
@@ -983,23 +1050,17 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         nextClientId += 1
 
         self.rotated = rotated
-        // CoreList is the DEFAULT backend for the rotated history — the bottom-up chat proper, which is
-        // the only surface it has been built and verified against. `rotated` is `false` by default on
-        // this initializer, so every other list built from it (the overlay audio player's playlist, the
-        // shared-context message list, an embedded chat preview) keeps `ListViewImpl` without naming it.
+        // CoreList backs the rotated history — the bottom-up chat proper, which is the only surface it
+        // has been built and verified against. `rotated` is `false` by default on this initializer, so
+        // every other list built from it (the overlay audio player's playlist, the shared-context message
+        // list, an embedded chat preview) keeps `ListViewImpl` without naming it.
         var useCoreListBackend = rotated
-        // The Debug Settings switch keeps its original meaning — force CoreList on — which after the
-        // default flip is only reachable for the non-rotated lists above.
+        // The Debug Settings switch forces CoreList on for the non-rotated lists above as well.
         if context.sharedContext.immediateExperimentalUISettings.coreListChatBackend {
             useCoreListBackend = true
         }
-        // Server rollback. It outranks the debug switch deliberately: the point of a killswitch is that
-        // setting it guarantees no CoreList in the field, and a device-local opt-out for the flag already
-        // exists (turn the switch off).
-        if let _ = context.getAppConfigValue("ios_killswitch_disable_corelist_chat_backend") {
-            useCoreListBackend = false
-        }
         self.usesCoreListBackend = useCoreListBackend
+        self.pinsSentMessagesAtOnce = rotated && chatIsAgentChat(appConfiguration: context.currentAppConfiguration.with { $0 }, peerId: chatLocation.peerId)
         self.listView = ChatHistoryListNodeImpl.makeListView(rotated: rotated, useCoreListBackend: useCoreListBackend, scrollTrace: context.sharedContext.immediateExperimentalUISettings.coreListScrollTrace)
 
         super.init()
@@ -1154,6 +1215,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.listView.displayedItemRangeChanged = { [weak self] displayedRange, opaqueTransactionState in
             if let strongSelf = self, let transactionState = opaqueTransactionState as? ChatHistoryTransactionOpaqueState {
                 strongSelf.processDisplayedItemRangeChanged(displayedRange: displayedRange, transactionState: transactionState)
+                strongSelf.updateStreamingDraftOnScreen()
             }
         }
         
@@ -1195,6 +1257,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
 
                     strongSelf.maybeUpdateOverscrollAction(offset: offsetFromBottom)
                 }
+                strongSelf.updateStreamingDraftOnScreen()
                 
                 strongSelf.updateMaxVisibleReadIncomingMessageIndexFromVisibleItems()
                 
@@ -1340,13 +1403,30 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.genericReactionEffectDisposable?.dispose()
         self.adMessagesDisposable?.dispose()
         self.presentationDataDisposable?.dispose()
+        self.endMessageReadMetrics()
+    }
+
+    /// Ends the chat's reads and sends them with those waiting for their batch: the reads still under way (the posts
+    /// on screen, the opened one of a visit) end now. Left to the tracker's deinit they would go into
+    /// `completedMetrics`, whose subscription is gone. `ChatControllerImpl`'s deinit calls it, as this node's own may
+    /// come much later: an accessibility client (VoiceOver, Switch Control, a UI test driver) keeps a closed chat's
+    /// view tree in UIKit's element cache until the next navigation. No read starts afterwards.
+    func endMessageReadMetrics() {
+        self.messageReadMetricsEnded = true
         self.messageReadMetricsTrackerPendingMetricTimer?.invalidate()
+        self.messageReadMetricsTrackerPendingMetricTimer = nil
         self.messageReadMetricsTrackerDisposable?.dispose()
+        self.messageReadMetricsTrackerDisposable = nil
+        self.feedRecommendationVisitForegroundDisposable?.dispose()
+        self.feedRecommendationVisitForegroundDisposable = nil
+        if let messageReadMetricsTracker = self.messageReadMetricsTracker {
+            self.messageReadMetricsTrackerPendingMetrics.append(contentsOf: messageReadMetricsTracker.endAllPhases())
+        }
         self.messageReadMetricsTracker = nil
         if !self.messageReadMetricsTrackerPendingMetrics.isEmpty {
             let metrics = self.messageReadMetricsTrackerPendingMetrics
             self.messageReadMetricsTrackerPendingMetrics.removeAll()
-            if !metrics.isEmpty, let peerId = self.chatLocation.peerId {
+            if let peerId = self.chatLocation.peerId {
                 let _ = self.context.engine.messages.reportPeerReadMetrics(peerId: peerId, metrics: metrics).startStandalone()
             }
         }
@@ -2032,7 +2112,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                                 }
                             }
                             if let anchorIndex = anchorIndex {
-                                strongSelf.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Navigation(index: .message(anchorIndex), anchorIndex: .message(anchorIndex), count: historyMessageCount, highlight: false), id: (strongSelf.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0)
+                                strongSelf.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Navigation(index: .message(anchorIndex), anchorIndex: .message(anchorIndex), count: historyMessageCount, highlight: false), id: (strongSelf.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0, keptMessageIds: strongSelf.shownMessageIds())
                             }
                         } else {
                             if let subject = subject, case let .message(messageSubject, highlight, _, setupReply, cachedAnchor) = subject {
@@ -2240,20 +2320,43 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 var pinToTopStableId: EngineMessage.StableId?
                 var scrollToPinToTopStableId = false
                 if let strongSelf = self {
+                    // The message to pin: the last outgoing Cloud message before the newest streamed draft (the prompt
+                    // it answers) or, in an agent's chat, the newest outgoing message while it is being sent from here.
+                    var candidateIndex: Int?
                     for i in (0 ..< view.entries.count).reversed() {
                         let message = view.entries[i].message
                         if message.attributes.contains(where: { $0 is TypingDraftMessageAttribute }) {
                             for j in (0 ..< i).reversed() {
                                 let otherMessage = view.entries[j].message
                                 if !otherMessage.effectivelyIncoming(context.account.peerId) && otherMessage.id.namespace == Namespaces.Message.Cloud {
-                                    if strongSelf.pinToTopStableId != otherMessage.stableId {
-                                        strongSelf.pinToTopStableId = otherMessage.stableId
-                                        scrollToPinToTopStableId = true
-                                    }
+                                    candidateIndex = j
                                 }
                                 break
                             }
                             break
+                        }
+                    }
+                    if strongSelf.pinsSentMessagesAtOnce {
+                        for i in (0 ..< view.entries.count).reversed() {
+                            let message = view.entries[i].message
+                            if !message.effectivelyIncoming(context.account.peerId) {
+                                if message.flags.contains(.Unsent), candidateIndex.flatMap({ $0 < i }) ?? true {
+                                    candidateIndex = i
+                                }
+                                break
+                            }
+                        }
+                    }
+                    if let candidateIndex {
+                        let candidate = view.entries[candidateIndex].message
+                        // The pin moves only to a newer message: a draft of an earlier answer still streaming does not
+                        // take it back from a prompt sent since.
+                        let currentIndex = strongSelf.pinToTopStableId.flatMap { stableId in
+                            view.entries.lastIndex(where: { $0.message.stableId == stableId })
+                        }
+                        if strongSelf.pinToTopStableId != candidate.stableId, currentIndex.flatMap({ $0 < candidateIndex }) ?? true {
+                            strongSelf.pinToTopStableId = candidate.stableId
+                            scrollToPinToTopStableId = true
                         }
                     }
                     
@@ -3708,26 +3811,26 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             if mathesFirst && historyView.originalView.laterId != nil {
                 let locationInput: ChatHistoryLocation = .Navigation(index: .message(lastEntry.index), anchorIndex: .message(lastEntry.index), count: historyMessageCount, highlight: false)
                 if self.chatHistoryLocationValue?.content != locationInput {
-                    self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId())
+                    self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId(), keptMessageIds: self.shownMessageIds())
                 }
             } else if mathesFirst, historyView.originalView.laterId == nil, !historyView.originalView.holeLater, let chatHistoryLocationValue = self.chatHistoryLocationValue, !chatHistoryLocationValue.isAtUpperBound, historyView.originalView.anchorIndex != .upperBound {
                 if self.chatHistoryLocationValue == historyView.locationInput {
-                    self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Navigation(index: .upperBound, anchorIndex: .upperBound, count: historyMessageCount, highlight: false), id: self.takeNextHistoryLocationId())
+                    self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Navigation(index: .upperBound, anchorIndex: .upperBound, count: historyMessageCount, highlight: false), id: self.takeNextHistoryLocationId(), keptMessageIds: self.shownMessageIds())
                 }
             } else if mathesLast {
                 let locationInput: ChatHistoryLocation = .Navigation(index: .message(firstEntry.index), anchorIndex: .message(firstEntry.index), count: historyMessageCount, highlight: false)
                 if historyView.originalView.earlierId != nil {
                     if self.chatHistoryLocationValue?.content != locationInput {
-                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId())
+                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId(), keptMessageIds: self.shownMessageIds())
                     }
                 } else if historyView.originalView.holeEarlier, case let .custom(_, _, _, _, _, _, loadMore) = self.source, let loadMore {
                     if self.chatHistoryLocationValue?.content != locationInput {
-                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId())
+                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId(), keptMessageIds: self.shownMessageIds())
                         loadMore()
                     }
                 } else if case let .customChatContents(customChatContents) = self.subject, case .hashTagSearch = customChatContents.kind {
                     if self.chatHistoryLocationValue?.content != locationInput {
-                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId())
+                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId(), keptMessageIds: self.shownMessageIds())
                         customChatContents.loadMore()
                     }
                 }
@@ -3751,6 +3854,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     }
     
     private func updateMessageReadTracker() {
+        if self.messageReadMetricsEnded {
+            return
+        }
         guard let historyView = self.historyView?.originalView else {
             return
         }
@@ -3770,7 +3876,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         if let current = self.messageReadMetricsTracker {
             messageReadMetricsTracker = current
         } else {
-            messageReadMetricsTracker = MessageReadMetricsTracker()
+            messageReadMetricsTracker = MessageReadMetricsTracker(surface: .channel)
             self.messageReadMetricsTracker = messageReadMetricsTracker
             
             self.messageReadMetricsTrackerDisposable = (messageReadMetricsTracker.completedMetrics |> deliverOnMainQueue).startStrict(next: { [weak self] metric in
@@ -3823,7 +3929,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 visibleTopPx: visibleStart - frame.minY,
                 visibleBottomPx: visibleEnd - frame.minY,
                 postHeightPx: frame.height,
-                viewportHeightPx: viewportHeight
+                viewportHeightPx: viewportHeight,
+                attribution: self.feedRecommendationVisit?.attribution(for: messageId)
             ))
         }
         messageReadMetricsTracker.updateVisibleMessages(visibleMessages)
@@ -3880,16 +3987,49 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Scroll(subject: MessageHistoryScrollToSubject(index: .lowerBound, quote: nil), anchorIndex: .lowerBound, sourceIndex: .upperBound, scrollPosition: .bottom(0.0), animated: true, highlight: false, setupReply: false), id: self.takeNextHistoryLocationId())
     }
     
+    /// Lets go of a streamed reply's prompt pinned to the top of the list (`pinToTopStableId`), as a drag does. The
+    /// scroll-to-bottom button calls it before scrolling: a scroll to the newest message leaves the pin in place, and
+    /// the next pass would pull the list back to the prompt.
+    public func releaseBottomEdgePin() {
+        self.listView.releaseBottomEdgePin()
+    }
+
     public func scrollToEndOfHistory() {
+        self.scrollToEndOfHistory(startOfTallLastMessage: false)
+    }
+    
+    // `startOfTallLastMessage` is the go-down button's scroll: a newest message taller than the visible area lands with
+    // its top at the top of the visible area, so it reads from its start. Once its top is there or above it, the scroll
+    // goes to the very end, as every other scroll to the end of the history does.
+    public func scrollToEndOfHistory(startOfTallLastMessage: Bool) {
         self.listView.releaseScrollHold()
         self.beganDragging?()
         switch self.visibleContentOffset() {
             case let .known(value) where value <= CGFloat.ulpOfOne:
                 break
             default:
-                let locationInput = ChatHistoryLocationInput(content: .Scroll(subject: MessageHistoryScrollToSubject(index: .upperBound, quote: nil), anchorIndex: .upperBound, sourceIndex: .lowerBound, scrollPosition: .top(0.0), animated: true, highlight: false, setupReply: false), id: self.takeNextHistoryLocationId())
+                var scrollPosition: ListViewScrollPosition = .top(0.0)
+                if startOfTallLastMessage && self.rotated && self.endOfHistoryScrollLandsAtNewestMessageTop() {
+                    // The rotated list's bottom is the top of the screen. The scroll aims at the newest message, past a
+                    // sponsored message shown after it (`chatHistoryNewestMessageListIndex`).
+                    scrollPosition = .bottom(0.0)
+                }
+                let locationInput = ChatHistoryLocationInput(content: .Scroll(subject: MessageHistoryScrollToSubject(index: .upperBound, quote: nil), anchorIndex: .upperBound, sourceIndex: .lowerBound, scrollPosition: scrollPosition, animated: true, highlight: false, setupReply: false), id: self.takeNextHistoryLocationId())
                 self.chatHistoryLocationValue = locationInput
         }
+    }
+    
+    // Whether the go-down button lands at the top of the newest message (rotated list): `chatHistoryEndScrollLandsAtNewestMessageTop`.
+    private func endOfHistoryScrollLandsAtNewestMessageTop() -> Bool {
+        guard let historyView = self.historyView, historyView.originalView.laterId == nil, !historyView.originalView.holeLater else {
+            return true
+        }
+        guard let newestMessage = chatHistoryNewestMessageListIndex(in: historyView) else {
+            return false
+        }
+        let frame = self.liveItemNode(containingMessageId: newestMessage.id).flatMap { self.listView.itemNodeFrame($0) }
+        let visibleTop = self.listView.visibleSize.height - self.listView.insets.bottom
+        return chatHistoryEndScrollLandsAtNewestMessageTop(newestMessageFrame: frame, newestMessageIsLiveDraft: newestMessage.isLiveDraft, visibleTop: visibleTop, visibleHeight: visibleTop - self.listView.insets.top)
     }
     
     public func scrollToMessage(from fromIndex: MessageIndex, to toIndex: MessageIndex, animated: Bool, highlight: Bool = true, quote: (string: String, offset: Int?)? = nil, subject: EngineMessageReplyInnerSubject? = nil, scrollPosition: ListViewScrollPosition = .center(.bottom), setupReply: Bool = false) {
@@ -4210,16 +4350,23 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
            transition.historyView.originalView.laterId == nil {
             let previousIds = Set(previous.originalView.entries.map { $0.message.id })
             let previousLastIndex = previous.originalView.entries.map { $0.message.index }.max()
+            var freshIncoming: [Message] = []
             for entry in transition.historyView.originalView.entries {
                 let message = entry.message
                 guard message.flags.contains(.Incoming), !previousIds.contains(message.id),
-                      previousLastIndex.map({ message.index > $0 }) ?? true,
-                      message.media.contains(where: { media in
+                      previousLastIndex.map({ message.index > $0 }) ?? true else { continue }
+                freshIncoming.append(message)
+                guard message.media.contains(where: { media in
                           guard let action = media as? TelegramMediaAction else { return false }
                           if case .gramTransfer = action.action { return true }
                           return false
                       }) else { continue }
                 self.controllerInteraction.freshWalletTransferMessageIds.insert(message.id)
+            }
+            if !freshIncoming.isEmpty {
+                self.onFreshIncomingMessages?(freshIncoming.contains(where: { message in
+                    message.media.contains(where: { ($0 as? TelegramMediaFile).flatMap { $0.isSticker || $0.isAnimatedSticker || $0.isVideoSticker } ?? false })
+                }))
             }
         }
         
@@ -4777,6 +4924,9 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 }
                 
                 if !newIncomingReactions.isEmpty {
+                    strongSelf.onFreshIncomingReactions?(newIncomingReactions.values.map { $0.value })
+                }
+                if !newIncomingReactions.isEmpty {
                     let messageIds = Array(newIncomingReactions.keys)
                     
                     let visibleNewIncomingReactionMessageIds = strongSelf.displayUnseenReactionAnimations(messageIds: messageIds)
@@ -4799,6 +4949,15 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     let contentHeight = strongSelf.listView.visibleSize.height - strongSelf.listView.insets.top - strongSelf.listView.insets.bottom
                     if frame.height - itemNode.attachedDateHeaderInset > contentHeight + CGFloat.ulpOfOne {
                         strongSelf.listView.chatHistoryTransaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous], scrollToItem: ListViewScrollToItem(index: listIndex, position: .bottom(0.0), animated: false, curve: .Default(duration: nil), directionHint: .Down, hold: .always, excludesAttachedHeaderSpace: true), additionalScrollDistance: 0.0, updateSizeAndInsets: nil, stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
+                    }
+                }
+                if let scrollToItem = transition.scrollToItem, scrollToItem.index != 0, case .bottom = scrollToItem.position, let locationInput = transition.historyView.locationInput, case let .Scroll(subject, _, _, _, _, _, _) = locationInput.content, case .upperBound = subject.index, let newestMessage = chatHistoryNewestMessageListIndex(in: transition.historyView), newestMessage.index == scrollToItem.index, let itemNode = strongSelf.liveItemNode(containingMessageId: newestMessage.id), let frame = strongSelf.listView.itemNodeFrame(itemNode) {
+                    // The go-down button aimed at the top of the newest message, past the sponsored message after it, before
+                    // its height was known. One that fits the visible area goes on to the end, where the list's edge would
+                    // have stopped it without a row after it, and so does a live draft (`chatHistoryEndScrollGoesOnToTheEnd`).
+                    let visibleHeight = strongSelf.listView.visibleSize.height - strongSelf.listView.insets.top - strongSelf.listView.insets.bottom
+                    if chatHistoryEndScrollGoesOnToTheEnd(newestMessageHeight: frame.height, newestMessageIsLiveDraft: newestMessage.isLiveDraft, visibleHeight: visibleHeight) {
+                        strongSelf.listView.chatHistoryTransaction(deleteIndices: [], insertIndicesAndItems: [], updateIndicesAndItems: [], options: [.Synchronous], scrollToItem: ListViewScrollToItem(index: 0, position: .top(0.0), animated: scrollToItem.animated, curve: scrollToItem.curve, directionHint: scrollToItem.directionHint), additionalScrollDistance: 0.0, updateSizeAndInsets: nil, stationaryItemRange: nil, updateOpaqueState: nil, completion: { _ in })
                     }
                 }
                 strongSelf.hasActiveTransition = false
@@ -5030,8 +5189,26 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.historyDisposable.set(nil)
     }
     
+    private func updateStreamingDraftOnScreen() {
+        guard self.tag == nil else {
+            return
+        }
+        var value = false
+        self.forEachVisibleMessageItemNode { itemNode in
+            if !value, let item = itemNode.item, item.content.contains(where: { message, _ in
+                message.attributes.contains(where: { ($0 as? TypingDraftMessageAttribute)?.isStopped == false })
+            }) {
+                value = true
+            }
+        }
+        if value != self.isStreamingDraftOnScreen {
+            self.isStreamingDraftOnScreen = value
+            self.updateReadHistoryActions()
+        }
+    }
+
     private func updateReadHistoryActions() {
-        let canRead = self.canReadHistoryValue && self.isScrollAtBottomPosition
+        let canRead = self.canReadHistoryValue && (self.isScrollAtBottomPosition || self.isStreamingDraftOnScreen)
         
         if canRead != (self.interactiveReadActionDisposable != nil) {
             if let interactiveReadActionDisposable = self.interactiveReadActionDisposable {

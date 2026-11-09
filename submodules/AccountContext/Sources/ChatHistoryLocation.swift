@@ -63,9 +63,18 @@ public enum ChatHistoryLocation: Equatable {
 public struct ChatHistoryLocationInput: Equatable {
     public var content: ChatHistoryLocation
     public var id: Int32
-    
-    public init(content: ChatHistoryLocation, id: Int32) {
+    /// The messages the chat shows as it moves to this location: a `.Navigation`'s view never hides them under a hole
+    /// added since (a channel's too-long answer under an open chat), and still fills that hole. Not part of equality: it
+    /// changes with every view, and the chat compares locations to avoid making the same view twice.
+    public var keptMessageIds: Set<EngineMessage.Id>
+
+    public init(content: ChatHistoryLocation, id: Int32, keptMessageIds: Set<EngineMessage.Id> = Set()) {
         self.content = content
         self.id = id
+        self.keptMessageIds = keptMessageIds
+    }
+
+    public static func ==(lhs: ChatHistoryLocationInput, rhs: ChatHistoryLocationInput) -> Bool {
+        return lhs.content == rhs.content && lhs.id == rhs.id
     }
 }

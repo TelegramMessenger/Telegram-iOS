@@ -613,7 +613,9 @@ func openResolvedUrlImpl(
             })
         case let .localization(identifier):
             dismissInput()
-            present(LanguageLinkPreviewController(context: context, identifier: identifier), nil)
+            presentLanguageLinkPreview(context: context, identifier: identifier, present: { controller in
+                present(controller, nil)
+            })
         case let .proxy(host, port, username, password, secret):
             let server: ProxyServerSettings
             if let secret = secret {
@@ -931,15 +933,16 @@ func openResolvedUrlImpl(
                     rootController.popToRoot(animated: true)
                     rootController.openContacts()
                     
-                    // Contacts is pushed over Settings: its header is there once the push has landed.
                     switch section {
                     case .search:
-                        (rootController.getContactsController() as? ContactsController)?.performWhenAppeared { controller in
-                            controller.tabBarActivateSearch()
+                        Queue.mainQueue().after(0.1) {
+                            rootController.getContactsController()?.tabBarActivateSearch()
                         }
                     case .sort:
-                        (rootController.getContactsController() as? ContactsController)?.performWhenAppeared { controller in
-                            controller.sortPressed()
+                        Queue.mainQueue().after(0.1) {
+                            if let contactsController = rootController.getContactsController() as? ContactsController {
+                                contactsController.sortPressed()
+                            }
                         }
                     case .manage:
                         presentContactAccessPicker(context: context)
@@ -1185,7 +1188,7 @@ func openResolvedUrlImpl(
             }
             if let tonConnectUrl {
                 dismissInput()
-                context.walletContext?.processTonConnectUrl(tonConnectUrl)
+                openWalletTonConnect(context: context) { $0.processTonConnectUrl(tonConnectUrl) }
                 return
             }
             guard let walletContext = context.walletContext, let navigationController else {

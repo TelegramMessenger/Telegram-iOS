@@ -16,6 +16,6 @@ final class ChatMediaEditorFlagTests: XCTestCase {
     }
 
     func testKillswitchKey() {
-        XCTAssertEqual(chatMediaEditorV2KillswitchKey, "ios_killswitch_disable_chat_media_editor_v2")
+        XCTAssertEqual(chatMediaEditorV2KillswitchKey, "ios_killswitch_disable_chat_media_editor_v3")
     }
 }

@@ -27,6 +27,14 @@ private:
 /// The limits a runtime made now gets (ScopedLimits).
 const wr::Limits& testLimits();
 
+/// The strict limits without widget-sandbox v0.6.0's node cap (Limits::documentNodes): for a test of something else
+/// that needs a document of more than 2000 nodes.
+wr::Limits strictWithoutNodeCap();
+
+/// The strict limits without the heavy-box count (Limits::countsPaint): for a test of something else that animates or
+/// dims more than 16 boxes.
+wr::Limits strictWithoutPaintCount();
+
 /// The CPU limits every environment made while this lives gives its runtime. Otherwise the product's slice (500 ms) with
 /// both windows lifted: the fake clock moves whole milliseconds per interrupt check, so the product's windows would
 /// throttle tests that run many steps at one `now`. The quota tests set the product's.

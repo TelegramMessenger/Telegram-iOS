@@ -1,22 +1,23 @@
 import Foundation
 import Postbox
 import SwiftSignalKit
+import MtProtoKit
 internal import TelegramApi
 
 private let forYouSnapshotLimit = 300
 
-/// One `feed.getForYou` batch, stored and turned into items in server order. nil on a network error. With a
-/// `query` the batch is the server's search results instead of the feed's next batch.
-private func fetchForYouBatch(account: Account, query: String?, limit: Int32) -> Signal<[EngineForYouItem]?, NoError> {
 #if TELEGRAM_NEWS_FEED_API
-    var flags: Int32 = 0
-    if query != nil {
-        flags |= 1 << 0
-    }
-    return account.network.request(Api.functions.feed.getForYou(flags: flags, query: query, limit: limit))
+func requestForYouBatch(
+    query: String?,
+    limit: Int32,
+    request: (NewsRPC<Api.feed.ForYouFeed>) -> Signal<Api.feed.ForYouFeed, MTRpcError>,
+    store: @escaping (ParsedForYouFeed) -> Signal<[FeedPageMessage], NoError>,
+    onError: @escaping (MTRpcError) -> Void
+) -> Signal<[EngineForYouItem]?, NoError> {
+    return request(Api.functions.feed.getForYou(flags: query == nil ? 0 : 1 << 0, query: query, limit: limit))
     |> map(Optional.init)
     |> `catch` { error -> Signal<Api.feed.ForYouFeed?, NoError> in
-        Logger.shared.log("ForYouFeed", "getForYou(\(query == nil ? "" : "query, ")limit: \(limit)): \(error.errorDescription ?? "error")")
+        onError(error)
         return .single(nil)
     }
     |> mapToSignal { result -> Signal<[EngineForYouItem]?, NoError> in
@@ -24,7 +25,29 @@ private func fetchForYouBatch(account: Account, query: String?, limit: Int32) ->
             return .single(nil)
         }
         let parsed = parseForYouFeed(result)
-        return account.postbox.transaction { transaction -> [EngineForYouItem]? in
+        return store(parsed)
+        |> map { stored -> [EngineForYouItem]? in
+            var storedById: [MessageId: FeedPageMessage] = [:]
+            for message in stored {
+                storedById[message.id] = message
+            }
+            return forYouItems(
+                from: forYouBatchElements(parsed.elements, storedById: storedById),
+                recommendations: forYouRecommendations(parsed.elements, recommendationId: parsed.recommendationId)
+            )
+        }
+    }
+}
+#endif
+
+/// One `feed.getForYou` batch, stored and turned into items in server order. nil on a network error. With a
+/// `query` the batch is the server's search results instead of the feed's next batch.
+private func fetchForYouBatch(account: Account, query: String?, limit: Int32) -> Signal<[EngineForYouItem]?, NoError> {
+#if TELEGRAM_NEWS_FEED_API
+    return requestForYouBatch(query: query, limit: limit, request: { request in
+        account.network.request(request)
+    }, store: { parsed in
+        return account.postbox.transaction { transaction -> [FeedPageMessage] in
             let apiMessages = parsed.elements.flatMap { element -> [Api.Message] in
                 switch element {
                 case let .message(message):
@@ -36,16 +59,14 @@ private func fetchForYouBatch(account: Account, query: String?, limit: Int32) ->
                 }
             }
             let stored = storeFeedMessages(transaction: transaction, accountPeerId: account.peerId, messages: apiMessages, chats: parsed.chats, users: parsed.users)
-            Logger.shared.log("ForYouFeed", "getForYou(\(query == nil ? "" : "query, ")limit: \(limit)): \(parsed.elements.count) items (\(apiMessages.count) messages), \(parsed.chats.count) chats, \(parsed.users.count) users; stored \(stored.count)")
-            var storedById: [MessageId: FeedPageMessage] = [:]
-            for message in stored {
-                storedById[message.id] = message
-            }
-            return forYouItems(from: forYouBatchElements(parsed.elements, storedById: storedById))
+            Logger.shared.log("ForYouFeed", "getForYou(\(query == nil ? "" : "query, ")limit: \(limit)): \(parsed.elements.count) items (\(apiMessages.count) messages), \(parsed.chats.count) chats, \(parsed.users.count) users; stored \(stored.count); recommendation \(parsed.recommendationId.flatMap { "\($0)" } ?? "none")")
+            return stored
         }
-    }
+    }, onError: { error in
+        Logger.shared.log("ForYouFeed", "getForYou(\(query == nil ? "" : "query, ")limit: \(limit)): \(error.errorDescription ?? "error")")
+    })
 #else
-    // The feed API is parked (layer 233 has none): an empty batch, nothing sent.
+    // Parked (TELEGRAM_NEWS_FEED_API off): an empty batch, nothing sent.
     return .single([])
 #endif
 }

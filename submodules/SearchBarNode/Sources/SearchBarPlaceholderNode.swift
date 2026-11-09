@@ -74,6 +74,7 @@ public final class SearchBarPlaceholderContentView: UIView {
     var maximumPlaceholderWidth: CGFloat?
     
     private var params: Params?
+    private var appliedParams: Params?
     
     public var onCancel: (() -> Void)?
     /// VoiceOver label of the close button shown while the search is active.
@@ -192,7 +193,37 @@ public final class SearchBarPlaceholderContentView: UIView {
         let _ = self.updateLayout(params: params, transition: transition)
     }
     
+    // While a search bar holds these contents it lays them out by size only (`update(size:…)`), so a theme change
+    // reaches them here, from the placeholder that owns them.
+    func updateAppearance(placeholderString: NSAttributedString?, compactPlaceholderString: NSAttributedString?, iconColor: UIColor, foregroundColor: UIColor, backgroundColor: UIColor, controlColor: UIColor, preferClearGlass: Bool) {
+        guard var params = self.params, var appliedParams = self.appliedParams else {
+            return
+        }
+        if params.placeholderString == placeholderString && params.compactPlaceholderString == compactPlaceholderString && params.iconColor.isEqual(iconColor) && params.foregroundColor.isEqual(foregroundColor) && params.backgroundColor.isEqual(backgroundColor) && params.controlColor.isEqual(controlColor) && params.preferClearGlass == preferClearGlass {
+            return
+        }
+        params.placeholderString = placeholderString
+        params.compactPlaceholderString = compactPlaceholderString
+        params.iconColor = iconColor
+        params.foregroundColor = foregroundColor
+        params.backgroundColor = backgroundColor
+        params.controlColor = controlColor
+        params.preferClearGlass = preferClearGlass
+        self.params = params
+        
+        appliedParams.placeholderString = placeholderString
+        appliedParams.compactPlaceholderString = compactPlaceholderString
+        appliedParams.iconColor = iconColor
+        appliedParams.foregroundColor = foregroundColor
+        appliedParams.backgroundColor = backgroundColor
+        appliedParams.controlColor = controlColor
+        appliedParams.preferClearGlass = preferClearGlass
+        let _ = self.updateLayout(params: appliedParams, transition: .immediate)
+    }
+    
     private func updateLayout(params: Params, transition: ContainedViewLayoutTransition) -> CGFloat {
+        self.appliedParams = params
+        
         let labelLayout = TextNode.asyncLayout(self.labelNode)
         let plainLabelLayout = TextNode.asyncLayout(self.plainLabelNode)
         let currentForegroundColor = self.foregroundColor
@@ -648,6 +679,7 @@ public class SearchBarPlaceholderNode: ASDisplayNode {
         }
         
         if self.isTakenOut {
+            self.contentView.updateAppearance(placeholderString: placeholderString, compactPlaceholderString: compactPlaceholderString, iconColor: iconColor, foregroundColor: foregroundColor, backgroundColor: backgroundColor, controlColor: controlColor, preferClearGlass: preferClearGlass)
             return self.currentLayoutHeight ?? 44.0
         } else {
             let height = self.update(params: params, transition: transition)

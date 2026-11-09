@@ -355,6 +355,9 @@ private enum PreferencesKeyValues: Int32 {
     case communitiesState = 50
     case unreadCounterTagsState = 51
     case stateSyncDebugSettings = 52
+    case pendingForumThreadInfos = 53
+    case pendingThreadReads = 54
+    case pendingSyncReferences = 55
 }
 
 public func applicationSpecificPreferencesKey(_ value: Int32) -> ValueBoxKey {
@@ -472,6 +475,27 @@ public struct PreferencesKeys {
         return key
     }()
 
+    /// Forum threads whose info request failed, asked again in the background (`managedForumThreadInfoRetries`).
+    public static let pendingForumThreadInfos: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.pendingForumThreadInfos.rawValue)
+        return key
+    }()
+
+    /// Thread, topic and saved-dialog reads still to reach the server (`managedThreadReadPushes`).
+    public static let pendingThreadReads: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.pendingThreadReads.rawValue)
+        return key
+    }()
+    
+    /// What messages stored first reference and the store lacks, still to be fetched (the core path's follow-ups, M7b).
+    public static let pendingSyncReferences: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.pendingSyncReferences.rawValue)
+        return key
+    }()
+    
     public static let chatListFilters: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: PreferencesKeyValues.chatListFilters.rawValue)
@@ -642,7 +666,7 @@ public struct PreferencesKeys {
         return key
     }
     
-    /// `StateSyncDebugSettings`: Debug Settings for state sync, honoured only in DEBUG builds.
+    /// `StateSyncDebugSettings`: Debug Settings for state sync (the account's).
     public static let stateSyncDebugSettings: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: PreferencesKeyValues.stateSyncDebugSettings.rawValue)
@@ -663,6 +687,7 @@ private enum SharedDataKeyValues: Int32 {
     case deviceContacts = 11
     case networkEngineSettings = 12
     case networkEngineState = 13
+    case leanSyncCoreSettings = 14
 }
 
 public struct SharedDataKeys {
@@ -735,6 +760,13 @@ public struct SharedDataKeys {
     public static let networkEngineState: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: SharedDataKeyValues.networkEngineState.rawValue)
+        return key
+    }()
+
+    /// `LeanSyncCoreSettings`: Debug Settings' Lean sync core override, the app's.
+    public static let leanSyncCoreSettings: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: SharedDataKeyValues.leanSyncCoreSettings.rawValue)
         return key
     }()
 }

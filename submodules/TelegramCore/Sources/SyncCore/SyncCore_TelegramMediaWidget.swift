@@ -153,13 +153,13 @@ public final class TelegramMediaWidget: Media, Equatable {
         return self.isEqual(to: other)
     }
 
-    /// The widget as a forward has it (widget-sandbox v0.2, tgw-format.md: "a forward is a copy"): a copy with no queries
-    /// and no chat state; its shared state and widget id stay. A forward's local echo shows this until the server's
-    /// message, with the server's own flags, replaces it.
     func withUpdatedCaptionInversion(_ invertMedia: Bool) -> TelegramMediaWidget {
         return TelegramMediaWidget(width: self.width, height: self.height, payload: self.payload, isCopy: self.isCopy, canQuery: self.canQuery, backgroundQuery: self.backgroundQuery, chatData: self.chatData, publicData: self.publicData, publicDataHash: self.publicDataHash, widgetId: self.widgetId, invertMedia: invertMedia)
     }
 
+    /// The widget as a forward has it (widget-sandbox v0.2, tgw-format.md: "a forward is a copy"): a copy with no queries
+    /// and no chat state; its shared state and widget id stay. A forward's local echo shows this until the server's
+    /// message, with the server's own flags, replaces it.
     public func forwardedCopy() -> TelegramMediaWidget {
         return TelegramMediaWidget(width: self.width, height: self.height, payload: self.payload, isCopy: true, canQuery: false, backgroundQuery: false, chatData: nil, publicData: self.publicData, publicDataHash: self.publicDataHash, widgetId: self.widgetId, invertMedia: self.invertMedia)
     }

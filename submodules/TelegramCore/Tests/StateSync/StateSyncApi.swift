@@ -116,13 +116,23 @@ enum StateSyncApi {
         return .updateMessageWidgetData(.init(flags: flags, peer: self.peerUser(userId), msgId: msgId, publicData: publicData, publicDataHash: publicData == nil ? nil : (publicDataHash ?? 0), chatData: chatData, pts: pts, ptsCount: 1))
     }
 
-    /// A broadcast channel post: `post` flags.14, no `from_id`, `reply_to` flags.3.
-    static func channelPost(id: Int32, channelId: Int64, date: Int32, text: String = "post", replyToMessageId: Int32? = nil) -> Api.Message {
+    /// A broadcast channel post: `post` flags.14, `from_id` flags.8 only when `fromUserId` is set (a signed post),
+    /// `reply_to` flags.3.
+    static func channelPost(id: Int32, channelId: Int64, date: Int32, text: String = "post", replyToMessageId: Int32? = nil, fromUserId: Int64? = nil, pinned: Bool = false, editDate: Int32? = nil) -> Api.Message {
         var flags: Int32 = 1 << 14
+        if editDate != nil {
+            flags |= 1 << 15
+        }
+        if pinned {
+            flags |= 1 << 24
+        }
         if replyToMessageId != nil {
             flags |= 1 << 3
         }
-        return .message(.init(flags: flags, flags2: 0, id: id, fromId: nil, fromBoostsApplied: nil, fromRank: nil, peerId: self.peerChannel(channelId), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: replyToMessageId.flatMap { self.replyHeader(toMessageId: $0) }, date: date, message: text, media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+        if fromUserId != nil {
+            flags |= 1 << 8
+        }
+        return .message(.init(flags: flags, flags2: 0, id: id, fromId: fromUserId.flatMap { self.peerUser($0) }, fromBoostsApplied: nil, fromRank: nil, peerId: self.peerChannel(channelId), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: replyToMessageId.flatMap { self.replyHeader(toMessageId: $0) }, date: date, message: text, media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: editDate, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
     }
 
     /// `encryptedMessageService#23734b06`. `bytes` must be non-empty (MemoryBuffer(Buffer) mallocs
@@ -145,13 +155,10 @@ enum StateSyncApi {
         return .updateDeleteChannelMessages(.init(channelId: channelId, messages: messages, pts: pts, ptsCount: ptsCount))
     }
 
-    /// `updateChannelTooLong#0f4e4e5a`: `pts` flags.0, the last message's id and date flags.1 (layer 234).
-    static func updateChannelTooLong(channelId: Int64, pts: Int32?, lastMessage: (id: Int32, date: Int32)? = nil) -> Api.Update {
-        var flags: Int32 = pts != nil ? (1 << 0) : 0
-        if lastMessage != nil {
-            flags |= 1 << 1
-        }
-        return .updateChannelTooLong(.init(flags: flags, channelId: channelId, pts: pts, lastMsgId: lastMessage?.id, lastMsgDate: lastMessage?.date))
+    /// `updateChannelTooLong#f4e4e5a`: `pts` flags.0; `top` (the channel's newest message: `last_msg_id`,
+    /// `last_msg_date`) flags.1.
+    static func updateChannelTooLong(channelId: Int64, pts: Int32?, top: (id: Int32, date: Int32)? = nil) -> Api.Update {
+        return .updateChannelTooLong(.init(flags: (pts != nil ? (1 << 0) : 0) | (top != nil ? (1 << 1) : 0), channelId: channelId, pts: pts, lastMsgId: top?.id, lastMsgDate: top?.date))
     }
 
     /// `updatePinnedForumTopics#def143d0`: without `order` (flags.0) the update only says the pinned topics changed;
@@ -253,27 +260,32 @@ enum StateSyncApi {
         return .differenceEmpty(.init(date: date, seq: seq))
     }
 
-    static func difference(newMessages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, newEncryptedMessages: [Api.EncryptedMessage] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = [], state: Api.updates.State) -> Api.updates.Difference {
-        return .difference(.init(flags: topics == nil ? 0 : 1, topics: topics, newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, state: state))
+    /// `topics` flags.0.
+    static func difference(newMessages: [Api.Message] = [], newEncryptedMessages: [Api.EncryptedMessage] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = [], topics: [Api.ForumTopic]? = nil, state: Api.updates.State) -> Api.updates.Difference {
+        return .difference(.init(flags: topics != nil ? (1 << 0) : 0, topics: topics, newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, state: state))
     }
 
-    static func differenceSlice(newMessages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, newEncryptedMessages: [Api.EncryptedMessage] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = [], intermediateState: Api.updates.State) -> Api.updates.Difference {
-        return .differenceSlice(.init(flags: topics == nil ? 0 : 1, topics: topics, newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, intermediateState: intermediateState))
+    /// `topics` flags.0.
+    static func differenceSlice(newMessages: [Api.Message] = [], newEncryptedMessages: [Api.EncryptedMessage] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = [], topics: [Api.ForumTopic]? = nil, intermediateState: Api.updates.State) -> Api.updates.Difference {
+        return .differenceSlice(.init(flags: topics != nil ? (1 << 0) : 0, topics: topics, newMessages: newMessages, newEncryptedMessages: newEncryptedMessages, otherUpdates: otherUpdates, chats: chats, users: users, intermediateState: intermediateState))
     }
 
     static func differenceTooLong(pts: Int32) -> Api.updates.Difference {
         return .differenceTooLong(.init(pts: pts))
     }
 
-    // MARK: - updates.ChannelDifference (`final` flags.0, `timeout` flags.1)
-
-    private static func channelDifferenceFlags(isFinal: Bool, timeout: Int32?) -> Int32 {
+    // MARK: - updates.ChannelDifference (`final` flags.0, `timeout` flags.1, `topics` flags.2)
+    
+    private static func channelDifferenceFlags(isFinal: Bool, timeout: Int32?, topics: [Api.ForumTopic]? = nil) -> Int32 {
         var flags: Int32 = 0
         if isFinal {
             flags |= 1 << 0
         }
         if timeout != nil {
             flags |= 1 << 1
+        }
+        if topics != nil {
+            flags |= 1 << 2
         }
         return flags
     }
@@ -282,13 +294,13 @@ enum StateSyncApi {
         return .channelDifferenceEmpty(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout), pts: pts, timeout: timeout))
     }
 
-    static func channelDifference(pts: Int32, timeout: Int32? = nil, isFinal: Bool = true, newMessages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.updates.ChannelDifference {
-        return .channelDifference(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout) | (topics == nil ? 0 : (1 << 2)), pts: pts, timeout: timeout, topics: topics, newMessages: newMessages, otherUpdates: otherUpdates, chats: chats, users: users))
+    static func channelDifference(pts: Int32, timeout: Int32? = nil, isFinal: Bool = true, newMessages: [Api.Message] = [], otherUpdates: [Api.Update] = [], chats: [Api.Chat] = [], users: [Api.User] = [], topics: [Api.ForumTopic]? = nil) -> Api.updates.ChannelDifference {
+        return .channelDifference(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout, topics: topics), pts: pts, timeout: timeout, topics: topics, newMessages: newMessages, otherUpdates: otherUpdates, chats: chats, users: users))
     }
 
     /// The new channel pts travels in `dialog`'s `pts`: `pollChannel` asserts when it is nil.
-    static func channelDifferenceTooLong(dialog: Api.Dialog, messages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, chats: [Api.Chat] = [], users: [Api.User] = [], timeout: Int32? = nil, isFinal: Bool = true) -> Api.updates.ChannelDifference {
-        return .channelDifferenceTooLong(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout) | (topics == nil ? 0 : (1 << 2)), timeout: timeout, topics: topics, dialog: dialog, messages: messages, chats: chats, users: users))
+    static func channelDifferenceTooLong(dialog: Api.Dialog, messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = [], topics: [Api.ForumTopic]? = nil, timeout: Int32? = nil, isFinal: Bool = true) -> Api.updates.ChannelDifference {
+        return .channelDifferenceTooLong(.init(flags: self.channelDifferenceFlags(isFinal: isFinal, timeout: timeout, topics: topics), timeout: timeout, topics: topics, dialog: dialog, messages: messages, chats: chats, users: users))
     }
 
     // MARK: - Dialogs
@@ -298,7 +310,7 @@ enum StateSyncApi {
     }
 
     /// `dialog#fc89f7f3`: `pts` flags.0 (channels only), `pinned` flags.2 when asked.
-    static func dialog(peer: Api.Peer, topMessage: Int32, readInboxMaxId: Int32 = 0, readOutboxMaxId: Int32 = 0, unreadCount: Int32 = 0, pts: Int32? = nil, pinned: Bool = false) -> Api.Dialog {
+    static func dialog(peer: Api.Peer, topMessage: Int32, readInboxMaxId: Int32 = 0, readOutboxMaxId: Int32 = 0, unreadCount: Int32 = 0, pts: Int32? = nil, pinned: Bool = false, folderId: Int32? = nil) -> Api.Dialog {
         var flags: Int32 = 0
         if pts != nil {
             flags |= 1 << 0
@@ -306,22 +318,25 @@ enum StateSyncApi {
         if pinned {
             flags |= 1 << 2
         }
-        return .dialog(.init(flags: flags, peer: peer, topMessage: topMessage, readInboxMaxId: readInboxMaxId, readOutboxMaxId: readOutboxMaxId, unreadCount: unreadCount, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, notifySettings: self.emptyNotifySettings(), pts: pts, draft: nil, folderId: nil, ttlPeriod: nil))
+        if folderId != nil {
+            flags |= 1 << 4
+        }
+        return .dialog(.init(flags: flags, peer: peer, topMessage: topMessage, readInboxMaxId: readInboxMaxId, readOutboxMaxId: readOutboxMaxId, unreadCount: unreadCount, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, notifySettings: self.emptyNotifySettings(), pts: pts, draft: nil, folderId: folderId, ttlPeriod: nil))
     }
 
-    /// Answer to `messages.getPeerDialogs` and `messages.getPinnedDialogs`.
-    static func peerDialogs(dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, chats: [Api.Chat] = [], users: [Api.User] = [], state: Api.updates.State) -> Api.messages.PeerDialogs {
-        return .peerDialogs(.init(flags: topics == nil ? 0 : 1, topics: topics, dialogs: dialogs, messages: messages, chats: chats, users: users, state: state))
+    /// Answer to `messages.getPeerDialogs` and `messages.getPinnedDialogs`; `topics` flags.0.
+    static func peerDialogs(dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = [], topics: [Api.ForumTopic]? = nil, state: Api.updates.State) -> Api.messages.PeerDialogs {
+        return .peerDialogs(.init(flags: topics != nil ? (1 << 0) : 0, topics: topics, dialogs: dialogs, messages: messages, chats: chats, users: users, state: state))
     }
 
-    /// Answer to `messages.getDialogs`: the complete list (`apiIsAtLowestBoundary == true`).
-    static func dialogs(dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.messages.Dialogs {
-        return .dialogs(.init(flags: topics == nil ? 0 : 1, topics: topics, dialogs: dialogs, messages: messages, chats: chats, users: users))
+    /// Answer to `messages.getDialogs`: the complete list (`apiIsAtLowestBoundary == true`); `topics` flags.0.
+    static func dialogs(dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = [], topics: [Api.ForumTopic]? = nil) -> Api.messages.Dialogs {
+        return .dialogs(.init(flags: topics != nil ? (1 << 0) : 0, topics: topics, dialogs: dialogs, messages: messages, chats: chats, users: users))
     }
 
-    /// Answer to `messages.getDialogs`: a page of a longer list (`apiIsAtLowestBoundary == false`).
-    static func dialogsSlice(count: Int32, dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], topics: [Api.ForumTopic]? = nil, chats: [Api.Chat] = [], users: [Api.User] = []) -> Api.messages.Dialogs {
-        return .dialogsSlice(.init(flags: topics == nil ? 0 : 1, count: count, topics: topics, dialogs: dialogs, messages: messages, chats: chats, users: users))
+    /// Answer to `messages.getDialogs`: a page of a longer list (`apiIsAtLowestBoundary == false`); `topics` flags.0.
+    static func dialogsSlice(count: Int32, dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = [], topics: [Api.ForumTopic]? = nil) -> Api.messages.Dialogs {
+        return .dialogsSlice(.init(flags: topics != nil ? (1 << 0) : 0, count: count, topics: topics, dialogs: dialogs, messages: messages, chats: chats, users: users))
     }
 
     /// Answer to `messages.getDialogs` when the list did not change since the request's `hash`
@@ -343,8 +358,21 @@ enum StateSyncApi {
     }
 
     /// Answer to `messages.getForumTopics` / `messages.getForumTopicsByID`, if a test ever needs one.
-    static func forumTopics(pts: Int32) -> Api.messages.ForumTopics {
-        return .forumTopics(.init(flags: 0, count: 0, topics: [], messages: [], chats: [], users: [], pts: pts))
+    static func forumTopics(pts: Int32, _ topics: [Api.ForumTopic] = []) -> Api.messages.ForumTopics {
+        return .forumTopicsLegacy(.init(flags: 0, count: Int32(topics.count), topics: topics, messages: [], chats: [], users: [], pts: pts))
+    }
+    
+    /// `forumTopic#fcdad815` created by `peer` itself, nothing unread, no icon (`icon_emoji_id` flags.0) or draft
+    /// (flags.4); `short` flags.5 and `title_missing` flags.7 when asked.
+    static func forumTopic(id: Int32, peer: Api.Peer, title: String, topMessage: Int32, short: Bool = false, titleMissing: Bool = false) -> Api.ForumTopic {
+        var flags: Int32 = 0
+        if short {
+            flags |= 1 << 5
+        }
+        if titleMissing {
+            flags |= 1 << 7
+        }
+        return .forumTopic(.init(flags: flags, id: id, date: 1, peer: peer, title: title, iconColor: 0, iconEmojiId: nil, topMessage: topMessage, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 0, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, fromId: peer, notifySettings: self.emptyNotifySettings(), draft: nil))
     }
 
     /// Answer to `help.test`.

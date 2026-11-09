@@ -1,12 +1,19 @@
-#if os(macOS)
 import Foundation
 import QuartzCore
 import SwiftSignalKit
 import TgVoipWebrtc
 import BroadcastPlayback
 
+// The listener session's platform inside the call context (broadcast Plan 6): fetches through the call's part source,
+// the decoders and the audio core the context owns through their C APIs, video through
+// `GroupCallBroadcastVideoOutput`. Everything happens on `queue`, the context's queue, which is the session's thread and
+// the core's control thread; audio decodes on `decodeQueue`. `now` is CACurrentMediaTime, the core's clock.
+//
+// The core is borrowed from the context and valid only while it lives: the context closes the platform before it stops,
+// and after `close()` no answer, decode, enqueue or core call goes through.
 public final class GroupCallBroadcastPlatform: BroadcastListenerPlatform {
     private final class Token: BroadcastCancellable {
+        // Read and written on the platform's queue.
         var cancelled = false
         var disposable: Disposable?
 
@@ -26,6 +33,7 @@ public final class GroupCallBroadcastPlatform: BroadcastListenerPlatform {
     private let enqueue: (BroadcastListenerAudioPartRef, Int64) -> Bool
     private var isClosed = false
 
+    // `enqueue` defaults to the core's (`BroadcastListenerAudioPartEnqueue`); tests count it instead.
     public init(queue: Queue, audioCore: OpaquePointer, fetcher: @escaping () -> GroupCallBroadcastFetcher?, videoOutput: GroupCallBroadcastVideoOutput, rejoinNeeded: @escaping () -> Void, decodeQueue: DispatchQueue = DispatchQueue(label: "GroupCallBroadcast.audio-decode"), enqueue: ((BroadcastListenerAudioPartRef, Int64) -> Bool)? = nil) {
         self.queue = queue
         self.audioCore = audioCore
@@ -42,12 +50,13 @@ public final class GroupCallBroadcastPlatform: BroadcastListenerPlatform {
         }
     }
 
+    // On the queue: nothing reaches the session, the core or the context afterwards.
     public func close() {
         self.isClosed = true
     }
 
     public var now: Double {
-        return BroadcastAudioCoreNow(self.audioCore)
+        return CACurrentMediaTime()
     }
 
     public func schedule(after delay: Double, _ action: @escaping () -> Void) -> BroadcastCancellable {
@@ -61,6 +70,7 @@ public final class GroupCallBroadcastPlatform: BroadcastListenerPlatform {
         return token
     }
 
+    // An answer reaches the session on the queue, inside the call when the source answered inside it.
     private func onQueue(_ token: Token, _ f: @escaping () -> Void) {
         let deliver: () -> Void = { [weak self] in
             guard let self, !self.isClosed, !token.cancelled else {
@@ -78,6 +88,7 @@ public final class GroupCallBroadcastPlatform: BroadcastListenerPlatform {
     public func requestLiveEdge(completion: @escaping (BroadcastEdgeOutcome) -> Void) -> BroadcastCancellable {
         let token = Token()
         guard let fetcher = self.fetcher() else {
+            // No part source until the join gives the call its stream data: the controller asks again.
             completion(.failed)
             return token
         }
@@ -187,4 +198,3 @@ public final class GroupCallBroadcastPlatform: BroadcastListenerPlatform {
         self.rejoinNeeded()
     }
 }
-#endif

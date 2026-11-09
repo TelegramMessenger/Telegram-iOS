@@ -290,6 +290,14 @@ final class ReplayContext {
     var webBrowserSettingsUpdates: [(AccountWebBrowserSettings) -> AccountWebBrowserSettings] = []
     /// Consulted by later `.AddMessages` (a message cancels its draft); persisted by `finalize`.
     var liveTypingDraftUpdates: [PeerAndThreadId: [LiveTypingDraftUpdate]] = [:]
+    /// Drafts that ended in this batch before a message replaced their updates with `.cancel`: their author's message,
+    /// or a stop the cancel discarded, with the end's date (`Transaction.markTypingDraftFinished`). A message by anyone
+    /// else cancels a draft without ending it.
+    var liveTypingDraftIdsEndedByMessages: [PeerAndThreadId: [Int64: Int32]] = [:]
+    /// Stored drafts whose row a message of this replay has taken (`withUpdatedCustomStableId`). The draft stays stored
+    /// until finalize, and a replay's messages can come in several add operations (any other operation between two
+    /// splits them), so a later message would find the same draft again.
+    var liveTypingDraftStableIdsTakenByMessages = Set<UInt32>()
     /// Event: new reactions to the account's messages in private chats.
     var addedReactionEvents: [(reactionAuthor: Peer, reaction: MessageReaction.Reaction, message: Message, timestamp: Int32)] = []
     /// Persisted by `finalize`: the peer groups whose message stats are synchronized again.
@@ -481,10 +489,8 @@ final class ReplayContext {
                     self.applyUpdatePinnedItemIds(groupId, pinnedOperation)
                 case let .UpdatePinnedSavedItemIds(pinnedOperation):
                     self.applyUpdatePinnedSavedItemIds(pinnedOperation)
-                case let .UpdateForumTopic(peerId, threadId, components):
-                    self.applyUpdateForumTopic(peerId, threadId, components)
-                case let .StoreForumTopics(topics, messages, peerId):
-                    storeFetchedForumTopics(transaction: transaction, topics: topics, messages: messages, peerId: peerId)
+                case let .RefreshStoredForumTopics(topics, messages, peerId):
+                    refreshStoredForumTopics(transaction: transaction, topics: topics, messages: messages, peerId: peerId)
                 case let .UpdatePinnedTopic(peerId, threadId, isPinned):
                     self.applyUpdatePinnedTopic(peerId, threadId, isPinned)
                 case let .UpdatePinnedTopicOrder(peerId, threadIds):
@@ -499,8 +505,8 @@ final class ReplayContext {
                     self.applyUpdateInstalledStickerPacks(operation)
                 case .UpdateRecentGifs:
                     self.applyUpdateRecentGifs()
-                case let .UpdateChatInputState(peerId, threadId, inputState):
-                    self.applyUpdateChatInputState(peerId, threadId, inputState)
+                case let .UpdateChatInputState(peerId, threadId, inputState, date):
+                    self.applyUpdateChatInputState(peerId, threadId, inputState, date: date)
                 case let .UpdateCall(call):
                     self.applyUpdateCall(call)
                 case let .AddCallSignalingData(callId, data):

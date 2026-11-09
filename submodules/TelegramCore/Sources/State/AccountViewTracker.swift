@@ -187,6 +187,86 @@ private func fetchPoll(account: Account, messageId: MessageId) -> Signal<Void, N
     |> switchToLatest
 }
 
+/// Fetches the messages' reactions (`messages.getMessagesReactions`) and stores them with the users and chats the
+/// response carries, the top paid reactors among them. Completes once stored, or at once on an error.
+func _internal_refreshMessageReactions(account: Account, peerId: PeerId, messageIds: [MessageId]) -> Signal<Void, NoError> {
+    return account.postbox.transaction { transaction -> Signal<Void, NoError> in
+        if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
+            return account.network.request(Api.functions.messages.getMessagesReactions(peer: inputPeer, id: messageIds.map { $0.id }))
+            |> map(Optional.init)
+            |> `catch` { _ -> Signal<Api.Updates?, NoError> in
+                return .single(nil)
+            }
+            |> mapToSignal { updates -> Signal<Void, NoError> in
+                guard let updates = updates else {
+                    return .complete()
+                }
+                return account.postbox.transaction { transaction -> Void in
+                    // The users and chats carry the top paid reactors: a sender who reached the
+                    // leaderboard after the message was stored is known only from here.
+                    let parsedPeers = AccumulatedPeers(transaction: transaction, chats: apiUpdatesGroups(updates), users: updates.users)
+                    updatePeers(transaction: transaction, accountPeerId: account.peerId, peers: parsedPeers)
+                    
+                    let updateList: [Api.Update]
+                    switch updates {
+                    case let .updates(updatesData):
+                        let updates = updatesData.updates
+                        updateList = updates
+                    case let .updatesCombined(updatesCombinedData):
+                        let updates = updatesCombinedData.updates
+                        updateList = updates
+                    case let .updateShort(updateShortData):
+                        let update = updateShortData.update
+                        updateList = [update]
+                    default:
+                        updateList = []
+                    }
+                    for update in updateList {
+                        switch update {
+                        case let .updateMessageReactions(updateMessageReactionsData):
+                            let (peer, msgId, reactions) = (updateMessageReactionsData.peer, updateMessageReactionsData.msgId, updateMessageReactionsData.reactions)
+                            transaction.updateMessage(MessageId(peerId: peer.peerId, namespace: Namespaces.Message.Cloud, id: msgId), update: { currentMessage in
+                                var updatedReactions = ReactionsMessageAttribute(apiReactions: reactions)
+                                
+                                let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
+                                var added = false
+                                var attributes = currentMessage.attributes
+                                loop: for j in 0 ..< attributes.count {
+                                    if let attribute = attributes[j] as? ReactionsMessageAttribute {
+                                        added = true
+                                        updatedReactions = attribute.withUpdatedResults(reactions)
+                                        
+                                        if updatedReactions == attribute {
+                                            return .skip
+                                        }
+                                        attributes[j] = updatedReactions
+                                        break loop
+                                    }
+                                }
+                                if !added {
+                                    attributes.append(updatedReactions)
+                                }
+                                var tags = currentMessage.tags
+                                if updatedReactions.hasUnseen {
+                                    tags.insert(.unseenReaction)
+                                } else {
+                                    tags.remove(.unseenReaction)
+                                }
+                                return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                            })
+                        default:
+                            break
+                        }
+                    }
+                }
+            }
+        } else {
+            return .complete()
+        }
+    }
+    |> switchToLatest
+}
+
 private func wrappedHistoryViewAdditionalData(chatLocation: ChatLocationInput, additionalData: [AdditionalMessageHistoryViewData]) -> [AdditionalMessageHistoryViewData] {
     var result = additionalData
     switch chatLocation {
@@ -382,10 +462,10 @@ public final class AccountViewTracker {
         self.account = account
         self.accountPeerId = account.peerId
         
-        self.historyViewStateValidationContexts = HistoryViewStateValidationContexts(queue: self.queue, postbox: account.postbox, network: account.network, accountPeerId: account.peerId)
+        self.historyViewStateValidationContexts = HistoryViewStateValidationContexts(queue: self.queue, postbox: account.postbox, network: account.network, accountPeerId: account.peerId, stateManager: account.stateManager)
         self.widgetPublicDataPolling = WidgetPublicDataPolling(queue: self.queue, postbox: account.postbox, network: account.network)
         
-        self.chatHistoryPreloadManager = ChatHistoryPreloadManager(postbox: account.postbox, network: account.network, accountPeerId: account.peerId, networkState: account.networkState, preloadItemsSignal: self.chatListPreloadItems.get() |> distinctUntilChanged |> map { Array($0) })
+        self.chatHistoryPreloadManager = ChatHistoryPreloadManager(postbox: account.postbox, network: account.network, accountPeerId: account.peerId, networkState: account.networkState, preloadItemsSignal: self.chatListPreloadItems.get() |> distinctUntilChanged |> map { Array($0) }, stateManager: account.stateManager)
         
         self.externallyUpdatedPeerIdDisposable.set((account.stateManager.externallyUpdatedPeerIds
         |> deliverOn(self.queue)).start(next: { [weak self] peerIds in
@@ -876,81 +956,7 @@ public final class AccountViewTracker {
                     self.nextUpdatedReactionsDisposableId += 1
                     
                     if let account = self.account {
-                        let signal = (account.postbox.transaction { transaction -> Signal<Void, NoError> in
-                            if let peer = transaction.getPeer(peerId), let inputPeer = apiInputPeer(peer) {
-                                return account.network.request(Api.functions.messages.getMessagesReactions(peer: inputPeer, id: messageIds.map { $0.id }))
-                                |> map(Optional.init)
-                                |> `catch` { _ -> Signal<Api.Updates?, NoError> in
-                                    return .single(nil)
-                                }
-                                |> mapToSignal { updates -> Signal<Void, NoError> in
-                                    guard let updates = updates else {
-                                        return .complete()
-                                    }
-                                    return account.postbox.transaction { transaction -> Void in
-                                        // The users and chats carry the top paid reactors: a sender who reached the
-                                        // leaderboard after the message was stored is known only from here.
-                                        let parsedPeers = AccumulatedPeers(transaction: transaction, chats: apiUpdatesGroups(updates), users: updates.users)
-                                        updatePeers(transaction: transaction, accountPeerId: account.peerId, peers: parsedPeers)
-                                        
-                                        let updateList: [Api.Update]
-                                        switch updates {
-                                        case let .updates(updatesData):
-                                            let updates = updatesData.updates
-                                            updateList = updates
-                                        case let .updatesCombined(updatesCombinedData):
-                                            let updates = updatesCombinedData.updates
-                                            updateList = updates
-                                        case let .updateShort(updateShortData):
-                                            let update = updateShortData.update
-                                            updateList = [update]
-                                        default:
-                                            updateList = []
-                                        }
-                                        for update in updateList {
-                                            switch update {
-                                            case let .updateMessageReactions(updateMessageReactionsData):
-                                                let (peer, msgId, reactions) = (updateMessageReactionsData.peer, updateMessageReactionsData.msgId, updateMessageReactionsData.reactions)
-                                                transaction.updateMessage(MessageId(peerId: peer.peerId, namespace: Namespaces.Message.Cloud, id: msgId), update: { currentMessage in
-                                                    var updatedReactions = ReactionsMessageAttribute(apiReactions: reactions)
-                                                    
-                                                    let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
-                                                    var added = false
-                                                    var attributes = currentMessage.attributes
-                                                    loop: for j in 0 ..< attributes.count {
-                                                        if let attribute = attributes[j] as? ReactionsMessageAttribute {
-                                                            added = true
-                                                            updatedReactions = attribute.withUpdatedResults(reactions)
-                                                            
-                                                            if updatedReactions == attribute {
-                                                                return .skip
-                                                            }
-                                                            attributes[j] = updatedReactions
-                                                            break loop
-                                                        }
-                                                    }
-                                                    if !added {
-                                                        attributes.append(updatedReactions)
-                                                    }
-                                                    var tags = currentMessage.tags
-                                                    if updatedReactions.hasUnseen {
-                                                        tags.insert(.unseenReaction)
-                                                    } else {
-                                                        tags.remove(.unseenReaction)
-                                                    }
-                                                    return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
-                                                })
-                                            default:
-                                                break
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                return .complete()
-                            }
-                        }
-                        |> switchToLatest)
+                        let signal = _internal_refreshMessageReactions(account: account, peerId: peerId, messageIds: messageIds)
                         |> afterDisposed { [weak self] in
                             self?.queue.async {
                                 self?.updatedReactionsDisposables.set(nil, forKey: disposableId)
@@ -1907,7 +1913,29 @@ public final class AccountViewTracker {
                     self.channelPollingContexts[peerId] = context
                 }
                 
-                if context.subscribers.isEmpty {
+                if context.subscribers.isEmpty, let account = self.account, account.stateManager.usesLeanSyncCore {
+                    // The core path (M3 Task 7): opening the chat is a sighting (an excluded channel is the account's
+                    // again) and polls at once; then the channel machine polls the watched channel per answer's
+                    // timeout and commits each answer. Its answers mark the channel polled for their timeout, as
+                    // `keepPollingChannel`'s do.
+                    let queue = self.queue
+                    Logger.shared.log("AccountViewTracker", "polledChannel: \(peerId) open and watch")
+                    account.stateManager.channelOpened(peerId)
+                    account.stateManager.channelWatched(peerId)
+                    context.disposable.set((account.stateManager.channelPolls(peerId: peerId)
+                    |> deliverOn(queue)).start(next: { [weak context] timeout in
+                        guard let context = context else {
+                            return
+                        }
+                        context.isUpdated.set(
+                            .single(true)
+                            |> then(
+                                .single(false)
+                                |> delay(Double(timeout), queue: queue)
+                            )
+                        )
+                    }))
+                } else if context.subscribers.isEmpty {
                     if let account = self.account {
                         let queue = self.queue
                         Logger.shared.log("AccountViewTracker", "polledChannel: \(peerId) add keep polling")
@@ -1938,6 +1966,9 @@ public final class AccountViewTracker {
                             if context.subscribers.isEmpty {
                                 Logger.shared.log("AccountViewTracker", "polledChannel: \(peerId) remove keep polling")
                                 context.disposable.set(nil)
+                                if let account = self.account, account.stateManager.usesLeanSyncCore {
+                                    account.stateManager.channelUnwatched(peerId)
+                                }
                             }
                         }
                     }
@@ -2061,7 +2092,8 @@ public final class AccountViewTracker {
                             if isPeerHiddenByCollapsedCommunity(transaction: transaction, peerId: peerId) {
                                 return
                             }
-                            transaction.resetIncomingReadStates([peerId: [Namespaces.Message.Cloud: channelReadStateOnOpenOutsideChatList(peer: transaction.getPeer(peerId))]])
+                            // Nothing unread in it, so no local mark is kept over it, but the helper is every writer's (R-3).
+                            resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, [peerId: [Namespaces.Message.Cloud: channelReadStateOnOpenOutsideChatList(peer: transaction.getPeer(peerId))]], context: "channel opened outside the chat list")
                             if addHole {
                                 resetPeerHoleManagement?(peerId)
                                 transaction.addHole(peerId: peerId, threadId: nil, namespace: Namespaces.Message.Cloud, space: .everywhere, range: 1 ... (Int32.max - 1))
@@ -2283,7 +2315,7 @@ public final class AccountViewTracker {
         }
     }
     
-    public func aroundMessageHistoryViewForLocation(_ chatLocation: ChatLocationInput, ignoreMessagesInTimestampRange: ClosedRange<Int32>? = nil, ignoreMessageIds: Set<MessageId> = Set(), index: MessageHistoryAnchorIndex, anchorIndex: MessageHistoryAnchorIndex, count: Int, trackHoles: Bool = true, clipHoles: Bool = true, ignoreRelatedChats: Bool = false, fixedCombinedReadStates: MessageHistoryViewReadState?, tag: HistoryViewInputTag? = nil, appendMessagesFromTheSameGroup: Bool = false, orderStatistics: MessageHistoryViewOrderStatistics = [], additionalData: [AdditionalMessageHistoryViewData] = [], useRootInterfaceStateForThread: Bool = false) -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> {
+    public func aroundMessageHistoryViewForLocation(_ chatLocation: ChatLocationInput, ignoreMessagesInTimestampRange: ClosedRange<Int32>? = nil, ignoreMessageIds: Set<MessageId> = Set(), index: MessageHistoryAnchorIndex, anchorIndex: MessageHistoryAnchorIndex, count: Int, trackHoles: Bool = true, clipHoles: Bool = true, ignoreRelatedChats: Bool = false, fixedCombinedReadStates: MessageHistoryViewReadState?, tag: HistoryViewInputTag? = nil, appendMessagesFromTheSameGroup: Bool = false, orderStatistics: MessageHistoryViewOrderStatistics = [], additionalData: [AdditionalMessageHistoryViewData] = [], useRootInterfaceStateForThread: Bool = false, keepingMessageIdsUnderHoles: Set<MessageId> = Set()) -> Signal<(MessageHistoryView, ViewUpdateType, InitialMessageHistoryData?), NoError> {
         if let account = self.account {
             let inputAnchor: HistoryViewInputAnchor
             switch index {
@@ -2294,7 +2326,7 @@ public final class AccountViewTracker {
                 case let .message(index):
                     inputAnchor = .index(index)
             }
-            let signal = account.postbox.aroundMessageHistoryViewForLocation(chatLocation, anchor: inputAnchor, ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, count: count, clipHoles: clipHoles, ignoreRelatedChats: ignoreRelatedChats, fixedCombinedReadStates: fixedCombinedReadStates, topTaggedMessageIdNamespaces: [Namespaces.Message.Cloud], tag: tag, appendMessagesFromTheSameGroup: appendMessagesFromTheSameGroup, namespaces: .not(Namespaces.Message.allNonRegular), orderStatistics: orderStatistics, additionalData: wrappedHistoryViewAdditionalData(chatLocation: chatLocation, additionalData: additionalData), useRootInterfaceStateForThread: useRootInterfaceStateForThread)
+            let signal = account.postbox.aroundMessageHistoryViewForLocation(chatLocation, anchor: inputAnchor, ignoreMessagesInTimestampRange: ignoreMessagesInTimestampRange, ignoreMessageIds: ignoreMessageIds, count: count, clipHoles: clipHoles, ignoreRelatedChats: ignoreRelatedChats, fixedCombinedReadStates: fixedCombinedReadStates, topTaggedMessageIdNamespaces: [Namespaces.Message.Cloud], tag: tag, appendMessagesFromTheSameGroup: appendMessagesFromTheSameGroup, namespaces: .not(Namespaces.Message.allNonRegular), orderStatistics: orderStatistics, additionalData: wrappedHistoryViewAdditionalData(chatLocation: chatLocation, additionalData: additionalData), useRootInterfaceStateForThread: useRootInterfaceStateForThread, keepingMessageIdsUnderHoles: keepingMessageIdsUnderHoles)
             return wrappedMessageHistorySignal(chatLocation: chatLocation, signal: signal, fixedCombinedReadStates: fixedCombinedReadStates, addHoleIfNeeded: false)
         } else {
             return .never()

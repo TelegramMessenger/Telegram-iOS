@@ -427,6 +427,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             
             public static let isThemeAvailable = Flags(rawValue: 1 << 0)
             public static let isBurned = Flags(rawValue: 1 << 1)
+            public static let isOnchainSale = Flags(rawValue: 1 << 2)
         }
         
         public enum Attribute: Equatable, Codable, PostboxCoding {
@@ -1297,6 +1298,9 @@ extension StarGift {
             }
             if (apiFlags & (1 << 14)) != 0 {
                 flags.insert(.isBurned)
+            }
+            if (apiFlags & (1 << 17)) != 0 {
+                flags.insert(.isOnchainSale)
             }
             var peerCollectibleColor: PeerCollectibleColor?
             switch peerColor {
@@ -4254,7 +4258,7 @@ private final class ResaleGiftsContextImpl {
     
     private var sorting: ResaleGiftsContext.Sorting = .value
     private var filterAttributes: [ResaleGiftsContext.Attribute] = []
-    private var starsOnly = false
+    private var currencyFilter: ResaleGiftsContext.CurrencyFilter = []
     
     private var gifts: [StarGift] = []
     private var attributes: [StarGift.UniqueGift.Attribute] = []
@@ -4274,12 +4278,14 @@ private final class ResaleGiftsContextImpl {
         queue: Queue,
         account: Account,
         giftId: Int64,
-        forCrafting: Bool
+        forCrafting: Bool,
+        currencyFilter: ResaleGiftsContext.CurrencyFilter
     ) {
         self.queue = queue
         self.account = account
         self.giftId = giftId
         self.forCrafting = forCrafting
+        self.currencyFilter = currencyFilter
         
         self.loadMore()
     }
@@ -4300,7 +4306,7 @@ private final class ResaleGiftsContextImpl {
         let network = self.account.network
         let postbox = self.account.postbox
         let sorting = self.sorting
-        let starsOnly = self.starsOnly
+        let currencyFilter = self.currencyFilter
         let filterAttributes = self.filterAttributes
         let currentAttributesHash = self.attributesHash
         
@@ -4326,9 +4332,7 @@ private final class ResaleGiftsContextImpl {
                 flags |= (1 << 2)
             }
             
-            if starsOnly {
-                flags |= (1 << 5)
-            }
+            flags |= currencyFilter.requestFlags(forCrafting: self.forCrafting)
           
             var apiAttributes: [Api.StarGiftAttributeId]?
             if !filterAttributes.isEmpty {
@@ -4396,9 +4400,21 @@ private final class ResaleGiftsContextImpl {
                         
                         var mappedGifts: [StarGift] = []
                         for gift in gifts {
-                            if let mappedGift = StarGift(apiStarGift: gift), case let .unique(uniqueGift) = mappedGift, let resellAmount = uniqueGift.resellAmounts?.first, resellAmount.amount.value > 0 {
-                                mappedGifts.append(mappedGift)
+                            guard let mappedGift = StarGift(apiStarGift: gift), case let .unique(uniqueGift) = mappedGift else {
+                                continue
                             }
+                            if uniqueGift.flags.contains(.isOnchainSale) {
+                                guard currencyFilter.contains(.fragment),
+                                      uniqueGift.giftAddress != nil, case .address? = uniqueGift.owner,
+                                      uniqueGift.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true else {
+                                    continue
+                                }
+                            } else {
+                                guard uniqueGift.resellAmounts?.first?.amount.value ?? 0 > 0 else {
+                                    continue
+                                }
+                            }
+                            mappedGifts.append(mappedGift)
                         }
 
                         return (mappedGifts, resultAttributes, attributeCount, attributesHash, count, nextOffset)
@@ -4460,14 +4476,16 @@ private final class ResaleGiftsContextImpl {
         self.loadMore()
     }
     
-    func updateStarsOnly(_ starsOnly: Bool) {
-        guard self.starsOnly != starsOnly else {
+    func updateCurrencyFilter(_ filter: ResaleGiftsContext.CurrencyFilter) {
+        let supported: ResaleGiftsContext.CurrencyFilter = self.forCrafting ? [.stars, .ton] : [.stars, .ton, .fragment]
+        let filter = filter.intersection(supported)
+        guard self.currencyFilter != filter else {
             return
         }
-        self.starsOnly = starsOnly
+        self.currencyFilter = filter
+        self.gifts = []
+        self.count = nil
         self.dataState = .ready(canLoadMore: true, nextOffset: nil)
-        self.pushState()
-        
         self.loadMore()
     }
     
@@ -4479,6 +4497,9 @@ private final class ResaleGiftsContextImpl {
             }
             return false
         }), case let .unique(uniqueGift) = gift {
+            if uniqueGift.flags.contains(.isOnchainSale) {
+                return .fail(.generic)
+            }
             listingPrice = uniqueGift.resellAmounts?.first(where: { $0.currency == .stars })
         }
         
@@ -4545,7 +4566,7 @@ private final class ResaleGiftsContextImpl {
         let state = ResaleGiftsContext.State(
             sorting: self.sorting,
             filterAttributes: self.filterAttributes,
-            starsOnly: self.starsOnly,
+            currencyFilter: self.currencyFilter,
             gifts: self.gifts,
             attributes: self.attributes,
             attributeCount: self.attributeCount,
@@ -4558,6 +4579,23 @@ private final class ResaleGiftsContextImpl {
 }
 
 public final class ResaleGiftsContext {
+    public struct CurrencyFilter: OptionSet, Sendable {
+        public let rawValue: Int32
+
+        public init(rawValue: Int32) {
+            self.rawValue = rawValue
+        }
+
+        public static let stars = CurrencyFilter(rawValue: 1 << 5)
+        public static let ton = CurrencyFilter(rawValue: 1 << 6)
+        public static let fragment = CurrencyFilter(rawValue: 1 << 7)
+
+        func requestFlags(forCrafting: Bool) -> Int32 {
+            let supported: CurrencyFilter = forCrafting ? [.stars, .ton] : [.stars, .ton, .fragment]
+            return self.intersection(supported).rawValue
+        }
+    }
+
     public enum Sorting: Equatable {
         case date
         case value
@@ -4578,7 +4616,10 @@ public final class ResaleGiftsContext {
         
         public var sorting: Sorting
         public var filterAttributes: [Attribute]
-        public var starsOnly: Bool
+        public var currencyFilter: CurrencyFilter
+        public var starsOnly: Bool {
+            return self.currencyFilter == .stars
+        }
         public var gifts: [StarGift]
         public var attributes: [StarGift.UniqueGift.Attribute]
         public var attributeCount: [Attribute: Int32]
@@ -4605,16 +4646,18 @@ public final class ResaleGiftsContext {
     
     public let forCrafting: Bool
     
+    /// `currencyFilter` is the filter the first page loads with.
     public init(
         account: Account,
         giftId: Int64,
-        forCrafting: Bool
+        forCrafting: Bool,
+        currencyFilter: ResaleGiftsContext.CurrencyFilter = []
     ) {
         self.forCrafting = forCrafting
         
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return ResaleGiftsContextImpl(queue: queue, account: account, giftId: giftId, forCrafting: forCrafting)
+            return ResaleGiftsContextImpl(queue: queue, account: account, giftId: giftId, forCrafting: forCrafting, currencyFilter: currencyFilter)
         })
     }
     
@@ -4637,8 +4680,18 @@ public final class ResaleGiftsContext {
     }
     
     public func updateStarsOnly(_ starsOnly: Bool) {
+        self.updateCurrencyFilter(starsOnly ? .stars : [])
+    }
+
+    public func updateCurrencyFilter(_ filter: CurrencyFilter) {
         self.impl.with { impl in
-            impl.updateStarsOnly(starsOnly)
+            impl.updateCurrencyFilter(filter)
+        }
+    }
+
+    public func reload() {
+        self.impl.with { impl in
+            impl.reload()
         }
     }
     

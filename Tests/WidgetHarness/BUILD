@@ -185,6 +185,9 @@ ios_unit_test(
     env = {"REUSE_GLOBAL_SIMULATOR": "1"},
     # ConformanceSetTests runs the 40 runs of the conformance set, each waiting up to 20 s.
     size = "large",
+    # Alone: beside other tests, auto/19-limits' conformance run lost ten of its checks (eight never published in its
+    # 20 s, two image-decode checks failed).
+    tags = ["exclusive"],
     linkopts = ["-framework", "MediaPlayer"],
     minimum_os_version = "15.0",
     runner = ":WidgetHarnessTestRunner",
@@ -204,6 +207,8 @@ ios_ui_test(
     env = {"REUSE_GLOBAL_SIMULATOR": "1"},
     # Every test launches the harness app (36, about 300 s on a loaded machine: past medium's limit).
     size = "large",
+    # Alone: double taps and drags are timed gestures, which other tests running beside them broke.
+    tags = ["exclusive"],
     minimum_os_version = "15.0",
     runner = ":WidgetHarnessUITestRunner",
     test_host = ":WidgetHarness",

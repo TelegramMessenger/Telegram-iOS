@@ -194,6 +194,19 @@ opaque action becomes `.disabled` (`Document.convertingUnsupportedButtonActions(
   codepages beyond cp1252.
   - A backslash before a literal CR/LF (how Cocoa apps write a break) is `\par`; raw CR/LF is ignored; `\line` is soft.
     Consecutive `\par`s emit empty paragraphs, the end-of-document flush does not (`RTFImportCorpusTests`).
+  - `paragraphSpacing` (#70): a gap of ≥ 8pt of `\sa`/`\sb` between two top-level paragraphs, not two list items,
+    becomes an empty paragraph; after a list the paragraph's own `\sa` counts too (WebKit drops a list's margin).
+    `.blankLines` for the legacy composer's flattening paste, `.blankLinesBetweenBodyParagraphs` (none beside a heading
+    or code block, decided once headings are known) for `RTFConversion.fragment(fromRTF:)`
+    (`RTFImportParagraphSpacingTests`), except RTF beside one of the host's `hostCopyPasteboardTypes` (Telegram's own
+    copy), which the canvas pastes `.ignored`. Both modes then `normalizeBlankLines`: no blank line right under a heading
+    or bold label line ("Комплектация:", `isLabelLine`), never two in a row, none at either end (the rule is shared with
+    TextFormat's paste paths; docs/richtext-composer.md §7).
+  - In iOS-scaled RTF (`\cocoatextscaling1`; Safari writes a copied page's body at 20–23pt) headings are read
+    against the body size: when the size most of the text is set in (counted run by run) is ≥ 18pt and either holds
+    half the text in two paragraphs (none of the text paragraphs below 18pt), sits right under a smaller paragraph of ≥ 18pt or is larger than list items of
+    ≥ 18pt, a paragraph no larger than it is body text (`readHeadingsAgainstBodySize`). So a Safari `<h3>`, smaller than its body there, pastes as a bold body
+    line; a copy that is mostly headings, a lone paragraph, and all unscaled RTF keep the absolute reading.
   - `Document.strippingSelfReferentialLinks()` (both results of `fragment(fromRTF:)`; never the private fragment UTI)
     turns a link whose text is its own URL into plain text; the composer's markdown-on-paste applies the same rule
     host-side. `linkIsSelfReferential(text:url:)` duplicates `TextFormat`'s `chatInputLinkIsSelfReferential` on

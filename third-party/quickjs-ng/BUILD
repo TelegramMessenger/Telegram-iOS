@@ -7,6 +7,8 @@ quickjs_copts = [
     "-w",
     "-D_GNU_SOURCE",
     "-DQUICKJS_NG_BUILD",
+    # Fork change 12 (VENDOR.md): no dumps, in every configuration.
+    "-DQJS_DISABLE_DUMPS",
     "-Ithird-party/quickjs-ng/include",
     "-Ithird-party/quickjs-ng/quickjs",
 ]

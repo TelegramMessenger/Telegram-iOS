@@ -329,6 +329,11 @@ open class ChatMessageBubbleContentNode: ASDisplayNode {
     open var resizeAnchor: ListViewItemResizeAnchor? {
         return nil
     }
+
+    /// While this content's streamed text is still arriving or being revealed (`ChatMessageItemView.isStreamingContent`).
+    open var isStreamingContent: Bool {
+        return false
+    }
     
     open func updateTouchesAtPoint(_ point: CGPoint?) {
     }

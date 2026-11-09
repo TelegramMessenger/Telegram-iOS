@@ -1,0 +1,36 @@
+[
+ {
+  "id": "P1",
+  "title": "ReplayPrepass.prepare holds what the replay does before its first operation (move_P1.py first, then these edits)",
+  "moveScript": "move_P1.py",
+  "testReplacements": [],
+  "newTestFiles": [
+   {
+    "file": "submodules/TelegramCore/Tests/StateSync/ReplayPrepassTests.swift",
+    "code": "import Foundation\nimport XCTest\nimport Postbox\n@testable import TelegramCore\n\n/// `ReplayPrepass.prepare`, called directly inside a harness Postbox transaction without a state manager: what\n/// `replayFinalState` reads before it applies any operation of a final state. The operations are appended to the final\n/// state as built, unbatched, which is what `prepare` scans.\nfinal class ReplayPrepassTests: StateSyncTestCase {\n    /// A final state over an empty snapshot holding exactly `operations`, in this order, and a previous-state hole mark\n    /// in the cloud namespace of each of `holesFromPreviousState`.\n    private func finalState(_ operations: [AccountStateMutationOperation], holesFromPreviousState: [PeerId] = []) -> AccountFinalState {\n        let initialState = AccountInitialState(state: self.state(pts: 100), peerIds: Set(), peerIdsRequiringLocalChatState: Set(), channelStates: [:], peerChatInfos: [:], locallyGeneratedMessageTimestamps: [:], channelsToPollExplicitely: Set())\n        var state = AccountMutableState(initialState: initialState, initialPeers: [:], initialReferencedReplyMessageIds: ReferencedReplyMessageIds(), initialReferencedGeneralMessageIds: Set(), initialStoredMessages: Set(), initialStoredStories: [:], initialReadInboxMaxIds: [:], storedMessagesByPeerIdAndTimestamp: [:], initialSentScheduledMessageIds: Set())\n        state.operations.append(contentsOf: operations)\n        for peerId in holesFromPreviousState {\n            state.setNeedsHoleFromPreviousState(peerId: peerId, namespace: Namespaces.Message.Cloud)\n        }\n        return AccountFinalState(state: state, shouldPoll: false, incomplete: false, discard: false)\n    }\n\n    private func prepare(_ finalState: AccountFinalState) -> ReplayPrepass? {\n        return self.fixture.transaction { transaction -> ReplayPrepass in\n            return ReplayPrepass.prepare(transaction: transaction, finalState: finalState)\n        }\n    }\n\n    /// A cloud message `id` in the chat with `peerId`, in `StateSyncFixture.storeMessage`'s shape.\n    private func message(_ peerId: PeerId, _ id: Int32, timestamp: Int32, authorId: PeerId?, incoming: Bool) -> StoreMessage {\n        let flags: StoreMessageFlags = incoming ? [.Incoming] : []\n        return StoreMessage(id: self.messageId(peerId, id), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp, flags: flags, tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: authorId, text: \"m\\(id)\", attributes: [], media: [])\n    }\n\n    func testPrepareTakesEachPeersHighestCloudReadMaximum() {\n        let peerId = StateSyncFixture.userPeerId(2000)\n        let finalState = self.finalState([\n            .ReadInbox(self.messageId(peerId, 5)),\n            .ResetReadState(peerId: peerId, namespace: Namespaces.Message.Cloud, maxIncomingReadId: 9, maxOutgoingReadId: 0, maxKnownId: 9, count: 0, markedUnread: nil),\n            .ResetIncomingReadState(groupId: .root, peerId: peerId, namespace: Namespaces.Message.Cloud, maxIncomingReadId: 7, count: 0, pts: 1),\n            // A higher id in another namespace is not a cloud read maximum.\n            .ReadInbox(MessageId(peerId: peerId, namespace: Namespaces.Message.Local, id: 20))\n        ])\n\n        let prepass = self.prepare(finalState)\n\n        XCTAssertEqual(prepass?.readInboxCloudMessageIds, [peerId: 9])\n    }\n\n    func testPrepareListsOnlyIncomingTopMessagesThatAreNotStored() {\n        let user = self.seedUserChat(2000)\n        self.fixture.storeMessage(peerId: user, id: 10, timestamp: self.baseDate + 1, authorId: user, text: \"stored\")\n        let finalState = self.finalState([\n            .AddMessages([\n                self.message(user, 10, timestamp: self.baseDate + 1, authorId: user, incoming: true),\n                self.message(user, 11, timestamp: self.baseDate + 2, authorId: user, incoming: true),\n                self.message(user, 12, timestamp: self.baseDate + 3, authorId: StateSyncFixture.accountPeerId, incoming: false)\n            ], .UpperHistoryBlock),\n            // Not at the top of its history: neither scanned for activity nor reported.\n            .AddMessages([self.message(user, 13, timestamp: self.baseDate + 4, authorId: user, incoming: true)], .Random)\n        ])\n\n        let prepass = self.prepare(finalState)\n\n        XCTAssertEqual(prepass?.addedIncomingMessageIds, [self.messageId(user, 11)])\n        XCTAssertEqual(prepass?.peerActivityTimestamps, [user: self.baseDate + 2])\n    }\n\n    func testPrepareStartsEachPreviousStateHoleAboveTheSynchronizedOrStoredTop() {\n        let synchronizedChannel = StateSyncFixture.channelPeerId(300)\n        self.fixture.seedChannel(StateSyncFixture.makeChannel(id: synchronizedChannel, accessHash: 1, title: \"C300\"), state: ChannelState(pts: 50, invalidatedPts: nil, synchronizedUntilMessageId: 20))\n        self.fixture.storeMessage(peerId: synchronizedChannel, id: 10, timestamp: self.baseDate, authorId: nil, text: \"stored\")\n        let storedTopChannel = self.seedChannel(301, pts: 50, storedMessageId: 10)\n        let emptyUserChat = self.seedUserChat(2000)\n        let finalState = self.finalState([], holesFromPreviousState: [synchronizedChannel, storedTopChannel, emptyUserChat])\n\n        let prepass = self.prepare(finalState)\n\n        // A set: the order is the iteration order of `namespacesWithHolesFromPreviousState`.\n        XCTAssertEqual(prepass?.holesFromPreviousStateMessageIds.count, 3)\n        XCTAssertEqual(prepass.map { Set($0.holesFromPreviousStateMessageIds) }, Set([\n            self.messageId(synchronizedChannel, 21),\n            self.messageId(storedTopChannel, 11),\n            self.messageId(emptyUserChat, 1)\n        ]))\n    }\n}\n"
+   }
+  ],
+  "prod": [
+   {
+    "file": "submodules/TelegramCore/Sources/State/Sync/StateReplay.swift",
+    "old": "private func recordPeerActivityTimestamp(peerId: PeerId, timestamp: Int32, into timestamps: inout [PeerId: Int32]) {\n",
+    "new": "func recordPeerActivityTimestamp(peerId: PeerId, timestamp: Int32, into timestamps: inout [PeerId: Int32]) {\n"
+   },
+   {
+    "file": "submodules/TelegramCore/Sources/Account/AccountIntermediateState.swift",
+    "old": "    /// (`setNeedsHoleFromPreviousState`; `replayFinalState` reads each top after it stores the pre-cached stories and\n    /// before it applies any operation). Not persisted.\n",
+    "new": "    /// (`setNeedsHoleFromPreviousState`; `ReplayPrepass.prepare` reads each top after it stores the pre-cached stories,\n    /// before the replay applies any operation). Not persisted.\n"
+   }
+  ],
+  "newProdFiles": []
+ },
+ {
+  "id": "C1",
+  "title": "ReplayContext holds replayFinalState's locals; the loop, the tail and the result become its methods (move_C1.py)",
+  "moveScript": "move_C1.py",
+  "testReplacements": [],
+  "newTestFiles": [],
+  "prod": [],
+  "newProdFiles": []
+ }
+]

@@ -162,11 +162,17 @@ public:
     int32_t clientLeft(JSContext* ctx);
     int32_t clientWidth(JSContext* ctx);
     int32_t clientHeight(JSContext* ctx);
-    /// Nothing scrolls: the offsets read 0 and a write does nothing.
+    /// Nothing scrolls: the offsets read 0, and a write or a scroll call does nothing but count one operation of the
+    /// batch, as upstream's shim sends it to the renderer (widget-sandbox v0.6.0, Runtime::addRendererCall).
     double scrollTop(JSContext*) { return 0; }
-    void setScrollTop(JSContext*, Unrestricted) {}
+    void setScrollTop(JSContext* ctx, Unrestricted) { this->noteRendererCall(ctx); }
     double scrollLeft(JSContext*) { return 0; }
-    void setScrollLeft(JSContext*, Unrestricted) {}
+    void setScrollLeft(JSContext* ctx, Unrestricted) { this->noteRendererCall(ctx); }
+    void scroll(JSContext* ctx, std::optional<Value>, std::optional<Value>) { this->noteRendererCall(ctx); }
+    void scrollTo(JSContext* ctx, std::optional<Value>, std::optional<Value>) { this->noteRendererCall(ctx); }
+    void scrollBy(JSContext* ctx, std::optional<Value>, std::optional<Value>) { this->noteRendererCall(ctx); }
+    /// One renderer call on this element (Runtime::addRendererCall).
+    void noteRendererCall(JSContext* ctx);
     int32_t scrollWidth(JSContext* ctx);
     int32_t scrollHeight(JSContext* ctx);
 

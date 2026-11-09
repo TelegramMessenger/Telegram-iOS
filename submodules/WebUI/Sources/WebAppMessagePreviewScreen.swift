@@ -63,6 +63,7 @@ private final class SheetContent: CombinedComponent {
         return { context in
             let environment = context.environment[EnvironmentType.self]
             let component = context.component
+            let state = context.state
             
             let controller = environment.controller
             
@@ -173,10 +174,12 @@ private final class SheetContent: CombinedComponent {
                     text = textValue
                     entities = entitiesValue
                     replyMarkup = replyMarkupValue
-                case let .widget(_, textValue, entitiesValue, replyMarkupValue):
-                    // A widget result's text alone, as before widget results existed (its preview is the results lists').
+                case let .widget(widget, textValue, entitiesValue, replyMarkupValue):
+                    // The message the result sends: its widget (with the result's state and no queries), its text and
+                    // its buttons, drawn by the chat's widget bubble.
                     text = textValue
                     entities = entitiesValue
+                    media = [widget]
                     replyMarkup = replyMarkupValue
                 }
             case let .externalReference(reference):
@@ -208,10 +211,12 @@ private final class SheetContent: CombinedComponent {
                     text = textValue
                     entities = entitiesValue
                     replyMarkup = replyMarkupValue
-                case let .widget(_, textValue, entitiesValue, replyMarkupValue):
-                    // A widget result's text alone, as before widget results existed (its preview is the results lists').
+                case let .widget(widget, textValue, entitiesValue, replyMarkupValue):
+                    // The message the result sends: its widget (with the result's state and no queries), its text and
+                    // its buttons, drawn by the chat's widget bubble.
                     text = textValue
                     entities = entitiesValue
+                    media = [widget]
                     replyMarkup = replyMarkupValue
                 }
             }
@@ -252,7 +257,15 @@ private final class SheetContent: CombinedComponent {
                                 wallpaper: presentationData.chatWallpaper,
                                 dateTimeFormat: environment.dateTimeFormat,
                                 nameDisplayOrder: presentationData.nameDisplayOrder,
-                                messageItems: [messageItem]
+                                messageItems: [messageItem],
+                                layoutVersion: state.previewLayoutVersion,
+                                requestLayout: { [weak state] in
+                                    guard let state else {
+                                        return
+                                    }
+                                    state.previewLayoutVersion += 1
+                                    state.updated(transition: .immediate)
+                                }
                             ),
                             params: listItemParams
                         )))
@@ -309,6 +322,8 @@ private final class SheetContent: CombinedComponent {
     
     final class State: ComponentState {
         var cachedCloseImage: (UIImage, PresentationTheme)?
+        /// Bumped whenever the preview's message asks to be laid out again (its widget reported a new height).
+        var previewLayoutVersion: Int = 0
     }
     
     func makeState() -> State {
@@ -371,7 +386,8 @@ private final class WebAppMessagePreviewSheetComponent: CombinedComponent {
                     )),
                     style: .glass,
                     backgroundColor: .color(theme.list.blocksBackgroundColor),
-                    followContentSizeChanges: false,
+                    // A widget's preview changes height once the widget reports it.
+                    followContentSizeChanges: true,
                     clipsContent: true,
                     isScrollEnabled: false,
                     animateOut: animateOut

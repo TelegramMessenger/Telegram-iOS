@@ -7,7 +7,7 @@ import TelegramApi
 
 /// Layer 234's `last_msg_id`/`last_msg_date` on `updateChannelTooLong`: the dialog of a channel waiting for its poll or
 /// reset is sorted at the date of the message the update stands for, and goes back to its join date once the channel's
-/// messages are stored.
+/// messages are stored. The old path's: the core path keeps the date in memory for its first page and writes nothing.
 final class ChannelTooLongLastMessageTests: StateSyncTestCase {
     private func chatListIndex(_ peerId: PeerId) -> MessageIndex? {
         return self.fixture.transaction { transaction -> MessageIndex? in
@@ -26,12 +26,13 @@ final class ChannelTooLongLastMessageTests: StateSyncTestCase {
 
     /// In a difference the channel is reset after the difference is replayed; until then the dialog sits at the
     /// date of the skipped message, and the reset that stores it puts the join date back.
-    func testDifferenceSortsTheDialogAtTheLastMessageUntilTheResetStoresIt() {
+    func testDifferenceSortsTheDialogAtTheLastMessageUntilTheResetStoresIt() throws {
+        try XCTSkipIf(StateSyncFixture.useLeanSyncCore, "the core path ranks the channel by its in-memory top (syncCoreChannelTooLongTops) and writes nothing")
         let channel = self.seedChannel(302, pts: 50, storedMessageId: 10)
         self.fixture.seedAccount(state: self.state(pts: 100))
         self.makeStateManager()
         self.server.on(Name.getDifference, .result(StateSyncApi.difference(
-            otherUpdates: [StateSyncApi.updateChannelTooLong(channelId: 302, pts: 60, lastMessage: (id: 15, date: self.baseDate + 3))],
+            otherUpdates: [StateSyncApi.updateChannelTooLong(channelId: 302, pts: 60, top: (id: 15, date: self.baseDate + 3))],
             chats: [StateSyncApi.broadcastChannel(id: 302, title: "C302")],
             state: StateSyncApi.state(pts: 100, qts: 5, date: self.baseDate + 1, seq: 10)
         )))
@@ -67,7 +68,7 @@ final class ChannelTooLongLastMessageTests: StateSyncTestCase {
         ])))
 
         self.server.push(StateSyncApi.updates([
-            StateSyncApi.updateChannelTooLong(channelId: 300, pts: 52, lastMessage: (id: 12, date: self.baseDate + 2))
+            StateSyncApi.updateChannelTooLong(channelId: 300, pts: 52, top: (id: 12, date: self.baseDate + 2))
         ], date: self.baseDate + 2, seq: 0))
         self.drainOperationQueue()
 
@@ -78,12 +79,13 @@ final class ChannelTooLongLastMessageTests: StateSyncTestCase {
 
     /// A reset that gets no answer still puts the join date back, so a dialog is never left sorted at a date no stored
     /// message has.
-    func testFailedResetStillRestoresTheJoinDate() {
+    func testFailedResetStillRestoresTheJoinDate() throws {
+        try XCTSkipIf(StateSyncFixture.useLeanSyncCore, "the core path ranks the channel by its in-memory top (syncCoreChannelTooLongTops) and writes nothing")
         let channel = self.seedChannel(302, pts: 50, storedMessageId: 10)
         self.fixture.seedAccount(state: self.state(pts: 100))
         self.makeStateManager()
         self.server.on(Name.getDifference, .result(StateSyncApi.difference(
-            otherUpdates: [StateSyncApi.updateChannelTooLong(channelId: 302, pts: 60, lastMessage: (id: 15, date: self.baseDate + 3))],
+            otherUpdates: [StateSyncApi.updateChannelTooLong(channelId: 302, pts: 60, top: (id: 15, date: self.baseDate + 3))],
             chats: [StateSyncApi.broadcastChannel(id: 302, title: "C302")],
             state: StateSyncApi.state(pts: 100, qts: 5, date: self.baseDate + 1, seq: 10)
         )))
@@ -126,7 +128,7 @@ final class ChannelTooLongLastMessageTests: StateSyncTestCase {
         self.launchIdle()
 
         self.server.push(StateSyncApi.updates([
-            StateSyncApi.updateChannelTooLong(channelId: 300, pts: 40, lastMessage: (id: 9, date: self.baseDate + 5))
+            StateSyncApi.updateChannelTooLong(channelId: 300, pts: 40, top: (id: 9, date: self.baseDate + 5))
         ], date: self.baseDate + 2, seq: 0))
         self.drainOperationQueue()
 

@@ -237,8 +237,17 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
                         controller.beginReportSelection(reason: reportReason)
                     }
                     
+                    // The switch swaps the history node in asynchronously: until then the thread being left is still
+                    // the one on screen, so `params.completion` (which may let it read, see `ApplicationChatReadHold`)
+                    // waits for it, as on the message subject path above.
+                    var completeAfterThreadSwitch = false
                     if switchToThread && !switchToThreadHandled {
-                        controller.updateChatLocationThread(threadId: params.chatLocation.threadId, animationDirection: nil)
+                        completeAfterThreadSwitch = popAndComplete
+                        controller.updateChatLocationThread(threadId: params.chatLocation.threadId, animationDirection: nil, completion: completeAfterThreadSwitch ? { [weak controller] in
+                            if let controller {
+                                params.completion(controller)
+                            }
+                        } : nil)
                     }
                     
                     if popAndComplete {
@@ -247,10 +256,14 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
                         } else {
                             let _ = params.navigationController.popToViewController(controller, animated: params.animated)
                         }
-                        params.completion(controller)
+                        if !completeAfterThreadSwitch {
+                            params.completion(controller)
+                        }
                     }
                     
                     controller.purposefulAction = params.purposefulAction
+                    // Entering the chat by any way but a recommendation ends the visit it had.
+                    controller.feedRecommendationVisit = params.feedRecommendationVisit
                     if let activateInput = params.activateInput {
                         if case let .replyThread(replyThread) = params.chatLocation, (replyThread.isForumPost || replyThread.isMonoforumPost) {
                         } else {
@@ -310,6 +323,7 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
             }
             
             controller.purposefulAction = params.purposefulAction
+            controller.feedRecommendationVisit = params.feedRecommendationVisit
             if let search = params.activateMessageSearch {
                 controller.activateSearch(domain: search.0, query: search.1)
             }

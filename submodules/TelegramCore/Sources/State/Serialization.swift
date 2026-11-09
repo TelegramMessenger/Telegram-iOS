@@ -36,7 +36,9 @@ private let redactFunctionParameters: [String: Set<String>] = [
 ]
 
 private let alwaysRedactFunctionParameters: [String: Set<String>] = [
-    "agent.connect": Set(["key"])
+    "agent.connect": Set(["key"]),
+    "account.getTmpPassword": Set(["password"]),
+    "payments.withdrawStarsRevenueToWallet": Set(["tmpPassword"])
 ]
 
 func apiFunctionDescription(of desc: FunctionDescription) -> String {
@@ -259,6 +261,9 @@ public class BoxedMessage: NSObject {
     
     override public var description: String {
         get {
+            if self.body is Api.account.TmpPassword {
+                return "account.tmpPassword([[redacted]])"
+            }
             return recursiveDescription(redact: Logger.shared.redactSensitiveData, of: self.body)
         }
     }

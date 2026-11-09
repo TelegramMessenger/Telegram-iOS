@@ -27,6 +27,7 @@ import ContextUI
 import ImageObjectSeparation
 import ImageInpainting
 import FaceScanScreen
+import ChatInputDictation
 
 @objc private final class DebugControllerMailComposeDelegate: NSObject, MFMailComposeViewControllerDelegate {
     public func mailComposeController(_ controller: MFMailComposeViewController, didFinishWith result: MFMailComposeResult, error: Error?) {
@@ -737,6 +738,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case coreListChatBackend(Bool)
     case coreListScrollTrace(Bool)
     case springSendAnimation(Bool)
+    case chatCompanion(Bool)
     case fakeWalletTransfers(Bool)
     case chatMediaEditorLegacy(Bool)
     case insertWidgetConformanceSet
@@ -759,9 +761,10 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case checkSerializedData(Bool)
     case enableQuickReactionSwitch(Bool)
     case disableReloginTokens(Bool)
-    case liveStreamV2(Bool)
     case experimentalCallMute(Bool)
     case groupCallReferenceEngine(Bool)
+    case callVideoDebugControls(Bool)
+    case groupCallScreenShareAsCamera(Bool)
     case playerV2(Bool)
     case devRequests(Bool)
     case enableUpdates(Bool)
@@ -773,6 +776,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case rustMTProtoEngine(Bool)
     case networkEngineInfo(String)
     case ptsTotalLimitOverride(Int32?)
+    case useLeanSyncCore(Bool?)
+    case exportSyncRecording
     case restorePurchases(PresentationTheme)
     case removeDownloadedModels
     case logTranslationRecognition(Bool)
@@ -798,13 +803,13 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.resetApp.rawValue
         case .experimentsHeader, .keepChatNavigationStack, .skipReadHistory, .alwaysDisplayTyping, .debugRatingLayout, .crashOnSlowQueries, .crashOnMemoryPressure:
             return DebugControllerSection.experiments.rawValue
-        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .liveStreamV2, .experimentalCallMute, .groupCallReferenceEngine, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
+        case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallReferenceEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
             return DebugControllerSection.experiments.rawValue
-        case .inputDecTextBackend, .springSendAnimation, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow:
+        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
-        case .disableVideoAspectScaling, .enableNetworkFramework, .enableNetworkExperiments, .rustMTProtoEngine, .networkEngineInfo, .ptsTotalLimitOverride:
+        case .disableVideoAspectScaling, .enableNetworkFramework, .enableNetworkExperiments, .rustMTProtoEngine, .networkEngineInfo, .ptsTotalLimitOverride, .useLeanSyncCore, .exportSyncRecording:
             return DebugControllerSection.videoExperiments2.rawValue
         case .versionInfo:
             return DebugControllerSection.appInfo.rawValue
@@ -933,12 +938,14 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return 58
         case .enableQuickReactionSwitch:
             return 59
-        case .liveStreamV2:
-            return 60
         case .experimentalCallMute:
             return 61
         case .groupCallReferenceEngine:
             return 62
+        case .callVideoDebugControls:
+            return 114
+        case .groupCallScreenShareAsCamera:
+            return 115
         case .playerV2:
             return 63
         case .devRequests:
@@ -965,6 +972,9 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return 75
         case .insertWidgetConformanceSet:
             return 76
+        case .chatCompanion:
+            // Appended right after `insertWidgetConformanceSet`; see the ordering note above.
+            return 77
         case .insertWidgetGames:
             return 78
         case .mediaGridLegacy:
@@ -995,6 +1005,14 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             // Appended right after `networkEngineInfo`, in the same section: the id must sort after 108 there
             // (see `inputDecTextBackend`). 109 is `hostInfo`, 111 and 112 are taken.
             return 110
+        case .useLeanSyncCore:
+            // Appended right after `ptsTotalLimitOverride`, in the same section: after 110 there; 111-115 are taken
+            // (114 and 115 by `callVideoDebugControls` and `groupCallScreenShareAsCamera`: two equal ids crash the
+            // list's merge, as opening Debug Settings did once both were merged).
+            return 116
+        case .exportSyncRecording:
+            // Right after `useLeanSyncCore`, in the same section.
+            return 117
         case .hostInfo:
             return 109
         case .versionInfo:
@@ -1356,6 +1374,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 removeDownloadedCutoutModel()
                 removeDownloadedImageInpaintingModel()
                 removeDownloadedAgeVerificationModels()
+                ChatInputDictationLanguageIdentification.removeDownloadedModel()
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
                 arguments.presentController(OverlayStatusController(theme: presentationData.theme, type: .success), nil)
             })
@@ -1551,6 +1570,16 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
                         settings.springSendAnimation = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .chatCompanion(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Chat: companion", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.chatCompanion = value
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -1775,16 +1804,6 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
-        case let .liveStreamV2(value):
-            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Live Stream V2", value: value, sectionId: self.section, style: .blocks, updated: { value in
-                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
-                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
-                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
-                        settings.liveStreamV2 = value
-                        return EnginePreferencesEntry(settings)
-                    })
-                }).start()
-            })
         case let .experimentalCallMute(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "[WIP] OS mic mute", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
@@ -1801,6 +1820,26 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
                         var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
                         settings.groupCallReferenceEngine = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .callVideoDebugControls(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Call video debug controls", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.callVideoDebugControls = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
+        case let .groupCallScreenShareAsCamera(value):
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Group calls: screen share as camera", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.groupCallScreenShareAsCamera = value
                         return EnginePreferencesEntry(settings)
                     })
                 }).start()
@@ -1932,6 +1971,67 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     updatedPresentationData: (presentationData, arguments.sharedContext.presentationData)
                 )
                 arguments.presentController(controller, nil)
+            })
+        case let .useLeanSyncCore(value):
+            let label: String
+            switch value {
+            case .none:
+                label = "Server key"
+            case .some(true):
+                label = "On"
+            case .some(false):
+                label = "Off"
+            }
+            return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Lean sync core [Restart App]", label: label, sectionId: self.section, style: .blocks, action: {
+                let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
+                let actionSheet = ActionSheetController(presentationData: presentationData)
+                var items: [ActionSheetItem] = [
+                    ActionSheetTextItem(title: "Every account's state sync on the Lean sync core, from the next launch. Kept by the app, so Clear Database keeps it. Server key: each account's app configuration (ios_lean_sync_core) decides.", parseMarkdown: false)
+                ]
+                let options: [(title: String, value: Bool?)] = [
+                    ("Server key", nil),
+                    ("On", true),
+                    ("Off", false)
+                ]
+                for option in options {
+                    items.append(ActionSheetButtonItem(title: option.title, color: .accent, action: { [weak actionSheet] in
+                        actionSheet?.dismissAnimated()
+                        let _ = updateLeanSyncCoreSettings(accountManager: arguments.sharedContext.accountManager, { settings in
+                            var settings = settings
+                            settings.useLeanSyncCore = option.value
+                            return settings
+                        }).start()
+                    }))
+                }
+                actionSheet.setItemGroups([
+                    ActionSheetItemGroup(items: items),
+                    ActionSheetItemGroup(items: [
+                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
+                            actionSheet?.dismissAnimated()
+                        })
+                    ])
+                ])
+                arguments.presentController(actionSheet, nil)
+            })
+        case .exportSyncRecording:
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Export sync recording", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                guard let context = arguments.context else {
+                    return
+                }
+                // The Lean sync core's last 4096 inputs and effects, structure only (no message, name or update).
+                let _ = (context.account.stateManager.syncCoreRecording()
+                |> take(1)
+                |> deliverOnMainQueue).start(next: { data in
+                    guard let data else {
+                        return
+                    }
+                    let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("sync-recording.json")
+                    guard let _ = try? data.write(to: url) else {
+                        return
+                    }
+                    let activityController = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+                    arguments.getRootController()?.present(activityController, animated: true, completion: nil)
+                })
             })
         case .restorePurchases:
             return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Restore Purchases", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
@@ -2084,7 +2184,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     }
 }
 
-private func debugControllerEntries(context: AccountContext?, sharedContext: SharedAccountContext, presentationData: PresentationData, loggingSettings: LoggingSettings, mediaInputSettings: MediaInputSettings, experimentalSettings: ExperimentalUISettings, networkSettings: NetworkSettings?, networkEngineSettings: NetworkEngineSettings, hasLegacyAppData: Bool, useBetaFeatures: Bool, stateSyncDebugSettings: StateSyncDebugSettings) -> [DebugControllerEntry] {
+private func debugControllerEntries(context: AccountContext?, sharedContext: SharedAccountContext, presentationData: PresentationData, loggingSettings: LoggingSettings, mediaInputSettings: MediaInputSettings, experimentalSettings: ExperimentalUISettings, networkSettings: NetworkSettings?, networkEngineSettings: NetworkEngineSettings, hasLegacyAppData: Bool, useBetaFeatures: Bool, stateSyncDebugSettings: StateSyncDebugSettings, leanSyncCoreSettings: LeanSyncCoreSettings) -> [DebugControllerEntry] {
     var entries: [DebugControllerEntry] = [.versionInfo(presentationData.theme)]
 
     let isMainApp = sharedContext.applicationBindings.isMainApp
@@ -2177,7 +2277,6 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         
         entries.append(.checkSerializedData(experimentalSettings.checkSerializedData))
         entries.append(.enableQuickReactionSwitch(!experimentalSettings.disableQuickReaction))
-        entries.append(.liveStreamV2(experimentalSettings.liveStreamV2))
         entries.append(.experimentalCallMute(experimentalSettings.experimentalCallMute))
         entries.append(.groupCallReferenceEngine(experimentalSettings.groupCallReferenceEngine))
         
@@ -2211,6 +2310,7 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         }
         entries.append(.chatMediaEditorLegacy(experimentalSettings.chatMediaEditorLegacy))
         entries.append(.insertWidgetConformanceSet)
+        entries.append(.chatCompanion(experimentalSettings.chatCompanion))
         entries.append(.insertWidgetGames)
         entries.append(.mediaGridLegacy(experimentalSettings.mediaGridLegacy))
         entries.append(.sharedMediaGridLegacy(experimentalSettings.sharedMediaGridLegacy))
@@ -2222,7 +2322,10 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         #if DEBUG
         entries.append(.showWidgetWalletWindow)
         #endif
-        
+        // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114 and 115 are the highest.
+        entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
+        entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))
+
         entries.append(.logTranslationRecognition(experimentalSettings.logLanguageRecognition))
         entries.append(.resetTranslationStates)
     }
@@ -2237,9 +2340,18 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
             // still declines (WEB proxy, DC address overrides) and mtproto_engine_rust_disabled
             // forces MtProtoKit.
             entries.append(.networkEngineInfo("Engine: \(context.account.network.engineKind.rawValue)"))
-            #if DEBUG
-            // TelegramCore honours the override only in DEBUG builds (`currentPtsTotalLimit`).
+            // The account's `pts_total_limit` override (`currentPtsTotalLimit`), in every build.
             entries.append(.ptsTotalLimitOverride(stateSyncDebugSettings.ptsTotalLimitOverride))
+            // Overrides `ios_lean_sync_core` for every account when it is opened (`storedUseLeanSyncCore`), in every
+            // build: the app's setting, so it takes effect at the next launch and Clear Database keeps it.
+            entries.append(.useLeanSyncCore(leanSyncCoreSettings.useLeanSyncCore))
+            // The recording exists on the core path only: shown in DEBUG builds, and to the key's testers.
+            #if DEBUG
+            entries.append(.exportSyncRecording)
+            #else
+            if context.account.stateManager.usesLeanSyncCore {
+                entries.append(.exportSyncRecording)
+            }
             #endif
         }
     }
@@ -2290,7 +2402,7 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
         preferencesSignal = .single((nil, nil))
     }
     
-    let signal = combineLatest(sharedContext.presentationData, sharedContext.accountManager.sharedData(keys: Set([SharedDataKeys.loggingSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings, SharedDataKeys.networkEngineSettings])), preferencesSignal)
+    let signal = combineLatest(sharedContext.presentationData, sharedContext.accountManager.sharedData(keys: Set([SharedDataKeys.loggingSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings, SharedDataKeys.networkEngineSettings, SharedDataKeys.leanSyncCoreSettings])), preferencesSignal)
     |> map { presentationData, sharedData, preferences -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let loggingSettings: LoggingSettings
         if let value = sharedData.entries[SharedDataKeys.loggingSettings]?.get(LoggingSettings.self) {
@@ -2311,6 +2423,7 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
         let networkSettings: NetworkSettings? = preferences.0?.get(NetworkSettings.self)
         let stateSyncDebugSettings: StateSyncDebugSettings = preferences.1?.get(StateSyncDebugSettings.self) ?? StateSyncDebugSettings.defaultSettings
         let networkEngineSettings: NetworkEngineSettings = sharedData.entries[SharedDataKeys.networkEngineSettings]?.get(NetworkEngineSettings.self) ?? NetworkEngineSettings.defaultSettings
+        let leanSyncCoreSettings: LeanSyncCoreSettings = sharedData.entries[SharedDataKeys.leanSyncCoreSettings]?.get(LeanSyncCoreSettings.self) ?? LeanSyncCoreSettings.defaultSettings
         
         var leftNavigationButton: ItemListNavigationButton?
         if modal {
@@ -2325,7 +2438,7 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
         }
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Debug Settings"), leftNavigationButton: leftNavigationButton, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: debugControllerEntries(context: context, sharedContext: sharedContext, presentationData: presentationData, loggingSettings: loggingSettings, mediaInputSettings: mediaInputSettings, experimentalSettings: experimentalSettings, networkSettings: networkSettings, networkEngineSettings: networkEngineSettings, hasLegacyAppData: hasLegacyAppData, useBetaFeatures: useBetaFeatures, stateSyncDebugSettings: stateSyncDebugSettings), style: .blocks)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: debugControllerEntries(context: context, sharedContext: sharedContext, presentationData: presentationData, loggingSettings: loggingSettings, mediaInputSettings: mediaInputSettings, experimentalSettings: experimentalSettings, networkSettings: networkSettings, networkEngineSettings: networkEngineSettings, hasLegacyAppData: hasLegacyAppData, useBetaFeatures: useBetaFeatures, stateSyncDebugSettings: stateSyncDebugSettings, leanSyncCoreSettings: leanSyncCoreSettings), style: .blocks)
         
         return (controllerState, (listState, arguments))
     }

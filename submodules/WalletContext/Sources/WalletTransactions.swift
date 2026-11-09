@@ -27,15 +27,15 @@ struct WalletTransferDestination {
     let address: String
     let bounce: Bool
 
-    init(_ address: String) throws {
+    init(_ address: String, forceBounce: Bool = false) throws {
         guard let info = try? parseTonAddress(value: address), !isTestnetAddress(info.format) else {
             throw WalletContext.WalletError.invalidAddress
         }
         switch info.format {
         case .raw:
-            self.bounce = false
+            self.bounce = forceBounce
         case let .userFriendly(bounceable, _):
-            self.bounce = bounceable
+            self.bounce = forceBounce || bounceable
         }
         guard let normalized = try? convertTonAddress(
             value: address,
@@ -49,6 +49,55 @@ struct WalletTransferDestination {
     func message(amount: SendAmount, body: SendMessageBody) -> SendMessage {
         return SendMessage(destination: self.address, amount: amount, body: body, bounce: self.bounce, stateInit: nil)
     }
+}
+
+/// The one message a Fragment on-chain sale step (buy, list, cancel) sends: `amount` nanotons to the lot's contract, the
+/// server's payload as the body (none for a purchase). Always bounceable, whatever form the server gave the address in,
+/// so a call the contract refuses returns the TON.
+@available(macOS 10.15, *)
+func walletGiftOnchainSaleMessage(address: String, amount: Int64, payload: Data) throws -> SendMessage {
+    guard amount >= 0 else {
+        throw WalletContext.WalletError.invalidAmount
+    }
+    let destination = try WalletTransferDestination(address)
+    guard let bounceable = try? convertTonAddress(value: destination.address, format: .userFriendly(bounceable: true, testnet: false)) else {
+        throw WalletContext.WalletError.invalidAddress
+    }
+    let body: SendMessageBody = payload.isEmpty ? .empty : .rawPayload(boc: payload.base64EncodedString())
+    return SendMessage(destination: bounceable, amount: .exact(nanograms: String(amount)), body: body, bounce: true, stateInit: nil)
+}
+
+@available(macOS 10.15, *)
+func walletStarGiftOfferMessage(_ message: StarGiftOnchainOfferTransaction.Message) throws -> SendMessage {
+    guard message.value >= 0, let mode = UInt8(exactly: message.mode) else {
+        throw WalletContext.WalletError.invalidAmount
+    }
+    guard let destination = try? parseTonAddress(value: message.destination), !isTestnetAddress(destination.format) else {
+        throw WalletContext.WalletError.invalidAddress
+    }
+    let bounce: Bool
+    switch destination.format {
+    case .raw:
+        bounce = true
+    case let .userFriendly(bounceable, _):
+        bounce = bounceable
+    }
+    let stateInit: Boc?
+    if let state = message.initState {
+        guard let encoded = buildContractStateInit(code: state.code, data: state.data) else {
+            throw WalletContext.WalletError.previewFailed
+        }
+        stateInit = encoded
+    } else {
+        stateInit = nil
+    }
+    return SendMessage(
+        destination: message.destination,
+        amount: .exactWithMode(nanograms: String(message.value), mode: mode),
+        body: message.body.isEmpty ? .empty : .rawPayload(boc: message.body.base64EncodedString()),
+        bounce: bounce,
+        stateInit: stateInit
+    )
 }
 
 @available(macOS 10.15, *)
@@ -177,7 +226,8 @@ func walletTransactions(
                 WalletContext.Transaction.CollectibleTransfer(collectible: walletCollectible(from: $0))
             },
             status: status,
-            kind: transaction.keyChange ? .keyChange : .transfer
+            kind: transaction.keyChange ? .keyChange : .transfer,
+            onchainGiftAction: transaction.onchainGiftAction
         ))
     }
     return result
@@ -336,7 +386,8 @@ func transactionWithResolvedPeer(
         currency: transaction.currency,
         collectible: transaction.collectible,
         status: transaction.status,
-        kind: transaction.kind
+        kind: transaction.kind,
+        onchainGiftAction: transaction.onchainGiftAction
     )
 }
 
@@ -366,7 +417,8 @@ func walletTransactionWithPresentationId(
         currency: transaction.currency,
         collectible: transaction.collectible,
         status: transaction.status,
-        kind: transaction.kind
+        kind: transaction.kind,
+        onchainGiftAction: transaction.onchainGiftAction
     )
 }
 

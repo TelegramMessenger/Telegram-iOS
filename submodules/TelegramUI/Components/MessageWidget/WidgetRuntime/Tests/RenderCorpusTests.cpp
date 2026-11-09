@@ -526,7 +526,7 @@ WR_TEST(testPlainDocumentStyleCharge) {
 WR_TEST(testAttackCorpusLoadsNothing) {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     const std::vector<std::string> files = corpusFiles(true);
-    CHECK_EQ(files.size(), size_t(110));
+    CHECK_EQ(files.size(), size_t(120));
     std::set<std::string> seen;
     for (const std::string& file : files) {
         const std::string name = shortName(file);
@@ -561,6 +561,12 @@ WR_TEST(testAttackCorpusLoadsNothing) {
             CHECK(!planted);
             CHECK_EQ(refused, uint64_t(0));
         }
+        // widget-sandbox v0.6.1: QuickJS's RegExp deletion converted lastIndex after reading the compiled bytecode, so a
+        // recompile during the conversion left it running the old (or freed) pattern. Fixed, both rounds replace with /b/
+        // (the second evicts the old bytecode from the pattern cache); unfixed, the first round's replace uses /a/.
+        if (leaf == "regexp-delete-recompile.html") {
+            CHECK_EQ(env.env().eval("String(window.rceResult)"), std::string("aaa|b|0|aa aaa|b|0|aa"));
+        }
         if (leaf == "markup-svg-image.html") {
             // The brief expects the nested data: SVG to reach decodeImage as image/svg+xml. The fork's svg painter never
             // loads an <image> (el_svg.cpp skips "image" in its cache walks and paints no raster), so nothing reaches the
@@ -572,7 +578,8 @@ WR_TEST(testAttackCorpusLoadsNothing) {
                         name.c_str(), svg ? "reached" : "did NOT reach", types.size(), (unsigned long long)refused);
         }
     }
-    for (const char* leaf : {"markup-img-src.html", "css-background-url.html", "api-setattribute-src.html", "markup-svg-image.html"}) {
+    for (const char* leaf : {"markup-img-src.html", "css-background-url.html", "api-setattribute-src.html", "markup-svg-image.html",
+                             "regexp-delete-recompile.html"}) {
         bool found = false;
         for (const std::string& n : seen) {
             found = found || (n.size() >= std::string(leaf).size() &&

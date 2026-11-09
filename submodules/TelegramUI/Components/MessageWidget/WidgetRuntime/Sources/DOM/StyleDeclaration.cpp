@@ -16,6 +16,23 @@ namespace wr {
 
 namespace {
 
+/// upstream's box-neutral.ts: an inline-style property whose change keeps the shim's cached box answers (offset, client
+/// and scroll metrics), as it moves no box.
+bool isBoxNeutral(std::string_view name) {
+    static constexpr std::string_view kNeutral[] = {
+        "transform", "translate", "rotate", "scale", "opacity", "will-change", "filter", "backdrop-filter",
+        "-webkit-backdrop-filter", "color", "background", "background-color", "background-image", "box-shadow",
+        "transition", "transition-property", "transition-duration", "transition-delay", "transition-timing-function",
+        "pointer-events", "cursor", "visibility",
+    };
+    for (std::string_view neutral : kNeutral) {
+        if (name == neutral) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// IDL/css-properties.txt, sorted bytewise (IDL/generate-css-properties.py writes it).
 constexpr std::string_view kSupportedProperties[] = {
 #include "Sources/DOM/CSSProperties.inc"
@@ -291,7 +308,7 @@ void CSSStyleDeclaration::countPropertyChange(JSContext* ctx, const std::string&
         return;
     }
     if (m_opsCounted.insert(std::hash<std::string>{}(name)).second) {
-        runtime.addOps(1);
+        runtime.addOps(1, isBoxNeutral(name));
     }
 }
 
@@ -349,7 +366,10 @@ namespace {
 } // namespace
 
 std::optional<std::string> CSSStyleDeclaration::computedValue(JSContext* ctx, const std::string& name) {
-    RenderTree* render = layoutForQuery(ctx);
+    // upstream's questions: the whole declaration of the element or its pseudo-element, or one custom property.
+    const bool custom = name.starts_with("--");
+    RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *m_element, custom ? QueryKind::CustomProperty : QueryKind::ComputedStyle,
+                                                          uint64_t(m_pseudo) ^ (custom ? std::hash<std::string>{}(name) << 2 : 0)));
     return render ? render->computedStyleValue(*m_element, name, m_pseudo) : std::nullopt;
 }
 

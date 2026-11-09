@@ -158,7 +158,7 @@ extension WalletContextImpl {
                     case let .rawPayload(boc): body = .raw(boc)
                     }
                     let amount: String
-                    switch message.amount { case let .exact(value): amount = value; case .all: amount = "all" }
+                    switch message.amount { case let .exact(value), let .exactWithMode(value, _): amount = value; case .all: amount = "all" }
                     return .init(id: "\(id):\(index)", destination: message.destination, amountNanograms: amount, payload: body, stateInit: message.stateInit)
                 }, feeNanograms: String(fee), validUntil: preview.validUntil, relayerWillSubmit: false, needsWalletStateInit: false, warnings: preview.emulation.traceSucceeded ? [] : ["Some emulated actions may fail."], actions: preview.emulation.actions.map {
                     .init(id: $0.actionId, kind: $0.kind, succeeded: $0.succeeded, accounts: $0.accounts, detailsJson: $0.detailsJson)

@@ -204,6 +204,7 @@
 #include "Sources/Render/Builder.h"
 #include "Sources/Render/Journal.h"
 #include "Sources/Render/LayerTree.h"
+#include "Sources/Render/PaintLedger.h"
 #include "Sources/Render/RenderHost.h"
 #include "Sources/Render/SelectableText.h"
 #include "Sources/Render/HitTest.h"
@@ -272,6 +273,10 @@ public:
     void setContentSafeArea(JSContext* ctx, std::string declarations);
     /// prefers-reduced-motion (RenderOptions::reducedMotion): the next flush applies a change in its patch. Never throws.
     void setReducedMotion(JSContext* ctx, bool reduced);
+    /// widget-sandbox v0.6.0's heavy boxes (PaintLedger.h): what the next flush counts, and the animations' rule 5.
+    PaintLedger& paintLedger() { return m_paint; }
+    /// Boxes the heavy-box count has read (tests).
+    uint64_t paintBoxesVisited() const { return m_paint.boxesVisited(); }
     /// The options a build uses now: the construction's, with the width and theme set since.
     const RenderOptions& options() const { return m_container.options(); }
 
@@ -628,6 +633,22 @@ private:
     uint64_t m_swappedTexts = 0;
     /// Set while a build or a patch runs: a flush or build entered then returns at once.
     bool m_flushing = false;
+    /// The heavy boxes (widget-sandbox v0.6.0): counted at the end of a flush that has work (countPaint), on the published
+    /// computed style; past a limit the widget stops (Runtime::stopForPaint) and this throws Aborted. Strict only.
+    PaintLedger m_paint;
+    void countPaint(JSContext* ctx);
+    /// The heavy-box values of `element`'s boxes and of everything under it, or their removal when `hidden` (an ancestor
+    /// is display: none), when it builds no box, or when it is display: none itself.
+    void scanPaint(JSContext* ctx, const Element& element, bool hidden);
+    /// Whether an ancestor of `element` hides it (display: none, or no box at all).
+    bool paintHidden(const Element& element) const;
+    /// Marks for the heavy-box count the elements a patch restyled (take_restyled), each with its subtree.
+    void markPaintRestyled(JSContext* ctx, const std::vector<litehtml::element::ptr>& restyled);
+    /// widget-sandbox v0.6.0's node cap (Limits::documentNodes), compared before a batch is built or patched in: the
+    /// elements, Texts and Comments in the document, counted again only when operations were made since the last count
+    /// (Runtime::totalOps: nothing else adds or removes the document's nodes). Throws Aborted past it.
+    void checkDocumentNodes(JSContext* ctx);
+    uint64_t m_nodesCountedAtOps = UINT64_MAX;
     /// The style-change step is running (V5f): script it runs (a promise's `then` getter) cannot flush again, so the step
     /// is never re-entered; the outer flush's second pass publishes what that script changed.
     bool m_styleStepRunning = false;

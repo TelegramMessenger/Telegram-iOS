@@ -615,7 +615,7 @@ private final class SheetContent: CombinedComponent {
                                         maximumNumberOfLines: 1
                                     ))),
                                 ], alignment: .left, spacing: 2.0)),
-                                accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: state.currency == .ton, action: { [weak state] _ in
+                                accessory: .toggle(ListActionItemComponent.Toggle(style: .regular, isOn: state.currency == .ton, isEnabled: !starGiftResellRequiresTon(component.mode), action: { [weak state] _ in
                                     guard let state else {
                                         return
                                     }
@@ -1197,7 +1197,11 @@ private final class SheetContent: CombinedComponent {
             
             if case let .starGiftResell(giftToMatch, update, _) = self.mode {
                 let resaleConfiguration = StarsSubscriptionConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 })
-                if update {
+                if starGiftResellRequiresTon(self.mode) {
+                    self.currency = .ton
+                    let currentTon = update ? giftToMatch.resellAmounts?.first(where: { $0.currency == .ton })?.amount.value : nil
+                    self.amount = StarsAmount(value: max(currentTon ?? 0, resaleConfiguration.starGiftResaleMinTonAmount), nanos: 0)
+                } else if update {
                     if giftToMatch.resellForTonOnly {
                         if let resellStars = giftToMatch.resellAmounts?.first(where: { $0.currency == .ton }) {
                             self.amount = StarsAmount(value: max(resellStars.amount.value, resaleConfiguration.starGiftResaleMinTonAmount), nanos: 0)
@@ -2756,4 +2760,12 @@ private final class DurationMenuComponent: Component {
     public func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
+}
+
+/// A gift held on-chain (owned by a wallet address) is listed through Fragment, which sells for TON only.
+private func starGiftResellRequiresTon(_ mode: StarsWithdrawScreen.Mode) -> Bool {
+    if case let .starGiftResell(gift, _, _) = mode, case .address = gift.owner {
+        return true
+    }
+    return false
 }

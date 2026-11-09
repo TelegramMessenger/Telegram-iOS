@@ -65,7 +65,17 @@ private func withTakenOperation<T>(postbox: Postbox, peerId: PeerId, operationTy
     |> switchToLatest
 }
 
+/// On the core path (the Lean sync core on) the entries go to the outbox's machine, keyed by (peer, thread), the highest
+/// mark sent (M6b); otherwise each runs here. The same for the reactions' and poll votes' loops below.
 func managedSynchronizeMarkAllUnseenPersonalMessagesOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager) -> Signal<Void, NoError> {
+    if stateManager.usesLeanSyncCore {
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .markAllMentions, runner: SyncCoreOutboxRunner(pick: .newest, run: { transaction, entries, _, attempt in
+            guard let entry = entries.last, let operation = entry.contents as? SynchronizeMarkAllUnseenPersonalMessagesOperation else {
+                return .complete()
+            }
+            return synchronizeMarkAllUnseen(transaction: transaction, postbox: postbox, network: network, stateManager: stateManager, peerId: entry.peerId, operation: operation, once: attempt)
+        }))
+    }
     return Signal { _ in
         let tag: PeerOperationLogTag = OperationLogTags.SynchronizeMarkAllUnseenPersonalMessages
         
@@ -111,19 +121,24 @@ func managedSynchronizeMarkAllUnseenPersonalMessagesOperations(postbox: Postbox,
     }
 }
 
+/// The thread a reactions' or poll votes' "mark all read" entry is of (its outbox slot's, A1).
+private func syncCoreMarkAllUnseenThreadId(_ contents: PostboxCoding) -> Int64? {
+    return (contents as? SynchronizeMarkAllUnseenReactionsOperation)?.threadId
+}
+
 private enum GetUnseenIdsError {
     case done
     case error(MTRpcError)
 }
 
-private func synchronizeMarkAllUnseen(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, peerId: PeerId, operation: SynchronizeMarkAllUnseenPersonalMessagesOperation) -> Signal<Void, NoError> {
+private func synchronizeMarkAllUnseen(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, peerId: PeerId, operation: SynchronizeMarkAllUnseenPersonalMessagesOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     guard let inputPeer = transaction.getPeer(peerId).flatMap(apiInputPeer) else {
         return .complete()
     }
     let inputChannel = transaction.getPeer(peerId).flatMap(apiInputChannel)
     let limit: Int32 = 100
     let oneOperation: (Int32) -> Signal<Int32?, MTRpcError> = { maxId in
-        return network.request(Api.functions.messages.getUnreadMentions(flags: 0, peer: inputPeer, topMsgId: nil, offsetId: maxId, addOffset: maxId == 0 ? 0 : -1, limit: limit, maxId: maxId == 0 ? 0 : (maxId + 1), minId: 1))
+        return requestRetryingTransientErrors(network.request(Api.functions.messages.getUnreadMentions(flags: 0, peer: inputPeer, topMsgId: nil, offsetId: maxId, addOffset: maxId == 0 ? 0 : -1, limit: limit, maxId: maxId == 0 ? 0 : (maxId + 1), minId: 1)), once: once, logTag: "SynchronizeMarkAllUnseen", describe: { "messages.getUnreadMentions" })
         |> mapToSignal { result -> Signal<[MessageId], MTRpcError> in
             switch result {
                 case let .messages(messagesData):
@@ -148,7 +163,7 @@ private func synchronizeMarkAllUnseen(transaction: Transaction, postbox: Postbox
                 guard let inputChannel = inputChannel else {
                     return .single(nil)
                 }
-                return network.request(Api.functions.channels.readMessageContents(channel: inputChannel, id: filteredIds.map { $0.id }))
+                return requestRetryingTransientErrors(network.request(Api.functions.channels.readMessageContents(channel: inputChannel, id: filteredIds.map { $0.id })), once: once, logTag: "SynchronizeMarkAllUnseen", describe: { "channels.readMessageContents" })
                 |> map { result -> Int32? in
                     if ids.count < limit {
                         return nil
@@ -157,7 +172,7 @@ private func synchronizeMarkAllUnseen(transaction: Transaction, postbox: Postbox
                     }
                 }
             } else {
-                return network.request(Api.functions.messages.readMessageContents(id: filteredIds.map { $0.id }))
+                return requestRetryingTransientErrors(network.request(Api.functions.messages.readMessageContents(id: filteredIds.map { $0.id })), once: once, logTag: "SynchronizeMarkAllUnseen", describe: { "messages.readMessageContents" })
                 |> map { result -> Int32? in
                     switch result {
                         case let .affectedMessages(affectedMessagesData):
@@ -238,6 +253,14 @@ func markUnseenPersonalMessage(transaction: Transaction, id: MessageId, addSynch
 }
 
 func managedSynchronizeMarkAllUnseenReactionsOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager) -> Signal<Void, NoError> {
+    if stateManager.usesLeanSyncCore {
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .markAllReactions, runner: SyncCoreOutboxRunner(pick: .newest, threadId: syncCoreMarkAllUnseenThreadId, run: { transaction, entries, _, attempt in
+            guard let entry = entries.last, let operation = entry.contents as? SynchronizeMarkAllUnseenReactionsOperation else {
+                return .complete()
+            }
+            return synchronizeMarkAllUnseenReactions(transaction: transaction, postbox: postbox, network: network, stateManager: stateManager, peerId: entry.peerId, operation: operation, once: attempt)
+        }))
+    }
     return Signal { _ in
         let tag: PeerOperationLogTag = OperationLogTags.SynchronizeMarkAllUnseenReactions
         
@@ -283,7 +306,7 @@ func managedSynchronizeMarkAllUnseenReactionsOperations(postbox: Postbox, networ
     }
 }
 
-private func synchronizeMarkAllUnseenReactions(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, peerId: PeerId, operation: SynchronizeMarkAllUnseenReactionsOperation) -> Signal<Void, NoError> {
+private func synchronizeMarkAllUnseenReactions(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, peerId: PeerId, operation: SynchronizeMarkAllUnseenReactionsOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     guard let peer = transaction.getPeer(peerId) else {
         return .complete()
     }
@@ -306,7 +329,7 @@ private func synchronizeMarkAllUnseenReactions(transaction: Transaction, postbox
         }
     }
     
-    let signal = network.request(Api.functions.messages.readReactions(flags: flags, peer: inputPeer, topMsgId: topMsgId, savedPeerId: savedPeerId))
+    let signal = requestRetryingTransientErrors(network.request(Api.functions.messages.readReactions(flags: flags, peer: inputPeer, topMsgId: topMsgId, savedPeerId: savedPeerId)), once: once, logTag: "SynchronizeMarkAllUnseen", describe: { "messages.readReactions" })
     |> map(Optional.init)
     |> `catch` { _ -> Signal<Api.messages.AffectedHistory?, Bool> in
         return .fail(true)
@@ -334,6 +357,14 @@ private func synchronizeMarkAllUnseenReactions(transaction: Transaction, postbox
 }
 
 func managedSynchronizeMarkAllUnseenPollVotesOperations(postbox: Postbox, network: Network, stateManager: AccountStateManager) -> Signal<Void, NoError> {
+    if stateManager.usesLeanSyncCore {
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .markAllPollVotes, runner: SyncCoreOutboxRunner(pick: .newest, threadId: syncCoreMarkAllUnseenThreadId, run: { transaction, entries, _, attempt in
+            guard let entry = entries.last, let operation = entry.contents as? SynchronizeMarkAllUnseenReactionsOperation else {
+                return .complete()
+            }
+            return synchronizeMarkAllUnseenPollVotes(transaction: transaction, postbox: postbox, network: network, stateManager: stateManager, peerId: entry.peerId, operation: operation, once: attempt)
+        }))
+    }
     return Signal { _ in
         let tag: PeerOperationLogTag = OperationLogTags.SynchronizeMarkAllUnseenPollVotes
         
@@ -379,7 +410,7 @@ func managedSynchronizeMarkAllUnseenPollVotesOperations(postbox: Postbox, networ
     }
 }
 
-private func synchronizeMarkAllUnseenPollVotes(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, peerId: PeerId, operation: SynchronizeMarkAllUnseenReactionsOperation) -> Signal<Void, NoError> {
+private func synchronizeMarkAllUnseenPollVotes(transaction: Transaction, postbox: Postbox, network: Network, stateManager: AccountStateManager, peerId: PeerId, operation: SynchronizeMarkAllUnseenReactionsOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     guard let peer = transaction.getPeer(peerId) else {
         return .complete()
     }
@@ -403,7 +434,7 @@ private func synchronizeMarkAllUnseenPollVotes(transaction: Transaction, postbox
     }
     let _ = savedPeerId
     
-    let signal = network.request(Api.functions.messages.readPollVotes(flags: flags, peer: inputPeer, topMsgId: topMsgId))
+    let signal = requestRetryingTransientErrors(network.request(Api.functions.messages.readPollVotes(flags: flags, peer: inputPeer, topMsgId: topMsgId)), once: once, logTag: "SynchronizeMarkAllUnseen", describe: { "messages.readPollVotes" })
     |> map(Optional.init)
     |> `catch` { _ -> Signal<Api.messages.AffectedHistory?, Bool> in
         return .fail(true)

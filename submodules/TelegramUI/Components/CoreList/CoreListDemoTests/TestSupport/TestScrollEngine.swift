@@ -43,6 +43,8 @@ final class TestScrollEngine: ScrollEngine {
     var onDidEndDragging: (() -> Void)?
     var onDidEndDecelerating: (() -> Void)?
     var shouldStopScrollingOnRelease: ((CGFloat) -> Bool)?
+    /// Never consulted: drags are driven directly, with no recognizer to begin.
+    var panShouldBegin: ((UIPanGestureRecognizer) -> Bool)?
     /// Mirrors `PhysicsScrollEngine.offset`: the physics position, advanced once per frame, never a sample of
     /// the flight. See that property and the clock-free-mutation-pass spec.
     var offset: CGFloat { core.offset }

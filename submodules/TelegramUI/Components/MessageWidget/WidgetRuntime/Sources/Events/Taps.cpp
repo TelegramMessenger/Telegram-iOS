@@ -584,10 +584,16 @@ void TapState::runCancel(JSContext* ctx, double x, double y, int32_t pointerId, 
 
 void Element::setPointerCapture(JSContext* ctx, int32_t pointerId) {
     HostState::of(ctx).taps().setCapture(ctx, *this, pointerId);
+    this->noteRendererCall(ctx);
 }
 
 void Element::releasePointerCapture(JSContext* ctx, int32_t pointerId) {
-    HostState::of(ctx).taps().releaseCapture(ctx, *this, pointerId);
+    TapState& taps = HostState::of(ctx).taps();
+    const bool released = taps.hasCapture(*this, pointerId);
+    taps.releaseCapture(ctx, *this, pointerId);
+    if (released) {
+        this->noteRendererCall(ctx);
+    }
 }
 
 bool Element::hasPointerCapture(JSContext* ctx, int32_t pointerId) {

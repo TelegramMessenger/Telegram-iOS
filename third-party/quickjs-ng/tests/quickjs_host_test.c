@@ -345,6 +345,22 @@ static void eval_str(JSContext *ctx, const char *code, char *out, size_t size)
     JS_FreeValue(ctx, v);
 }
 
+/* The text of what `code` threw ("Name: message"), or "<no exception>". */
+static void eval_exception_str(JSContext *ctx, const char *code, char *out, size_t size)
+{
+    JSValue v = JS_Eval(ctx, code, strlen(code), "<test>", JS_EVAL_TYPE_GLOBAL);
+    if (!JS_IsException(v)) {
+        JS_FreeValue(ctx, v);
+        snprintf(out, size, "<no exception>");
+        return;
+    }
+    JSValue e = JS_GetException(ctx);
+    const char *s = JS_ToCString(ctx, e);
+    snprintf(out, size, "%s", s ? s : "<null>");
+    JS_FreeCString(ctx, s);
+    JS_FreeValue(ctx, e);
+}
+
 static double fake_wall_ms = 0;
 static int fake_wall_calls = 0;
 
@@ -430,7 +446,7 @@ static void arm_stop_latch(uint64_t calls)
     stop_latch.limit = calls;
 }
 
-static int latching_interrupt(JSRuntime *rt, void *opaque)
+static int latching_interrupt(JSContext *ctx, void *opaque)
 {
     if (stop_latch.latched)
         return 1;
@@ -541,17 +557,18 @@ static void test_memory_limit_func(void)
     CHECK(js_calloc_rt(rt, SIZE_MAX / 2, 4) == NULL);
     CHECK(limit_hook.calls == 3);
 
-    /* A script that passes the limit: the refusal calls it, and the script still sees QuickJS's out-of-memory error. */
+    /* A script that passes the limit: the refusal calls it, and QuickJS's out-of-memory error reaches the host. No
+       catch takes it: out of memory is uncatchable. */
     char s[64];
-    eval_str(ctx, "try { 'x'.repeat(16 << 20); 'allocated' } catch (e) { e.message }", s, sizeof s);
-    CHECK(strcmp(s, "out of memory") == 0);
+    eval_exception_str(ctx, "try { 'x'.repeat(16 << 20); 'allocated' } catch (e) { e.message }", s, sizeof s);
+    CHECK(strcmp(s, "InternalError: out of memory") == 0);
     CHECK(limit_hook.calls == 4);
 
     /* NULL removes it: a refusal still returns NULL, and nothing is called. */
     JS_SetMemoryLimitFunc(rt, NULL, NULL);
     CHECK(js_malloc_rt(rt, 16 << 20) == NULL);
-    eval_str(ctx, "try { 'x'.repeat(16 << 20); 'allocated' } catch (e) { e.message }", s, sizeof s);
-    CHECK(strcmp(s, "out of memory") == 0);
+    eval_exception_str(ctx, "try { 'x'.repeat(16 << 20); 'allocated' } catch (e) { e.message }", s, sizeof s);
+    CHECK(strcmp(s, "InternalError: out of memory") == 0);
     CHECK(limit_hook.calls == 4);
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
@@ -569,7 +586,7 @@ static void test_memory_limit_func(void)
 
 static int counted_polls = 0;
 
-static int counting_interrupt(JSRuntime *rt, void *opaque)
+static int counting_interrupt(JSContext *ctx, void *opaque)
 {
     counted_polls++;
     return 0;
@@ -661,22 +678,22 @@ static void interrupt_inside_try(JSRuntime *rt, JSContext *ctx)
 }
 
 /* latching_interrupt, and the host's stop with it. */
-static int stopping_interrupt(JSRuntime *rt, void *opaque)
+static int stopping_interrupt(JSContext *ctx, void *opaque)
 {
     if (!stop_latch.latched && ++stop_latch.calls >= stop_latch.limit) {
         stop_latch.latched = 1;
-        JS_SetStopped(rt);
+        JS_SetStopped(JS_GetRuntime(ctx));
     }
     return stop_latch.latched;
 }
 
-static int always_interrupt(JSRuntime *rt, void *opaque)
+static int always_interrupt(JSContext *ctx, void *opaque)
 {
     return 1;
 }
 
-/* globalThis.stopWithNoMemory(): stops the runtime, leaves no memory for any allocation, and makes the next poll ask
-   the handler (a refusal the hook sees, change 9), which says stop: that poll's error can only be bare null. */
+/* globalThis.stopWithNoMemory(): stops the runtime, leaves no memory for any allocation under the limit, and makes
+   the next poll ask the handler (JS_SetStopped, and a refusal the hook sees, change 9), which says stop. */
 static JSValue stop_with_no_memory(JSContext *ctx, JSValueConst this_val, int argc, JSValueConst *argv)
 {
     JSRuntime *rt = JS_GetRuntime(ctx);
@@ -755,25 +772,36 @@ static void test_stopped(void)
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
 
-    /* An async function that returns after the stop, when the poll of its resolve call throws bare null: upstream
-       aborts the process there (an exception from resolving that is not uncatchable is a BUG); stopped, it propagates. */
+    /* An async function that returns after the stop, at the memory limit, when the poll of its resolve call throws: an
+       exception from resolving that is not uncatchable aborts the process (a BUG); stopped, it propagates. The
+       interrupt's error is built with the limit lifted, so the host gets it, not bare null. */
     rt = JS_NewRuntime();
     ctx = JS_NewContext(rt);
     JSValue g = JS_GetGlobalObject(ctx);
     JS_SetPropertyStr(ctx, g, "stopWithNoMemory", JS_NewCFunction(ctx, stop_with_no_memory, "stopWithNoMemory", 0));
     JS_FreeValue(ctx, g);
     limit_hook.calls = 0;
-    CHECK(eval_throws(ctx, "(async () => { stopWithNoMemory(); return 1 })()"));
-    CHECK(limit_hook.calls >= 2);
+    const char *returns_after_stop = "(async () => { stopWithNoMemory(); return 1 })()";
+    JSValue v = JS_Eval(ctx, returns_after_stop, strlen(returns_after_stop), "<test>", JS_EVAL_TYPE_GLOBAL);
+    CHECK(JS_IsException(v));
+    JSValue e = JS_GetException(ctx);
+    CHECK(limit_hook.calls >= 1);
     JS_SetInterruptHandler(rt, NULL, NULL);
     JS_SetMemoryLimitFunc(rt, NULL, NULL);
     JS_SetMemoryLimit(rt, 0);
+    CHECK(JS_IsError(e) && JS_IsUncatchableError(e));
+    JSValue message = JS_GetPropertyStr(ctx, e, "message");
+    const char *text = JS_ToCString(ctx, message);
+    CHECK(text && strcmp(text, "interrupted") == 0);
+    JS_FreeCString(ctx, text);
+    JS_FreeValue(ctx, message);
+    JS_FreeValue(ctx, e);
     JS_FreeContext(ctx);
     JS_FreeRuntime(rt);
 }
 
 /* The host's handler once it has stopped the runtime: says stop, and counts. */
-static int counting_stop_interrupt(JSRuntime *rt, void *opaque)
+static int counting_stop_interrupt(JSContext *ctx, void *opaque)
 {
     counted_polls++;
     return 1;
@@ -894,7 +922,7 @@ static JSValue counting_disposer(JSContext *ctx, JSValueConst this_val, int argc
 }
 
 /* The host's handler: says stop once the disposer has stopped the runtime. */
-static int disposer_interrupt(JSRuntime *rt, void *opaque)
+static int disposer_interrupt(JSContext *ctx, void *opaque)
 {
     if (disposer.stopped)
         disposer.polls_after_stop++;
@@ -946,8 +974,7 @@ static void test_stopped_disposal(void)
     dispose_after_stop("var d = { [Symbol.dispose]: dispose }", scope, 100);
 }
 
-/* Fork change 12: the dumps are compiled in only on an explicit -DTELEGRAM_QJS_ENABLE_DUMPS, never because NDEBUG is
-   unset. With them every string carries a list link and the runtime a string list, so the memory limit's trip point
+/* Fork change 12: BUILD defines QJS_DISABLE_DUMPS, so the dumps are never compiled in because NDEBUG is unset. With them every string carries a list link and the runtime a string list, so the memory limit's trip point
    and the GC thresholds moved with the build configuration. Without them both calls are no-ops
    (JS_SetDumpFlags keeps nothing, JS_GetDumpFlags answers 0), in this suite's default build as under -c opt. */
 static void test_dumps_never_follow_ndebug(void)

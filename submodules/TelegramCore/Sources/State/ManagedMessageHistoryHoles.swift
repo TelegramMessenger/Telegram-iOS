@@ -273,7 +273,23 @@ private final class ManagedMessageHistoryHolesContext {
     }
 }
 
-func managedMessageHistoryHoles(accountPeerId: PeerId, network: Network, postbox: Postbox, pendingReferences: PendingMessageReferences) -> ((PeerId) -> Void, Disposable) {
+/// The views' history holes, filled here. With `stateManager` on the core path (`usesLeanSyncCore`) they go to its
+/// history machine, which fills them (M5), and `resetPeer` ends the peer's pauses in the machine (`resetHistoryPeer`).
+func managedMessageHistoryHoles(accountPeerId: PeerId, network: Network, postbox: Postbox, pendingReferences: PendingMessageReferences, stateManager: AccountStateManager? = nil) -> ((PeerId) -> Void, Disposable) {
+    if let core = stateManager.flatMap({ $0.usesLeanSyncCore ? $0 : nil }) {
+        let disposable = (postbox.messageHistoryHolesView()
+        |> map { view in
+            return view.entries
+        }).start(next: { entries in
+            core.showHistoryHoles(entries, pendingReferences: pendingReferences)
+        })
+        return ({ peerId in
+            core.resetHistoryPeer(peerId)
+        }, ActionDisposable {
+            disposable.dispose()
+            core.showHistoryHoles(Set(), pendingReferences: nil)
+        })
+    }
     let sharedQueue = Queue()
     
     var context: QueueLocalObject<ManagedMessageHistoryHolesContext>? = QueueLocalObject<ManagedMessageHistoryHolesContext>(queue: sharedQueue, generate: {

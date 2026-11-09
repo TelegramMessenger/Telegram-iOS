@@ -1682,9 +1682,11 @@ namespace litehtml
         return false;
     }
 
-    static shadow_paint shadow_paint_for(const box_shadow& shadow)
+    // Telegram (VENDOR.md edit 92): `generated`, the drawing element is a `::before` or an `::after`.
+    static shadow_paint shadow_paint_for(const box_shadow& shadow, bool generated)
     {
         shadow_paint paint;
+        paint.generated = generated;
         paint.x      = pixel_t(shadow.x.val());
         paint.y      = pixel_t(shadow.y.val());
         paint.blur   = pixel_t(std::max(0.f, shadow.blur.val()));
@@ -1699,6 +1701,7 @@ namespace litehtml
     {
         const auto& skipped_images = get_document()->skip_background_images;
         const bool  skip_images    = !skipped_images.empty() && skipped_images.count(this);
+        const bool  generated      = m_tag == __tag_before_ || m_tag == __tag_after_;
         const css_border& outline_style = m_css.get_outline();
         if(!get_background() && !m_css.get_borders().is_visible() && m_css.get_box_shadows().empty() &&
            !(outline_style.width.val() > 0 && outline_style.style != border_style_none))
@@ -1772,7 +1775,7 @@ namespace litehtml
                 {
                     if(!it->inset)
                     {
-                        doc_ptr()->container()->draw_box_shadow(hdc, shadow_box, shadow_radius, shadow_paint_for(*it));
+                        doc_ptr()->container()->draw_box_shadow(hdc, shadow_box, shadow_radius, shadow_paint_for(*it, generated));
                     }
                 }
                 if(bg)
@@ -1804,7 +1807,7 @@ namespace litehtml
                 {
                     if(it->inset)
                     {
-                        doc_ptr()->container()->draw_box_shadow(hdc, shadow_box, shadow_radius, shadow_paint_for(*it));
+                        doc_ptr()->container()->draw_box_shadow(hdc, shadow_box, shadow_radius, shadow_paint_for(*it, generated));
                     }
                 }
                 if(bdr.is_visible())
@@ -1861,7 +1864,7 @@ namespace litehtml
                     if(!it->inset && !bare)
                     {
                         doc_ptr()->container()->draw_box_shadow(hdc, shadow_box, shadow_radius,
-                                                                     shadow_paint_for(*it));
+                                                                     shadow_paint_for(*it, generated));
                     }
                 }
 
@@ -1906,7 +1909,7 @@ namespace litehtml
                     {
                         if(it->inset)
                         {
-                            doc_ptr()->container()->draw_box_shadow(hdc, padding_box, inner, shadow_paint_for(*it));
+                            doc_ptr()->container()->draw_box_shadow(hdc, padding_box, inner, shadow_paint_for(*it, generated));
                         }
                     }
                 }

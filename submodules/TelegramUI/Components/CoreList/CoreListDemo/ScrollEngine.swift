@@ -30,6 +30,18 @@ public struct ScrollFlight {
     /// The flight's resting place in CURRENT list coordinates.
     public var settledOffset: CGFloat { trajectory.finalOffset + coordinateShift }
 
+    /// Where a flight that bounces off an edge arrives at it: seconds after `beginTime`, and the velocity there
+    /// in points per second (offset coordinate). A bounced flight comes to rest on the edge it overshot, so the
+    /// arrival is its first sample past its resting place; nil for a flight that never passes it (a fling that
+    /// stops short, or a release already past an edge springing back to it).
+    public var edgeArrival: (time: TimeInterval, velocity: CGFloat)? {
+        let samples = self.trajectory.samples
+        guard let first = samples.first, let last = samples.last, first.offset != last.offset else { return nil }
+        let direction: CGFloat = last.offset > first.offset ? 1.0 : -1.0
+        guard let sample = samples.first(where: { ($0.offset - last.offset) * direction > 0.5 }) else { return nil }
+        return (sample.t, sample.velocity * 1000.0)
+    }
+
     /// A trajectory sample's offset in CURRENT list coordinates.
     func offset(atSampleIndex index: Int) -> CGFloat {
         trajectory.samples[index].offset + coordinateShift
@@ -86,6 +98,16 @@ protocol ScrollEngine: AnyObject {
     /// (`Display/Source/ListView.swift:266`) is the same hook on the other backend, consulted in
     /// `scrollViewWillEndDragging`.
     var shouldStopScrollingOnRelease: ((_ velocity: CGFloat) -> Bool)? { get set }
+
+    /// Consulted when the scroll pan is about to begin from a move (its `location(in:)` and `translation(in:)` are
+    /// current), before anything else decides: false keeps the list off the touch for the rest of the sequence.
+    ///
+    /// It exists because a view under the touch can claim a drag the pan would begin on in the same event, before that
+    /// view has seen the move: a message widget takes a claimed horizontal drag 4pt in, ahead of the pan's 10pt, but a
+    /// fast swipe or a main thread that stalled delivers the first move past both, and the pan begins first.
+    ///
+    /// Not consulted by `UIKitScrollEngine`: its pan is `UIScrollView`'s, whose delegate is the scroll view.
+    var panShouldBegin: ((UIPanGestureRecognizer) -> Bool)? { get set }
 
     /// Programmatic absolute write (the old `setBoundsOriginY` + the fast-flick delta clamp).
     func setOffset(_ y: CGFloat)

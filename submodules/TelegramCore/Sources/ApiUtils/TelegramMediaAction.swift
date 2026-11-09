@@ -375,6 +375,21 @@ func telegramMediaActionFromApiAction(_ action: Api.MessageAction) -> TelegramMe
             return nil
         }
         return TelegramMediaAction(action: .starGiftPurchaseOffer(gift: gift, amount: CurrencyAmount(apiAmount: price), expireDate: expiresAt, isAccepted: (flags & (1 << 0)) != 0, isDeclined: (flags & (1 << 1)) != 0))
+    case let .messageActionStarGiftOnchainOffer(offer):
+        guard let gift = StarGift(apiStarGift: offer.gift) else {
+            return nil
+        }
+        return TelegramMediaAction(action: .starGiftOnchainOffer(StarGiftOnchainOffer(
+            flags: StarGiftOnchainOffer.Flags(rawValue: offer.flags),
+            offerId: offer.offerId,
+            gift: gift,
+            amount: offer.amount,
+            feeBps: offer.feeBps,
+            expiresAt: offer.expiresAt,
+            offerAddress: offer.offerAddress,
+            buyerRefund: offer.buyerRefund,
+            fine: offer.fine
+        )))
     case let .messageActionStarGiftPurchaseOfferDeclined(messageActionStarGiftPurchaseOfferDeclinedData):
         let (flags, apiGift, price) = (messageActionStarGiftPurchaseOfferDeclinedData.flags, messageActionStarGiftPurchaseOfferDeclinedData.gift, messageActionStarGiftPurchaseOfferDeclinedData.price)
         guard let gift = StarGift(apiStarGift: apiGift) else {

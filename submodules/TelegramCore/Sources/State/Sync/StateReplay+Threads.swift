@@ -94,28 +94,6 @@ extension ReplayContext {
         }
     }
     
-    func applyUpdateForumTopic(_ peerId: PeerId, _ threadId: Int64, _ components: [TelegramMediaActionType.ForumTopicEditComponent]) {
-        guard let initialData = transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self) else {
-            return
-        }
-        var data = initialData
-        for component in components {
-            switch component {
-            case let .title(title):
-                data.info = EngineMessageHistoryThread.Info(title: title, icon: data.info.icon, iconColor: data.info.iconColor)
-            case let .iconFileId(fileId):
-                data.info = EngineMessageHistoryThread.Info(title: data.info.title, icon: fileId == 0 ? nil : fileId, iconColor: data.info.iconColor)
-            case let .isClosed(isClosed):
-                data.isClosed = isClosed
-            case let .isHidden(isHidden):
-                data.isHidden = isHidden
-            }
-        }
-        if data != initialData, let entry = StoredMessageHistoryThreadInfo(data) {
-            transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: threadId, info: entry)
-        }
-    }
-
     func applyUpdatePinnedTopic(_ peerId: PeerId, _ threadId: Int64, _ isPinned: Bool) {
         var currentThreadIds = transaction.getPeerPinnedThreads(peerId: peerId)
         if isPinned {
@@ -163,7 +141,8 @@ extension ReplayContext {
     
     func applyResetForumTopic(_ topicId: PeerAndBoundThreadId, _ data: StoreMessageHistoryThreadData) {
         if finalState.state.resetForumTopicLists[topicId.peerId] == nil {
-            if let entry = StoredMessageHistoryThreadInfo(data.data) {
+            // A local read ahead of the server's is kept (M6's forum-topic read fixes).
+            if let entry = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedMessageHistoryThreadData(transaction: transaction, peerId: topicId.peerId, threadId: topicId.threadId), server: data.data)) {
                 transaction.setMessageHistoryThreadInfo(peerId: topicId.peerId, threadId: topicId.threadId, info: entry)
             } else {
                 assertionFailure()

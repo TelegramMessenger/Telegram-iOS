@@ -32,6 +32,7 @@ bool stoppedForOps(RenderEnv& env) {
 
 /// auto/33-stop-batch: 5,001 elements made and appended in one task are 10,002 operations.
 WR_TEST(testAppendingPastTheBatchCapStops) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     RenderEnv env(kPage);
     env.env().eval("setTimeout(() => { for (let i = 0; i < 5001; i++) box.appendChild(document.createElement('i')); }); 1");
     env.env().drain();
@@ -40,6 +41,7 @@ WR_TEST(testAppendingPastTheBatchCapStops) {
 
 /// 5,000 of them fit: the cap is reached exactly, not passed.
 WR_TEST(testAppendingUpToTheBatchCapRuns) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     RenderEnv env(kPage);
     env.env().eval("setTimeout(() => { for (let i = 0; i < 5000; i++) box.appendChild(document.createElement('i')); }); 1");
     env.env().drain();
@@ -48,6 +50,7 @@ WR_TEST(testAppendingUpToTheBatchCapRuns) {
 
 /// Each task is a batch of its own: two tasks of 8,000 operations each run.
 WR_TEST(testEachTaskIsABatch) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     RenderEnv env(kPage);
     env.env().eval("for (let t = 0; t < 2; t++) setTimeout(() => { for (let i = 0; i < 4000; i++) box.appendChild(document.createElement('i')); }); 1");
     env.env().drain();
@@ -57,6 +60,7 @@ WR_TEST(testEachTaskIsABatch) {
 
 /// A layout query flushes the batch, as upstream's shim does before a query: 6,000 operations, a query, 6,000 more.
 WR_TEST(testALayoutQueryEndsTheBatch) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     RenderEnv env(kPage);
     env.env().eval("setTimeout(() => { for (let i = 0; i < 3000; i++) box.appendChild(document.createElement('i'));"
                    " p.getBoundingClientRect();"
@@ -68,6 +72,7 @@ WR_TEST(testALayoutQueryEndsTheBatch) {
 /// Upstream's shim sends a flush's difference: an attribute (or the inline style) or a text changed many times in one batch
 /// is one operation (capture.ts), so 10,001 writes to each run.
 WR_TEST(testAChangeCountsOncePerBatch) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     for (const char* loop : {"p.setAttribute('data-n', String(i))", "p.style.left = i + 'px'", "p.firstChild.data = String(i)"}) {
         RenderEnv env(kPage);
         env.env().eval(std::string("setTimeout(() => { for (let i = 0; i < 10001; i++) ") + loop + "; }); 1");
@@ -91,6 +96,7 @@ void fillBox(RenderEnv& env, int count, bool styled = false) {
 
 /// Distinct changes count one each: 5,001 elements given two attributes in one task are 10,002 operations.
 WR_TEST(testDistinctChangesCountOneEach) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     for (const int count : {5000, 5001}) {
         RenderEnv env(kPage);
         fillBox(env, count);
@@ -109,6 +115,7 @@ WR_TEST(testDistinctChangesCountOneEach) {
 /// operation per changed property of a style attribute it sent before (capture.ts): 2,501 styled elements given four
 /// properties in one task are 10,003 operations (the first element's `left` is already 0px).
 WR_TEST(testInlineStylePropertiesCountOneEach) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     for (const int count : {2500, 2501}) {
         RenderEnv env(kPage);
         fillBox(env, count, true);
@@ -126,6 +133,7 @@ WR_TEST(testInlineStylePropertiesCountOneEach) {
 /// An element's first inline style is one operation however many properties it gets, as upstream sends the new style
 /// attribute whole (style.ts, capture.ts): 10,000 elements given four properties each in one task run, 10,001 stop.
 WR_TEST(testAFirstInlineStyleIsOneOperation) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     for (const int count : {10000, 10001}) {
         RenderEnv env(kPage);
         fillBox(env, count);
@@ -144,6 +152,7 @@ WR_TEST(testAFirstInlineStyleIsOneOperation) {
 /// flushes; in one flush each new text is new anyway): 5,001 relabels, each putting the old text into #box, are 10,003
 /// operations.
 WR_TEST(testASwappedOutTextIsANewNode) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     RenderEnv env(kPage);
     env.env().eval("setTimeout(() => { for (let i = 0; i < 5001; i++) { const t = p.firstChild; p.textContent = 'v' + i; box.appendChild(t); } }); 1");
     env.env().drain();
@@ -153,6 +162,7 @@ WR_TEST(testASwappedOutTextIsANewNode) {
 /// Nodes put in through a fragment count as inserted once, as upstream's shim never sees the fragment: 5,000 new
 /// elements appended at once (append, replaceChildren) are their 10,000 insertions and run; 5,001 stop.
 WR_TEST(testAFragmentsNodesCountOnce) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     for (const char* insert : {"box.append(...rows)", "box.replaceChildren(...rows)"}) {
         for (const int count : {5000, 5001}) {
             RenderEnv env(kPage);
@@ -172,6 +182,7 @@ WR_TEST(testAFragmentsNodesCountOnce) {
 /// A node that comes back into the document from a detached holder in a later batch counts one: 10,001 of them, put in
 /// a holder over three tasks, then all put back in one, stop (upstream: two per node and its text, past it at 2,501).
 WR_TEST(testNodesBackFromADetachedHolderCountOneEach) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     RenderEnv env(kPage);
     fillBox(env, 10001);
     env.env().eval("window.h = document.createElement('div');"
@@ -187,6 +198,7 @@ WR_TEST(testNodesBackFromADetachedHolderCountOneEach) {
 /// Distinct relabels and moves count one each: 10,002 of either in one task stop (a reversal is one fewer upstream, whose
 /// diff leaves the last child in place).
 WR_TEST(testDistinctRelabelsAndMovesStop) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     for (const char* change : {"for (const e of [...box.children]) e.textContent = 'y'", "for (const e of [...box.children].reverse()) box.appendChild(e)"}) {
         RenderEnv env(kPage);
         fillBox(env, 10002);
@@ -200,6 +212,7 @@ WR_TEST(testDistinctRelabelsAndMovesStop) {
 /// A node's state travels with it in its first batch: 3,334 elements appended and then given a class, an attribute and
 /// an inline style are their 6,668 insertions only. (A text made for one is a node of its own, upstream's too.)
 WR_TEST(testANodesFirstBatchCarriesItsState) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     RenderEnv env(kPage);
     env.env().eval("setTimeout(() => { for (let i = 0; i < 3334; i++) { const e = document.createElement('i'); box.appendChild(e);"
                    " e.className = 'c'; e.setAttribute('data-n', String(i)); e.style.left = i + 'px'; } }); 1");
@@ -210,6 +223,7 @@ WR_TEST(testANodesFirstBatchCarriesItsState) {
 /// A move is one operation, as upstream's single `ins`: 6,000 children re-appended in reverse order, and taken out and
 /// put back, in one task.
 WR_TEST(testAMoveCountsOne) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     for (const char* move : {"box.appendChild(kids[i])", "box.removeChild(kids[i]); box.appendChild(kids[i])"}) {
         RenderEnv env(kPage);
         fillBox(env, 6000);
@@ -225,6 +239,7 @@ WR_TEST(testAMoveCountsOne) {
 /// A sole text replaced by a new one (textContent, replaceChildren with a string) is one `data` operation upstream
 /// (capture.ts reuseSoleText): 6,000 labels relabelled in one task run; the DOM still gets a new Text node.
 WR_TEST(testRelabellingASoleTextCountsOne) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     for (const char* relabel : {"e.textContent = 'y' + i", "e.replaceChildren('y' + i)"}) {
         RenderEnv env(kPage);
         fillBox(env, 6000);
@@ -239,6 +254,7 @@ WR_TEST(testRelabellingASoleTextCountsOne) {
 
 /// The parse's batch: a document of 4,000 parsed elements boots.
 WR_TEST(testALargeParsedDocumentBoots) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     std::string body;
     for (int i = 0; i < 4000; i++) {
         body += "<i></i>";
@@ -246,6 +262,46 @@ WR_TEST(testALargeParsedDocumentBoots) {
     RenderEnv env("<!doctype html><html><head></head><body>" + body + "</body></html>");
     CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
     CHECK(env.render().layerTree() != nullptr);
+}
+
+/// widget-sandbox v0.6.0 (auto/33): a renderer method call is one operation of its own, as upstream's shim sends each
+/// (capture.ts `callMethod`, `pushProp`): 10,001 `scrollBy` calls in one task stop the widget, 10,000 do not; and so do
+/// `scroll`, `scrollTo`, the scroll offsets' setters, pointer capture and ResizeObserver's observe. Nothing scrolls here:
+/// the calls change nothing else.
+WR_TEST(testMethodCallsAreOperations) {
+    for (const char* call : {"p.scrollBy(0, 1)", "p.scrollTo({top: i})", "p.scroll(0, i)", "p.scrollTop = i", "p.scrollLeft = i"}) {
+        for (const int count : {10000, 10001}) {
+            RenderEnv env(kPage);
+            env.env().eval("setTimeout(() => { for (let i = 0; i < " + std::to_string(count) + "; i++) " + call + "; }); 1");
+            env.env().drain();
+            if (count == 10000) {
+                CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
+            } else {
+                CHECK(stoppedForOps(env));
+                CHECK_EQ(env.env().runtime().stopDetail(), std::string("Ops limit exceeded: 10001 operations in one batch (max 10000)"));
+            }
+        }
+    }
+}
+
+/// A call on an element outside the document sends nothing upstream (no mirrored node), so it counts nothing.
+WR_TEST(testACallOnADetachedElementIsNoOperation) {
+    RenderEnv env(kPage);
+    env.env().eval("setTimeout(() => { const d = document.createElement('div'); for (let i = 0; i < 20000; i++) d.scrollBy(0, 1); }); 1");
+    env.env().drain();
+    CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
+}
+
+/// ResizeObserver's observe and unobserve are calls too (`observeResize`, `unobserveResize`), once per change of what is
+/// observed: observing one target again is nothing.
+WR_TEST(testResizeObservationsAreOperations) {
+    RenderEnv env(kPage);
+    env.env().eval("setTimeout(() => { const o = new ResizeObserver(() => {}); for (let i = 0; i < 20000; i++) o.observe(p); }); 1");
+    env.env().drain();
+    CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
+    env.env().eval("setTimeout(() => { const o = new ResizeObserver(() => {}); for (let i = 0; i < 5001; i++) { o.observe(p); o.unobserve(p); } }); 1");
+    env.env().drain();
+    CHECK(stoppedForOps(env));
 }
 
 /// Compat has no batch cap.

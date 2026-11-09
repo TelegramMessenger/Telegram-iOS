@@ -1069,7 +1069,8 @@ struct WalletStreamingPresentationOverlay {
                 currency: transaction.currency,
                 collectible: transaction.collectible,
                 status: transaction.status,
-                kind: transaction.kind
+                kind: transaction.kind,
+                onchainGiftAction: transaction.onchainGiftAction
             )
         }
         return result
@@ -1803,18 +1804,21 @@ extension WalletContextImpl {
             )) ?? []
         }
         var peerByAddress = self.peerByWalletAddress
-        var peerlessAddresses = Set<String>()
+        // Addresses the cache maps to a peer kind the streaming model cannot present
+        // (channel, onramp): their rows wait for authoritative history.
+        // An address with no cached mapping is shown as a plain address.
+        var richPeerAddresses = Set<String>()
         for peer in cachedPeers {
             switch peer {
             case let .user(peer, address, _):
                 if let key = walletAddressMappingKey(address), peerByAddress[key] == nil {
                     peerByAddress[key] = peer
                 }
-            case let .address(address, _):
+            case let .channel(_, address, _), let .onramp(address, _, _):
                 if let key = walletAddressMappingKey(address) {
-                    peerlessAddresses.insert(key)
+                    richPeerAddresses.insert(key)
                 }
-            case .channel, .telegramGift, .onramp, .unsupported:
+            case .address, .telegramGift, .unsupported:
                 break
             }
         }
@@ -1824,7 +1828,9 @@ extension WalletContextImpl {
             case .user, .channel:
                 return transaction
             case let .address(address, _):
-                guard let key = walletAddressMappingKey(address), peerlessAddresses.contains(key) else { return nil }
+                if let key = walletAddressMappingKey(address), richPeerAddresses.contains(key) {
+                    return nil
+                }
                 return transaction
             case .telegramGift, .onramp, .unsupported:
                 return nil

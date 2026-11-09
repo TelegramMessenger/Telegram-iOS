@@ -40,7 +40,7 @@ private enum ChatListForumApi {
 
     /// Answer to `messages.getForumTopicsByID`.
     static func forumTopics(_ topics: [Api.ForumTopic], pts: Int32) -> Api.messages.ForumTopics {
-        return .forumTopics(.init(flags: 0, count: Int32(topics.count), topics: topics, messages: [], chats: [], users: [], pts: pts))
+        return .forumTopicsLegacy(.init(flags: 0, count: Int32(topics.count), topics: topics, messages: [], chats: [], users: [], pts: pts))
     }
 }
 
@@ -60,10 +60,10 @@ final class ChatListForumThreadsTests: StateSyncTestCase {
         let short: Api.ForumTopic = .forumTopic(.init(flags: (1 << 5) | (1 << 2), id: 7, date: 2, peer: botPeer, title: "Fresh", iconColor: 42, iconEmojiId: nil, topMessage: 0, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 0, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, fromId: botPeer, notifySettings: StateSyncApi.emptyNotifySettings(), draft: nil))
         self.fixture.transaction { transaction in
             let _ = transaction.addMessages([message], location: .UpperHistoryBlock)
-            storeFetchedForumTopics(transaction: transaction, topics: [full], messages: [message])
+            storeFetchedForumTopic(transaction: transaction, peerId: botId, topic: full)
         }
         self.fixture.transaction { transaction in
-            storeFetchedForumTopics(transaction: transaction, topics: [short], messages: [message])
+            refreshStoredForumTopics(transaction: transaction, topics: [short], messages: [message])
         }
         let refreshed = self.fixture.transaction { transaction in
             transaction.getMessageHistoryThreadInfo(peerId: botId, threadId: 7)?.data.get(MessageHistoryThreadData.self)
@@ -74,12 +74,45 @@ final class ChatListForumThreadsTests: StateSyncTestCase {
         XCTAssertEqual(refreshed?.incomingUnreadCount, 9)
         XCTAssertEqual(refreshed?.maxKnownMessageId, 20)
         self.fixture.transaction { transaction in
-            storeFetchedForumTopics(transaction: transaction, topics: [.forumTopicDeleted(.init(id: 7))], messages: [message])
+            refreshStoredForumTopics(transaction: transaction, topics: [.forumTopicDeleted(.init(id: 7))], messages: [message])
         }
         let deleted = self.fixture.transaction { transaction in
             transaction.getMessageHistoryThreadInfo(peerId: botId, threadId: 7)
         } ?? nil
         XCTAssertNotEqual(deleted?.data.get(MessageHistoryThreadData.self)?.info.title, "Fresh")
+    }
+
+    /// A topic the store does not have is left to `resolveForumThreads`: a full one stands in for its request there
+    /// (`answerForumTopics`), a `short` one is requested. A full snapshot of a stored topic refreshes its title and
+    /// keeps its counters.
+    func testRefreshStoresNoTopicAndKeepsStoredCounters() {
+        let botPeer = StateSyncApi.peerUser(600)
+        let botId = StateSyncFixture.userPeerId(600)
+        guard let message = StoreMessage(apiMessage: ChatListForumApi.botTopicMessage(id: 20, botId: 600, topicId: 7, date: self.baseDate), accountPeerId: StateSyncFixture.accountPeerId, peerIsForum: true) else {
+            XCTFail("the message does not parse")
+            return
+        }
+        let short: Api.ForumTopic = .forumTopic(.init(flags: 1 << 5, id: 7, date: 2, peer: botPeer, title: "Short", iconColor: 0, iconEmojiId: nil, topMessage: 0, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 0, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, fromId: botPeer, notifySettings: StateSyncApi.emptyNotifySettings(), draft: nil))
+        self.fixture.transaction { transaction in
+            let _ = transaction.addMessages([message], location: .UpperHistoryBlock)
+            refreshStoredForumTopics(transaction: transaction, topics: [short, ChatListForumApi.forumTopic(id: 7, peer: botPeer, title: "Full", topMessage: 20, unreadCount: 3)], messages: [message])
+        }
+        let unstored = self.fixture.transaction { transaction in
+            transaction.getMessageHistoryThreadInfo(peerId: botId, threadId: 7)?.data.get(MessageHistoryThreadData.self)
+        } ?? nil
+        XCTAssertNil(unstored)
+
+        self.fixture.transaction { transaction in
+            storeFetchedForumTopic(transaction: transaction, peerId: botId, topic: ChatListForumApi.forumTopic(id: 7, peer: botPeer, title: "Old", topMessage: 20, unreadCount: 9))
+        }
+        self.fixture.transaction { transaction in
+            refreshStoredForumTopics(transaction: transaction, topics: [ChatListForumApi.forumTopic(id: 7, peer: botPeer, title: "Renamed", topMessage: 20, unreadCount: 0)], messages: [message])
+        }
+        let refreshed = self.fixture.transaction { transaction in
+            transaction.getMessageHistoryThreadInfo(peerId: botId, threadId: 7)?.data.get(MessageHistoryThreadData.self)
+        } ?? nil
+        XCTAssertEqual(refreshed?.info.title, "Renamed")
+        XCTAssertEqual(refreshed?.incomingUnreadCount, 9)
     }
 
     func testDeletedTopicWithoutMessageUsesKnownPeer() {
@@ -94,8 +127,9 @@ final class ChatListForumThreadsTests: StateSyncTestCase {
         XCTAssertEqual(messages.count, 2)
         self.fixture.transaction { transaction in
             let _ = transaction.addMessages(messages, location: .UpperHistoryBlock)
-            storeFetchedForumTopics(transaction: transaction, topics: [first, other], messages: messages)
-            storeFetchedForumTopics(transaction: transaction, topics: [.forumTopicDeleted(.init(id: 7))], messages: [], peerId: firstPeerId)
+            storeFetchedForumTopic(transaction: transaction, peerId: firstPeerId, topic: first)
+            storeFetchedForumTopic(transaction: transaction, peerId: otherPeerId, topic: other)
+            refreshStoredForumTopics(transaction: transaction, topics: [.forumTopicDeleted(.init(id: 7))], messages: [], peerId: firstPeerId)
         }
         let titles = self.fixture.transaction { transaction in
             (
@@ -157,7 +191,8 @@ final class ChatListForumThreadsTests: StateSyncTestCase {
             folderSummaries: [:],
             peerGroupIds: [:],
             threadInfos: [:],
-            inputStates: []
+            inputStates: [],
+            answerThreadInfos: threadDataOfFullForumTopics(topics)
         )
     }
 

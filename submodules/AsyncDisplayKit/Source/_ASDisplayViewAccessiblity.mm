@@ -471,7 +471,7 @@ static void AddPlainSubview(UIView *subview, UIView *view, CGRect visibleRect, N
 
 /// ListView's exception to the visibility rule, as UITableView does: besides the rows inside its bounds, the nearest
 /// already-loaded row beyond each edge, so VoiceOver's swipe reaches it and focusing it scrolls it into view
-/// (`ListViewItemNode.accessibilityElementDidBecomeFocused` → `ensureItemNodeVisible`). Only rows ListView already has
+/// (`ListViewItemNode.accessibilityElementDidBecomeFocused` → `ensureItemNodeVisibleForAccessibilityFocus`). Only rows ListView already has
 /// nodes for; nothing is loaded for this.
 static void AddListViewEdgeRows(UIView *view, CGRect visibleRect, NSMutableArray *elements)
 {

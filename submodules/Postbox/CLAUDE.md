@@ -57,3 +57,22 @@ dereference as today, and a later real update for the same id revives it for eve
   entity.
 - Tests belong in `submodules/Postbox/Tests/` on `PostboxFixture` (two messages sharing one media, then an empty
   update).
+
+## A loaded history view does not take in holes added later
+
+`HistoryViewHoles.insertHole` adds a range only when the view already has it, so a loaded view keeps its entries and
+reports no fill for a hole added after it was made; the transaction still reaches it as a `.FillHole` update. The chat
+answers that update by making a new view (`ChatHistoryListNode`'s `applyHole`), which reads the holes from the table:
+with its anchor inside one, it is empty and loading. `aroundMessageHistoryViewForLocation`'s
+`keepingMessageIdsUnderHoles` is the chat's way out: a hole never clips those messages (the ones it showed), and the
+view still samples the hole for its fill (`MessageHistoryViewKeptMessagesTests`; TelegramCore's
+`Sources/State/CLAUDE.md`, "A hole added under an open chat never hides what it shows").
+
+## A history view read inside a transaction tracks no holes
+
+`Transaction.getMessagesHistoryViewState` builds a real history view and disposes it before the transaction ends. It
+passes `trackHoles: false`: a tracked view's first hole still reached `messageHistoryHolesView` for that instant, and
+the hole managers took it for an open view's and filled it (TelegramCore's core path sent a 100-message fill beside
+every thread open's own, M5b). `isLoading` and the entries do not depend on `trackHoles`, which only gates
+`firstHole()`. Keep any other one-shot view read the same way (`TransactionHistoryViewStateHolesTests`).
+

@@ -5,7 +5,7 @@ internal import TelegramApi
 import MtProtoKit
 import EncryptionProvider
 
-func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: Network, state: AccountMutableState, difference: Api.updates.Difference, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?) -> Signal<AccountFinalState, NoError> {
+func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: Network, state: AccountMutableState, difference: Api.updates.Difference, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?, references: SyncReferencePolicy = .inline, raisesTooLongChannels: Bool = true) -> Signal<AccountFinalState, NoError> {
     var updatedState = state
     
     var messages: [Api.Message] = []
@@ -19,6 +19,7 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
     switch difference {
         case let .difference(differenceData):
             let (newMessages, newEncryptedMessages, otherUpdates, apiChats, apiUsers, apiState) = (differenceData.newMessages, differenceData.newEncryptedMessages, differenceData.otherUpdates, differenceData.chats, differenceData.users, differenceData.state)
+            updatedState.addAnswerForumTopics(differenceData.topics)
             messages = newMessages
             topics = differenceData.topics ?? []
             encryptedMessages = newEncryptedMessages
@@ -35,6 +36,7 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
             updatedState.updateState(AuthorizedAccountState.State(pts: updatedState.state.pts, qts: updatedState.state.qts, date: date, seq: seq))
         case let .differenceSlice(differenceSliceData):
             let (newMessages, newEncryptedMessages, otherUpdates, apiChats, apiUsers, apiState) = (differenceSliceData.newMessages, differenceSliceData.newEncryptedMessages, differenceSliceData.otherUpdates, differenceSliceData.chats, differenceSliceData.users, differenceSliceData.intermediateState)
+            updatedState.addAnswerForumTopics(differenceSliceData.topics)
             messages = newMessages
             topics = differenceSliceData.topics ?? []
             encryptedMessages = newEncryptedMessages
@@ -80,13 +82,11 @@ func finalStateWithDifference(accountPeerId: PeerId, postbox: Postbox, network: 
         }
     }
     
-    if !topics.isEmpty {
-        updatedState.operations.append(.StoreForumTopics(topics, topicMessages, nil))
-    }
+    updatedState.addRefreshStoredForumTopics(topics, messages: topicMessages, peerId: nil)
 
     if !encryptedMessages.isEmpty {
         updatedState.addSecretMessages(encryptedMessages)
     }
     
-    return finalStateWithUpdates(accountPeerId: accountPeerId, postbox: postbox, network: network, state: updatedState, updates: updates, shouldPoll: false, missingUpdates: false, shouldResetChannels: true, updatesDate: nil, asyncResetChannels: asyncResetChannels)
+    return finalStateWithUpdates(accountPeerId: accountPeerId, postbox: postbox, network: network, state: updatedState, updates: updates, shouldPoll: false, missingUpdates: false, shouldResetChannels: true, updatesDate: nil, asyncResetChannels: asyncResetChannels, references: references, raisesTooLongChannels: raisesTooLongChannels)
 }

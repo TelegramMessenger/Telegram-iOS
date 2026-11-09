@@ -1654,6 +1654,9 @@
 "Channel.Setup.PublicNoLink" = "Please choose a link for your public channel, so that people can find it in search and share with others.\n\nIf you're not interested, we suggest creating a private channel instead.";
 
 "Channel.Edit.PrivatePublicLinkAlert" = "Please note that if you choose a public link for your channel, anyone will be able to find it in search and join.\n\nDo not create this link if you want your channel to stay private.";
+"Channel.Edit.PrivateConfirmation.Title" = "Make Channel Private?";
+"Channel.Edit.PrivateConfirmation.Text" = "Your channel's public link t.me/%@ will be removed, and this username will become available to anyone. Continue?";
+"Channel.Edit.PrivateConfirmation.Continue" = "Continue";
 
 "Channel.Info.Description" = "description";
 
@@ -4754,6 +4757,7 @@ Sorry for the inconvenience.";
 
 "VoiceOver.Editing.ClearText" = "Clear text";
 "VoiceOver.Recording.StopAndPreview" = "Stop and preview";
+"VoiceOver.Recording.RecordMore" = "Record More";
 "VoiceOver.Media.PlaybackRate" = "Playback rate";
 "VoiceOver.Media.PlaybackRateNormal" = "Normal";
 "VoiceOver.Media.PlaybackRateFast" = "Fast";
@@ -4761,6 +4765,24 @@ Sorry for the inconvenience.";
 "VoiceOver.Media.PlaybackStop" = "Stop playback";
 "VoiceOver.Media.PlaybackPlay" = "Play";
 "VoiceOver.Media.PlaybackPause" = "Pause";
+"VoiceOver.Media.PreviousTrack" = "Previous Track";
+"VoiceOver.Media.NextTrack" = "Next Track";
+"VoiceOver.Media.PlaybackOrder" = "Order";
+"VoiceOver.Media.PlaybackOrderRegular" = "In Order";
+"VoiceOver.Media.PlaybackOrderReversed" = "Reverse Order";
+"VoiceOver.Media.PlaybackOrderShuffle" = "Shuffle";
+"VoiceOver.Media.Repeat" = "Repeat";
+"VoiceOver.Media.RepeatAll" = "All";
+"VoiceOver.Media.RepeatOne" = "One";
+"VoiceOver.Map.MapType" = "Map Type";
+"VoiceOver.Map.ShowMyLocation" = "Show My Location";
+"VoiceOver.DatePicker.Date" = "Date";
+"VoiceOver.DatePicker.PreviousMonth" = "Previous Month";
+"VoiceOver.DatePicker.NextMonth" = "Next Month";
+"VoiceOver.Call.Rating_1" = "%@ Star";
+"VoiceOver.Call.Rating_any" = "%@ Stars";
+"VoiceOver.Wallpaper.PatternNumber" = "Pattern %@";
+"VoiceOver.Wallpaper.WallpaperNumber" = "Wallpaper %@";
 "VoiceOver.Navigation.Compose" = "Compose";
 "VoiceOver.Navigation.Search" = "Search";
 "VoiceOver.Navigation.ProxySettings" = "Proxy settings";
@@ -5987,6 +6009,8 @@ Sorry for the inconvenience.";
 "VoiceOver.Common.Expand" = "Expand";
 "VoiceOver.Common.Collapse" = "Collapse";
 "VoiceOver.Common.Add" = "Add";
+"VoiceOver.Common.MoveUp" = "Move Up";
+"VoiceOver.Common.MoveDown" = "Move Down";
 
 "VoiceOver.TabBar.AttentionRequired" = "Attention required";
 
@@ -6247,6 +6271,12 @@ Sorry for the inconvenience.";
 "VoiceOver.ChatList.Muted" = "Muted";
 "VoiceOver.ChatList.UnreadMentions" = "Unread mentions";
 "VoiceOver.ChatList.UnreadReactions" = "Unread reactions";
+"VoiceOver.Chat.GoToBottom" = "Go to bottom";
+"VoiceOver.Chat.NextResult" = "Next result";
+"VoiceOver.Chat.PreviousResult" = "Previous result";
+"VoiceOver.Chat.NextMention" = "Next mention";
+"VoiceOver.Chat.NextReaction" = "Next reaction";
+"VoiceOver.Chat.NextPollVote" = "Next poll vote";
 "VoiceOver.ChatList.ShowStoriesHint" = "Double tap to show stories";
 
 "VoiceOver.Chat.Profile" = "Profile";
@@ -7245,6 +7275,9 @@ Sorry for the inconvenience.";
 "VoiceChat.DiscussionGroup" = "discussion group";
 
 "Group.Edit.PrivatePublicLinkAlert" = "Please note that if you choose a public link for your group, anyone will be able to find it in search and join.\n\nDo not create this link if you want your group to stay private.";
+"Group.Edit.PrivateConfirmation.Title" = "Make Group Private?";
+"Group.Edit.PrivateConfirmation.Text" = "Your group's public link t.me/%@ will be removed, and this username will become available to anyone. Continue?";
+"Group.Edit.PrivateConfirmation.Continue" = "Continue";
 
 "Conversation.CopyProtectionInfoGroup" = "Admins restricted members to copy or forward content from this group.";
 "Conversation.CopyProtectionInfoChannel" = "Copying and forwarding is not allowed in this channel.";
@@ -13341,6 +13374,8 @@ Sorry for the inconvenience.";
 "PeerInfo.Permissions.EmojiStatus" = "Emoji Status";
 "PeerInfo.Permissions.Geolocation" = "Geolocation";
 "PeerInfo.Permissions.Biometry" = "Biometry";
+"PeerInfo.Permissions.Camera" = "Camera";
+"PeerInfo.Permissions.Microphone" = "Microphone";
 
 "Stars.Transaction.Subscription" = "Subscription";
 "Stars.Transaction.Subscription.Bot" = "Bot";
@@ -13373,6 +13408,13 @@ Sorry for the inconvenience.";
 "WebApp.LocationPermission.Decline" = "Decline";
 "WebApp.LocationPermission.Succeed" = "**%@** can now have access to your location.";
 "WebApp.LocationPermission.Undo" = "Undo";
+
+"WebApp.CameraPermission.Text" = "**%1$@** requests access to your **camera**. You will be able to revoke this access in the profile page of **%2$@**.";
+"WebApp.CameraPermission.Succeed" = "**%@** can now have access to your camera.";
+"WebApp.MicrophonePermission.Text" = "**%1$@** requests access to your **microphone**. You will be able to revoke this access in the profile page of **%2$@**.";
+"WebApp.MicrophonePermission.Succeed" = "**%@** can now have access to your microphone.";
+"WebApp.CameraMicrophonePermission.Text" = "**%1$@** requests access to your **camera** and **microphone**. You will be able to revoke this access in the profile page of **%2$@**.";
+"WebApp.CameraMicrophonePermission.Succeed" = "**%@** can now have access to your camera and microphone.";
 
 "WebApp.Download.Photo" = "Download Photo";
 "WebApp.Download.Video" = "Download Video";
@@ -15198,6 +15240,7 @@ Error: %8$@";
 "Gift.UnavailableAction.Title" = "Action Locked";
 "Gift.UnavailableAction.Text" = "Transfer this gift to your Telegram account on Fragment to unlock this action.";
 "Gift.UnavailableAction.OpenFragment" = "Open Fragment";
+"Gift.UnavailableAction.MoveToProfileText" = "Move this gift from your wallet to your profile to unlock this action.";
 
 "Gift.Unique.Telegram" = "Telegram";
 
@@ -16116,6 +16159,29 @@ Error: %8$@";
 "Gift.Store.ShowStarsListings" = "Show listings for stars only";
 "Gift.Store.AllListings" = "All Listings";
 "Gift.Store.StarsOnlyListings" = "For Stars Only";
+"Gift.Store.Filter.Stars" = "For Stars";
+"Gift.Store.Filter.Ton" = "For Grams";
+"Gift.Store.Filter.Fragment" = "From Fragment";
+
+"Gift.Onchain.Buy.Sent" = "Purchase sent. **%@** will appear in your wallet once the network confirms it.";
+"Gift.Onchain.List.Sent" = "**%@** will be listed for sale once the network confirms it.";
+"Gift.Onchain.Unlist.Sent" = "**%@** will be removed from sale once the network confirms it.";
+"Gift.Onchain.WalletRequired.Text" = "Fragment listings are paid for and sold from your Telegram wallet.";
+"Gift.Onchain.WalletCreating.Text" = "Your wallet is still being created. Please try again in a moment.";
+"Gift.Onchain.OpenWallet" = "Open Wallet";
+"Gift.Onchain.InsufficientBalance.Text" = "Not enough Grams in your wallet. This requires **%@** including network fees.";
+"Gift.Onchain.Error.SaleDisabled" = "Fragment listings are unavailable right now.";
+"Gift.Onchain.Error.NotForSale" = "This gift is no longer for sale.";
+"Gift.Onchain.Error.SelfPurchase" = "You can't buy your own listing.";
+"Gift.Onchain.Error.PriceInvalid" = "This price is outside the allowed range.";
+"Gift.Onchain.Error.NotMinted" = "This gift isn't on the blockchain yet.";
+"Gift.Onchain.Error.NotOwner" = "This gift isn't in your wallet.";
+"Gift.Onchain.Error.SaleActive" = "This gift is still listed. Wait for the previous transaction to complete and try again.";
+"Gift.Onchain.Error.SaleInactive" = "This gift isn't listed for sale.";
+"Gift.Onchain.Error.OnlyForSelf" = "Fragment listings can only be bought for yourself.";
+"Gift.Onchain.Error.CancellationPending" = "Your gift was removed from sale, but the network hasn't confirmed it yet. Set the new price once it's confirmed.";
+"Gift.Onchain.Error.RelistFailed" = "Your gift was removed from sale, but listing it at the new price failed: %@";
+"Gift.Onchain.WalletCannotSign.Text" = "Your wallet can't sign transactions on this device. Open the wallet to restore access.";
 
 "MessagePoll.ViewVotes" = "View Votes (%@)";
 "MessagePoll.ViewVote_1" = "%@ vote >";
@@ -17342,3 +17408,36 @@ Error: %8$@";
 "VoiceOver.Reactions.ShowAll" = "Show All Reactions";
 "VoiceOver.Reactions.Premium" = "Premium Reactions";
 "VoiceOver.Passcode.Incorrect" = "Incorrect passcode. Please try again.";
+
+"Chat.Dictation.Hint" = "Swipe here to convert speech to text";
+"Chat.Dictation.ConvertToText" = "Convert to Text";
+"Chat.Dictation.Listening" = "Listening…";
+"Chat.Dictation.Stop" = "Stop Dictation";
+"Chat.Dictation.ErrorSpeechDenied" = "Allow Speech Recognition for Telegram in Settings to dictate.";
+"Chat.Dictation.ErrorUnavailable" = "Dictation is not available for this language right now.";
+"Chat.Dictation.ErrorGeneric" = "Couldn't recognize speech. Please try again.";
+"Chat.Dictation.ErrorUnsupportedLanguage" = "Dictation doesn't support %@ yet.";
+"Chat.Dictation.Enhance" = "Enhance";
+"Chat.Dictation.Enhancing" = "Enhancing…";
+"Chat.Dictation.AllStyles" = "All Styles";
+"Chat.Dictation.EnhanceErrorLimit" = "You've reached the AI limit for now. Try again later.";
+"Chat.Dictation.EnhanceErrorTooLong" = "The text is too long to enhance.";
+"Chat.Dictation.EnhanceErrorGeneric" = "Couldn't enhance the text. Please try again.";
+
+"ChatList.ContextShowUnread" = "Show Unread";
+"ChatList.UnreadOnlyPanel.ShowAll" = "Show All Chats";
+"ChatList.UnreadOnlyPanel.Info" = "only unread chats shown";
+
+"TextProcessing.AlwaysUse" = "Always use in this chat";
+"TextProcessing.AlwaysUseFooter" = "Every message you send in this chat will be rewritten with these settings.";
+"TextProcessing.AlwaysUseSummary" = "→ %@";
+"TextProcessing.AlwaysUseSummaryStyledLanguage" = "%1$@ %2$@";
+"TextProcessing.AlwaysUseSummaryWithEmoji" = "%@ + emoji";
+"TextProcessing.AlwaysUseSummaryEmoji" = "Emoji";
+"TextProcessing.AlwaysUseSummaryFix" = "Fix grammar";
+
+"Chat.AlwaysUseAI.ErrorLimit" = "You've reached the AI limit, so the message wasn't sent. Tap Send to send it as it is.";
+"Chat.AlwaysUseAI.ErrorTooLong" = "The message is too long for AI, so it wasn't sent. Tap Send to send it as it is.";
+"Chat.AlwaysUseAI.ErrorGeneric" = "Couldn't rewrite the message, so it wasn't sent. Tap Send to send it as it is.";
+
+"PeerInfo.GroupsInCommon.CreateGroup" = "Create Group with %@";

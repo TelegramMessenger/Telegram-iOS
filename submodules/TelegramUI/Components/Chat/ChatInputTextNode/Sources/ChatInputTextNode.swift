@@ -385,20 +385,50 @@ private final class ChatInputLegacyLayoutManager: NSLayoutManager {
         return true
     }
     
+    /// Colors drawn over character ranges (sorted, not overlapping) without touching the text storage, so they
+    /// cost a redraw and never a layout. See `ChatInputTextView.setTransientTextColors`.
+    var transientColorRuns: [(range: NSRange, color: UIColor)] = []
+    private var overrideColor: UIColor?
+
     override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: CGPoint) {
-        guard let context = UIGraphicsGetCurrentContext() else {
+        guard UIGraphicsGetCurrentContext() != nil, !self.transientColorRuns.isEmpty else {
             super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
             return
         }
-        let _ = context
-        /*for i in glyphsToShow.lowerBound ..< glyphsToShow.upperBound {
-            let rect = self.lineFragmentRect(forGlyphAt: i, effectiveRange: nil, withoutAdditionalLayout: true)
-            context.setAlpha(max(0.0, min(1.0, rect.minY / 200.0)))
-            let location = self.location(forGlyphAt: i)
-            super.drawGlyphs(forGlyphRange: NSRange(location: i, length: 1), at: location)
+        // Draw the range in pieces: plain text as is, painted runs with their color.
+        var cursor = glyphsToShow.location
+        let end = NSMaxRange(glyphsToShow)
+        for run in self.transientColorRuns {
+            if cursor >= end {
+                break
+            }
+            let glyphRange = self.glyphRange(forCharacterRange: run.range, actualCharacterRange: nil)
+            let range = NSIntersectionRange(glyphRange, NSRange(location: cursor, length: end - cursor))
+            if range.length == 0 {
+                continue
+            }
+            if range.location > cursor {
+                super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: range.location - cursor), at: origin)
+            }
+            self.overrideColor = run.color
+            super.drawGlyphs(forGlyphRange: range, at: origin)
+            self.overrideColor = nil
+            cursor = NSMaxRange(range)
         }
-        context.setAlpha(1.0)*/
-        super.drawGlyphs(forGlyphRange: glyphsToShow, at: origin)
+        if cursor < end {
+            super.drawGlyphs(forGlyphRange: NSRange(location: cursor, length: end - cursor), at: origin)
+        }
+    }
+
+    override func showCGGlyphs(_ glyphs: UnsafePointer<CGGlyph>, positions: UnsafePointer<CGPoint>, count glyphCount: Int, font: UIFont, textMatrix: CGAffineTransform, attributes: [NSAttributedString.Key: Any] = [:], in context: CGContext) {
+        if let overrideColor = self.overrideColor {
+            var attributes = attributes
+            attributes[.foregroundColor] = overrideColor
+            context.setFillColor(overrideColor.cgColor)
+            super.showCGGlyphs(glyphs, positions: positions, count: glyphCount, font: font, textMatrix: textMatrix, attributes: attributes, in: context)
+        } else {
+            super.showCGGlyphs(glyphs, positions: positions, count: glyphCount, font: font, textMatrix: textMatrix, attributes: attributes, in: context)
+        }
     }
 }
 
@@ -462,7 +492,49 @@ private final class ChatInputTextLegacyInternal: NSObject, ChatInputTextInternal
         self.customLayoutManager.delegate = self
         self.customTextStorage.delegate = self
     }
-    
+
+    /// Set on the view's own (display) storage only: keeps what `lastReplacement` needs.
+    var tracksReplacements: Bool = false
+    /// The storage as it stood after its last edit: what the next character edit replaced.
+    private var textBeforeEdit = NSAttributedString()
+    /// The last character edit that replaced text: where the new text is, and the composer's inline formatting that
+    /// covered the whole text it replaced. Taken by the view when the edit was the user's
+    /// (`ChatInputTextView.restoreReplacementFormatting`).
+    private var lastReplacement: (range: NSRange, formatting: [NSAttributedString.Key: Any])?
+
+    func takeLastReplacement() -> (range: NSRange, formatting: [NSAttributedString.Key: Any])? {
+        let value = self.lastReplacement
+        self.lastReplacement = nil
+        return value
+    }
+
+    @objc func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorage.EditActions, range editedRange: NSRange, changeInLength delta: Int) {
+        if !self.tracksReplacements || !editedMask.contains(.editedCharacters) {
+            return
+        }
+        self.lastReplacement = nil
+        let replaced = NSRange(location: editedRange.location, length: editedRange.length - delta)
+        if replaced.length <= 0 || editedRange.length <= 0 || replaced.location + replaced.length > self.textBeforeEdit.length {
+            return
+        }
+        var formatting: [NSAttributedString.Key: Any] = [:]
+        for key in ChatInputTextView.replacementFormattingKeys {
+            var effectiveRange = NSRange(location: NSNotFound, length: 0)
+            if let value = self.textBeforeEdit.attribute(key, at: replaced.location, longestEffectiveRange: &effectiveRange, in: replaced), effectiveRange == replaced {
+                formatting[key] = value
+            }
+        }
+        if !formatting.isEmpty {
+            self.lastReplacement = (editedRange, formatting)
+        }
+    }
+
+    @objc func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions, range editedRange: NSRange, changeInLength delta: Int) {
+        if self.tracksReplacements {
+            self.textBeforeEdit = NSAttributedString(attributedString: textStorage)
+        }
+    }
+
     @objc func layoutManager(_ layoutManager: NSLayoutManager, paragraphSpacingBeforeGlyphAt glyphIndex: Int, withProposedLineFragmentRect rect: CGRect) -> CGFloat {
         guard let textStorage = layoutManager.textStorage else {
             return 0.0
@@ -1193,8 +1265,44 @@ public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate,
         }
     }
     
+    /// Paints `runs` (character ranges, sorted and not overlapping) over the text without changing it: the
+    /// glyphs are redrawn in those colors, nothing is laid out or stored. An empty array clears them.
+    public func setTransientTextColors(_ runs: [(range: NSRange, color: UIColor)]) {
+        guard let layoutManager = (self.displayInternal as? ChatInputTextLegacyInternal)?.customLayoutManager else {
+            return
+        }
+        let length = self.textStorage.length
+        let fullRange = NSRange(location: 0, length: length)
+        let previous = layoutManager.transientColorRuns
+        var updated: [(range: NSRange, color: UIColor)] = []
+        for run in runs {
+            let range = NSIntersectionRange(run.range, fullRange)
+            if range.length > 0 {
+                updated.append((range, run.color))
+            }
+        }
+        if previous.isEmpty && updated.isEmpty {
+            return
+        }
+        layoutManager.transientColorRuns = updated
+
+        var lower = Int.max
+        var upper = Int.min
+        for run in previous + updated {
+            lower = min(lower, run.range.location)
+            upper = max(upper, NSMaxRange(run.range))
+        }
+        lower = max(0, lower)
+        upper = min(length, upper)
+        if upper > lower {
+            layoutManager.invalidateDisplay(forCharacterRange: NSRange(location: lower, length: upper - lower))
+        }
+    }
+
     public init(disableTiling: Bool) {
-        self.displayInternal = ChatInputTextLegacyInternal()
+        let displayInternal = ChatInputTextLegacyInternal()
+        displayInternal.tracksReplacements = true
+        self.displayInternal = displayInternal
         self.measureInternal = ChatInputTextLegacyInternal()
         
         super.init(frame: CGRect(), textContainer: self.displayInternal.textContainer, disableTiling: disableTiling)
@@ -1312,7 +1420,11 @@ public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate,
 
     @objc public func textViewDidChange(_ textView: UITextView) {
         self.selectionChangedForEditedText = true
-                
+
+        if let replacement = (self.displayInternal as? ChatInputTextLegacyInternal)?.takeLastReplacement(), !self.appliesTextInPlace {
+            self.restoreReplacementFormatting(replacement)
+        }
+
         self.updateTextContainerInset()
         
         self.customDelegate?.chatInputTextNodeDidUpdateText()
@@ -1340,6 +1452,44 @@ public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate,
         return self.customDelegate?.chatInputTextNodeMenu(forTextRange: range, suggestedActions: suggestedActions)
     }
     
+    /// The composer's inline formatting, which a keyboard replacement keeps.
+    static let replacementFormattingKeys: [NSAttributedString.Key] = [
+        ChatTextInputAttributes.bold,
+        ChatTextInputAttributes.italic,
+        ChatTextInputAttributes.monospace,
+        ChatTextInputAttributes.strikethrough,
+        ChatTextInputAttributes.underline,
+        ChatTextInputAttributes.spoiler
+    ]
+
+    /// The keyboard's replacements (an autocorrection, an accepted prediction, the double-space period) go through
+    /// `-[UITextView replaceRangeWithTextWithoutClosingTyping:replacementText:]`, which asks no `shouldChangeTextIn` and
+    /// inserts the text with the replaced text's font but none of the composer's own keys, so the model, which reads
+    /// formatting from those keys alone, lost it (`HarnessLegacyAutocorrectFormattingTests`). A user's edit whose new text
+    /// came with no composer key at all takes the inline formatting that covered the whole text it replaced
+    /// (`ChatInputTextLegacyInternal.takeLastReplacement`). Typing and pasting bring the typing attributes, which carry
+    /// the keys, so they are left as they are (a plain paste over bold comes in bold either way,
+    /// `testAPlainPasteOverABoldWordComesInBold`).
+    private func restoreReplacementFormatting(_ replacement: (range: NSRange, formatting: [NSAttributedString.Key: Any])) {
+        let range = replacement.range
+        if range.length == 0 || range.location + range.length > self.textStorage.length {
+            return
+        }
+        var carriesComposerKey = false
+        self.textStorage.enumerateAttributes(in: range, options: [], using: { attributes, _, stop in
+            if attributes.keys.contains(where: { ChatTextInputAttributes.allAttributes.contains($0) }) {
+                carriesComposerKey = true
+                stop.pointee = true
+            }
+        })
+        if carriesComposerKey {
+            return
+        }
+        self.textStorage.beginEditing()
+        self.textStorage.addAttributes(replacement.formatting, range: range)
+        self.textStorage.endEditing()
+    }
+
     @objc public func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         guard let customDelegate = self.customDelegate else {
             return true

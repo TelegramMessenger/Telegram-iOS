@@ -29,6 +29,7 @@ swift_library(
         "//submodules/CalendarMessageScreen",
         "//submodules/CallListUI",
         "//submodules/ContactListUI:ContactListUI",
+        "//submodules/TelegramUI/Components/News/NewsFeedSupport",
         "//submodules/TelegramUI/Components/Chat/ChatAvatarNavigationNode",
         "//submodules/TelegramUI/Components/ChatControllerInteraction",
         "//submodules/ChatInterfaceState",

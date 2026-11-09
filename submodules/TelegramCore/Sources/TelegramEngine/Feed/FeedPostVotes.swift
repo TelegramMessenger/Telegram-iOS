@@ -1,7 +1,14 @@
 import Foundation
+import MtProtoKit
 import Postbox
 import SwiftSignalKit
 internal import TelegramApi
+
+#if TELEGRAM_NEWS_FEED_API
+func requestFeedPostVote(peer: Api.InputPeer, messageId: Int32, like: Bool, request: (NewsRPC<Api.Bool>) -> Signal<Api.Bool, MTRpcError>) -> Signal<Api.Bool, MTRpcError> {
+    return request(like ? Api.functions.feed.likePost(peer: peer, msgId: messageId) : Api.functions.feed.dislikePost(peer: peer, msgId: messageId))
+}
+#endif
 
 /// `feed.likePost` / `feed.dislikePost` for a stored post. A failure is logged and dropped: there is nothing to
 /// retry it against, and the next vote on the post replaces it on the server.
@@ -16,8 +23,7 @@ func _internal_voteFeedPost(account: Account, id: MessageId, like: Bool) -> Sign
             Logger.shared.log("ForYouFeed", "\(method) \(id): no peer")
             return .complete()
         }
-        let request = like ? Api.functions.feed.likePost(peer: inputPeer, msgId: id.id) : Api.functions.feed.dislikePost(peer: inputPeer, msgId: id.id)
-        return account.network.request(request)
+        return requestFeedPostVote(peer: inputPeer, messageId: id.id, like: like, request: { account.network.request($0) })
         |> `catch` { error -> Signal<Api.Bool, NoError> in
             Logger.shared.log("ForYouFeed", "\(method) \(id): \(error.errorDescription ?? "error")")
             return .complete()
@@ -28,7 +34,7 @@ func _internal_voteFeedPost(account: Account, id: MessageId, like: Bool) -> Sign
         }
     }
 #else
-    // The feed API is parked (layer 233 has none): nothing is sent.
+    // Parked (TELEGRAM_NEWS_FEED_API off): nothing is sent.
     return .complete()
 #endif
 }

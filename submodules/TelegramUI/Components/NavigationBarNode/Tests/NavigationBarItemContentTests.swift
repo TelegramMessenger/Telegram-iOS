@@ -113,6 +113,7 @@ final class NavigationBarItemContentTests: XCTestCase {
     func test_sentinels_mapToTheirIcons() {
         XCTAssertEqual(navigationBarButton(for: UIBarButtonItem(title: "___close", style: .plain, target: nil, action: nil)).content, .icon(imageName: "Navigation/Close"))
         XCTAssertEqual(navigationBarButton(for: UIBarButtonItem(title: "___clear", style: .plain, target: nil, action: nil)).content, .icon(imageName: "Chat/Context Menu/Delete"))
+        XCTAssertEqual(navigationBarButton(for: UIBarButtonItem(title: "___sort", style: .plain, target: nil, action: nil)).content, .icon(imageName: "Navigation/Sort"))
         XCTAssertEqual(navigationBarButton(for: UIBarButtonItem(title: "___done", style: .plain, target: nil, action: nil)).content, .icon(imageName: "Navigation/Done"))
     }
 

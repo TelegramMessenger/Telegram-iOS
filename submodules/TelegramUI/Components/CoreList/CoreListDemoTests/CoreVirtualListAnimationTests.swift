@@ -660,6 +660,8 @@ final class CoreVirtualListAnimationTests: XCTestCase {
         var onDidEndDragging: (() -> Void)?
         // Never consulted: this engine has no drag and therefore no release.
         var shouldStopScrollingOnRelease: ((CGFloat) -> Bool)?
+        // Never consulted: this engine has no pan.
+        var panShouldBegin: ((UIPanGestureRecognizer) -> Bool)?
         // This engine has no momentum.
         var isDecelerating: Bool { false }
         var onDidEndDecelerating: (() -> Void)?
@@ -1082,6 +1084,89 @@ final class CoreVirtualListAnimationTests: XCTestCase {
                 fixture.activeWindow.items.count + 1
             )
         }
+    }
+
+    /// A row that grows a lot in one animated self-update (a streamed reply whose last chunk is most of it) pushes the
+    /// rows after it past the loaded window by their settled positions, while their presented positions are still on
+    /// screen. They are carried until their position animation ends, not dropped at once.
+    func testAGrowingRowCarriesTheRowsItPushesOutOfTheWindow() throws {
+        let ids = Array(0..<40)
+        let fixture = VirtualListFixture(
+            viewport: CGSize(width: 390, height: 600),
+            items: reconcileItems(ids), preloadMargin: 200
+        )
+        XCTAssertEqual(try XCTUnwrap(fixture.renderedY(identity: 3)), 150, accuracy: 1e-6)
+
+        fixture.apply(reconcileItems(ids, firstHeight: 2000), duration: 4)
+
+        // Settled far below the window, presented where it was.
+        XCTAssertFalse(fixture.loadedIndices.contains(3))
+        XCTAssertEqual(try XCTUnwrap(fixture.renderedY(identity: 3)), 150, accuracy: 1)
+        fixture.advance(by: 2)
+        let midway = try XCTUnwrap(fixture.renderedY(identity: 3))
+        XCTAssertGreaterThan(midway, 150)
+        XCTAssertLessThan(midway, 2100)
+        fixture.advance(by: 3)
+        XCTAssertNil(fixture.renderedY(identity: 3))
+        XCTAssertTrue(fixture.crossingCarryIdentities.isEmpty)
+    }
+
+    /// The reverse: a row that shrinks a lot in one animated self-update pulls rows into the window from past its
+    /// edge. They slide in from where they were, not appear at their settled place in one frame.
+    func testAShrinkingRowSlidesInTheRowsItPullsIntoTheWindow() throws {
+        let ids = Array(0..<40)
+        let fixture = VirtualListFixture(
+            viewport: CGSize(width: 390, height: 600),
+            items: reconcileItems(ids, firstHeight: 2000), preloadMargin: 200
+        )
+        XCTAssertFalse(fixture.loadedIndices.contains(3))
+
+        fixture.apply(reconcileItems(ids), duration: 4)
+
+        XCTAssertTrue(fixture.loadedIndices.contains(3))
+        XCTAssertEqual(try XCTUnwrap(fixture.renderedY(identity: 3)), 2100, accuracy: 1)
+        fixture.advance(by: 2)
+        let midway = try XCTUnwrap(fixture.renderedY(identity: 3))
+        XCTAssertGreaterThan(midway, 150)
+        XCTAssertLessThan(midway, 2100)
+        fixture.advance(by: 3)
+        XCTAssertEqual(try XCTUnwrap(fixture.renderedY(identity: 3)), 150, accuracy: 1e-6)
+    }
+
+    /// A row growing on every frame (a streamed reply's reveal ticks, faster than a pass's animation) pushes rows out
+    /// of the window on most passes. Every row on screen before a pass is still drawn after it, carried when it left
+    /// the window; carries stay within the preload margin of the screen, so none is retargeted by every pass of the
+    /// stream, and none outlives it.
+    func testARowGrowingEveryFrameCarriesOnlyRowsOnScreen() throws {
+        let ids = Array(0..<60)
+        let viewportHeight: CGFloat = 600
+        let preloadMargin: CGFloat = 200
+        let fixture = VirtualListFixture(
+            viewport: CGSize(width: 390, height: viewportHeight),
+            items: reconcileItems(ids), preloadMargin: preloadMargin
+        )
+        var height: CGFloat = 50
+        var sawCarry = false
+        for pass in 0..<30 {
+            let onScreen = ids.dropFirst().filter { identity in
+                fixture.renderedY(identity: identity).map { $0 < viewportHeight && $0 + 50 > 0 } ?? false
+            }
+            height += 100
+            fixture.apply(reconcileItems(ids, firstHeight: height), duration: 0.3)
+            for identity in onScreen {
+                XCTAssertNotNil(fixture.renderedY(identity: identity), "row \(identity) vanished in pass \(pass)")
+            }
+            sawCarry = sawCarry || !fixture.crossingCarryIdentities.isEmpty
+            for identity in fixture.crossingCarryIdentities {
+                let y = try XCTUnwrap(fixture.renderedY(identity: identity))
+                XCTAssertLessThan(y, viewportHeight + preloadMargin, "carried row \(identity) far below the screen")
+                XCTAssertGreaterThan(y + 50, -preloadMargin, "carried row \(identity) far above the screen")
+            }
+            fixture.advance(by: 0.05)
+        }
+        XCTAssertTrue(sawCarry)
+        fixture.advance(by: 1)
+        XCTAssertTrue(fixture.crossingCarryIdentities.isEmpty)
     }
 
     private func reconcileItems(_ ids: [Int],

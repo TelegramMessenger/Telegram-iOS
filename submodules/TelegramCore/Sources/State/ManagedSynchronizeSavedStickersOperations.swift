@@ -65,7 +65,17 @@ private func withTakenOperation(postbox: Postbox, peerId: PeerId, tag: PeerOpera
         } |> switchToLatest
 }
 
-func managedSynchronizeSavedStickersOperations(accountPeerId: PeerId, postbox: Postbox, network: Network, revalidationContext: MediaReferenceRevalidationContext) -> Signal<Void, NoError> {
+/// On the core path (`stateManager` with the Lean sync core on) the entries go to the outbox's machine, each in order
+/// (M6b; the adder keeps one `.sync` pending, which ends on a definite answer there, A3); otherwise each runs here.
+func managedSynchronizeSavedStickersOperations(accountPeerId: PeerId, postbox: Postbox, network: Network, revalidationContext: MediaReferenceRevalidationContext, stateManager: AccountStateManager? = nil) -> Signal<Void, NoError> {
+    if let stateManager, stateManager.usesLeanSyncCore {
+        return syncCoreOutboxLoop(postbox: postbox, stateManager: stateManager, tag: .savedStickers, runner: SyncCoreOutboxRunner(pick: .oldest, run: { transaction, entries, _, attempt in
+            guard let entry = entries.first, let operation = entry.contents as? SynchronizeSavedStickersOperation else {
+                return .complete()
+            }
+            return synchronizeSavedStickers(transaction: transaction, accountPeerId: accountPeerId, postbox: postbox, network: network, revalidationContext: revalidationContext, operation: operation, once: attempt)
+        }))
+    }
     return Signal { _ in
         let tag: PeerOperationLogTag = OperationLogTags.SynchronizeSavedStickers
         
@@ -116,7 +126,7 @@ private enum SaveStickerError {
     case invalidReference
 }
 
-private func synchronizeSavedStickers(transaction: Transaction, accountPeerId: PeerId, postbox: Postbox, network: Network, revalidationContext: MediaReferenceRevalidationContext, operation: SynchronizeSavedStickersOperation) -> Signal<Void, NoError> {
+private func synchronizeSavedStickers(transaction: Transaction, accountPeerId: PeerId, postbox: Postbox, network: Network, revalidationContext: MediaReferenceRevalidationContext, operation: SynchronizeSavedStickersOperation, once: SyncCoreOutboxAttempt? = nil) -> Signal<Void, NoError> {
     switch operation.content {
         case let .add(id, accessHash, fileReference):
             guard let fileReference = fileReference else {
@@ -124,7 +134,7 @@ private func synchronizeSavedStickers(transaction: Transaction, accountPeerId: P
             }
             
             let saveSticker: (Data) -> Signal<Api.Bool, SaveStickerError> = { fileReference in
-                return network.request(Api.functions.messages.faveSticker(id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer(data: fileReference))), unfave: .boolFalse))
+                return requestRetryingTransientErrors(network.request(Api.functions.messages.faveSticker(id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer(data: fileReference))), unfave: .boolFalse)), once: once, logTag: "SynchronizeSavedStickers", describe: { "messages.faveSticker" })
                 |> mapError { error -> SaveStickerError in
                     if error.errorDescription.hasPrefix("FILEREF_INVALID") || error.errorDescription.hasPrefix("FILE_REFERENCE_") {
                         return .invalidReference
@@ -166,7 +176,7 @@ private func synchronizeSavedStickers(transaction: Transaction, accountPeerId: P
                 return .complete()
             }
         case let .remove(id, accessHash):
-            return network.request(Api.functions.messages.faveSticker(id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer())), unfave: .boolTrue))
+            return requestRetryingTransientErrors(network.request(Api.functions.messages.faveSticker(id: .inputDocument(.init(id: id, accessHash: accessHash, fileReference: Buffer())), unfave: .boolTrue)), once: once, logTag: "SynchronizeSavedStickers", describe: { "messages.faveSticker" })
                 |> `catch` { _ -> Signal<Api.Bool, NoError> in
                     return .single(.boolFalse)
                 }
@@ -174,6 +184,6 @@ private func synchronizeSavedStickers(transaction: Transaction, accountPeerId: P
                     return .complete()
             }
         case .sync:
-            return managedSavedStickers(postbox: postbox, network: network)
+            return managedSavedStickers(postbox: postbox, network: network, once: once)
     }
 }

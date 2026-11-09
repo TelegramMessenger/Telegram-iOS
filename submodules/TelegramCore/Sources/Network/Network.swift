@@ -917,6 +917,9 @@ public final class Network: NSObject {
     private let rustEngineWaitsForWebProxy: Atomic<Bool>
     let mainSession: NetworkEngineSession
     let requestService: NetworkEngineRequestService
+    /// Every request this network sends passes through it; closed once the account is gone (`closeForRemovedAccount`).
+    let requestGate = NetworkRequestGate()
+    private let accountRecordRemovalDisposable = MetaDisposable()
     let basePath: String
     private let mainSessionDelegate: NetworkMainSessionDelegate
     public let telemetry: NetworkTelemetry?
@@ -1217,6 +1220,7 @@ public final class Network: NSObject {
     
     deinit {
         self.livenessMonitor?.stop()
+        self.accountRecordRemovalDisposable.dispose()
         self.shouldKeepConnectionDisposable.dispose()
         self.isUserOnlineDisposable.dispose()
         self.webProxyCarrierDemandDisposable.dispose()
@@ -1286,6 +1290,36 @@ public final class Network: NSObject {
         self.loggedOut?()
     }
     
+    /// The account this network serves is gone (its record removed: logged out, here or remotely). Every request still
+    /// pending fails once with `NetworkRequestGate.closedError`, and every later one is refused and never completes, so
+    /// nothing waiting on this network keeps it, or the account's Postbox, alive (`NetworkRequestGate`). Never undone.
+    func closeForRemovedAccount() {
+        if self.requestGate.closed {
+            return
+        }
+        Logger.shared.log("Network", "the account is gone: pending requests fail, later ones are refused")
+        self.requestGate.close()
+    }
+
+    /// Closes this network (`closeForRemovedAccount`) once the record `id` leaves `accountManager`, after it was seen
+    /// there: removal is the account's definite end (`cleanupAccount` removes a logged-out record only after
+    /// `auth.logOut`, a remote logout at once). Kept by the network, so it lasts while anything still keeps the network,
+    /// whatever happens to the `Account`.
+    func closeWhenAccountRecordIsRemoved(accountManager: AccountManager<TelegramAccountManagerTypes>, id: AccountRecordId) {
+        let seen = Atomic<Bool>(value: false)
+        self.accountRecordRemovalDisposable.set((accountManager.accountRecords()
+        |> map { view -> Bool in
+            return view.records.contains(where: { $0.id == id })
+        }
+        |> distinctUntilChanged).start(next: { [weak self] present in
+            if present {
+                let _ = seen.swap(true)
+            } else if seen.with({ $0 }) {
+                self?.closeForRemovedAccount()
+            }
+        }))
+    }
+
     func addUpdateSink(_ sink: NetworkEngineUpdateSink) {
         self.mainSession.addUpdateSink(sink)
     }
@@ -1309,7 +1343,7 @@ public final class Network: NSObject {
             return shouldKeepConnection || shouldExplicitelyKeepWorkerConnections || (continueInBackground && shouldKeepBackgroundDownloadConnections)
         }
         |> distinctUntilChanged
-        return Download(queue: self.queue, engine: self.engine, datacenterId: datacenterId, isMedia: isMedia, isCdn: isCdn, context: self.context, masterDatacenterId: self.datacenterId, usageInfo: usageCalculationInfo(basePath: self.basePath, category: (tag as? TelegramMediaResourceFetchTag)?.statsCategory), shouldKeepConnection: shouldKeepWorkerConnection, isUserOnline: self.isUserOnline.get(), useRequestTimeoutTimers: self.useRequestTimeoutTimers)
+        return Download(queue: self.queue, engine: self.engine, requestGate: self.requestGate, datacenterId: datacenterId, isMedia: isMedia, isCdn: isCdn, context: self.context, masterDatacenterId: self.datacenterId, usageInfo: usageCalculationInfo(basePath: self.basePath, category: (tag as? TelegramMediaResourceFetchTag)?.statsCategory), shouldKeepConnection: shouldKeepWorkerConnection, isUserOnline: self.isUserOnline.get(), useRequestTimeoutTimers: self.useRequestTimeoutTimers)
     }
     
     private func worker(datacenterId: Int, isCdn: Bool, isMedia: Bool, tag: MediaResourceFetchTag?) -> Signal<Download, NoError> {
@@ -1374,7 +1408,8 @@ public final class Network: NSObject {
     
     func requestWithAdditionalInfo<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), info: NetworkRequestAdditionalInfo, tag: NetworkRequestDependencyTag? = nil, automaticFloodWait: Bool = true, onFloodWaitError: ((String) -> Void)? = nil) -> Signal<NetworkRequestResult<T>, MTRpcError> {
         let requestService = self.requestService
-        return Signal { [requestService] subscriber in
+        let requestGate = self.requestGate
+        return Signal { [requestService, requestGate] subscriber in
             let request = NetworkEngineRequest(
                 payload: data.1.makeData(),
                 metadata: WrappedRequestMetadata(metadata: WrappedFunctionDescription(data.0), tag: tag),
@@ -1414,13 +1449,14 @@ public final class Network: NSObject {
                 }
             )
             
-            return requestService.add(request)
+            return requestGate.add(request, to: requestService)
         }
     }
     
-    func request<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: NetworkRequestDependencyTag? = nil, automaticFloodWait: Bool = true, onFloodWaitError: ((String) -> Void)? = nil) -> Signal<T, MTRpcError> {
+    func request<T>(_ data: (FunctionDescription, Buffer, DeserializeFunctionResponse<T>), tag: NetworkRequestDependencyTag? = nil, automaticFloodWait: Bool = true, failOnServerErrors: Bool = false, onFloodWaitError: ((String) -> Void)? = nil) -> Signal<T, MTRpcError> {
         let requestService = self.requestService
-        return Signal { [requestService] subscriber in
+        let requestGate = self.requestGate
+        return Signal { [requestService, requestGate] subscriber in
             let request = NetworkEngineRequest(
                 payload: data.1.makeData(),
                 metadata: WrappedRequestMetadata(metadata: WrappedFunctionDescription(data.0), tag: tag),
@@ -1432,7 +1468,7 @@ public final class Network: NSObject {
                     return nil
                 },
                 options: NetworkEngineRequestOptions(),
-                shouldContinueAfterError: networkRequestErrorPolicy(automaticFloodWait: automaticFloodWait, onFloodWaitError: onFloodWaitError, failOnServerErrors: false),
+                shouldContinueAfterError: networkRequestErrorPolicy(automaticFloodWait: automaticFloodWait, onFloodWaitError: onFloodWaitError, failOnServerErrors: failOnServerErrors),
                 dependsOn: networkRequestDependency(tag: tag),
                 acknowledged: nil,
                 progress: nil,
@@ -1452,7 +1488,7 @@ public final class Network: NSObject {
                 }
             )
             
-            return requestService.add(request)
+            return requestGate.add(request, to: requestService)
         }
     }
     

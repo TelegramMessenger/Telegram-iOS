@@ -115,8 +115,14 @@ extension ChatControllerImpl {
             let listController = ChatListControllerImpl(context: self.context, location: kind.listLocation, controlsHistoryPreload: false, hideNetworkActivityStatus: true, previewing: false, enableDebugActions: false, isSideList: true)
             self.addChild(listController)
             var showsNewTopicButton = kind.showsNewTopicButton
-            if case .forum = kind {
+            switch kind {
+            case .forum:
                 showsNewTopicButton = (self.presentationInterfaceState.renderedPeer?.peer as? TelegramChannel)?.hasPermission(.createTopics) ?? false
+            case .botThreads:
+                // As the topics strip: only a bot whose forum the user manages lets them make topics.
+                showsNewTopicButton = (self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramUser)?.botInfo?.flags.contains(.forumManagedByUser) ?? false
+            case .savedMessages, .monoforum:
+                break
             }
             panel = ChatSideListPanelNode(kind: kind, listController: listController, presentationData: self.presentationData, showsNewTopicButton: showsNewTopicButton)
             panel.requestClose = { [weak self] in

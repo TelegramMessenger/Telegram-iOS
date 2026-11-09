@@ -1,21 +1,26 @@
-#if os(macOS)
 import Foundation
 import SwiftSignalKit
 import TgVoipWebrtc
 import TelegramCore
 import BroadcastPlayback
 
+// The broadcast player's fetches through the call's part source, as the controller reads them (BroadcastPlayback's
+// environment contract): the engine's status mapping (NetworkBroadcastPartSource), response times in seconds, an audio
+// part's endpoint → video channel map and length, unified parts as video channel 1 (as the engine asked them).
+// Completions come on the source's queue, possibly inside the call.
 public final class GroupCallBroadcastFetcher {
     private let source: BroadcastPartSource
 
-    init(source: BroadcastPartSource) {
+    public init(source: BroadcastPartSource) {
         self.source = source
     }
 
+    // The call's own source: the stream's DC, through TelegramCore.
     public convenience init(queue: Queue, audioStreamData: OngoingGroupCallContext.AudioStreamData) {
         self.init(source: NetworkBroadcastPartSource(queue: queue, engine: audioStreamData.engine, callId: audioStreamData.callId, accessHash: audioStreamData.accessHash, isExternalStream: audioStreamData.isExternalStream))
     }
 
+    // Listener format: the server's time; a stream: its newest part's `last_timestamp_ms`. 0 means no answer.
     public func edge(completion: @escaping (BroadcastEdgeOutcome) -> Void) -> Disposable {
         return self.source.requestTime(completion: { timestampMs in
             if timestampMs > 0 {
@@ -26,6 +31,7 @@ public final class GroupCallBroadcastFetcher {
         })
     }
 
+    // `data` is the part's bytes with `.data`, nil otherwise.
     public func load(_ request: BroadcastPartRequest, completion: @escaping (BroadcastPartOutcome, Data?) -> Void) -> Disposable {
         let subject: BroadcastPartSubject
         switch request.kind {
@@ -39,14 +45,12 @@ public final class GroupCallBroadcastFetcher {
         return self.source.requestPart(timestampMilliseconds: request.timestampMs, durationMilliseconds: BroadcastLivePosition.partDurationMs, subject: subject, completion: { part in
             switch part.status {
             case .success:
-                let data = part.oggData
+                let data = part.data
                 completion(.data(bytes: Int64(data.count), responseTimestamp: part.responseTimestamp, info: GroupCallBroadcastFetcher.info(for: request, data: data)), data)
             case .notReady:
                 completion(.notReady, nil)
             case .resyncNeeded:
                 completion(.resyncNeeded(responseTimestamp: part.responseTimestamp), nil)
-            @unknown default:
-                completion(.notReady, nil)
             }
         }, rejoinNeeded: {
             completion(.rejoinNeeded, nil)
@@ -64,6 +68,7 @@ public final class GroupCallBroadcastFetcher {
         }
     }
 
+    // What the controller reads from a loaded audio part: its video channel map and length. Other parts carry none.
     public static func info(for request: BroadcastPartRequest, data: Data) -> BroadcastPartInfo {
         guard case .audio = request.kind, !data.isEmpty else {
             return BroadcastPartInfo()
@@ -92,4 +97,3 @@ public final class GroupCallBroadcastFetcher {
         return BroadcastPartInfo(videoChannels: channels, audioDurationMs: Int(info.durationMs))
     }
 }
-#endif

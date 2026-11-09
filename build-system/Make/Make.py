@@ -327,7 +327,10 @@ class BazelCommandLine:
         print(subprocess.list2cmdline(combined_arguments))
         call_executable(combined_arguments)
 
-    def invoke_test(self, test_target='Tests/AllTests', test_filter=None):
+    def invoke_test(self, test_patterns, test_filter=None, test_jobs=None):
+        """Runs the tests `test_patterns` match (bazel target patterns; a `-` one subtracts), iOS and host (macOS) tests
+        in one run: only tests are built, and every test runs even after one failed to build or pass. `test_jobs`: at
+        most that many tests at once (bazel's default: one per core)."""
         combined_arguments = [
             self.build_environment.bazel_path
         ]
@@ -336,8 +339,11 @@ class BazelCommandLine:
 
         combined_arguments += ['--cache_test_results=no']
         combined_arguments += ['--test_output=errors']
+        combined_arguments += ['--build_tests_only']
+        combined_arguments += ['--keep_going']
+        if test_jobs is not None:
+            combined_arguments += ['--local_test_jobs={}'.format(test_jobs)]
 
-        combined_arguments += [test_target]
         if test_filter:
             combined_arguments += ['--test_filter={}'.format(test_filter)]
 
@@ -357,6 +363,9 @@ class BazelCommandLine:
             ]
 
         combined_arguments += self.configuration_args
+
+        # After `--`, so a subtracting pattern is not read as an option.
+        combined_arguments += ['--'] + list(test_patterns)
 
         print('TelegramBuild: running')
         print(subprocess.list2cmdline(combined_arguments))
@@ -698,6 +707,24 @@ def build(bazel, arguments):
         shutil.rmtree(artifacts_path + '/DSYMs')
 
 
+# What `Make.py test --suite` runs: bazel target patterns, iOS and host (macOS) tests together (`invoke_test`).
+TEST_SUITES = {
+    # Every test of the workspace (`.bazelignore` keeps vendored trees with Bazel files of their own out of `//...`).
+    # Wildcards skip `manual` tests.
+    'all': ['//...'],
+    # State sync: TelegramCore's tests on both paths (`Tests/StateSync`, the truth server's sessions), the Lean sync
+    # core's proofs (the world theorems, `ModelProofsTest`, which app builds do not check) and `#guard`s, and the Lean
+    # runtime. Run for every change to the core, `TelegramCore/Sources/State/`, `Tests/StateSync/` or the runtime.
+    'sync': [
+        '//submodules/TelegramCore:TelegramCoreTests',
+        '//submodules/TelegramCore:TelegramCoreTestsLeanSyncCore',
+        '//submodules/TelegramCore/SyncCore/...',
+        '//third-party/lean-runtime/...',
+    ],
+}
+TEST_SUITE_JOBS = 4
+
+
 def test(bazel, arguments):
     if PostboxImportCheck.run(os.getcwd()) != 0:
         sys.exit(1)
@@ -724,7 +751,12 @@ def test(bazel, arguments):
     bazel_command_line.set_configuration('debug_sim_arm64')
     bazel_command_line.set_build_number('10000')
 
-    bazel_command_line.invoke_test(test_target=arguments.target, test_filter=arguments.testFilter)
+    if arguments.target is not None:
+        bazel_command_line.invoke_test(test_patterns=[arguments.target], test_filter=arguments.testFilter)
+    else:
+        # A suite runs four tests at a time: each iOS test boots a simulator of its own, and at bazel's default (one per
+        # core) the simulators starve each other into timeouts.
+        bazel_command_line.invoke_test(test_patterns=TEST_SUITES[arguments.suite], test_filter=arguments.testFilter, test_jobs=TEST_SUITE_JOBS)
 
 
 def query(bazel, arguments):
@@ -952,15 +984,22 @@ if __name__ == '__main__':
 
     testParser = subparsers.add_parser(
         'test', help='''
-            Run all tests.
+            Run tests: a suite (default: every test), or one target.
             '''
     )
     add_project_and_build_common_arguments(testParser)
     testParser.add_argument(
+        '--suite',
+        choices=sorted(TEST_SUITES.keys()),
+        default='all',
+        help='The tests to run: all (default; every iOS and host test) or sync (state sync and the Lean sync core, for '
+             'any change to them).'
+    )
+    testParser.add_argument(
         '--target',
         type=str,
-        default='Tests/AllTests',
-        help='Bazel test target to run (default: Tests/AllTests, the full suite).'
+        default=None,
+        help='A bazel test target to run instead of a suite.'
     )
     testParser.add_argument(
         '--testFilter',

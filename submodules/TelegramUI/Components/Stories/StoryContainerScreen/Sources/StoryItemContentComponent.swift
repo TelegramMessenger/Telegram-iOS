@@ -477,7 +477,8 @@ final class StoryItemContentComponent: Component {
                         isConference: false,
                         beginWithVideo: false,
                         sharedAudioContext: nil,
-                        unmuteByDefault: false
+                        unmuteByDefault: false,
+                        isRtmpStream: liveStream.kind == .rtmp
                     )
                     self.mediaStreamCall = mediaStreamCall
                     

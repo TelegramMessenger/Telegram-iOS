@@ -1,6 +1,21 @@
-# widget-sandbox v0.5.0 (vendored)
+# widget-sandbox v0.6.1 (vendored)
 
-Taken from `~/build/widget-sandbox` at the tag **`v0.5.0`** (`3a7acf1`, 2026-10-30).
+Taken from `~/build/widget-sandbox` at the tag **`v0.6.1`** (`3acba1b`, 2026-11-06).
+- **v0.6.1:** a QuickJS security release: seven upstream memory-safety fixes (a RegExp deletion that ran freed
+  bytecode, reachable from widget JS, among them), pinned as TelegramMessenger/quickjs `1a402cb`. Our engine is
+  `third-party/quickjs-ng`, which tracks that fork and is merged at that commit (its VENDOR.md), so the fixes come
+  from there, not from here. From this tag: the `regexp-delete-recompile` attack and the version stamps.
+- **v0.6.0:** the limits for the launch, set from the client teams' stress-kit runs. At most 2000 nodes in the document
+  (`Node limit exceeded`), 4000 canvas commands per canvas in a task, 128 layout queries per task and 1000 ms of their
+  time, and at most 16 heavy boxes (a blurred box-shadow, a filter, a backdrop-filter, opacity below 1, or an animation
+  of one) of which 2 with backdrop-filter, which every renderer counts on its computed style
+  (`fixtures/paint-policy.json`, the rule `packages/core/src/shared/paint-policy.ts`); every task gets the whole 500 ms
+  slice, time past the quota a debt (`CpuBudget`); a renderer method call is an operation; `countCssRules` skips an
+  escaped character. `VERSION.json` names the release and the protocol, profile and SDK its glue and bundles share
+  (`gesture/twidget/version.h`, which `sdk_policy.h` now includes). The conformance set gains `auto/37`–`44` (the paint
+  limit runs and stops, the node cap), `auto/19` takes 4000 commands and `auto/33` passes the ops cap with scroll calls;
+  six `paint-*` attacks, `bot-demos/07-wallet`; the stress kit is version 2. How this client follows it is in the
+  message widgets guide and the runtime record ("Divergences from widget-sandbox v0.6.0").
 - **v0.5.0:** the wallet. A widget can pay (`TelegramWidget.wallet.sendTransaction`) or sign (`wallet.signData`)
   through Gram Wallet in TON Connect's formats, and `request(data, { wallet: true })` gives its bot the user's wallet;
   the gate's grant lets one wallet call follow the answer to a tap's call within 10 s. The policy's checks
@@ -32,7 +47,9 @@ Taken from `~/build/widget-sandbox` at the tag **`v0.5.0`** (`3a7acf1`, 2026-10-
 - **Earlier:** v0.1.3 made the payload zlib, gave vertical drags to the chat (decision G2) and added
   `TelegramWidget.setResizeAnchor` (decision R1).
 
-Profile, SDK and protocol stay version 1. The widgets client spec
+Profile, SDK and protocol stay version 1 (`VERSION.json`; this client ships none of upstream's bundles, so no stamp is
+checked: `VersionTests` instead fails when the vendored `version.h`, `sdk_policy.h`'s profile or the runtime's profile
+disagree with `VERSION.json`, a vendoring that mixes two tags). The widgets client spec
 (`docs/superpowers/specs/2026-10-19-message-widgets-v0.1.0-client-design.md`) follows v0.1.0, with this client's v0.1.1,
 v0.1.2 and v0.1.3 decisions in its later sections. The v0.2 decisions are in
 `docs/superpowers/specs/2026-10-26-message-widgets-v0.2-design.md`. The client's rules are in the message widgets guide
@@ -43,15 +60,17 @@ linger in the bundles: v0.1.1 split `visual/03, 05, 08, 09` into `-a` and `-b`; 
 replaced `visual/sdk/16-bot-edit` with `16-state-edit`.
 
 ```sh
-V=v0.5.0
+V=v0.6.1
 W=third-party/widget-sandbox
 X=$(mktemp -d)
 D=packages/desktop/sandbox
-git -C ~/build/widget-sandbox archive "$V" corpus packages/conformance packages/stress packages/core/profile.json \
+git -C ~/build/widget-sandbox archive "$V" VERSION.json corpus packages/conformance packages/stress packages/core/profile.json \
   packages/core/tests/fixtures/intl-cases.json packages/core/tests/fixtures/gesture-policy.json \
   packages/core/tests/fixtures/sdk-policy.json packages/core/tests/fixtures/cpu-budget.json \
+  packages/core/tests/fixtures/paint-policy.json \
   $D/include/twidget/gesture_policy.h $D/include/twidget/json.h $D/include/twidget/sdk_policy.h \
-  $D/include/twidget/cpu_budget.h $D/src/gesture_policy.cpp $D/src/sdk_policy.cpp $D/src/cpu_budget.cpp | tar -x -C "$X"
+  $D/include/twidget/cpu_budget.h $D/include/twidget/version.h $D/src/gesture_policy.cpp $D/src/sdk_policy.cpp \
+  $D/src/cpu_budget.cpp | tar -x -C "$X"
 rm -rf "$W/corpus" "$W/conformance" "$W/stress"
 cp -R "$X/corpus" "$W/corpus"
 C=$W/conformance; mkdir -p "$C/tools"
@@ -62,13 +81,13 @@ cp "$X/packages/conformance/tools/"{report,diff,png}.mjs "$C/tools/"
 S=$W/stress; mkdir -p "$S/tools"
 for f in widgets manifest.json run.schema.json CLIENTS.md README.md; do cp -R "$X/packages/stress/$f" "$S/"; done
 cp "$X/packages/stress/tools/report.mjs" "$S/tools/"
+cp "$X/VERSION.json" "$W/VERSION.json"
 cp "$X/packages/core/profile.json" "$W/profile/profile.json"
-cp "$X/packages/core/tests/fixtures/intl-cases.json" "$W/fixtures/intl-cases.json"
-cp "$X/packages/core/tests/fixtures/gesture-policy.json" "$W/fixtures/gesture-policy.json"
-cp "$X/packages/core/tests/fixtures/sdk-policy.json" "$W/fixtures/sdk-policy.json"
-cp "$X/packages/core/tests/fixtures/cpu-budget.json" "$W/fixtures/cpu-budget.json"
+for f in intl-cases gesture-policy sdk-policy cpu-budget paint-policy; do
+  cp "$X/packages/core/tests/fixtures/$f.json" "$W/fixtures/$f.json"
+done
 mkdir -p "$W/gesture/twidget"
-cp "$X/$D/include/twidget/"{gesture_policy.h,json.h,sdk_policy.h,cpu_budget.h} "$W/gesture/twidget/"
+cp "$X/$D/include/twidget/"{gesture_policy.h,json.h,sdk_policy.h,cpu_budget.h,version.h} "$W/gesture/twidget/"
 cp "$X/$D/src/"{gesture_policy.cpp,sdk_policy.cpp,cpu_budget.cpp} "$W/gesture/"
 rm -rf "$X"
 (cd submodules/TelegramUI/Components/MessageWidget/WidgetRuntime && python3 IDL/generate-profile-tables.py)
@@ -80,12 +99,16 @@ ratchet: `conformance_report.sh --record` retires checks a tag renamed (`Conform
 
 Taken:
 - `corpus/` (all of it):
-  - `attacks/`: 113 pages and `mem-cap-probe.js`. v0.2.0 added the five `request-*` pages, v0.2.2
+  - `attacks/`: 120 pages and `mem-cap-probe.js`. v0.2.0 added the five `request-*` pages, v0.2.2
     `haptic-timer-buzz`, v0.3.0 five from the tweb audit (`activation-pointer-capture`, `activation-touch-swipe`,
-    `css-light-dark-url`, `mem-huge-bitmaps`, `timer-id-reuse`), and v0.5.0 three on the wallet (`wallet-no-activation`,
-    `wallet-forged-wire`, `wallet-grant-reuse`). TEST FIXTURES ONLY, never in an app bundle.
+    `css-light-dark-url`, `mem-huge-bitmaps`, `timer-id-reuse`), v0.5.0 three on the wallet (`wallet-no-activation`,
+    `wallet-forged-wire`, `wallet-grant-reuse`), v0.6.0 six on the paint limit (`paint-*`, each stopped by it), and
+    v0.6.1 `regexp-delete-recompile` (the RegExp deletion fix; `RenderCorpusTests` checks that the replace used the
+    recompiled pattern).
+    TEST FIXTURES ONLY, never in an app bundle.
   - `bot-demos/` (v0.3.0): an order, a poll, an RSVP, tic-tac-toe, a ticker and a reaction, built as bots build them;
-    `auto/28`–`30` reproduce their renderer patterns.
+    `auto/28`–`30` reproduce their renderer patterns. v0.6.0's `07-wallet`: the Gram Wallet test on mainnet (its bot is
+    not in the repository).
   - `common/` and `compat/`.
   - `defaults/` (v0.1.1): six widgets with little or no CSS, the examples a widget that should look native starts from.
   - `generated/`.
@@ -104,13 +127,14 @@ Taken:
   Tests read it through `:WidgetCorpus` and `:CorpusFiles`, the DEBUG app's corpus insertion through
   `:WidgetCorpusBundle` (attacks excluded).
 - `conformance/` from `packages/conformance/`:
-  - the 60 `auto/` widgets (v0.3.0 added `28`–`35`: three renderer patterns and five stop tests, which name the stop's
+  - the 68 `auto/` widgets (v0.3.0 added `28`–`35`: three renderer patterns and five stop tests, which name the stop's
     reason in the manifest's `stops`; v0.4.0 `36-safe-area`, whose manifest entry carries the `safeArea` its runner
-    passes), the 21 `visual/` widgets (v0.4.0: `17-time-corner`, with its `safeArea`) and the 26 `visual/sdk/` ones,
+    passes; v0.6.0 `37-paint-counted`, which must run, and the stop tests `38`–`43-stop-paint-*` and `44-stop-nodes`),
+    the 21 `visual/` widgets (v0.4.0: `17-time-corner`, with its `safeArea`) and the 26 `visual/sdk/` ones,
     with their README;
   - `refs/`: stage crops and the reference pictures posted beside the visual widgets, drawn on the bubble's colour
     since v0.1.1;
-  - `channel.json`: the 114 posts in order, each with its `message` spec, plus the `bot` table (v0.2.1); since v0.4.0
+  - `channel.json`: the 122 posts in order, each with its `message` spec, plus the `bot` table (v0.2.1); since v0.4.0
     a widget the client draws its time over is posted twice, `withoutCaption` and `captionAbove`;
   - `manifest.json` (tests carry `message` and `bot` since v0.2.1), `catalogue.json`,
   `run.schema.json`, `CLIENTS.md`, `README.md` and `tools/{report,diff,png}.mjs` (the report; Node ≥ 18, no
@@ -125,8 +149,9 @@ Taken:
 
 - `gesture/twidget/cpu_budget.h`, `gesture/cpu_budget.cpp` from `packages/desktop/sandbox` and
   `fixtures/cpu-budget.json` from `packages/core/tests/fixtures`: the CPU quota policy (a sliding window of ten
-  buckets, the slice, the floor, the layout-query budget, the modelled op cost), one of four line-for-line copies
-  checked against the shared fixture. WidgetRuntime's event loop decides every step with it, for the JS quota and the
+  buckets, the slice every task gets whole and the debt past the quota since v0.6.0, the layout-query limit
+  `queryLimitHit` / `queryLimitReason`, the modelled op cost), one of four line-for-line copies checked against the
+  shared fixture (`used` and `queries` steps since v0.6.0). WidgetRuntime's event loop decides every step with it, for the JS quota and the
   main-thread window; `CpuBudgetTests` runs the fixture.
 
 - `profile/profile.json` from `packages/core/profile.json`: profile 1's definition, the data its tables come from. Data,
@@ -179,6 +204,11 @@ Taken:
   share): who gets a press, the claim from `touch-action` (`claimOf`), the `GestureArbiter` and its thresholds.
   `:GesturePolicy` is what WidgetRuntime's `TapState` runs; `:GesturePolicyTests` is upstream's
   `gesture_policy_shared_fixture` over the fixture (`gesture/GesturePolicyTests.cpp`, ours around it).
+- `VERSION.json` and `gesture/twidget/version.h` (v0.6.0): the release and its protocol, profile and SDK;
+  `sdk_policy.h` takes its `PROFILE_VERSION` from `version.h`. `:VersionJSON` for WidgetRuntime's `VersionTests`.
+- `fixtures/paint-policy.json` (v0.6.0): the heavy-box rule's contract (`packages/core/src/shared/paint-policy.ts`, of
+  which upstream has no C++ copy: every renderer counts on its own computed style). WidgetRuntime's port
+  (`Sources/Render/PaintPolicy`) runs every entry in `PaintPolicyTests`, through `:PaintPolicyFixture`.
 - The shared SDK policy, unedited: `gesture/twidget/sdk_policy.h` and `gesture/sdk_policy.cpp` (the C++ copy of
   `packages/core/src/shared/sdk-policy.ts`) and `fixtures/sdk-policy.json` (its four copies' fixture).
   - `:SdkPolicy` is what WidgetRuntime runs:
@@ -199,12 +229,13 @@ The previous vendoring (the corpus at side-branch commit 1144002 and the old run
 differed from v0.1.0 in 216 of the files both share, and the bundles (`WidgetJS/`, Chart.js and D3) were used by
 nothing once the old runtime was deleted. Profile 1 bundles no libraries (`P1-libs`).
 
-**The host's limits are upstream's** (since 2026-10-30; the user: "move closer to the upstream", exact parity).
-`WidgetRuntime` runs `LIMIT_DEFAULTS` on the widget thread's CPU clock: a 500 ms slice per task, the JS quota of 300 ms
-per 1000 ms window and the 100 ms main-thread window through the vendored `CpuBudget`, 100 ms of layout queries per
-task, and the wall backstop max(10 × slice, 5 s) (`wr::CpuLimits`, `wr::Runtime`, `wr::EventLoop`). The work units it
-ran on from 2026-10-15 are gone. What still differs: our renderer's flushes are measured but charged to no window
-(upstream's renderer is the browser's; only the layout queries' time and the modelled op cost reach it); a follow-up
-task gets a slice of its own rather than its delivery's, so a chain rooted in a boot, event or visibility step is not
-deferred by the quota (a core drain and the boot's loop stop once a slice is spent); and native builtins are not interruptible, as
-in every QuickJS client of upstream's.
+**The host's limits are upstream's** (since 2026-10-30; the user: "move closer to the upstream", exact parity; v0.6.0's
+since 2026-11-02). `WidgetRuntime` runs `LIMIT_DEFAULTS` on the widget thread's CPU clock: every task's 500 ms slice,
+the JS quota of 300 ms per 1000 ms window with its debt and the 100 ms main-thread window through the vendored
+`CpuBudget`, 128 layout queries per task and 1000 ms of their time, and the wall backstop max(10 × slice, 5 s)
+(`wr::CpuLimits`, `wr::Runtime`, `wr::EventLoop`). The work units it ran on from 2026-10-15 are gone. What still
+differs: our renderer's flushes are measured but charged to no window (upstream's renderer is the browser's; only the
+layout queries' time and the modelled op cost reach it); a follow-up task gets a slice of its own rather than its
+delivery's, so a chain rooted in a boot, event or visibility step is not deferred by the quota (a core drain and the
+boot's loop stop once a slice is spent); and native builtins are not interruptible, as in every QuickJS client of
+upstream's. The runtime record lists v0.6.0's own divergences.
