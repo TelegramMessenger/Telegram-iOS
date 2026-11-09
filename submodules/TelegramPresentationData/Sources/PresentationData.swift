@@ -546,19 +546,33 @@ private func automaticThemeShouldSwitch(_ settings: AutomaticThemeSwitchSetting,
     }
 }
 
-public func automaticEnergyUsageShouldBeOnNow(settings: MediaAutoDownloadSettings) -> Bool {
-    if settings.energyUsageSettings.activationThreshold <= 4 {
+// The percentage iOS shows for a UIDevice.batteryLevel (0...1, or -1 when unknown): rounded, never truncated,
+// which in Float arithmetic would turn 0.53 into 52.
+public func batteryPercentage(level: Float) -> Int? {
+    if level < 0.0 {
+        return nil
+    }
+    return Int((level * 100.0).rounded())
+}
+
+// Automatic power saving goes by the percentage the user sees, not the raw level: 0.153 shows as 15%, which a
+// threshold of 15% must catch.
+public func automaticEnergyUsageShouldBeOn(activationThreshold: Int32, batteryLevel: Float) -> Bool {
+    if activationThreshold <= 4 {
         return false
-    } else if settings.energyUsageSettings.activationThreshold >= 96 {
+    } else if activationThreshold >= 96 {
         return true
     } else {
-        let batteryLevel = UIDevice.current.batteryLevel
-        if batteryLevel < 0.0 {
-            return false
+        if let percentage = batteryPercentage(level: batteryLevel) {
+            return percentage <= Int(activationThreshold)
         } else {
-            return batteryLevel <= Float(settings.energyUsageSettings.activationThreshold) / 100.0
+            return false
         }
     }
+}
+
+public func automaticEnergyUsageShouldBeOnNow(settings: MediaAutoDownloadSettings) -> Bool {
+    return automaticEnergyUsageShouldBeOn(activationThreshold: settings.energyUsageSettings.activationThreshold, batteryLevel: UIDevice.current.batteryLevel)
 }
 
 public func automaticEnergyUsageShouldBeOn(settings: MediaAutoDownloadSettings) -> Signal<Bool, NoError> {
