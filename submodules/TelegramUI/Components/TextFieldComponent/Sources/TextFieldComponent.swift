@@ -173,6 +173,9 @@ public final class TextFieldComponent: Component {
     public let present: (ViewController) -> Void
     public let paste: (PasteData) -> Void
     public let returnKeyAction: (() -> Void)?
+    /// For a field whose Return types a new line (no `returnKeyAction`): what a hardware ⌘Return does. Setting it also
+    /// makes a plain hardware Return type a new line, which the text view's Return key command would otherwise swallow.
+    public let commandReturnKeyAction: (() -> Void)?
     public let backspaceKeyAction: (() -> Void)?
     
     public init(
@@ -206,6 +209,7 @@ public final class TextFieldComponent: Component {
         present: @escaping (ViewController) -> Void,
         paste: @escaping (PasteData) -> Void,
         returnKeyAction: (() -> Void)? = nil,
+        commandReturnKeyAction: (() -> Void)? = nil,
         backspaceKeyAction: (() -> Void)? = nil
     ) {
         self.context = context
@@ -236,6 +240,7 @@ public final class TextFieldComponent: Component {
         self.present = present
         self.paste = paste
         self.returnKeyAction = returnKeyAction
+        self.commandReturnKeyAction = commandReturnKeyAction
         self.backspaceKeyAction = backspaceKeyAction
         self.autocapitalizationType = autocapitalizationType
         self.autocorrectionType = autocorrectionType
@@ -628,6 +633,14 @@ public final class TextFieldComponent: Component {
             }
             if let returnKeyAction = component.returnKeyAction {
                 returnKeyAction()
+                return false
+            }
+            if let commandReturnKeyAction = component.commandReturnKeyAction {
+                if modifierFlags.contains(.command) {
+                    commandReturnKeyAction()
+                } else {
+                    self.textView.insertText("\n")
+                }
                 return false
             }
             return true
