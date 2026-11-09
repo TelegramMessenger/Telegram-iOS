@@ -2975,7 +2975,7 @@ final class ShareWithPeersScreenComponent: Component {
 //                navigationHeight += 16.0
 //            }
             
-            let topInset: CGFloat
+            var topInset: CGFloat
             if environment.inputHeight != 0.0 || !self.navigationTextFieldState.text.isEmpty {
                 topInset = 0.0
             } else {
@@ -3296,7 +3296,21 @@ final class ShareWithPeersScreenComponent: Component {
             }
                         
             let itemContainerSize = CGSize(width: itemsContainerWidth, height: availableSize.height)
-            let itemLayout = ItemLayout(style: itemLayoutStyle, containerSize: itemContainerSize, containerInset: containerInset, bottomInset: footersTotalHeight, topInset: topInset, sideInset: sideInset, navigationHeight: navigationHeight, sections: sections)
+            var contentBottomInset = footersTotalHeight
+            if hasCategories && sections.contains(where: { $0.id == 0 }) {
+                // The space updateScrolling() leaves after the "post as" section, so the content height reaches the last footer.
+                contentBottomInset += 24.0
+            }
+            var itemLayout = ItemLayout(style: itemLayoutStyle, containerSize: itemContainerSize, containerInset: containerInset, bottomInset: contentBottomInset, topInset: topInset, sideInset: sideInset, navigationHeight: navigationHeight, sections: sections)
+            if case .stories = component.stateContext.subject {
+                // The resting height above is an estimate that can fall short of the content (a short or zoomed screen,
+                // longer footers): the sheet rises until its content ends above the bottom panel, or reaches the top.
+                let fittingTopInset = max(0.0, availableSize.height - bottomPanelHeight - bottomPanelInset - containerInset - itemLayout.contentHeight)
+                if topInset > fittingTopInset {
+                    topInset = fittingTopInset
+                    itemLayout.topInset = topInset
+                }
+            }
             let previousItemLayout = self.itemLayout
             self.itemLayout = itemLayout
             
