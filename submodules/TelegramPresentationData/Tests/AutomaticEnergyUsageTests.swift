@@ -7,12 +7,12 @@ import TelegramPresentationData
 final class AutomaticEnergyUsageTests: XCTestCase {
     func testTurnsOnBelowTheThreshold() {
         XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.14))
-        // 0.144 shows as 14%.
+        // 0.144 rounds to 14%.
         XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.144))
     }
 
     func testStaysOffAtTheThreshold() {
-        // 0.146, 0.15 and 0.153 all show as 15%, which is not below 15%.
+        // 0.146, 0.15 and 0.153 all round to 15%, which is not below 15%.
         XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.146))
         XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.15))
         XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.153))
@@ -20,7 +20,7 @@ final class AutomaticEnergyUsageTests: XCTestCase {
     }
 
     func testStaysOffAboveTheThreshold() {
-        // 0.157 shows as 16%.
+        // 0.157 rounds to 16%.
         XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.157))
         XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 15, batteryLevel: 0.16))
     }
@@ -34,7 +34,7 @@ final class AutomaticEnergyUsageTests: XCTestCase {
         XCTAssertTrue(automaticEnergyUsageShouldBeOn(activationThreshold: 44, batteryLevel: 0.41))
     }
 
-    // iOS 17+ rounds UIDevice.batteryLevel to 5% steps, so a shown 43% arrives as 0.45: the decision can only go
+    // iOS 17+ rounds UIDevice.batteryLevel to 5% steps, so a status bar 43% arrives as 0.45: the decision can only go
     // by that.
     func testFivePercentQuantisedLevels() {
         XCTAssertFalse(automaticEnergyUsageShouldBeOn(activationThreshold: 44, batteryLevel: 0.45))

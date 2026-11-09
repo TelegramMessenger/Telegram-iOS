@@ -556,10 +556,11 @@ public func batteryPercentage(level: Float) -> Int? {
 }
 
 // Automatic power saving turns on when the battery percentage is below the threshold, as the setting says ("When
-// Below N%"): at 43% for "When Below 44%", not at 44%.
+// Below N%"): at a reported 43% for "When Below 44%", not at 44%.
 // iOS 17+ rounds batteryLevel to 5% steps (a status bar 43% arrives as 0.45) and nothing public reports it finer,
-// so the decision can only go by the step: a threshold that is a multiple of 5, such as the default 15%, turns on
-// at a reported 10% (a status bar of about 8-12%), never while the status bar may still show 15% or more.
+// so the decision can only go by the step below the threshold: a threshold that is a multiple of 5, such as the
+// default 15%, turns on at a reported 10%, never while the status bar may still show 15% or more; any other
+// threshold can be up to 2 points off the status bar either way.
 public func automaticEnergyUsageShouldBeOn(activationThreshold: Int32, batteryLevel: Float) -> Bool {
     if activationThreshold <= 4 {
         return false
