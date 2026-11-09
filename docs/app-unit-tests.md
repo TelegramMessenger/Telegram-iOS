@@ -69,6 +69,12 @@ the chat's translation off as it always did.
 placement of the icons before a chat header's title: a secret chat's lock next to the name, and a third-party
 verification icon to the left of the lock, never on top of it.
 
+`//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend:ChatHistoryListViewBackendTests` drives the real
+CoreList chat backend (`CoreListChatHistoryBackend`, through `chatHistoryTransaction`) with rows whose nodes are bare
+`ChatMessageItemView` subclasses, built synchronously as the chat's are. It pins which rows are told they arrived
+(`animateArrival`, from which a received dice rolls): those inserted at the newest edge in an animated pass, never a
+chat's first population, older history loading in, or an unanimated pass.
+
 `//submodules/TelegramUI/Components/InteractiveTextComponent:InteractiveTextComponentTests` covers
 `InteractiveTextNode`'s layout of a truncated line (a story caption's "Show more", a collapsed quote): custom emoji
 past the cut are not laid out, the last one before it keeps its own place, and a link's highlight across the cut starts

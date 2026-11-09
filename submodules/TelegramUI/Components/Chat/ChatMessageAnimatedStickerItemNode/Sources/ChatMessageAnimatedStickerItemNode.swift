@@ -3083,6 +3083,18 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
         
         self.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
         
+        self.rollReceivedDice()
+    }
+    
+    override public func animateArrival() {
+        super.animateArrival()
+        
+        self.rollReceivedDice()
+    }
+    
+    /// A received dice shows its final face from `setupItem`; one that comes in while the chat is open rolls to it
+    /// instead.
+    private func rollReceivedDice() {
         if let telegramDice = self.telegramDice, let item = self.item, item.message.effectivelyIncoming(item.context.account.peerId) {
             if let value = telegramDice.value, value != 0 {
                 if let diceNode = self.animationNode as? ManagedDiceAnimationNode {

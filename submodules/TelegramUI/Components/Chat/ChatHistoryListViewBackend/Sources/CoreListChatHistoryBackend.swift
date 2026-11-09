@@ -1381,6 +1381,14 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             self.coreList.animateInsertedBlock(identities: arrivingStableIds,
                                                origin: .beforeBlock,
                                                transition: transition)
+            // What `animateInsertion` does besides the slide is the message's own, and some of it is no
+            // animation of the row at all: a received dice rolls to its value from there, and shows its
+            // final face on every other path. So the arriving rows are told, on the passes ListViewImpl
+            // would call it on (animated ones). Their nodes are built by now, inside `applyChanges`; a pass
+            // CoreList deferred for re-entrancy has not built them, and its rows are not told.
+            if !transition.isImmediate {
+                self.notifyArrivals(Set(arrivingStableIds))
+            }
         }
 
         // Transaction end is where programmatic movement is reported: setOffset / applyShift /
@@ -1428,6 +1436,15 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     /// fast send, which is what `.RequestItemInsertionAnimations` names — there the send morph is
     /// already carrying the bubble out of the input field, and it is the same flag that suppresses
     /// `animatesInsertions` a few lines above, for the same reason.
+    private func notifyArrivals(_ stableIds: Set<AnyHashable>) {
+        for entry in self.coreList.loadedItemEntries {
+            guard let hostView = entry.view as? CoreListNodeHostView, stableIds.contains(AnyHashable(hostView.stableId)) else {
+                continue
+            }
+            (hostView.itemNode as? ChatMessageItemView)?.animateArrival()
+        }
+    }
+
     private func arrivingBlockStableIds(
         deleteIndices: [ListViewDeleteItem],
         insertIndicesAndItems: [ChatHistoryListViewInsertItem],
@@ -2067,7 +2084,8 @@ private final class CoreListEntryItem: CoreListItem {
     }
 
     func view() -> UIView & CoreListItemView {
-        return CoreListNodeHostView(listItem: self.listItem,
+        return CoreListNodeHostView(stableId: self.stableId,
+                                    listItem: self.listItem,
                                     neighbors: self.neighbors,
                                     leftInset: self.leftInset,
                                     rightInset: self.rightInset,
@@ -2100,6 +2118,7 @@ private final class CoreListEntryItem: CoreListItem {
 
     func apply(to view: UIView & CoreListItemView, transition: CoreListTransition) {
         (view as? CoreListNodeHostView)?.setListItem(self.listItem,
+                                                     stableId: self.stableId,
                                                      neighbors: self.neighbors,
                                                      leftInset: self.leftInset,
                                                      rightInset: self.rightInset,
@@ -2109,6 +2128,8 @@ private final class CoreListEntryItem: CoreListItem {
 
 // Hosts a ListViewItemNode's view inside CoreVirtualListView
 private final class CoreListNodeHostView: UIView, CoreListItemView {
+    /// The entry this view shows, by the backend's key: what tells the backend which views are a pass's arrivals.
+    fileprivate private(set) var stableId: UInt64
     private var listItem: ListViewItem
     private var neighbors: ListViewItemNeighbors
     fileprivate private(set) var itemNode: ListViewItemNode?
@@ -2134,7 +2155,8 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
     private var leftInset: CGFloat
     private var rightInset: CGFloat
 
-    init(listItem: ListViewItem, neighbors: ListViewItemNeighbors, leftInset: CGFloat, rightInset: CGFloat, rotated: Bool, backend: CoreListChatHistoryBackend?) {
+    init(stableId: UInt64, listItem: ListViewItem, neighbors: ListViewItemNeighbors, leftInset: CGFloat, rightInset: CGFloat, rotated: Bool, backend: CoreListChatHistoryBackend?) {
+        self.stableId = stableId
         self.listItem = listItem
         self.neighbors = neighbors
         self.leftInset = leftInset
@@ -2176,10 +2198,12 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func setListItem(_ item: ListViewItem,
+                     stableId: UInt64,
                      neighbors: ListViewItemNeighbors,
                      leftInset: CGFloat,
                      rightInset: CGFloat,
                      transition: CoreListTransition) {
+        self.stableId = stableId
         self.listItem = item
         self.neighbors = neighbors
         self.leftInset = leftInset
