@@ -678,7 +678,8 @@ when the message is sent — a separate send-path change.
   flag, and arrives expanded. Closing that needs a server-side
   `pageBlockBlockquoteBlocks flags:# collapsed:flags.0?true`. Only a collapsed quote the entity set
   cannot express (an author line, nested structure) reaches that path: a collapsed quote of flat text is
-  entity-expressible, so the composer stays on the legacy field and sends it as text +
+  entity-expressible, so collapsing it does not latch the dual-field composer to the native editor, and
+  either editor sends it as text +
   `.BlockQuote(isCollapsed: true)`, which keeps the fold at any line count (`CollapsedQuoteSendRouteTests`).
 - **Custom-emoji `enableAnimation`** has no `RichText` carrier, so it canonicalizes to `true` on the reverse
   (re-derived at decoration; pinned by `test_customEmoji_enableAnimationFalse`).

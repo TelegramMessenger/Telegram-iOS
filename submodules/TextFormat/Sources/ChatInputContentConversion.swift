@@ -361,7 +361,8 @@ public func chatInputRuns(fromAttributedString attributedText: NSAttributedStrin
 /// `.block(quote, isCollapsed: true)` still on it, where the composer's collapse toggle removes it. Read as
 /// is, it is a second quote nested in the collapsed one, which the entity set cannot express. Only a
 /// COLLAPSED quote attribute is the quote itself: a nested quote's body arrives expanded (a nested collapsed
-/// quote is its own `.collapsedBlock`), and a code block keeps its attribute.
+/// quote is its own `.collapsedBlock`), and a code block keeps its attribute. Content already stored in the
+/// structural form (`ChatInputContent`) does not pass through here.
 private func collapsedBlockBody(_ content: NSAttributedString) -> NSAttributedString {
     let result = NSMutableAttributedString(attributedString: content)
     content.enumerateAttribute(ChatTextInputAttributes.block, in: NSRange(location: 0, length: content.length), options: []) { value, range, _ in
