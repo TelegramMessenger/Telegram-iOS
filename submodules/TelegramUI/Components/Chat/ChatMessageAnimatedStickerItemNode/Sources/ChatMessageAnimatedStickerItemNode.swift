@@ -167,10 +167,12 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
     private var forceStopAnimations = false
     
     // A dice's rolls besides the one a sent dice makes to the server's value (`ChatDiceRollPolicy`): whether it is on
-    // screen, to roll each time it comes on, the appearance whose roll is pending, and whether the last roll was such a
-    // replay, which must not set off the sent dice's win effect again.
+    // screen, to roll each time it comes on, the appearance whose roll is pending, the roll that stopped sticker
+    // animations held back, to play once they resume, and whether the last roll was such a replay, which must not set
+    // off the sent dice's win effect again.
     private var diceIsOnScreen = false
     private var diceAppearance = 0
+    private var diceHeldBackRoll: ChatDiceRollTrigger?
     private var isReplayingDice = false
     
     private var hapticFeedback: HapticFeedback?
@@ -674,9 +676,9 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
         
         let isPlaying = self.visibilityStatus == true && !self.forceStopAnimations
         
-        // On screen, not in focus: closing a sheet or the media viewer over the chat is no appearance. A roll draws on
-        // the main thread, so it waits for the dice to stay on screen a moment, which a dice a fast scroll only passes
-        // does not.
+        // The edge is the dice coming on screen, not the chat regaining focus: closing a sheet or the media viewer over
+        // the chat is no appearance. A roll draws on the main thread, so it waits for the dice to stay on screen a
+        // moment, which a dice a fast scroll only passes does not.
         if self.telegramDice != nil, self.diceIsOnScreen != (self.visibilityStatus == true) {
             self.diceIsOnScreen = self.visibilityStatus == true
             self.diceAppearance += 1
@@ -806,8 +808,15 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
     }
     
     override public func updateStickerSettings(forceStopAnimations: Bool) {
+        let resumed = self.forceStopAnimations && !forceStopAnimations
         self.forceStopAnimations = forceStopAnimations
         self.updateVisibility()
+        
+        // A dice that came in or on screen while they were stopped (a sheet over the chat) rolls now, once.
+        if resumed, self.diceIsOnScreen, let trigger = self.diceHeldBackRoll {
+            self.diceHeldBackRoll = nil
+            self.rollDice(trigger)
+        }
     }
     
     private var absoluteRect: (CGRect, CGSize)?
@@ -3136,9 +3145,14 @@ public class ChatMessageAnimatedStickerItemNode: ChatMessageItemView {
         } else {
             return
         }
-        guard ChatDiceRollPolicy.shouldRoll(trigger, value: value, isIncoming: item.message.effectivelyIncoming(item.context.account.peerId), isAnimating: isAnimating, animationsStopped: self.forceStopAnimations) else {
+        let isIncoming = item.message.effectivelyIncoming(item.context.account.peerId)
+        guard ChatDiceRollPolicy.shouldRoll(trigger, value: value, isIncoming: isIncoming, isAnimating: isAnimating, animationsStopped: self.forceStopAnimations) else {
+            if self.forceStopAnimations, ChatDiceRollPolicy.shouldRoll(trigger, value: value, isIncoming: isIncoming, isAnimating: isAnimating, animationsStopped: false) {
+                self.diceHeldBackRoll = trigger
+            }
             return
         }
+        self.diceHeldBackRoll = nil
         self.isReplayingDice = true
         if let diceNode = self.animationNode as? ManagedDiceAnimationNode {
             diceNode.setState(.rolling)

@@ -15,7 +15,8 @@ public enum ChatDiceRollTrigger {
 /// is on screen; a dice rolls once each time it comes on screen, since a looping roll keeps landing on the same value.
 ///
 /// A sent dice has no value until the server's arrives and rolls from `.rolling` to it on its own, so nothing here starts
-/// it; nor does anything start a roll over one that is still running.
+/// it; nor does anything start a roll over one that is still running. A roll held back only by stopped sticker
+/// animations is the item node's to play once they resume.
 public enum ChatDiceRollPolicy {
     /// Product choices (#206): a dice rolls each time it comes on screen, not only when it arrives, and a tap replays it
     /// besides showing the dice tooltip.
