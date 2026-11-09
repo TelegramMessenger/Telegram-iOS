@@ -1384,9 +1384,12 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             // What `animateInsertion` does besides the slide is the message's own, and some of it is no
             // animation of the row at all: a received dice rolls to its value from there, and shows its
             // final face on every other path. So the arriving rows are told, on the passes ListViewImpl
-            // would call it on (animated ones). Their nodes are built by now, inside `applyChanges`; a pass
-            // CoreList deferred for re-entrancy has not built them, and its rows are not told.
-            if !transition.isImmediate {
+            // calls it on: those that animate their insertions (ListView.swift:2126). Not on any animated
+            // pass: going down to the newest messages from further up arrives here too, on an animated
+            // scroll, and the messages it brings in were already in the chat. Their nodes are built by now,
+            // inside `applyChanges`; a pass CoreList deferred for re-entrancy has not built them, and its
+            // rows are not told.
+            if options.contains(.AnimateInsertion) {
                 self.notifyArrivals(Set(arrivingStableIds))
             }
         }
@@ -1427,15 +1430,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         completion(self.displayedItemRange)
     }
 
-    /// The stable ids of a transaction that is a plain arrival at the newest edge, or nil when it is
-    /// anything else. Feeds the entering-block slide above.
-    ///
-    /// Positional rather than by message direction: a bot's reply, a message from another peer and one
-    /// you sent from a second device all land the same way, and the backend deals in stableIds and
-    /// `ListViewItem`s rather than in message semantics. The one arrival it must NOT claim is the local
-    /// fast send, which is what `.RequestItemInsertionAnimations` names — there the send morph is
-    /// already carrying the bubble out of the input field, and it is the same flag that suppresses
-    /// `animatesInsertions` a few lines above, for the same reason.
+    /// Tells the loaded rows of these entries that they arrived (`ChatMessageItemView.animateArrival`).
     private func notifyArrivals(_ stableIds: Set<AnyHashable>) {
         for entry in self.coreList.loadedItemEntries {
             guard let hostView = entry.view as? CoreListNodeHostView, stableIds.contains(AnyHashable(hostView.stableId)) else {
@@ -1445,6 +1440,15 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         }
     }
 
+    /// The stable ids of a transaction that is a plain arrival at the newest edge, or nil when it is
+    /// anything else. Feeds the entering-block slide above.
+    ///
+    /// Positional rather than by message direction: a bot's reply, a message from another peer and one
+    /// you sent from a second device all land the same way, and the backend deals in stableIds and
+    /// `ListViewItem`s rather than in message semantics. The one arrival it must NOT claim is the local
+    /// fast send, which is what `.RequestItemInsertionAnimations` names — there the send morph is
+    /// already carrying the bubble out of the input field, and it is the same flag that suppresses
+    /// `animatesInsertions` a few lines above, for the same reason.
     private func arrivingBlockStableIds(
         deleteIndices: [ListViewDeleteItem],
         insertIndicesAndItems: [ChatHistoryListViewInsertItem],

@@ -1581,8 +1581,10 @@ defers itself onto the same FIFO scheduler, behind the deferred pass. `InsertedB
 the geometry, the rigidity, the direction, the unloaded-row skip, the deferral, and the mid-slide
 composition, each with its own non-vacuity control.
 
-**The arriving rows are also told they arrived** (`ChatMessageItemView.animateArrival()`, on animated
-passes only, as `ListViewImpl` calls `animateInsertion` only there). Not calling `animateInsertion` drops
+**The arriving rows are also told they arrived** (`ChatMessageItemView.animateArrival()`, only on a
+pass with `.AnimateInsertion`, as `ListViewImpl` calls `animateInsertion` only there). Not on any
+animated pass: going down to the newest messages from further up the chat can qualify as an arrival
+too, on an animated scroll, and what it brings in was already in the chat. Not calling `animateInsertion` drops
 more than its slide: a message's own content can start there, and a received dice (🎲 🎯 🏀 ⚽ 🎳 🎰)
 rolls to its value from it, showing its final face on every other path (`setupItem` sets it
 immediate). Without this every received dice landed on its value without rolling. The rows are found by

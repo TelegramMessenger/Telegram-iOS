@@ -50,7 +50,8 @@ private final class MessageItem: ListViewItem {
 
 /// A received dice rolls from `ChatMessageItemView.animateArrival` on the CoreList backend, where the slide of
 /// `animateInsertion` is inert and the backend never calls it. These pin which rows the backend tells: those that came
-/// in at the newest edge in an animated pass, as `ListViewImpl` animates the insertion of only those.
+/// in at the newest edge in a pass that animates its insertions (`.AnimateInsertion`), as `ListViewImpl` animates the
+/// insertion of only those.
 final class CoreListChatHistoryArrivalTests: XCTestCase {
     private let viewport = CGSize(width: 390.0, height: 800.0)
 
@@ -62,13 +63,13 @@ final class CoreListChatHistoryArrivalTests: XCTestCase {
         return backend
     }
 
-    private func transaction(_ backend: CoreListChatHistoryBackend, delete: [Int] = [], insert: [(index: Int, stableId: UInt64, item: MessageItem)], options: ListViewDeleteAndInsertOptions, setsSize: Bool = false) {
+    private func transaction(_ backend: CoreListChatHistoryBackend, delete: [Int] = [], insert: [(index: Int, stableId: UInt64, item: MessageItem)], options: ListViewDeleteAndInsertOptions, scrollToItem: ListViewScrollToItem? = nil, setsSize: Bool = false) {
         backend.chatHistoryTransaction(
             deleteIndices: delete.map { ListViewDeleteItem(index: $0, directionHint: nil) },
             insertIndicesAndItems: insert.map { ChatHistoryListViewInsertItem(index: $0.index, previousIndex: nil, stableId: $0.stableId, item: $0.item, directionHint: nil) },
             updateIndicesAndItems: [],
             options: options,
-            scrollToItem: nil,
+            scrollToItem: scrollToItem,
             additionalScrollDistance: 0.0,
             updateSizeAndInsets: setsSize ? ListViewUpdateSizeAndInsets(size: self.viewport, insets: UIEdgeInsets(), duration: 0.0, curve: .Default(duration: nil)) : nil,
             stationaryItemRange: nil,
@@ -115,7 +116,6 @@ final class CoreListChatHistoryArrivalTests: XCTestCase {
 
     func testOpeningAChatIsNotAnArrival() {
         let (_, items) = self.populated(5)
-        XCTAssertFalse(items.isEmpty)
         XCTAssertEqual(items.map { $0.node?.arrivals }, [0, 0, 0, 0, 0])
     }
 
@@ -124,6 +124,7 @@ final class CoreListChatHistoryArrivalTests: XCTestCase {
         let older = MessageItem()
         self.transaction(backend, insert: [(index: 5, stableId: 100, item: older)], options: [.AnimateInsertion])
 
+        XCTAssertNotNil(older.node, "the older message built no node")
         XCTAssertEqual(older.node?.arrivals ?? 0, 0)
     }
 
@@ -134,5 +135,28 @@ final class CoreListChatHistoryArrivalTests: XCTestCase {
 
         XCTAssertNotNil(arriving.node, "the arriving message built no node")
         XCTAssertEqual(arriving.node?.arrivals ?? 0, 0)
+    }
+
+    /// Going down to the newest messages from further up the chat brings them in at the newest edge on an animated
+    /// scroll, without `.AnimateInsertion`: they were already in the chat, and a received dice among them keeps its
+    /// final face.
+    func testMessagesBroughtInByAnAnimatedScrollDidNotArrive() {
+        let (backend, _) = self.populated(5)
+        let newer = MessageItem()
+        let scrollToItem = ListViewScrollToItem(index: 0, position: .bottom(0.0), animated: true, curve: .Default(duration: nil), directionHint: .Up)
+        self.transaction(backend, delete: [4], insert: [(index: 0, stableId: 100, item: newer)], options: [], scrollToItem: scrollToItem)
+
+        XCTAssertNotNil(newer.node, "the newer message built no node")
+        XCTAssertEqual(newer.node?.arrivals ?? 0, 0)
+    }
+
+    /// The fast send: the send morph carries the message in, and it is not a received one.
+    func testASentMessageIsNotAnArrival() {
+        let (backend, _) = self.populated(5)
+        let sent = MessageItem()
+        self.transaction(backend, insert: [(index: 0, stableId: 100, item: sent)], options: [.AnimateInsertion, .RequestItemInsertionAnimations])
+
+        XCTAssertNotNil(sent.node, "the sent message built no node")
+        XCTAssertEqual(sent.node?.arrivals ?? 0, 0)
     }
 }

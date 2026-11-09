@@ -72,8 +72,9 @@ verification icon to the left of the lock, never on top of it.
 `//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend:ChatHistoryListViewBackendTests` drives the real
 CoreList chat backend (`CoreListChatHistoryBackend`, through `chatHistoryTransaction`) with rows whose nodes are bare
 `ChatMessageItemView` subclasses, built synchronously as the chat's are. It pins which rows are told they arrived
-(`animateArrival`, from which a received dice rolls): those inserted at the newest edge in an animated pass, never a
-chat's first population, older history loading in, or an unanimated pass.
+(`animateArrival`, from which a received dice rolls): those inserted at the newest edge in a pass with `.AnimateInsertion`,
+never a chat's first population, older history loading in, a pass without it (an animated scroll down to the newest
+messages included) or the fast send.
 
 `//submodules/TelegramUI/Components/InteractiveTextComponent:InteractiveTextComponentTests` covers
 `InteractiveTextNode`'s layout of a truncated line (a story caption's "Show more", a collapsed quote): custom emoji
