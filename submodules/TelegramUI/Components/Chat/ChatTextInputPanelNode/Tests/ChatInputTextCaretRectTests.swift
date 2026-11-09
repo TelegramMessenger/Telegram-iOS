@@ -124,8 +124,9 @@ final class ChatInputTextCaretRectTests: XCTestCase {
 
     // MARK: - Expanded block quotes and code blocks
 
-    /// `"Intro\n" + block("First\nSecond\nThird") + "\nOutro"`: the block's lines at offsets 6...10, 12...18 and
-    /// 19...24, Outro's at 26.
+    /// `"Intro\n" + block("First\nSecond\nThird") + "\nOutro"`: carets on the block's lines at offsets 6...11,
+    /// 12...18 and 19...24, on Outro's at 25...30. The block leaves out the last `\n`, which is what puts the
+    /// spacing below "Third".
     private func textWithBlock(_ kind: ChatTextInputTextQuoteAttribute.Kind) -> NSAttributedString {
         let result = NSMutableAttributedString(attributedString: self.plain("Intro\nFirst\nSecond\nThird\nOutro"))
         result.addAttribute(ChatTextInputAttributes.block, value: ChatTextInputTextQuoteAttribute(kind: kind, isCollapsed: false), range: NSRange(location: 6, length: 18))
@@ -160,11 +161,15 @@ final class ChatInputTextCaretRectTests: XCTestCase {
         self.checkBlockCarets(.quote)
     }
 
-    /// The lines around a block keep UIKit's caret.
+    /// The lines around a block keep UIKit's caret, and so does a line whose previous character sits on a spaced
+    /// line: the start of "Second" (after "First\n") and of "Outro" (after "Third\n").
     func testCaretAroundABlockIsUnchanged() {
         let textView = self.makeTextView(self.textWithBlock(.quote))
         XCTAssertEqual(self.caretRect(textView, at: 2).height, self.plainLineCaretHeight(), accuracy: 0.5)
         XCTAssertEqual(self.caretRect(textView, at: 28).height, self.plainLineCaretHeight(), accuracy: 0.5)
+        XCTAssertEqual(self.caretRect(textView, at: 12), self.caretRect(textView, at: 14).offsetBy(dx: self.caretRect(textView, at: 12).minX - self.caretRect(textView, at: 14).minX, dy: 0.0))
+        XCTAssertEqual(self.caretRect(textView, at: 25).minY, self.caretRect(textView, at: 28).minY, accuracy: 0.5)
+        XCTAssertEqual(self.caretRect(textView, at: 25).height, self.plainLineCaretHeight(), accuracy: 0.5)
     }
 
     /// Lines of plain text around the quote keep UIKit's caret.
