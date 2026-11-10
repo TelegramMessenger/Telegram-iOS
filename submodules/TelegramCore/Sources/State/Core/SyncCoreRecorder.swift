@@ -157,7 +157,7 @@ final class SyncCoreRecorder {
 
     private func recorded(_ answer: SyncCoreAnswer) -> SyncCoreAnswer {
         switch answer {
-        case .state, .differenceTooLong, .failed:
+        case .firstPage, .differenceTooLong, .failed:
             return answer
         case let .differenceEmpty(date, seq, content):
             return .differenceEmpty(date: date, seq: seq, content: self.handle(content))
@@ -195,7 +195,8 @@ final class SyncCoreRecorder {
 
     private func recorded(_ effect: SyncCoreEffect) -> SyncCoreEffect {
         switch effect {
-        case .readPollInputs, .send, .startTimer, .waitBeforeReset, .resetAccount, .runCustom, .probe, .status:
+        case .readPollInputs, .send, .startTimer, .waitBeforeReset, .resetAccount, .firstLaunchCommit, .runCustom, .probe,
+            .status:
             return effect
         case let .commit(token, plan):
             var plan = plan

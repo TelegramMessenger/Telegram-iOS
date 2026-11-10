@@ -1226,7 +1226,7 @@ extension WalletContextImpl {
         let messages = preview.messages.enumerated().map { index, value in
             let amount: String
             switch value.amount {
-            case let .exact(nanograms): amount = nanograms
+            case let .exact(nanograms), let .exactWithMode(nanograms, _): amount = nanograms
             case .all: amount = "all"
             }
             let payload: WalletContext.TonConnectOperationRequest.Message.Payload

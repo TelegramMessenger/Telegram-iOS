@@ -24,6 +24,8 @@ final class UIKitScrollEngine: NSObject, ScrollEngine, UIScrollViewDelegate {
     var onDidEndDecelerating: (() -> Void)?
     var isDecelerating: Bool { scrollView.isDecelerating }
     var shouldStopScrollingOnRelease: ((CGFloat) -> Bool)?
+    /// Never consulted: the pan is `UIScrollView`'s, whose delegate is the scroll view itself.
+    var panShouldBegin: ((UIPanGestureRecognizer) -> Bool)?
 
     /// Raised around programmatic writes so the re-entrant `scrollViewDidScroll` is suppressed.
     /// This is the old `CoreVirtualListView.isUpdating`, now encapsulated.

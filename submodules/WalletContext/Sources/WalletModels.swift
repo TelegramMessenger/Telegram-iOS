@@ -547,6 +547,7 @@ public extension WalletContext {
         public let commentEncrypted: Bool
         public let currency: Currency
         public let collectible: CollectibleTransfer?
+        public let onchainGiftAction: WalletOnchainGiftAction?
         public let status: Status
 
         public init(
@@ -565,7 +566,8 @@ public extension WalletContext {
             currency: Currency = .ton,
             collectible: CollectibleTransfer? = nil,
             status: Status = .completed,
-            kind: Kind = .transfer
+            kind: Kind = .transfer,
+            onchainGiftAction: WalletOnchainGiftAction? = nil
         ) {
             self.id = id
             self.presentationId = presentationId ?? id
@@ -582,6 +584,7 @@ public extension WalletContext {
             self.commentEncrypted = commentEncrypted
             self.currency = currency
             self.collectible = collectible
+            self.onchainGiftAction = onchainGiftAction
             self.status = status
         }
 
@@ -593,7 +596,7 @@ public extension WalletContext {
         }
 
         public var isVisibleInWalletHistory: Bool {
-            if self.status == .failed || self.kind == .deployContract || self.kind == .keyChange {
+            if self.onchainGiftAction != nil || self.status == .failed || self.kind == .deployContract || self.kind == .keyChange {
                 return true
             }
             if self.collectible != nil {

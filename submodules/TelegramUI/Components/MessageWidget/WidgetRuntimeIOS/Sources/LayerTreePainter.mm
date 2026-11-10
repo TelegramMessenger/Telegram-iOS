@@ -163,7 +163,7 @@ private:
         case PaintItem::Kind::BoxShadow: {
             const auto& s = std::get<BoxShadowItem>(item.payload);
             // Without effects: an element's shadow layer without blur stays (a ring, an inset fill), a blurred one goes,
-            // and a pseudo-element keeps none (upstream's `::before, ::after { box-shadow: none }`; twidget edit 92).
+            // and a pseudo-element keeps none (upstream's `::before, ::after { box-shadow: none }`; twidget edit 119).
             if (!m_effects && (s.shadow.blur.value() > 0 || s.shadow.generated)) {
                 break;
             }

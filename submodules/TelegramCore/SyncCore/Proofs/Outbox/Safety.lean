@@ -124,9 +124,9 @@ theorem ob_next_grows {w w' : OutboxWorld} {c : ObChoice} (h : w.next c = some w
     subst h
     exact ⟨fun c h => h, fun c h => h, fun c h => List.mem_append_left _ h⟩
 
-theorem ob_afterMain_grows (w : OutboxWorld) (c : Choice) : ObGrows w (w.afterMain c) := by
+theorem ob_afterMain_grows (w : OutboxWorld) (main : World) (c : Choice) : ObGrows w (w.afterMain main c) := by
   unfold OutboxWorld.afterMain
-  split <;> exact ObGrows.refl _
+  split <;> (try split) <;> exact ObGrows.refl _
 
 theorem ob_step_grows {w w' : OWorld} (h : OStep w w') : ObGrows w.ob w'.ob := by
   obtain ⟨c, hc⟩ := h
@@ -134,7 +134,7 @@ theorem ob_step_grows {w w' : OWorld} (h : OStep w w') : ObGrows w.ob w'.ob := b
   | main c =>
     simp only [OWorld.next, Option.map_eq_some_iff] at hc
     obtain ⟨_, _, rfl⟩ := hc
-    exact ob_afterMain_grows _ c
+    exact ob_afterMain_grows _ _ c
   | ob c =>
     simp only [OWorld.next, Option.map_eq_some_iff] at hc
     obtain ⟨_, hn, rfl⟩ := hc
@@ -280,11 +280,17 @@ theorem ObInv.launched {w : OutboxWorld} (hi : ObInv w) : ObInv w.launched where
   records := hi.records
   off := fun h => by cases h
 
-theorem ObInv.afterMain {w : OutboxWorld} (hi : ObInv w) (c : Choice) : ObInv (w.afterMain c) := by
+theorem ObInv.afterMain {w : OutboxWorld} (hi : ObInv w) (main : World) (c : Choice) :
+    ObInv (w.afterMain main c) := by
   unfold OutboxWorld.afterMain
   split
   · exact hi.killed
-  · exact hi.launched
+  · split
+    · exact hi.launched
+    · exact hi
+  · split
+    · exact hi.launched
+    · exact hi
   · exact hi
 
 theorem ob_next_core_isSome {w w' : OutboxWorld} {c : ObChoice} (h : w.next c = some w') :
@@ -318,18 +324,38 @@ theorem ob_next_core_isSome {w w' : OutboxWorld} {c : ObChoice} (h : w.next c = 
     simp only [OutboxWorld.next, Option.some.injEq] at h
     subst h; rfl
 
-/-- The outbox's invariant, and its core running exactly when the app's does. -/
+/-- An outbox step leaves the M3 world as it was. -/
+theorem ob_step_main {w w' : OWorld} {c : ObChoice} (h : w.next (.ob c) = some w') : w'.main = w.main := by
+  simp only [OWorld.next, Option.map_eq_some_iff] at h
+  obtain ⟨_, _, rfl⟩ := h; rfl
+
+theorem ob_main_reachable {w : OWorld} (h : OReachable w) : Reachable w.main := by
+  induction h with
+  | initial shape baseDate limits policy ptsTotalLimit hn hd hc =>
+    exact Reachable.initial shape baseDate limits policy ptsTotalLimit hn hd hc
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage hn hd hc =>
+    exact Reachable.fresh shape baseDate limits policy ptsTotalLimit resetPage hn hd hc
+  | step _ hs ih =>
+    obtain ⟨c, hc⟩ := hs
+    cases c with
+    | main c =>
+      simp only [OWorld.next, Option.map_eq_some_iff] at hc
+      obtain ⟨m, hm, rfl⟩ := hc
+      exact Reachable.step ih (Step.next c hm)
+    | ob c => rw [ob_step_main hc]; exact ih
+
+/-- The outbox's invariant, and its core running exactly when the app's does and the store has a state (M8a). -/
 structure OInv (w : OWorld) : Prop where
   ob : ObInv w.ob
-  link : w.ob.core.isSome = w.main.core.isSome
+  link : w.ob.core.isSome = (w.main.core.isSome && w.main.store.state.isSome)
 
-theorem OInv.step {w w' : OWorld} (ti : OInv w) (hs : OStep w w') : OInv w' := by
+theorem OInv.step {w w' : OWorld} (ti : OInv w) (inv : Proofs.Inv w.main) (hs : OStep w w') : OInv w' := by
   obtain ⟨c, hc⟩ := hs
   cases c with
   | main c =>
     simp only [OWorld.next, Option.map_eq_some_iff] at hc
     obtain ⟨m, hm, rfl⟩ := hc
-    refine ⟨ti.ob.afterMain c, ?_⟩
+    refine ⟨ti.ob.afterMain w.main c, ?_⟩
     by_cases hk : c = .kill
     · subst hk
       simp only [World.next] at hm
@@ -340,15 +366,35 @@ theorem OInv.step {w w' : OWorld} (ti : OInv w) (hs : OStep w w') : OInv w' := b
       · subst hl
         simp only [World.next] at hm
         split at hm
-        · cases hm; simp [OutboxWorld.afterMain, OutboxWorld.launched, launched_core_isSome]
+        · rename_i hnone'
+          cases hm
+          have hcn : w.ob.core = none := by
+            have := ti.link; rw [Option.isNone_iff_eq_none.mp hnone'] at this; simpa using this
+          by_cases hst : w.main.store.state.isSome = true
+          · simp [OutboxWorld.afterMain, OutboxWorld.launched, launched_core_isSome, Proofs.launched_store, hst]
+          · simp [OutboxWorld.afterMain, hcn, Proofs.launched_store, hst]
         · cases hm
-      · have hcore : (w.ob.afterMain c).core = w.ob.core := by
-          unfold OutboxWorld.afterMain
-          split
-          · exact absurd rfl hk
-          · exact absurd rfl hl
-          · rfl
-        simp only; rw [hcore, next_core_isSome hm hk hl]; exact ti.link
+      · by_cases hfl : ∃ i, c = .commitFirstLaunch i
+        · obtain ⟨i, rfl⟩ := hfl
+          obtain ⟨hx, hwr, hskip⟩ := commitFirstLaunch_state hm
+          have hcore' := commitFirstLaunch_core hm
+          by_cases hn : w.main.store.state = none
+          · have hcm : w.main.core.isSome = true := by
+              cases hco : w.main.core with
+              | some _ => rfl
+              | none => have := (inv.resets.firstIdle hco).2; rw [this] at hx; simp at hx
+            simp [OutboxWorld.afterMain, OutboxWorld.launched, hx, hn, hcore', hcm, hwr hn]
+          · have hafter : w.ob.afterMain w.main (.commitFirstLaunch i) = w.ob := by
+              simp [OutboxWorld.afterMain, hn]
+            simp only; rw [hafter, hcore', hskip hn]; exact ti.link
+        · have hcore : (w.ob.afterMain w.main c).core = w.ob.core := by
+            unfold OutboxWorld.afterMain
+            split
+            · exact absurd rfl hk
+            · exact absurd rfl hl
+            · exact absurd ⟨_, rfl⟩ hfl
+            · rfl
+          simp only; rw [hcore, next_link inv hm hk hl (fun i h => hfl ⟨i, h⟩)]; exact ti.link
   | ob c =>
     simp only [OWorld.next, Option.map_eq_some_iff] at hc
     obtain ⟨ob, hob, rfl⟩ := hc
@@ -359,29 +405,18 @@ theorem oInv_always {w : OWorld} (h : OReachable w) : OInv w := by
   | initial =>
     exact { ob := { kept := by simp, stored := by simp, records := by simp, off := fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩ },
             link := by simp [World.initial] }
-  | step _ hs ih => exact ih.step hs
+  | fresh =>
+    exact { ob := { kept := by simp, stored := by simp, records := by simp, off := fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩ },
+            link := by simp [World.fresh, World.initial] }
+  | step hr hs ih => exact ih.step (Proofs.inv_of_reachable (ob_main_reachable hr)) hs
 
 theorem obInv_always {w : OWorld} (h : OReachable w) : ObInv w.ob := (oInv_always h).ob
 
+/-- The outbox's machine has not started while the store has no state (M8a). -/
+theorem ob_silent_before_state {w : OWorld} (h : OReachable w) : w.main.store.state = none → w.ob.core = none := by
+  intro hn; have := (oInv_always h).link; rw [hn] at this; simpa using this
+
 /-! ### The theorems -/
-
-/-- An outbox step leaves the M3 world as it was. -/
-theorem ob_step_main {w w' : OWorld} {c : ObChoice} (h : w.next (.ob c) = some w') : w'.main = w.main := by
-  simp only [OWorld.next, Option.map_eq_some_iff] at h
-  obtain ⟨_, _, rfl⟩ := h; rfl
-
-theorem ob_main_reachable {w : OWorld} (h : OReachable w) : Reachable w.main := by
-  induction h with
-  | initial shape baseDate limits policy ptsTotalLimit hn hd hc =>
-    exact Reachable.initial shape baseDate limits policy ptsTotalLimit hn hd hc
-  | step _ hs ih =>
-    obtain ⟨c, hc⟩ := hs
-    cases c with
-    | main c =>
-      simp only [OWorld.next, Option.map_eq_some_iff] at hc
-      obtain ⟨m, hm, rfl⟩ := hc
-      exact Reachable.step ih (Step.next c hm)
-    | ob c => rw [ob_step_main hc]; exact ih
 
 /-- In every reachable world every change, of any tag, is still in the operation logs, reflected by the server, or
 ended by a definite answer: nothing is dropped, superseded or not. -/
@@ -460,7 +495,8 @@ theorem ob_only_commits_remove {w w' : OutboxWorld} {c : ObChoice} (h : w.next c
     subst h; exact List.mem_append_left _ hx
 
 /-- The notification extension's steps leave the outbox as it was. -/
-theorem ext_leaves_outbox (ob : OutboxWorld) : ∀ c ∈ [Choice.extLaunch, .extKill], ob.afterMain c = ob := by
+theorem ext_leaves_outbox (ob : OutboxWorld) (main : World) :
+    ∀ c ∈ [Choice.extLaunch, .extKill], ob.afterMain main c = ob := by
   intro c hc; simp at hc; rcases hc with rfl | rfl <;> rfl
 
 end Model

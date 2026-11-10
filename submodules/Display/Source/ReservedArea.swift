@@ -607,6 +607,24 @@ public extension ContainerViewLayout {
         return self.statusBarHeight
     }
 
+    /// The layout screens are laid out in below an in-call status bar `height` tall across the top (a call, a joined
+    /// voice chat or live stream): the bar's height as the status bar's, and without the top corner blocks that end
+    /// within the bar. iPhone Duo, unfolded portrait: the bar is as tall as the status island, so with the island a top
+    /// bar would stay beside it, under the in-call bar (#178); without it, it is laid out below the bar, as on other
+    /// phones. A block that reaches below the bar (the folded screen's status corner, the unfolded one's in landscape)
+    /// stays. Without corner blocks only the status bar height changes.
+    func belowInCallStatusBar(height: CGFloat) -> ContainerViewLayout {
+        var result = self
+        result.statusBarHeight = height
+        if let topLeft = result.reservedCorners.topLeft, topLeft.height <= height {
+            result.reservedCorners.topLeft = nil
+        }
+        if let topRight = result.reservedCorners.topRight, topRight.height <= height {
+            result.reservedCorners.topRight = nil
+        }
+        return result
+    }
+
     /// How much further than the right safe inset a navigation bar's trailing buttons stay from the right edge,
     /// to clear a status island beside the bar. The title keeps centering on the screen while it fits.
     var navigationBarTrailingButtonsInset: CGFloat {

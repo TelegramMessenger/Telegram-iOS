@@ -596,6 +596,30 @@ namespace litehtml
         return rules;
     }
 
+    // Telegram (VENDOR.md edit 99).
+    namespace
+    {
+        void var_names(const litehtml::css_token_vector& tokens, std::vector<std::string>& out)
+        {
+            for(const auto& token : tokens)
+            {
+                if(token.type == litehtml::CV_FUNCTION && litehtml::lowcase(token.name()) == "var" && !token.value.empty())
+                    out.push_back(token.value[0].name());
+                var_names(token.value, out);
+            }
+        }
+    } // namespace
+
+    void litehtml::html_tag::matched_var_uses(std::vector<std::pair<std::string, std::vector<std::string>>>& out) const
+    {
+        m_style.for_each_var_property([&out](string_id name, const css_token_vector& tokens) {
+            const std::string& text = _s(name);
+            std::vector<std::string> names;
+            var_names(tokens, names);
+            out.emplace_back(text.compare(0, 8, "-lh-raw-") == 0 ? text.substr(8) : text, std::move(names));
+        });
+    }
+
     // Telegram (VENDOR.md edit 78).
     void litehtml::html_tag::apply_matching_pass_generated(const litehtml::css& stylesheet, bool after)
     {
@@ -1682,7 +1706,7 @@ namespace litehtml
         return false;
     }
 
-    // Telegram (VENDOR.md edit 92): `generated`, the drawing element is a `::before` or an `::after`.
+    // Telegram (VENDOR.md edit 119): `generated`, the drawing element is a `::before` or an `::after`.
     static shadow_paint shadow_paint_for(const box_shadow& shadow, bool generated)
     {
         shadow_paint paint;
@@ -2109,6 +2133,27 @@ namespace litehtml
 
     std::string litehtml::html_tag::get_list_marker_text(int index)
     {
+        // Telegram (VENDOR.md edit 201): a counter style's range (css-counter-styles): roman numerals cover 1 to 3999,
+        // the alphabetic styles 1 and up; outside it the marker is decimal. Roman numerals repeated "m" per thousand, so
+        // start=2000000000 was a marker of two million letters, measured and drawn on every layout.
+        switch(m_css.get_list_style_type())
+        {
+        case litehtml::list_style_type_lower_roman:
+        case litehtml::list_style_type_upper_roman:
+            if(index < 1 || index > 3999)
+                return std::to_string(index);
+            break;
+        case litehtml::list_style_type_lower_latin:
+        case litehtml::list_style_type_lower_alpha:
+        case litehtml::list_style_type_lower_greek:
+        case litehtml::list_style_type_upper_alpha:
+        case litehtml::list_style_type_upper_latin:
+            if(index < 1)
+                return std::to_string(index);
+            break;
+        default:
+            break;
+        }
         switch(m_css.get_list_style_type())
         {
         case litehtml::list_style_type_decimal:

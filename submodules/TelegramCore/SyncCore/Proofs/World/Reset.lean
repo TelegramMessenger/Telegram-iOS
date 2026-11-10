@@ -377,17 +377,76 @@ theorem creation_entry {log : List LogEntry} {id : Nat} {ch : Peer} (h : creatio
     | edit m => rw [hev] at h; cases h
     | delete _ _ => rw [hev] at h; cases h
 
-/-- The reset's write, from the dialogs answer of an earlier server `sa` and a reply pts `P ≤ sa.pts`, keeps the store
-agreeing outside its holes with the current server `s`, every stored message in its chat and one entry per id, and
-sets the stored pts to `P`. -/
-theorem resetH {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
+/-- The tops of a reset's answer whose page lists `listed`'s chats (`World.resetTops`, M8a). -/
+def pageTops (sa : Server) (listed : Peer → Bool) : List ResetTop :=
+  sa.chats.map fun st => { sa.resetTop st.peer with listed := listed st.peer }
+
+/-- The reset's fold skips the chats its page leaves out: it is the old fold over the listed ones. -/
+theorem fold_listed (L : List ResetTop) : ∀ X : Store,
+    L.foldl (fun st t => if t.listed then (st.dropGhostTail t).putTop t else st) X =
+      (L.filter (·.listed)).foldl (fun st t => (st.dropGhostTail t).putTop t) X := by
+  induction L with
+  | nil => intro X; rfl
+  | cons t rest ih =>
+    intro X
+    cases h : t.listed with
+    | true => rw [List.filter_cons_of_pos (by simp [h])]; simp only [List.foldl_cons, h, ↓reduceIte]; exact ih _
+    | false => rw [List.filter_cons_of_neg (by simp [h])]; simp only [List.foldl_cons, h, Bool.false_eq_true, ↓reduceIte]; exact ih _
+
+theorem maxFold_ge (peer : PeerId) : ∀ (msgs : List (Nat × StoredMessage)) (acc : Nat),
+    acc ≤ msgs.foldl (fun acc m => if m.2.peer == peer then max acc m.1 else acc) acc ∧
+    ∀ x ∈ msgs, x.2.peer = peer → x.1 ≤ msgs.foldl (fun acc m => if m.2.peer == peer then max acc m.1 else acc) acc := by
+  intro msgs
+  induction msgs with
+  | nil => intro acc; simp
+  | cons m rest ih =>
+    intro acc
+    simp only [List.foldl_cons]
+    obtain ⟨h1, h2⟩ := ih (if m.2.peer == peer then max acc m.1 else acc)
+    have hacc : acc ≤ (if m.2.peer == peer then max acc m.1 else acc) := by split <;> omega
+    refine ⟨Nat.le_trans hacc h1, fun x hx hp => ?_⟩
+    rcases List.mem_cons.mp hx with rfl | hx
+    · have : x.1 ≤ (if x.2.peer == peer then max acc x.1 else acc) := by simp [hp]; exact Nat.le_max_right _ _
+      exact Nat.le_trans this h1
+    · exact h2 x hx hp
+
+/-- A stored message of chat `peer` is at most its newest stored id. -/
+theorem le_maxStoredId {store : Store} {id : Nat} {m : StoredMessage} (hm : store.message id = some m)
+    {peer : PeerId} (hp : m.peer = peer) : id ≤ store.maxStoredId peer := by
+  unfold Store.message at hm
+  obtain ⟨x, hx, hxm⟩ := Option.map_eq_some_iff.mp hm
+  have hmem := List.mem_of_find?_eq_some hx
+  have hid : x.1 = id := by simpa using List.find?_some hx
+  have := (maxFold_ge peer store.messages 0).2 x hmem (by rw [hxm, hp])
+  rw [hid] at this
+  exact this
+
+theorem mem_listedTops {sa : Server} {listed : Peer → Bool} {t : ResetTop} :
+    t ∈ (pageTops sa listed).filter (·.listed) ↔
+      ∃ st ∈ sa.chats, listed st.peer = true ∧ t = { sa.resetTop st.peer with listed := true } := by
+  unfold pageTops
+  constructor
+  · intro ht
+    obtain ⟨hm, hl⟩ := List.mem_filter.mp ht
+    obtain ⟨st, hst, rfl⟩ := List.mem_map.mp hm
+    simp only at hl
+    exact ⟨st, hst, hl, by rw [hl]⟩
+  · rintro ⟨st, hst, hl, rfl⟩
+    exact List.mem_filter.mpr ⟨List.mem_map.mpr ⟨st, hst, by rw [hl]⟩, rfl⟩
+
+/-- The reset's write, from the dialogs answer of an earlier server `sa` whose page lists `listed`'s chats, and a pts
+`P ≤ sa.pts`: a store `X` holding what it writes (the account reset's, or a first launch's with a whole state, M8a)
+agrees outside its holes with the current server `s`, at `P`, and keeps every stored message in its chat. A listed chat
+is as before; a chat the page leaves out keeps what it holds under a hole over every id up to its top and its newest
+stored id, so an id above them is one it does not hold, and the server's, when it has it, was created after the
+answer. -/
+theorem resetCore {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
     (ha : ServerReachable shape sa) (h : ServerReachable shape s) {more : List LogEntry}
     (hmore : s.accountLog = sa.accountLog ++ more) {P : Nat} (hP : P ≤ sa.pts) {store : Store}
-    (hst : store.state.isSome) (hp : PeersTrue store s) (hn : KeysNodup store) :
-    AgreesH (store.resetTo (sa.chats.map fun st => sa.resetTop st.peer) P) s ∧
-    PeersTrue (store.resetTo (sa.chats.map fun st => sa.resetTop st.peer) P) s ∧
-    KeysNodup (store.resetTo (sa.chats.map fun st => sa.resetTop st.peer) P) ∧
-    (store.resetTo (sa.chats.map fun st => sa.resetTop st.peer) P).pts = P := by
+    (hp : PeersTrue store s) (hn : KeysNodup store) (listed : Peer → Bool) {X : Store}
+    (hXmsg : ∀ id, X.message id = (store.resetTo (pageTops sa listed) P).message id)
+    (hXholes : X.holes = (store.resetTo (pageTops sa listed) P).holes) (hXpts : X.pts = P) :
+    (∀ id, hiddenB X s id = true ∨ ClausesAt X X.pts s id) ∧ PeersTrue X s := by
   have ga := good_of_reachable ha
   have g := good_of_reachable h
   have hnda : (sa.chats.map (·.peer)).Nodup := by rw [ga.peers]; exact Shape.accountChats_nodup hnd
@@ -395,16 +454,13 @@ theorem resetH {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
   have hcta := chatsTrue_of_reachable ha
   have hcla := clearedTrue_of_reachable ha
   have hpeers : s.chats.map (·.peer) = sa.chats.map (·.peer) := by rw [g.peers, ga.peers]
-  generalize htops : (sa.chats.map fun st => sa.resetTop st.peer) = tops
-  have hmsgEq : ∀ id, (store.resetTo tops P).message id =
-      (tops.foldl (fun st t => (st.dropGhostTail t).putTop t) store).message id := fun _ => rfl
-  have hholes : (store.resetTo tops P).holes = store.holes ++ tops.map (fun t => (t.peer, t.top)) := by
-    show (tops.foldl (fun st t => (st.dropGhostTail t).putTop t) store).holes ++ _ = _
-    rw [holes_fold]
-  have hpts : (store.resetTo tops P).pts = P := by
-    obtain ⟨st0, hs0⟩ := Option.isSome_iff_exists.mp hst
-    show ((store.state.map fun s => { s with pts := P }).map (·.pts)).getD 0 = P
-    rw [hs0]; rfl
+  generalize htopsDef : (pageTops sa listed).filter (·.listed) = tops
+  have hmsgEq : ∀ id, X.message id = (tops.foldl (fun st t => (st.dropGhostTail t).putTop t) store).message id := by
+    intro id; rw [hXmsg, ← htopsDef, ← fold_listed]; rfl
+  have hholes : X.holes = store.holes ++ (pageTops sa listed).map (ResetTop.hole store) := by
+    rw [hXholes]
+    show ((pageTops sa listed).foldl (fun s t => if t.listed then (s.dropGhostTail t).putTop t else s) store).holes ++ _ = _
+    rw [fold_listed, holes_fold]
   have notSelf : ∀ st ∈ sa.chats, st.peer ≠ .selfUser := fun st hst =>
     shape_chat_not_self (by rw [← ga.peers]; exact List.mem_map_of_mem hst)
   have topChat : ∀ st ∈ sa.chats, ∀ id, (sa.resetTop st.peer).top = some id →
@@ -426,13 +482,19 @@ theorem resetH {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
     · rw [hmsg] at hv; simp only [Option.some.injEq] at hv
       exact ⟨m, hm, by rw [← hv, ofRecord_wire], by simp [hT, hid], hle⟩
     · rw [hmsg] at hv; cases hv
-  refine ⟨⟨?_, fun id => ?_⟩, ?_, ?_, hpts⟩
-  · show (store.state.map _).isSome; simpa using hst
-  · by_cases hhid : hiddenB (store.resetTo tops P) s id = true
+  -- every top the fold writes is a listed chat's
+  have tops_of : ∀ t ∈ tops, ∃ st ∈ sa.chats, listed st.peer = true ∧ t.peer = st.peer.toPeerId ∧
+      t.top = (sa.resetTop st.peer).top ∧ t.message = (sa.resetTop st.peer).message := by
+    intro t ht
+    rw [← htopsDef] at ht
+    obtain ⟨st, hst, hl, rfl⟩ := mem_listedTops.mp ht
+    exact ⟨st, hst, hl, rfl, rfl, rfl⟩
+  refine ⟨fun id => ?_, ?_⟩
+  · by_cases hhid : hiddenB X s id = true
     · exact .inl hhid
     right
     unfold ClausesAt
-    rw [hpts, hmsgEq id]
+    rw [hXpts, hmsgEq id]
     cases hcc : creationChat s.accountLog id with
     | none =>
       have hr : s.record id = none := by
@@ -445,8 +507,8 @@ theorem resetH {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
         | some v =>
           rcases fold_value tops id store hn v hfv with h1 | ⟨t, ht, htop, _⟩
           · obtain ⟨c, hc', _⟩ := hp id v h1; rw [hcc] at hc'; cases hc'
-          · rw [← htops] at ht
-            obtain ⟨st, hst, rfl⟩ := List.mem_map.mp ht
+          · obtain ⟨st, hst, _, _, htt, _⟩ := tops_of t ht
+            rw [htt] at htop
             have := creationChat_append (topChat st hst id htop) more
             rw [← hmore, hcc] at this; cases this
       rw [hv, hr]; exact ⟨fun _ => rfl, fun h => by simp at h⟩
@@ -456,7 +518,6 @@ theorem resetH {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
         have := entriesInChats_of_reachable h c₀ hc₀ m₀ (by simp [LogEntry.message?, hev₀])
         rw [hpeers, hch₀] at this; exact this
       obtain ⟨stc, hstc, hpc⟩ := List.mem_map.mp hchmem
-      have htq : sa.resetTop ch ∈ tops := by rw [← htops]; exact List.mem_map.mpr ⟨stc, hstc, by rw [hpc]⟩
       -- the id is in a chat of `sa` at the time of its answer when it was created by then and still exists
       have inChat : ∀ v, s.record id = some v → (∃ c ∈ sa.accountLog, c.creates id = true) →
           ∃ m' ∈ stc.messages, m'.id = id := by
@@ -479,127 +540,232 @@ theorem resetH {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
         rcases List.mem_append.mp hc₀ with h1 | h1
         · exact absurd h1 hnot
         · have := more_above ha h hmore c₀ h1; omega
-      have noHole : ¬ ((sa.resetTop ch).top.all (id < ·) = true) := by
-        intro hall
+      -- an id of `ch` above every id `ch` had at the answer: absent then, created after if the server has it
+      have above : (∀ m' ∈ stc.messages, m'.id < id) →
+          ((∀ e ∈ s.accountLog, P < e.pts → e.touches id = false) → none = s.record id) ∧
+          ((s.record id).isSome → (∃ e ∈ s.accountLog, e.pts ≤ P ∧ e.creates id = true) → (none : Option StoredMessage).isSome) := by
+        intro hmax
+        refine ⟨fun hun => ?_, fun hr hcr => ?_⟩
+        · cases hrr : s.record id with
+          | none => rfl
+          | some v =>
+            exfalso
+            by_cases hin : c₀ ∈ sa.accountLog
+            · obtain ⟨m', hm', hid'⟩ := inChat v hrr ⟨c₀, hin, hc₀cr⟩
+              have := hmax m' hm'; omega
+            · have := hun c₀ hc₀ (createdLate hin)
+              rw [creates_touches hc₀cr] at this; cases this
+        · exfalso
+          obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hr
+          obtain ⟨c₁, hc₁, hc₁le, hc₁cr⟩ := hcr
+          have hin : c₁ ∈ sa.accountLog := by
+            rw [hmore] at hc₁
+            rcases List.mem_append.mp hc₁ with h1 | h1
+            · exact h1
+            · have := more_above ha h hmore c₁ h1; omega
+          obtain ⟨m', hm', hid'⟩ := inChat v hv ⟨c₁, hin, hc₁cr⟩
+          have := hmax m' hm'; omega
+      -- the chat's hole in `X`
+      have holeIn : ∀ b, (ch.toPeerId, b) ∈ (pageTops sa listed).map (ResetTop.hole store) → ¬ (b.all (id < ·) = true) := by
+        intro b hb hall
         apply hhid
         unfold hiddenB Store.inHole; rw [hcc, hholes]
         apply List.any_eq_true.mpr
-        refine ⟨((sa.resetTop ch).peer, (sa.resetTop ch).top), List.mem_append_right _ (List.mem_map.mpr ⟨_, htq, rfl⟩), ?_⟩
-        show ((sa.resetTop ch).peer == ch.toPeerId && (sa.resetTop ch).top.all (id < ·)) = true
-        rw [hall]; simp [Server.resetTop]
-      cases htop : (sa.resetTop ch).top with
-      | none => rw [htop] at noHole; exact absurd rfl noHole
-      | some k =>
-        have hle : k ≤ id := by rw [htop] at noHole; simp at noHole; omega
-        have hfold := resetFold tops (sa.resetTop ch) id k htop hle
-          (by
-            intro t ht hpeq
-            rw [← htops] at ht
-            obtain ⟨st', hst', rfl⟩ := List.mem_map.mp ht
-            have hpeq' : st'.peer.toPeerId = ch.toPeerId := hpeq
-            have : st'.peer = ch := toPeerId_inj (notSelf st' hst') (by rw [← hpc]; exact notSelf stc hstc) hpeq'
-            rw [this])
-          (by
-            intro t ht htid
-            rw [← htops] at ht
-            obtain ⟨st', hst', rfl⟩ := List.mem_map.mp ht
-            have := creationChat_append (topChat st' hst' id htid) more
-            rw [← hmore, hcc] at this; cases this; rfl)
-          (by
-            intro v hv
-            rw [← hpc] at hv ⊢
-            obtain ⟨m, hm, rfl, _, _⟩ := topMsg stc hstc v hv
-            show m.chat.toPeerId = _
-            rw [(hcta stc hstc m hm).1]; rfl)
-          store hn
-          (by
-            intro m hm
-            obtain ⟨c', hc', hpeer⟩ := hp id m hm
+        refine ⟨(ch.toPeerId, b), List.mem_append_right _ hb, ?_⟩
+        simp [hall]
+      have pageMem : (sa.resetTop ch).hole store ∈ (pageTops sa listed).map (ResetTop.hole store) ∨ True := .inr trivial
+      clear pageMem
+      cases hl : listed ch with
+      | false =>
+        -- a chat the page leaves out: its hole's bound is above `id`'s, if `id` were in it
+        have hmemHole : (ch.toPeerId, some (max ((sa.resetTop ch).top.getD 0) (store.maxStoredId ch.toPeerId) + 1)) ∈
+            (pageTops sa listed).map (ResetTop.hole store) := by
+          unfold pageTops
+          refine List.mem_map.mpr ⟨{ sa.resetTop stc.peer with listed := listed stc.peer },
+            List.mem_map.mpr ⟨stc, hstc, rfl⟩, ?_⟩
+          rw [hpc]; unfold ResetTop.hole; simp [hl, Server.resetTop]
+        have hge := holeIn _ hmemHole
+        simp only [Option.all_some, decide_eq_true_eq, Nat.not_lt] at hge
+        -- the store holds nothing of `ch` at `id`, and the fold writes nothing there
+        have hstored : store.message id = none := by
+          cases hsm : store.message id with
+          | none => rfl
+          | some m =>
+            obtain ⟨c', hc', hpeer⟩ := hp id m hsm
             rw [hcc] at hc'; cases hc'
-            rw [← hpeer]; rfl)
-        rw [if_pos htq] at hfold
-        rw [hfold]
-        -- the chat's top at the answer
-        have hT : ∃ T, sa.top? ch = some T ∧ T.id = k := by
-          unfold Server.resetTop at htop; simp only [Option.map_eq_some_iff] at htop; exact htop
-        obtain ⟨T, hT, hTk⟩ := hT
-        have hchat : sa.chat? ch = some stc := by rw [← hpc]; exact chat?_of_mem ga.noChannels hnda hstc
-        rcases top_cases hchat (hsorta stc hstc) hT with ⟨mm, hmm, hTmsg, hTid, hmax⟩ | ⟨hempty, c, hcl, hTid, hTmsg⟩
-        · have htqmsg : (sa.resetTop ch).message = some (StoredMessage.ofMessage mm) := by
-            unfold Server.resetTop; simp [hT, hTmsg, ofRecord_wire]
-          by_cases hki : k = id
-          · rw [if_pos hki, htqmsg]
-            refine ⟨fun hun => ?_, fun _ _ => rfl⟩
-            have hunMore : ∀ x ∈ more, x.touches id = false := fun x hx =>
-              hun x (by rw [hmore]; simp [hx]) (by have := more_above ha h hmore x hx; omega)
-            rw [record_extend_untouched ha h hmore hunMore]
-            have hne := accountMessage?_ne_none ga hstc hmm
-            obtain ⟨m', hm'⟩ := Option.ne_none_iff_exists'.mp hne
-            obtain ⟨st', hst', hpeer', hm'mem, hm'id⟩ := record_in_chat ha hm'
-            have hch' : m'.chat = ch := by
-              have := creationChat_append (creationChat_of_record ha hm') more
-              rw [← hmore, ← hTid, hTk, hki, hcc] at this; cases this; rfl
-            have hstEq : st' = stc := chat_unique hnda hst' hstc (by rw [hpeer', hch', hpc])
-            subst hstEq
-            have hmEq : m' = mm := id_unique_in_chat (hsorta st' hst') hm'mem hmm hm'id
-            subst hmEq
-            unfold Server.record; rw [← hki, ← hTk, hTid, hm']; rfl
-          · rw [if_neg hki]
-            have hlt : k < id := Nat.lt_of_le_of_ne hle hki
-            refine ⟨fun hun => ?_, fun hr hcr => ?_⟩
-            · cases hrr : s.record id with
-              | none => rfl
-              | some v =>
-                exfalso
-                by_cases hin : c₀ ∈ sa.accountLog
-                · obtain ⟨m', hm', hid'⟩ := inChat v hrr ⟨c₀, hin, hc₀cr⟩
-                  have := hmax m' hm'; omega
-                · have := hun c₀ hc₀ (createdLate hin)
-                  rw [creates_touches hc₀cr] at this; cases this
-            · exfalso
-              obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hr
-              obtain ⟨c₁, hc₁, hc₁le, hc₁cr⟩ := hcr
-              have hin : c₁ ∈ sa.accountLog := by
-                rw [hmore] at hc₁
-                rcases List.mem_append.mp hc₁ with h1 | h1
-                · exact h1
-                · have := more_above ha h hmore c₁ h1; omega
-              obtain ⟨m', hm', hid'⟩ := inChat v hv ⟨c₁, hin, hc₁cr⟩
-              have := hmax m' hm'; omega
-        · have htqmsg : (sa.resetTop ch).message = none := by
-            unfold Server.resetTop; simp [hT, hTmsg]
-          have hval : (if k = id then (sa.resetTop ch).message else none) = none := by
-            rw [htqmsg]; split <;> rfl
-          rw [hval]
-          refine ⟨fun hun => ?_, fun hr hcr => ?_⟩
-          · cases hrr : s.record id with
-            | none => rfl
-            | some v =>
+            have := le_maxStoredId hsm hpeer.symm; omega
+        have hfold : (tops.foldl (fun st t => (st.dropGhostTail t).putTop t) store).message id = none := by
+          cases hfv : (tops.foldl (fun st t => (st.dropGhostTail t).putTop t) store).message id with
+          | none => rfl
+          | some v =>
+            rcases fold_value tops id store hn v hfv with h1 | ⟨t, ht, htop, _⟩
+            · rw [hstored] at h1; cases h1
+            · obtain ⟨st, hst, hlst, _, htt, _⟩ := tops_of t ht
+              rw [htt] at htop
+              have hcr := creationChat_append (topChat st hst id htop) more
+              rw [← hmore, hcc] at hcr; cases hcr
               exfalso
-              by_cases hin : c₀ ∈ sa.accountLog
-              · obtain ⟨m', hm', _⟩ := inChat v hrr ⟨c₀, hin, hc₀cr⟩
-                rw [hempty] at hm'; cases hm'
-              · have := hun c₀ hc₀ (createdLate hin)
-                rw [creates_touches hc₀cr] at this; cases this
-          · exfalso
-            obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hr
-            obtain ⟨c₁, hc₁, hc₁le, hc₁cr⟩ := hcr
-            have hin : c₁ ∈ sa.accountLog := by
-              rw [hmore] at hc₁
-              rcases List.mem_append.mp hc₁ with h1 | h1
-              · exact h1
-              · have := more_above ha h hmore c₁ h1; omega
-            obtain ⟨m', hm', _⟩ := inChat v hv ⟨c₁, hin, hc₁cr⟩
-            rw [hempty] at hm'; cases hm'
+              have : st = stc := chat_unique hnda hst hstc (by rw [hpc])
+              subst this; rw [hpc] at hlst; rw [hl] at hlst; cases hlst
+        rw [hfold]
+        cases htop : (sa.resetTop ch).top with
+        | none =>
+          -- the chat had no message at the answer
+          have hempty : ∀ m' ∈ stc.messages, False := by
+            intro m' hm'
+            have hT : (sa.top? ch).isSome := by
+              rw [← hpc]
+              unfold Server.top? Server.messagesOf
+              rw [chat?_of_mem ga.noChannels hnda hstc]
+              simp only
+              cases hl' : stc.messages.getLast? with
+              | some _ => rfl
+              | none => rw [List.getLast?_eq_none_iff.mp hl'] at hm'; cases hm'
+            unfold Server.resetTop at htop
+            obtain ⟨T, hT'⟩ := Option.isSome_iff_exists.mp hT
+            rw [hT'] at htop; cases htop
+          exact above (fun m' hm' => (hempty m' hm').elim)
+        | some k =>
+          have hmax : ∀ m' ∈ stc.messages, m'.id ≤ k := by
+            intro m' hm'
+            have hT : ∃ T, sa.top? ch = some T ∧ T.id = k := by
+              unfold Server.resetTop at htop; simp only [Option.map_eq_some_iff] at htop; exact htop
+            obtain ⟨T, hT, hTk⟩ := hT
+            have hchat : sa.chat? ch = some stc := by rw [← hpc]; exact chat?_of_mem ga.noChannels hnda hstc
+            rcases top_cases hchat (hsorta stc hstc) hT with ⟨mm, _, _, hTid, hmx⟩ | ⟨hempty, _, _, _, _⟩
+            · have := hmx m' hm'; omega
+            · rw [hempty] at hm'; cases hm'
+          have hlt : k < id := by rw [htop] at hge; simp at hge; omega
+          exact above (fun m' hm' => Nat.lt_of_le_of_lt (hmax m' hm') hlt)
+      | true =>
+        -- a listed chat, as before
+        let tq : ResetTop := { sa.resetTop ch with listed := true }
+        have htq : tq ∈ tops := by
+          rw [← htopsDef]; exact mem_listedTops.mpr ⟨stc, hstc, by rw [hpc]; exact hl, by rw [hpc]⟩
+        have noHole : ¬ ((sa.resetTop ch).top.all (id < ·) = true) := by
+          apply holeIn
+          unfold pageTops
+          refine List.mem_map.mpr ⟨{ sa.resetTop stc.peer with listed := listed stc.peer },
+            List.mem_map.mpr ⟨stc, hstc, rfl⟩, ?_⟩
+          rw [hpc]; unfold ResetTop.hole; simp [hl, Server.resetTop]
+        cases htop : (sa.resetTop ch).top with
+        | none => rw [htop] at noHole; exact absurd rfl noHole
+        | some k =>
+          have hle : k ≤ id := by rw [htop] at noHole; simp at noHole; omega
+          have hfold := resetFold tops tq id k htop hle
+            (by
+              intro t ht hpeq
+              obtain ⟨st', hst', hl', htp, htt, htm⟩ := tops_of t ht
+              have hpeq' : st'.peer.toPeerId = ch.toPeerId := by rw [← htp]; exact hpeq
+              have : st'.peer = ch := toPeerId_inj (notSelf st' hst') (by rw [← hpc]; exact notSelf stc hstc) hpeq'
+              rw [← htopsDef] at ht
+              obtain ⟨st'', hst'', hl'', rfl⟩ := mem_listedTops.mp ht
+              have : st'' = stc := chat_unique hnda hst'' hstc (by
+                have h1 : st''.peer.toPeerId = ch.toPeerId := hpeq
+                rw [hpc]; exact toPeerId_inj (notSelf st'' hst'') (by rw [← hpc]; exact notSelf stc hstc) h1)
+              subst this; rw [hpc])
+            (by
+              intro t ht htid
+              obtain ⟨st', hst', _, htp, htt, _⟩ := tops_of t ht
+              rw [htt] at htid
+              have := creationChat_append (topChat st' hst' id htid) more
+              rw [← hmore, hcc] at this; cases this; exact htp)
+            (by
+              intro v hv
+              change (sa.resetTop ch).message = some v at hv
+              change v.peer = (sa.resetTop ch).peer
+              rw [← hpc] at hv ⊢
+              obtain ⟨m, hm, rfl, _, _⟩ := topMsg stc hstc v hv
+              show m.chat.toPeerId = _
+              rw [(hcta stc hstc m hm).1]; rfl)
+            store hn
+            (by
+              intro m hm
+              obtain ⟨c', hc', hpeer⟩ := hp id m hm
+              rw [hcc] at hc'; cases hc'
+              rw [← hpeer]; rfl)
+          rw [if_pos htq] at hfold
+          rw [hfold]
+          have hT : ∃ T, sa.top? ch = some T ∧ T.id = k := by
+            unfold Server.resetTop at htop; simp only [Option.map_eq_some_iff] at htop; exact htop
+          obtain ⟨T, hT, hTk⟩ := hT
+          have hchat : sa.chat? ch = some stc := by rw [← hpc]; exact chat?_of_mem ga.noChannels hnda hstc
+          rcases top_cases hchat (hsorta stc hstc) hT with ⟨mm, hmm, hTmsg, hTid, hmax⟩ | ⟨hempty, c, hcl, hTid, hTmsg⟩
+          · have htqmsg : tq.message = some (StoredMessage.ofMessage mm) := by
+              show (sa.resetTop ch).message = _
+              unfold Server.resetTop; simp [hT, hTmsg, ofRecord_wire]
+            by_cases hki : k = id
+            · rw [if_pos hki, htqmsg]
+              refine ⟨fun hun => ?_, fun _ _ => rfl⟩
+              have hunMore : ∀ x ∈ more, x.touches id = false := fun x hx =>
+                hun x (by rw [hmore]; simp [hx]) (by have := more_above ha h hmore x hx; omega)
+              rw [record_extend_untouched ha h hmore hunMore]
+              have hne := accountMessage?_ne_none ga hstc hmm
+              obtain ⟨m', hm'⟩ := Option.ne_none_iff_exists'.mp hne
+              obtain ⟨st', hst', hpeer', hm'mem, hm'id⟩ := record_in_chat ha hm'
+              have hch' : m'.chat = ch := by
+                have := creationChat_append (creationChat_of_record ha hm') more
+                rw [← hmore, ← hTid, hTk, hki, hcc] at this; cases this; rfl
+              have hstEq : st' = stc := chat_unique hnda hst' hstc (by rw [hpeer', hch', hpc])
+              subst hstEq
+              have hmEq : m' = mm := id_unique_in_chat (hsorta st' hst') hm'mem hmm hm'id
+              subst hmEq
+              unfold Server.record; rw [← hki, ← hTk, hTid, hm']; rfl
+            · rw [if_neg hki]
+              exact above (fun m' hm' => by have := hmax m' hm'; omega)
+          · have htqmsg : tq.message = none := by
+              show (sa.resetTop ch).message = _
+              unfold Server.resetTop; simp [hT, hTmsg]
+            have hval : (if k = id then tq.message else none) = none := by
+              rw [htqmsg]; split <;> rfl
+            rw [hval]
+            exact above (fun m' hm' => by rw [hempty] at hm'; cases hm')
   · intro id v hv
     rw [hmsgEq] at hv
     rcases fold_value tops id store hn v hv with h1 | ⟨t, ht, htop, htm⟩
     · exact hp id v h1
-    · rw [← htops] at ht
-      obtain ⟨st, hst, rfl⟩ := List.mem_map.mp ht
+    · obtain ⟨st, hst, _, _, htt, htmm⟩ := tops_of t ht
+      rw [htt] at htop; rw [htmm] at htm
       obtain ⟨m, hm, hvm, _, _⟩ := topMsg st hst v htm
       refine ⟨st.peer, by rw [hmore]; exact creationChat_append (topChat st hst id htop) more, ?_⟩
       rw [hvm]; show _ = m.chat.toPeerId; rw [(hcta st hst m hm).1]
-  · exact keysNodup_fold tops store hn
+
+/-- The account reset's write (`resetCore` at its reply pts), with one entry per id. -/
+theorem resetH {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
+    (ha : ServerReachable shape sa) (h : ServerReachable shape s) {more : List LogEntry}
+    (hmore : s.accountLog = sa.accountLog ++ more) {P : Nat} (hP : P ≤ sa.pts) {store : Store}
+    (hst : store.state.isSome) (hp : PeersTrue store s) (hn : KeysNodup store) (listed : Peer → Bool) :
+    AgreesH (store.resetTo (pageTops sa listed) P) s ∧
+    PeersTrue (store.resetTo (pageTops sa listed) P) s ∧
+    KeysNodup (store.resetTo (pageTops sa listed) P) ∧
+    (store.resetTo (pageTops sa listed) P).pts = P := by
+  have hpts : (store.resetTo (pageTops sa listed) P).pts = P := by
+    obtain ⟨st0, hs0⟩ := Option.isSome_iff_exists.mp hst
+    show ((store.state.map fun s => { s with pts := P }).map (·.pts)).getD 0 = P
+    rw [hs0]; rfl
+  obtain ⟨hcl, hpe⟩ := resetCore hnd ha h hmore hP hp hn listed (fun _ => rfl) rfl hpts
+  refine ⟨⟨fun hnone => ?_, hcl⟩, hpe, ?_, hpts⟩
+  · obtain ⟨st0, hs0⟩ := Option.isSome_iff_exists.mp hst
+    have : (store.resetTo (pageTops sa listed) P).state = some { st0 with pts := P } := by
+      show store.state.map _ = _; rw [hs0]; rfl
+    rw [this] at hnone; cases hnone
+  · show KeysNodup ((pageTops sa listed).foldl (fun s t => if t.listed then (s.dropGhostTail t).putTop t else s) store)
+    rw [fold_listed]; exact keysNodup_fold _ store hn
+
+/-- A first launch's write (M8a: `resetCore` at getState's pts, the whole state installed), with one entry per id. -/
+theorem firstLaunchH {shape : Shape} (hnd : shape.chats.Nodup) {sa s : Server}
+    (ha : ServerReachable shape sa) (h : ServerReachable shape s) {more : List LogEntry}
+    (hmore : s.accountLog = sa.accountLog ++ more) {st : AccountState} (hP : st.pts ≤ sa.pts) {store : Store}
+    (hp : PeersTrue store s) (hn : KeysNodup store) (listed : Peer → Bool) :
+    AgreesH (store.firstLaunchTo (pageTops sa listed) st) s ∧
+    PeersTrue (store.firstLaunchTo (pageTops sa listed) st) s ∧
+    KeysNodup (store.firstLaunchTo (pageTops sa listed) st) ∧
+    (store.firstLaunchTo (pageTops sa listed) st).pts = st.pts := by
+  have hpts : (store.firstLaunchTo (pageTops sa listed) st).pts = st.pts := rfl
+  obtain ⟨hcl, hpe⟩ := resetCore hnd ha h hmore hP hp hn listed (X := store.firstLaunchTo (pageTops sa listed) st)
+    (fun _ => rfl) rfl hpts
+  refine ⟨⟨fun hnone => (by cases hnone), hcl⟩, hpe, ?_, hpts⟩
+  show KeysNodup ((pageTops sa listed).foldl (fun s t => if t.listed then (s.dropGhostTail t).putTop t else s) store)
+  rw [fold_listed]; exact keysNodup_fold _ store hn
 
 end Proofs

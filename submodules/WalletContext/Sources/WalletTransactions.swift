@@ -68,6 +68,39 @@ func walletGiftOnchainSaleMessage(address: String, amount: Int64, payload: Data)
 }
 
 @available(macOS 10.15, *)
+func walletStarGiftOfferMessage(_ message: StarGiftOnchainOfferTransaction.Message) throws -> SendMessage {
+    guard message.value >= 0, let mode = UInt8(exactly: message.mode) else {
+        throw WalletContext.WalletError.invalidAmount
+    }
+    guard let destination = try? parseTonAddress(value: message.destination), !isTestnetAddress(destination.format) else {
+        throw WalletContext.WalletError.invalidAddress
+    }
+    let bounce: Bool
+    switch destination.format {
+    case .raw:
+        bounce = true
+    case let .userFriendly(bounceable, _):
+        bounce = bounceable
+    }
+    let stateInit: Boc?
+    if let state = message.initState {
+        guard let encoded = buildContractStateInit(code: state.code, data: state.data) else {
+            throw WalletContext.WalletError.previewFailed
+        }
+        stateInit = encoded
+    } else {
+        stateInit = nil
+    }
+    return SendMessage(
+        destination: message.destination,
+        amount: .exactWithMode(nanograms: String(message.value), mode: mode),
+        body: message.body.isEmpty ? .empty : .rawPayload(boc: message.body.base64EncodedString()),
+        bounce: bounce,
+        stateInit: stateInit
+    )
+}
+
+@available(macOS 10.15, *)
 func resolveTransferInput(address: String, amount: Int64, comment: String?) throws -> ResolvedTransferInput {
     let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
     let link: ParsedTonTransferLink?
@@ -193,7 +226,8 @@ func walletTransactions(
                 WalletContext.Transaction.CollectibleTransfer(collectible: walletCollectible(from: $0))
             },
             status: status,
-            kind: transaction.keyChange ? .keyChange : .transfer
+            kind: transaction.keyChange ? .keyChange : .transfer,
+            onchainGiftAction: transaction.onchainGiftAction
         ))
     }
     return result
@@ -352,7 +386,8 @@ func transactionWithResolvedPeer(
         currency: transaction.currency,
         collectible: transaction.collectible,
         status: transaction.status,
-        kind: transaction.kind
+        kind: transaction.kind,
+        onchainGiftAction: transaction.onchainGiftAction
     )
 }
 
@@ -382,7 +417,8 @@ func walletTransactionWithPresentationId(
         currency: transaction.currency,
         collectible: transaction.collectible,
         status: transaction.status,
-        kind: transaction.kind
+        kind: transaction.kind,
+        onchainGiftAction: transaction.onchainGiftAction
     )
 }
 

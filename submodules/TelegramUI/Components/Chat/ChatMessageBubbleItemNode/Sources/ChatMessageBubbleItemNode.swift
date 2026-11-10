@@ -2543,6 +2543,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         // sticker) keeps the author line other messages have, and only that line.
         var bubblelessAuthorOnlyHeader = false
         var forceReactionsOutside = false
+        var bubbleFill: UIColor?
         var shareButtonOffset: CGPoint?
         var avatarOffset: CGFloat?
         var index = 0
@@ -2627,6 +2628,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             contentPropertiesAndLayouts.append((unboundSize, properties, prepareContentPosition, bubbleAttributes, nodeLayout, needSeparateContainers && !bubbleAttributes.isAttachment ? message.stableId : nil, itemSelection))
             
             if !properties.isDetached {
+                if let fill = properties.bubbleFill {
+                    bubbleFill = fill
+                }
                 switch properties.hidesBackground {
                     case .never:
                         backgroundHiding = .never
@@ -3674,7 +3678,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 }
                 break
             }
-            
+            // Under centred content without an action (a story mention) the reactions are centred too.
+            if case .center = alignment {
+                centerAligned = true
+            }
+
             var maximumNodeWidth = maximumNodeWidth
             if hasInstantVideo {
                 maximumNodeWidth = min(309.0, baseWidth - 84.0)
@@ -4245,6 +4253,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 updatedMergedTop: updatedMergedTop,
                 updatedMergedBottom: updatedMergedBottom,
                 hideBackground: hideBackground,
+                bubbleFill: bubbleFill,
                 bubblelessCardTopInset: bubblelessCardTopInset,
                 bubblelessActionButtonsLift: bubblelessActionButtonsLift,
                 bubblelessSideButtonsX: bubblelessSideButtonsX,
@@ -4329,6 +4338,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         updatedMergedTop: ChatMessageMerge,
         updatedMergedBottom: ChatMessageMerge,
         hideBackground: Bool,
+        bubbleFill: UIColor?,
         bubblelessCardTopInset: CGFloat?,
         bubblelessActionButtonsLift: CGFloat,
         bubblelessSideButtonsX: CGFloat?,
@@ -4475,6 +4485,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             legacyTransition = .immediate
         }
         strongSelf.backgroundNode.setType(type: backgroundType, highlighted: false, graphics: graphics, maskMode: strongSelf.backgroundMaskMode, hasWallpaper: hasWallpaper, transition: legacyTransition, backgroundNode: presentationContext.backgroundNode)
+        strongSelf.backgroundWallpaperNode.solidFill = bubbleFill
         strongSelf.backgroundWallpaperNode.setType(type: backgroundType, theme: item.presentationData.theme, essentialGraphics: graphics, maskMode: strongSelf.backgroundMaskMode, backgroundNode: presentationContext.backgroundNode)
         strongSelf.shadowNode.setType(type: backgroundType, hasWallpaper: hasWallpaper, graphics: graphics)
         
@@ -6206,7 +6217,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             
             var reactionButtonsOriginX: CGFloat
             if case .center = alignment {
-                reactionButtonsOriginX = backgroundFrame.minX + 3.0
+                // Where centred content without a background starts, so the row centres on it: 3 with a bubble's
+                // insets (which service messages keep without bubbles too), 0 for a message laid out without a bubble.
+                reactionButtonsOriginX = backgroundFrame.minX + floor(layoutConstants.bubble.contentInsets.right + layoutConstants.bubble.contentInsets.left) / 2.0
             } else {
                 reactionButtonsOriginX = backgroundFrame.minX + (incoming ? (layoutConstants.bubble.contentInsets.left + 2.0) : (layoutConstants.bubble.contentInsets.right - 2.0))
             }

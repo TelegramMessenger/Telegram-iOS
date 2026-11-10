@@ -42,6 +42,7 @@ swift_library(
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/Display:Display",
         "//submodules/Postbox:Postbox",
+        "//submodules/MediaResources:MediaResources",
     ],
 )
 

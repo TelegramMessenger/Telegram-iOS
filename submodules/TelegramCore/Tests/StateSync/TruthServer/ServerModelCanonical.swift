@@ -1,4 +1,5 @@
 import Foundation
+import Postbox
 import TelegramApi
 @testable import TelegramCore
 
@@ -286,10 +287,8 @@ func canonicalTruthAnswer(_ value: Any?) -> String {
             return ServerModelCanonical.lines("peerDialogs", data.dialogs.map(truthDialogText) + messages(data.messages) + [truthStateText(data.state)])
         }
     case let answer as Api.messages.ForumTopics:
-        switch answer {
-        case let .forumTopics(data):
-            return ServerModelCanonical.lines("forumTopics count=\(data.count) pts=\(data.pts)", data.topics.map(truthForumTopicText) + messages(data.messages))
-        }
+        let data = answer.payload
+        return ServerModelCanonical.lines("forumTopics count=\(data.count) pts=\(data.pts)", data.topics.map(truthForumTopicText) + messages(data.messages))
     case let answer as Api.messages.SavedDialogs:
         switch answer {
         case let .savedDialogs(data):
@@ -597,4 +596,122 @@ func canonicalModelTopics(_ topics: [SyncModelTopic]) -> String {
     return topics.sorted(by: { $0.id < $1.id }).map { t in
         ServerModelCanonical.serverTopic(id: Int64(t.id), date: Int64(t.date), closed: t.closed, hidden: t.hidden, pinned: t.pinned, maxId: Int64(t.maxId), read: Int64(t.read))
     }.joined(separator: "\n")
+}
+
+// MARK: - The reset's write (M8a)
+
+/// Which of the reset's writes a store is read back as (`Model/ResetWrite.lean`, `ResetWriteDifferentialTests`).
+enum ResetWriteForm {
+    /// Everything a first launch writes into an empty store: the whole state, every stored message, every channel state.
+    case firstLaunch
+    /// What the account reset writes whatever the store held: the stored pts and the page's channels' pts.
+    case accountReset
+}
+
+extension ServerModelCanonical {
+    /// A chat as the model's lines name it: `u<id>`, `g<id>` (a basic group), `c<id>`.
+    static func peerName(_ peerId: PeerId) -> String {
+        let id = peerId.id._internalGetInt64Value()
+        switch peerId.namespace {
+        case Namespaces.Peer.CloudUser:
+            return "u\(id)"
+        case Namespaces.Peer.CloudGroup:
+            return "g\(id)"
+        case Namespaces.Peer.CloudChannel:
+            return "c\(id)"
+        default:
+            return "?\(peerId.toInt64())"
+        }
+    }
+
+    /// A stored message's date and edit date; nil for a history-clear service message, which the model (as the truth
+    /// server's oracle) counts as absent.
+    static func storedMessage(_ message: Message) -> String? {
+        for media in message.media {
+            if let action = media as? TelegramMediaAction, case .historyCleared = action.action {
+                return nil
+            }
+        }
+        let editDate = message.attributes.compactMap { ($0 as? EditedMessageAttribute)?.date }.first
+        return "\(message.timestamp) \(ServerModelCanonical.optional(editDate))"
+    }
+
+    /// The ids from 1 to `top` among `holes`, as ranges `a-b` joined by commas; `none` when there are none.
+    static func holesUpTo(_ holes: IndexSet, top: Int32) -> String {
+        guard top >= 1 else {
+            return "none"
+        }
+        let within = holes.intersection(IndexSet(integersIn: 1 ... Int(top)))
+        if within.isEmpty {
+            return "none"
+        }
+        return within.rangeView.map { "\($0.lowerBound)-\($0.upperBound - 1)" }.joined(separator: ",")
+    }
+
+    /// The store read back as the model prints the reset's write (`firstLaunchWrite`, `accountResetWrite`), one fact
+    /// per line, compared as sets. `chats` are the world's (the first launch's form lists every message stored in them).
+    /// The page's chats are the ones the root list includes: each one's `top` (its chat-list index's message and what is
+    /// stored there) and `hole` (its holes from 1 to that top). Holes are read only for them: a read initializes a chat
+    /// never touched with a hole over its whole history.
+    static func store(transaction: Transaction, chats: [TruthPeer], form: ResetWriteForm) -> [String] {
+        var lines: [String] = []
+        let state = (transaction.getState() as? AuthorizedAccountState)?.state
+        switch form {
+        case .firstLaunch:
+            lines.append(state.map { "state \($0.pts) \($0.qts) \($0.date) \($0.seq)" } ?? "state -")
+            for chat in chats {
+                transaction.withAllMessages(peerId: chat.peerId, namespace: Namespaces.Message.Cloud, { message in
+                    if let stored = ServerModelCanonical.storedMessage(message) {
+                        lines.append("message \(ServerModelCanonical.peerName(message.id.peerId)) \(message.id.id) \(stored)")
+                    }
+                    return true
+                })
+                if case .channel = chat, let channelState = transaction.getPeerChatState(chat.peerId) as? ChannelState {
+                    lines.append("channel \(ServerModelCanonical.peerName(chat.peerId)) \(channelState.pts) \(ServerModelCanonical.optional(channelState.invalidatedPts))")
+                }
+            }
+        case .accountReset:
+            lines.append("pts \(ServerModelCanonical.optional(state?.pts))")
+        }
+        for peerId in transaction.chatListGetAllPeerIds() {
+            let groupId = transaction.getPeerChatListInclusion(peerId).groupId
+            guard groupId == .root || groupId == Namespaces.PeerGroup.archive else {
+                continue
+            }
+            let name = ServerModelCanonical.peerName(peerId)
+            lines.append("\(groupId == .root ? "included" : "archived") \(name)")
+            if form == .accountReset, let channelState = transaction.getPeerChatState(peerId) as? ChannelState {
+                lines.append("channel \(name) \(channelState.pts)")
+            }
+            if let top = transaction.getPeerChatListIndex(peerId)?.1.messageIndex.id.id {
+                let stored = transaction.getMessage(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: top)).flatMap(ServerModelCanonical.storedMessage) ?? "-"
+                lines.append("top \(name) \(top) \(stored)")
+                lines.append("hole \(name) \(ServerModelCanonical.holesUpTo(transaction.getHoles(peerId: peerId, namespace: Namespaces.Message.Cloud), top: top))")
+            }
+        }
+        // The root list's pins, in order (M8b: the reset's page lists every pinned chat first).
+        let pinned = transaction.getPinnedItemIds(groupId: .root).map { item -> String in
+            switch item {
+            case let .peer(peerId):
+                return ServerModelCanonical.peerName(peerId)
+            }
+        }
+        lines.append("pinned \(pinned.joined(separator: " "))")
+        for hole in transaction.allChatListHoles(groupId: .root) {
+            if hole.index == MessageIndex.absoluteUpperBound() {
+                lines.append("listhole top")
+            } else {
+                lines.append("listhole \(ServerModelCanonical.peerName(hole.index.id.peerId)) \(hole.index.id.id) \(hole.index.timestamp)")
+            }
+        }
+        // The archive's holes: the reset puts one at its top (`ResetState.swift`: peer 0, id 1, `Int32.max - 1`).
+        for hole in transaction.allChatListHoles(groupId: Namespaces.PeerGroup.archive) {
+            if hole.index.id.peerId.namespace == Namespaces.Peer.Empty && hole.index.id.id == 1 && hole.index.timestamp == Int32.max - 1 {
+                lines.append("archivehole top")
+            } else {
+                lines.append("archivehole \(ServerModelCanonical.peerName(hole.index.id.peerId)) \(hole.index.id.id) \(hole.index.timestamp)")
+            }
+        }
+        return lines
+    }
 }

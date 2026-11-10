@@ -136,6 +136,7 @@ final class ChannelRulingsTests: StateSyncTestCase {
     func testAPrivateChannelIsExcludedFromLaterResets() {
         let channel = self.seedChannel(324, pts: 50, storedMessageId: 10)
         self.launchIdle()
+        let isUpdatingAtLaunch = self.isUpdating.values.count
         self.server.always(Name.getChannelDifference, { _ in .error(code: 400, text: "CHANNEL_PRIVATE") })
         self.server.always(Name.getPeerDialogs, { _ in .error(code: 400, text: "CHANNEL_PRIVATE") })
         self.server.always(Name.getDifference, { _ in .result(StateSyncApi.difference(
@@ -147,9 +148,18 @@ final class ChannelRulingsTests: StateSyncTestCase {
         self.server.push(self.post(12, channel: 324, pts: 52))
         XCTAssertTrue(self.server.waitForRequest(Name.getChannelDifference))
         self.drainOperationQueue()
+        if !self.corePath {
+            // On the old path the poll's CHANNEL_PRIVATE starts a getDifference, whose too-long answer resets the
+            // channel. A cycle with channel resets ends outside the operation queue (`ChannelResetCoordinator`), so the
+            // drain does not wait for it: the reset below would land inside it.
+            XCTAssertTrue(self.server.waitForRequest(Name.getPeerDialogs))
+            self.isUpdating.wait { $0.count > isUpdatingAtLaunch && $0.last == false }
+        }
         let resetsBefore = self.count(Name.getPeerDialogs)
+        let isUpdatingBefore = self.isUpdating.values.count
         self.fixture.resetStateManager()
         self.drainOperationQueue()
+        self.isUpdating.wait { $0.count > isUpdatingBefore && $0.last == false }
 
         if self.corePath {
             XCTAssertEqual(self.count(Name.getPeerDialogs), resetsBefore, "an excluded channel was reset: \(self.server.requestNames)")
@@ -157,7 +167,6 @@ final class ChannelRulingsTests: StateSyncTestCase {
             XCTAssertGreaterThan(self.count(Name.getPeerDialogs), resetsBefore)
         }
         XCTAssertNotNil(self.fixture.message(self.messageId(channel, 10)), "the store keeps what it held")
-        XCTAssertEqual(self.isUpdating.values.last, false)
     }
 
     /// Ruling: every channel write is guarded by its own channel's state only. Another writer moving the channel while

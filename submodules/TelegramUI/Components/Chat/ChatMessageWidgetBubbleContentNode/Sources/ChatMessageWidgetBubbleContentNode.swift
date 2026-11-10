@@ -330,8 +330,6 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
         let registry = self.registry
 
         return { [weak self] item, layoutConstants, _, _, _, _ in
-            let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: true, headerSpacing: 5.0, hidesBackground: .never, forceFullCorners: false, forceAlignment: .none)
-
             let widget = item.message.media.first(where: { $0 is TelegramMediaWidget }) as? TelegramMediaWidget
             let anchors = MessageWidgetAnchors(width: widget?.width ?? 0, height: widget?.height ?? 0)
             let source = widget?.html() ?? ""
@@ -350,6 +348,10 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
             }
             let inset = ChatMessageWidgetBubbleContentNode.bubbleInset
             let fillingInsets = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+            // sdk-v1 §5.1: a bubble with a gradient that holds a widget is one colour, the widget's `bg_color`, header,
+            // caption and reactions included. The pill of a widget that may not run keeps the theme's bubble.
+            let bubbleFill = renderable ? messageWidgetBubbleFill(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper, incoming: incoming) : nil
+            let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: true, headerSpacing: 5.0, hidesBackground: .never, forceFullCorners: false, forceAlignment: .none, bubbleFill: bubbleFill)
 
             return (contentProperties, nil, CGFloat.greatestFiniteMagnitude, { constrainedSize, position in
                 // The widget fills its bubble unless the bubble's header is above it: then it sits inside, as a photo does.
@@ -661,6 +663,11 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                                     // to the screen's edge; it begins after 2 pt, before the widget's own drag does.
                                     widgetView.interactiveTransitionGestureRecognizerTest = { [weak widgetView] point in
                                         return widgetView?.claimsHorizontalDrag(at: point) ?? false
+                                    }
+                                    // The chat list's scroll pan asks too, as it is about to begin: a claimed sideways
+                                    // drag whose first move arrives past its threshold stays the widget's.
+                                    widgetView.takesHorizontalDragTest = { [weak widgetView] point in
+                                        return widgetView?.takesHorizontalDrag(at: point) ?? false
                                     }
                                 }
                                 // Laid out at its own width; its height is the content's, which the clip cuts at the bubble's.

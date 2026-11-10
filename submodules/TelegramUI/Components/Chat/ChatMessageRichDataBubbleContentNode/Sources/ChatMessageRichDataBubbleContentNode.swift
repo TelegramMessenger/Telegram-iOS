@@ -246,6 +246,13 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
     // collapse→expand transition so the bubble can grow downward in screen space (see the
     // setInvertOffsetDirection call in the apply closure). nil until the first apply.
     private var appliedShowMoreExpanded: Bool?
+    // The edge the bubble keeps through the relayout a reader's toggle asks for, set only while that request is made
+    // (`requestRelayoutKeepingTop`).
+    private var toggleResizeAnchor: ListViewItemResizeAnchor?
+
+    override public var resizeAnchor: ListViewItemResizeAnchor? {
+        return self.toggleResizeAnchor
+    }
 
     override public var visibility: ListViewItemNodeVisibility {
         didSet {
@@ -581,10 +588,21 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
             let current = self.currentExpandedDetails[index] ?? self.defaultExpanded(forDetailsIndex: index)
             self.currentExpandedDetails[index] = !current
             if let item = self.item {
-                item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+                self.requestRelayoutKeepingTop(item: item, messageId: item.message.id)
             }
         }
         return view
+    }
+
+    /// Relayouts the message after the reader toggled something in it (a details block, a collapsed quote, Show more),
+    /// keeping the bubble's top where it is on screen: what was tapped stays under the finger and the content below it
+    /// moves. Without an anchor the chat keeps the row's bottom, so the tapped title and everything above it slid up
+    /// (#209). The chat reads `resizeAnchor` while the request is made (`ChatHistoryListNodeImpl.requestMessageUpdate`),
+    /// and its CoreList backend keeps the edge (`keepingEdge`; at the chat's bottom it grows upward to the top inset).
+    private func requestRelayoutKeepingTop(item: ChatMessageBubbleContentItem, messageId: EngineMessage.Id) {
+        self.toggleResizeAnchor = .top
+        item.controllerInteraction.requestMessageUpdate(messageId, false, nil)
+        self.toggleResizeAnchor = nil
     }
 
     /// True when the rendered page is the message's primary (non-translated, non-full,
@@ -2216,7 +2234,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
             } else {
                 self.currentExpandedQuotePaths.insert(path)
             }
-            item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+            self.requestRelayoutKeepingTop(item: item, messageId: item.message.id)
         }))
     }
 
@@ -2712,7 +2730,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
         // Full page already cached on the attribute — expand immediately, no network, no shimmer.
         if attribute.fullInstantPage != nil {
             self.showMoreExpanded = (messageId, true)
-            item.controllerInteraction.requestMessageUpdate(messageId, false, nil)
+            self.requestRelayoutKeepingTop(item: item, messageId: messageId)
             return
         }
         // Otherwise fetch it; keep the link visible and shimmering until it arrives.
@@ -2731,7 +2749,7 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
             }
             self.finishShowMore()
             if let item = self.item, item.message.id == messageId {
-                item.controllerInteraction.requestMessageUpdate(messageId, false, nil)
+                self.requestRelayoutKeepingTop(item: item, messageId: messageId)
             }
         }, completed: { [weak self] in
             self?.finishShowMore()

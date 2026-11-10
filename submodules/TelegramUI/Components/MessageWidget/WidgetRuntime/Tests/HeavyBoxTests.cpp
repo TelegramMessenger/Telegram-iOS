@@ -396,8 +396,8 @@ std::map<std::string, bool> shadowsByColor(const wr::LayerTree& tree) {
 } // namespace
 
 /// The frame a paint stop freezes draws no pseudo-element's box shadow, as upstream's `::before, ::after { box-shadow:
-/// none }`: each shadow in the published tree says whether a ::before or an ::after drew it (twidget edit 92), block or
-/// inline, outset or inset, as the recorder's oracle says, and after a patch that restyles one.
+/// none }`: each shadow in the published tree says whether a ::before or an ::after drew it (twidget edit 119), block
+/// or inline, outset or inset, as the recorder's oracle says, and after a patch that restyles one.
 WR_TEST(testAShadowSaysWhetherAPseudoElementDrewIt) {
     RenderEnv env(page(".s{box-shadow:0 0 0 2px rgb(255,0,0)} .s::before{content:'';display:block;height:4px;"
                        "box-shadow:0 0 0 1px rgb(0,0,255)} .s::after{content:'a';box-shadow:inset 0 0 0 1px rgb(0,255,0)}"

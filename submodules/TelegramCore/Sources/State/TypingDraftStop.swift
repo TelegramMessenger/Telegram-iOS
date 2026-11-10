@@ -81,7 +81,7 @@ func stoppedTypingDraft(_ value: (id: Int64, namespace: MessageId.Namespace, thr
     var attributes: [MessageAttribute] = []
     for attribute in value.attributes {
         if let attribute = attribute as? TypingDraftMessageAttribute {
-            attributes.append(TypingDraftMessageAttribute(randomId: attribute.randomId, canStop: false, keepOnStop: attribute.keepOnStop, isStopped: true))
+            attributes.append(TypingDraftMessageAttribute(randomId: attribute.randomId, canStop: false, keepOnStop: attribute.keepOnStop, isStopped: true, blockGroups: attribute.blockGroups))
         } else {
             attributes.append(attribute)
         }

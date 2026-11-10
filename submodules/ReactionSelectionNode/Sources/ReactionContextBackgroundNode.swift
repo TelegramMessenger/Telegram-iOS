@@ -462,7 +462,7 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
             self.updateGlassDrops(largeCircleFrame: layout.largeCircleFrame, smallCircleFrame: layout.smallCircleFrame, isVisible: layout.displaysTail, transition: .immediate, componentTransition: ComponentTransition(animation: .curve(duration: 0.4, curve: .bounce(stiffness: 900.0, damping: 88.0))))
         }
         
-        DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + 0.11 * UIView.animationDurationFactor(), execute: { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: DispatchTime.now() + ReactionContextBackgroundNode.glassBarGrowthDelay * UIView.animationDurationFactor(), execute: { [weak self] in
             guard let self, self.glassBarSourceFrame != nil, !self.glassTailIsDismissed, let layout = self.glassTailLayout else {
                 return
             }
@@ -476,8 +476,11 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
     }
     
     /// The spring the glass bar grows out of its source on (UIKit's, overridden to this `CASpringAnimation`); content
-    /// clipped to the bar grows on it too, from the bar's `glassBarStartsGrowing`.
+    /// clipped to the bar grows on it too, from the bar's `glassBarStartsGrowing` when the bar starts on time.
     static let glassBarGrowth: (duration: Double, stiffness: CGFloat, damping: CGFloat) = (0.5, 900.0, 104.0)
+    /// When the glass bar is scheduled to start growing, after `animateInFromAnchorRect` (a main-queue timer, later under
+    /// load); content clipped to the bar opens on its own just after (`reactionContextContentClipDelay`).
+    static let glassBarGrowthDelay: Double = 0.11
     
     func animateIn() {
         let smallCircleDuration: Double = 0.4
@@ -516,10 +519,10 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
         }
     }
     
-    /// Returns whether the glass bar grows out of the source (the glass with the tail). It then calls `barStartsGrowing`
-    /// in the transaction in which it starts growing, a delay after this and later under load, so that content clipped to
-    /// the bar can grow with it (on `glassBarGrowth`) instead of on a delay of its own.
-    func animateInFromAnchorRect(size: CGSize, sourceBackgroundFrame: CGRect, barStartsGrowing: @escaping () -> Void) -> Bool {
+    /// The glass bar with the tail grows out of the source: it then calls `barStartsGrowing` in the transaction in which it
+    /// starts growing, a delay after this and later under load, so that content clipped to the bar can grow with it (on
+    /// `glassBarGrowth`) when it starts on time; content opening on that delay of its own does not wait for a late bar.
+    func animateInFromAnchorRect(size: CGSize, sourceBackgroundFrame: CGRect, barStartsGrowing: @escaping () -> Void) {
         let springDuration: Double = 0.5
         let springDamping: CGFloat = 104.0
         let springScaleDelay: Double = 0.1
@@ -542,10 +545,8 @@ final class ReactionContextBackgroundNode: ASDisplayNode {
         if self.glassTailViews != nil {
             self.glassBarStartsGrowing = barStartsGrowing
             self.animateGlassTailIn(sourceBackgroundFrame: sourceBackgroundFrame)
-            return true
         } else {
             self.animateTaillessGlassIn()
-            return false
         }
     }
     

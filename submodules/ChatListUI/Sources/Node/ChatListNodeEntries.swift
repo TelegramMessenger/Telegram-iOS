@@ -432,7 +432,7 @@ enum ChatListNodeEntry: Comparable, Identifiable {
     case EmptyIntro(presentationData: ChatListPresentationData)
     case SectionHeader(presentationData: ChatListPresentationData, displayHide: Bool)
     case AdditionalCategory(index: Int, id: Int, title: String, image: UIImage?, appearance: ChatListNodeAdditionalCategory.Appearance, selected: Bool, presentationData: ChatListPresentationData)
-    case TopPeer(index: Int, peer: EnginePeer)
+    case TopPeer(index: Int, peer: ChatListNodeTopPeer)
     
     var sortIndex: ChatListNodeEntrySortIndex {
         switch self {
@@ -488,7 +488,7 @@ enum ChatListNodeEntry: Comparable, Identifiable {
         case let .AdditionalCategory(_, id, _, _, _, _, _):
             return .additionalCategory(id)
         case let .TopPeer(_, peer):
-            return .TopPeer(peer.id)
+            return .TopPeer(peer.selectedPeer.id)
         }
     }
     
@@ -979,7 +979,7 @@ func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNodeState, 
                 }
                 
                 index = 0
-                for topPeer in topPeers {
+                for topPeer in topPeers.reversed() {
                     result.append(.TopPeer(index: index, peer: topPeer))
                     index += 1
                 }

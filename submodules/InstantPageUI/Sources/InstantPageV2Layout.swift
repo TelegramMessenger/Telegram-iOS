@@ -164,9 +164,72 @@ public enum InstantPageV2LaidOutItem {
         case var .unsupportedContent(item): item.frame = item.frame.offsetBy(dx: delta.x, dy: delta.y); return .unsupportedContent(item)
         }
     }
+
+    /// The item belongs to a block the page marks `noAnimatePaths` (a `pageBlockGroup` with `no_animate`): a streamed
+    /// reveal shows it whole, unanimated, once the cursor reaches it, and spends no reveal time on it
+    /// (`computeRevealCostMap`). Set by `layoutBlock`; nested layouts (details body, table cells) are covered by their
+    /// container item's flag.
+    public var revealsInstantly: Bool {
+        switch self {
+        case let .text(item):              return item.revealsInstantly
+        case let .codeBlock(item):         return item.revealsInstantly
+        case let .divider(item):           return item.revealsInstantly
+        case let .listMarker(item):        return item.revealsInstantly
+        case let .blockQuoteBar(item):     return item.revealsInstantly
+        case let .shape(item):             return item.revealsInstantly
+        case let .imageOrnament(item):     return item.revealsInstantly
+        case let .mediaPlaceholder(item):  return item.revealsInstantly
+        case let .details(item):           return item.revealsInstantly
+        case let .table(item):             return item.revealsInstantly
+        case let .anchor(item):            return item.revealsInstantly
+        case let .mediaImage(item):        return item.revealsInstantly
+        case let .mediaVideo(item):        return item.revealsInstantly
+        case let .mediaMap(item):          return item.revealsInstantly
+        case let .mediaCoverImage(item):   return item.revealsInstantly
+        case let .mediaAudio(item):        return item.revealsInstantly
+        case let .formula(item):           return item.revealsInstantly
+        case let .inlineButton(item):      return item.revealsInstantly
+        case let .buttonRow(item):         return item.revealsInstantly
+        case let .document(item):          return item.revealsInstantly
+        case let .thinking(item):          return item.revealsInstantly
+        case let .slideshow(item):         return item.revealsInstantly
+        case let .quoteFrame(item):        return item.revealsInstantly
+        case let .unsupportedContent(item): return item.revealsInstantly
+        }
+    }
+
+    func revealingInstantly() -> InstantPageV2LaidOutItem {
+        switch self {
+        case var .text(item):              item.revealsInstantly = true; return .text(item)
+        case var .codeBlock(item):         item.revealsInstantly = true; return .codeBlock(item)
+        case var .divider(item):           item.revealsInstantly = true; return .divider(item)
+        case var .listMarker(item):        item.revealsInstantly = true; return .listMarker(item)
+        case var .blockQuoteBar(item):     item.revealsInstantly = true; return .blockQuoteBar(item)
+        case var .shape(item):             item.revealsInstantly = true; return .shape(item)
+        case var .imageOrnament(item):     item.revealsInstantly = true; return .imageOrnament(item)
+        case var .mediaPlaceholder(item):  item.revealsInstantly = true; return .mediaPlaceholder(item)
+        case var .details(item):           item.revealsInstantly = true; return .details(item)
+        case var .table(item):             item.revealsInstantly = true; return .table(item)
+        case var .anchor(item):            item.revealsInstantly = true; return .anchor(item)
+        case var .mediaImage(item):        item.revealsInstantly = true; return .mediaImage(item)
+        case var .mediaVideo(item):        item.revealsInstantly = true; return .mediaVideo(item)
+        case var .mediaMap(item):          item.revealsInstantly = true; return .mediaMap(item)
+        case var .mediaCoverImage(item):   item.revealsInstantly = true; return .mediaCoverImage(item)
+        case var .mediaAudio(item):        item.revealsInstantly = true; return .mediaAudio(item)
+        case var .formula(item):           item.revealsInstantly = true; return .formula(item)
+        case var .inlineButton(item):      item.revealsInstantly = true; return .inlineButton(item)
+        case var .buttonRow(item):         item.revealsInstantly = true; return .buttonRow(item)
+        case var .document(item):          item.revealsInstantly = true; return .document(item)
+        case var .thinking(item):          item.revealsInstantly = true; return .thinking(item)
+        case var .slideshow(item):         item.revealsInstantly = true; return .slideshow(item)
+        case var .quoteFrame(item):        item.revealsInstantly = true; return .quoteFrame(item)
+        case var .unsupportedContent(item): item.revealsInstantly = true; return .unsupportedContent(item)
+        }
+    }
 }
 
 public struct InstantPageV2TextItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let textItem: InstantPageTextItem   // V1 type reused as payload
     /// Height DRAWN below `frame` that the layout does not reserve — normally zero.
@@ -181,6 +244,7 @@ public struct InstantPageV2TextItem {
 }
 
 public struct InstantPageV2CodeBlockItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     /// Plain, flat band fill. Sourced from `InstantPageTheme.codeBlockBackgroundColor`, which the
     /// message hosts set to the same value they give `tableHeaderColor` — a code block reads as a
@@ -202,6 +266,7 @@ public struct InstantPageV2CodeBlockItem {
 }
 
 public struct InstantPageV2ThinkingItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     /// The dimmed thinking text, laid out in block-local coordinates. Drawn fully (never
     /// char-reveal-masked); the shimmer + whole-block fade are the only animations.
@@ -209,6 +274,7 @@ public struct InstantPageV2ThinkingItem {
 }
 
 public struct InstantPageV2DividerItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let color: UIColor
 }
@@ -239,6 +305,7 @@ public enum InstantPageV2ListMarkerKind {
 }
 
 public struct InstantPageV2ListMarkerItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let kind: InstantPageV2ListMarkerKind
     public let color: UIColor
@@ -247,12 +314,14 @@ public struct InstantPageV2ListMarkerItem {
 }
 
 public struct InstantPageV2BarItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let color: UIColor
     public let cornerRadius: CGFloat
 }
 
 public struct InstantPageV2QuoteFrameItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let accentColor: UIColor
     public let barWidth: CGFloat
@@ -274,12 +343,14 @@ public enum InstantPageV2ShapeKind {
 }
 
 public struct InstantPageV2ShapeItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let kind: InstantPageV2ShapeKind
     public let color: UIColor
 }
 
 public struct InstantPageV2ImageOrnamentItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let imageName: String   // e.g. "Chat/Message/ReplyQuoteIcon"
     public let color: UIColor      // tint
@@ -287,6 +358,7 @@ public struct InstantPageV2ImageOrnamentItem {
 }
 
 public struct InstantPageV2FormulaItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect                          // outer frame in parent coords
     public let attachment: InstantPageMathAttachment  // rendered image + dimensions (theme-baked)
     public let isScrollable: Bool                     // true only for block formulas wider than bounds
@@ -308,6 +380,7 @@ public struct InstantPageV2FormulaItem {
 /// An inline `RichText.textButton`. Emitted as a top-level item next to the text item it visually
 /// sits inside, exactly as inline formulas are.
 public struct InstantPageV2InlineButtonItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect                                  // parent coords
     public let attachment: InstantPageInlineButtonAttachment   // model + laid-out label + metrics
 }
@@ -315,6 +388,7 @@ public struct InstantPageV2InlineButtonItem {
 /// A block-level `pageBlockButtonRow`. One item per block (which may wrap onto several visual rows);
 /// each entry's frame is local to the item.
 public struct InstantPageV2ButtonRowItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let buttons: [(attachment: InstantPageInlineButtonAttachment, frame: CGRect)]
 }
@@ -322,6 +396,7 @@ public struct InstantPageV2ButtonRowItem {
 /// A generic file row (`InstantPageBlock.document`). Same shape as `InstantPageV2MediaAudioItem`,
 /// deliberately: it is the same kind of thing minus playback.
 public struct InstantPageV2DocumentItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let media: InstantPageMedia
     public let webPage: TelegramMediaWebpage
@@ -347,6 +422,7 @@ public enum InstantPageV2MediaPlaceholderKind {
 }
 
 public struct InstantPageV2MediaImageItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let cornerRadius: CGFloat
     /// The corners `cornerRadius` rounds: a collage cell without a container around it rounds only those on the
@@ -373,6 +449,7 @@ public struct InstantPageV2MediaImageItem {
 }
 
 public struct InstantPageV2MediaAudioItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let media: InstantPageMedia
     public let webPage: TelegramMediaWebpage
@@ -385,6 +462,7 @@ public struct InstantPageV2MediaAudioItem {
 }
 
 public struct InstantPageV2MediaVideoItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let cornerRadius: CGFloat
     /// The corners `cornerRadius` rounds: a collage cell without a container around it rounds only those on the
@@ -411,6 +489,7 @@ public struct InstantPageV2MediaVideoItem {
 }
 
 public struct InstantPageV2MediaMapItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let cornerRadius: CGFloat
     public let media: InstantPageMedia
@@ -427,6 +506,7 @@ public struct InstantPageV2MediaMapItem {
 }
 
 public struct InstantPageV2MediaCoverImageItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let cornerRadius: CGFloat
     public let media: InstantPageMedia                   // media.media == .webpage(synthesized fake webpage with cover image)
@@ -443,12 +523,14 @@ public struct InstantPageV2MediaCoverImageItem {
 }
 
 public struct InstantPageV2MediaPlaceholderItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let kind: InstantPageV2MediaPlaceholderKind
     public let cornerRadius: CGFloat
 }
 
 public struct InstantPageV2SlideshowItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let medias: [InstantPageMedia]
     public let webPage: TelegramMediaWebpage
@@ -464,6 +546,7 @@ public struct InstantPageV2SlideshowItem {
 }
 
 public struct InstantPageV2DetailsItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let index: Int
     public let sideInset: CGFloat
@@ -490,6 +573,7 @@ public struct InstantPageV2TableCell {
 }
 
 public struct InstantPageV2TableItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect
     public let titleSubLayout: InstantPageV2Layout?
     public let titleFrame: CGRect?
@@ -504,6 +588,7 @@ public struct InstantPageV2TableItem {
 }
 
 public struct InstantPageV2AnchorItem {
+    public var revealsInstantly: Bool = false
     public var frame: CGRect                 // zero-height
     public let name: String
 }
@@ -594,7 +679,8 @@ public func layoutInstantPageV2(
         detailsIndexCounter: 0,
         expandedDetails: expandedDetails,
         expandedQuotePaths: expandedQuotePaths,
-        containerStyle: containerStyle
+        containerStyle: containerStyle,
+        noAnimatePaths: instantPage.noAnimatePaths
     )
 
     var result = layoutBlockSequence(
@@ -807,6 +893,8 @@ private struct LayoutContext {
     let expandedQuotePaths: Set<[Int]>
     /// See `layoutInstantPageV2(containerStyle:)`.
     let containerStyle: InstantPageV2ContainerStyle
+    /// `InstantPage.noAnimatePaths`: every item of a block at one of these paths reveals instantly.
+    let noAnimatePaths: Set<[Int]>
 
     /// The path of the block being laid out when the rich-quote spec lists it as a quote source
     /// (`InstantPageBlock.isRichQuoteSource`), else nil: its text then carries no quote stamps.
@@ -1002,6 +1090,11 @@ private func bumpQuoteDepth(_ items: [InstantPageV2LaidOutItem]) {
     }
 }
 
+/// Every block is laid out through here, at its structural path (`pathPrefix`), so this is where the items of a block
+/// the page marks in `noAnimatePaths` are flagged. The flag travels with each item through offsets, a container's
+/// concatenation and a collapsed quote's cut. Not inside a table cell or title (`kind == .cell`): those sequences
+/// start again at `[0]` rather than at an absolute path (see the checkbox note in `layoutList`), and a table in a
+/// marked block is covered by the table item's own flag.
 private func layoutBlock(
     _ block: InstantPageBlock,
     boundingWidth: CGFloat,
@@ -1011,6 +1104,24 @@ private func layoutBlock(
     previousItems: [InstantPageV2LaidOutItem],
     isLast: Bool,
     pathPrefix: [Int] = [],
+    context: inout LayoutContext
+) -> [InstantPageV2LaidOutItem] {
+    let items = layoutBlockItems(block, boundingWidth: boundingWidth, horizontalInset: horizontalInset, kind: kind, isCover: isCover, previousItems: previousItems, isLast: isLast, pathPrefix: pathPrefix, context: &context)
+    if kind != .cell && context.noAnimatePaths.contains(pathPrefix) {
+        return items.map { $0.revealingInstantly() }
+    }
+    return items
+}
+
+private func layoutBlockItems(
+    _ block: InstantPageBlock,
+    boundingWidth: CGFloat,
+    horizontalInset: CGFloat,
+    kind: BlockSequenceKind,
+    isCover: Bool,
+    previousItems: [InstantPageV2LaidOutItem],
+    isLast: Bool,
+    pathPrefix: [Int],
     context: inout LayoutContext
 ) -> [InstantPageV2LaidOutItem] {
     let _ = isLast  // reserved for Tasks 7–9
@@ -2455,7 +2566,7 @@ private func layoutCaptionAndCredit(
 // trailing edge so the rounded `containerNode` clip (see ChatMessageRichDataBubbleContentNode) rounds
 // the trailing corners with no 1px background sliver. Harmless: the
 // `contentSize.width = min(maxX, boundingWidth)` clamp keeps it from widening the bubble.
-private let instantPageV2MediaEdgeBleed: CGFloat = 4.0
+let instantPageV2MediaEdgeBleed: CGFloat = 4.0
 
 // Computes the laid-out frame for a block-media item.
 //

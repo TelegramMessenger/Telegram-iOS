@@ -126,6 +126,7 @@ theorem RsKinds.next {w w' : ReadStateWorld} (hk : RsKinds w) {c : RsChoice} (h 
 theorem rsKinds_always {w : RWorld} (h : RReachable w) : RsKinds w.rs := by
   induction h with
   | initial => intro x hx; simp at hx
+  | fresh => intro x hx; simp at hx
   | step _ hs ih =>
     obtain ⟨c, hc⟩ := hs
     cases c with
@@ -135,10 +136,9 @@ theorem rsKinds_always {w : RWorld} (h : RReachable w) : RsKinds w.rs := by
       unfold ReadStateWorld.afterMain
       split
       · intro x hx; simp [ReadStateWorld.killed] at hx
-      · exact ih
-      · split
-        · exact ih
-        · exact ih
+      · split <;> exact ih
+      · split <;> exact ih
+      · split <;> exact ih
       · exact ih
     | rs c =>
       simp only [RWorld.next, Option.map_eq_some_iff] at hc
@@ -568,7 +568,7 @@ theorem rs_main_phase {w : RWorld} (h : RReachable w) :
       exact ht m'.launched (.next .launch rfl (Or.inl (Proofs.terminal_watches ht)) (by simp [World.next, hco]))
   have hsy := Proofs.terminal_synced hm' ht
   have hch := fun c (hc : c ∈ m'.server.channels) => Proofs.channel_terminal_synced hm' ht hc
-  refine ⟨W1, r1, by rw [(rInv_always h1).link, hm1]; exact hcore, ?_⟩
+  refine ⟨W1, r1, by rw [(rInv_always h1).link, hm1]; simp [hcore, Proofs.terminal_state hm' ht], ?_⟩
   intro W2 hm2
   rw [hm2, hm1]; exact ⟨hsy, hch⟩
 

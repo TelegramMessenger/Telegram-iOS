@@ -30,12 +30,9 @@ final class FetchedForumThreads {
     }
     
     convenience init(forumTopics: Api.messages.ForumTopics) {
-        switch forumTopics {
-        case let .forumTopics(forumTopicsData):
-            let (flags, count, topics, messages, chats, users, pts) = (forumTopicsData.flags, forumTopicsData.count, forumTopicsData.topics, forumTopicsData.messages, forumTopicsData.chats, forumTopicsData.users, forumTopicsData.pts)
-            let orderByDate = (flags & (1 << 0)) != 0
-            self.init(items: topics.map(Item.forum), totalCount: Int(count), orderByDate: orderByDate, pts: pts, messages: messages, users: users, chats: chats)
-        }
+        let payload = forumTopics.payload
+        let orderByDate = (payload.flags & (1 << 0)) != 0
+        self.init(items: payload.topics.map(Item.forum), totalCount: Int(payload.count), orderByDate: orderByDate, pts: payload.pts, messages: payload.messages, users: payload.users, chats: payload.chats)
     }
     
     convenience init(savedDialogs: Api.messages.SavedDialogs) {
@@ -415,19 +412,7 @@ func storeFetchedForumThreads(transaction: Transaction, accountPeerId: PeerId, r
 }
 
 func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchMessageHistoryHoleSource, fetchedChatList: FetchedChatList) -> Signal<FetchedChatList, NoError> {
-    var forumThreadIds = Set<PeerAndBoundThreadId>()
-    
-    for message in fetchedChatList.storeMessages {
-        if let threadId = message.threadId {
-            // `get` also covers `users`, where the chat list's users (bots with topics among them) are.
-            let peer = fetchedChatList.peers.get(message.id.peerId)
-            if let channel = peer as? TelegramChannel, case .group = channel.info, (channel.flags.contains(.isForum) || channel.flags.contains(.isMonoforum)) {
-                forumThreadIds.insert(PeerAndBoundThreadId(peerId: message.id.peerId, threadId: threadId))
-            } else if let user = peer as? TelegramUser, let botInfo = user.botInfo, botInfo.flags.contains(.hasForum) {
-                forumThreadIds.insert(PeerAndBoundThreadId(peerId: message.id.peerId, threadId: threadId))
-            }
-        }
-    }
+    let forumThreadIds = fetchedChatList.forumThreadIds
     
     if forumThreadIds.isEmpty {
         return .single(fetchedChatList)

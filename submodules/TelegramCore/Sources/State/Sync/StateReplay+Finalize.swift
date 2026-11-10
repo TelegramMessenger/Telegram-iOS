@@ -685,18 +685,17 @@ extension ReplayContext {
 
                     let draftText: String
                     let draftAttributes: [MessageAttribute]
-                    let draftAttribute = TypingDraftMessageAttribute(randomId: update.id, canStop: update.canStop, keepOnStop: update.keepOnStop, isStopped: false)
                     switch update.content {
                     case let .plain(text, entities):
                         draftText = text
                         draftAttributes = [
-                            draftAttribute,
+                            TypingDraftMessageAttribute(randomId: update.id, canStop: update.canStop, keepOnStop: update.keepOnStop, isStopped: false),
                             TextEntitiesMessageAttribute(entities: entities)
                         ]
-                    case let .rich(richData):
+                    case let .rich(richData, groups):
                         draftText = ""
                         draftAttributes = [
-                            draftAttribute,
+                            TypingDraftMessageAttribute(randomId: update.id, canStop: update.canStop, keepOnStop: update.keepOnStop, isStopped: false, blockGroups: groups),
                             richData
                         ]
                     }

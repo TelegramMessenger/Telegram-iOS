@@ -186,6 +186,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     public var onWillBeginDragging: (() -> Void)?
     public var onDidEndDragging: (() -> Void)?
     public var shouldStopScrollingOnRelease: ((CGFloat) -> Bool)?
+    public var panShouldBegin: ((UIPanGestureRecognizer) -> Bool)?
     /// The physics scroll position, advanced once per frame by whichever driver is running — NEVER a sample of
     /// the flight. Consumers may read this as many times as they like within a frame and get one coherent
     /// value; a consumer that reads it twice around its own work (the list does, three times per mutation
@@ -912,6 +913,10 @@ extension PhysicsScrollEngine: UIGestureRecognizerDelegate {
     /// through this same override.
     public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === pan, let view = pan.view else { return true }
+        // First: the two-touch deferral below returns early, and the chat always has its selection pan here.
+        if let panShouldBegin, !panShouldBegin(pan) {
+            return false
+        }
         if let recognizers = view.gestureRecognizers {
             for other in recognizers where other !== pan {
                 if let otherPan = other as? UIPanGestureRecognizer, otherPan.minimumNumberOfTouches == 2 {

@@ -173,16 +173,27 @@ theorem cq_onTimer (s : State H) (h : RQ Q s) : CQ Q s.onTimer := by
     exact cq_effectForHead s _ _ (fun P hP => by cases hP; exact hb) (fun _ P he => by cases he; exact hb) h
   · exact cq_none s h
 
+theorem cq_onFirstLaunchCommitDone (s : State H) (st : Option AccountState) (f : Nat) (h : RQ Q s) :
+    CQ Q (s.onFirstLaunchCommitDone st f) := by
+  unfold State.onFirstLaunchCommitDone
+  split
+  · exact cq_start _ (rq_pushFront _ _ (rq_pop s h))
+  · exact cq_retryForHead _ _ _ h
+
 theorem cq_onResetDone (s : State H) (st : Option AccountState) (h : RQ Q s) : CQ Q (s.onResetDone st) := by
   unfold State.onResetDone
   split
   · exact cq_start _ (rq_pushFront _ _ (rq_pop s h))
+  · exact cq_onFirstLaunchCommitDone s _ _ h
   · exact cq_none s h
 
-theorem cq_onGetStateAnswer (s : State H) (f : Nat) (a : Answer H) (h : RQ Q s) : CQ Q (s.onGetStateAnswer f a) := by
-  unfold State.onGetStateAnswer
+/-- A first launch's reset runs to getState's pts, of which `Q` holds when it holds of the answer's. -/
+theorem cq_onFirstPageAnswer (s : State H) (b : Token) (f : Nat) (a : Answer H)
+    (ha : ∀ st, a = .firstPage st → Q st.pts) (h : RQ Q s) : CQ Q (s.onFirstPageAnswer b f a) := by
+  unfold State.onFirstPageAnswer
   split
-  · exact cq_commitForHead s _ _ h
+  · rename_i st
+    exact cq_effectForHead s _ _ (fun P hP => by cases hP; exact ha st rfl) (fun _ _ he => by cases he) h
   · exact cq_retryForHead s _ _ h
 
 theorem cq_onApplied_shared (s : State H) (after : AfterCommit H) (ev : Option H) (fp : Bool) (h : RQ Q s) :
@@ -193,14 +204,12 @@ theorem cq_onApplied_shared (s : State H) (after : AfterCommit H) (ev : Option H
   · split
     · exact cq_start _ (rq_pushFront _ _ (rq_pop _ h))
     · exact cq_endChain _ _ h
-  · exact cq_restart _ _ (rq_pop s h)
   · exact cq_start _ (rq_insertEvents _ _ (rq_pop s h))
 
 theorem cq_onNotWritten (s : State H) (after : AfterCommit H) (st : Option AccountState) (h : RQ Q s) :
     CQ Q (s.onNotWritten after st) := by
   unfold State.onNotWritten
   split
-  · exact cq_restart _ _ (rq_pop s h)
   · exact cq_restart _ _ (rq_pop s h)
   · exact cq_restart _ _ (rq_pop s h)
   · exact cq_start _ (rq_pop s h)
@@ -288,7 +297,7 @@ theorem cq_extensionOnAnswered (s : State H) (a : Answer H) (h : RQ Q s) : CQ Q 
   unfold State.extensionOnAnswered
   split
   · exact cq_extensionOnDifferenceAnswer s _ _ _ _ h
-  · exact cq_onGetStateAnswer s _ _ h
+  · exact cq_extensionEnd s h
   · exact cq_none s h
 
 theorem cq_extensionOnCommitted (s : State H) (r : CommitResult H) (h : RQ Q s) :
@@ -371,13 +380,14 @@ theorem cq_onDifferenceAnswer (s : State H) (basis : AccountState) (limit : Opti
 /-- The answer's reply pts is bounded when the head waits for a getDifference. -/
 theorem cq_onAnswered (s : State H) (a : Answer H)
     (ha : ∀ P, a = .differenceTooLong P → ∀ t basis limit f,
-      (s.queue.head?).bind (·.running) = some (.request t (.getDifference basis limit) f) → Q P) (h : RQ Q s) :
+      (s.queue.head?).bind (·.running) = some (.request t (.getDifference basis limit) f) → Q P)
+    (hs : ∀ st, a = .firstPage st → Q st.pts) (h : RQ Q s) :
     CQ Q (s.onAnswered a) := by
   unfold State.onAnswered
   split
   · rename_i op t basis limit f rest hq
     exact cq_onDifferenceAnswer s _ _ _ a (fun P hP => ha P hP t basis limit f (by rw [hq]; rfl)) h
-  · exact cq_onGetStateAnswer s _ _ h
+  · exact cq_onFirstPageAnswer s _ _ _ hs h
   · exact cq_none s h
 
 theorem cq_onPollInputs (s : State H) (i : PollInputs) (h : RQ Q s) : CQ Q (s.onPollInputs i) := by
@@ -392,6 +402,7 @@ theorem cq_onPollInputs (s : State H) (i : PollInputs) (h : RQ Q s) : CQ Q (s.on
 theorem cq_step (s : State H) (i : Input H)
     (hi : ∀ t P, i = .answered t (.differenceTooLong P) → ∀ t' basis limit f,
       (s.queue.head?).bind (·.running) = some (.request t' (.getDifference basis limit) f) → Q P)
+    (hs : ∀ t st, i = .answered t (.firstPage st) → Q st.pts)
     (h : RQ Q s) : CQ Q (s.step i) := by
   cases i with
   | pollInputs t inputs =>
@@ -400,7 +411,7 @@ theorem cq_step (s : State H) (i : Input H)
     · exact cq_none s h
   | answered t answer =>
     simp only [State.step]; split
-    · exact cq_onAnswered s _ (fun P hP => hi t P (by rw [hP])) h
+    · exact cq_onAnswered s _ (fun P hP => hi t P (by rw [hP])) (fun st hst => hs t st (by rw [hst])) h
     · exact cq_none s h
   | committed t result =>
     simp only [State.step]; split

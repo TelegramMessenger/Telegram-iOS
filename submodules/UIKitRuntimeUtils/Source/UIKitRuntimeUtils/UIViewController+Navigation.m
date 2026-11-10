@@ -43,6 +43,7 @@ static const void *disableAutomaticKeyboardHandlingKey = &disableAutomaticKeyboa
 static const void *setNeedsStatusBarAppearanceUpdateKey = &setNeedsStatusBarAppearanceUpdateKey;
 static const void *inputAccessoryHeightProviderKey = &inputAccessoryHeightProviderKey;
 static const void *interactiveTransitionGestureRecognizerTestKey = &interactiveTransitionGestureRecognizerTestKey;
+static const void *takesHorizontalDragTestKey = &takesHorizontalDragTestKey;
 static const void *UIViewControllerHintWillBePresentedInPreviewingContextKey = &UIViewControllerHintWillBePresentedInPreviewingContextKey;
 static const void *disablesInteractiveModalDismissKey = &disablesInteractiveModalDismissKey;
 static const void *forceFullRefreshRateKey = &forceFullRefreshRateKey;
@@ -937,6 +938,14 @@ static NSMutableDictionary<NSString *, TrustedWebRecord *> *trustedWebRecords() 
 
 - (void)setInteractiveTransitionGestureRecognizerTest:(BOOL (^)(CGPoint))block {
     [self setAssociatedObject:[block copy] forKey:interactiveTransitionGestureRecognizerTestKey];
+}
+
+- (BOOL (^)(CGPoint))takesHorizontalDragTest {
+    return [self associatedObjectForKey:takesHorizontalDragTestKey];
+}
+
+- (void)setTakesHorizontalDragTest:(BOOL (^)(CGPoint))block {
+    [self setAssociatedObject:[block copy] forKey:takesHorizontalDragTestKey];
 }
 
 - (UIResponderDisableAutomaticKeyboardHandling)disableAutomaticKeyboardHandling {
