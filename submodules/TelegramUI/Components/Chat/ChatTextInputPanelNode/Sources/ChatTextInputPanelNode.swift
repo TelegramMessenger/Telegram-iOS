@@ -1287,6 +1287,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         guard let new = self.richTextInputNode, new !== old else {
             return
         }
+        // The legacy node is discarded: its end of editing as it hands over is not the composer's, which would put the
+        // chat's input mode to `.none` under a focused field (and, with the old field still focused, dismiss the
+        // keyboard). The native node reports its own begin.
+        old.inputDelegate = nil
         if wasFirstResponder {
             new.makeInputFirstResponder()
         }
