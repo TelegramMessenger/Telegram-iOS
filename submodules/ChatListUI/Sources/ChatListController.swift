@@ -5930,7 +5930,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 }),
                 AlertScreen.Action(title: self.presentationData.strings.Common_Cancel)
             ]
-            self.present(deleteChatPeerAlertScreen(context: self.context, peer: peer, chatPeer: peer, action: isSavedMessages ? .deleteSavedPeer : .delete, actions: actions), in: .window(.root))
+            // A channel's direct messages lose all their messages; `.delete` would word it by the peer's own chat
+            // ("leave X?" for a user writing as their channel).
+            self.present(deleteChatPeerAlertScreen(context: self.context, peer: peer, chatPeer: peer, action: isSavedMessages ? .deleteSavedPeer : .clearHistory(canClearCache: false), title: self.presentationData.strings.ChatList_DeleteChat, actions: actions), in: .window(.root))
         })
     }
 

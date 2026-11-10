@@ -1,5 +1,4 @@
 import XCTest
-import Postbox
 import TelegramCore
 import AccountContext
 @testable import ChatListUI
@@ -8,9 +7,9 @@ import AccountContext
 /// user. Deleting it went the way of that user's own chat: it removed the account's private chat with the user, and
 /// the channel's sub-chat, untouched locally and on the server, was back the next time the list opened (issue #215).
 final class ChatListRowDeletionTests: XCTestCase {
-    private let accountPeerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(1))
-    private let monoforumPeerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(100))
-    private let forumPeerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(200))
+    private let accountPeerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(1))
+    private let monoforumPeerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudChannel, id: EnginePeer.Id.Id._internalFromInt64Value(100))
+    private let forumPeerId = EnginePeer.Id(namespace: Namespaces.Peer.CloudChannel, id: EnginePeer.Id.Id._internalFromInt64Value(200))
 
     func testAChannelDirectMessagesRowDeletesTheSubChatOfTheChannel() {
         XCTAssertEqual(chatListRowDeletion(location: .savedMessagesChats(peerId: self.monoforumPeerId), accountPeerId: self.accountPeerId), .monoforumSubChat(monoforumPeerId: self.monoforumPeerId))
