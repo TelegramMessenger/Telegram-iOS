@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import AsyncDisplayKit
+import SwiftSignalKit
 import Display
 import TelegramPresentationData
 import AccountContext
@@ -60,8 +61,6 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     public private(set) var coversChat = false
     /// The open chat's row, as last given to the list.
     public var highlightedLocation: ChatLocation?
-    /// Set by the owner the first time it opens the list.
-    public var hasBeenOpened = false
     private var validLayout: ContainerViewLayout?
     private var validListLayout: ContainerViewLayout?
     private var panStartFraction: CGFloat = 0.0
@@ -77,6 +76,12 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     /// (points per second, positive to the right).
     public var dragEnded: ((Bool, CGFloat) -> Void)?
     public var newTopic: (() -> Void)?
+
+    /// The list's rows are laid out (its first transition is applied). A list made at the tap that opens it loads its
+    /// threads while it slides in, so the owner waits for this rather than slide in an empty list.
+    public private(set) var isContentsReady = false
+    private var contentsReadyDisposable: Disposable?
+    private var contentsReadyWaiters: [() -> Void] = []
 
     public var isOpen: Bool {
         return self.openFraction > 0.0
@@ -127,6 +132,50 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
             self.newTopicButton = button
             self.addSubnode(button)
         }
+    }
+
+    deinit {
+        self.contentsReadyDisposable?.dispose()
+    }
+
+    public func setContentsReady(_ signal: Signal<Bool, NoError>) {
+        self.contentsReadyDisposable?.dispose()
+        self.contentsReadyDisposable = (signal
+        |> filter { $0 }
+        |> take(1)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+            self?.markContentsReady()
+        })
+    }
+
+    private func markContentsReady() {
+        if self.isContentsReady {
+            return
+        }
+        self.isContentsReady = true
+        let waiters = self.contentsReadyWaiters
+        self.contentsReadyWaiters.removeAll()
+        for waiter in waiters {
+            waiter()
+        }
+    }
+
+    /// Calls `f` once the rows are laid out, or after `timeout` seconds if they are not by then (a list that is slow to
+    /// load still opens, with what it has).
+    public func whenContentsReady(timeout: Double, _ f: @escaping () -> Void) {
+        if self.isContentsReady {
+            f()
+            return
+        }
+        var called = false
+        let call: () -> Void = {
+            if !called {
+                called = true
+                f()
+            }
+        }
+        self.contentsReadyWaiters.append(call)
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: call)
     }
 
     override public func didLoad() {

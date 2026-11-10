@@ -869,3 +869,16 @@ public extension Message {
         return nil
     }
 }
+
+public extension Message {
+    /// Whether a notification of this message (the in-app notification banner, a push notification's attachment) shows
+    /// no image of its media, where the bubble's own spoiler and timer covers are absent: media under a spoiler,
+    /// self-destructing media, and paid media. Paid media is hidden even once purchased, when the bubble shows it: a
+    /// notification is for media just received, which is not purchased yet.
+    var hidesMediaInNotifications: Bool {
+        if self.containsSecretMedia || self.media.contains(where: { $0 is TelegramMediaPaidContent }) {
+            return true
+        }
+        return self.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute })
+    }
+}

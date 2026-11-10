@@ -556,6 +556,11 @@ namespace litehtml
         pixel_t measure_height(pixel_t x, pixel_t y, const containing_block_context& containing_block_size,
                                formatting_context* fmt_ctx, bool second_pass = false);
         void           mark_layout_dirty();
+        // Telegram (VENDOR.md edit 93): the margins, padding and borders the constructor reads from the element's style
+        // (an inline item's are read nowhere else; layout reads a box's again), read again for a restyle that kept the item.
+        void           read_outlines();
+        // Telegram (VENDOR.md edit 93): the borders the constructor reads, without setting them (table_grid::read_cells).
+        margins        style_borders() const;
         // Telegram (VENDOR.md edit 40).
         int            ellipsis_bytes() const { return m_ellipsis_bytes; }
         bool           ellipsis_hidden() const { return m_ellipsis_hidden; }

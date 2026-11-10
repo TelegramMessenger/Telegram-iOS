@@ -843,7 +843,9 @@ public func _internal_fillSavedMessageHistory(accountPeerId: PeerId, postbox: Po
     |> then(applySignal)
 }
 
-func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Postbox, network: Network, peerId: PeerId, query: String?, offsetIndex: StoredPeerThreadCombinedState.Index?, limit: Int) -> Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> {
+/// `iconEmojiId` (forums only) keeps the topics with that custom icon, through layer 234's `getForumTopics`; without it
+/// the request is the legacy one.
+func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Postbox, network: Network, peerId: PeerId, query: String?, iconEmojiId: Int64? = nil, offsetIndex: StoredPeerThreadCombinedState.Index?, limit: Int) -> Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> {
     return postbox.transaction { transaction -> Peer? in
         return transaction.getPeer(peerId)
     }
@@ -1272,121 +1274,125 @@ func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Post
                     offsetId = offsetIndex.messageId
                     offsetTopic = Int32(clamping: offsetIndex.threadId)
                 }
-                let signal: Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> = network.request(Api.functions.messages.getForumTopics(
-                    flags: flags,
-                    peer: inputPeer,
-                    q: query,
-                    offsetDate: offsetDate,
-                    offsetId: offsetId,
-                    offsetTopic: offsetTopic,
-                    limit: Int32(limit)
-                ))
+                let request: (FunctionDescription, Buffer, DeserializeFunctionResponse<Api.messages.ForumTopics>)
+                if let iconEmojiId {
+                    request = forumTopicsPageRequest(peer: inputPeer, query: query, iconEmojiId: iconEmojiId, isClosed: nil, offset: offsetIndex.flatMap { _ in ForumTopicsPage.Offset(date: offsetDate, messageId: offsetId, topicId: offsetTopic) }, limit: Int32(limit))
+                } else {
+                    request = Api.functions.messages.getForumTopicsLegacy(
+                        flags: flags,
+                        peer: inputPeer,
+                        q: query,
+                        offsetDate: offsetDate,
+                        offsetId: offsetId,
+                        offsetTopic: offsetTopic,
+                        limit: Int32(limit)
+                    )
+                }
+                let signal: Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> = network.request(request)
                 |> mapError { _ -> LoadMessageHistoryThreadsError in
                     return .generic
                 }
                 |> mapToSignal { result -> Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> in
-                    switch result {
-                    case let .forumTopics(forumTopicsData):
-                        let (topics, messages, chats, users, pts) = (forumTopicsData.topics, forumTopicsData.messages, forumTopicsData.chats, forumTopicsData.users, forumTopicsData.pts)
-                        var items: [LoadMessageHistoryThreadsResult.Item] = []
-                        var pinnedIds: [Int64] = []
-                        
-                        let addedMessages = messages.compactMap { message -> StoreMessage? in
-                            return StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: true)
-                        }
-                        
-                        var minIndex: StoredPeerThreadCombinedState.Index?
-                        
-                        for topic in topics {
-                            switch topic {
-                            case let .forumTopic(forumTopicData):
-                                let (flags, id, date, peer, title, iconColor, iconEmojiId, topMessage, readInboxMaxId, readOutboxMaxId, unreadCount, unreadMentionsCount, unreadReactionsCount, unreadPollVoteCount, fromId, notifySettings, draft) = (forumTopicData.flags, forumTopicData.id, forumTopicData.date, forumTopicData.peer, forumTopicData.title, forumTopicData.iconColor, forumTopicData.iconEmojiId, forumTopicData.topMessage, forumTopicData.readInboxMaxId, forumTopicData.readOutboxMaxId, forumTopicData.unreadCount, forumTopicData.unreadMentionsCount, forumTopicData.unreadReactionsCount, forumTopicData.unreadPollVotesCount, forumTopicData.fromId, forumTopicData.notifySettings, forumTopicData.draft)
-                                let _ = draft
-                                let _ = peer
-                                
-                                if (flags & (1 << 3)) != 0 {
-                                    pinnedIds.append(Int64(id))
+                    let payload = result.payload
+                    let (topics, messages, chats, users, pts) = (payload.topics, payload.messages, payload.chats, payload.users, payload.pts)
+                    var items: [LoadMessageHistoryThreadsResult.Item] = []
+                    var pinnedIds: [Int64] = []
+
+                    let addedMessages = messages.compactMap { message -> StoreMessage? in
+                        return StoreMessage(apiMessage: message, accountPeerId: accountPeerId, peerIsForum: true)
+                    }
+
+                    var minIndex: StoredPeerThreadCombinedState.Index?
+
+                    for topic in topics {
+                        switch topic {
+                        case let .forumTopic(forumTopicData):
+                            let (flags, id, date, peer, title, iconColor, iconEmojiId, topMessage, readInboxMaxId, readOutboxMaxId, unreadCount, unreadMentionsCount, unreadReactionsCount, unreadPollVoteCount, fromId, notifySettings, draft) = (forumTopicData.flags, forumTopicData.id, forumTopicData.date, forumTopicData.peer, forumTopicData.title, forumTopicData.iconColor, forumTopicData.iconEmojiId, forumTopicData.topMessage, forumTopicData.readInboxMaxId, forumTopicData.readOutboxMaxId, forumTopicData.unreadCount, forumTopicData.unreadMentionsCount, forumTopicData.unreadReactionsCount, forumTopicData.unreadPollVotesCount, forumTopicData.fromId, forumTopicData.notifySettings, forumTopicData.draft)
+                            let _ = draft
+                            let _ = peer
+
+                            if (flags & (1 << 3)) != 0 {
+                                pinnedIds.append(Int64(id))
+                            }
+
+                            let data = MessageHistoryThreadData(
+                                creationDate: date,
+                                isOwnedByMe: (flags & (1 << 1)) != 0,
+                                author: fromId.peerId,
+                                info: EngineMessageHistoryThread.Info(
+                                    title: title,
+                                    icon: iconEmojiId == 0 ? nil : iconEmojiId,
+                                    iconColor: iconColor
+                                ),
+                                incomingUnreadCount: unreadCount,
+                                isMarkedUnread: false,
+                                maxIncomingReadId: readInboxMaxId,
+                                maxKnownMessageId: topMessage,
+                                maxOutgoingReadId: readOutboxMaxId,
+                                isClosed: (flags & (1 << 2)) != 0,
+                                isHidden: (flags & (1 << 6)) != 0,
+                                notificationSettings: TelegramPeerNotificationSettings(apiSettings: notifySettings),
+                                isMessageFeeRemoved: false
+                            )
+
+                            var topTimestamp = date
+                            for message in addedMessages {
+                                if message.id.peerId == peerId && message.threadId == Int64(id) {
+                                    topTimestamp = max(topTimestamp, message.timestamp)
                                 }
-                                
-                                let data = MessageHistoryThreadData(
-                                    creationDate: date,
-                                    isOwnedByMe: (flags & (1 << 1)) != 0,
-                                    author: fromId.peerId,
-                                    info: EngineMessageHistoryThread.Info(
-                                        title: title,
-                                        icon: iconEmojiId == 0 ? nil : iconEmojiId,
-                                        iconColor: iconColor
-                                    ),
-                                    incomingUnreadCount: unreadCount,
-                                    isMarkedUnread: false,
-                                    maxIncomingReadId: readInboxMaxId,
-                                    maxKnownMessageId: topMessage,
-                                    maxOutgoingReadId: readOutboxMaxId,
-                                    isClosed: (flags & (1 << 2)) != 0,
-                                    isHidden: (flags & (1 << 6)) != 0,
-                                    notificationSettings: TelegramPeerNotificationSettings(apiSettings: notifySettings),
-                                    isMessageFeeRemoved: false
-                                )
-                                
-                                var topTimestamp = date
-                                for message in addedMessages {
-                                    if message.id.peerId == peerId && message.threadId == Int64(id) {
-                                        topTimestamp = max(topTimestamp, message.timestamp)
-                                    }
-                                }
-                                
-                                let topicIndex = StoredPeerThreadCombinedState.Index(timestamp: topTimestamp, threadId: Int64(id), messageId: topMessage)
-                                if let minIndexValue = minIndex {
-                                    if topicIndex < minIndexValue {
-                                        minIndex = topicIndex
-                                    }
-                                } else {
+                            }
+
+                            let topicIndex = StoredPeerThreadCombinedState.Index(timestamp: topTimestamp, threadId: Int64(id), messageId: topMessage)
+                            if let minIndexValue = minIndex {
+                                if topicIndex < minIndexValue {
                                     minIndex = topicIndex
                                 }
-                                
-                                items.append(LoadMessageHistoryThreadsResult.Item(
-                                    threadId: Int64(id),
-                                    data: data,
-                                    topMessage: topMessage,
-                                    unreadMentionsCount: unreadMentionsCount,
-                                    unreadReactionsCount: unreadReactionsCount,
-                                    unreadPollVoteCount: unreadPollVoteCount,
-                                    index: topicIndex,
-                                    threadPeer: nil
-                                ))
-                            case .forumTopicDeleted:
-                                break
+                            } else {
+                                minIndex = topicIndex
                             }
+
+                            items.append(LoadMessageHistoryThreadsResult.Item(
+                                threadId: Int64(id),
+                                data: data,
+                                topMessage: topMessage,
+                                unreadMentionsCount: unreadMentionsCount,
+                                unreadReactionsCount: unreadReactionsCount,
+                                unreadPollVoteCount: unreadPollVoteCount,
+                                index: topicIndex,
+                                threadPeer: nil
+                            ))
+                        case .forumTopicDeleted:
+                            break
                         }
-                        
-                        var pinnedThreadIds: [Int64]?
-                        if offsetIndex == nil {
-                            pinnedThreadIds = pinnedIds
-                        }
-                        
-                        var nextIndex: StoredPeerThreadCombinedState.Index
-                        if topics.count != 0 {
-                            nextIndex = minIndex ?? StoredPeerThreadCombinedState.Index(timestamp: 0, threadId: 0, messageId: 1)
-                        } else {
-                            nextIndex = StoredPeerThreadCombinedState.Index(timestamp: 0, threadId: 0, messageId: 1)
-                        }
-                        if let offsetIndex = offsetIndex, nextIndex == offsetIndex {
-                            nextIndex = StoredPeerThreadCombinedState.Index(timestamp: 0, threadId: 0, messageId: 1)
-                        }
-                        
-                        let combinedState = PeerThreadCombinedState(validIndexBoundary: nextIndex)
-                        
-                        return .single(LoadMessageHistoryThreadsResult(
-                            peerId: peerId,
-                            items: items,
-                            messages: addedMessages,
-                            pinnedThreadIds: pinnedThreadIds,
-                            combinedState: combinedState,
-                            users: users,
-                            chats: chats,
-                            pts: pts
-                        ))
                     }
+
+                    var pinnedThreadIds: [Int64]?
+                    if offsetIndex == nil {
+                        pinnedThreadIds = pinnedIds
+                    }
+
+                    var nextIndex: StoredPeerThreadCombinedState.Index
+                    if topics.count != 0 {
+                        nextIndex = minIndex ?? StoredPeerThreadCombinedState.Index(timestamp: 0, threadId: 0, messageId: 1)
+                    } else {
+                        nextIndex = StoredPeerThreadCombinedState.Index(timestamp: 0, threadId: 0, messageId: 1)
+                    }
+                    if let offsetIndex = offsetIndex, nextIndex == offsetIndex {
+                        nextIndex = StoredPeerThreadCombinedState.Index(timestamp: 0, threadId: 0, messageId: 1)
+                    }
+
+                    let combinedState = PeerThreadCombinedState(validIndexBoundary: nextIndex)
+
+                    return .single(LoadMessageHistoryThreadsResult(
+                        peerId: peerId,
+                        items: items,
+                        messages: addedMessages,
+                        pinnedThreadIds: pinnedThreadIds,
+                        combinedState: combinedState,
+                        users: users,
+                        chats: chats,
+                        pts: pts
+                    ))
                 }
                 return signal
             }
@@ -1516,17 +1522,14 @@ func _internal_forumChannelTopicNotificationExceptions(account: Account, id: Eng
             |> map { result -> [EngineMessageHistoryThread.NotificationException] in
                 var infoMapping: [Int64: EngineMessageHistoryThread.Info] = [:]
                 
-                switch result {
-                case let .forumTopics(forumTopicsData):
-                    let topics = forumTopicsData.topics
-                    for topic in topics {
-                        switch topic {
-                        case let .forumTopic(forumTopicData):
-                            let (id, title, iconColor, iconEmojiId) = (forumTopicData.id, forumTopicData.title, forumTopicData.iconColor, forumTopicData.iconEmojiId)
-                            infoMapping[Int64(id)] = EngineMessageHistoryThread.Info(title: title, icon: iconEmojiId, iconColor: iconColor)
-                        case .forumTopicDeleted:
-                            break
-                        }
+                let topics = result.payload.topics
+                for topic in topics {
+                    switch topic {
+                    case let .forumTopic(forumTopicData):
+                        let (id, title, iconColor, iconEmojiId) = (forumTopicData.id, forumTopicData.title, forumTopicData.iconColor, forumTopicData.iconEmojiId)
+                        infoMapping[Int64(id)] = EngineMessageHistoryThread.Info(title: title, icon: iconEmojiId, iconColor: iconColor)
+                    case .forumTopicDeleted:
+                        break
                     }
                 }
                 
@@ -1545,8 +1548,8 @@ func _internal_forumChannelTopicNotificationExceptions(account: Account, id: Eng
     }
 }
 
-public func _internal_searchForumTopics(account: Account, peerId: EnginePeer.Id, query: String) -> Signal<[EngineChatList.Item], NoError> {
-    return _internal_requestMessageHistoryThreads(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, peerId: peerId, query: query, offsetIndex: nil, limit: 100)
+public func _internal_searchForumTopics(account: Account, peerId: EnginePeer.Id, query: String?, iconEmojiId: Int64? = nil) -> Signal<[EngineChatList.Item], NoError> {
+    return _internal_requestMessageHistoryThreads(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, peerId: peerId, query: query, iconEmojiId: iconEmojiId, offsetIndex: nil, limit: 100)
     |> map(Optional.init)
     |> `catch` { _ -> Signal<LoadMessageHistoryThreadsResult?, NoError> in
         return .single(nil)

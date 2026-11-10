@@ -290,10 +290,17 @@ theorem CovInv.afterMain {w : TopicListWorld} (ci : CovInv w) (main : World) (c 
   unfold TopicListWorld.afterMain
   split
   · exact ci.same rfl rfl (fun e he => by simp [TopicListWorld.killed] at he)
-  · exact ci.same rfl rfl (fun _ h => h)
+  · split
+    · exact ci.same rfl rfl (fun _ h => h)
+    · exact ci
   · split
     · refine { answered := fun e he => by simp [TopicListWorld.resetLists] at he, covered := fun t _ => Or.inr ?_ }
       simp [TopicListWorld.resetLists, TopicListStore.boundaryOf, TlBoundary.covers]
+    · exact ci
+  · split
+    · refine { answered := fun e he => ?_, covered := fun t _ => Or.inr ?_ }
+      · simp [TopicListWorld.resetLists, TopicListWorld.launched] at he
+      · simp [TopicListWorld.resetLists, TopicListWorld.launched, TopicListStore.boundaryOf, TlBoundary.covers]
     · exact ci
   · exact ci
 
@@ -302,6 +309,9 @@ theorem CovInv.afterMain {w : TopicListWorld} (ci : CovInv w) (main : World) (c 
 theorem covInv_always {w : TWorld} (h : TReachable w) : CovInv w.tl := by
   induction h with
   | initial shape baseDate limits policy ptsTotalLimit topics nextDate =>
+    exact { answered := fun _ he => by simp at he,
+            covered := fun _ _ => Or.inr (by simp [TopicListStore.boundaryOf, TlBoundary.covers]) }
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage topics nextDate =>
     exact { answered := fun _ he => by simp at he,
             covered := fun _ _ => Or.inr (by simp [TopicListStore.boundaryOf, TlBoundary.covers]) }
   | step hr hs ih =>

@@ -35,7 +35,7 @@ def trace (id : Nat) : Nat → World → Trace → Trace
 
 def ptsOf : Request → Option Nat
   | .getDifference s _ => some s.pts
-  | .getState => none
+  | .firstPage .. => none
 
 def w0 : World := World.initial Shape.oneChat 1000 Limits.standard {}
 
@@ -83,6 +83,40 @@ def runs : List WorldRunSummary :=
 #guard runs.all fun r => r.agreedEveryStep && r.ptsNeverDecreased && r.synced && r.quiescentSteps ≤ r.bound
 #guard (runs.foldl (fun acc r => (acc.zip r.kindCounts).map fun p => p.1 + p.2) (Array.replicate Choice.kinds 0)).all
   (· > 0)
+
+/-! M8a, M8b: a fresh login. The server has history before the app's first launch; the launch sends one batch, whose
+state the server answers, then its pages after it (with a message received in between); the commit writes the whole
+state with the batch's pages of one chat, the channel machine starts only then, and the world quiesces synced. -/
+
+def freshBefore : World :=
+  go (World.fresh Shape.small 1000 Limits.standard {} none 1)
+    [.mutate (.receive (.user 201) none), .mutate (.receive (.user 202) none), .mutate (.receive (.channel 301) none)]
+#guard FreshStore.b freshBefore.store && agreesB freshBefore.store freshBefore.server
+def freshLaunched : World := go freshBefore [.launch, .perform 0, .deliver 0, .perform 0]
+#guard freshLaunched.chan.core.isNone && freshLaunched.requests.map (·.2) == [.firstPage 50 32]
+#guard Request.firstLaunchBatch == .firstPage w0.resetPage World.archivePage
+-- The state first, nothing for the core yet; a message the server takes after it; then the pages, and the answer.
+def freshStated : World := go freshLaunched [.answer 0]
+#guard freshStated.requests.isEmpty && freshStated.inbox.isEmpty && freshStated.firstLaunches.length == 1
+def freshAnswered : World := go freshStated [.mutate (.receive (.user 202) none), .answerFirstPages 0, .deliver 0]
+#guard freshAnswered.batchPages.length == 1 && freshAnswered.effects.length == 1 && (match freshAnswered.effects with
+  | [.firstLaunchCommit _ batch st] => batch == ⟨1⟩ && st.pts == freshStated.server.pts && st.pts < freshAnswered.server.pts
+  | _ => false)
+def freshCommitted : World := go freshAnswered [.perform 0, .commitFirstLaunch 0]
+#guard freshCommitted.batchPages.isEmpty
+#guard freshCommitted.store.state.map (·.pts) == some freshStated.server.pts && freshCommitted.chan.core.isSome
+#guard agreesB freshCommitted.store freshCommitted.server &&
+  channelsAgreeB freshCommitted.store freshCommitted.server freshCommitted.chan.left
+#guard (freshCommitted.quiesce (2 * freshCommitted.bound + 1)).world.syncedB
+-- Another writer stores a state first: the first launch's commit writes nothing and the core reads what is stored.
+def otherFirst : World :=
+  let w := go freshAnswered [.perform 0]
+  go { w with store := { w.store with state := some { pts := 1, qts := 0, date := 1000, seq := 0 } } } [.commitFirstLaunch 0]
+#guard otherFirst.store.messages.isEmpty && otherFirst.store.holes.isEmpty && otherFirst.chan.core.isNone
+#guard otherFirst.inbox.getLast? == some (.resetDone ⟨2⟩ (some { pts := 1, qts := 0, date := 1000, seq := 0 }))
+-- A failed batch is sent again after the backoff.
+def batchFailed : World := go freshLaunched [.fail 0, .deliver 0]
+#guard batchFailed.effects.map (fun e => match e with | .startTimer _ ms => ms | _ => 0) == [200]
 
 /-! The account reset (`differenceTooLong` past the world's `pts_total_limit`): holes below each chat's top, the tops
 stored, the ghost tail deleted, the reply pts installed; then the follow-up poll. -/

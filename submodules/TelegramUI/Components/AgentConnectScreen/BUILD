@@ -34,6 +34,7 @@ swift_library(
         "//submodules/TelegramUI/Components/ButtonComponent",
         "//submodules/TelegramUI/Components/GlassBarButtonComponent",
         "//submodules/TelegramUI/Components/EmojiStatusComponent",
+        "//submodules/AppBundle",
     ],
     visibility = [
         "//visibility:public",

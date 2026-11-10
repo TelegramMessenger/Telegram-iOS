@@ -688,7 +688,8 @@ theorem commit_measure {w : World} (h : Reachable w) {i : Nat} {t : Token} {p : 
       | some c =>
         have hcm : c ∈ w.server.channels := List.mem_of_find?_eq_some hc
         have hcid : c.id = p.channel.id := by simpa using List.find?_some hc
-        obtain ⟨st'', h1, h2⟩ := cinv'.store c (hWs ▸ hcm)
+        rcases cinv'.store c (hWs ▸ hcm) with ⟨h1, -⟩ | ⟨st'', h1, h2⟩
+        · rw [hcid, hWst, hst'] at h1; cases h1
         rw [hcid, hWst, hst'] at h1; cases h1
         simp [World.sPts, Server.channelPts?, hc]; exact h2.1
     have hplan : p.origin ≠ .reset → (p.guard.map (·.pts)).getD 0 ≤ p.state.pts := M.plans t p hmem
@@ -956,10 +957,11 @@ theorem openChannel_measure {w w' : World} (h : Reachable w) {n : Nat} (hs : w.n
     cases hcs : w.chan.core with
     | none => simp [World.channelBehind, hcs] at hb
     | some cs =>
+      have hb2 : w.channelBehind n = true := by simp only [Bool.and_eq_true] at hb; exact hb.2
       have live := L.live cs hcs
       have hbe := behind_eq hcs n
-      rw [hb] at hbe; simp only [↓reduceIte] at hbe
-      have hb' := hb
+      rw [hb2] at hbe; simp only [↓reduceIte] at hbe
+      have hb' := hb2
       simp only [World.channelBehind, hcs, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hb'
       obtain ⟨⟨⟨⟨⟨⟨_, _⟩, hidle⟩, hp⟩, hr⟩, hh⟩, _⟩ := hb'
       have hi : (cs.get ⟨n⟩).running = none := by simpa [Channel.idle] using hidle

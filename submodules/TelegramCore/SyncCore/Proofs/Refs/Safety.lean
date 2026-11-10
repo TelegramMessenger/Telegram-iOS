@@ -161,14 +161,19 @@ theorem rf_next_pres {P : RfChat → Prop} (hp : RfPres P) {w w' : RefsWorld} (h
       · cases h
     · cases h
 
-theorem rf_afterMain_chats (w : RefsWorld) (c : Choice) : (w.afterMain c).chats = w.chats := by
-  unfold RefsWorld.afterMain; split <;> rfl
+theorem rf_afterMain_chats (w : RefsWorld) (main : World) (c : Choice) : (w.afterMain main c).chats = w.chats := by
+  unfold RefsWorld.afterMain; split <;> (try split) <;> rfl
 
 /-- A property kept by every follow-up move holds of every key in every reachable world. -/
 theorem rf_chatsP_always {P : RfChat → Prop} (hp : RfPres P) (h0 : ∀ k : Key, P { key := k, settled := 0, gen := 0 })
     {w : FWorld} (h : FReachable w) : RfChatsP P w.rf := by
   induction h with
   | initial shape baseDate limits policy ptsTotalLimit keys _ _ _ _ =>
+    intro c hc
+    simp only [List.mem_map] at hc
+    obtain ⟨k, _, rfl⟩ := hc
+    exact h0 k
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage keys _ _ _ _ =>
     intro c hc
     simp only [List.mem_map] at hc
     obtain ⟨k, _, rfl⟩ := hc
@@ -361,7 +366,7 @@ theorem rf_grows_all {w w' : FWorld} (s : FStep w w') : ∀ c ∈ w.rf.chats, �
   | main c =>
     simp only [FWorld.next, Option.map_eq_some_iff] at hc
     obtain ⟨m, _, rfl⟩ := hc
-    exact same w.rf _ (rf_afterMain_chats w.rf c)
+    exact same w.rf _ (rf_afterMain_chats w.rf w.main c)
   | rf c =>
     simp only [FWorld.next, Option.map_eq_some_iff] at hc
     obtain ⟨rf, h, rfl⟩ := hc
@@ -431,6 +436,8 @@ theorem rf_main_reachable {w : FWorld} (h : FReachable w) : Reachable w.main := 
   induction h with
   | initial shape baseDate limits policy ptsTotalLimit keys hn hd hc _ =>
     exact Reachable.initial shape baseDate limits policy ptsTotalLimit hn hd hc
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage keys hn hd hc _ =>
+    exact Reachable.fresh shape baseDate limits policy ptsTotalLimit resetPage hn hd hc
   | step _ hs ih =>
     obtain ⟨c, hc⟩ := hs
     cases c with
@@ -479,7 +486,8 @@ theorem rf_extension_never_resets {w : FWorld} (h : FReachable w) :
   Proofs.extension_never_resets (rf_main_reachable h)
 
 /-- The notification extension's moves leave the follow-ups as they were: the extension runs no follow-up machine. -/
-theorem ext_runs_no_refs (rf : RefsWorld) : ∀ c ∈ [Choice.extLaunch, .extKill], rf.afterMain c = rf := by
+theorem ext_runs_no_refs (rf : RefsWorld) (main : World) :
+    ∀ c ∈ [Choice.extLaunch, .extKill], rf.afterMain main c = rf := by
   intro c hc; simp at hc; rcases hc with rfl | rfl <;> rfl
 
 end Model

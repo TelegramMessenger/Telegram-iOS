@@ -354,12 +354,12 @@ dust) could go below a wash.
   `ChatControllerNode.sendCurrentMessage` and the harness's send oracle alike. The length the panel counts
   (`RichTextEditorChatInputNode.text`) is what the text route sends, code bodies, pull quotes and folded quotes included
   (`HarnessLengthCounterCodeBlockTests`).
-- **A folded quote survives sending only as one paragraph.** Every client hop carries `collapsed`
+- **A folded quote survives sending and draft sync in every shape.** Every client hop carries `collapsed`
   (`chatInputContent(fromDocument:)` / `(fromInstantPage:)`, `instantPage(from:)`, Postbox `qcol`, FlatBuffers
-  `collapsed:OptionalBool`; `isEntityExpressible()` refuses it, so it takes the rich path), but a quote of 2+ blocks (an
-  author line does not count) needs `pageBlockBlockquoteBlocks`, which has no flag, so it sends unfolded (documented at `InstantPage.swift`'s
-  `apiInputBlock`). Don't fix it client-side (`pageBlockDetails` renders differently); it needs `collapsed:flags.0?true`
-  server-side. `CollapsedQuoteWireProbeTests`' multi-block case fails once the schema has it.
+  `collapsed:OptionalBool`; `isEntityExpressible()` refuses it, so it takes the rich path;
+  `CollapsedQuoteWireProbeTests`), and both wire forms carry it in `flags.0`: `pageBlockBlockquote` for one paragraph,
+  `pageBlockBlockquoteBlocks` for 2+ blocks (an author line does not count) (`InstantPage.swift`'s `apiInputBlock`,
+  `InstantPageBlockQuoteCollapsedWireTests`).
 - Add menu: in a table cell it narrows to Formula and Button (a block placed from a cell lands after the table,
   `planAtomUnitPlacement`); "list" stays disabled in tables. Button (`RichText_MenuInlineButton`) ▸ Inline
   (`RichText.MenuButtonInline`) authors the pill in `ButtonEditorScreen`, then calls `insertInlineButton(_:)`; Row is

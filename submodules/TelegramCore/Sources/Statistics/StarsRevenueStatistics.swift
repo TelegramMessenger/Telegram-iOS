@@ -518,16 +518,21 @@ public enum WithdrawTonRevenueToWalletError: Equatable {
     }
 }
 
-func _internal_withdrawTonRevenueToWallet(account: Account, password: String) -> Signal<Void, WithdrawTonRevenueToWalletError> {
+func _internal_withdrawTonRevenueToWallet(account: Account, password: String, amount: Int64?) -> Signal<Void, WithdrawTonRevenueToWalletError> {
     guard !password.isEmpty else {
         return .fail(.invalidPassword)
     }
+
+    if let amount, amount <= 0 {
+        return .fail(.amountTooSmall)
+    }
+    let flags: Int32 = amount == nil ? (1 << 0) : ((1 << 0) | (1 << 1))
 
     return _internal_requestTemporaryTwoStepPasswordTokenWithRpcError(account: account, password: password, period: 10 * 60, requiresBiometrics: false, automaticFloodWait: false)
     |> mapError { WithdrawTonRevenueToWalletError(rpcError: $0, afterWithdrawalRequest: false) }
     |> mapToSignal { token -> Signal<Void, WithdrawTonRevenueToWalletError> in
         return account.network.request(
-            Api.functions.payments.withdrawStarsRevenueToWallet(flags: 1 << 0, peer: .inputPeerSelf, amount: nil, tmpPassword: Buffer(data: token.token)),
+            Api.functions.payments.withdrawStarsRevenueToWallet(flags: flags, peer: .inputPeerSelf, amount: amount, tmpPassword: Buffer(data: token.token)),
             automaticFloodWait: false,
             failOnServerErrors: true
         )

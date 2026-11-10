@@ -660,6 +660,8 @@ final class CoreVirtualListAnimationTests: XCTestCase {
         var onDidEndDragging: (() -> Void)?
         // Never consulted: this engine has no drag and therefore no release.
         var shouldStopScrollingOnRelease: ((CGFloat) -> Bool)?
+        // Never consulted: this engine has no pan.
+        var panShouldBegin: ((UIPanGestureRecognizer) -> Bool)?
         // This engine has no momentum.
         var isDecelerating: Bool { false }
         var onDidEndDecelerating: (() -> Void)?

@@ -263,9 +263,9 @@ func syncCoreAnswer(_ difference: Api.updates.Difference) -> SyncCoreAnswer {
     }
 }
 
-/// `updates.getState`'s answer.
-func syncCoreAnswer(_ state: Api.updates.State) -> SyncCoreAnswer {
-    return .state(state: syncCoreState(state))
+/// The first launch's batch's answer (M8b): its `updates.getState`, whose pages the host holds.
+func syncCoreFirstPageAnswer(_ state: Api.updates.State) -> SyncCoreAnswer {
+    return .firstPage(state: syncCoreState(state))
 }
 
 /// A request's error as the core takes it (decision 8): every `MTRpcError` is a definite answer; AUTH_KEY_DUPLICATED

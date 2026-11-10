@@ -124,6 +124,14 @@ public final class MessageWidgetView: UIView {
         return self.touchRecognizer?.beginPressEarly(at: point).claim.contains(.horizontal) ?? false
     }
 
+    /// Whether the touch under way at `point` is a drag its press claims sideways that the widget is still to take, for
+    /// the chat list's scroll pan, which asks as it is about to begin (`takesHorizontalDragTest`): a fast swipe or a
+    /// stall can deliver the first move past both the pan's threshold and the widget's 4 pt at once, and the pan would
+    /// begin first. Unlike `claimsHorizontalDrag(at:)` it starts nothing.
+    public func takesHorizontalDrag(at point: CGPoint) -> Bool {
+        return self.touchRecognizer?.takesHorizontalDrag(near: point) ?? false
+    }
+
     /// Whether the press at `point` claims its hold for the widget (`MessageWidgetPress.hold`, touch-action: none), for
     /// the bubble (`tapActionAtPoint`), whose context gesture opens the message's menu on a hold everywhere else over the
     /// widget. The bubble's tap recognizer asks at the touch's down and up (`duringTouch`), before the widget's own
@@ -597,6 +605,19 @@ final class MessageWidgetTouchRecognizer: UIGestureRecognizer {
     /// question at a touch's down can come before anything else heard of the touch.
     func pressAnswerOrBegin(at point: CGPoint) -> MessageWidgetPress {
         return self.pressAnswer(near: point) ?? self.beginPressEarly(at: point)
+    }
+
+    /// Whether the finger nearest `point` presses a drag its press claims sideways that is still the widget's to take: its
+    /// direction not decided yet, or a finger went sideways and the pans are kept out (`preventsPans`). For a pan above
+    /// asking as it is about to begin, which a move delivered past both its threshold and `claimDistance` lets it do before
+    /// this recognizer has seen the move. Starts nothing, and a finger decided vertical answers false: that drag is the
+    /// chat's.
+    func takesHorizontalDrag(near point: CGPoint) -> Bool {
+        let distance = { (location: CGPoint) in hypot(location.x - point.x, location.y - point.y) }
+        guard let finger = self.tracked.min(by: { distance($0.lastLocation) < distance($1.lastLocation) }), finger.press.claim.contains(.horizontal) else {
+            return false
+        }
+        return !finger.directionDecided || self.preventsPans
     }
 
     /// Two answers to one touch come in different views' coordinates, converted back to this one: equal up to rounding.

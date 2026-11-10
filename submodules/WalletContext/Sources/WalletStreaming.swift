@@ -1069,7 +1069,8 @@ struct WalletStreamingPresentationOverlay {
                 currency: transaction.currency,
                 collectible: transaction.collectible,
                 status: transaction.status,
-                kind: transaction.kind
+                kind: transaction.kind,
+                onchainGiftAction: transaction.onchainGiftAction
             )
         }
         return result

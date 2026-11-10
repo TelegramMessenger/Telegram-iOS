@@ -52,7 +52,7 @@ final class TruthRequestTests: XCTestCase {
     /// M5c: the topic lists' requests, and the account's own user as its chat (the saved messages' history).
     func testDecodesTopicListRequests() {
         let forum: Api.InputPeer = .inputPeerChannel(.init(channelId: 305, accessHash: 1))
-        XCTAssertEqual(self.decode("messages.getForumTopics", Api.functions.messages.getForumTopics(flags: 0, peer: forum, q: nil, offsetDate: 900, offsetId: 7, offsetTopic: 3, limit: 100)), .getForumTopics(peer: .channel(305), offsetDate: 900, offsetId: 7, offsetTopic: 3, limit: 100))
+        XCTAssertEqual(self.decode("messages.getForumTopicsLegacy", Api.functions.messages.getForumTopicsLegacy(flags: 0, peer: forum, q: nil, offsetDate: 900, offsetId: 7, offsetTopic: 3, limit: 100)), .getForumTopics(peer: .channel(305), offsetDate: 900, offsetId: 7, offsetTopic: 3, limit: 100))
         XCTAssertEqual(self.decode("messages.getForumTopicsByID", Api.functions.messages.getForumTopicsByID(peer: forum, topics: [1, 4])), .getForumTopicsByID(peer: .channel(305), topics: [1, 4]))
         XCTAssertEqual(self.decode("messages.getSavedDialogs", Api.functions.messages.getSavedDialogs(flags: 0, parentPeer: nil, offsetDate: 900, offsetId: 25, offsetPeer: .inputPeerEmpty, limit: 100, hash: 0)), .getSavedDialogs(parentPeer: nil, offsetDate: 900, offsetId: 25, offsetPeer: nil, limit: 100))
         XCTAssertEqual(self.decode("messages.getSavedDialogsByID", Api.functions.messages.getSavedDialogsByID(flags: 1 << 1, parentPeer: forum, ids: [.inputPeerUser(.init(userId: 201, accessHash: 1))])), .getSavedDialogsByID(parentPeer: .channel(305), ids: [.user(201)]))

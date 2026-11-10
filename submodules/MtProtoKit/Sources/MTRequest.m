@@ -8,11 +8,18 @@
 @implementation MTRequestResponseInfo
 
 - (instancetype)initWithNetworkType:(int32_t)networkType timestamp:(double)timestamp duration:(double)duration {
+    return [self initWithNetworkType:networkType timestamp:timestamp duration:duration transmissions:1 answeredMessageId:0 chainedToMessageId:0];
+}
+
+- (instancetype)initWithNetworkType:(int32_t)networkType timestamp:(double)timestamp duration:(double)duration transmissions:(int32_t)transmissions answeredMessageId:(int64_t)answeredMessageId chainedToMessageId:(int64_t)chainedToMessageId {
     self = [super init];
     if (self != nil) {
         _networkType = networkType;
         _timestamp = timestamp;
         _duration = duration;
+        _transmissions = transmissions;
+        _answeredMessageId = answeredMessageId;
+        _chainedToMessageId = chainedToMessageId;
     }
     return self;
 }
@@ -63,6 +70,33 @@
 @end
 
 @implementation MTRequest
+{
+    /// Message id -> the message id its `invokeAfterMsg` named (0 for none), or NSNull once noted with two.
+    NSMutableDictionary<NSNumber *, id> *_chainTargets;
+}
+
+- (void)noteMessageId:(int64_t)messageId chainedToMessageId:(int64_t)chainedToMessageId {
+    if (messageId == 0) {
+        return;
+    }
+    if (_chainTargets == nil) {
+        _chainTargets = [[NSMutableDictionary alloc] init];
+    }
+    id noted = _chainTargets[@(messageId)];
+    if (noted == nil) {
+        _chainTargets[@(messageId)] = @(chainedToMessageId);
+    } else if (![noted isEqual:@(chainedToMessageId)]) {
+        _chainTargets[@(messageId)] = [NSNull null];
+    }
+}
+
+- (int64_t)chainedToMessageIdForMessageId:(int64_t)messageId {
+    id noted = _chainTargets[@(messageId)];
+    if ([noted isKindOfClass:[NSNumber class]]) {
+        return [(NSNumber *)noted longLongValue];
+    }
+    return 0;
+}
 
 - (bool)scanNeedsTimeoutTimer {
     return _needsTimeoutTimer;

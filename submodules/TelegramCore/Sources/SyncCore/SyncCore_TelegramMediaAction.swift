@@ -29,6 +29,34 @@ public enum BotSendMessageAccessGrantedType: Int32 {
     case request = 1
 }
 
+public struct StarGiftOnchainOffer: Equatable, Codable {
+    public struct Flags: OptionSet, Codable, Sendable {
+        public let rawValue: Int32
+
+        public init(rawValue: Int32) {
+            self.rawValue = rawValue
+        }
+
+        public static let accepted = Flags(rawValue: 1 << 0)
+        public static let declined = Flags(rawValue: 1 << 1)
+        public static let cancelled = Flags(rawValue: 1 << 2)
+        public static let expired = Flags(rawValue: 1 << 3)
+        public static let settled = Flags(rawValue: 1 << 6)
+        public static let buyer = Flags(rawValue: 1 << 7)
+        public static let cancelling = Flags(rawValue: 1 << 8)
+    }
+
+    public let flags: Flags
+    public let offerId: Int64
+    public let gift: StarGift
+    public let amount: Int64
+    public let feeBps: Int32
+    public let expiresAt: Int32
+    public let offerAddress: String
+    public let buyerRefund: Int64?
+    public let fine: Int64?
+}
+
 public enum TelegramMediaActionType: PostboxCoding, Equatable {
     public enum ForumTopicEditComponent: PostboxCoding, Equatable {
         case title(String)
@@ -313,6 +341,7 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
     case joinedViaCommunity(communityId: PeerId)
     case walletTonConnectRequest(flags: Int32, sessionId: Int64, expires: Int32, topic: String?, traceId: String?, dappName: String?)
     case noPaidMessagesTokenUsed
+    case starGiftOnchainOffer(StarGiftOnchainOffer)
     
     public init(decoder: PostboxDecoder) {
         let rawValue: Int32 = decoder.decodeInt32ForKey("_rawValue", orElse: 0)
@@ -513,6 +542,12 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
             )
         case 69:
             self = .noPaidMessagesTokenUsed
+        case 70:
+            if let offer = decoder.decodeCodable(StarGiftOnchainOffer.self, forKey: "offer") {
+                self = .starGiftOnchainOffer(offer)
+            } else {
+                self = .unknown
+            }
         default:
             self = .unknown
         }
@@ -524,6 +559,9 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
             break
         case .noPaidMessagesTokenUsed:
             encoder.encodeInt32(69, forKey: "_rawValue")
+        case let .starGiftOnchainOffer(offer):
+            encoder.encodeInt32(70, forKey: "_rawValue")
+            encoder.encodeCodable(offer, forKey: "offer")
         case let .groupCreated(title):
             encoder.encodeInt32(1, forKey: "_rawValue")
             encoder.encodeString(title, forKey: "title")

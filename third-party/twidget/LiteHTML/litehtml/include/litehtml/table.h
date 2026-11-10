@@ -219,6 +219,11 @@ namespace litehtml
         void          add_cell(const std::shared_ptr<render_item>& el);
         bool          is_rowspanned(int r, int c);
         void          finish();
+        // Telegram (VENDOR.md edit 93): each cell's borders read again from its style, as its item's constructor reads them
+        // (the item's own outlines are left as its layout left them: a measure answered from its cache restores none), each
+        // row's height, and what finish derives from them and from the cells' widths; the rows, the cells and their spans
+        // stay.
+        void          read_cells();
         table_cell*   cell(int t_col, int t_row);
         table_column& column(int c)
         {

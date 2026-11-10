@@ -36,4 +36,36 @@ def committed := store10.commit plan
 -- emptyPlanHasNoEvents
 #guard (store10.commit (mk (.state s10) #[] #[] (some s12))).result == .applied none false
 
+/-! M8a: a first launch's store and the reset's page. -/
+
+def fresh : Store := { state := none, messages := [] }
+#guard FreshStore.b fresh && !FreshStore.b store10
+def m (peer : PeerId) (date : Nat) : StoredMessage := { peer, date, editDate := none }
+def chatA : PeerId := .user ⟨201⟩
+def chatB : PeerId := .user ⟨202⟩
+def chatC : PeerId := .user ⟨203⟩
+-- The page lists A and B; C, left out, is under a hole up to its top (7), whatever is stored.
+def page : List ResetTop :=
+  [{ peer := chatA, top := some 9, message := some (m chatA 109) },
+   { peer := chatB, top := some 8, message := some (m chatB 108) },
+   { peer := chatC, top := some 7, message := some (m chatC 107), listed := false }]
+def firstLaunched := fresh.firstLaunchTo page s12
+#guard firstLaunched.state == some s12
+#guard firstLaunched.message 9 == some (m chatA 109) && firstLaunched.message 8 == some (m chatB 108)
+#guard firstLaunched.message 7 == none
+#guard firstLaunched.inHole chatA 8 && !firstLaunched.inHole chatA 9 && !firstLaunched.inHole chatA 10
+#guard firstLaunched.inHole chatC 7 && !firstLaunched.inHole chatC 8
+-- A chat left out keeps what it stores, and its hole covers its newest stored id even above its top.
+def storedC : Store := { state := some s10, messages := [(12, m chatC 112)] }
+def resetC := storedC.resetTo [{ peer := chatC, top := some 7, message := some (m chatC 107), listed := false }] 20
+#guard resetC.message 12 == some (m chatC 112) && resetC.inHole chatC 12 && !resetC.inHole chatC 13
+#guard resetC.state == some { s10 with pts := 20 }
+-- The account reset keeps qts, date and seq; a first launch installs all four.
+#guard (fresh.resetTo page 12).state == none
+-- A channel the store has no state for gets its top, a hole below it and the dialog's pts.
+def channelFirst := ({} : ChannelStore).resetChannel 301 40 (some 5) (some (m (.channel ⟨301⟩) 105))
+#guard channelFirst.state 301 == some { pts := 40, invalidated := none }
+#guard channelFirst.message 301 5 == some (m (.channel ⟨301⟩) 105) && channelFirst.inHole 301 4 && !channelFirst.inHole 301 5
+#guard (({} : ChannelStore).resetUnlisted 302 (some 6)).inHole 302 6 && (({} : ChannelStore).resetUnlisted 302 (some 6)).state 302 == none
+
 end Model.Tests.StoreTests

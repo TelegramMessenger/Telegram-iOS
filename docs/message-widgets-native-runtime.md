@@ -139,20 +139,52 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   else renders as the DOM holds it (spec §4 item 3).
 - **The layer tree.** `WidgetContainer::record` draws litehtml's paint calls into plain data (text shaped by the host,
   images decoded). `LayerMirror` publishes the same painting as `Context`, `Box` and `Inline` nodes with stable ids,
-  context-relative origins and clip chains, built by one walk of litehtml's own `draw()` loop
-  (`walk_paint_order`, twidget edit 20) and then kept current by operations the fork reports at its mutation points.
-  Nothing is compared on a patched flush. litehtml's render tree is made once, at the boot: a block-level child of a block formatting context inserted or
-  removed is linked or unlinked alone, its parent and the other children keeping their render items (twidget edit 89;
-  the cases it does not link are named, `structure: <op>: <why>`), any other patch that gives up a render item replaces
-  the render subtree of its nearest boundary in place and keeps the rest (edit 74), and the mirror re-places what a
-  link or a replacement brings: the old items' nodes go, and a walk that captures only the new subtree (and the runs of
-  the inline contexts it paints in) builds its nodes, inserted by the placement rule. A change
-  of paint order or visibility anywhere but a plain in-flow block is re-placed the same way, and so is the root's
-  replacement (an edit of the document element, a media query or the viewport), the root Context keeping its id. The
-  boot's publish is `Insert`s of the whole tree, the root's first; a report the mirror cannot place stops the widget as an
-  inconsistency (`LayerMirror::Inconsistent`). `record()` stays as the
-  oracle: a mirror flattens to what it records, after `wr_test::normalized` drops empty clip pairs and lone
-  `del_clip`s.
+  context-relative origins and clip chains, built by one walk of litehtml's own `draw()` loop (`walk_paint_order`,
+  twidget edit 20) and then kept current by operations the fork reports at its mutation points. Nothing is compared on a
+  patched flush but a re-placement's nodes with those of the items it keeps (below). litehtml's render tree is made
+  once, at the boot: a block-level child of a block formatting context inserted or removed is linked or unlinked alone,
+  its parent and the other children keeping their render items (twidget edit 89; the cases it does not link are named,
+  `structure: <op>: <why>`), and so is a child of an inline context or of an inline (a paragraph's text or a `<span>` in
+  it, a decorated block's `textContent`: edit 95, refusing a block-level child and a fresh inline holding a block), and
+  so is a floated or positioned child (edit 96: the positioned lists refetched after a link mark every ancestor of a
+  positioned box out of flow, which no relayout boundary or layout cache skips), as is one whose box a restyle changes
+  (shown, hidden, made a flex box, floated or positioned: edits 92, 101, its own subtree made again; in an inline
+  context or an inline too, a `<span>` shown or made an inline-block: edit 116), as is a table's row inserted into or
+  removed from a row group (edit 100: the grid made again in place) and a flex container's child (edit 102: an anonymous
+  wrapper made or dropped with it), a block context's run that changes gets a new anonymous block holding its kept
+  pieces (edit 109: a span inserted into a run, a block made inline), a child moved within its parent keeps its element
+  and render items (edit 110: the parent's children put in DOM order, the moved ones told linked; the runtime keeps the
+  node's entry), and a block container whose children flip its formatting context gets a new item of the other kind
+  holding its children's items as they were (edit 106: a cell's block shown or hidden), a restyle, text or structure
+  change inside a `display: none` subtree that no id reaches replaces nothing (edits 97, 117: the svg painter draws only
+  SVG-named elements, and by reference only through an id, resolved to its first bearer: an SVG-named element bearing
+  one at or above the change, or below a restyled element, an element bearing one brought, taken or moved, or an id the
+  session changed), a restyle that changes no box (paint; geometry, on any box; text metrics; an animation's or a
+  transition's own properties; a background longhand; a corner radius, whose overflow clip and backdrop the mirror
+  computes again throughout the restyled subtree, edit 104; a custom property its declarer changes, whose readers' edit
+  99's judge checks, edit 105) keeps every item, which reads again what its making took of style (edits 63, 93), as does
+  an attribute only selectors read (a data attribute, `title`, `role`, `aria-*`, `hidden`'s value, …) set, changed or
+  removed (edits 103, 107: one reaches the render only through the rules that match on it and `attr()`), as does a
+  restyle of the outer box's properties (`display`, `float`, `position`) that leaves the box as it was (edit 108: judged
+  at the commit, after the restyle), a `<table>`'s own restyle included (edit 111: its presentational attributes map
+  into its own style, which the match makes again), a change inside an `<svg>` changes none (the svg is one leaf item
+  whose painter reads what it holds: its shapes' attributes and style, structure and text there, and the svg's own
+  attributes unless they change its box keep the tree, the svg told to draw again; an `<a>` or a `::before` there still
+  replaces: edit 94), any other patch that gives up a render item replaces the render subtree of its nearest boundary in
+  place and keeps the rest (edit 74), and the mirror re-places what a link or a replacement brings: the old items' nodes
+  go, and a walk that captures only the new subtree (and the runs of the inline contexts it paints in) builds its nodes,
+  inserted by the placement rule. A change of paint order or visibility anywhere but a plain in-flow block (a group that
+  starts or ends on a box holding contexts, an inline element, a float or a positioned box; a box shown under a restyled
+  one; the document element's) is re-placed the same way, but a node the walk builds for a render item the re-placement
+  keeps (the same item, alive) takes the id of the node that stood for it (its Box, its own Context, whose kind changes
+  with its group, an inline context's runs by index) and gets Move, Frame, Clip, Content or Group for what changed
+  (`LayerMirror::Update::replace`, `keepAt`): only what starts or stops painting is inserted or removed, and a line's
+  runs split around an inline group or joined again. The root's replacement (an edit of the document element, a media
+  query or the viewport) is re-placed as a link is, the root Context keeping its id. A text replacement's new pieces
+  join the mirror's tables, so a later change of paint order above them finds them. The boot's publish is `Insert`s of
+  the whole tree, the root's first; a report the mirror cannot place stops the widget as an inconsistency
+  (`LayerMirror::Inconsistent`). `record()` stays as the oracle: a mirror flattens to what it records, after
+  `wr_test::normalized` drops empty clip pairs and lone `del_clip`s.
 - **Taps and events (M1d).** The host's pointer phases (`HostState::pointer`) are hit-tested on the runtime's own
   layout and dispatched as touch browsers dispatch a tap, each phase one trusted task (spec §5 has the order and the
   click rule). Each finger is its own pointer with a press of its own, up to `kMaxPointers` (5; a down past them, or
@@ -413,7 +445,10 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   a URL, only the decoded bytes of an accepted image; the placeholder is the one SVG it is ever handed. Nothing in the runtime or the libraries compiled into it opens a URL, a file or a socket:
   `testNoIOInTheRuntime` scans 313 source files for it (a text scan, not a proof: its known gaps are in M1b's carry-over, in `feature/message-widgets`' history),
   `testAttackCorpusLoadsNothing` runs every attack document (and checks that `regexp-delete-recompile`'s replace used
-  the recompiled pattern: QuickJS's RegExp deletion fix, widget-sandbox v0.6.1) and `testLoadsAreRefused` pins each
+  the recompiled pattern, QuickJS's RegExp deletion fix, widget-sandbox v0.6.1, that `parser-scope-oob` compiles
+  and sums to 187, v0.6.2's parser scope fix, and what each of v0.6.3's `render-*` pages must draw or do: the nested
+  flex, grid and table boxes stop at the layout limit, the gradients and markers draw, the over-long variable takes its
+  fallback with the style budget untouched) and `testLoadsAreRefused` pins each
   path. The fork's SVG
   painter never loads an `<image>` (`testAttackCorpusLoadsNothing` prints that a nested `data:` image is not decoded).
 - **The tree is plain data and outlives its document.** A `LayerTree` holds no `Node*`, no litehtml pointer and no
@@ -477,11 +512,11 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   walk in a dry mode that decides and makes nothing) and builds again, in
   cut mode, each node whose fate differs from its entry; an element's own attribute change it still renders is set in
   place, whatever its length (`RenderTree.h`, "The caps"). Near litehtml's text-piece, pseudo-element or style-byte
-  cap (a `summary`'s master content counting at its most: twidget edit 84) the commit replays the style pass in a
-  build's order, within `kPatchSelectorSteps`, a replay cut there stopping the widget (`RenderTree::stopInternally`)
-  frozen on the tree published before. The document's html, head or body
-  cut at one is built again through the root, cut as a build cuts it (`RenderTree::flushRoot`). A
-  cap's `render-limit` diagnostic is
+  cap (a `summary`'s master content counting at its most: twidget edit 84; content a cap cut in the session where a
+  build would not have, a content rule cut or `attr()` or `counters()` content cut back to its old pieces: edit 115) the
+  commit replays the style pass in a build's order, within `kPatchSelectorSteps`, a replay cut there stopping the widget
+  (`RenderTree::stopInternally`) frozen on the tree published before. The document's html, head or body cut at one is
+  built again through the root, cut as a build cuts it (`RenderTree::flushRoot`). A cap's `render-limit` diagnostic is
   posted when a flush first reaches it, and again only after a flush that did not (`RenderTree::publishLimits`,
   `testDiagnosticsPostOncePerHit`).
 - **The fork keeps its discipline** (`third-party/twidget/VENDOR.md`): each edit is numbered, cites the code it
@@ -668,8 +703,9 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
     (`collectRenderChanges`), and one is journaled only when its declarations' text changed: a seek is visible in the
     same task, and a paused or filling animation costs no relayout per frame. A change of only paint-only properties
     (`transform`, `opacity`, colours, `filter`, `visibility`, …) keeps litehtml's render tree and republishes as mirror
-    operations, as a class change does, and so does one of a box's geometry (`width`, `left`, margins, padding:
-    twidget edit 63); a property that shapes the render tree (`display`, `position`, `float`, …) replaces a render
+    operations, as a class change does, and so does one of a box's geometry (`width`, `left`, margins, padding, border
+    widths: twidget edit 63) or of text metrics (`font-size`, `font-weight`, `line-height`, …: edit 93), on any box; a
+    property that shapes the render tree (`display`, `position`, `float`, …) replaces a render
     subtree, as it does in an inline style or a class's rules, and the mirror places it, as it re-places an element that
     becomes or stops being a paint group anywhere but in flow (an animation's first and last frames). A property's
     underlying value is what the animations below give, else the element's inline declaration, else the reference
@@ -1313,6 +1349,7 @@ reader select of the published layout, built on the widget's queue while its bub
 | A `data:` image's pixels | 1024² as its header claims (PNG, GIF, WebP, JPEG read from the decoded start), under both policies | `Host/DataImageSize.cpp`, `CSSPolicy` `imageSource` | the 48 px placeholder; unreadable bytes are a broken image | `MAX_IMAGE_PIXELS` (upstream's constant) |
 | Nodes (V4) | 50,000: the document node, every element, Text and Comment, rendered or not, a `<script>`'s children aside (the render walk's bound; compat's only node cap) | `kMaxRenderNodes` | the walk stops (`nodes`) | profile 1 `MAX_NODES` |
 | Document nodes (v0.6.0) | 2,000 elements, Texts and Comments in the document (a `<script>`'s Text included, the doctype not), compared when a batch is applied, before it is rendered (compat: none) | `Limits::documentNodes`, `RenderTree::checkDocumentNodes` (a walk, again only after operations) | a stop ("Node limit exceeded: N nodes in the document (max 2000)"); the published tree stays | `MAX_DOCUMENT_NODES` (`checkTotals`) |
+| Boxes laid out in one layout (v0.6.3) | 100,000 + 50 per element, counted by the litehtml fork in every layout of the build and the patches (a box laid out afresh, a measurement included; under every policy: a layout past it would not end). The heaviest corpus document lays out 5,163, 4.5% of its budget | twidget edit 202, `RenderTree::layOut` | a stop ("Layout limit exceeded: one layout laid out more than N boxes (max 100000 + 50 per element)", the `layout-limit` diagnostic); nothing of that layout is published | twidget's layout bound (`renderer-violation: layout limit`) |
 | Heavy boxes (v0.6.0) | 16 boxes with a blurred box-shadow, a filter, a backdrop-filter or opacity below 1 (a disabled or pressed `<button>`'s opacity aside), or a running animation of one of them; of them 2 with backdrop-filter (compat: not counted) | `Render/PaintPolicy` (the rule, ported), `PaintLedger`, `RenderTree::countPaint` | a stop ("Paint limit exceeded: 17 boxes with shadows, filters or transparency (max 16)" / "… N boxes with backdrop-filter (max 2)", the `paint-limit` / `backdrop-limit` diagnostic); the frame that passed it is the frozen one, drawn without the effects | `PAINT_HEAVY_BOXES`, `PAINT_BACKDROP_BOXES` (paint-policy.ts) |
 | A refused `<img src>` (V4) | the 48 × 48 placeholder, `twplaceholder:` | `WidgetContainer::kPlaceholderURL`, `placeholderSVG` | — | the reference's placeholder; the element loads at 48 × 48 |
 | `matchMedia` query (V4) | 1,024 UTF-16 units as written | `MediaQueries.h` `kMaxMatchMediaUnits` | `matches` is false | the reference host's query length |
@@ -1445,35 +1482,100 @@ tiles at 3×, frames from the real display link):
   GPU; the cost on a device is unmeasured.
 
 The corpus runs incrementally (`:WidgetRuntimeCorpusIncrementalTests`, every corpus document with the attacks and the
-client's fixtures, 367 documents, in the corpus goldens' deterministic mode: the boot, 3 s, a 6 × 4 grid of taps, 120
-frames): each builds once, at the boot, and none stops for an inconsistency. The randomized oracles fail on any flush
+client's fixtures, 405 documents, in the corpus goldens' deterministic mode: the boot, 3 s, a 6 × 4 grid of taps, 120
+frames): each builds once, at the boot, and none stops for an inconsistency (15 stop at a limit, the CPU clock or the
+memory limit). The randomized oracles fail on any flush
 that builds or stops the widget:
-`testRandomEditsMatchARebuild`, 6,105 flushes over 31 groups, 5,565 patched and the rest clean, and
-`testOpsMatchAFreshMirror`, 4,085 flushes, every one published as operations (40 of them batches an animation frame
-published twice). A predicate's refusal is named by its reason (twidget edit 76). Structure beside
+`testRandomEditsMatchARebuild`, 6,716 flushes over 34 groups, 6,116 patched and the rest clean, and
+`testOpsMatchAFreshMirror`, 4,485 flushes, 4,445 published as operations and none a build (40 of them batches an
+animation frame published twice). A predicate's refusal is named by its reason (twidget edit 76). Structure beside
 `::before`/`::after` content patches (near a cap the commit replays the style pass in a build's order: twidget edit
-84), and counters run again in a build's order at the commit (edit 78).
+84), and counters run again in a build's order at the commit (edit 78), where a counted element's `::before` and
+`::after` are compared with those its render tree holds once the run has printed them (edit 118).
 
-Churn (2026-10-30; the layers a flush re-creates though their element did not change, `Tests/LayerChurn.h`, a
-`::before`'s, an `::after`'s or a form control part's layers counted with their element, on the corpus run above, 367
-documents): 58,562 flushes removed 467,779 layers, 410,002 of them re-created as churn (6,986 elements). By the fork's
-reason for replacing render subtrees, the layers of an element the runtime built again apart: `property: font-size`
-110,836; none at all (the mirror's own re-placements) 78,424; `rule: animation` 44,128; `element: svg` 38,794;
-`structure: remove: in an inline context` 25,119; `text: pieces not placeable` 17,703; `attribute: points` 16,579;
-`attribute: stroke` 15,957; `pseudo-element children` 13,936 (a match that changes nothing keeps an element's `::before`
-and `::after`, twidget edit 91, and a change of its own style makes them again, as every frame of an animation does);
-the other structure refusals (`a float or an out-of-flow box` 11,362, `in an inline` 2,393); `rule: transition` 9,217;
-the rest under 4,600 each. A kept node's own change beside structure is set in place (an element's attributes, an
-animation frame's included, and a Text's pieces), so an element built again though unchanged (`(built again)`) is 372
-layers; where that change restyles the element's box (`hidden`, `display`, `font-size`, `transition`), the attribute
-path replaces the boundary above the element, as it does for the same change without structure. The most churned
-documents: `htmlbubbles-ported/09-code-review/02-leo-bare.html` 135,662,
-`htmlbubbles-ported/08-analytics/09-bot-bare.html` 40,342, `htmlbubbles-ported/06-trip-lisbon/10-ana-bare.html` 30,472.
-The randomized oracles: `testRandomEditsMatchARebuild` 141,855 of 170,937 removed (`structure: …: renders nothing`
-31,392, `attribute: hidden` 22,394, `rule: background-attachment` 17,042, `property: display` 9,408, `structure: remove:
-in an inline context` 7,982, `(built again)` 7,042, nearly all the document element replaced, `RenderTree::flushRoot`),
-`testOpsMatchAFreshMirror` 45,411 of 61,649 (`structure: …: renders nothing` 7,065, `(built again)` 6,922, `attribute:
-hidden` 6,179). A flush's churn goes under the first reason its session gave.
+Churn (2026-11-04; the layers a flush re-creates though their element did not change, `Tests/LayerChurn.h`, a
+`::before`'s, an `::after`'s or a form control part's layers counted with their element, on the corpus run above):
+1,313,058 flushes removed 19,208 layers, 332 of them re-created as churn (87 elements). By the fork's reason for
+replacing render subtrees, the layers of an element the runtime built again apart (none now): `text: pieces not
+placeable` 77, `element: a` 76 (an anchor's patch: `apply_matching`'s memo path drops `:link`); the rest under 30 each;
+none at all (the mirror's own re-placements) 0. A kept node's own change beside structure is set in place (an element's
+attributes, an animation frame's included, and a Text's pieces); a block-level child of a block formatting context links
+and unlinks alone (twidget edit 89), and so does one whose box a restyle changes (edit 92; floated or positioned too,
+edit 101; in an inline context or an inline too, edit 116), a child of an inline context or of an inline (edit 95) and a
+floated or positioned child (edit 96); a child moved within its parent keeps its element and render items (edit 110); a
+table's row inserted into or removed from a row group (edit 100), and a row group or caption into or from a table (edit
+113); a block context's other children beside an unchanged run of table parts outside a table, its anonymous table kept
+(edit 112); a flex container's child (edit 102); a block container whose formatting context flips gets a new item
+holding its children's (edit 106); a restyle that changes no box keeps every item (edit 93), and so do an attribute's
+change that only selectors read (edits 103, 107), a box property restyled to the same box (edit 108), a table's own
+restyle (edit 111), a block context's run that changes (edit 109) and a corner radius's (edit 104), the element's
+`::before` and `::after` with it when they print and match as they did (edit 98) or made again and linked alone when
+they do not (edit 114; a counted element's once the counter run has printed them: edit 118), and under a theme or a
+custom property changed on its declarer what an element reads through `var()` keeps it only where a kept restyle would
+(edits 99, 105); a change inside an `<svg>` changes none but an `<a>`'s, or a `::before`'s that comes, goes or prints
+otherwise, there (edits 94, 98); a restyle, text or structure change inside a `display: none` subtree that no id reaches
+replaces nothing (edits 97, 117); and the mirror's own re-placement keeps the layers of the items it keeps
+(`LayerMirror::Update::keepAt`). The corpus's churn through the steps, each against the run just before it with the same
+runtime: 358,320 before edit 93 → 211,753 (2,509 flushes less; 13 more, +47: the mirror re-placing, a flush later, a
+paint group a replacement used to make with its subtree) → 171,200 after edit 94 (`element: svg` and the SVG attributes
+gone) → 81,770 after the mirror kept its kept items' layers (the none bucket's 77,506) → 62,276 after edit 95 (`in an
+inline context`, nearly all 09-me-bare's `textContent` on blocks of inline content) → 34,911 after edit 96
+(10-ana-bare's confetti of absolutely positioned bits) → 17,404 after edit 97 (−17,507: `text: pieces not placeable`
+15,368, nearly all 06-shop-bare's, 07-zoe-bare's and 03-bot-bare's counters in hidden panels, and `renders nothing`
+2,038) → 12,417 after edit 98 (`pseudo-element children` 5,227 → 125, nearly all 06-music-player's spinning disc, whose
+`::after` reads a `var()`; unchanged by edit 99) → 6,489 after edit 100 (−5,928, `renders nothing` 5,892 of it: nearly
+all 02-leo-bare's note rows, a table row inserted and removed a tap) → 5,511 after edit 101 (`attribute: hidden` 1,738 →
+807: 10-bot-bare's absolutely positioned leaderboard rows shown and hidden) → 5,220 after edit 102 (flex rows' children,
+spread over 01-ci-pipeline, 10-ana-bare, 06-kai-bare, 03-poll and others) → 3,270 after edit 103 (12-fuzz's `data-css`,
+set beside the inline style it mirrors: 1,529 → 6) → 3,201 after edit 104 (corner radii: 07-calendar-grid's 36,
+03-hotel-booking's 26, 12-fuzz's last 6) → 2,319 after edit 105 (custom properties changed on their declarer:
+06-dana-bare's 262, 03-bot-bare's 240, 08-priya-bare's and the others' `--fx-from` 147, `--mv` 86 and the rest) → 1,961
+after edit 106 (07-leo-bare's cell, 348 → 0) → 1,935 after edit 107 (`attribute: hidden` 381 → 0, most of it now `rule:
+display`) → 1,782 after edit 108 (09-filter-chips 126 → 0, 08-priya-bare 24 → 0) → 1,469 after edit 109 (04-deploy-log
+143 → 0, 04-flash-sale 44 → 0, the tip calculator 41 → 0) → 993 after edit 110 (04-live-poll's re-sort by `appendChild`,
+488 → 12: its `(built again)` 372 and `(moved)` 104) → 780 after edit 111 (`element: table` 213 → 0: 05-sam-bare's and
+06-nora-bare's boards restyled by class; edits 112 and 113 leave it there: the corpus puts no table part outside a table
+and inserts no row group) → 607 after edit 114 (`pseudo-element children` 125 → 0, 02-weekly-bare's counted stories 124
+→ 12; `rule: content` 81 → 0: table-sort's and sortable-table's arrows linked alone; 04-live-poll's, 01-order-status's
+and 05-subscription-plans' marks, 18, are made again in a grid's items, whose plan refuses: `structure: restyle: in a
+grid`) → 555 after edit 116 (02-guide's 36, 07-weekly's 12 and 11-nora-bare's 4: spans shown, hidden and swapped in
+inline contexts and inlines, linked alone) → 344 after edit 117 (restyles and id-less SVG content under hidden
+ancestors: 02-ana-bare's 61, 01-order-status's 52, 01-bot-bare's 38, 05-recipe's 22, 16-fuzz's 14, 06-music-player's 12,
+04-shop-bare's 8, 01-guide-bare's 3, bot-demos/01-order's 1) → 332 after edit 118 (02-weekly-bare's 12: a hovered
+story's counter `::before`, its print compared once the counter run has printed it), none more since edit 94. A flush's
+churn goes under its commit's reason (its first seed's, those a link took left out), so what a flush still re-creates
+moves to its next reason when the first goes. The most churned documents: `attacks/activation-animation-events.html` 74,
+`showcase/commerce/04-flash-sale.html` 56, `generated/with-profile/18-create-a-currency-converter-for-usd-eur.html` 25
+(`htmlbubbles-ported/06-trip-lisbon/02-ana-bare.html` 61 and `showcase/commerce/01-order-status.html` 56 before edit
+117; `htmlbubbles-ported/05-long-reads/02-weekly-bare.html` 124 before edit 114 and 12 before edit 118;
+`htmlbubbles-ported/10-game-night/05-sam-bare.html` 140 before edit 111; `showcase/work/04-live-poll.html` 488 before
+edit 110; `common/live/04-deploy-log.html` 143 before edit 109; `htmlbubbles-ported/09-code-review/07-leo-bare.html` 348
+before edit 106; `htmlbubbles-ported/08-analytics/06-dana-bare.html` 262 before edit 105;
+`htmlbubbles-ported/03-stress-test/12-fuzz.html` 1,529 before edit 103;
+`htmlbubbles-ported/08-analytics/10-bot-bare.html` 883 before edit 101;
+`htmlbubbles-ported/09-code-review/02-leo-bare.html` 135,662 before edit 93 and 5,656 before edit 100;
+`showcase/life/06-music-player.html` 4,422 before edit 98, 3 now). The randomized oracles, each with a "text styles"
+group (a text-style edit kind of its own, `IncrementalEdits.cpp`): `testRandomEditsMatchARebuild` 28,394 of 48,484
+removed (125,494 before edit 93, 103,715 before edit 94, 99,170 before the mirror kept its layers, 97,647 before edit
+95, 89,955 before edit 96, 89,946 before edit 97, 54,347 before edit 98, 54,037 before edit 100, 53,717 before edit 101,
+53,700 before edit 102, 53,678 before edit 103, 52,792 before edit 105, 52,415 before edit 106, 51,355 before edit 107,
+51,270 before edit 108, 48,302 before edit 109, 42,537 before edit 110, 42,507 before edit 111, 41,996 before edit 112,
+39,664 before edit 113, 37,359 before edit 114, 36,320 before edit 116, 36,053 before edit 117, 28,403 before edit 118;
+`structure: the document element replaced` 6,788, the document's own head or body inserted, removed or swapped;
+`property: display` 591, `rule: display` 1,295 (3,570 and 5,521 before edit 117, which drops the seeds under a hidden
+ancestor that no id reaches; 6,490 and 2,960 before edit 116, whose links free a flush of its first seed, so that its
+churn goes under its next reason; `rule: display` 6,400 before edit 108; `attribute: hidden` 6,108 before edit 107),
+`structure: remove: inline content` gone (4,168 before edit 109), the tables' (`a table part outside a table`, `in a
+table`, `a row group holding what is not a row`) 7,242 (7,199 before edit 117, whose drops move some flushes' churn to
+them; 7,072 before edit 116, by its relabelling; `element: table` 1,005 → 0 at edit 111, the restyles that still churn
+now under their own reasons; `a table part outside a table` 4,965 → 3,115 at edit 112, the rest a run that changes or
+one in an inline context, 3,480 since some flushes' first reason moved there; `in a table` 3,332 → 587 at edit 113),
+`attribute: dir` 2,430, `pseudo-element children` 420 (1,865 before edit 114)), `testOpsMatchAFreshMirror` 18,370 of
+28,942 (44,470, 40,005, 38,777, 37,164, 33,951, 33,942, 26,473, 26,432, 26,250, 26,233, 26,211, 26,150, 25,469, 25,427,
+25,192, 23,123, 23,103, 22,781, 21,747, 20,059, 19,782, 19,616, 18,370 before the same steps; `structure: the document
+element replaced` 6,788, `rule: display` 1,239, `attribute: dir` 1,470, `property: display` 462); no flush of theirs
+churns more than before any step but two of the ops oracle's at edit 95 (+7: a table part put into an inline-block
+inside a `<span>`, which a fresh build splits the span around, so edit 74's boundary is above the span).
 
 KB are deterministic on one platform (the units were too, while they existed): the same on every run and, since
 quickjs-ng change 12, in every build configuration (before it, a build without `NDEBUG` made every string larger).
@@ -1696,7 +1798,7 @@ ruling of the plan's (`docs/superpowers/plans/2026-11-02-message-widgets-v0.6.0.
    0 is not drawn (upstream's `visibility: hidden`), a pseudo-element's too (upstream's layer turns a pseudo-element
    at opacity 0 opaque: its `visibility` fix reaches elements only). Box shadows go as upstream's: an element keeps its
    layers without blur, a pseudo-element none (each recorded shadow says whether a `::before` or an `::after` drew it,
-   twidget edit 92). The frame is the one that passed the limit, as upstream's.
+   twidget edit 119). The frame is the one that passed the limit, as upstream's.
 7. **For the maintainers: three corpus widgets pass the paint limit once tapped.** Our corpus check presses a 4 × 6 grid
    on every corpus widget, and three then pass 16 heavy boxes by the rule as written, as any renderer counting by
    paint-policy.ts would: `generated/without-profile/14-build-a-color-palette-generator-pick-a` (its saved chips each

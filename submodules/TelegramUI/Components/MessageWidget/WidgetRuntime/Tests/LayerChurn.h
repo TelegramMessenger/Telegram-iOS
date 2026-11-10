@@ -10,12 +10,12 @@
 // context's content changed). An element with only its own attribute change is not excused for its subtree, nor its
 // inline context for its line. A canvas-only flush (RenderTree::publishRepaints) is not probed. A churned layer is
 // counted under the fork's reason for the flush, unless its element is one the runtime built again (a new litehtml
-// element for the node): then under "(moved)" when the journal holds the node's insertion or removal (a move), "(built
-// again)" otherwise (an element built again though its node did not move: every node of a document element replaced,
-// RenderTree::flushRoot, and walking the cut, a node whose cut moved). A generated element's layers (::before, ::after,
-// a form control's lh-* part: keyed by their owner, RenderTree::ownerKeyOfGenerated) are excused with their owner, or
-// when the owner's generated content printed differently (litehtml::document::generated_fingerprint), and bucketed with
-// it.
+// element for the node): then under "(moved)" when the journal holds the node's insertion or removal (a move to another
+// parent: one within its parent keeps its element, twidget edit 110), "(built again)" otherwise (an element built again
+// though its node did not move: every node of a document element replaced, RenderTree::flushRoot, and walking the cut,
+// a node whose cut moved). A generated element's layers (::before, ::after, a form control's lh-* part: keyed by their
+// owner, RenderTree::ownerKeyOfGenerated) are excused with their owner, or when the owner's generated content printed
+// differently (litehtml::document::generated_fingerprint), and bucketed with it.
 #pragma once
 
 #include <cstddef>

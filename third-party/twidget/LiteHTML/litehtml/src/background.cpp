@@ -759,6 +759,50 @@ namespace litehtml
         }
     }
 
+    // Telegram (VENDOR.md edit 200): the most colour points a repeating gradient is unrolled into.
+    static constexpr double kMaxRepeatedColorPoints = 4096;
+
+    // Telegram (VENDOR.md edit 200): css-images-3's average colour of a repeating gradient that cannot be drawn: the
+    // gradient of the same stops with the first moved to 0 and the last to 1 (spaced evenly when all sit at one
+    // offset), integrated in premultiplied colour. Hints are not followed.
+    static litehtml::web_color average_color(const std::vector<litehtml::background_layer::color_point>& points)
+    {
+        const size_t n = points.size();
+        if(n == 1)
+            return points.front().color;
+        const double first = points.front().offset;
+        const double span  = double(points.back().offset) - first;
+        const auto   at    = [&](size_t i) {
+            return span > 0 ? (double(points[i].offset) - first) / span : double(i) / double(n - 1);
+        };
+        double r = 0, g = 0, b = 0, a = 0;
+        for(size_t i = 0; i + 1 < n; i++)
+        {
+            const double w = std::max(0.0, at(i + 1) - at(i)) / 2;
+            for(size_t k = i; k <= i + 1; k++)
+            {
+                const auto&  c     = points[k].color;
+                const double alpha = c.alpha / 255.0;
+                r += w * c.red * alpha;
+                g += w * c.green * alpha;
+                b += w * c.blue * alpha;
+                a += w * alpha;
+            }
+        }
+        litehtml::web_color out;
+        if(a <= 0)
+        {
+            out.red = out.green = out.blue = out.alpha = 0;
+            return out;
+        }
+        const auto channel = [](double v) { return litehtml::byte(std::lround(std::min(255.0, std::max(0.0, v)))); };
+        out.red   = channel(r / a);
+        out.green = channel(g / a);
+        out.blue  = channel(b / a);
+        out.alpha = channel(a * 255.0);
+        return out;
+    }
+
     static void repeat_color_points(std::vector<litehtml::background_layer::color_point>& color_points)
     {
         auto old_points = color_points;
@@ -1039,6 +1083,23 @@ namespace litehtml
             }
         }
 #endif
+
+        if(repeating)
+        {
+            // Telegram (VENDOR.md edit 200): a repeat whose period is zero (or not finite) is the stops' average colour
+            // (css-images-3); so is one whose repeats would make more than kMaxRepeatedColorPoints (a period far below
+            // a pixel). Unrolled, a zero period never reached 1 and grew without bound.
+            const double period = double(color_points.back().offset) - double(color_points.front().offset);
+            const double points = (period > 0 && std::isfinite(period)) ? (1.0 / period + 2.0) * double(color_points.size()) : HUGE_VAL;
+            if(!(points <= kMaxRepeatedColorPoints))
+            {
+                const web_color average = average_color(color_points);
+                color_points.clear();
+                color_points.emplace_back(0.0f, average);
+                color_points.emplace_back(1.0f, average);
+                return true;
+            }
+        }
 
         // process transparent
         if(has_transparent)

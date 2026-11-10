@@ -51,9 +51,10 @@ cc_test(
     deps = [":quickjs"],
 )
 
-# Fork changes 3-10 and 12 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a
+# Fork changes 3-10, 12 and 13 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a
 # host-class global object, host time and randomness, an uncatchable error through a Promise executor, a host hook at the
-# memory limit, the host's stop, no dumps without an explicit opt-in.
+# memory limit, the host's stop, no dumps without an explicit opt-in, a class constructor patched only into reserved
+# bytecode.
 cc_test(
     name = "QuickJSHostTests",
     srcs = ["tests/quickjs_host_test.c"],

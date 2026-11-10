@@ -229,13 +229,32 @@ def backoffs (error : RequestError) := backoff error 26 polling.state (t 1)
 #guard (backoffs (.floodWait 30)).map (·.1) == (backoffs .transient).map (·.1)
 #guard (backoffs (.definite 500 "X")).map (·.1) == (backoffs .transient).map (·.1)
 
--- noInnerStateBootstrapsWithGetState (testNoInnerStateBootstrapsWithGetState)
+-- noInnerStateBootstrapsWithTheBatch (testNoInnerStateBootstrapsWithTheBatch): a first launch sends one batch, getState
+-- and the root's and the archive's top pages (M8b), and commits its state with the page in one write (M8a); the chain
+-- goes on with a poll from it.
 def bare := launch.state.step (.pollInputs (t 0) (pi none none))
-#guard bare.effects == #[.send (t 1) .getState]
-def gotState := bare.state.step (.answered (t 1) (.state s10))
-#guard gotState.effects == #[.commit (t 2) (initialStatePlan s10)]
-#guard initialStatePlan (H := Nat) s10 == { origin := .initialState, guard := .noState, sources := #[], merges := #[], messages := #[], updates := #[], updatesDate := none, state := some s10 }
-#guard (gotState.state.step (.committed (t 2) (.applied none false))).effects == #[.readPollInputs (t 3)]
+#guard bare.effects == #[.send (t 1) (.firstPage 50 32)]
+#guard Request.firstLaunchBatch == .firstPage 50 32
+def gotState := bare.state.step (.answered (t 1) (.firstPage s10))
+#guard gotState.effects == #[.firstLaunchCommit (t 2) (t 1) s10]
+def firstLaunched := gotState.state.step (.resetDone (t 2) (some s10))
+#guard firstLaunched.effects == #[.readPollInputs (t 3)] && firstLaunched.state.stored == some s10
+-- A first-launch commit that wrote nothing (no record, or answers too old) sends the batch again after the backoff,
+-- never at once; then after 400 ms.
+def notWritten := gotState.state.step (.resetDone (t 2) none)
+#guard notWritten.effects == #[.startTimer (t 3) 200]
+#guard (notWritten.state.step (.timerFired (t 3))).effects == #[.send (t 4) (.firstPage 50 32)]
+#guard (feed notWritten.state [.timerFired (t 3), .answered (t 4) (.firstPage s10), .resetDone (t 5) none]).effects ==
+  #[.send (t 4) (.firstPage 50 32), .firstLaunchCommit (t 5) (t 4) s10, .startTimer (t 6) 400]
+-- A failed batch (an error, or a batch that may have run twice or unchained) is sent again after 200, then 400 ms.
+def batchFailed := bare.state.step (.answered (t 1) (.failed .transient))
+#guard batchFailed.effects == #[.startTimer (t 2) 200]
+#guard (feed batchFailed.state [.timerFired (t 2), .answered (t 3) (.failed .transient)]).effects ==
+  #[.send (t 3) (.firstPage 50 32), .startTimer (t 4) 400]
+-- A push while the first-launch reset runs commits nothing: its batch waits behind the reset and the poll after it.
+def pushDuringFirstLaunch := gotState.state.step (.pushed #[.withPts #[u 11] 50] 60)
+#guard pushDuringFirstLaunch.effects == #[]
+#guard (pushDuringFirstLaunch.state.step (.resetDone (t 2) (some s10))).effects == #[.readPollInputs (t 3)]
 
 -- relaunchKeepsTheRunningCommit
 def relaunched := batch11.state.step .launched
@@ -334,6 +353,9 @@ def extPolling := extLaunch.state.stepByPolicy (.pollInputs (t 0) (pi (some s10)
 -- extensionNoInnerStateEndsWithoutGetState: `.noInnerState`, no request.
 def extNoState := extLaunch.state.stepByPolicy (.pollInputs (t 0) (pi none none))
 #guard extNoState.effects == #[.status .idle] && extNoState.state.queue == []
+-- extensionNeverInstallsAFirstState: a batch's answer (which it never asks for) ends its poll, with no reset (M8a).
+def extGotState := { bare.state with policy := { kind := .notificationExtension } }.stepByPolicy (.answered (t 1) (.firstPage s10))
+#guard extGotState.effects == #[.status .idle] && extGotState.state.queue == []
 
 -- extensionTooLongEndsWithoutAReset (invariant 13): done, nothing written, no wait, no reset.
 def extTooLong := extPolling.state.stepByPolicy (.answered (t 1) (.differenceTooLong 500))

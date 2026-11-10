@@ -1,28 +1,23 @@
 # CoreList chat-history backend
 
-`CoreListChatHistoryBackend` (`submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend/Sources/CoreListChatHistoryBackend.swift`) is an
-alternative chat-history list backend built on the vendored `CoreList` module's `CoreVirtualListView`
+`CoreListChatHistoryBackend` (`submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend/Sources/CoreListChatHistoryBackend.swift`) is the chat
+history's list backend, built on the vendored `CoreList` module's `CoreVirtualListView`
 (a from-scratch UIKit virtualized list — see `submodules/TelegramUI/Components/CoreList/CLAUDE.md`).
 
 ## Selection
 
 Chosen in `ChatHistoryListNodeImpl.init` and applied by
-`makeListView(rotated:useCoreListBackend:)` (`submodules/TelegramUI/Sources/ChatHistoryListNode.swift`),
-in this order:
+`makeListView(rotated:useCoreListBackend:)` (`submodules/TelegramUI/Sources/ChatHistoryListNode.swift`):
 
-1. **`rotated` is the default.** CoreList backs the rotated history — the bottom-up chat proper, the
-   only surface it has been built and verified against. `rotated` defaults to `false` on that
-   initializer, so every list that does not name it (the overlay audio player's playlist, the
+1. **A rotated list is always CoreList's.** CoreList backs the rotated history — the bottom-up chat
+   proper, the only surface it has been built and verified against. `rotated` defaults to `false` on
+   that initializer, so every list that does not name it (the overlay audio player's playlist, the
    shared-context message list, an embedded chat preview) stays on `ListViewImpl` without saying so.
-2. **`coreListChatBackend`** (Debug Settings) keeps its original meaning — force CoreList on — which
-   after the default flip is only reachable for those non-rotated lists.
-3. **`ios_killswitch_disable_corelist_chat_backend`** (server app config) forces `ListViewImpl`. It
-   outranks the debug switch deliberately: setting it must guarantee no CoreList in the field, and a
-   device-local opt-out for the switch already exists (turn it off).
+2. **`coreListChatBackend`** (Debug Settings) forces CoreList on for those non-rotated lists too.
 
 The chosen backend is published as `ChatHistoryListNodeImpl.usesCoreListBackend`. **Chat-layer code
-that is deliberately CoreList-only must read that**, not re-derive the policy — one site already
-drifted when the default moved and the Debug Settings switch stopped being the whole answer.
+that is deliberately CoreList-only must read that**, not re-derive the policy: a chat controller's history is not
+always rotated (an embedded chat's is not), and the Debug Settings switch moves the non-rotated ones.
 
 See the "ChatHistoryListNode composition" section of `submodules/TelegramUI/Sources/CLAUDE.md` for the backend seam
 (`ChatHistoryListViewBackend`) this conforms to.
@@ -535,6 +530,13 @@ owns the touch.
 `ListViewScroller` (`:22-38`): the scroll pan defers to a two-touch pan on the same view, and to a
 `UIControl` that is already tracking. The second is live here — `ChatMessageActionButtonsNode` puts
 real `UIButton`s inside the list for inline bot keyboards.
+
+Before either, it asks the host (`CoreVirtualListView.scrollPanShouldBegin`), and this backend stays off a
+mostly sideways move whose touch a view under its starting point takes
+(`CoreListChatHistoryBackend.touchTakesHorizontalDrag`, the views' `takesHorizontalDragTest`): a message
+widget's claimed horizontal drag. The widget takes such a drag 4pt in, ahead of the pan's 10pt, but a fast
+swipe or a stalled main thread delivers the first move past both, and the pan began first in that event
+(the widget guide, "Drags are decided per press"). `ListViewImpl` has no such question.
 
 `ListViewScroller`'s one exception (`ListViewTapGestureRecognizer` keeps simultaneity) is **not**
 reproduced. Under `ListViewImpl` it defeats the stopping-tap absorption so the date-header pill and
@@ -1587,8 +1589,7 @@ composition, each with its own non-vacuity control.
 
 ## Deferred items / known limitations
 
-These are still open with the backend now default for the rotated history, and are what
-`ios_killswitch_disable_corelist_chat_backend` exists to roll back if one of them bites:
+These are still open:
 
 1. **Per-item animation selectivity.** The pass transition is now derived from `scrollToItem` /
    `updateSizeAndInsets` / `options` (see Transaction flow), but it applies to the pass as a whole:

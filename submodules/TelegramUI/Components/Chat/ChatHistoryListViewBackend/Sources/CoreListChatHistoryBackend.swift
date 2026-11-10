@@ -91,9 +91,9 @@ private final class CoreListChatScrollMotion {
     }
 }
 
-// PoC alternative ChatHistoryListViewBackend backed by CoreVirtualListView (from the vendored
-// CoreList module). Selected via the `coreListChatBackend` experimental flag; the default
-// ListViewImpl path is unaffected.
+// The ChatHistoryListViewBackend of every rotated chat history, backed by CoreVirtualListView (from
+// the vendored CoreList module). Other lists keep ListViewImpl unless the `coreListChatBackend`
+// experimental flag forces this one (`ChatHistoryListNodeImpl.makeListView`).
 //
 // This is a proof of concept: it targets display / scroll / load-more only. Members outside that
 // scope are safe stubs (no-ops / plain storage) and must never crash. Architecture, invariants, and
@@ -784,6 +784,29 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         }
     }
 
+    /// Whether `pan`'s move so far is mostly sideways (`dx >= dy`, the widget recognizer's own test, so a diagonal goes
+    /// one way only) and a view under the point where its touch went down takes that drag for itself
+    /// (`takesHorizontalDragTest`, asked from the hit view up to the pan's view).
+    static func touchTakesHorizontalDrag(of pan: UIPanGestureRecognizer) -> Bool {
+        guard let view = pan.view else {
+            return false
+        }
+        let translation = pan.translation(in: view)
+        guard translation != .zero, abs(translation.x) >= abs(translation.y) else {
+            return false
+        }
+        let location = pan.location(in: view)
+        let down = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        var current = view.hitTest(down, with: nil)
+        while let candidate = current, candidate !== view {
+            if let test = candidate.takesHorizontalDragTest, test(candidate.convert(down, from: view)) {
+                return true
+            }
+            current = candidate.superview
+        }
+        return false
+    }
+
     override init() {
         self.coreList = CoreVirtualListView(forEmbedding: .zero)
         super.init()
@@ -791,6 +814,15 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // gates its history dequeue on isNodeLoaded, mirroring ListViewImpl's eager view load.
         let _ = self.view
         self.view.addSubview(self.coreList)
+
+        // A message widget takes a drag its press claims sideways 4 pt in, ahead of this pan's 10 pt, but a move delivered
+        // past both at once (a fast swipe, or a stalled main thread coalescing the moves) begins this pan first, in that
+        // event, and the widget lets go of a press the chat drags. So the pan asks before beginning, as the back swipe and
+        // swipe-to-reply ask at their start: a move mostly sideways over a view that takes the touch's horizontal drag
+        // leaves the list off the touch. A vertical move never asks: the chat always scrolls.
+        self.coreList.scrollPanShouldBegin = { pan in
+            return !CoreListChatHistoryBackend.touchTakesHorizontalDrag(of: pan)
+        }
 
         // A flight that bounces off an edge bumps when the content gets there. Each re-bake replaces the
         // schedule; a flight caught before the edge, or re-baked away from it, bumps nothing.
