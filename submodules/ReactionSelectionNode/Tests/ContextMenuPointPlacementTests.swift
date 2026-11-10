@@ -60,8 +60,7 @@ final class ContextMenuPointPlacementTests: XCTestCase {
         self.assertSeparatedAndOnScreen(pointY: 0.0, menuHeight: 380.0)
     }
 
-    // A menu as tall as the room it is given (its stack scrolls beyond that) fills the screen below the bar, wherever the
-    // pointer is.
+    // A menu as tall as the room below the bar fills it, wherever the pointer is.
     func testATallMenuFillsTheRoomBelowTheBar() {
         let tallest = self.maxY - self.minY - 1.0 - self.spacing
         for pointY in stride(from: CGFloat(0.0), through: self.screenHeight, by: 50.0) {
@@ -71,8 +70,7 @@ final class ContextMenuPointPlacementTests: XCTestCase {
     }
 
     // A screen too short for both (a menu taller than its room): the bar keeps its room at the top rather than the menu
-    // moving up under it. The caller then fits the menu in the room (ContextControllerExtractedPresentationNode measures
-    // it again when a tip made it taller than the height it was given).
+    // moving up under it; the menu runs past the bottom, and the context controller opens it at its top.
     func testOnAShortScreenTheBarKeepsTheTop() {
         let anchorY = contextMenuPointAnchorY(pointY: 300.0, menuHeight: 500.0, spacing: self.spacing, minY: self.minY, maxY: 400.0)
         XCTAssertEqual(anchorY, self.minY)

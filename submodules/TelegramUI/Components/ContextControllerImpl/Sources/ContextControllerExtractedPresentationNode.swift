@@ -1218,23 +1218,12 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 mainActionsConstrainedHeight -= additionalActionsSize.height + 10.0
             }
             
-            var actionsSize = self.actionsStackNode.update(
+            let actionsSize = self.actionsStackNode.update(
                 presentationData: presentationData,
                 constrainedSize: CGSize(width: layout.size.width, height: mainActionsConstrainedHeight),
                 presentation: actionsStackPresentation,
                 transition: transition
             )
-            if case .location = self.source, actionsSize.height > mainActionsConstrainedHeight {
-                // A tip (text selection, custom emoji) goes below the items after they were fitted to the height they
-                // were given. Fit them again in the room the tip leaves: a menu taller than its room would be scrolled up
-                // under the reaction bar.
-                actionsSize = self.actionsStackNode.update(
-                    presentationData: presentationData,
-                    constrainedSize: CGSize(width: layout.size.width, height: max(0.0, mainActionsConstrainedHeight * 2.0 - actionsSize.height)),
-                    presentation: actionsStackPresentation,
-                    transition: transition
-                )
-            }
             
             var totalActionsHeight: CGFloat = actionsSize.height
             if additionalActionsSize.height != 0.0 {
@@ -1601,6 +1590,11 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             
             defaultScrollY = contentSize.height - layout.size.height
             if defaultScrollY < 0.0 {
+                defaultScrollY = 0.0
+            }
+            if case .location = self.source, self.reactionContextNode != nil {
+                // A menu opened at a point that is taller than the room below the reaction bar (a short window, a tip)
+                // opens at its top, below the bar: scrolled to its bottom, it would open under the bar.
                 defaultScrollY = 0.0
             }
             
