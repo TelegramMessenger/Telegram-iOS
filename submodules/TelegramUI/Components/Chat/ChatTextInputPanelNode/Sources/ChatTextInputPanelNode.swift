@@ -10,6 +10,7 @@ import TelegramPresentationData
 import TelegramUIPreferences
 import TextFormat
 import AccountContext
+import AgentConnectScreen
 import TouchDownGesture
 import ImageTransparency
 import ActivityIndicator
@@ -349,9 +350,11 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     /// by the context while an agent chat is open.
     private var agentSettingsContext: AgentSettingsContext?
     private var agentSettings: EngineAgentSettings?
+    /// The provider catalog: whether a provider's models are searched (a whole catalog, as OpenRouter's) or a short list.
+    private var agentProviders: [EngineAgentProvider]?
     private let agentSettingsDisposable = MetaDisposable()
     /// The first page of the active provider's models, for the chip's menu.
-    private var agentModels: (provider: String, models: [EngineAgentModel])?
+    private var agentModels: (provider: String, page: EngineAgentModelsPage?)?
     private let agentModelsDisposable = MetaDisposable()
     private let agentSetModelDisposable = MetaDisposable()
     private let agentSetEffortDisposable = MetaDisposable()
@@ -6463,6 +6466,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             if self.agentSettingsContext != nil {
                 self.agentSettingsContext = nil
                 self.agentSettings = nil
+                self.agentProviders = nil
                 self.agentModels = nil
                 self.agentPendingModel = nil
                 self.agentPendingEffort = nil
@@ -6478,14 +6482,17 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         let settingsContext = context.engine.agent.settingsContext()
         self.agentSettingsContext = settingsContext
-        self.agentSettingsDisposable.set((settingsContext.state
-        |> map { $0.settings }
-        |> distinctUntilChanged
-        |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
+        let settingsAndProviders: Signal<AgentSettingsContext.State, NoError> = settingsContext.state
+        |> distinctUntilChanged(isEqual: { lhs, rhs in
+            return lhs.settings == rhs.settings && lhs.providers == rhs.providers
+        })
+        self.agentSettingsDisposable.set((settingsAndProviders
+        |> deliverOnMainQueue).startStrict(next: { [weak self] state in
             guard let self else {
                 return
             }
-            self.agentSettings = settings
+            self.agentSettings = state.settings
+            self.agentProviders = state.providers
             self.updateAgentModels()
             self.requestLayout(transition: .animated(duration: 0.2, curve: .easeInOut))
         }))
@@ -6507,19 +6514,37 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         if let agentModels = self.agentModels, agentModels.provider == provider {
             return
         }
-        self.agentModels = (provider, [])
+        self.agentModels = (provider, nil)
         self.agentModelsDisposable.set((settingsContext.models(provider: provider)
         |> deliverOnMainQueue).startStrict(next: { [weak self] page in
             guard let self, self.agentModels?.provider == provider else {
                 return
             }
-            self.agentModels = (provider, page.models)
+            self.agentModels = (provider, page)
         }, error: { [weak self] _ in
             // Tried again when the menu opens.
             guard let self, self.agentModels?.provider == provider else {
                 return
             }
             self.agentModels = nil
+        }))
+    }
+    
+    /// The settings are in and there is no provider to use: the chip offers to add a key.
+    private var isAgentKeyMissing: Bool {
+        return self.agentSettings != nil && self.agentProvider == nil
+    }
+    
+    /// The provider list, then the key page; the provider connected becomes the active one and the chip follows the
+    /// settings.
+    private func openAgentConnect() {
+        guard let context = self.context, let settingsContext = self.agentSettingsContext, let navigationController = self.interfaceInteraction?.getNavigationController() else {
+            return
+        }
+        if self.isFocused {
+            self.view.window?.endEditing(true)
+        }
+        navigationController.pushViewController(AgentConnectScreen(context: context, settingsContext: settingsContext, completion: { _ in
         }))
     }
     
@@ -6572,18 +6597,26 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.agentToolbarView = agentToolbarView
             self.textInputContainerBackgroundView.contentView.addSubview(agentToolbarView)
             agentToolbarView.attachmentButton.addTarget(self, action: #selector(self.attachmentButtonPressed), for: .touchUpInside)
-            // The chip opens the menu: the models, then the effort slider.
+            // The chip opens the menu: the models, then the effort slider. Without a key it adds one.
             agentToolbarView.chip.action = { [weak self] chip in
-                self?.openAgentMenuAfterPreviousCloses(sourceView: chip)
+                guard let self else {
+                    return
+                }
+                if self.isAgentKeyMissing {
+                    self.openAgentConnect()
+                } else {
+                    self.openAgentMenuAfterPreviousCloses(sourceView: chip)
+                }
             }
         }
         transition.updateFrame(view: agentToolbarView, frame: toolbarFrame)
         transition.updateAlpha(layer: agentToolbarView.layer, alpha: alpha)
         agentToolbarView.isUserInteractionEnabled = alpha > 0.0
-        // Without a model yet (the settings still loading, or no key) there is no chip.
-        let modelTitle = self.agentModelTitle
-        let effortTitle = self.agentEffortSupported ? AgentComposerEffort(self.agentEffort, strings: interfaceState.strings).title : ""
-        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: modelTitle ?? "", effortTitle: effortTitle, isMax: self.isAgentEffortMax, isChipHidden: isCollapsed || modelTitle == nil, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
+        // Without a provider the chip adds a key; without a model yet (the settings still loading) there is no chip.
+        let isKeyMissing = self.isAgentKeyMissing
+        let modelTitle = isKeyMissing ? interfaceState.strings.Agent_AddYourKey : self.agentModelTitle
+        let effortTitle = !isKeyMissing && self.agentEffortSupported ? AgentComposerEffort(self.agentEffort, strings: interfaceState.strings).title : ""
+        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: modelTitle ?? "", effortTitle: effortTitle, isMax: !isKeyMissing && self.isAgentEffortMax, isChipAction: isKeyMissing, isChipHidden: isCollapsed || modelTitle == nil, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
     }
     
     /// Picks a model: the chip is laid out at it before the menu starts closing (the closing morph shrinks back into
@@ -6665,23 +6698,51 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         
-        // The first page of the provider's models; while it loads (or if it failed), the current model alone.
-        var models = self.agentModels?.models ?? []
-        if models.isEmpty {
-            models = [EngineAgentModel(id: currentModelId, name: self.agentModelTitle ?? currentModelId, description: nil, iconEmojiId: nil, effortSupported: self.agentEffortSupported)]
-            if self.agentModels == nil {
-                self.updateAgentModels()
+        let dismissDelay: () -> Double = { [weak self] in
+            return self?.agentMenuCooldown.dismissDelay ?? 0.0
+        }
+        // A model without effort has no slider; picking another model closes the menu, so the slider shows up again
+        // the next time it opens.
+        let hasEffortSlider = self.agentEffortSupported
+        let provider = self.agentProvider
+        let isSearchable = provider.flatMap { provider in self.agentProviders?.first(where: { $0.id == provider }) }?.modelsSearchable ?? false
+        
+        var items: [ContextMenuItem] = []
+        var pickerItem: AgentComposerModelPickerItem?
+        if isSearchable, let provider, let settingsContext = self.agentSettingsContext {
+            // A whole catalog (hundreds of models): one searchable list, loaded a page at a time, as tall as the space
+            // above the chip leaves beside the slider.
+            var maxHeight: CGFloat = 400.0
+            if let window = sourceView.window {
+                let sourceFrame = sourceView.convert(sourceView.bounds, to: window)
+                maxHeight = sourceFrame.minY - window.safeAreaInsets.top - 72.0 - (hasEffortSlider ? 96.0 : 0.0)
+            }
+            let initialPage = self.agentModels?.provider == provider ? self.agentModels?.page : nil
+            let item = AgentComposerModelPickerItem(initialPage: initialPage, loadPage: { query, offset in
+                return settingsContext.models(provider: provider, query: query, offset: offset, limit: 50)
+            }, selectedModelId: currentModelId, maxHeight: min(460.0, max(220.0, maxHeight)), bottomOverhang: hasEffortSlider ? AgentComposerEffortSliderItem.separatorY : 0.0, autocorrectionType: self.richTextInputNode?.autocorrectionType ?? .default, action: { [weak self] model in
+                self?.setAgentModel(model)
+            }, dismissDelay: dismissDelay)
+            pickerItem = item
+            items.append(.custom(item, false))
+        } else {
+            // The first page of the provider's models; while it loads (or if it failed), the current model alone.
+            var models = self.agentModels?.page?.models ?? []
+            if models.isEmpty {
+                models = [EngineAgentModel(id: currentModelId, name: self.agentModelTitle ?? currentModelId, description: nil, iconEmojiId: nil, effortSupported: self.agentEffortSupported)]
+                if self.agentModels == nil {
+                    self.updateAgentModels()
+                }
+            }
+            items = models.map { model in
+                return .custom(AgentComposerModelItem(model: model, isSelected: model.id == currentModelId, action: { [weak self] in
+                    self?.setAgentModel(model)
+                }, dismissDelay: dismissDelay), false)
             }
         }
-        var items: [ContextMenuItem] = models.map { model in
-            return .custom(AgentComposerModelItem(model: model, isSelected: model.id == currentModelId, action: { [weak self] in
-                self?.setAgentModel(model)
-            }, dismissDelay: { [weak self] in
-                return self?.agentMenuCooldown.dismissDelay ?? 0.0
-            }), false)
-        }
-        // A model without effort has no slider.
-        if self.agentEffortSupported {
+        // The model search takes the keyboard from the text, which gets it back as the menu closes.
+        let wasTextFocused = self.isFocused
+        if hasEffortSlider {
             items.append(.custom(AgentComposerEffortSliderItem(efforts: AgentComposerEffort.all(strings: presentationData.strings), effort: AgentComposerEffort(self.agentEffort, strings: presentationData.strings), effortChanged: { [weak self] effort in
                 self?.setAgentEffort(effort.effort)
             }), false))
@@ -6705,6 +6766,17 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             self.requestLayout(transition: .immediate)
         }
         self.agentMenuCooldown.markOpened()
+        // Before the menu starts to close, while the model search is still in place: the text takes the keyboard from
+        // it at once, so the keyboard stays up.
+        controller.willDismiss = { [weak self] in
+            guard let self else {
+                return
+            }
+            if wasTextFocused && !self.isFocused {
+                self.ensureFocused()
+            }
+            pickerItem?.menuWillDismiss()
+        }
         controller.dismissed = { [weak self, weak controller] in
             self?.restoreAgentGlassStretch(menuId: menuId, controller: controller)
             self?.agentMenuStartedFolding(menuId: menuId)
@@ -6946,6 +7018,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         
         let result = super.hitTest(point, with: event)
         return result
+    }
+    
+    /// The press on the record button did not become a recording (a system prompt took its touch): the button goes
+    /// back to idle, so that the next press records.
+    public func cancelMediaRecordingButtonInteraction() {
+        self.mediaActionButtons.micButton.cancelInteraction()
     }
     
     public func frameForAccessoryButton(_ item: ChatTextInputAccessoryItem) -> CGRect? {

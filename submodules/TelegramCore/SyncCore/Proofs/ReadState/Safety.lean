@@ -225,7 +225,10 @@ theorem rs_afterMain_grows (w : ReadStateWorld) (main : World) (c : Choice) :
   unfold ReadStateWorld.afterMain
   split
   · exact RsGrows.refl _
-  · exact RsGrows.refl _
+  · split <;> exact RsGrows.refl _
+  · split
+    · exact rs_resetMarks_grows w
+    · exact RsGrows.refl _
   · split
     · exact rs_resetMarks_grows w
     · exact RsGrows.refl _
@@ -586,9 +589,14 @@ theorem RsInv.afterMain {w : ReadStateWorld} (hi : RsInv w) (main : World) (c : 
   unfold ReadStateWorld.afterMain
   split
   · exact hi.killed
-  · exact hi.launched
+  · split
+    · exact hi.launched
+    · exact hi
   · split
     · exact hi.resetMarks
+    · exact hi
+  · split
+    · exact hi.resetMarks.launched
     · exact hi
   · exact hi
 
@@ -601,12 +609,32 @@ theorem rs_next_core_isSome {w w' : ReadStateWorld} {c : RsChoice} (h : w.next c
     | simp [rs_feed_core_isSome, rs_perform_core, ReadStateWorld.update]
     | (unfold ReadStateWorld.answerRequest; split <;> rfl)
 
-/-- The read state's invariant, and its core running exactly when the app's does. -/
+/-- A read-state step leaves the M3 world as it was. -/
+theorem rs_step_main {w w' : RWorld} {c : RsChoice} (h : w.next (.rs c) = some w') : w'.main = w.main := by
+  simp only [RWorld.next, Option.map_eq_some_iff] at h
+  obtain ⟨rs, _, rfl⟩ := h; rfl
+
+theorem rs_main_reachable {w : RWorld} (h : RReachable w) : Reachable w.main := by
+  induction h with
+  | initial shape baseDate limits policy ptsTotalLimit chats hn hd hc _ _ =>
+    exact Reachable.initial shape baseDate limits policy ptsTotalLimit hn hd hc
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage chats hn hd hc _ _ =>
+    exact Reachable.fresh shape baseDate limits policy ptsTotalLimit resetPage hn hd hc
+  | step _ hs ih =>
+    obtain ⟨c, hc⟩ := hs
+    cases c with
+    | main c =>
+      simp only [RWorld.next, Option.map_eq_some_iff] at hc
+      obtain ⟨m, hm, rfl⟩ := hc
+      exact Reachable.step ih (Step.next c hm)
+    | rs c => rw [rs_step_main hc]; exact ih
+
+/-- The read state's invariant, and its core running exactly when the app's does and the store has a state (M8a). -/
 structure RInv (w : RWorld) : Prop where
   rs : RsInv w.rs
-  link : w.rs.core.isSome = w.main.core.isSome
+  link : w.rs.core.isSome = (w.main.core.isSome && w.main.store.state.isSome)
 
-theorem RInv.step {w w' : RWorld} (ti : RInv w) (hs : RStep w w') : RInv w' := by
+theorem RInv.step {w w' : RWorld} (ti : RInv w) (inv : Proofs.Inv w.main) (hs : RStep w w') : RInv w' := by
   obtain ⟨c, hc⟩ := hs
   cases c with
   | main c =>
@@ -623,16 +651,36 @@ theorem RInv.step {w w' : RWorld} (ti : RInv w) (hs : RStep w w') : RInv w' := b
       · subst hl
         simp only [World.next] at hm
         split at hm
-        · cases hm; simp [ReadStateWorld.afterMain, ReadStateWorld.launched, launched_core_isSome]
+        · rename_i hnone'
+          cases hm
+          have hcn : w.rs.core = none := by
+            have := ti.link; rw [Option.isNone_iff_eq_none.mp hnone'] at this; simpa using this
+          by_cases hst : w.main.store.state.isSome = true
+          · simp [ReadStateWorld.afterMain, ReadStateWorld.launched, launched_core_isSome, Proofs.launched_store, hst]
+          · simp [ReadStateWorld.afterMain, hcn, Proofs.launched_store, hst]
         · cases hm
-      · have hcore : (w.rs.afterMain w.main c).core = w.rs.core := by
-          unfold ReadStateWorld.afterMain
-          split
-          · exact absurd rfl hk
-          · exact absurd rfl hl
-          · split <;> rfl
-          · rfl
-        simp only; rw [hcore, next_core_isSome hm hk hl]; exact ti.link
+      · by_cases hfl : ∃ i, c = .commitFirstLaunch i
+        · obtain ⟨i, rfl⟩ := hfl
+          obtain ⟨hx, hwr, hskip⟩ := commitFirstLaunch_state hm
+          have hcore' := commitFirstLaunch_core hm
+          by_cases hn : w.main.store.state = none
+          · have hcm : w.main.core.isSome = true := by
+              cases hco : w.main.core with
+              | some _ => rfl
+              | none => have := (inv.resets.firstIdle hco).2; rw [this] at hx; simp at hx
+            simp [ReadStateWorld.afterMain, ReadStateWorld.launched, hx, hn, hcore', hcm, hwr hn]
+          · have hafter : w.rs.afterMain w.main (.commitFirstLaunch i) = w.rs := by
+              simp [ReadStateWorld.afterMain, hn]
+            simp only; rw [hafter, hcore', hskip hn]; exact ti.link
+        · have hcore : (w.rs.afterMain w.main c).core = w.rs.core := by
+            unfold ReadStateWorld.afterMain
+            split
+            · exact absurd rfl hk
+            · exact absurd rfl hl
+            · split <;> rfl
+            · exact absurd ⟨_, rfl⟩ hfl
+            · rfl
+          simp only; rw [hcore, next_link inv hm hk hl (fun i h => hfl ⟨i, h⟩)]; exact ti.link
   | rs c =>
     simp only [RWorld.next, Option.map_eq_some_iff] at hc
     obtain ⟨rs, hrs, rfl⟩ := hc
@@ -644,29 +692,19 @@ theorem rInv_always {w : RWorld} (h : RReachable w) : RInv w := by
     exact { rs := { keys := hk, owed := ho, records := by simp [RsRecords], noReject := by simp, inboxOk := by simp,
                     off := fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩ },
             link := by simp [World.initial] }
-  | step _ hs ih => exact ih.step hs
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage chats _ _ _ hk ho =>
+    exact { rs := { keys := hk, owed := ho, records := by simp [RsRecords], noReject := by simp, inboxOk := by simp,
+                    off := fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩ },
+            link := by simp [World.fresh, World.initial] }
+  | step hr hs ih => exact ih.step (Proofs.inv_of_reachable (rs_main_reachable hr)) hs
 
 theorem rsInv_always {w : RWorld} (h : RReachable w) : RsInv w.rs := (rInv_always h).rs
 
+/-- The read state's machine has not started while the store has no state (M8a). -/
+theorem rs_silent_before_state {w : RWorld} (h : RReachable w) : w.main.store.state = none → w.rs.core = none := by
+  intro hn; have := (rInv_always h).link; rw [hn] at this; simpa using this
+
 /-! ### The theorems -/
-
-/-- A read-state step leaves the M3 world as it was. -/
-theorem rs_step_main {w w' : RWorld} {c : RsChoice} (h : w.next (.rs c) = some w') : w'.main = w.main := by
-  simp only [RWorld.next, Option.map_eq_some_iff] at h
-  obtain ⟨rs, _, rfl⟩ := h; rfl
-
-theorem rs_main_reachable {w : RWorld} (h : RReachable w) : Reachable w.main := by
-  induction h with
-  | initial shape baseDate limits policy ptsTotalLimit chats hn hd hc _ _ =>
-    exact Reachable.initial shape baseDate limits policy ptsTotalLimit hn hd hc
-  | step _ hs ih =>
-    obtain ⟨c, hc⟩ := hs
-    cases c with
-    | main c =>
-      simp only [RWorld.next, Option.map_eq_some_iff] at hc
-      obtain ⟨m, hm, rfl⟩ := hc
-      exact Reachable.step ih (Step.next c hm)
-    | rs c => rw [rs_step_main hc]; exact ih
 
 /-- No step lowers a slot's local mark. -/
 theorem rs_local_never_lowered {w w' : RWorld} (h : RStep w w') (k : Key) : w.rs.localOf k ≤ w'.rs.localOf k :=

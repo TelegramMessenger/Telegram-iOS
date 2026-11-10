@@ -51,12 +51,12 @@ def WireState.toState (s : WireState) : AccountState := { pts := s.pts, qts := s
 /-- The request as the model server takes it: getDifference without `pts_limit`, with the poll's
 `pts_total_limit`. -/
 def _root_.SyncCore.Account.Request.wire : Account.Request → WireRequest
-  | .getState => .getState
+  | .firstPage .. => .getState
   | .getDifference s limit => .getDifference s.pts none limit s.date s.qts
 
 /-- The answer as the core takes it; none for the kinds the account domain never asks for. -/
 def WireAnswer.toAnswer : WireAnswer → Option (Account.Answer Unit)
-  | .state s => some (.state s.toState)
+  | .state s => some (.firstPage s.toState)
   | .differenceEmpty date seq => some (.differenceEmpty date seq ())
   | .difference newMessages otherUpdates wireState =>
     some (.difference (newMessages.map WireMessage.record) ((accountUpdates otherUpdates).map WireUpdate.record)

@@ -843,7 +843,9 @@ public func _internal_fillSavedMessageHistory(accountPeerId: PeerId, postbox: Po
     |> then(applySignal)
 }
 
-func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Postbox, network: Network, peerId: PeerId, query: String?, offsetIndex: StoredPeerThreadCombinedState.Index?, limit: Int) -> Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> {
+/// `iconEmojiId` (forums only) keeps the topics with that custom icon, through layer 234's `getForumTopics`; without it
+/// the request is the legacy one.
+func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Postbox, network: Network, peerId: PeerId, query: String?, iconEmojiId: Int64? = nil, offsetIndex: StoredPeerThreadCombinedState.Index?, limit: Int) -> Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> {
     return postbox.transaction { transaction -> Peer? in
         return transaction.getPeer(peerId)
     }
@@ -1272,15 +1274,21 @@ func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Post
                     offsetId = offsetIndex.messageId
                     offsetTopic = Int32(clamping: offsetIndex.threadId)
                 }
-                let signal: Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> = network.request(Api.functions.messages.getForumTopicsLegacy(
-                    flags: flags,
-                    peer: inputPeer,
-                    q: query,
-                    offsetDate: offsetDate,
-                    offsetId: offsetId,
-                    offsetTopic: offsetTopic,
-                    limit: Int32(limit)
-                ))
+                let request: (FunctionDescription, Buffer, DeserializeFunctionResponse<Api.messages.ForumTopics>)
+                if let iconEmojiId {
+                    request = forumTopicsPageRequest(peer: inputPeer, query: query, iconEmojiId: iconEmojiId, isClosed: nil, offset: offsetIndex.flatMap { _ in ForumTopicsPage.Offset(date: offsetDate, messageId: offsetId, topicId: offsetTopic) }, limit: Int32(limit))
+                } else {
+                    request = Api.functions.messages.getForumTopicsLegacy(
+                        flags: flags,
+                        peer: inputPeer,
+                        q: query,
+                        offsetDate: offsetDate,
+                        offsetId: offsetId,
+                        offsetTopic: offsetTopic,
+                        limit: Int32(limit)
+                    )
+                }
+                let signal: Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> = network.request(request)
                 |> mapError { _ -> LoadMessageHistoryThreadsError in
                     return .generic
                 }
@@ -1540,8 +1548,8 @@ func _internal_forumChannelTopicNotificationExceptions(account: Account, id: Eng
     }
 }
 
-public func _internal_searchForumTopics(account: Account, peerId: EnginePeer.Id, query: String) -> Signal<[EngineChatList.Item], NoError> {
-    return _internal_requestMessageHistoryThreads(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, peerId: peerId, query: query, offsetIndex: nil, limit: 100)
+public func _internal_searchForumTopics(account: Account, peerId: EnginePeer.Id, query: String?, iconEmojiId: Int64? = nil) -> Signal<[EngineChatList.Item], NoError> {
+    return _internal_requestMessageHistoryThreads(accountPeerId: account.peerId, postbox: account.postbox, network: account.network, peerId: peerId, query: query, iconEmojiId: iconEmojiId, offsetIndex: nil, limit: 100)
     |> map(Optional.init)
     |> `catch` { _ -> Signal<LoadMessageHistoryThreadsResult?, NoError> in
         return .single(nil)

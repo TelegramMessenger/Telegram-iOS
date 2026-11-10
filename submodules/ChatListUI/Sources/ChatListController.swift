@@ -152,6 +152,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     public var interceptPeerSelection: ((EnginePeer.Id, Int64?, EngineMessage.Id?) -> Bool)?
     /// Hosted by the chat side list: compact inline rows, an "All Messages" row, a rounded highlight.
     public let isSideList: Bool
+    /// True once the list's rows are laid out: the chat side list slides in only then. Loads the controller's node.
+    public var listContentsReady: Signal<Bool, NoError> {
+        return self.chatListDisplayNode.mainContainerNode.currentItemNode.contentsReady
+    }
     /// Set by the chat side list: its header's More button opens the menu of the chat it lists (`sourceView` is where
     /// the menu grows from).
     public var sideListMoreAction: ((UIView, ContextGesture?) -> Void)?

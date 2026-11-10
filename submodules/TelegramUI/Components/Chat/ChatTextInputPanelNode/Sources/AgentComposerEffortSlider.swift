@@ -15,6 +15,9 @@ import TelegramCore
 /// faster and denser with every step. Max adds the agent's light: a flowing aurora in the fill, a glow under the track,
 /// light spiralling into the knob as into a black hole, and a physical push when the knob gets there.
 final class AgentComposerEffortSliderItem: ContextMenuCustomItem {
+    /// The separator line over the slider's title, from the item's top. A scrolling list above runs on down to it.
+    static let separatorY: CGFloat = 10.0
+
     private let efforts: [AgentComposerEffort]
     private let effort: AgentComposerEffort
     private let effortChanged: (AgentComposerEffort) -> Void
@@ -285,10 +288,10 @@ private final class EffortSystemSlider: UISlider {
 private final class AgentComposerEffortSliderNode: ASDisplayNode, ContextMenuCustomNode, ASGestureRecognizerDelegate {
     private static let width: CGFloat = 300.0
     private static let sideInset: CGFloat = 18.0
-    private static let separatorHeight: CGFloat = 21.0
-    private static let titleTop: CGFloat = 11.0
+    private static let separatorY: CGFloat = AgentComposerEffortSliderItem.separatorY
+    private static let titleTop: CGFloat = AgentComposerEffortSliderItem.separatorY + 9.0
     private static let titleHeight: CGFloat = 22.0
-    private static let trackTop: CGFloat = 21.0 + 11.0 + 22.0 + 8.0
+    private static let trackTop: CGFloat = titleTop + titleHeight + 14.0
     private static let trackHeight: CGFloat = 30.0
     private static let bottomInset: CGFloat = 21.0
 
@@ -645,12 +648,12 @@ private final class AgentComposerEffortSliderNode: ASDisplayNode, ContextMenuCus
                 return
             }
             let contentWidth = size.width - Self.sideInset * 2.0
-            self.separatorView.frame = CGRect(x: Self.sideInset, y: floor(Self.separatorHeight * 0.5), width: contentWidth, height: UIScreenPixel)
+            self.separatorView.frame = CGRect(x: Self.sideInset, y: Self.separatorY, width: contentWidth, height: UIScreenPixel)
 
             let titleSize = self.titleLabel.sizeThatFits(CGSize(width: contentWidth, height: Self.titleHeight))
-            self.titleLabel.frame = CGRect(x: Self.sideInset, y: Self.separatorHeight + Self.titleTop, width: titleSize.width, height: Self.titleHeight)
+            self.titleLabel.frame = CGRect(x: Self.sideInset, y: Self.titleTop, width: titleSize.width, height: Self.titleHeight)
             let valueContainerWidth: CGFloat = 140.0
-            self.valueContainer.frame = CGRect(x: size.width - Self.sideInset - valueContainerWidth, y: Self.separatorHeight + Self.titleTop, width: valueContainerWidth, height: Self.titleHeight)
+            self.valueContainer.frame = CGRect(x: size.width - Self.sideInset - valueContainerWidth, y: Self.titleTop, width: valueContainerWidth, height: Self.titleHeight)
             if let valueView = self.valueView {
                 valueView.frame.origin = CGPoint(x: valueContainerWidth - valueView.frame.width, y: 0.0)
             }

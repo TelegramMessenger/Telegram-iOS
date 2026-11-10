@@ -12,26 +12,21 @@ import BundleIconComponent
 import MultilineTextComponent
 import GiftItemComponent
 
-/// A white disc with the swap arrows cut out, the counterpart of `Wallet/TransactionArrow` for an exchange.
+/// `Wallet/TransactionExchange` (a white disc with "↓↑" cut out, on a 40pt canvas) cropped to the 28pt canvas of
+/// `Wallet/TransactionArrow`, so that both discs come out the same size.
 private let exchangeTransactionIcon: UIImage? = {
-    guard let swapIcon = UIImage(bundleImageName: "Wallet/Swap")?.cgImage else {
+    guard let image = UIImage(bundleImageName: "Wallet/TransactionExchange") else {
         return nil
     }
-    return generateImage(CGSize(width: 28.0, height: 28.0), contextGenerator: { size, context in
-        let bounds = CGRect(origin: CGPoint(), size: size)
-        context.clear(bounds)
-        context.setFillColor(UIColor.white.cgColor)
-        context.fillEllipse(in: bounds)
-        context.setBlendMode(.destinationOut)
-        let iconSize = CGSize(width: 16.0, height: 16.0)
-        // Flipped vertically: the asset's "↑↓" reads "↓↑", as the design has it.
-        context.translateBy(x: 0.0, y: size.height)
-        context.scaleBy(x: 1.0, y: -1.0)
-        context.draw(swapIcon, in: CGRect(
-            origin: CGPoint(x: floor((size.width - iconSize.width) * 0.5), y: floor((size.height - iconSize.height) * 0.5)),
-            size: iconSize
+    let size = CGSize(width: 28.0, height: 28.0)
+    let format = UIGraphicsImageRendererFormat()
+    format.opaque = false
+    return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+        image.draw(in: CGRect(
+            origin: CGPoint(x: (size.width - image.size.width) * 0.5, y: (size.height - image.size.height) * 0.5),
+            size: image.size
         ))
-    })
+    }
 }()
 
 public final class StarsAvatarComponent: Component {

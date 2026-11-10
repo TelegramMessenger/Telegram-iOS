@@ -55,6 +55,16 @@ A channel post's comments, a `?comment=` link and a group reply thread each open
   - `-debugOpenUrl <url>` opens a link through the universal-link path.
   - The `ReplyThreadOpen` log tag times each step. The `[MT] … add request` lines show what reached the wire.
 
+## A chat list window over a hole (`EngineChatList`)
+
+Postbox samples a chat list window from its top down to its first hole, so a window's entries are that hole (its lowest
+entry) and the chats above it. A window at the top of the list (`laterIndex == nil`) shows those chats and is loading
+only when it has none (a hole at the very top: a fresh store, the archive after a reset); a top page shorter than the
+screen's 50-entry window (a first launch's 46 chats for `limit: 50`) shows at its write, not after the next page fills
+the hole below it. The account reset's hole sits at its page's lowest chat's own index, so that one chat shows with the
+next page. Any other window shows the chats below its first hole, as before. Tests: `ChatListShortFirstPageTests`
+(`Tests/StateSync`, both paths).
+
 ## Marking a whole chat read from the chat list
 
 The swipe, "Mark as Read" and reading a folder read up to the **server's** newest message, not the newest stored one

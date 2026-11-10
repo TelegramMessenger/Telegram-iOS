@@ -106,6 +106,16 @@ public final class DeviceAccess {
     public static func isCameraAccessAuthorized() -> Bool {
         return AVCaptureDevice.authorizationStatus(for: .video) == .authorized
     }
+    
+    /// Whether `authorizeAccess(to: .microphone(...))` would show the system prompt.
+    public static func isMicrophoneAccessUndetermined() -> Bool {
+        return AVAudioSession.sharedInstance().recordPermission == .undetermined
+    }
+    
+    /// Whether `authorizeAccess(to: .camera(...))` would show the system prompt.
+    public static func isCameraAccessUndetermined() -> Bool {
+        return AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined
+    }
         
     public static func authorizationStatus(applicationInForeground: Signal<Bool, NoError>? = nil, siriAuthorization: (() -> AccessType)? = nil, subject: DeviceAccessSubject) -> Signal<AccessType, NoError> {
         switch subject {

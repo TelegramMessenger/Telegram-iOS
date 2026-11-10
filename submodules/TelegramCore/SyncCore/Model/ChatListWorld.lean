@@ -60,6 +60,9 @@ structure ChatListWorld where
   timers : List Token := []
   /-- A view shows the root list at its top (`ManagedChatListHoles`' entries follow it). -/
   viewing : Bool := false
+  /-- The root list's pinned chats, in pin order (M8b): dialogs the server lists first on the top's page, whatever
+  their keys, and never on a later page (`Server.chatListPage`). -/
+  pinned : List Nat := []
   deriving DecidableEq, Repr, Inhabited
 
 def ChatListWorld.root (h : ChatList.HoleIndex) : ChatList.Hole := { folder := 0, index := h }
@@ -72,15 +75,24 @@ def highestDialog (p : ClDialog → Bool) : List ClDialog → Option ClDialog
     | some r => if p d && d.key.above r.key then some d else some r
     | none => if p d then some d else none
 
-/-- The server's page for hole `h`. -/
+/-- The server's page for hole `h`: the highest dialog below it that is not pinned (the pinned ones come with the
+top's page, `ChatListStore.writePinned`). -/
 def ChatListWorld.pageOf (w : ChatListWorld) (h : ChatList.HoleIndex) : Page :=
-  highestDialog (fun d => h.covers d.key) w.dialogs
+  highestDialog (fun d => h.covers d.key && !w.pinned.contains d.peer) w.dialogs
 
 /-- A page's write over hole `h`: its dialog included and the hole moved down to its key; an empty page closes it. -/
 def ChatListStore.write (s : ChatListStore) (h : ChatList.HoleIndex) (page : Page) : ChatListStore :=
   match page with
   | some d => { s with holes := s.holes.erase h ++ [d.key], included := s.included ++ [d.peer] }
   | none => { s with holes := s.holes.erase h }
+
+/-- The write of a page with the pinned chats it carries: the top's page lists every pinned chat first (M8b). -/
+def ChatListStore.writePinned (s : ChatListStore) (h : ChatList.HoleIndex) (page : Page) (pinned : List Nat) :
+    ChatListStore :=
+  let written := s.write h page
+  if h == ChatList.topIndex then
+    { written with included := pinned.filter (fun p => !written.included.contains p) ++ written.included }
+  else written
 
 /-- The core takes `input`; its effects join the ones not yet performed. -/
 def ChatListWorld.feed (w : ChatListWorld) (input : ChatList.Input Token) : ChatListWorld :=
@@ -102,7 +114,7 @@ def ChatListWorld.performEffect (w : ChatListWorld) : ChatList.Effect Token → 
       match w.answered.find? (·.1 == t) with
       | some (_, hole, page) =>
         if hole == plan.hole && w.store.holes.contains plan.hole.index then
-          { w with store := w.store.write plan.hole.index page, answered,
+          { w with store := w.store.writePinned plan.hole.index page w.pinned, answered,
                    inbox := w.inbox ++ [.committed token .applied] }
         else { w with answered, inbox := w.inbox ++ [.committed token .holeGone] }
       | none => { w with answered, inbox := w.inbox ++ [.committed token .holeGone] }
@@ -198,12 +210,41 @@ def CChoice.quiescent : CChoice → Bool
   | .main c => c.quiescent
   | .cl c => c.quiescent
 
-/-- What an M3 step does to the chat list: a kill and a launch take its machine with the app's; the account reset's
-commit rebuilds the holes. -/
+/-- The top hole's fill, as the chat-list machine's page would write it. -/
+def ChatListWorld.fillTop (w : ChatListWorld) : ChatListWorld :=
+  match w.firstHole with
+  | some h => { w with store := w.store.writePinned h (w.pageOf h) w.pinned }
+  | none => w
+
+def ChatListWorld.fillTopTimes (w : ChatListWorld) : Nat → ChatListWorld
+  | 0 => w
+  | n + 1 => (w.fillTopTimes n).fillTop
+
+/-- The top hole closed when no dialog is below it, as its fill would close it: a page that holds every chat is the
+whole list (`getDialogs` answers `dialogs`, not `dialogsSlice`), and the host leaves no hole below it. -/
+def ChatListWorld.closeIfComplete (w : ChatListWorld) : ChatListWorld :=
+  match w.firstHole with
+  | some h => if (w.pageOf h).isNone then w.fillTop else w
+  | none => w
+
+/-- The account reset's write of the chat list with its first page (M8a): the holes rebuilt (`resetHoles`), then the
+pinned chats (the top's fill writes them, M8b) and the page's `page` other dialogs, most recent first, included and
+the hole below them, as that many fills of the top hole leave it; no hole when the page holds every chat (`closeIfComplete`; with exactly `page` chats the fills leave one that
+covers nothing, which the host's complete answer does not: `ResetWriteDifferentialTests`). -/
+def ChatListWorld.resetToPage (w : ChatListWorld) (page : Nat) : ChatListWorld :=
+  (w.resetHoles.fillTopTimes page).closeIfComplete
+
+/-- What an M3 step does to the chat list: a kill takes its machine with the app's, a launch starts it once the store
+has a state, a first launch's commit starts it (M8a); an account reset's commit and a first launch's rebuild the holes
+with the page. `main` is the M3 world before the step. -/
 def ChatListWorld.afterMain (w : ChatListWorld) (main : World) : Choice → ChatListWorld
   | .kill => w.killed
-  | .launch => w.launched
-  | .commitAccountReset i => if (main.accountResetAnswers[i]?).isSome then w.resetHoles else w
+  | .launch => if main.store.state.isSome then w.launched else w
+  | .commitAccountReset i =>
+    if (main.accountResetAnswers[i]?).isSome && main.store.state.isSome then w.resetToPage main.resetPage else w
+  | .commitFirstLaunch i =>
+    if (main.firstLaunchAnswers[i]?).isSome && main.store.state.isNone then (w.resetToPage main.resetPage).launched
+    else w
   | _ => w
 
 def CWorld.next (w : CWorld) : CChoice → Option CWorld
@@ -225,10 +266,20 @@ def ClDialog.wellFormed (dialogs : List ClDialog) : Prop :=
 
 inductive CReachable : CWorld → Prop
   | initial (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat)
-      (dialogs : List ClDialog) (nextDate : Nat) :
+      (dialogs : List ClDialog) (nextDate : Nat) (pinned : List Nat) :
     shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
       ClDialog.wellFormed dialogs → (∀ d ∈ dialogs, 0 < d.key.timestamp ∧ d.key.timestamp < nextDate) →
-      CReachable { main := World.initial shape baseDate limits policy ptsTotalLimit, cl := { dialogs, nextDate } }
+      pinned.Nodup → (∀ p ∈ pinned, p ∈ dialogs.map (·.peer)) →
+      CReachable { main := World.initial shape baseDate limits policy ptsTotalLimit, cl := { dialogs, nextDate, pinned } }
+  /-- A fresh login (M8a): the M3 world's fresh base. -/
+  | fresh (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat)
+      (resetPage : Nat)
+      (dialogs : List ClDialog) (nextDate : Nat) (pinned : List Nat) :
+    shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
+      ClDialog.wellFormed dialogs → (∀ d ∈ dialogs, 0 < d.key.timestamp ∧ d.key.timestamp < nextDate) →
+      pinned.Nodup → (∀ p ∈ pinned, p ∈ dialogs.map (·.peer)) →
+      CReachable { main := World.fresh shape baseDate limits policy ptsTotalLimit resetPage,
+                   cl := { dialogs, nextDate, pinned } }
   | step : CReachable w → CStep w w' → CReachable w'
 
 /-- A dialog the store lists: a page included it, or the message domain lists it. -/

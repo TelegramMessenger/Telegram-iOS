@@ -328,6 +328,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var sideListEdgePanHandler: ChatSideListEdgePanHandler?
     /// The list got its appearance calls: it is out, or on its way out (not just under a finger from the edge).
     var sideListAppeared = false
+    /// Counts the side list's open and close requests: an open waiting for the list's rows goes ahead only if nothing
+    /// was asked of the list since.
+    var sideListRequestId = 0
+    var sideListPrewarmScheduled = false
     var sideListButtonKind: ChatSideListKind?
     var rightNavigationButtonsTheme: PresentationTheme?
     
@@ -8050,6 +8054,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         self.forwardSideListAppearance(.didAppear, animated: animated)
+        self.prewarmSideListPanel()
         
         self.didAppear = true
         

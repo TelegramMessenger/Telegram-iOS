@@ -61,11 +61,11 @@ lean_library(
 )
 
 # The truth server's model (Model/, docs in CLAUDE.md): never linked into the app, linked into TelegramCoreTests. It
-# initializes the standard library in full (no stdlib_modules), a cost only the tests pay. Every target that holds the
-# model is testonly, so Bazel refuses a dependency from anything the app builds.
+# initializes the standard library in full (no stdlib_modules), a cost only the tests pay. Not testonly, because the
+# world theorems (`ModelProofsCheck`) gate the app's build and read its .oleans; private to this package, and every
+# target that compiles or links its C (`SyncModelC` and what holds it) is testonly, so the app links nothing of it.
 lean_library(
     name = "SyncModelLean",
-    testonly = True,
     srcs = [
         "Model/Wire.lean",
         "Model/Server.lean",
@@ -83,8 +83,10 @@ lean_library(
         "Model/OutboxWorld.lean",
         "Model/PriorityWorld.lean",
         "Model/RefsWorld.lean",
+        "Model/ResetWrite.lean",
     ],
     allowed_imports = LINKED_IMPORTS + ["Model"],
+    visibility = ["//visibility:private"],
     deps = [":SyncCoreLean"],
 )
 
@@ -139,8 +141,8 @@ build_test(
     targets = [":SyncCoreLeanTestsLean"],
 )
 
-# `Proofs/Account/Step.lean` (and Extension.lean) are listed here and in `ModelProofsCheck` on purpose: this check runs
-# on every app build and needs its own copy, while ModelProofsCheck is testonly. Do not deduplicate them (M1b-5).
+# `Proofs/Account/Step.lean` (and Extension.lean) are listed here and in `ModelProofsCheck` on purpose: a proof check
+# elaborates its own sources and takes no other check's (M1b-5).
 lean_proof_check(
     name = "SyncCoreProofsCheck",
     srcs = [
@@ -158,12 +160,12 @@ lean_proof_check(
     deps = [":SyncCoreLean"],
 )
 
-# Theorems about the world (Model/, testonly), so not an input of the app's build: `ModelProofsTest` checks them, in
-# `Make.py test --suite sync` and the full suite. It lists `Proofs/Account/Step.lean` and Extension.lean again, as
-# `SyncCoreProofsCheck` does, on purpose (M1b-5).
+# Theorems about the world (Model/): an input of the app's build (a gate of `SyncCoreBindings`, M8a), so a change that
+# breaks one does not build. A changed proof set re-checks in about 3 minutes, an unchanged one is cached. It lists
+# `Proofs/Account/Step.lean` and Extension.lean again, as `SyncCoreProofsCheck` does, on purpose (M1b-5).
+# `ModelProofsTest` runs it in `Make.py test --suite sync` too.
 lean_proof_check(
     name = "ModelProofsCheck",
-    testonly = True,
     srcs = [
         "Proofs/World/ServerLaws.lean",
         "Proofs/World/Commit.lean",
@@ -181,6 +183,7 @@ lean_proof_check(
         "Proofs/World/ChannelInvariant.lean",
         "Proofs/World/Safety.lean",
         "Proofs/World/ChannelSafety.lean",
+        "Proofs/World/FirstLaunch.lean",
         "Proofs/World/LivenessInvariant.lean",
         "Proofs/World/LivenessCover.lean",
         "Proofs/World/LivenessCore.lean",
@@ -189,6 +192,7 @@ lean_proof_check(
         "Proofs/World/LivenessStep.lean",
         "Proofs/World/LivenessExt.lean",
         "Proofs/World/LivenessMeasure.lean",
+        "Proofs/World/OneRoundTrip.lean",
         "Proofs/Channels/Live.lean",
         "Proofs/Channels/Emit.lean",
         "Proofs/World/ChannelLiveness.lean",
@@ -263,12 +267,15 @@ lean_library(
     deps = [":SyncCoreLean"],
 )
 
-# No build succeeds with a failing proof: the generation waits for the proof check.
+# No build succeeds with a failing proof: the generation waits for both proof checks, the machines' and the world's.
 lean_bindings(
     name = "SyncCoreBindings",
     lib = ":BindingsLean",
     main = "Bindings/Main.lean",
-    gates = [":SyncCoreProofsCheck"],
+    gates = [
+        ":SyncCoreProofsCheck",
+        ":ModelProofsCheck",
+    ],
 )
 
 # The generator's fixture (never linked into the app): the types the core's spec does not use yet, through a spec of

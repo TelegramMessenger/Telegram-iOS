@@ -170,10 +170,30 @@ extension ChatControllerImpl {
             self.chatDisplayNode.insertSubnode(panel.backgroundNode, at: 0)
             self.chatDisplayNode.addSubnode(panel)
             listController.didMove(toParent: self)
-            // Lay it out closed first, so the opening animates in from the right edge.
+            // Lay it out closed first, so the opening animates in from the right edge; the layout starts its list.
             self.setSideListOpenFraction(0.0, transition: .immediate)
+            panel.setContentsReady(listController.listContentsReady)
         }
         return panel
+    }
+
+    /// Makes the side list's panel ahead of the first open, once the chat is on screen, so its list has loaded its
+    /// threads by the time it slides in (made at the tap, it slid in empty and filled in on the way).
+    func prewarmSideListPanel() {
+        guard self.sideListPanel == nil, self.didAppear, !self.sideListPrewarmScheduled, self.currentSideListKind(presentationInterfaceState: self.presentationInterfaceState) != nil else {
+            return
+        }
+        self.sideListPrewarmScheduled = true
+        // Not from inside the layout pass this may be called from, and after the chat's own appearance work.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                return
+            }
+            self.sideListPrewarmScheduled = false
+            if self.sideListPanel == nil, self.didAppear {
+                self.ensureSideListPanel()
+            }
+        }
     }
 
     /// Opens the list, from wherever it is (closed, or part of the way out under a finger). `velocity` is a released
@@ -182,6 +202,22 @@ extension ChatControllerImpl {
         guard let panel = self.ensureSideListPanel() else {
             return
         }
+        self.sideListRequestId += 1
+        if !panel.isContentsReady, self.sideListOpenFraction == 0.0 {
+            // A list made just now: slide it in once it has rows, not empty. Under a finger it is already out.
+            let requestId = self.sideListRequestId
+            panel.whenContentsReady(timeout: 0.5, { [weak self, weak panel] in
+                guard let self, let panel, self.sideListPanel === panel, self.sideListRequestId == requestId else {
+                    return
+                }
+                self.performOpenSideList(panel: panel, velocity: velocity)
+            })
+            return
+        }
+        self.performOpenSideList(panel: panel, velocity: velocity)
+    }
+
+    private func performOpenSideList(panel: ChatSideListPanelNode, velocity: CGFloat) {
         // Beside the list, the chat stays in use.
         if !self.sideListNarrowsChat {
             self.chatDisplayNode.dismissInput()
@@ -191,12 +227,8 @@ extension ChatControllerImpl {
         if !wasOpen {
             self.sideListAppeared = true
             panel.listController.viewWillAppear(true)
-            // A list opened again goes back to its top, its search shown rather than scrolled under the header. A new
-            // one is laid out there already: scrolling it would slide its search in from under the header.
-            if panel.hasBeenOpened {
-                panel.listController.scrollToTop?()
-            }
-            panel.hasBeenOpened = true
+            // A list opened again stays where it was scrolled to, at the row just opened from it, so the next one is a
+            // tap away (going back to its top lost the place in a long list of topics).
         }
         self.setSideListOpenFraction(1.0, transition: ChatControllerImpl.sideListTransition(initialVelocity: self.sideListInitialVelocity(velocity, targetFraction: 1.0)), completion: { [weak panel] in
             if !wasOpen {
@@ -206,6 +238,7 @@ extension ChatControllerImpl {
     }
 
     func closeSideList(animated: Bool, velocity: CGFloat = 0.0) {
+        self.sideListRequestId += 1
         guard let panel = self.sideListPanel, self.sideListOpenFraction > 0.0 else {
             return
         }
@@ -540,6 +573,7 @@ extension ChatControllerImpl {
 
     func updateSideListLayout(transition: ContainedViewLayoutTransition, completion: (() -> Void)? = nil) {
         self.attachSideListEdgePan()
+        self.prewarmSideListPanel()
         guard let panel = self.sideListPanel, let layout = self.sideListLayout else {
             completion?()
             return

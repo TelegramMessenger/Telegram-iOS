@@ -967,13 +967,21 @@ theorem TlInv.resetLists {w : TopicListWorld} (hi : TlInv w) : TlInv w.resetList
       (fun _ h => by simp [TopicListWorld.resetLists] at h) (fun _ h => Or.inl h) (fun _ h => h) (fun _ h => Or.inl h))
 
 theorem TlInv.afterMain {w : TopicListWorld} (hi : TlInv w) (main : World) (c : Choice)
-    (hl : c = .launch → w.core = none) : TlInv (w.afterMain main c) := by
+    (hl : c = .launch → w.core = none) (hf : main.store.state = none → w.core = none) :
+    TlInv (w.afterMain main c) := by
   unfold TopicListWorld.afterMain
   split
   · exact hi.killed
-  · exact hi.launched (hl rfl)
+  · split
+    · exact hi.launched (hl rfl)
+    · exact hi
   · split
     · exact hi.resetLists
+    · exact hi
+  · split
+    · rename_i hcond
+      simp only [Bool.and_eq_true] at hcond
+      exact hi.resetLists.launched (hf (Option.isNone_iff_eq_none.mp hcond.2))
     · exact hi
   · exact hi
 
@@ -996,23 +1004,44 @@ theorem tl_next_core_isSome {w w' : TopicListWorld} {c : TlChoice} (h : w.next c
     (try subst h) <;> (try contradiction)
   all_goals simp [tl_feed_core_isSome, tl_perform_core, TopicListWorld.brought]
 
-/-- The topic lists' invariant, and their core running exactly when the app's does. -/
+theorem tl_step_main {w w' : TWorld} {c : TlChoice} (h : w.next (.tl c) = some w') : w'.main = w.main := by
+  simp only [TWorld.next, Option.map_eq_some_iff] at h
+  obtain ⟨tl, _, rfl⟩ := h; rfl
+
+theorem tl_main_reachable {w : TWorld} (h : TReachable w) : Reachable w.main := by
+  induction h with
+  | initial shape baseDate limits policy ptsTotalLimit topics nextDate hn hd hc _ _ =>
+    exact Reachable.initial shape baseDate limits policy ptsTotalLimit hn hd hc
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage topics nextDate hn hd hc _ _ =>
+    exact Reachable.fresh shape baseDate limits policy ptsTotalLimit resetPage hn hd hc
+  | step _ hs ih =>
+    obtain ⟨c, hc⟩ := hs
+    cases c with
+    | main c =>
+      simp only [TWorld.next, Option.map_eq_some_iff] at hc
+      obtain ⟨m, hm, rfl⟩ := hc
+      exact Reachable.step ih (Step.next c hm)
+    | tl c => rw [tl_step_main hc]; exact ih
+
+/-- The topic lists' invariant, and their core running exactly when the app's does and the store has a state (M8a). -/
 structure TInv (w : TWorld) : Prop where
   tl : TlInv w.tl
-  link : w.tl.core.isSome = w.main.core.isSome
+  link : w.tl.core.isSome = (w.main.core.isSome && w.main.store.state.isSome)
 
-theorem TInv.step {w w' : TWorld} (ti : TInv w) (hs : TStep w w') : TInv w' := by
+theorem TInv.step {w w' : TWorld} (ti : TInv w) (inv : Proofs.Inv w.main) (hs : TStep w w') : TInv w' := by
   obtain ⟨c, hc⟩ := hs
   cases c with
   | main c =>
     simp only [TWorld.next, Option.map_eq_some_iff] at hc
     obtain ⟨m, hm, rfl⟩ := hc
-    refine ⟨ti.tl.afterMain w.main c ?_, ?_⟩
+    have hnone : w.main.store.state = none → w.tl.core = none := fun hn => by
+      have := ti.link; rw [hn] at this; simpa using this
+    refine ⟨ti.tl.afterMain w.main c ?_ hnone, ?_⟩
     · rintro rfl
       simp only [World.next] at hm
       split at hm
-      · rename_i hnone
-        have := ti.link; rw [Option.isNone_iff_eq_none.mp hnone] at this; simpa using this
+      · rename_i hnone'
+        have := ti.link; rw [Option.isNone_iff_eq_none.mp hnone'] at this; simpa using this
       · cases hm
     · by_cases hk : c = .kill
       · subst hk
@@ -1024,16 +1053,36 @@ theorem TInv.step {w w' : TWorld} (ti : TInv w) (hs : TStep w w') : TInv w' := b
         · subst hl
           simp only [World.next] at hm
           split at hm
-          · cases hm; simp [TopicListWorld.afterMain, TopicListWorld.launched, launched_core_isSome]
+          · rename_i hnone'
+            cases hm
+            have hcn : w.tl.core = none := by
+              have := ti.link; rw [Option.isNone_iff_eq_none.mp hnone'] at this; simpa using this
+            by_cases hst : w.main.store.state.isSome = true
+            · simp [TopicListWorld.afterMain, TopicListWorld.launched, launched_core_isSome, Proofs.launched_store, hst]
+            · simp [TopicListWorld.afterMain, hcn, Proofs.launched_store, hst]
           · cases hm
-        · have hcore : (w.tl.afterMain w.main c).core = w.tl.core := by
-            unfold TopicListWorld.afterMain
-            split
-            · exact absurd rfl hk
-            · exact absurd rfl hl
-            · split <;> rfl
-            · rfl
-          simp only; rw [hcore, next_core_isSome hm hk hl]; exact ti.link
+        · by_cases hfl : ∃ i, c = .commitFirstLaunch i
+          · obtain ⟨i, rfl⟩ := hfl
+            obtain ⟨hx, hwr, hskip⟩ := commitFirstLaunch_state hm
+            have hcore' := commitFirstLaunch_core hm
+            by_cases hn : w.main.store.state = none
+            · have hcm : w.main.core.isSome = true := by
+                cases hco : w.main.core with
+                | some _ => rfl
+                | none => have := (inv.resets.firstIdle hco).2; rw [this] at hx; simp at hx
+              simp [TopicListWorld.afterMain, TopicListWorld.launched, hx, hn, hcore', hcm, hwr hn]
+            · have hafter : w.tl.afterMain w.main (.commitFirstLaunch i) = w.tl := by
+                simp [TopicListWorld.afterMain, hn]
+              simp only; rw [hafter, hcore', hskip hn]; exact ti.link
+          · have hcore : (w.tl.afterMain w.main c).core = w.tl.core := by
+              unfold TopicListWorld.afterMain
+              split
+              · exact absurd rfl hk
+              · exact absurd rfl hl
+              · split <;> rfl
+              · exact absurd ⟨_, rfl⟩ hfl
+              · rfl
+            simp only; rw [hcore, next_link inv hm hk hl (fun i h => hfl ⟨i, h⟩)]; exact ti.link
   | tl c =>
     simp only [TWorld.next, Option.map_eq_some_iff] at hc
     obtain ⟨tl, htl, rfl⟩ := hc
@@ -1045,15 +1094,19 @@ theorem tInv_always {w : TWorld} (h : TReachable w) : TInv w := by
     exact { tl := { wf := hwf, live := by simp, inbox := by simp, effects := by simp, distinct := List.nodup_nil,
                     off := fun _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, on := fun s hs => by simp at hs },
             link := by simp [World.initial] }
-  | step _ hs ih => exact ih.step hs
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage topics nextDate _ _ _ hwf _ =>
+    exact { tl := { wf := hwf, live := by simp, inbox := by simp, effects := by simp, distinct := List.nodup_nil,
+                    off := fun _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩, on := fun s hs => by simp at hs },
+            link := by simp [World.fresh, World.initial] }
+  | step hr hs ih => exact ih.step (Proofs.inv_of_reachable (tl_main_reachable hr)) hs
 
 theorem tlInv_always {w : TWorld} (h : TReachable w) : TlInv w.tl := (tInv_always h).tl
 
-/-! ### The theorems -/
+/-- The topic lists' machine has not started while the store has no state (M8a). -/
+theorem tl_silent_before_state {w : TWorld} (h : TReachable w) : w.main.store.state = none → w.tl.core = none := by
+  intro hn; have := (tInv_always h).link; rw [hn] at this; simpa using this
 
-theorem tl_step_main {w w' : TWorld} {c : TlChoice} (h : w.next (.tl c) = some w') : w'.main = w.main := by
-  simp only [TWorld.next, Option.map_eq_some_iff] at h
-  obtain ⟨tl, _, rfl⟩ := h; rfl
+/-! ### The theorems -/
 
 theorem tl_commit_guarded (w : TopicListWorld) (token : Token) (plan : TopicList.Plan Token)
     (hg : w.store.boundaryOf plan.hole.peer ≠ plan.hole.boundary) :
@@ -1076,19 +1129,6 @@ theorem ext_leaves_topicList (w : World) (tl : TopicListWorld) :
 theorem ext_choice_leaves_topicList (w : World) (tl : TopicListWorld) (i : Nat) :
     tl.afterMain w (.extPerform i) = tl ∧ tl.afterMain w (.extAnswer i) = tl ∧ tl.afterMain w (.extFail i) = tl ∧
       tl.afterMain w (.extDeliver i) = tl ∧ tl.afterMain w (.extFire i) = tl := ⟨rfl, rfl, rfl, rfl, rfl⟩
-
-theorem tl_main_reachable {w : TWorld} (h : TReachable w) : Reachable w.main := by
-  induction h with
-  | initial shape baseDate limits policy ptsTotalLimit topics nextDate hn hd hc _ _ =>
-    exact Reachable.initial shape baseDate limits policy ptsTotalLimit hn hd hc
-  | step _ hs ih =>
-    obtain ⟨c, hc⟩ := hs
-    cases c with
-    | main c =>
-      simp only [TWorld.next, Option.map_eq_some_iff] at hc
-      obtain ⟨m, hm, rfl⟩ := hc
-      exact Reachable.step ih (Step.next c hm)
-    | tl c => rw [tl_step_main hc]; exact ih
 
 /-- A commit removes only topics the server deleted. -/
 theorem removed_deleted_always {w : TWorld} (h : TReachable w) :

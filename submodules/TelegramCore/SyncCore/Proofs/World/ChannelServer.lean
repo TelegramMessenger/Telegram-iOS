@@ -54,15 +54,86 @@ theorem storePos_initial (shape : Shape) (d : Nat) (limits : Limits) (policy : A
   simp only [Prod.mk.injEq] at h
   rw [← h.2]; exact Nat.le_refl _
 
+/-- A channel's state after the reset's write: as before, or a dialog's pts (from any state, none included). -/
+theorem resetChannel_state_any {cs : ChannelStore} {ch pts : Nat} {top : Option Nat} {msg : Option StoredMessage}
+    {c : Nat} {st' : Channels.ChannelState} (h : (cs.resetChannel ch pts top msg).state c = some st') :
+    cs.state c = some st' ∨ (ch = c ∧ st'.pts = pts) := by
+  cases hcur : cs.state ch with
+  | none =>
+    rw [(resetChannel_none cs ch pts top msg hcur).1 c] at h
+    by_cases hc : c = ch
+    · rw [ite_true_of hc] at h; cases h; exact .inr ⟨hc.symm, rfl⟩
+    · rw [ite_false_of hc] at h; exact .inl h
+  | some current =>
+    by_cases hne : current.pts = pts
+    · have : cs.resetChannel ch pts top msg = cs := by unfold ChannelStore.resetChannel; rw [hcur]; simp [hne]
+      rw [this] at h; exact .inl h
+    · rw [(resetChannel_hole cs ch pts top msg hcur hne).1 c] at h
+      by_cases hc : c = ch
+      · rw [ite_true_of hc] at h; cases h; exact .inr ⟨hc.symm, rfl⟩
+      · rw [ite_false_of hc] at h; exact .inl h
+
+theorem resetDialogs_state_any (ds : List (Nat × Nat × ResetTop)) {c : Nat} :
+    ∀ (cs : ChannelStore) (st' : Channels.ChannelState), (cs.resetDialogs ds).state c = some st' →
+      cs.state c = some st' ∨ ∃ d ∈ ds, d.1 = c ∧ st'.pts = d.2.1 := by
+  unfold ChannelStore.resetDialogs
+  induction ds with
+  | nil => intro cs st' h; exact .inl h
+  | cons d rest ih =>
+    intro cs st' h
+    simp only [List.foldl_cons] at h
+    rcases ih _ st' h with h1 | ⟨d', hd', h3, h4⟩
+    · have key : ∀ st1, (if d.2.2.listed = true then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message
+          else cs.resetUnlisted d.1 d.2.2.top).state c = some st1 →
+          cs.state c = some st1 ∨ (d.1 = c ∧ st1.pts = d.2.1) := by
+        intro st1 hs1
+        split at hs1
+        · exact resetChannel_state_any hs1
+        · exact .inl hs1
+      rcases key st' h1 with h2 | ⟨h3, h4⟩
+      · exact .inl h2
+      · exact .inr ⟨d, List.mem_cons_self .., h3, h4⟩
+    · exact .inr ⟨d', List.mem_cons_of_mem _ hd', h3, h4⟩
+
+/-- A channel's state after a commit: as before, or the plan's, its guard the state it found. -/
+theorem commit_state_any {cs : ChannelStore} {p : Channels.WritePlan Unit} {c : Nat} {st' : Channels.ChannelState}
+    (h : (cs.commit p).1.state c = some st') :
+    cs.state c = some st' ∨ (p.channel.id = c ∧ st' = p.state ∧ cs.state p.channel.id = p.guard) := by
+  unfold ChannelStore.commit at h
+  split at h
+  · rename_i hguard
+    have hguard : cs.state p.channel.id = p.guard := by simpa using hguard
+    by_cases hch : c = p.channel.id
+    · subst hch; rw [cs_apply_state] at h; cases h; exact .inr ⟨rfl, rfl, hguard⟩
+    · rw [cs_apply_other_state cs p hch] at h; exact .inl h
+  · exact .inl h
+
 theorem storePos_step {w w' : World} (h : Reachable w) (P : StorePos w) (s : Step w w') : StorePos w' := by
   obtain ⟨inv, cinv⟩ := inv_chInv_of_reachable h
   have hg := good_of_inv inv
   intro c' hc' st' hst'
   have hid : c'.id ∈ w.chIds := by rw [← step_chIds h s]; exact List.mem_map_of_mem hc'
   obtain ⟨c, hc, hcid⟩ := List.mem_map.mp hid
-  obtain ⟨st, hst, -⟩ := cinv.store c hc
-  have hpos := P c hc st hst
   rw [← hcid] at hst'
+  rcases cinv.store c hc with ⟨hnone, -⟩ | ⟨st, hst, -⟩
+  · -- a channel without a state (M8a): only a difference, a hole write or the reset's write gives it one
+    rcases step_channels s with ⟨hstates, _⟩ | ⟨t, p, hp, hcs, _⟩ | ⟨x, hx, hcs, _⟩
+    · have : w'.store.channels.state c.id = w.store.channels.state c.id := by unfold ChannelStore.state; rw [hstates]
+      rw [this, hnone] at hst'; cases hst'
+    · rw [hcs] at hst'
+      rcases commit_state_any hst' with h1 | ⟨hch, rfl, hgd⟩
+      · rw [hnone] at h1; cases h1
+      · rcases cinv.plans t p hp c hc hch.symm with ⟨_, _, g, _, hg', _⟩ | ⟨_, _, _, _, hlt, _⟩ |
+            ⟨_, c₀, top, he, _, hf⟩
+        · rw [hch, hnone, hg'] at hgd; cases hgd
+        · omega
+        · rw [hf.1]; exact pts_pos_of_good he.1
+    · rw [hcs] at hst'
+      rcases resetDialogs_state_any x.2 _ st' hst' with h1 | ⟨d, hd, h3, h4⟩
+      · rw [hnone] at h1; cases h1
+      · obtain ⟨c₀, he, hp, -⟩ := cinv.dialogs x hx d hd c hc h3.symm
+        rw [h4, hp]; exact pts_pos_of_good he.1
+  have hpos := P c hc st hst
   rcases step_channels s with ⟨hstates, _⟩ | ⟨t, p, hp, hcs, _⟩ | ⟨x, hx, hcs, _⟩
   · have : w'.store.channels.state c.id = w.store.channels.state c.id := by unfold ChannelStore.state; rw [hstates]
     rw [this, hst] at hst'; cases hst'; exact hpos
@@ -70,17 +141,11 @@ theorem storePos_step {w w' : World} (h : Reachable w) (P : StorePos w) (s : Ste
     rw [hcs, h1] at hst'; cases hst'
     rcases hor with hle | ⟨hch, hh, heq⟩
     · omega
-    · rcases cinv.plans t p hp with hgd | hfor
-      · -- unguarded: the store has a state for the channel, so the commit is rejected and nothing moves
-        have hrej : (w.store.channels.commit p).1 = w.store.channels := by
-          unfold ChannelStore.commit
-          rw [if_neg (by rw [hgd, hch, hst]; simp)]
-        rw [hrej, hst] at h1; cases h1; exact hpos
-      · rcases hfor c hc hch.symm with ⟨hn, -⟩ | ⟨hn, -⟩ | ⟨-, c₀, top, he, -, hf⟩
-        · rw [hn] at hh; cases hh
-        · rw [hn] at hh; cases hh
-        · rw [heq, hf.1]; exact pts_pos_of_good he.1
-  · obtain ⟨st'', h1, hor⟩ := resetFold_state x.2 _ st hst
+    · rcases cinv.plans t p hp c hc hch.symm with ⟨hn, -⟩ | ⟨hn, -⟩ | ⟨-, c₀, top, he, -, hf⟩
+      · rw [hn] at hh; cases hh
+      · rw [hn] at hh; cases hh
+      · rw [heq, hf.1]; exact pts_pos_of_good he.1
+  · obtain ⟨st'', h1, hor⟩ := resetDialogs_state x.2 _ st hst
     rw [hcs, h1] at hst'; cases hst'
     rcases hor with rfl | ⟨d, hd, h3, h4⟩
     · exact hpos
@@ -90,6 +155,7 @@ theorem storePos_step {w w' : World} (h : Reachable w) (P : StorePos w) (s : Ste
 theorem storePos_of_reachable {w : World} (h : Reachable w) : StorePos w := by
   induction h with
   | initial shape d limits policy p => exact storePos_initial shape d limits policy p
+  | fresh => intro c _ st hst; simp [World.fresh, ChannelStore.state] at hst
   | step hr s ih => exact storePos_step hr ih s
 
 /-! ### Answers, pushes and delivery marks keep the channels' pts -/
