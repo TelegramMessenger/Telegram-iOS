@@ -823,6 +823,23 @@ func chatListCommunityPreviewAuthor(authorTitle: String?, authorId: EnginePeer.I
     return authorTitle
 }
 
+/// The topic a message search result names on its author line, from the thread info of the message's thread.
+func chatListSearchResultTopic(chatPeer: EngineRenderedPeer, message: EngineMessage, accountPeerId: EnginePeer.Id) -> EngineChatList.ForumTopicData? {
+    // A Saved Messages sub-chat is not a topic: its thread info has no title or icon, so it would draw as an empty
+    // topic chip. This also covers the account's own "My Notes" thread.
+    if chatPeer.peerId == accountPeerId {
+        return nil
+    }
+    guard let threadId = message.threadId, let associatedThreadInfo = message.associatedThreadInfo else {
+        return nil
+    }
+    var threadPeer: EnginePeer?
+    if case let .channel(channel) = chatPeer.peer, channel.isMonoForum {
+        threadPeer = message.peers[EnginePeer.Id(threadId)].flatMap(EnginePeer.init)
+    }
+    return EngineChatList.ForumTopicData(id: threadId, title: associatedThreadInfo.title, iconFileId: associatedThreadInfo.icon, iconColor: associatedThreadInfo.iconColor, maxOutgoingReadMessageId: message.id, isUnread: false, threadPeer: threadPeer)
+}
+
 public struct ChatListItemFilterData: Equatable {
     public var excludesArchived: Bool
     
@@ -2568,12 +2585,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     forumTopicData = forumTopicDataValue
                     topForumTopicItems = topForumTopicItemsValue
                 
-                    if item.interaction.searchTextHighightState != nil, threadInfo == nil, topForumTopicItems.isEmpty, let message = messagesValue.first, let threadId = message.threadId, let associatedThreadInfo = message.associatedThreadInfo {
-                        var threadPeer: EnginePeer?
-                        if case let .channel(channel) = peerValue.peer, channel.isMonoForum {
-                            threadPeer = message.peers[EnginePeer.Id(threadId)].flatMap(EnginePeer.init)
-                        }
-                        topForumTopicItems = [EngineChatList.ForumTopicData(id: threadId, title: associatedThreadInfo.title, iconFileId: associatedThreadInfo.icon, iconColor: associatedThreadInfo.iconColor, maxOutgoingReadMessageId: message.id, isUnread: false, threadPeer: threadPeer)]
+                    if item.interaction.searchTextHighightState != nil, threadInfo == nil, topForumTopicItems.isEmpty, let message = messagesValue.first, let topic = chatListSearchResultTopic(chatPeer: peerValue, message: message, accountPeerId: item.context.account.peerId) {
+                        topForumTopicItems = [topic]
                     }
                     
                     switch peerValue.peer {
@@ -5066,6 +5079,12 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         textRect.size.height -= 1.0
                         textRect.size.width += 16.0
                         
+                        var compoundHighlightingSnapshotView: UIView?
+                        if transition.isAnimated, let currentItem, currentItem.editing != item.editing, !compoundHighlightingNode.rects.isEmpty, !compoundHighlightingNode.alpha.isZero, let snapshotView = compoundHighlightingNode.view.snapshotContentTree() {
+                            compoundHighlightingSnapshotView = snapshotView
+                            compoundHighlightingNode.view.superview?.insertSubview(snapshotView, aboveSubview: compoundHighlightingNode.view)
+                        }
+                        
                         compoundHighlightingNode.frame = CGRect(origin: CGPoint(x: authorNodeFrame.minX, y: authorNodeFrame.minY), size: CGSize(width: textNodeFrame.maxX - authorNodeFrame.minX, height: textNodeFrame.maxY - authorNodeFrame.minY))
                         
                         let midY = floor((topForumTopicRect.minY + textRect.maxY) / 2.0) + 1.0
@@ -5080,10 +5099,25 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         compoundHighlightingNode.outerRadius = floor(finalBottomRect.height * 0.5)
                         compoundHighlightingNode.innerRadius = 4.0
                         
+                        let previousCompoundHighlightingRects = compoundHighlightingNode.rects
                         compoundHighlightingNode.updateRects([
                             finalTopRect,
                             finalBottomRect
                         ], color: theme.pinnedItemBackgroundColor.mixedWith(theme.unreadBadgeInactiveBackgroundColor, alpha: 0.1))
+                        
+                        if let compoundHighlightingSnapshotView {
+                            if previousCompoundHighlightingRects != compoundHighlightingNode.rects {
+                                // Crossfade the pill from its old shape, as the preview text does.
+                                compoundHighlightingSnapshotView.layer.animateAlpha(from: compoundHighlightingSnapshotView.alpha, to: 0.0, duration: 0.2, removeOnCompletion: false, completion: { [weak compoundHighlightingSnapshotView] _ in
+                                    compoundHighlightingSnapshotView?.removeFromSuperview()
+                                })
+                                compoundHighlightingNode.layer.animateAlpha(from: 0.0, to: compoundHighlightingNode.alpha, duration: 0.18)
+                                let snapshotSize = compoundHighlightingSnapshotView.bounds.size
+                                transition.updatePosition(layer: compoundHighlightingSnapshotView.layer, position: CGPoint(x: compoundHighlightingNode.frame.minX + snapshotSize.width * 0.5, y: compoundHighlightingNode.frame.minY + snapshotSize.height * 0.5))
+                            } else {
+                                compoundHighlightingSnapshotView.removeFromSuperview()
+                            }
+                        }
                         
                         transition.updateFrame(node: compoundTextButtonNode, frame: compoundHighlightingNode.frame)
                         
@@ -5141,8 +5175,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         strongSelf.authorNode.assignParentNode(parentNode: nil)
                     }
                     
-                    if let currentTextSnapshotView {
-                        transition.updatePosition(layer: currentTextSnapshotView.layer, position: textNodeFrame.origin)
+                    if let currentTextSnapshotView, let snapshotSuperview = currentTextSnapshotView.superview, let textSuperview = strongSelf.textNode.textNode.view.superview {
+                        // In the snapshot's superview: compoundTextButtonNode for a forum's topic preview.
+                        transition.updatePosition(layer: currentTextSnapshotView.layer, position: textSuperview.convert(strongSelf.textNode.textNode.frame.origin, to: snapshotSuperview))
                     }
                     
                     if let trailingTextBadgeLayoutAndApply {

@@ -110,20 +110,21 @@ theorem batch_covers {gs : Array (UpdateGroup Unit)} {e : LogEntry} (h : e.group
 
 theorem items_nil_parts {w : World} (h : w.items = []) :
     w.effects.filterMap Effect.item? = [] ∧ w.requests = [] ∧ w.inbox.filterMap Input.item? = [] ∧ w.timers = [] ∧
-      w.accountResets = [] ∧ w.accountResetAnswers = [] := by
+      w.accountResets = [] ∧ w.accountResetAnswers = [] ∧ w.firstLaunches = [] ∧ w.firstLaunchAnswers = [] := by
   unfold World.items at h
   simp only [List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-  obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, h6⟩
+  obtain ⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩ := h
+  exact ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩
 
 /-- After a core step from a world with no item on its way, the items are the step's effects'. -/
 theorem items_after {w W : World} {E : List (Effect Unit)} (hnoItems : w.items = [])
     (heff : W.effects = w.effects ++ E) (hr : W.requests = w.requests) (hi : W.inbox = w.inbox) (ht : W.timers = w.timers)
-    (hrs : W.accountResets = w.accountResets) (has : W.accountResetAnswers = w.accountResetAnswers) :
+    (hrs : W.accountResets = w.accountResets) (has : W.accountResetAnswers = w.accountResetAnswers)
+    (hfl : W.firstLaunches = w.firstLaunches) (hfa : W.firstLaunchAnswers = w.firstLaunchAnswers) :
     W.items = E.filterMap Effect.item? := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := items_nil_parts hnoItems
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7, h8⟩ := items_nil_parts hnoItems
   unfold World.items
-  rw [heff, hr, hi, ht, hrs, has, List.filterMap_append, h1, h2, h3, h4, h5, h6]
+  rw [heff, hr, hi, ht, hrs, has, hfl, hfa, List.filterMap_append, h1, h2, h3, h4, h5, h6, h7, h8]
   simp
 
 theorem not_mem_of_items_nil_effect {w : World} (hnoItems : w.items = []) {e : Effect Unit} {x : Token × Cls}
@@ -149,17 +150,20 @@ theorem newHead_ok {w W : World} {s' : State Unit} {op : Op Unit} {r : Running U
     (hbar : (s'.queue.filter Entry.isBarrier).length ≤ 1) (hnoItems : w.items = [])
     (heff : W.effects = w.effects ++ E) (hr : W.requests = w.requests)
     (hi : W.inbox = w.inbox) (ht : W.timers = w.timers) (hrs : W.accountResets = w.accountResets)
-    (has : W.accountResetAnswers = w.accountResetAnswers) (hst : W.store = w.store)
+    (has : W.accountResetAnswers = w.accountResetAnswers) (hfl : W.firstLaunches = w.firstLaunches)
+    (hfa : W.firstLaunchAnswers = w.firstLaunchAnswers) (hst : W.store = w.store)
     (hitemsE : E.filterMap Effect.item? = [(r.token, r.cls)])
     (hplan : ∀ t p, Effect.commit t p ∈ E → ∃ after, r = .commit t after ∧ PlanMatches p after)
     (hpre : ∀ t f, Effect.replayPrebuilt t f ∈ E → r = .commit t .prebuilt)
     (hproj : ∀ p, s'.stored = some p → NoResetRunning s' → p.pts ≤ w.store.pts)
     (hbasis : ∀ t b l f, (r = .request t (.getDifference b l) f ∨ r = .retry t (.getDifference b l) f) →
       b.pts ≤ w.store.pts)
-    (hpoll : s'.stored = none → ∃ ev, op = .fetchDifference ev ∧ NoBasis (some r)) : LCore W s' := by
-  have hitems : W.items = [(r.token, r.cls)] := by rw [items_after hnoItems heff hr hi ht hrs has, hitemsE]
+    (hpoll : s'.stored = none → ∃ ev, op = .fetchDifference ev ∧ NoBasis (some r))
+    (hnone : w.store.state = none → s'.stored = none) : LCore W s' := by
+  have hitems : W.items = [(r.token, r.cls)] := by rw [items_after hnoItems heff hr hi ht hrs has hfl hfa, hitemsE]
   have hrun : s'.running? = some r := by unfold State.running?; rw [hq']; rfl
-  refine ⟨?_, fun _ => by rw [hrun]; rfl, ?_, ?_, hbar, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => by rw [hq']; simp⟩
+  refine ⟨?_, fun _ => by rw [hrun]; rfl, ?_, ?_, hbar, ?_, ?_, ?_, ?_, ?_, ?_, fun _ => by rw [hq']; simp,
+    fun h => hnone (hst ▸ h)⟩
   · intro x hx
     rw [hq'] at hx
     rcases List.mem_cons.mp hx with rfl | hx
@@ -317,6 +321,7 @@ structure StartPre (w : World) (s : State Unit) : Prop where
   projLe : ∀ p, s.stored = some p → p.pts ≤ w.store.pts
   storedPoll : s.stored = none → ∀ x rest, s.queue = x :: rest → ∃ ev, x.op = .fetchDifference ev
   storedQueued : s.stored = none → s.queue ≠ []
+  projNone : w.store.state = none → s.stored = none
 
 /-- The world after a core step: the core's new state, the step's effects appended (after an inert prefix). -/
 structure After (w W : World) (E : List (Effect Unit)) : Prop where
@@ -327,6 +332,8 @@ structure After (w W : World) (E : List (Effect Unit)) : Prop where
   resets : W.accountResets = w.accountResets
   answers : W.accountResetAnswers = w.accountResetAnswers
   store : W.store = w.store
+  firsts : W.firstLaunches = w.firstLaunches
+  firstAnswers : W.firstLaunchAnswers = w.firstLaunchAnswers
 
 /-- The covering a step keeps: every entry above the stored pts that the old queue covered, the new one covers. -/
 def CoverMap (w W : World) (s s' : State Unit) : Prop :=
@@ -360,8 +367,8 @@ theorem startPlain_ok {w W : World} {s : State Unit} (P : StartPre w s) {E₀ : 
   cases op with
   | fetchDifference ev =>
     rw [startPlain_fetch hq] at A ⊢
-    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers
-      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ (fun _ => ⟨ev, rfl, trivial⟩), tailCover _ _ rfl (fun _ _ _ => trivial)⟩
+    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers A.firsts A.firstAnswers
+      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ (fun _ => ⟨ev, rfl, trivial⟩) (fun h => P.projNone h), tailCover _ _ rfl (fun _ _ _ => trivial)⟩
     · have := (inert_append h₀ (announce_inert s)).1
       simp only [Array.toList_append, ← List.append_assoc, List.filterMap_append, this]; rfl
     · intro t p hm
@@ -379,8 +386,8 @@ theorem startPlain_ok {w W : World} {s : State Unit} (P : StartPre w s) {E₀ : 
     · intro t b l f h; rcases h with h | h <;> cases h
   | batchUpdates gs src =>
     rw [startPlain_batchUpdates hq] at A ⊢
-    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers
-      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_, tailCover _ _ rfl (fun _ _ h => by simpa [EntryCovers] using h)⟩
+    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers A.firsts A.firstAnswers
+      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_ (fun h => P.projNone h), tailCover _ _ rfl (fun _ _ h => by simpa [EntryCovers] using h)⟩
     · simp only [List.filterMap_append, h₀.1]; rfl
     · intro t p hm; rcases List.mem_append.mp hm with hm | hm
       · exact absurd hm (h₀.2.1 t p)
@@ -392,8 +399,8 @@ theorem startPlain_ok {w W : World} {s : State Unit} (P : StartPre w s) {E₀ : 
     · intro hn; obtain ⟨ev, h⟩ := P.storedPoll hn _ _ hq; cases h
   | gapWait =>
     rw [startPlain_gapWait hq] at A ⊢
-    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers
-      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_, tailCover _ _ rfl (fun _ _ _ => trivial)⟩
+    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers A.firsts A.firstAnswers
+      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_ (fun h => P.projNone h), tailCover _ _ rfl (fun _ _ _ => trivial)⟩
     · simp only [List.filterMap_append, h₀.1]; rfl
     · intro t p hm; rcases List.mem_append.mp hm with hm | hm
       · exact absurd hm (h₀.2.1 t p)
@@ -409,14 +416,14 @@ theorem startPlain_ok {w W : World} {s : State Unit} (P : StartPre w s) {E₀ : 
       | some b => exact ⟨b, rfl⟩
       | none => obtain ⟨ev, h⟩ := P.storedPoll hs _ _ hq; cases h
     rw [startPlain_processBatch hq hb] at A ⊢
-    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers
-      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_, tailCover _ _ rfl ?_⟩
+    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers A.firsts A.firstAnswers
+      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_ (fun h => P.projNone h), tailCover _ _ rfl ?_⟩
     · simp only [List.filterMap_append, h₀.1]; rfl
     · intro t p hm; rcases List.mem_append.mp hm with hm | hm
       · exact absurd hm (h₀.2.1 t p)
       · simp only [List.mem_singleton, Effect.commit.injEq] at hm
         obtain ⟨rfl, rfl⟩ := hm
-        exact ⟨_, rfl, fun _ => rfl, ⟨fun _ _ _ h => (by cases h), fun _ h => (by cases h), fun _ _ _ => rfl⟩⟩
+        exact ⟨_, rfl, fun _ => rfl, ⟨fun _ _ _ h => (by cases h), fun _ _ _ => rfl⟩⟩
     · intro t f hm; rcases List.mem_append.mp hm with hm | hm
       · exact absurd hm (h₀.2.2 t f)
       · simp at hm
@@ -429,8 +436,8 @@ theorem startPlain_ok {w W : World} {s : State Unit} (P : StartPre w s) {E₀ : 
       exact batch_covers hcov b src (by omega)
   | dispatchEvents ev =>
     rw [startPlain_dispatch hq] at A ⊢
-    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers
-      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_, tailCover _ _ rfl (fun _ _ h => by simp [EntryCovers] at h)⟩
+    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers A.firsts A.firstAnswers
+      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_ (fun h => P.projNone h), tailCover _ _ rfl (fun _ _ h => by simp [EntryCovers] at h)⟩
     · simp only [List.filterMap_append, h₀.1]; rfl
     · intro t p hm; rcases List.mem_append.mp hm with hm | hm
       · exact absurd hm (h₀.2.1 t p)
@@ -442,8 +449,8 @@ theorem startPlain_ok {w W : World} {s : State Unit} (P : StartPre w s) {E₀ : 
     · intro hn; obtain ⟨ev, h⟩ := P.storedPoll hn _ _ hq; cases h
   | custom id =>
     rw [startPlain_custom hq] at A ⊢
-    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers
-      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_, tailCover _ _ rfl (fun _ _ h => by simp [EntryCovers] at h)⟩
+    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers A.firsts A.firstAnswers
+      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_ (fun h => P.projNone h), tailCover _ _ rfl (fun _ _ h => by simp [EntryCovers] at h)⟩
     · simp only [List.filterMap_append, h₀.1]; rfl
     · intro t p hm; rcases List.mem_append.mp hm with hm | hm
       · exact absurd hm (h₀.2.1 t p)
@@ -455,8 +462,8 @@ theorem startPlain_ok {w W : World} {s : State Unit} (P : StartPre w s) {E₀ : 
     · intro hn; obtain ⟨ev, h⟩ := P.storedPoll hn _ _ hq; cases h
   | replayPrebuilt f =>
     rw [startPlain_prebuilt hq] at A ⊢
-    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers
-      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_, tailCover _ _ rfl (fun _ _ h => by simp [EntryCovers] at h)⟩
+    refine ⟨newHead_ok rfl htail trivial (hbar _) P.noItems A.effects A.requests A.inbox A.timers A.resets A.answers A.firsts A.firstAnswers
+      A.store ?_ ?_ ?_ (fun p hp _ => P.projLe p hp) ?_ ?_ (fun h => P.projNone h), tailCover _ _ rfl (fun _ _ h => by simp [EntryCovers] at h)⟩
     · simp only [List.filterMap_append, h₀.1]; rfl
     · intro t p hm; rcases List.mem_append.mp hm with hm | hm
       · exact absurd hm (h₀.2.1 t p)
@@ -474,7 +481,7 @@ theorem startPlain_ok {w W : World} {s : State Unit} (P : StartPre w s) {E₀ : 
 theorem answerOf_some (w : World) (r : Request) : (w.answerOf r).isSome := by
   unfold World.answerOf
   cases r with
-  | getState => simp [Request.wire, Server.answer, WireAnswer.toAnswer]
+  | firstPage _ _ => simp [Request.wire, Server.answer, WireAnswer.toAnswer]
   | getDifference s l =>
     simp only [Request.wire, Server.answer, Option.bind_some, Option.isSome_map]
     unfold Server.difference

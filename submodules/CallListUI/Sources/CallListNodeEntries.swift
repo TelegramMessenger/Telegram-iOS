@@ -237,7 +237,9 @@ func callListNodeEntriesForView(view: EngineCallList, displayOpenNewCall: Bool, 
             }
         }
 
-        if displayOpenNewCall {
+        // From Settings, a list without calls keeps its settings rows above the empty placeholder, whose
+        // own "Start New Call" button stands in for this row.
+        if displayOpenNewCall && (!showSettings || countMeaningfulCallListEntries(result) != 0) {
             result.append(.openNewCall)
         }
         

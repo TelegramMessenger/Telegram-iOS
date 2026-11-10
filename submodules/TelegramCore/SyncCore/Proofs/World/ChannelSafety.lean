@@ -18,12 +18,13 @@ open Model SyncCore
 theorem storeOk_agrees {s : Server} {store : Store} (hg : GoodChannels s) (hs : StoreOk s store.channels)
     {c : ChannelState} (hc : c ∈ s.channels) (left : List Nat) : ChannelAgrees store s left c.id := by
   intro _
-  obtain ⟨st, hst, _, hcl⟩ := hs c hc
+  rcases hs c hc with hn | ⟨st, hst, _, hcl⟩
+  · exact .inl hn
   have hch := channel?_of_mem hg hc
   have hlog : s.channelLog c.id = c.log := by simp [Server.channelLog, hch]
   have hrec : ∀ id, s.channelRecord c.id id = (c.find id).map StoredMessage.ofMessage := by
     intro id; simp [Server.channelRecord, message?_channel hch]
-  refine ⟨st, hst, fun id hun => ?_, fun id hs' hcr => ?_⟩
+  refine .inr ⟨st, hst, fun id hun => ?_, fun id hs' hcr => ?_⟩
   · rcases hcl id with hh | hcl
     · exact .inr hh
     · left; rw [hrec]; exact hcl.1 (by rw [hlog] at hun; exact hun)
@@ -40,16 +41,21 @@ theorem channel_agrees_always {w : World} (h : Reachable w) :
 /-! ### What a step does to the channels' part of the store -/
 
 /-- The store's channel states and messages are untouched, a channel commit ran (the server unchanged), or the account
-reset wrote one reset's channel dialogs (the server unchanged). Holes and owed resets may move in the first case. -/
+reset (a first launch's too, M8a) wrote one reset's channel dialogs (the server unchanged). Holes and owed resets may
+move in the first case. -/
 def ChannelChange (w w' : World) : Prop :=
   (w'.store.channels.states = w.store.channels.states ∧ w'.store.channels.messages = w.store.channels.messages) ∨
   (∃ t p, Channels.Effect.commit t p ∈ w.chan.effects ∧ w'.store.channels = (w.store.channels.commit p).1 ∧
     w'.server = w.server) ∨
-  (∃ x ∈ w.chan.resetDialogs, w'.store.channels =
-    x.2.foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) w.store.channels ∧ w'.server = w.server)
+  (∃ x ∈ w.chan.resetDialogs, w'.store.channels = w.store.channels.resetDialogs x.2 ∧ w'.server = w.server)
+
+theorem channelsStarted_store (w : World) : w.channelsStarted.store = w.store :=
+  channelsStarted_keeps (fun v => v.store = w.store) (fun _ _ h => h) rfl
 
 theorem launched_store (w : World) : w.launched.store = w.store := by
-  unfold World.launched; dsimp only; split <;> simp [chFeed_store, feed_store]
+  unfold World.launched; dsimp only; split
+  · rw [channelsStarted_store, feed_store]
+  · rw [feed_store]
 
 theorem step_channels {w w' : World} (s : Step w w') : ChannelChange w w' := by
   obtain ⟨c, h⟩ := s
@@ -67,6 +73,9 @@ theorem step_channels {w w' : World} (s : Step w w') : ChannelChange w w' := by
     | endChain t ev =>
       obtain ⟨b, o, cw, hw⟩ := performEffect_endChain { w with effects := w.effects.eraseIdx i } t ev
       rw [hw]; exact .inl ⟨rfl, rfl⟩
+    | firstLaunchCommit t b st =>
+      show ChannelChange w (World.performEffect _ (.firstLaunchCommit t b st))
+      simp only [World.performEffect]; split <;> exact same _ rfl
     | _ => exact same _ rfl
   | extPerform i =>
     simp only [World.next, Option.map_eq_some_iff] at h
@@ -77,13 +86,26 @@ theorem step_channels {w w' : World} (s : Step w w') : ChannelChange w w' := by
   | commitAccountReset i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨x, _, rfl⟩ := h
-    obtain ⟨cw, hcw⟩ := chFeed_fold_eq _ (((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD [])
-      (fun d => Channels.Input.storeChanged ⟨d.1⟩ (ChannelStore.state (((((w.chan.resetDialogs.find? (·.1 == x.1)).map
-        (·.2)).getD []).foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) w.store.channels)) d.1))
-    rw [hcw]
-    cases hf : w.chan.resetDialogs.find? (·.1 == x.1) with
-    | none => exact same _ rfl
-    | some y => exact .inr (.inr ⟨y, List.mem_of_find?_eq_some hf, rfl, rfl⟩)
+    split
+    · refine fold_ite_keeps (ChannelChange w) (fun _ _ h => h) _ _ _ ?_
+      cases hf : w.chan.resetDialogs.find? (·.1 == x.1) with
+      | none => exact same _ rfl
+      | some y => exact .inr (.inr ⟨y, List.mem_of_find?_eq_some hf, rfl, rfl⟩)
+    · exact same _ rfl
+  | commitFirstLaunch i =>
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨x, _, rfl⟩ := h
+    split
+    · refine fold_ite_keeps (ChannelChange w) (fun _ _ h => h) _ _ _ ?_
+      split
+      · cases hf : w.chan.resetDialogs.find? (·.1 == x.1) with
+        | none => exact same _ rfl
+        | some y => exact .inr (.inr ⟨y, List.mem_of_find?_eq_some hf, rfl, rfl⟩)
+      · refine channelsStarted_keeps (ChannelChange w) (fun _ _ h => h) ?_
+        cases hf : w.chan.resetDialogs.find? (·.1 == x.1) with
+        | none => exact same _ rfl
+        | some y => exact .inr (.inr ⟨y, List.mem_of_find?_eq_some hf, rfl, rfl⟩)
+    · exact same _ rfl
   | chPerform i =>
     simp only [World.next, Option.map_eq_some_iff] at h
     obtain ⟨e, he, rfl⟩ := h
@@ -169,19 +191,17 @@ theorem commit_pts {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (hs : 
     by_cases hch : c.id = p.channel.id
     · refine ⟨p.state, by rw [hch]; exact cs_apply_state cs p, ?_⟩
       have hgd : p.guard = some st := by rw [← hguard, ← hch, hst]
-      rcases hp with hp | hp
-      · rw [hgd] at hp; cases hp
-      rcases hp c hc hch with ⟨_, _, g, recs, hg', hrecs, _, hpts⟩ | ⟨_, c₀, g, k, _, hg', hlt, _⟩ |
+      rcases hp c hc hch with ⟨_, _, g, recs, hg', hrecs, _, hpts⟩ | ⟨_, c₀, k, _, hlt, _⟩ |
           ⟨_, c₀, top, _, hh, _⟩
       · have hsg : g = st := by rw [hgd] at hg'; exact (Option.some.inj hg').symm
         subst hsg
-        obtain ⟨st0, hst0, hle, _⟩ := hs c hc
+        rcases hs c hc with ⟨hn, _⟩ | ⟨st0, hst0, hle, _⟩
+        · rw [hst] at hn; cases hn
         rw [hst] at hst0; cases hst0
         left; rw [hpts]
         exact (push_clause (v := (c.find 0).map StoredMessage.ofMessage) (id := 0) (hg.each c hc) hle hrecs
           ⟨fun _ => rfl, fun hs _ => by simpa using hs⟩).1
-      · have hsg : g = st := by rw [hgd] at hg'; exact (Option.some.inj hg').symm
-        subst hsg
+      · rw [hgd] at hlt
         exact .inl (Nat.le_of_lt hlt)
       · exact .inr ⟨hch.symm, by rw [hh]; rfl, rfl⟩
     · exact ⟨st, by rw [cs_apply_other_state cs p hch]; exact hst, .inl (Nat.le_refl _)⟩
@@ -196,14 +216,13 @@ theorem commit_deletes {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (h
   · rename_i hguard
     have hguard : cs.state p.channel.id = p.guard := by simpa using hguard
     by_cases hch : c.id = p.channel.id
-    · obtain ⟨st, hst, hle, _⟩ := hs c hc
+    · rcases hs c hc with ⟨_, hm0⟩ | ⟨st, hst, hle, _⟩
+      · rw [hm0 id] at before; cases before
       have hgd : p.guard = some st := by rw [← hguard, ← hch, hst]
-      rcases hp with hp | hp
-      · rw [hgd] at hp; cases hp
       have gc := hg.each c hc
       have hpf := hp c hc hch
       rw [hch] at before after
-      rcases hpf with ⟨hh, hm, g, recs, hg', hrecs, hupd, _⟩ | ⟨hh, c₀, g, k, hE, hg', hlt, hdiff⟩ |
+      rcases hpf with ⟨hh, hm, g, recs, hg', hrecs, hupd, _⟩ | ⟨hh, c₀, k, hE, hlt, hdiff⟩ |
           ⟨hu, c₀, top, _, hh, _⟩
       · have hsg : g = st := by rw [hgd] at hg'; exact (Option.some.inj hg').symm
         subst hsg
@@ -216,7 +235,7 @@ theorem commit_deletes {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (h
       · rw [cs_apply_message cs p hh] at after
         obtain ⟨u, hu, a, ha, hlost⟩ := lost_step _ id _ (putFold_some _ id _ before) after
         obtain ⟨gc₀, _, more, hmore⟩ := hE
-        rcases hdiff with ⟨_, _, _, hupd⟩ | ⟨hle0, hpts0⟩
+        rcases hdiff with ⟨_, _, _, hupd⟩ | ⟨hle0, hpts0, _, _⟩
         · rw [hupd] at hu
           rcases updates_for_idL (lawful_asServer gc₀) hu id with hn | ⟨v, _, hed, _⟩ | ⟨_, e, heT, hdel⟩
           · rw [hn a] at hlost; rw [hlost] at ha; cases ha
@@ -225,7 +244,10 @@ theorem commit_deletes {s : Server} (hg : GoodChannels s) {cs : ChannelStore} (h
               unfold takenFrom at heT
               exact (List.mem_filter.mp (List.mem_of_mem_take heT)).1
             exact .inl (find_none_of_entry gc (by rw [hmore]; exact List.mem_append_left _ he0) hdel)
-        · omega
+        · rw [hgd] at hlt hle0
+          change st.pts < p.state.pts at hlt
+          change c₀.pts ≤ st.pts at hle0
+          omega
       · rw [cs_apply_message_hole cs p hh hu] at after
         refine .inr ⟨hch.symm, top, hh, ?_⟩
         apply Classical.byContradiction
@@ -244,9 +266,7 @@ theorem resetChannel_state_of {cs : ChannelStore} {ch pts : Nat} {top : Option N
     ∃ st', (cs.resetChannel ch pts top msg).state c = some st' ∧ (st' = st ∨ (ch = c ∧ st'.pts = pts)) := by
   cases hcur : cs.state ch with
   | none =>
-    have : cs.resetChannel ch pts top msg = cs.setState ch { pts, invalidated := none } := by
-      unfold ChannelStore.resetChannel; rw [hcur]
-    rw [this, cs_setState_state]
+    rw [(resetChannel_none cs ch pts top msg hcur).1 c]
     by_cases hc : c = ch
     · subst hc; rw [hst] at hcur; cases hcur
     · rw [ite_false_of hc]; exact ⟨st, hst, .inl rfl⟩
@@ -259,16 +279,20 @@ theorem resetChannel_state_of {cs : ChannelStore} {ch pts : Nat} {top : Option N
       · rw [ite_true_of hc]; exact ⟨_, rfl, .inr ⟨hc.symm, rfl⟩⟩
       · rw [ite_false_of hc]; exact ⟨st, hst, .inl rfl⟩
 
-theorem resetFold_state (ds : List (Nat × Nat × ResetTop)) {c : Nat} :
+theorem resetDialogs_state (ds : List (Nat × Nat × ResetTop)) {c : Nat} :
     ∀ (cs : ChannelStore) (st : Channels.ChannelState), cs.state c = some st →
-      ∃ st', (ds.foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) cs).state c = some st' ∧
-        (st' = st ∨ ∃ d ∈ ds, d.1 = c ∧ st'.pts = d.2.1) := by
+      ∃ st', (cs.resetDialogs ds).state c = some st' ∧ (st' = st ∨ ∃ d ∈ ds, d.1 = c ∧ st'.pts = d.2.1) := by
+  unfold ChannelStore.resetDialogs
   induction ds with
   | nil => intro cs st h; exact ⟨st, h, .inl rfl⟩
   | cons d rest ih =>
     intro cs st h
-    obtain ⟨st1, h1, hor⟩ := resetChannel_state_of (ch := d.1) (pts := d.2.1) (top := d.2.2.top)
-      (msg := d.2.2.message) h
+    simp only [List.foldl_cons]
+    obtain ⟨st1, h1, hor⟩ : ∃ st1, (if d.2.2.listed = true then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message
+        else cs.resetUnlisted d.1 d.2.2.top).state c = some st1 ∧ (st1 = st ∨ (d.1 = c ∧ st1.pts = d.2.1)) := by
+      split
+      · exact resetChannel_state_of h
+      · exact ⟨st, h, .inl rfl⟩
     obtain ⟨st2, h2, hor2⟩ := ih _ st1 h1
     refine ⟨st2, h2, ?_⟩
     rcases hor2 with rfl | ⟨d', hd', h3, h4⟩
@@ -282,11 +306,15 @@ theorem resetChannel_lost {cs : ChannelStore} {ch pts : Nat} {top : Option Nat} 
     ch = c ∧ top.all (· < x) = true := by
   cases hcur : cs.state ch with
   | none =>
-    have : cs.resetChannel ch pts top msg = cs.setState ch { pts, invalidated := none } := by
-      unfold ChannelStore.resetChannel; rw [hcur]
-    rw [this] at after
-    have h' : cs.message c x = none := after
-    rw [h'] at before; cases before
+    rw [(resetChannel_none cs ch pts top msg hcur).2.2 c x] at after
+    by_cases hc : c = ch
+    · rw [ite_true_of hc] at after
+      subst hc
+      refine ⟨rfl, Classical.byContradiction fun hn => ?_⟩
+      have h1 : ((cs.writeHole c top).message c x).isSome := by rw [cs_writeHole_message, ite_false_of hn]; exact before
+      have := putPairs_some (topPuts top msg) x _ h1
+      rw [after] at this; cases this
+    · rw [ite_false_of hc, cs_writeHole_other_message cs hc] at after; rw [after] at before; cases before
   | some current =>
     by_cases hne : current.pts = pts
     · have : cs.resetChannel ch pts top msg = cs := by unfold ChannelStore.resetChannel; rw [hcur]; simp [hne]
@@ -301,18 +329,22 @@ theorem resetChannel_lost {cs : ChannelStore} {ch pts : Nat} {top : Option Nat} 
         rw [after] at this; cases this
       · rw [ite_false_of hc, cs_writeHole_other_message cs hc] at after; rw [after] at before; cases before
 
-theorem resetFold_lost (ds : List (Nat × Nat × ResetTop)) {c x : Nat} :
-    ∀ cs : ChannelStore, (cs.message c x).isSome →
-      (ds.foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) cs).message c x = none →
+theorem resetDialogs_lost (ds : List (Nat × Nat × ResetTop)) {c x : Nat} :
+    ∀ cs : ChannelStore, (cs.message c x).isSome → (cs.resetDialogs ds).message c x = none →
         ∃ d ∈ ds, d.1 = c ∧ d.2.2.top.all (· < x) = true := by
+  unfold ChannelStore.resetDialogs
   induction ds with
   | nil => intro cs h1 h2; rw [List.foldl_nil] at h2; rw [h2] at h1; cases h1
   | cons d rest ih =>
     intro cs h1 h2
     simp only [List.foldl_cons] at h2
-    cases hm : ((cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message).message c x).isSome
-    · obtain ⟨h3, h4⟩ := resetChannel_lost h1 (none_of_not_isSome hm)
-      exact ⟨d, List.mem_cons_self .., h3, h4⟩
+    cases hm : ((if d.2.2.listed = true then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message
+        else cs.resetUnlisted d.1 d.2.2.top).message c x).isSome
+    · split at hm
+      · obtain ⟨h3, h4⟩ := resetChannel_lost h1 (none_of_not_isSome hm)
+        exact ⟨d, List.mem_cons_self .., h3, h4⟩
+      · change (cs.message c x).isSome = false at hm
+        rw [hm] at h1; cases h1
     · obtain ⟨d', hd', h3, h4⟩ := ih _ hm h2
       exact ⟨d', List.mem_cons_of_mem _ hd', h3, h4⟩
 
@@ -336,7 +368,7 @@ theorem channel_pts_monotone {w w' : World} (h : Reachable w) (s : Step w w') {c
     rcases hor with hle | ⟨hch, hh, rfl⟩
     · exact .inl hle
     · exact .inr (.inl ⟨t, p, hp, hch, hh, rfl⟩)
-  · obtain ⟨st', h1, hor⟩ := resetFold_state x.2 _ st hst
+  · obtain ⟨st', h1, hor⟩ := resetDialogs_state x.2 _ st hst
     refine ⟨st', by rw [hcs]; exact h1, ?_⟩
     rcases hor with rfl | ⟨d, hd, h3, h4⟩
     · exact .inl (Nat.le_refl _)
@@ -363,7 +395,7 @@ theorem channel_deletes_only_known {w w' : World} (h : Reachable w) (s : Step w 
     · left; rw [hsv, channelRecord_of hg hc, hf]; rfl
     · exact .inr (.inl ⟨t, p, hp, hch, top, hh, hall⟩)
   · rw [hcs] at after
-    obtain ⟨d, hd, h3, h4⟩ := resetFold_lost x.2 _ hb after
+    obtain ⟨d, hd, h3, h4⟩ := resetDialogs_lost x.2 _ hb after
     exact .inr (.inr ⟨x, hx, d, hd, h3, h4⟩)
 
 end Proofs

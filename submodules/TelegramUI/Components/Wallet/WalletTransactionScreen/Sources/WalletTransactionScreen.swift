@@ -2731,7 +2731,16 @@ private final class WalletTransactionContentComponent: Component {
                     containerSize: CGSize(width: availableSize.width - 32.0 - 60.0, height: 100.0)
                 )
                 var subtitleText: String?
-                if isOwnProfileGiftTransfer {
+                if let onchainGiftAction = transaction.onchainGiftAction {
+                    switch onchainGiftAction {
+                    case .buy:
+                        subtitleText = environment.strings.Wallet_Transaction_CollectiblePurchased
+                    case .list:
+                        subtitleText = environment.strings.Wallet_Transaction_CollectiblePutOnSale
+                    case .delist:
+                        subtitleText = environment.strings.Wallet_Transaction_CollectibleRemovedFromSale
+                    }
+                } else if isOwnProfileGiftTransfer {
                     subtitleText = displayedDirection == .incoming ? environment.strings.Wallet_Transaction_MovedFromProfile : environment.strings.Wallet_Transaction_MovedToProfile
                 }
                 let titleCenterY: CGFloat = subtitleText == nil ? 200.0 : 190.0
@@ -3139,6 +3148,9 @@ private final class WalletTransactionContentComponent: Component {
             }
             var counterpartyName = peerDisplayName ?? transaction.peer.domain
             if case .telegramGift = transaction.peer {
+                counterpartyName = environment.strings.Wallet_Transaction_Telegram
+            } else if transaction.onchainGiftAction != nil {
+                // On-chain gift operations go through Telegram's marketplace and carry no counterparty address.
                 counterpartyName = environment.strings.Wallet_Transaction_Telegram
             }
             let addressText: NSAttributedString?

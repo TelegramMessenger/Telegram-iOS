@@ -91,7 +91,10 @@ final class WidgetHarnessUITests: XCTestCase {
 
     private func launchDrag() throws -> DragFixture {
         let app = self.launch(["-widget-set", "fixture"])
-        let ready = self.waitForReadout(app) { $0.contains("touch-drag.html") && $0.contains(" widget") }
+        // The drag fixture's own line, live and past the 160 pt placeholder: aim inside a widget only once it has booted.
+        let ready = self.waitForReadout(app) { value in
+            value.split(separator: "\n").contains(where: { $0.hasPrefix("bubble ") && $0.contains("touch-drag.html") && $0.contains(" widget") && !$0.contains("x160 ") })
+        }
         let widget = try XCTUnwrap(self.bubble("touch-drag.html", in: ready), ready)
         let size = widget.size.split(separator: "x").compactMap { Double($0) }
         let top = widget.centre.dy - (size.count == 2 ? size[1] : 300.0) / 2.0
@@ -180,6 +183,22 @@ final class WidgetHarnessUITests: XCTestCase {
         XCTAssertFalse(after.split(separator: "\n").contains("back"), after)
         XCTAssertFalse(after.contains("reply fixture/touch-drag.html"), after)
         XCTAssertFalse(after.contains("contextMenu"), after)
+    }
+
+    /// A claimed drag fast enough that its first move arrives past the list's pan threshold (about 10 pt) as well as the
+    /// widget's 4 pt, as on a fast swipe or a stalled main thread, is the widget's too: the list's pan, about to begin in
+    /// that event, asks the widget and stays off the touch. Before, the list took it and the widget's press ended with a
+    /// `pointercancel`.
+    func testAFastClaimedHorizontalDragIsTheWidgets() throws {
+        let fixture = try self.launchDrag()
+        fixture.claim.press(forDuration: 0.05, thenDragTo: fixture.claim.withOffset(CGVector(dx: 160.0, dy: 0.0)), withVelocity: XCUIGestureVelocity(6000.0), thenHoldForDuration: 0.0)
+        let after = self.waitForDragFixtureToGrow(fixture.app, from: fixture.ready)
+        self.attachScreenshot(fixture.app, "after a fast drag on #claim")
+        XCTAssertNotEqual(self.bubble("touch-drag.html", in: after)?.size, self.bubble("touch-drag.html", in: fixture.ready)?.size, after)
+        let lines = after.split(separator: "\n")
+        XCTAssertFalse(lines.contains("listDrag"), after)
+        XCTAssertFalse(lines.contains("back"), after)
+        XCTAssertFalse(after.contains("pointercancel:claim"), after)
     }
 
     /// A slow drag reaches the back swipe's 2 pt before the widget's own drag begins (4 pt), so the back swipe must already

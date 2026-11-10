@@ -99,6 +99,16 @@ protocol ScrollEngine: AnyObject {
     /// `scrollViewWillEndDragging`.
     var shouldStopScrollingOnRelease: ((_ velocity: CGFloat) -> Bool)? { get set }
 
+    /// Consulted when the scroll pan is about to begin from a move (its `location(in:)` and `translation(in:)` are
+    /// current), before anything else decides: false keeps the list off the touch for the rest of the sequence.
+    ///
+    /// It exists because a view under the touch can claim a drag the pan would begin on in the same event, before that
+    /// view has seen the move: a message widget takes a claimed horizontal drag 4pt in, ahead of the pan's 10pt, but a
+    /// fast swipe or a main thread that stalled delivers the first move past both, and the pan begins first.
+    ///
+    /// Not consulted by `UIKitScrollEngine`: its pan is `UIScrollView`'s, whose delegate is the scroll view.
+    var panShouldBegin: ((UIPanGestureRecognizer) -> Bool)? { get set }
+
     /// Programmatic absolute write (the old `setBoundsOriginY` + the fast-flick delta clamp).
     func setOffset(_ y: CGFloat)
 

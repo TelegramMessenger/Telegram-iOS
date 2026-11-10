@@ -58,14 +58,14 @@ theorem freshFrom_extensionOnAnswered (s : State H) (a : Answer H) : FreshFrom s
   unfold State.extensionOnAnswered
   split
   · exact freshFrom_extensionOnDifferenceAnswer s _ _ _ _
-  · exact freshFrom_onGetStateAnswer s _ _
+  · exact freshFrom_extensionEnd s
   · exact freshFrom_none s
 
 theorem wf_extensionOnAnswered (s : State H) (a : Answer H) (h : WF s) : WF (s.extensionOnAnswered a).state := by
   unfold State.extensionOnAnswered
   split
   · exact wf_extensionOnDifferenceAnswer s _ _ _ _ h
-  · exact wf_onGetStateAnswer s _ _ h
+  · exact wf_extensionEnd s h
   · exact h
 
 theorem freshFrom_extensionOnCommitted (s : State H) (r : CommitResult H) :

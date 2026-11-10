@@ -975,23 +975,36 @@ theorem ObLInv.next {w w' : OutboxWorld} (hi : ObInv w) (li : ObLInv w) {c : ObC
     subst h
     exact ⟨fun s hs => (li.on s hs).congr rfl rfl rfl rfl⟩
 
-theorem ObLInv.afterMain {w : OutboxWorld} (hi : ObInv w) (li : ObLInv w) (c : Choice)
-    (hl : c = .launch → w.core = none) : ObLInv (w.afterMain c) := by
+/-- The machine started over an idle outbox world. -/
+theorem ObLInv.launchedOf {w : OutboxWorld} (hi : ObInv w) (hcn : w.core = none) : ObLInv w.launched := by
+  obtain ⟨he, _, _, _, _⟩ := hi.off hcn
+  refine ⟨fun s hs => ?_⟩
+  simp only [OutboxWorld.launched, Option.some.injEq] at hs; subst hs
+  exact { nodup := by simp [initial], fresh := by simp [initial],
+          sat := by simp [State.sat, initial, State.nextWant],
+          ev := by simp [initial], evWait := by simp [initial],
+          cancelNot := by simp [OutboxWorld.launched, he], cancelFresh := by simp [OutboxWorld.launched, he] }
+
+theorem ObLInv.afterMain {w : OutboxWorld} (hi : ObInv w) (li : ObLInv w) (main : World) (c : Choice)
+    (hl : c = .launch → w.core = none) (hf : main.store.state = none → w.core = none) :
+    ObLInv (w.afterMain main c) := by
   unfold OutboxWorld.afterMain
   split
   · exact ⟨fun s hs => by simp [OutboxWorld.killed] at hs⟩
-  · obtain ⟨he, _, _, _, _⟩ := hi.off (hl rfl)
-    refine ⟨fun s hs => ?_⟩
-    simp only [OutboxWorld.launched, Option.some.injEq] at hs; subst hs
-    exact { nodup := by simp [initial], fresh := by simp [initial],
-            sat := by simp [State.sat, initial, State.nextWant],
-            ev := by simp [initial], evWait := by simp [initial],
-            cancelNot := by simp [OutboxWorld.launched, he], cancelFresh := by simp [OutboxWorld.launched, he] }
+  · split
+    · exact ObLInv.launchedOf hi (hl rfl)
+    · exact li
+  · split
+    · rename_i hcond
+      simp only [Bool.and_eq_true] at hcond
+      exact ObLInv.launchedOf hi (hf (Option.isNone_iff_eq_none.mp hcond.2))
+    · exact li
   · exact li
 
 theorem obLInv_always {w : OWorld} (h : OReachable w) : ObLInv w.ob := by
   induction h with
   | initial => exact ⟨fun s hs => by simp at hs⟩
+  | fresh => exact ⟨fun s hs => by simp at hs⟩
   | step hr hs ih =>
     have ti := oInv_always hr
     obtain ⟨c, hc⟩ := hs
@@ -999,7 +1012,7 @@ theorem obLInv_always {w : OWorld} (h : OReachable w) : ObLInv w.ob := by
     | main c =>
       simp only [OWorld.next, Option.map_eq_some_iff] at hc
       obtain ⟨m, hm, rfl⟩ := hc
-      refine ih.afterMain ti.ob c ?_
+      refine ih.afterMain ti.ob _ c ?_ (fun hn => by have := ti.link; rw [hn] at this; simpa using this)
       rintro rfl
       simp only [World.next] at hm
       split at hm

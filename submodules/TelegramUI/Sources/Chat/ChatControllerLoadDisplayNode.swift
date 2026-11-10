@@ -2707,26 +2707,46 @@ extension ChatControllerImpl {
                 })
             }
                         
+            // A press while access is undetermined shows the system prompt, which takes the touch away from the
+            // button: whatever the answer, nothing records then and the button goes back to idle (#170).
+            let promptedForAccess = DeviceAccess.isMicrophoneAccessUndetermined() || (isVideo && DeviceAccess.isCameraAccessUndetermined())
+            let accessResolved: (Bool) -> Void = { granted in
+                guard let strongSelf = self else {
+                    return
+                }
+                switch mediaRecordingAccessResolution(promptedForAccess: promptedForAccess, granted: granted) {
+                case .begin:
+                    begin()
+                case .resetToIdle:
+                    guard strongSelf.presentationInterfaceState.inputTextPanelState.mediaRecordingState == nil else {
+                        return
+                    }
+                    strongSelf.beginMediaRecordingRequestId += 1
+                    strongSelf.lockMediaRecordingRequestId = nil
+                    strongSelf.chatDisplayNode.textInputPanelNode?.cancelMediaRecordingButtonInteraction()
+                case .leaveToTouch:
+                    break
+                }
+            }
+            
             DeviceAccess.authorizeAccess(to: .microphone(isVideo ? .video : .audio), presentationData: strongSelf.presentationData, present: { c, a in
                 self?.present(c, in: .window(.root), with: a)
             }, openSettings: {
                 self?.context.sharedContext.applicationBindings.openSettings()
             }, { granted in
-                guard let strongSelf = self, granted else {
+                guard let strongSelf = self else {
                     return
                 }
-                if isVideo {
+                if granted && isVideo {
                     DeviceAccess.authorizeAccess(to: .camera(.video), presentationData: strongSelf.presentationData, present: { c, a in
                         self?.present(c, in: .window(.root), with: a)
                     }, openSettings: {
                         self?.context.sharedContext.applicationBindings.openSettings()
                     }, { granted in
-                        if granted {
-                            begin()
-                        }
+                        accessResolved(granted)
                     })
                 } else {
-                    begin()
+                    accessResolved(granted)
                 }
             })
         }, finishMediaRecording: { [weak self] action in

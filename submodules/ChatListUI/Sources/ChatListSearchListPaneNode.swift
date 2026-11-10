@@ -1471,21 +1471,34 @@ public struct ChatListSearchOptions {
     let peer: (EnginePeer.Id, Bool, String)?
     let date: (Int32?, Int32, String)?
     let folder: (Int32, String)?
+    /// A forum's topic icon (`ChatListSearchTopicIconTagsNode`): only the topics with it, with or without a query.
+    let topicIconFileId: Int64?
+
+    init(peer: (EnginePeer.Id, Bool, String)?, date: (Int32?, Int32, String)?, folder: (Int32, String)?, topicIconFileId: Int64? = nil) {
+        self.peer = peer
+        self.date = date
+        self.folder = folder
+        self.topicIconFileId = topicIconFileId
+    }
 
     var isEmpty: Bool {
-        return self.peer == nil && self.date == nil && self.folder == nil
+        return self.peer == nil && self.date == nil && self.folder == nil && self.topicIconFileId == nil
     }
 
     func withUpdatedPeer(_ peerIdIsGroupAndName: (EnginePeer.Id, Bool, String)?) -> ChatListSearchOptions {
-        return ChatListSearchOptions(peer: peerIdIsGroupAndName, date: self.date, folder: self.folder)
+        return ChatListSearchOptions(peer: peerIdIsGroupAndName, date: self.date, folder: self.folder, topicIconFileId: self.topicIconFileId)
     }
 
     func withUpdatedDate(_ minDateMaxDateAndTitle: (Int32?, Int32, String)?) -> ChatListSearchOptions {
-        return ChatListSearchOptions(peer: self.peer, date: minDateMaxDateAndTitle, folder: self.folder)
+        return ChatListSearchOptions(peer: self.peer, date: minDateMaxDateAndTitle, folder: self.folder, topicIconFileId: self.topicIconFileId)
     }
 
     func withUpdatedFolder(_ folder: (Int32, String)?) -> ChatListSearchOptions {
-        return ChatListSearchOptions(peer: self.peer, date: self.date, folder: folder)
+        return ChatListSearchOptions(peer: self.peer, date: self.date, folder: folder, topicIconFileId: self.topicIconFileId)
+    }
+
+    func withUpdatedTopicIconFileId(_ topicIconFileId: Int64?) -> ChatListSearchOptions {
+        return ChatListSearchOptions(peer: self.peer, date: self.date, folder: self.folder, topicIconFileId: topicIconFileId)
     }
 }
 
@@ -2850,7 +2863,8 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 foundRemoteMessages = .single(([FoundRemoteMessages(messages: [], readCounters: [:], threadsData: [:], totalCount: 0)], false))
             } else if peersFilter.contains(.doNotSearchMessages) {
                 foundRemoteMessages = .single(([FoundRemoteMessages(messages: [], readCounters: [:], threadsData: [:], totalCount: 0)], false))
-            } else if key == .apps {
+            } else if key == .apps || options?.topicIconFileId != nil {
+                // A topic icon filters the forum's topics, not its messages.
                 foundRemoteMessages = .single(([FoundRemoteMessages(messages: [], readCounters: [:], threadsData: [:], totalCount: 0)], false))
             } else if key == .globalPosts && (cleanFinalQuery.isEmpty || approvedGlobalPostQueryState?.query != finalQuery) {
                 if cleanFinalQuery.isEmpty {
@@ -2971,7 +2985,13 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
             }
 
             let foundThreads: Signal<[EngineChatList.Item], NoError>
-            if case let .forum(peerId) = location, (key == .topics || key == .chats) {
+            if case let .forum(peerId) = location, (key == .topics || key == .chats), let topicIconFileId = options?.topicIconFileId {
+                // The server filters by icon (layer 234), with the query if there is one; the local list would only
+                // show the topics loaded so far.
+                let localItems: [EngineChatList.Item] = []
+                foundThreads = .single(localItems)
+                |> then(context.engine.messages.searchForumTopics(peerId: peerId, query: cleanFinalQuery.isEmpty ? nil : cleanFinalQuery, iconEmojiId: topicIconFileId))
+            } else if case let .forum(peerId) = location, (key == .topics || key == .chats) {
                 foundThreads = chatListViewForLocation(chatListLocation: location, location: .initial(count: 1000, filter: nil), account: context.account, shouldLoadCanMessagePeer: true)
                 |> map { view -> [EngineChatList.Item] in
                     var filteredItems: [EngineChatList.Item] = []

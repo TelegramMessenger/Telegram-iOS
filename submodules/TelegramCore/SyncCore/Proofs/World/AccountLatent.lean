@@ -21,7 +21,8 @@ def _root_.Model.World.acct (w : World) : Nat := w.measure + w.latent
 theorem measure_queue {w W : World} (hq : W.core.map (·.queue) = w.core.map (·.queue)) (he : W.effects = w.effects)
     (hr : W.requests = w.requests) (hi : W.inbox = w.inbox) (ht : W.timers = w.timers) (hp : W.pushes = w.pushes)
     (ho : W.owedResets = w.owedResets) (hrs : W.accountResets = w.accountResets)
-    (has : W.accountResetAnswers = w.accountResetAnswers) (hx : W.ext = w.ext) (hxe : W.extEffects = w.extEffects)
+    (has : W.accountResetAnswers = w.accountResetAnswers) (hfs : W.firstLaunches = w.firstLaunches)
+    (hfa : W.firstLaunchAnswers = w.firstLaunchAnswers) (hx : W.ext = w.ext) (hxe : W.extEffects = w.extEffects)
     (hxr : W.extRequests = w.extRequests) (hxi : W.extInbox = w.extInbox) (hxt : W.extTimers = w.extTimers)
     (hs : W.store.state = w.store.state) (hv : W.server.pts = w.server.pts) : W.measure = w.measure := by
   have hfl : W.floor = w.floor := by
@@ -35,7 +36,7 @@ theorem measure_queue {w W : World} (hq : W.core.map (·.queue) = w.core.map (·
           (w.core.map (·.queue)).map fun q => q.filterMap fun e => e.running.bind runningReplyPts := by
         cases w.core <;> rfl
       rw [h1, h2, hq]
-    simp only [this, he, hi, hrs, has, Store.pts, hs]
+    simp only [this, he, hi, hrs, has, hfs, hfa, Store.pts, hs]
   have hap : W.appCost = w.appCost := by
     cases hW : W.core with
     | none =>
@@ -47,7 +48,8 @@ theorem measure_queue {w W : World} (hq : W.core.map (·.queue) = w.core.map (·
       | none => rw [hW, hw] at hq; cases hq
       | some c =>
         have : c'.queue = c.queue := by rw [hW, hw] at hq; simpa using hq
-        simp only [World.appCost, World.gapF, World.appItem, hW, hw, hfl, hv, hs, he, hr, hi, ht, hrs, has, this]
+        simp only [World.appCost, World.gapF, World.appItem, hW, hw, hfl, hv, hs, he, hr, hi, ht, hrs, has, hfs, hfa,
+          this]
   simp only [World.measure, World.extCost, World.gapS, World.extItem, Store.pts, hap, hv, hp, ho, he, hx, hxe, hxr, hxi,
     hxt, hs, World.gapF, hfl]
 
@@ -240,7 +242,8 @@ theorem measure_deliver_chainEnded {w : World} (L : LInv w) (B : LInbox w) {c : 
   have hmem : Input.chainEnded t taken ∈ w.inbox := List.mem_of_getElem? hk
   have ci := L.inv.app.inv c hcore
   have lc := L.core c hcore
-  refine measure_deliver1 L B hcore hk (step_replies_floor hcore (fun _ _ _ => hmem)) ?_
+  refine measure_deliver1 L B hcore hk (step_replies_floor L.inv hcore (fun _ _ _ => hmem)
+    (fun gs src h => by cases h)) ?_
   obtain ⟨t1, ht⟩ := Option.isSome_iff_exists.mp (L.inv.app.tokens _ hmem)
   obtain ⟨cls, hitem⟩ := item_of_token ht
   have hin : (t1, cls) ∈ w.items := mem_items.mpr (.inr (.inr (.inl (List.mem_filterMap.mpr ⟨_, hmem, hitem⟩))))
@@ -296,7 +299,8 @@ theorem acct_step {w w' : World} (h : Reachable w) {ch : Choice} (hqs : ch.quies
     exact samec (perform_core _ _)
   · -- answer
     simp only [World.next] at hn; split at hn
-    · simp only [Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn; exact samec rfl
+    · simp only [Option.map_eq_some_iff] at hn; obtain ⟨_, _, hn⟩ := hn
+      split at hn <;> (subst hn; exact samec rfl)
     · cases hn
   · -- deliver
     simp only [World.next] at hn; split at hn
@@ -324,19 +328,32 @@ theorem acct_step {w w' : World} (h : Reachable w) {ch : Choice} (hqs : ch.quies
       have : w.latent = 0 := by simp [World.latent, (by simpa using hcn : w.core = none)]
       rw [this]
       unfold World.launched; dsimp only
-      have hl : ({ w with core := some (Account.initial w.policy), chan := { w.chan with
-          core := some (Channels.initial { limit := w.limits.differenceSlice }) } }.feed .launched).latent = 0 := by
+      have hl : ({ w with core := some (Account.initial w.policy) }.feed .launched).latent = 0 := by
         rw [latent_feed _ _ (fun _ _ h => by cases h) (fun _ h => by cases h)]
         simp [World.latent, Account.initial]
       split
+      · exact Nat.le_of_eq (channelsStarted_keeps (fun v : World => v.latent = 0) (fun _ _ h => h) hl)
       · exact Nat.le_of_eq hl
-      · rw [chFeed_acct]; exact Nat.le_of_eq hl
     · cases hn
   · -- answerAccountReset
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn; exact samec rfl
   · -- commitAccountReset
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn
-    exact samec (chFeed_fold_core _ _ _)
+    apply samec
+    split
+    · exact fold_ite_keeps (fun v : World => v.core = w.core) (fun _ _ h => h) _ _ _ rfl
+    · rfl
+  · -- answerFirstPages
+    simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn; exact samec rfl
+  · -- commitFirstLaunch
+    simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn
+    apply samec
+    split
+    · refine fold_ite_keeps (fun v : World => v.core = w.core) (fun _ _ h => h) _ _ _ ?_
+      split
+      · rfl
+      · exact channelsStarted_keeps (fun v : World => v.core = w.core) (fun _ _ h => h) rfl
+    · rfl
   · -- extPerform
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨e, _, rfl⟩ := hn
     apply samec; cases e <;> simp only [World.extPerformEffect] <;> rfl
@@ -360,7 +377,7 @@ theorem acct_of_shape {w W : World} (s' : Server) (cs' : ChannelStore) (ch' : Ch
   subst hW
   unfold World.acct
   congr 1
-  exact measure_congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp
+  exact measure_congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp
 
 /-- No channel step raises the account's measure with its latent unit. -/
 theorem acct_channel {w w' : World} (h : Reachable w) {ch : Choice} (hc : ch.chq = true) (hn : w.next ch = some w') :

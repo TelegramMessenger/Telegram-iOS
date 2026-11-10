@@ -83,12 +83,20 @@
 // flushRoot, and else render nothing: twidget edit 82; the document element's replace it too when they change which head
 // or body is the document's own or move either, ownHeadAndBodyStay, and else are an element's like any other; a
 // `<style>`'s, and its Text's or its own change, are its sheet:
-// planSheets reads it again, twidget edit 81), and they are reconciled in two passes, every removal planned and counted
+// planSheets reads it again, twidget edit 81), and they are reconciled in turn, every removal planned and counted
 // before anything is built:
-// - **What goes:** every mapped node with a Removed entry (moved out, moved within its parent, or gone: each of these
-//   records one), its element or its Text's pieces removed (document::remove_subtree) unless inside another removal,
-//   and every entry under it released, found both in its litehtml subtree and in its DOM subtree (a Text that made no
-//   pieces, whitespace under a `<table>`, is mapped and in the render input with no place in litehtml).
+// - **What goes:** every mapped node with a Removed entry (moved out of its parent, or gone: each records one; one
+//   moved within its parent stays, below), its element or its Text's pieces removed (document::remove_subtree) unless
+//   inside another removal, and every entry under it released, found both in its litehtml subtree and in its DOM
+//   subtree (a Text that made no pieces, whitespace under a `<table>`, is mapped and in the render input with no place
+//   in litehtml).
+// - **What moves** (twidget edit 110): outside walk mode, a node moved within its parent (journaled removed, and now a
+//   child of the dirty parent its element or first piece is under) keeps its entry, its element or pieces and its
+//   NodeKey, and its own attribute and text changes are set in place as a kept node's; one inside something that goes
+//   goes with it, and a `<style>` or a node holding one goes and is built again (its sheet read again in tree order,
+//   twidget edit 81). Between the removals and the insertions each such parent's kept children are put in DOM order
+//   (document::move_children, planned by can_move_children), and the render input, when kept, puts the parent's content
+//   in DOM order after the patches, each child's span with its subtree's entries. Walking the cut builds it again.
 // - **What comes:** each DOM child of a dirty parent with no entry left is built (buildRenderSubtree: the build's own
 //   walk, so build and patch agree by construction) within what the rest of the document uses of the limits, and
 //   inserted (document::insert_subtree) before the next kept sibling that has an element or pieces, or at the end before
@@ -146,7 +154,7 @@
 // Ruling 20's deferral), and every flush re-lays out and applies the fork's reported changes to the mirror as operations;
 // nothing is compared (Ruling 8, from this task on). The boot's build walks the document once (walk_paint_order) into
 // the mirror and publishes Inserts of the whole tree, the root's first; every patch publishes the mirror's operations: what the fork kept is re-captured, what it
-// replaced (twidget edit 74: every structural patch, any other attribute patch) is placed again (LayerMirror.h). A report
+// linked or replaced (twidget edit 74: a patch it neither keeps nor links, VENDOR.md's edits 89-103) is placed again (LayerMirror.h). A report
 // the mirror cannot place is an inconsistency: the widget stops (stopInternally). layerOps() is what the last publish
 // carried; an operation's changedRects come from the nodes it names, and the boot's from no previous tree.
 //
@@ -427,6 +435,8 @@ public:
     void setFlushProbeForTesting(FlushProbe* probe) { m_flushProbe = probe; }
     /// For tests: the journal the next flush applies.
     const Journal& journalForTesting() const { return m_journal; }
+    /// The layer mirror (tests); null before the boot's build.
+    const LayerMirror* mirrorForTesting() const { return m_mirror.get(); }
     /// keyOf, for tests.
     NodeKey keyOfForTesting(const litehtml::element& element) { return keyOf(element); }
     /// The owner's NodeKey of a generated element's (keyOf a ::before, an ::after or a form control's lh-* part); 0 for
@@ -436,6 +446,8 @@ public:
     uint64_t renderBytes() const { return m_current.bytes; }
     /// The elements the published build rendered (Ruling E9), for tests.
     size_t renderedElements() const { return m_current.elementCount; }
+    /// The most boxes one layout of this tree laid out afresh (twidget edit 202 counts them; layOut's budget bounds them).
+    uint64_t mostLayoutBoxes() const { return m_mostLayoutBoxes; }
     /// Profile 1's text units the published build counts (V4 plan, Task 7), for tests.
     TextUnits renderedTextUnits() const { return m_current.textUnits; }
     /// The published build, for the cut walk (RenderCut.h) and tests.
@@ -583,9 +595,15 @@ private:
     /// An inconsistency (LayerMirror::Inconsistent): posts the host diagnostic `render-internal` with `why`, stops the
     /// widget (StopReason::Internal) and throws Aborted. The published state stays as it was.
     [[noreturn]] void stopInternally(JSContext* ctx, const char* why);
+    /// Lays `document` out at the container's width within the layout budget, and gives its natural width. widget-sandbox
+    /// v0.6.3 (corpus/attacks/render-nested-*): one layout lays out at most kLayoutBoxes + kLayoutBoxesPerElement per
+    /// element boxes afresh (twidget edit 202), upstream's bound; past it the layout stops short and the widget stops
+    /// (Runtime::stopForLayout) with nothing published.
+    double layOut(JSContext* ctx, litehtml::document& document, size_t elements);
     void installPatch(MirrorPublish& published);
 
     JSContext* m_ctx;
+    uint64_t m_mostLayoutBoxes = 0;
     /// The main document, whose listeners this is one of: held, so the destructor can unregister.
     Ref<Document> m_document;
     /// Declared before the build: a litehtml document calls its container until it is destroyed.

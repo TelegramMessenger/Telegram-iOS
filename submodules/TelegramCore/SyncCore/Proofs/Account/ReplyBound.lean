@@ -11,9 +11,10 @@ open SyncCore SyncCore.Account SyncCore.Account.ExtensionProofs
 
 variable {H : Type} {B : Nat}
 
-/-- The reply pts a reset's wait or a reset holds. -/
+/-- The reply pts a reset's wait or a reset holds; a first launch's reset, getState's pts it installs (M8a). -/
 def _root_.SyncCore.Account.Running.replyPts? : Running H → Option Nat
   | .resetWait _ P | .reset _ P => some P
+  | .firstLaunchCommit _ _ st _ => some st.pts
   | _ => none
 
 /-! ### States -/
@@ -178,16 +179,27 @@ theorem cb_onTimer (s : State H) (h : RB B s) : CB B s.onTimer := by
     exact cb_effectForHead s _ _ (fun P hP => by cases hP; exact hb) (fun _ P he => by cases he; exact hb) h
   · exact cb_none s h
 
+theorem cb_onFirstLaunchCommitDone (s : State H) (st : Option AccountState) (f : Nat) (h : RB B s) :
+    CB B (s.onFirstLaunchCommitDone st f) := by
+  unfold State.onFirstLaunchCommitDone
+  split
+  · exact cb_start _ (rb_pushFront _ _ (rb_pop s h))
+  · exact cb_retryForHead _ _ _ h
+
 theorem cb_onResetDone (s : State H) (st : Option AccountState) (h : RB B s) : CB B (s.onResetDone st) := by
   unfold State.onResetDone
   split
   · exact cb_start _ (rb_pushFront _ _ (rb_pop s h))
+  · exact cb_onFirstLaunchCommitDone s _ _ h
   · exact cb_none s h
 
-theorem cb_onGetStateAnswer (s : State H) (f : Nat) (a : Answer H) (h : RB B s) : CB B (s.onGetStateAnswer f a) := by
-  unfold State.onGetStateAnswer
+/-- A first launch's reset runs to getState's pts, at most `B` when the answer's is. -/
+theorem cb_onFirstPageAnswer (s : State H) (b : Token) (f : Nat) (a : Answer H)
+    (ha : ∀ st, a = .firstPage st → st.pts ≤ B) (h : RB B s) : CB B (s.onFirstPageAnswer b f a) := by
+  unfold State.onFirstPageAnswer
   split
-  · exact cb_commitForHead s _ _ h
+  · rename_i st
+    exact cb_effectForHead s _ _ (fun P hP => by cases hP; exact ha st rfl) (fun _ _ he => by cases he) h
   · exact cb_retryForHead s _ _ h
 
 theorem cb_onApplied_shared (s : State H) (after : AfterCommit H) (ev : Option H) (fp : Bool) (h : RB B s) :
@@ -198,14 +210,12 @@ theorem cb_onApplied_shared (s : State H) (after : AfterCommit H) (ev : Option H
   · split
     · exact cb_start _ (rb_pushFront _ _ (rb_pop _ h))
     · exact cb_endChain _ _ h
-  · exact cb_restart _ _ (rb_pop s h)
   · exact cb_start _ (rb_insertEvents _ _ (rb_pop s h))
 
 theorem cb_onNotWritten (s : State H) (after : AfterCommit H) (st : Option AccountState) (h : RB B s) :
     CB B (s.onNotWritten after st) := by
   unfold State.onNotWritten
   split
-  · exact cb_restart _ _ (rb_pop s h)
   · exact cb_restart _ _ (rb_pop s h)
   · exact cb_restart _ _ (rb_pop s h)
   · exact cb_start _ (rb_pop s h)
@@ -293,7 +303,7 @@ theorem cb_extensionOnAnswered (s : State H) (a : Answer H) (h : RB B s) : CB B 
   unfold State.extensionOnAnswered
   split
   · exact cb_extensionOnDifferenceAnswer s _ _ _ _ h
-  · exact cb_onGetStateAnswer s _ _ h
+  · exact cb_extensionEnd s h
   · exact cb_none s h
 
 theorem cb_extensionOnCommitted (s : State H) (r : CommitResult H) (h : RB B s) :
@@ -376,13 +386,14 @@ theorem cb_onDifferenceAnswer (s : State H) (basis : AccountState) (limit : Opti
 /-- The answer's reply pts is bounded when the head waits for a getDifference. -/
 theorem cb_onAnswered (s : State H) (a : Answer H)
     (ha : ∀ P, a = .differenceTooLong P → ∀ t basis limit f,
-      (s.queue.head?).bind (·.running) = some (.request t (.getDifference basis limit) f) → P ≤ B) (h : RB B s) :
+      (s.queue.head?).bind (·.running) = some (.request t (.getDifference basis limit) f) → P ≤ B)
+    (hs : ∀ st, a = .firstPage st → st.pts ≤ B) (h : RB B s) :
     CB B (s.onAnswered a) := by
   unfold State.onAnswered
   split
   · rename_i op t basis limit f rest hq
     exact cb_onDifferenceAnswer s _ _ _ a (fun P hP => ha P hP t basis limit f (by rw [hq]; rfl)) h
-  · exact cb_onGetStateAnswer s _ _ h
+  · exact cb_onFirstPageAnswer s _ _ _ hs h
   · exact cb_none s h
 
 theorem cb_onPollInputs (s : State H) (i : PollInputs) (h : RB B s) : CB B (s.onPollInputs i) := by
@@ -393,10 +404,11 @@ theorem cb_onPollInputs (s : State H) (i : PollInputs) (h : RB B s) : CB B (s.on
     · exact cb_sendForHead _ _ _ h
   · exact cb_none s h
 
-/-- The app's step keeps every reply pts at most `B`, given its too-long answers' are. -/
+/-- The app's step keeps every reply pts at most `B`, given its too-long answers' and getState answers' are. -/
 theorem cb_step (s : State H) (i : Input H)
     (hi : ∀ t P, i = .answered t (.differenceTooLong P) → ∀ t' basis limit f,
       (s.queue.head?).bind (·.running) = some (.request t' (.getDifference basis limit) f) → P ≤ B)
+    (hs : ∀ t st, i = .answered t (.firstPage st) → st.pts ≤ B)
     (h : RB B s) : CB B (s.step i) := by
   cases i with
   | pollInputs t inputs =>
@@ -405,7 +417,7 @@ theorem cb_step (s : State H) (i : Input H)
     · exact cb_none s h
   | answered t answer =>
     simp only [State.step]; split
-    · exact cb_onAnswered s _ (fun P hP => hi t P (by rw [hP])) h
+    · exact cb_onAnswered s _ (fun P hP => hi t P (by rw [hP])) (fun st hst => hs t st (by rw [hst])) h
     · exact cb_none s h
   | committed t result =>
     simp only [State.step]; split

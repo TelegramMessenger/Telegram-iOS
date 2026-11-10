@@ -599,7 +599,7 @@ open class NavigationController: UINavigationController, ContainableController, 
             }
             inCallStatusBar.callStatusBarNode?.update(size: inCallStatusBarFrame.size)
             inCallStatusBar.callStatusBarNode?.frame = inCallStatusBarFrame
-            layout.statusBarHeight = inCallStatusBarFrame.height
+            layout = layout.belowInCallStatusBar(height: inCallStatusBarFrame.height)
             inCallStatusBar.frame = inCallStatusBarFrame
             
             if let forceInCallStatusBar = self.updateInCallStatusBarState {

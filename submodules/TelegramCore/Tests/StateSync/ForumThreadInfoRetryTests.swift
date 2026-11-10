@@ -23,7 +23,7 @@ final class ForumThreadInfoRetryTests: StateSyncTestCase {
         let _ = self.fixture.wait(addPendingForumThreadInfos(postbox: self.fixture.postbox, peerId: forum.id, threadIds: [7]), timeout: 5.0)
         XCTAssertEqual(self.pending().map(\.threadId), [7])
         self.server.on(getForumTopicsByID, .error(code: 500, text: "INTERNAL"))
-        self.server.on(getForumTopicsByID, .result(Api.messages.ForumTopics.forumTopics(.init(flags: 0, count: 0, topics: [.forumTopicDeleted(.init(id: 7))], messages: [], chats: [], users: [], pts: 10))))
+        self.server.on(getForumTopicsByID, .result(Api.messages.ForumTopics.forumTopicsLegacy(.init(flags: 0, count: 0, topics: [.forumTopicDeleted(.init(id: 7))], messages: [], chats: [], users: [], pts: 10))))
 
         let retries = managedForumThreadInfoRetries(accountPeerId: StateSyncFixture.accountPeerId, postbox: self.fixture.postbox, network: self.network).start()
         defer {
@@ -47,7 +47,7 @@ final class ForumThreadInfoRetryTests: StateSyncTestCase {
         let storyId = StoryId(peerId: StateSyncFixture.userPeerId(205), id: 9)
         let _ = self.fixture.wait(addPendingForumThreadInfos(postbox: self.fixture.postbox, peerId: forum.id, threadIds: [7]), timeout: 5.0)
         let top: Api.Message = .message(.init(flags: (1 << 3) | (1 << 8) | (1 << 9), flags2: 0, id: 40, fromId: StateSyncApi.peerUser(205), fromBoostsApplied: nil, fromRank: nil, peerId: StateSyncApi.peerChannel(420), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: .messageReplyHeader(.init(flags: (1 << 3) | (1 << 4), replyToMsgId: 7, replyToPeerId: nil, replyFrom: nil, replyMedia: nil, replyToTopId: nil, quoteText: nil, quoteEntities: nil, quoteOffset: nil, todoItemId: nil, pollOption: nil, quoteRich: nil)), date: self.baseDate, message: "", media: .messageMediaStory(.init(flags: 0, peer: StateSyncApi.peerUser(205), id: 9, story: nil)), replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
-        self.server.always(getForumTopicsByID, { _ in .result(Api.messages.ForumTopics.forumTopics(.init(flags: 0, count: 1, topics: [StateSyncApi.forumTopic(id: 7, peer: StateSyncApi.peerUser(205), title: "T7", topMessage: 40)], messages: [top], chats: [], users: [StateSyncApi.user(id: 205, firstName: "U205")], pts: 10))) })
+        self.server.always(getForumTopicsByID, { _ in .result(Api.messages.ForumTopics.forumTopicsLegacy(.init(flags: 0, count: 1, topics: [StateSyncApi.forumTopic(id: 7, peer: StateSyncApi.peerUser(205), title: "T7", topMessage: 40)], messages: [top], chats: [], users: [StateSyncApi.user(id: 205, firstName: "U205")], pts: 10))) })
         // Story 9 is gone: the answer leaves it out.
         self.server.always("stories.getStoriesByID", { _ in .result(Api.stories.Stories.stories(.init(flags: 0, count: 0, stories: [], pinnedToTop: nil, chats: [], users: []))) })
 

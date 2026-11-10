@@ -763,24 +763,29 @@ theorem RfInv.next {w w' : RefsWorld} (hi : RfInv w) {c : RfChoice} (h : w.next 
       | contradiction
       | cases h
 
-theorem RfInv.afterMain {w : RefsWorld} (hi : RfInv w) (c : Choice) : RfInv (w.afterMain c) := by
+theorem RfInv.afterMain {w : RefsWorld} (hi : RfInv w) (main : World) (c : Choice) : RfInv (w.afterMain main c) := by
   unfold RefsWorld.afterMain
   split
   · exact ⟨hi.keys, fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩⟩
-  · exact ⟨hi.keys, fun h => by simp [RefsWorld.launched] at h⟩
+  · split
+    · exact ⟨hi.keys, fun h => by simp [RefsWorld.launched] at h⟩
+    · exact hi
+  · split
+    · exact ⟨hi.keys, fun h => by simp [RefsWorld.launched] at h⟩
+    · exact hi
   · exact hi
 
 structure FInv (w : FWorld) : Prop where
   rf : RfInv w.rf
-  link : w.rf.core.isSome = w.main.core.isSome
+  link : w.rf.core.isSome = (w.main.core.isSome && w.main.store.state.isSome)
 
-theorem FInv.step {w w' : FWorld} (ti : FInv w) (hs : FStep w w') : FInv w' := by
+theorem FInv.step {w w' : FWorld} (ti : FInv w) (inv : Proofs.Inv w.main) (hs : FStep w w') : FInv w' := by
   obtain ⟨c, hc⟩ := hs
   cases c with
   | main c =>
     simp only [FWorld.next, Option.map_eq_some_iff] at hc
     obtain ⟨m, hm, rfl⟩ := hc
-    refine ⟨ti.rf.afterMain c, ?_⟩
+    refine ⟨ti.rf.afterMain w.main c, ?_⟩
     by_cases hk : c = .kill
     · subst hk
       simp only [World.next] at hm
@@ -791,15 +796,35 @@ theorem FInv.step {w w' : FWorld} (ti : FInv w) (hs : FStep w w') : FInv w' := b
       · subst hl
         simp only [World.next] at hm
         split at hm
-        · cases hm; simp [RefsWorld.afterMain, RefsWorld.launched, launched_core_isSome]
+        · rename_i hnone'
+          cases hm
+          have hcn : w.rf.core = none := by
+            have := ti.link; rw [Option.isNone_iff_eq_none.mp hnone'] at this; simpa using this
+          by_cases hst : w.main.store.state.isSome = true
+          · simp [RefsWorld.afterMain, RefsWorld.launched, launched_core_isSome, Proofs.launched_store, hst]
+          · simp [RefsWorld.afterMain, hcn, Proofs.launched_store, hst]
         · cases hm
-      · have hcore : (w.rf.afterMain c).core = w.rf.core := by
-          unfold RefsWorld.afterMain
-          split
-          · exact absurd rfl hk
-          · exact absurd rfl hl
-          · rfl
-        simp only; rw [hcore, next_core_isSome hm hk hl]; exact ti.link
+      · by_cases hfl : ∃ i, c = .commitFirstLaunch i
+        · obtain ⟨i, rfl⟩ := hfl
+          obtain ⟨hx, hwr, hskip⟩ := commitFirstLaunch_state hm
+          have hcore' := commitFirstLaunch_core hm
+          by_cases hn : w.main.store.state = none
+          · have hcm : w.main.core.isSome = true := by
+              cases hco : w.main.core with
+              | some _ => rfl
+              | none => have := (inv.resets.firstIdle hco).2; rw [this] at hx; simp at hx
+            simp [RefsWorld.afterMain, RefsWorld.launched, hx, hn, hcore', hcm, hwr hn]
+          · have hafter : w.rf.afterMain w.main (.commitFirstLaunch i) = w.rf := by
+              simp [RefsWorld.afterMain, hn]
+            simp only; rw [hafter, hcore', hskip hn]; exact ti.link
+        · have hcore : (w.rf.afterMain w.main c).core = w.rf.core := by
+            unfold RefsWorld.afterMain
+            split
+            · exact absurd rfl hk
+            · exact absurd rfl hl
+            · exact absurd ⟨_, rfl⟩ hfl
+            · rfl
+          simp only; rw [hcore, next_link inv hm hk hl (fun i h => hfl ⟨i, h⟩)]; exact ti.link
   | rf c =>
     simp only [FWorld.next, Option.map_eq_some_iff] at hc
     obtain ⟨rf, hrf, rfl⟩ := hc
@@ -814,7 +839,18 @@ theorem fInv_always {w : FWorld} (h : FReachable w) : FInv w := by
       | cons a rest ih => simp only [List.map_cons]; exact congrArg _ (ih (List.nodup_cons.mp hk).2)
     exact { rf := ⟨by rw [hmap]; exact hk, fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩⟩,
             link := by simp [World.initial] }
-  | step _ hs ih => exact ih.step hs
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage keys _ _ _ hk =>
+    have hmap : (keys.map fun k => ({ key := k, settled := 0, gen := 0 } : RfChat)).map (·.key) = keys := by
+      induction keys with
+      | nil => rfl
+      | cons a rest ih => simp only [List.map_cons]; exact congrArg _ (ih (List.nodup_cons.mp hk).2)
+    exact { rf := ⟨by rw [hmap]; exact hk, fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩⟩,
+            link := by simp [World.fresh, World.initial] }
+  | step hr hs ih => exact ih.step (Proofs.inv_of_reachable (rf_main_reachable hr)) hs
+
+/-- The follow-ups' machine has not started while the store has no state (M8a). -/
+theorem rf_silent_before_state {w : FWorld} (h : FReachable w) : w.main.store.state = none → w.rf.core = none := by
+  intro hn; have := (fInv_always h).link; rw [hn] at this; simpa using this
 
 /-! ### The world's evidence -/
 
@@ -1141,23 +1177,36 @@ theorem RfLInv.next {w w' : RefsWorld} (hi : RfInv w) (li : RfLInv w) {c : RfCho
       | contradiction
       | cases h
 
-theorem RfLInv.afterMain {w : RefsWorld} (hi : RfInv w) (li : RfLInv w) (c : Choice)
-    (hl : c = .launch → w.core = none) : RfLInv (w.afterMain c) := by
+/-- The machine started over an idle follow-ups world. -/
+theorem RfLInv.launchedOf {w : RefsWorld} (hi : RfInv w) (hcn : w.core = none) : RfLInv w.launched := by
+  obtain ⟨he, _, _, _, _⟩ := hi.off hcn
+  refine ⟨fun s hs => ?_⟩
+  simp only [RefsWorld.launched, Option.some.injEq] at hs; subst hs
+  exact { nodup := by simp [initial], fresh := by simp [initial],
+          sat := by intro _; rw [nextWant_none_iff]; simp [initial],
+          ev := by simp [initial], evWait := by simp [initial],
+          cancelNot := by simp [RefsWorld.launched, he], cancelFresh := by simp [RefsWorld.launched, he] }
+
+theorem RfLInv.afterMain {w : RefsWorld} (hi : RfInv w) (li : RfLInv w) (main : World) (c : Choice)
+    (hl : c = .launch → w.core = none) (hf : main.store.state = none → w.core = none) :
+    RfLInv (w.afterMain main c) := by
   unfold RefsWorld.afterMain
   split
   · exact ⟨fun s hs => by simp [RefsWorld.killed] at hs⟩
-  · obtain ⟨he, _, _, _, _⟩ := hi.off (hl rfl)
-    refine ⟨fun s hs => ?_⟩
-    simp only [RefsWorld.launched, Option.some.injEq] at hs; subst hs
-    exact { nodup := by simp [initial], fresh := by simp [initial],
-            sat := by intro _; rw [nextWant_none_iff]; simp [initial],
-            ev := by simp [initial], evWait := by simp [initial],
-            cancelNot := by simp [RefsWorld.launched, he], cancelFresh := by simp [RefsWorld.launched, he] }
+  · split
+    · exact RfLInv.launchedOf hi (hl rfl)
+    · exact li
+  · split
+    · rename_i hcond
+      simp only [Bool.and_eq_true] at hcond
+      exact RfLInv.launchedOf hi (hf (Option.isNone_iff_eq_none.mp hcond.2))
+    · exact li
   · exact li
 
 theorem rfLInv_always {w : FWorld} (h : FReachable w) : RfLInv w.rf := by
   induction h with
   | initial => exact ⟨fun s hs => by simp at hs⟩
+  | fresh => exact ⟨fun s hs => by simp at hs⟩
   | step hr hs ih =>
     have ti := fInv_always hr
     obtain ⟨c, hc⟩ := hs
@@ -1165,7 +1214,7 @@ theorem rfLInv_always {w : FWorld} (h : FReachable w) : RfLInv w.rf := by
     | main c =>
       simp only [FWorld.next, Option.map_eq_some_iff] at hc
       obtain ⟨m, hm, rfl⟩ := hc
-      refine ih.afterMain ti.rf c ?_
+      refine ih.afterMain ti.rf _ c ?_ (fun hn => by have := ti.link; rw [hn] at this; simpa using this)
       rintro rfl
       simp only [World.next] at hm
       split at hm

@@ -689,15 +689,39 @@ public extension EngineChatList {
         let isPremium = view.accountPeer?.isPremium ?? false
 
         var items: [EngineChatList.Item] = []
-        loop: for entry in view.entries {
-            switch entry {
-            case .MessageEntry:
-                if let item = EngineChatList.Item(entry, accountPeerId: accountPeerId, isPremium: isPremium, displayAsTopicList: entry.index.messageIndex.id.peerId == accountPeerId ? displaySavedMessagesAsTopicList : false) {
-                    items.append(item)
+        if view.laterIndex == nil {
+            // A window at the top of the list (the owner, 2026-11-10: "show the chats above"). Its chats above its
+            // highest hole are the list's top, known without a gap: they show, and the window is loading only when it
+            // has none (a hole at the very top: a fresh store, the archive after a reset). A top page shorter than the
+            // screen's window (a first launch's 46 chats for `limit: 50`) puts the hole below it inside the window,
+            // which showed nothing until the next page filled it. Postbox samples a top window down to its first hole,
+            // so its entries are that hole and the chats above it.
+            var aboveHighestHole: [EngineChatList.Item] = []
+            var hasHole = false
+            loop: for entry in view.entries.reversed() {
+                switch entry {
+                case .MessageEntry:
+                    if let item = EngineChatList.Item(entry, accountPeerId: accountPeerId, isPremium: isPremium, displayAsTopicList: entry.index.messageIndex.id.peerId == accountPeerId ? displaySavedMessagesAsTopicList : false) {
+                        aboveHighestHole.append(item)
+                    }
+                case .HoleEntry:
+                    hasHole = true
+                    break loop
                 }
-            case .HoleEntry:
-                isLoading = true
-                break loop
+            }
+            items = aboveHighestHole.reversed()
+            isLoading = hasHole && items.isEmpty
+        } else {
+            loop: for entry in view.entries {
+                switch entry {
+                case .MessageEntry:
+                    if let item = EngineChatList.Item(entry, accountPeerId: accountPeerId, isPremium: isPremium, displayAsTopicList: entry.index.messageIndex.id.peerId == accountPeerId ? displaySavedMessagesAsTopicList : false) {
+                        items.append(item)
+                    }
+                case .HoleEntry:
+                    isLoading = true
+                    break loop
+                }
             }
         }
 

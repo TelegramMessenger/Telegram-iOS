@@ -93,6 +93,9 @@ public final class PeerSelectionControllerParams {
     public let immediatelySwitchToContacts: Bool
     public let immediatelyActivateMultipleSelection: Bool
     public let suggestedPeers: [EnginePeer]
+    /// A channel offered first, under its own "Direct Messages" header: choosing it selects `monoforum`, the
+    /// channel's direct-messages chat.
+    public let channelDirectMessages: (channel: EnginePeer, monoforum: EnginePeer)?
     public let excludedPeerIds: Set<EnginePeer.Id>
     
     public init(
@@ -119,6 +122,7 @@ public final class PeerSelectionControllerParams {
         immediatelySwitchToContacts: Bool = false,
         immediatelyActivateMultipleSelection: Bool = false,
         suggestedPeers: [EnginePeer] = [],
+        channelDirectMessages: (channel: EnginePeer, monoforum: EnginePeer)? = nil,
         excludedPeerIds: Set<EnginePeer.Id> = []
     ) {
         self.context = context
@@ -144,6 +148,7 @@ public final class PeerSelectionControllerParams {
         self.immediatelySwitchToContacts = immediatelySwitchToContacts
         self.immediatelyActivateMultipleSelection = immediatelyActivateMultipleSelection
         self.suggestedPeers = suggestedPeers
+        self.channelDirectMessages = channelDirectMessages
         self.excludedPeerIds = excludedPeerIds
     }
 }
