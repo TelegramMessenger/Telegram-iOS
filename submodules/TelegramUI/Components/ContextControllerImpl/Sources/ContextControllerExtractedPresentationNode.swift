@@ -1935,8 +1935,9 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     self.clippingNode.layer.animateBoundsOriginYAdditive(from: 0.0, to: putBackInfo.contentAreaInScreenSpace.minY, duration: duration, timingFunction: timingFunction, removeOnCompletion: false)
                     
                     // The point the menu opened from: the pointer's, moved with the menu where it did not fit, so the
-                    // menu and the reaction bar shrink back to where they grew from rather than across each other.
-                    currentContentScreenFrame = convertFrame(contentRect, from: self.scrollNode.view, to: self.view)
+                    // menu and the reaction bar shrink back to where they grew from rather than across each other. It is
+                    // where the bar hangs from, unscrolled, as the bar is not in the scroller.
+                    currentContentScreenFrame = contentRect
                 } else {
                     return
                 }
