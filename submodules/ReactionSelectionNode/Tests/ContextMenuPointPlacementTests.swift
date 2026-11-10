@@ -1,0 +1,89 @@
+import XCTest
+import CoreGraphics
+import ReactionContextGeometry
+
+// A context menu opened at a pointer location (iPad, trackpad secondary click; issue #220): the reaction bar hangs above
+// the point, the menu opens below it, and the two never overlap, near any screen edge. The screen's left and right edges
+// only move the bar and the menu sideways; the separation is vertical, so the cases are the top and bottom edges.
+final class ContextMenuPointPlacementTests: XCTestCase {
+    // An 11-inch iPad in portrait, as ContextControllerExtractedPresentationNode lays it out.
+    private let screenHeight: CGFloat = 1194.0
+    private let topInset: CGFloat = 24.0 + 8.0
+    private let barHeight: CGFloat = 46.0
+    private let spacing: CGFloat = 7.0
+    private var minY: CGFloat { self.topInset + self.barHeight + 18.0 }
+    private var maxY: CGFloat { self.screenHeight - 10.0 - 20.0 }
+
+    // ReactionContextNode's bar: its bottom 7pt above the anchor, its top no higher than the top inset + 11.
+    private func barFrame(anchorY: CGFloat) -> (minY: CGFloat, maxY: CGFloat) {
+        let minY = max(self.topInset + 11.0, anchorY - 7.0 - self.barHeight)
+        return (minY, minY + self.barHeight)
+    }
+
+    private func menuFrame(anchorY: CGFloat, menuHeight: CGFloat) -> (minY: CGFloat, maxY: CGFloat) {
+        let minY = anchorY + 1.0 + self.spacing
+        return (minY, minY + menuHeight)
+    }
+
+    private func anchorY(pointY: CGFloat, menuHeight: CGFloat) -> CGFloat {
+        return contextMenuPointAnchorY(pointY: pointY, menuHeight: menuHeight, spacing: self.spacing, minY: self.minY, maxY: self.maxY)
+    }
+
+    private func assertSeparatedAndOnScreen(pointY: CGFloat, menuHeight: CGFloat, file: StaticString = #filePath, line: UInt = #line) {
+        let anchorY = self.anchorY(pointY: pointY, menuHeight: menuHeight)
+        let bar = self.barFrame(anchorY: anchorY)
+        let menu = self.menuFrame(anchorY: anchorY, menuHeight: menuHeight)
+        XCTAssertLessThan(bar.maxY, menu.minY, "the bar overlaps the menu (point \(pointY), menu \(menuHeight))", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(bar.minY, self.topInset, file: file, line: line)
+        XCTAssertLessThanOrEqual(menu.maxY, self.maxY, "the menu runs off the bottom (point \(pointY), menu \(menuHeight))", file: file, line: line)
+    }
+
+    // Room below: the menu opens at the pointer, as before.
+    func testTheMenuOpensAtThePointerWhenItFits() {
+        XCTAssertEqual(self.anchorY(pointY: 400.0, menuHeight: 380.0), 400.0)
+        self.assertSeparatedAndOnScreen(pointY: 400.0, menuHeight: 380.0)
+    }
+
+    // The screenshot's case: a click near the bottom. The menu goes up to end at the bottom limit, and the bar goes up
+    // with it instead of staying at the pointer over the menu's last items.
+    func testNearTheBottomTheBarMovesUpWithTheMenu() {
+        let anchorY = self.anchorY(pointY: 1000.0, menuHeight: 380.0)
+        XCTAssertEqual(self.menuFrame(anchorY: anchorY, menuHeight: 380.0).maxY, self.maxY)
+        self.assertSeparatedAndOnScreen(pointY: 1000.0, menuHeight: 380.0)
+        self.assertSeparatedAndOnScreen(pointY: self.screenHeight - 1.0, menuHeight: 380.0)
+    }
+
+    // A click near the top: the bar cannot go higher than the top inset, so the menu opens below the bar.
+    func testNearTheTopTheMenuMovesDownBelowTheBar() {
+        XCTAssertEqual(self.anchorY(pointY: 40.0, menuHeight: 380.0), self.minY)
+        self.assertSeparatedAndOnScreen(pointY: 40.0, menuHeight: 380.0)
+        self.assertSeparatedAndOnScreen(pointY: 0.0, menuHeight: 380.0)
+    }
+
+    // A menu as tall as the room it is given (its stack scrolls beyond that) fills the screen below the bar, wherever the
+    // pointer is.
+    func testATallMenuFillsTheRoomBelowTheBar() {
+        let tallest = self.maxY - self.minY - 1.0 - self.spacing
+        for pointY in stride(from: CGFloat(0.0), through: self.screenHeight, by: 50.0) {
+            XCTAssertEqual(self.anchorY(pointY: pointY, menuHeight: tallest), self.minY)
+            self.assertSeparatedAndOnScreen(pointY: pointY, menuHeight: tallest)
+        }
+    }
+
+    // A screen too short for both (a menu taller than its room): the bar keeps the top and the menu overflows below,
+    // where the menu's scroller reaches it, rather than the menu moving up under the bar.
+    func testOnAShortScreenTheBarKeepsTheTop() {
+        let anchorY = contextMenuPointAnchorY(pointY: 300.0, menuHeight: 500.0, spacing: self.spacing, minY: self.minY, maxY: 400.0)
+        XCTAssertEqual(anchorY, self.minY)
+    }
+
+    // Every pointer position and menu height that fits: never an overlap, never off screen.
+    func testNoPointerPositionOverlaps() {
+        let tallest = self.maxY - self.minY - 1.0 - self.spacing
+        for menuHeight in stride(from: CGFloat(44.0), through: tallest, by: 37.0) {
+            for pointY in stride(from: CGFloat(-20.0), through: self.screenHeight + 20.0, by: 13.0) {
+                self.assertSeparatedAndOnScreen(pointY: pointY, menuHeight: menuHeight)
+            }
+        }
+    }
+}

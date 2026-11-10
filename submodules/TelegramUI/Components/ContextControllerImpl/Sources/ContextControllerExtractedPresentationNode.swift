@@ -7,6 +7,7 @@ import TextSelectionNode
 import TelegramCore
 import SwiftSignalKit
 import ReactionSelectionNode
+import ReactionContextGeometry
 import UndoUI
 import AccountContext
 import ContextUI
@@ -990,6 +991,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
         case let .location(location):
             if let transitionInfo = location.transitionInfo() {
                 contentRect = CGRect(origin: transitionInfo.location, size: CGSize(width: 1.0, height: 1.0))
+                if case .animateOut = stateTransition {
+                    // The point the menu was laid out against (moved with the menu below), not the pointer's.
+                    contentRect.origin.y = self.contentRectDebugNode.frame.minY
+                }
                 contentParentGlobalFrame = CGRect(origin: CGPoint(x: 0.0, y: contentRect.minY), size: CGSize(width: layout.size.width, height: contentRect.height))
             } else {
                 return
@@ -1157,6 +1162,13 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 )
             }
             
+            // A menu opened at a point keeps below the reaction bar. ReactionContextNode keeps the bar the top inset + 11pt
+            // + the left safe inset from the top; contentTopInset leaves out the left inset.
+            var pointMenuMinY = contentTopInset
+            if case .location = self.source, self.reactionContextNode != nil {
+                pointMenuMinY += layout.safeInsets.left
+            }
+            
             let actionsConstrainedHeight: CGFloat
             if let actionsPositionLock = self.actionsStackNode.topPositionLock {
                 actionsConstrainedHeight = layout.size.height - bottomInset - layout.intrinsicInsets.bottom - actionsPositionLock
@@ -1169,6 +1181,8 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             } else {
                 if case let .reference(reference) = self.source, reference.keepInPlace {
                     actionsConstrainedHeight = layout.size.height - contentRect.maxY - contentActionsSpacing - bottomInset - layout.intrinsicInsets.bottom
+                } else if case .location = self.source {
+                    actionsConstrainedHeight = layout.size.height - pointMenuMinY - contentRect.height - contentActionsSpacing - bottomInset - layout.intrinsicInsets.bottom
                 } else {
                     actionsConstrainedHeight = layout.size.height - contentTopInset - contentRect.height - contentActionsSpacing - bottomInset - layout.intrinsicInsets.bottom
                 }
@@ -1194,9 +1208,15 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             )
             self.additionalActionsStackNode.isHidden = additionalActionsSize.height.isZero
             
+            var mainActionsConstrainedHeight = actionsConstrainedHeight
+            if case .location = self.source, additionalActionsSize.height > 0.0 {
+                // The additional actions stack above the menu, in the same room below the reaction bar.
+                mainActionsConstrainedHeight -= additionalActionsSize.height + 10.0
+            }
+            
             let actionsSize = self.actionsStackNode.update(
                 presentationData: presentationData,
-                constrainedSize: CGSize(width: layout.size.width, height: actionsConstrainedHeight),
+                constrainedSize: CGSize(width: layout.size.width, height: mainActionsConstrainedHeight),
                 presentation: actionsStackPresentation,
                 transition: transition
             )
@@ -1221,6 +1241,11 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     contentRect.origin.y = currentReactionsPositionLock + reactionContextNode.contentHeight + 18.0 + reactionContextNode.visibleExtensionDistance
                 } else if let topPositionLock = self.actionsStackNode.topPositionLock {
                     contentRect.origin.y = topPositionLock - contentActionsSpacing - contentRect.height
+                } else if case .location = self.source {
+                    // The reaction bar is not in the scroller: a menu running past the bottom, which the scroller
+                    // brought up into view, ended under the bar left at the pointer. Move the point with the menu.
+                    let menuHeight = actionsSize.height + (additionalActionsSize.height > 0.0 ? additionalActionsSize.height + 10.0 : 0.0)
+                    contentRect.origin.y = contextMenuPointAnchorY(pointY: contentRect.minY, menuHeight: menuHeight, spacing: contentActionsSpacing, minY: pointMenuMinY, maxY: layout.size.height - bottomInset - layout.intrinsicInsets.bottom)
                 } else if keepInPlace {
                 } else {
                     if contentRect.minY < contentTopInset {
@@ -1900,7 +1925,9 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                     self.clippingNode.layer.animateFrame(from: CGRect(origin: CGPoint(), size: layout.size), to: CGRect(origin: CGPoint(x: 0.0, y: putBackInfo.contentAreaInScreenSpace.minY), size: CGSize(width: layout.size.width, height: putBackInfo.contentAreaInScreenSpace.height)), duration: duration, timingFunction: timingFunction, removeOnCompletion: false)
                     self.clippingNode.layer.animateBoundsOriginYAdditive(from: 0.0, to: putBackInfo.contentAreaInScreenSpace.minY, duration: duration, timingFunction: timingFunction, removeOnCompletion: false)
                     
-                    currentContentScreenFrame = CGRect(origin: putBackInfo.location, size: CGSize(width: 1.0, height: 1.0))
+                    // The point the menu opened from: the pointer's, moved with the menu where it did not fit, so the
+                    // menu and the reaction bar shrink back to where they grew from rather than across each other.
+                    currentContentScreenFrame = convertFrame(contentRect, from: self.scrollNode.view, to: self.view)
                 } else {
                     return
                 }
