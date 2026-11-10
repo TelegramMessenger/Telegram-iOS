@@ -5914,6 +5914,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         self.clipsToBounds = true
         if self.skipFadeout {
             self.skipFadeout = false
+        } else if self.animateRevealOptionsOutForRemoval() {
+            // An open row leaves sideways, as an archived one does: a full swipe on Read in a folder of unread chats.
         } else {
             self.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.2, removeOnCompletion: false)
         }

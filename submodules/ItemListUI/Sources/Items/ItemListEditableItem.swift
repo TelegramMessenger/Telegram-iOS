@@ -107,6 +107,7 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
     private var hapticFeedback: HapticFeedback?
     
     private var allowAnyDirection = false
+    private var isInRevealHierarchy = false
 
     public var isDisplayingRevealedOptions: Bool {
         return self.isRevealOptionsActive
@@ -376,15 +377,50 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         super.reuse()
     }
 
+    override open func didEnterHierarchy() {
+        super.didEnterHierarchy()
+        self.revealHierarchyEntered()
+    }
+
     override open func didExitHierarchy() {
         super.didExitHierarchy()
-        // The list reinserts a row it is removing, which must not cut the row's fill short. The host still hears of the
-        // close now: the row may be gone before the fill ends, and undoing its removal would bring it back open.
+        self.revealHierarchyExited()
+    }
+
+    func revealHierarchyEntered() {
+        self.isInRevealHierarchy = true
+    }
+
+    func revealHierarchyExited() {
+        self.isInRevealHierarchy = false
+        // The list reinserts a row it is removing, which must not cut the row's fill short, nor close an open row before
+        // it leaves (`animateRevealOptionsOutForRemoval`). The host still hears of the close now: the row may be gone
+        // before its animation ends, and undoing its removal would bring it back open.
         if self.motion.state == .filling {
             self.revealOptionsInteractivelyClosed()
+        } else if self.isRevealOptionsActive && self.motion.wantsOpen {
+            self.revealOptionsInteractivelyClosed()
+            // The list puts the row back within the same turn of the main queue; one that is still out then closes.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isInRevealHierarchy, self.motion.state != .filling else {
+                    return
+                }
+                self.resetRevealInteraction(notify: false)
+            }
         } else {
             self.resetRevealInteraction(notify: true)
         }
+    }
+
+    /// For the host's `animateRemoved`: a row the list removes while its options are open (the action took it out of the
+    /// list, as Read does in a folder of unread chats) leaves sideways, as a fill does, instead of closing first. False,
+    /// doing nothing, for a row that is not open.
+    public func animateRevealOptionsOutForRemoval() -> Bool {
+        guard self.motion.state != .filling, self.isRevealOptionsActive, self.motion.wantsOpen, self.activeRevealNode != nil else {
+            return false
+        }
+        self.animateRevealOptionsFill()
+        return true
     }
 
     private var activeRevealNode: ItemListRevealOptionsNode? {
