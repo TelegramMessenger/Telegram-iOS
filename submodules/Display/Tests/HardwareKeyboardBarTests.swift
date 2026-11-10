@@ -149,4 +149,21 @@ final class HardwareKeyboardBarTests: XCTestCase {
         state.keyboardFrameTaken(isHardwareKeyboardBar: true, inputHeight: 0.0)
         XCTAssertFalse(state.keyboardWillHide())
     }
+
+    func test_tablet_barPostedAgainAtTheAppliedHeight_reappliesTheLayout() {
+        // #219, the chat pane under the bar: the screen a navigation container shows while a keyboard is up is laid out
+        // without the input height, which it gets with the window's next layout. Focusing its field posts the bar's
+        // frame, but at the height the window already has, so without a layout pass of its own it stayed under the bar.
+        XCTAssertTrue(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: true, inputHeight: 68.5, currentInputHeight: 68.5))
+    }
+
+    func test_tablet_barAtANewHeight_isAnOrdinaryUpdate() {
+        XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: true, inputHeight: 68.5, currentInputHeight: nil))
+        XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: true, inputHeight: 68.5, currentInputHeight: 337.0))
+    }
+
+    func test_softwareKeyboardOrNoBar_atTheAppliedHeight_reappliesNothing() {
+        XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: false, inputHeight: 337.0, currentInputHeight: 337.0))
+        XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: true, inputHeight: 0.0, currentInputHeight: nil))
+    }
 }

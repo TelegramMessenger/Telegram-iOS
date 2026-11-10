@@ -262,6 +262,15 @@ struct HardwareKeyboardBarInputHeight {
     }
 }
 
+// Whether a keyboard frame posts the hardware-keyboard bar again at the input height the window already has, so that
+// Window1 lays its screens out again although its layout is unchanged (#219). A navigation container lays a screen it shows
+// while a keyboard is up out without the input height (the keyboard then belongs to the screen leaving) until the
+// window's next layout: a chat opened in the split view's pane while the bar was up, whose field then took the focus, got
+// no layout pass and stayed under the bar, while the chat list's tab bar sat above it.
+func hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: Bool, inputHeight: CGFloat, currentInputHeight: CGFloat?) -> Bool {
+    return isHardwareKeyboardBar && inputHeight > 0.0 && currentInputHeight == inputHeight
+}
+
 private var keyboardFrameLogger: ((() -> String) -> Void)?
 
 // The keyboard frames Window1 receives, for the app's log (Logger, written only while logging is enabled).
@@ -487,6 +496,8 @@ public class Window1 {
     // that sequence's release dismisses the keyboard.
     private var dismissedKeyboardByCurrentGestureValue = false
     private var hardwareKeyboardBarInputHeight = HardwareKeyboardBarInputHeight()
+    // The next layout commit passes the layout down even if it is unchanged (`hardwareKeyboardBarReappliesInputHeight`).
+    private var reappliesContainerLayout = false
     
     private let presentationContext: PresentationContext
     private let overlayPresentationContext: GlobalOverlayPresentationContext
@@ -870,6 +881,7 @@ public class Window1 {
                     keyboardHeight = 0.0
                 }
                 
+                var reappliesLayout = false
                 if let keyboardFrameEnd = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
                     let screenBounds = (notification.object as? UIScreen)?.bounds ?? UIScreen.main.bounds
                     let firstResponder = getFirstResponderAndAccessoryHeight(strongSelf.hostView.eventView).0
@@ -879,6 +891,7 @@ public class Window1 {
                         keyboardHeight = 0.0
                     }
                     strongSelf.hardwareKeyboardBarInputHeight.keyboardFrameTaken(isHardwareKeyboardBar: isBar, inputHeight: keyboardHeight)
+                    reappliesLayout = hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: isBar, inputHeight: keyboardHeight, currentInputHeight: (strongSelf.updatingLayout?.layout ?? strongSelf.windowLayout).inputHeight)
                     let windowSize = strongSelf.windowLayout.size
                     let inputHeight = keyboardHeight
                     keyboardFrameLog(keyboardFrameLogLine(name: notification.name.rawValue, keyboardFrame: keyboardFrameEnd, screenBounds: screenBounds, windowSize: windowSize, isHardwareKeyboardBar: isBar, inputHeight: inputHeight))
@@ -910,6 +923,10 @@ public class Window1 {
                 }
                 
                 strongSelf.updateLayout { $0.update(inputHeight: keyboardHeight.isLessThanOrEqualTo(0.0) ? nil : keyboardHeight, transition: transition, overrideTransition: false) }
+                if reappliesLayout {
+                    keyboardFrameLog("\(notification.name.rawValue) reapplies inputHeight=\(keyboardHeight)")
+                    strongSelf.reapplyContainerLayout(transition: transition)
+                }
             }
         })
         self.keyboardWillHideObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: nil, using: { [weak self] notification in
@@ -1536,10 +1553,21 @@ public class Window1 {
     
     private var isFirstLayout = true
     
+    // Passes the window's layout down again with the next commit, also when it is unchanged.
+    private func reapplyContainerLayout(transition: ContainedViewLayoutTransition) {
+        self.reappliesContainerLayout = true
+        if self.updatingLayout == nil {
+            self.updatingLayout = UpdatingLayout(layout: self.windowLayout, transition: transition)
+        }
+        self.hostView.eventView.setNeedsLayout()
+    }
+    
     private func commitUpdatingLayout() {
         if let updatingLayout = self.updatingLayout {
             self.updatingLayout = nil
-            if updatingLayout.layout != self.windowLayout || self.isFirstLayout {
+            let reapplies = self.reappliesContainerLayout
+            self.reappliesContainerLayout = false
+            if updatingLayout.layout != self.windowLayout || self.isFirstLayout || reapplies {
                 self.isFirstLayout = false
                 
                 let boundsSize = updatingLayout.layout.size
@@ -1576,7 +1604,7 @@ public class Window1 {
                 self.windowLayout = WindowLayout(size: updatingLayout.layout.size, metrics: layoutMetricsForWindowSize(size: updatingLayout.layout.size, orientation: updatingLayout.layout.metrics.orientation), statusBarHeight: statusBarHeight, forceInCallStatusBarText: updatingLayout.layout.forceInCallStatusBarText, inputHeight: updatingLayout.layout.inputHeight, reservedArea: updatingLayout.layout.reservedArea, onScreenNavigationHeight: windowOnScreenNavigationHeight(hostView: self.hostView, deviceMetrics: self.deviceMetrics, isLandscape: isLandscape), upperKeyboardInputPositionBound: updatingLayout.layout.upperKeyboardInputPositionBound, inVoiceOver: updatingLayout.layout.inVoiceOver)
                 
                 let childLayout = containedLayoutForWindowLayout(self.windowLayout, deviceMetrics: self.deviceMetrics)
-                let childLayoutUpdated = self.updatedContainerLayout != childLayout
+                let childLayoutUpdated = self.updatedContainerLayout != childLayout || reapplies
                 self.updatedContainerLayout = childLayout
                 
                 if childLayoutUpdated {
