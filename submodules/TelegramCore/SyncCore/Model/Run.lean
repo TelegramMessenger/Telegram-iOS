@@ -32,10 +32,11 @@ def Rng.below (r : Rng) (n : Nat) : Drawn :=
   { drawn with value := if n == 0 then 0 else drawn.value % n }
 
 /-- The first enabled quiescent step, in the order: the views' unwatching (a watched channel polls for ever), perform,
-deliver, answer, fire, the account reset's answer and write, the extension's running poll, the channel machine's work,
-push, session reset, launch; last, opening a channel that is behind. -/
+deliver, answer, fire, the account reset's answer and write, a first launch's, the extension's running poll, the channel
+machine's work, push, session reset, launch; last, opening a channel that is behind. -/
 def World.quiescentChoice? (w : World) : Option Choice :=
-  [Choice.unwatch 0, .perform 0, .deliver 0, .answer 0, .fire 0, .answerAccountReset 0, .commitAccountReset 0, .extPerform 0,
+  [Choice.unwatch 0, .perform 0, .deliver 0, .answer 0, .fire 0, .answerAccountReset 0, .commitAccountReset 0,
+    .answerFirstPages 0, .commitFirstLaunch 0, .extPerform 0,
     .extDeliver 0, .extAnswer 0, .extFire 0, .chPerform 0, .chDeliver 0, .chAnswer 0, .chFire 0, .deliverPush 0,
     .chDeliverPush 0, .deliverReset, .launch].find? (fun c => (w.next c).isSome) |>.orElse fun _ =>
     (w.server.shape.channels.map Choice.openChannel).find? fun c => (w.next c).isSome
@@ -71,7 +72,7 @@ def World.mutations (w : World) : List Mutation :=
 /-- How often each kind of transition is picked while enabled (`Choice.kind` order). -/
 def kindWeights : List Nat :=
   [25, 3, 4, 15, 5, 20, 10, 3, 20, 10, 1, 30, 10, 10, 3, 2, 15, 8, 2, 15, 8, 3, 2, 2, 1, 2,
-    2, 3, 15, 20, 10, 3, 20, 10, 3, 3, 1, 1, 2]
+    2, 3, 15, 20, 10, 3, 20, 10, 3, 3, 1, 1, 2, 20, 10]
 
 /-- How many choices of `kind` there are (0 when it is not enabled). -/
 def World.choicesOf (w : World) (kind : Nat) : Nat :=
@@ -105,7 +106,9 @@ def World.choicesOf (w : World) (kind : Nat) : Nat :=
   | 35 => w.chan.watches.length
   | 36 => (w.server.shape.channels.filter (!w.chan.left.contains ·)).length
   | 37 => w.chan.left.length
-  | 38 => (w.server.shape.channels.filter w.channelBehind).length
+  | 38 => if w.chan.core.isSome then (w.server.shape.channels.filter w.channelBehind).length else 0
+  | 39 => w.firstLaunches.length
+  | 40 => w.firstLaunchAnswers.length
   | _ => if w.core.isSome then 1 else 0
 
 def choiceOf (w : World) (kind index : Nat) : Choice :=
@@ -148,6 +151,8 @@ def choiceOf (w : World) (kind index : Nat) : Choice :=
   | 36 => .leave ((w.server.shape.channels.filter (!w.chan.left.contains ·)).getD index 0)
   | 37 => .rejoin (w.chan.left.getD index 0)
   | 38 => .openChannel ((w.server.shape.channels.filter w.channelBehind).getD index 0)
+  | 39 => .answerFirstPages index
+  | 40 => .commitFirstLaunch index
   | _ => .addPrebuilt
 
 /-- The kind whose weight range holds `target`, among the enabled kinds. -/
@@ -201,7 +206,8 @@ def RunState.advance (r : RunState) : RunState :=
   let stepped := r.world.randomStep r.rng
   { world := stepped.world, rng := stepped.rng,
     agreed := r.agreed && agreesB stepped.world.store stepped.world.server &&
-      channelsAgreeB stepped.world.store stepped.world.server stepped.world.chan.left,
+      channelsAgreeB stepped.world.store stepped.world.server stepped.world.chan.left &&
+      (stepped.world.store.state.isSome || FreshStore.b stepped.world.store),
     monotone := r.monotone && (decide (r.world.store.pts ≤ stepped.world.store.pts) || stepped.kind == 13),
     counts := r.counts.modify stepped.kind (· + 1),
     requests := r.requests + (if stepped.world.requests.length > r.world.requests.length then 1 else 0) }
@@ -213,10 +219,16 @@ def RunState.run : Nat → RunState → RunState
 /-- The run's `pts_total_limit`: 2 to 6 for one seed in three, none for the others. -/
 def drawnPtsTotalLimit (seed : Nat) : Option Nat := if seed % 3 == 1 then some (2 + seed / 3 % 5) else none
 
-/-- A seeded random session of `steps` transitions from the shape's initial world, then quiescence. -/
+/-- The run's first world: a fresh login's (M8a) for an even seed, with a reset page of 1 to 3 chats, so that a first
+launch's and an account reset's page leave chats out; the shape's initial world otherwise. -/
+def runStart (seed : Nat) (shape : Shape) (limits : Limits) : World :=
+  if seed % 2 == 0 then World.fresh shape 1700000000 limits {} (drawnPtsTotalLimit seed) (1 + seed / 2 % 3)
+  else World.initial shape 1700000000 limits {} (drawnPtsTotalLimit seed)
+
+/-- A seeded random session of `steps` transitions from the run's first world, then quiescence. -/
 def worldRun (seed steps : Nat) (shape : Shape) (limits : Limits) : WorldRunSummary :=
   let start : RunState :=
-    { world := World.initial shape 1700000000 limits {} (drawnPtsTotalLimit seed), rng := { state := seed.toUInt64 },
+    { world := runStart seed shape limits, rng := { state := seed.toUInt64 },
       agreed := true,
       monotone := true, counts := Array.replicate Choice.kinds 0, requests := 0 }
   let ran := RunState.run steps start

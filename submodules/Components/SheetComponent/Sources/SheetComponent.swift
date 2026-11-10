@@ -471,8 +471,8 @@ public final class SheetComponent<ChildEnvironmentType: Sendable & Equatable>: C
                         
             transition.setFrame(view: self.dimView, frame: CGRect(origin: CGPoint(), size: availableSize), completion: nil)
             
-            // Beside iPhone Duo's side strip in landscape the sheet keeps to the band between the side insets, clear
-            // of the strip and its corner block, and its content's environment has no side insets to keep.
+            // Beside iPhone Duo's side strip in landscape the sheet keeps clear of the strip and its corner block, and
+            // as far from the other edge, centred on the screen; its content's environment has no side insets to keep.
             var sheetMinX: CGFloat = 0.0
             var sheetWidth = availableSize.width
             let contentEnvironment: ChildEnvironmentType

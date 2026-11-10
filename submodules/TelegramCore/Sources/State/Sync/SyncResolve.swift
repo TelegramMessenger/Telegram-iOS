@@ -412,19 +412,7 @@ func storeFetchedForumThreads(transaction: Transaction, accountPeerId: PeerId, r
 }
 
 func resolveForumThreads(accountPeerId: PeerId, postbox: Postbox, source: FetchMessageHistoryHoleSource, fetchedChatList: FetchedChatList) -> Signal<FetchedChatList, NoError> {
-    var forumThreadIds = Set<PeerAndBoundThreadId>()
-    
-    for message in fetchedChatList.storeMessages {
-        if let threadId = message.threadId {
-            // `get` also covers `users`, where the chat list's users (bots with topics among them) are.
-            let peer = fetchedChatList.peers.get(message.id.peerId)
-            if let channel = peer as? TelegramChannel, case .group = channel.info, (channel.flags.contains(.isForum) || channel.flags.contains(.isMonoforum)) {
-                forumThreadIds.insert(PeerAndBoundThreadId(peerId: message.id.peerId, threadId: threadId))
-            } else if let user = peer as? TelegramUser, let botInfo = user.botInfo, botInfo.flags.contains(.hasForum) {
-                forumThreadIds.insert(PeerAndBoundThreadId(peerId: message.id.peerId, threadId: threadId))
-            }
-        }
-    }
+    let forumThreadIds = fetchedChatList.forumThreadIds
     
     if forumThreadIds.isEmpty {
         return .single(fetchedChatList)

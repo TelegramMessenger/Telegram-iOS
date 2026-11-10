@@ -14,9 +14,13 @@ namespace litehtml
         ~el_before_after_base() override; // Telegram (VENDOR.md edit 19)
         // Telegram (VENDOR.md edit 78): whether its content holds counter() or counters().
         bool reads_counters() const { return m_reads_counters; }
+        // Telegram (VENDOR.md edit 115): what its last content declaration asked for, before a cap cut it: each text
+        // add_text was handed (attr(), counter() and counters() resolved) and each function, in order.
+        const std::string& requested_content() const { return m_requested_content; }
 
       private:
         bool               m_reads_counters = false;
+        std::string        m_requested_content; // edit 115
         void               add_text(const std::string& txt);
         void               add_function(const std::string& fnc, const std::string& params);
         static std::string convert_escape(const char* txt);

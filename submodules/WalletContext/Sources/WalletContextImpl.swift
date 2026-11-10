@@ -40,6 +40,7 @@ actor WalletContextImpl {
         let request: PreparedEngineTransfer
         var sessionId: UUID? = nil
         var allowsGasless: Bool = true
+        var gaslessMessage: SendMessage? = nil
         var isGiftDeposit: Bool = false
     }
 

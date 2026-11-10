@@ -120,6 +120,14 @@ namespace litehtml
             return true;
         }
 
+        // Telegram (VENDOR.md edit 99): each property holding a var() not yet substituted, with its tokens.
+        template <class F> void for_each_var_property(F f) const
+        {
+            for(const auto& p : m_properties)
+                if(p.second.m_has_var)
+                    f(p.first, p.second.template get<css_token_vector>());
+        }
+
         bool has_var_property() const
         {
             for(const auto& p : m_properties)

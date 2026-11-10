@@ -17,7 +17,8 @@ public extension InstantPage {
             isComplete: self.isComplete,
             rtl: self.rtl,
             url: self.url,
-            views: self.views
+            views: self.views,
+            noAnimatePaths: self.noAnimatePaths
         )
     }
 }

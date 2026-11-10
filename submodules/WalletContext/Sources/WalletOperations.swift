@@ -593,13 +593,14 @@ public extension WalletContext {
             }
         ) { impl, operationId in
             let message = try walletStarGiftOfferMessage(offer.message)
+            let gaslessMessage = try offer.gaslessMessage.map(walletStarGiftOfferMessage)
             let now = Int64(currentWalletTimestamp())
             let expiry = min(Int64(offer.expiresAt), now + 300)
             guard expiry > now else { throw WalletError.preparedTransferExpired }
             return try await impl.prepareGiftContractTransfer(
                 collectible: nil, message: message, amount: offer.message.value,
                 expiration: .exact(unixTimestamp: UInt64(expiry)), allowsGasless: false,
-                walletAddress: walletAddress, operationId: operationId
+                walletAddress: walletAddress, operationId: operationId, gaslessMessage: gaslessMessage
             )
         }
     }
@@ -1984,7 +1985,8 @@ extension WalletContextImpl {
         expiration: SendExpiration,
         allowsGasless: Bool,
         walletAddress: String?,
-        operationId: UUID
+        operationId: UUID,
+        gaslessMessage: SendMessage? = nil
     ) async throws -> PreparedTransfer {
         return try await self.performOperation(.preparingTransfer, operationId: operationId) {
             guard case let .wallet(info) = self.currentState.phase, info.canSign else {
@@ -2005,25 +2007,47 @@ extension WalletContextImpl {
                                        body: message.body, bounce: message.bounce, stateInit: message.stateInit)]
             ) : intent
             let activationGeneration = self.activationGeneration
-            let preview: SendPreview
+            let fee: Int64
+            let validUntil: UInt64
             do {
-                preview = try await self.runtime.previewSend(intent: previewIntent)
-            } catch {
-                // Right after a send (a re-listing follows a cancellation) the seqno may not have advanced yet.
-                try Task.checkCancellation()
-                guard !self.isShutdown, self.activationGeneration == activationGeneration else { throw WalletError.unavailable }
-                guard walletPreviewNeedsSeqnoRetry(error) else { throw error }
-                self.logger.log("event=wallet_preview_seqno_retry operation_id=\(operationId.uuidString.lowercased()) error_code=133 retry_delay_ms=1000")
-                try await Task.sleep(nanoseconds: 1_000_000_000)
-                try Task.checkCancellation()
-                guard !self.isShutdown, self.activationGeneration == activationGeneration else { throw WalletError.unavailable }
-                preview = try await self.runtime.previewSend(intent: previewIntent)
+                let preview: SendPreview
+                do {
+                    preview = try await self.runtime.previewSend(intent: previewIntent)
+                } catch {
+                    // Right after a send (a re-listing follows a cancellation) the seqno may not have advanced yet.
+                    try Task.checkCancellation()
+                    guard !self.isShutdown, self.activationGeneration == activationGeneration else { throw WalletError.unavailable }
+                    guard walletPreviewNeedsSeqnoRetry(error) else { throw error }
+                    self.logger.log("event=wallet_preview_seqno_retry operation_id=\(operationId.uuidString.lowercased()) error_code=133 retry_delay_ms=1000")
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    try Task.checkCancellation()
+                    guard !self.isShutdown, self.activationGeneration == activationGeneration else { throw WalletError.unavailable }
+                    preview = try await self.runtime.previewSend(intent: previewIntent)
+                }
+                guard !preview.emulation.isIncomplete else { throw WalletError.previewIncomplete }
+                guard let previewFee = Int64(preview.emulation.walletFeesNanograms) else { throw WalletError.previewFailed }
+                fee = previewFee
+                validUntil = preview.validUntil
+            } catch let error as WalletClientError {
+                guard WalletContext.useWalletTransferApi, let gaslessMessage,
+                      case let .exact(unixTimestamp) = expiration,
+                      case let .exactWithMode(nanograms, _) = gaslessMessage.amount,
+                      let gaslessAmount = UInt64(nanograms) else { throw error }
+                let available: String
+                switch error {
+                case let .InsufficientBalance(availableNanograms, _),
+                     let .InsufficientBalanceForFees(availableNanograms, _, _):
+                    available = availableNanograms
+                default:
+                    throw error
+                }
+                guard let balance = UInt64(available), gaslessAmount <= balance else { throw error }
+                fee = 0
+                validUntil = unixTimestamp
             }
             try Task.checkCancellation()
             guard !self.isShutdown, self.activationGeneration == activationGeneration else { throw WalletError.unavailable }
-            guard !preview.emulation.isIncomplete else { throw WalletError.previewIncomplete }
-            guard let fee = Int64(preview.emulation.walletFeesNanograms) else { throw WalletError.previewFailed }
-            if let balance = self.currentState.balance.currentValue {
+            if gaslessMessage == nil, let balance = self.currentState.balance.currentValue {
                 if feesAreCovered {
                     if amount > balance {
                         throw WalletError.insufficientBalance(required: amount)
@@ -2040,13 +2064,14 @@ extension WalletContextImpl {
                 comment: nil,
                 collectible: collectible,
                 fee: fee,
-                expiresAt: Int32(clamping: preview.validUntil)
+                expiresAt: Int32(clamping: validUntil)
             )
             self.preparedTransfers[transfer.id] = PreparedEngineTransferRecord(
                 walletAddress: info.address,
                 transfer: transfer,
                 request: .send(intent),
-                allowsGasless: allowsGasless
+                allowsGasless: allowsGasless,
+                gaslessMessage: gaslessMessage
             )
             self.removeExpiredPreparedTransfers()
             return transfer
@@ -2226,7 +2251,8 @@ extension WalletContextImpl {
                     minimumSeqno: minimumSeqno,
                     pendingRegistration: registration?.registration,
                     registrationSession: registration?.session,
-                    allowsGasless: record.allowsGasless
+                    allowsGasless: record.allowsGasless,
+                    gaslessMessage: record.gaslessMessage
                 )
                 if let recipientPeerId, prepared.collectible == nil {
                     self.transferRecipientPeerIds[prepared.id] = recipientPeerId

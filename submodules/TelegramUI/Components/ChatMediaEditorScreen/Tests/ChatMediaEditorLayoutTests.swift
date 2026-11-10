@@ -1,5 +1,6 @@
 import XCTest
 import UIKit
+import Display
 import ChatMediaEditorScreen
 
 final class ChatMediaEditorLayoutTests: XCTestCase {
@@ -127,11 +128,24 @@ final class ChatMediaEditorLayoutTests: XCTestCase {
         XCTAssertEqual(layout.toolbarFrame, CGRect(x: 0.0, y: 669.0 - 20.0 - 49.0, width: 951.0, height: 49.0))
 
         let header = chatMediaEditorVideoHeaderFrame(size: size, toolbarMinY: layout.toolbarFrame.minY, captionBaseHeight: 52.0)
-        let scrubber = chatMediaEditorScrubberFrame(size: size, safeInsets: insets, headerFrame: header, scrubberHeight: 44.0)
+        let corners = ContainerViewLayoutCorners(topLeft: nil, topRight: statusBlock.size, bottomLeft: nil, bottomRight: nil)
+        let scrubber = chatMediaEditorScrubberFrame(size: size, safeInsets: insets, headerFrame: header, scrubberHeight: 44.0, reservedCorners: corners)
         XCTAssertGreaterThan(scrubber.minY, size.height / 2.0)
         XCTAssertLessThan(scrubber.maxY, layout.toolbarFrame.minY)
+        // The trimmer's row is far below the status corner: it spans the strip, as the toolbar below it does (#174).
         XCTAssertEqual(scrubber.minX, 9.0)
-        XCTAssertEqual(scrubber.maxX, 951.0 - 84.0 - 9.0)
+        XCTAssertEqual(scrubber.maxX, 951.0 - 9.0)
+        XCTAssertFalse(scrubber.intersects(statusBlock))
+
+        // Without corner blocks (a side inset of another cause) it keeps the safe insets, as before.
+        let plain = chatMediaEditorScrubberFrame(size: size, safeInsets: insets, headerFrame: header, scrubberHeight: 44.0)
+        XCTAssertEqual(plain.maxX, 951.0 - 84.0 - 9.0)
+
+        // The Edit Cover button above it stays on its axis.
+        let coverButton = chatMediaEditorCoverButtonFrame(size: size, safeInsets: insets, headerFrame: header, buttonWidth: 120.0, reservedCorners: corners)
+        XCTAssertEqual(coverButton.midX, scrubber.midX, accuracy: 0.5)
+        let plainCoverButton = chatMediaEditorCoverButtonFrame(size: size, safeInsets: insets, headerFrame: header, buttonWidth: 120.0)
+        XCTAssertEqual(plainCoverButton.midX, plain.midX, accuracy: 0.5)
 
         let check = chatMediaEditorCheckButtonFrame(size: size, safeInsets: insets)
         XCTAssertFalse(check.intersects(statusBlock))

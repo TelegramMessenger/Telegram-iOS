@@ -1280,6 +1280,39 @@ func updateChatListFiltersState(transaction: Transaction, _ f: (ChatListFiltersS
     return result ?? .default
 }
 
+/// The account's folders a first launch's batch carried (M8b; the owner, 2026-11-10: "First load the folder tabs in
+/// that batch"), so the chat list's folder tabs show with its first page.
+struct FirstLaunchFolders {
+    let filters: [ChatListFilter]
+    let displayTags: Bool
+
+    init(_ answer: Api.messages.DialogFilters) {
+        switch answer {
+        case let .dialogFilters(data):
+            self.filters = data.filters.map(ChatListFilter.init(apiFilter:))
+            self.displayTags = (data.flags & (1 << 0)) != 0
+        }
+    }
+}
+
+/// Stores a first launch's folders in its write's transaction, as the folders' sync stores an answer into a store that
+/// never synced them (`synchronizeChatListFilters`: the server's folders, and the same as the stored base). A store
+/// that synced them, or has folders of its own, is left to that sync, which merges against its base. The peers the
+/// folders name are not resolved first: the folders' sync, which still runs, does it.
+func storeFirstLaunchFolders(transaction: Transaction, _ folders: FirstLaunchFolders) {
+    let _ = updateChatListFiltersState(transaction: transaction, { state in
+        guard state.remoteFilters == nil, state.filters.isEmpty else {
+            return state
+        }
+        var state = state
+        state.filters = folders.filters
+        state.remoteFilters = folders.filters
+        state.displayTags = folders.displayTags
+        state.remoteDisplayTags = folders.displayTags
+        return state
+    })
+}
+
 public struct ChatListFeaturedFilter: Codable, Equatable {
     public var title: ChatFolderTitle
     public var description: String

@@ -635,6 +635,19 @@ func moveReplyMessageToAnotherChat(selfController: ChatControllerImpl, replySubj
                 suggestedPeers.append(.user(author))
             }
             
+            // Replying to a post of a channel with direct messages: anyone but its admins is offered the channel's
+            // direct-messages chat first.
+            var channelDirectMessages: (channel: EnginePeer, monoforum: EnginePeer)?
+            if case let .channel(channel) = await selfController.context.engine.data.get(
+                TelegramEngine.EngineData.Item.Peer.Peer(id: replySubject.messageId.peerId)
+            ).get(), case let .broadcast(info) = channel.info, info.flags.contains(.hasMonoforum), let linkedMonoforumId = channel.linkedMonoforumId, channel.adminRights == nil, !channel.flags.contains(.isCreator) {
+                if let monoforum = await selfController.context.engine.data.get(
+                    TelegramEngine.EngineData.Item.Peer.Peer(id: linkedMonoforumId)
+                ).get() {
+                    channelDirectMessages = (.channel(channel), monoforum)
+                }
+            }
+            
             let controller = selfController.context.sharedContext.makePeerSelectionController(PeerSelectionControllerParams(
                 context: selfController.context,
                 updatedPresentationData: selfController.updatedPresentationData,
@@ -647,7 +660,8 @@ func moveReplyMessageToAnotherChat(selfController: ChatControllerImpl, replySubj
                 multipleSelection: false,
                 forwardedMessageIds: [],
                 selectForumThreads: true,
-                suggestedPeers: suggestedPeers
+                suggestedPeers: suggestedPeers,
+                channelDirectMessages: channelDirectMessages
             ))
             let context = selfController.context
             attemptSelectionImpl = { [weak selfController, weak controller] peer, reason in

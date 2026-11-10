@@ -520,6 +520,17 @@ void Runtime::stopForPaint(const std::string& reason, std::string_view code) {
     m_paintStopped = true;
 }
 
+void Runtime::stopForLayout(const std::string& reason) {
+    if (m_stopReason != StopReason::None) {
+        return;
+    }
+    try {
+        this->host().diagnostic("layout-limit", reason);
+    } catch (...) {
+    }
+    this->stopForLimit(reason);
+}
+
 void Runtime::stopForLayoutQueries() {
     const std::string_view hit = this->queryLimitHit();
     if (m_stopReason == StopReason::None && !hit.empty()) {

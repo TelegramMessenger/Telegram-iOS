@@ -73,8 +73,13 @@ swift_library(
     srcs = glob(["Tests/*.swift"]),
     deps = [
         ":ShareScreen",
+        "//submodules/AccountContext",
         "//submodules/TelegramCore",
         "//submodules/SSignalKit/SwiftSignalKit",
+        "//submodules/Display",
+        "//submodules/ComponentFlow",
+        "//submodules/TelegramPresentationData",
+        "//submodules/Components/ResizableSheetComponent",
     ],
 )
 

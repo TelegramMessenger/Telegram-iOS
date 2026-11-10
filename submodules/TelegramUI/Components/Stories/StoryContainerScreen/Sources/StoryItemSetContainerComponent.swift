@@ -442,6 +442,36 @@ public final class StoryItemSetContainerComponent: Component {
         UIImage(named: "Stories/PanelGradient")
     }()
     
+    // Whether the story shows the footer panel (views, share, repost, like) under the media.
+    private static func displaysFooterPanel(component: StoryItemSetContainerComponent) -> Bool {
+        let storyItem = component.slice.item.storyItem
+        if case .liveStream = storyItem.media {
+            return false
+        }
+        if case let .channel(channel) = component.slice.effectivePeer {
+            switch channel.info {
+            case .broadcast:
+                return true
+            case .group:
+                var canBypassRestrictions = false
+                if let appliedBoosts = component.slice.additionalPeerData.appliedBoosts, let boostsToUnrestrict = component.slice.additionalPeerData.boostsToUnrestrict {
+                    canBypassRestrictions = appliedBoosts >= boostsToUnrestrict
+                }
+                if let bannedSendText = channel.hasBannedPermission(.banSendText, ignoreDefault: canBypassRestrictions), bannedSendText.1 || component.slice.additionalPeerData.boostsToUnrestrict == nil {
+                    return true
+                }
+                return false
+            }
+        } else if component.slice.effectivePeer.id == component.context.account.peerId {
+            return true
+        } else if storyItem.isPending {
+            return true
+        } else if case let .user(user) = component.slice.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
+            return true
+        }
+        return false
+    }
+    
     enum ViewListDisplayState {
         case hidden
         case half
@@ -1893,39 +1923,15 @@ public final class StoryItemSetContainerComponent: Component {
                         
                         var isChannel = false
                         var canShare = true
-                        var displayFooter = false
+                        let displayFooter = StoryItemSetContainerComponent.displaysFooterPanel(component: component)
                         var displayFooterViews = true
                         if case let .channel(channel) = component.slice.effectivePeer {
                             isChannel = true
                             if channel.addressName == nil {
                                 canShare = false
                             }
-                            switch channel.info {
-                            case .broadcast:
-                                displayFooter = true
-                            case .group:
-                                var canBypassRestrictions = false
-                                if let appliedBoosts = component.slice.additionalPeerData.appliedBoosts, let boostsToUnrestrict = component.slice.additionalPeerData.boostsToUnrestrict {
-                                    canBypassRestrictions = appliedBoosts >= boostsToUnrestrict
-                                }
-                                if let bannedSendText = channel.hasBannedPermission(.banSendText, ignoreDefault: canBypassRestrictions), bannedSendText.1 || component.slice.additionalPeerData.boostsToUnrestrict == nil {
-                                    displayFooter = true
-                                }
-                            }
-                        } else if component.slice.effectivePeer.id == component.context.account.peerId {
-                            if case .liveStream = component.slice.item.storyItem.media {
-                                displayFooter = false
-                            } else {
-                                displayFooter = true
-                            }
-                        } else if component.slice.item.storyItem.isPending {
-                            displayFooter = true
-                        } else if case let .user(user) = component.slice.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
-                            displayFooter = true
+                        } else if component.slice.effectivePeer.id != component.context.account.peerId, !component.slice.item.storyItem.isPending, case let .user(user) = component.slice.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
                             displayFooterViews = false
-                        }
-                        if case .liveStream = component.slice.item.storyItem.media {
-                            displayFooter = false
                         }
                         if component.slice.item.storyItem.isForwardingDisabled {
                             canShare = false
@@ -3548,6 +3554,9 @@ public final class StoryItemSetContainerComponent: Component {
             
             var viewListInset: CGFloat = 0.0
             
+            // The footer panel's area under the media: the view list's collapsed height, less the bottom safe inset.
+            let footerPanelAreaHeight: CGFloat = 60.0 + 1.0
+            
             var inputPanelBottomInset: CGFloat
             let inputPanelIsOverlay: Bool
             if inputHeight == 0.0 {
@@ -3556,6 +3565,13 @@ public final class StoryItemSetContainerComponent: Component {
                     bottomContentInset += 60.0
                 } else if let inputPanelSize {
                     bottomContentInset += inputPanelSize.height
+                } else if StoryItemSetContainerComponent.displaysFooterPanel(component: component) {
+                    // The footer panel is laid out under the media (10pt below it, 44pt tall), and nothing else makes
+                    // room for it when no view list does (a channel's story without stats access): with no bottom
+                    // safe inset (16:9 iPhones) the media took the full height and the footer fell below the screen.
+                    // Reserve the height the view list's collapsed state gives it (`defaultHeight` without a safe
+                    // inset); taller screens have that room below the 9:16 media already.
+                    bottomContentInset = max(bottomContentInset, footerPanelAreaHeight)
                 }
                 inputPanelIsOverlay = false
             } else {
@@ -3574,7 +3590,7 @@ public final class StoryItemSetContainerComponent: Component {
             var maximizedBottomContentHeight: CGFloat = 0.0
             
             let minimizedHeight = max(100.0, availableSize.height - (325.0 + 12.0))
-            let defaultHeight = 60.0 + component.safeInsets.bottom + 1.0
+            let defaultHeight = footerPanelAreaHeight + component.safeInsets.bottom
             
             var validViewListIds: [EngineStoryId] = []
             

@@ -152,6 +152,10 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     public var interceptPeerSelection: ((EnginePeer.Id, Int64?, EngineMessage.Id?) -> Bool)?
     /// Hosted by the chat side list: compact inline rows, an "All Messages" row, a rounded highlight.
     public let isSideList: Bool
+    /// True once the list's rows are laid out: the chat side list slides in only then. Loads the controller's node.
+    public var listContentsReady: Signal<Bool, NoError> {
+        return self.chatListDisplayNode.mainContainerNode.currentItemNode.contentsReady
+    }
     /// Set by the chat side list: its header's More button opens the menu of the chat it lists (`sourceView` is where
     /// the menu grows from).
     public var sideListMoreAction: ((UIView, ContextGesture?) -> Void)?
@@ -2499,12 +2503,11 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 
                 if isPowerSavingEnabled != previousValueValue && previousValueValue != nil && isPowerSavingEnabled {
                     let batteryLevel = UIDevice.current.batteryLevel
-                    if batteryLevel > 0.0 && self.view.window != nil {
+                    if batteryLevel > 0.0 && self.view.window != nil, let percentage = batteryPercentage(level: batteryLevel) {
                         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
-                        let batteryPercentage = Int(batteryLevel * 100.0)
                         
                         self.dismissAllUndoControllers()
-                        self.present(UndoOverlayController(presentationData: presentationData, content: .universal(animation: "lowbattery_30", scale: 1.0, colors: [:], title: presentationData.strings.PowerSaving_AlertEnabledTitle, text: presentationData.strings.PowerSaving_AlertEnabledText("\(batteryPercentage)").string, customUndoText: presentationData.strings.PowerSaving_AlertEnabledAction, timeout: 5.0), elevatedLayout: false, action: { [weak self] action in
+                        self.present(UndoOverlayController(presentationData: presentationData, content: .universal(animation: "lowbattery_30", scale: 1.0, colors: [:], title: presentationData.strings.PowerSaving_AlertEnabledTitle, text: presentationData.strings.PowerSaving_AlertEnabledText("\(percentage)").string, customUndoText: presentationData.strings.PowerSaving_AlertEnabledAction, timeout: 5.0), elevatedLayout: false, action: { [weak self] action in
                             if case .undo = action, let self {
                                 let _ = updateMediaDownloadSettingsInteractively(accountManager: self.context.sharedContext.accountManager, { settings in
                                     var settings = settings

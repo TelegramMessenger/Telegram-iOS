@@ -117,6 +117,8 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     CGPoint _lastVelocity;
     
     bool _processCurrentTouch;
+    // Bumped by -cancelInteraction, so that the lock a cancelled touch commits later does not land after it.
+    NSInteger _interactionId;
     CFAbsoluteTime _lastTouchTime;
     bool _acceptTouchDownAsTouchUp;
     
@@ -953,8 +955,11 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
     {
         _currentTranslation = 0.0f;
         
+        NSInteger interactionId = _interactionId;
         TGDispatchAfter(1.0, dispatch_get_main_queue(), ^
         {
+            if (_interactionId != interactionId)
+                return;
             [self _commitLocked];
         });
     }
@@ -1189,6 +1194,18 @@ static const CGFloat outerCircleMinScale = innerCircleRadius / outerCircleRadius
 - (void)reset {
     _targetTranslation = 0.0;
     [self updateOverlay];
+}
+
+- (void)cancelInteraction {
+    _interactionId += 1;
+    _processCurrentTouch = false;
+    _acceptTouchDownAsTouchUp = false;
+    _locked = false;
+    _targetTranslation = 0.0f;
+    _cancelTargetTranslation = 0.0f;
+    if (self.tracking) {
+        [self cancelTrackingWithEvent:nil];
+    }
 }
 
 - (void)addMicLevel:(CGFloat)level {

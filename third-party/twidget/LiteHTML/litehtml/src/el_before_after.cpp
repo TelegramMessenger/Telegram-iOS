@@ -55,6 +55,11 @@ void litehtml::el_before_after_base::add_style(const style& style)
         doc->note_generated_transient(int(children.size()));
 
     const auto& content_property = style.get_property(_content_);
+    // Telegram (VENDOR.md edit 115): the request starts again with each content declaration (a keyword is its own).
+    if(content_property.is<std::string>())
+        m_requested_content = css_values(content_property_strings).value_index(content_property.get<std::string>())
+                                  ? content_property.get<std::string>()
+                                  : std::string();
     if(content_property.is<std::string>() && !content_property.get<std::string>().empty())
     {
         const auto& str = content_property.get<std::string>();
@@ -125,6 +130,8 @@ void litehtml::el_before_after_base::add_style(const style& style)
 
 void litehtml::el_before_after_base::add_text(const std::string& txt)
 {
+    m_requested_content += txt; // Telegram (VENDOR.md edit 115)
+    m_requested_content += '\x1f';
     const document::generated_scope generated(get_document().get()); // Telegram (VENDOR.md edit 84)
     std::string word;
     std::string esc;
@@ -190,6 +197,7 @@ void litehtml::el_before_after_base::add_text(const std::string& txt)
 void litehtml::el_before_after_base::add_function(const std::string& fnc, const std::string& params)
 {
     constexpr auto content_function_strings = split_css_values<4>("attr;counter;counters;url");
+    m_requested_content += fnc + "(" + params + ")\x1f"; // Telegram (VENDOR.md edit 115)
 
     auto idx = css_values(content_function_strings).value_index(fnc);
     if(!idx.has_value())

@@ -119,7 +119,7 @@ final class ServerModelDriver {
         self.outboxRandom = TruthRandom(seed: seed ^ 0x0b0c5c)
         self.world = TruthWorld(seed: seed, initialMessagesPerChat: initialMessagesPerChat, baseDate: ServerModelDriver.baseDate, shape: shape)
         // The model's forums are megagroups it marks (`Shape.forums`), after the others, as `TruthWorld.channels` orders them.
-        self.model = syncModelMakeWith(shape: SyncModelShape(users: shape.users.map(UInt64.init), basicGroups: shape.basicGroups.map(UInt64.init), broadcastChannels: shape.broadcastChannels.map(UInt64.init), megagroups: (shape.megagroups + shape.forums).map(UInt64.init), groupMembers: shape.groupMembers.map(UInt64.init), forums: shape.forums.map(UInt64.init), savedMessages: shape.savedMessages, readStates: shape.readStates, outbox: shape.outbox), baseDate: UInt64(ServerModelDriver.baseDate))
+        self.model = syncModelMakeWith(shape: SyncModelShape(users: shape.users.map(UInt64.init), basicGroups: shape.basicGroups.map(UInt64.init), broadcastChannels: shape.broadcastChannels.map(UInt64.init), megagroups: (shape.megagroups + shape.forums).map(UInt64.init), groupMembers: shape.groupMembers.map(UInt64.init), forums: shape.forums.map(UInt64.init), savedMessages: shape.savedMessages, readStates: shape.readStates, outbox: shape.outbox, pinned: [], archived: []), baseDate: UInt64(ServerModelDriver.baseDate))
         // The world's initial messages, in the order it made them: every message advanced the clock, so by date.
         let logs = [self.world.accountLog] + self.world.channels.map { self.world.channelLogs[$0] ?? [] }
         var initial: [TruthMessage] = []
@@ -305,10 +305,11 @@ final class ServerModelDriver {
 
     /// The last topic of a `getForumTopics` page: the next page's offset.
     private func noteLastTopic(_ answer: Api.messages.ForumTopics) {
-        guard case let .forumTopic(topic)? = answer.payload.topics.last else {
+        let payload = answer.payload
+        guard case let .forumTopic(topic)? = payload.topics.last else {
             return
         }
-        let date = data.messages.compactMap { message -> Int32? in
+        let date = payload.messages.compactMap { message -> Int32? in
             if case let .message(m) = message, m.id == topic.topMessage {
                 return m.date
             }

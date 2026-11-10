@@ -38,7 +38,7 @@ import Markdown
 
 private let walletSectionOverscan: CGFloat = 100.0
 private let walletTransactionItemHeight: CGFloat = 79.0
-private let walletCollectibleTransactionItemHeight: CGFloat = 132.0
+private let walletCollectibleTransactionItemHeight: CGFloat = walletTransactionItemHeight + WalletTransactionItemComponent.collectibleRowExtraHeight
 
 private struct WalletItemsLayout {
     let itemOffsets: [CGFloat]

@@ -277,8 +277,14 @@ true, a non-zero number, "1", "true" and "yes" are on, anything else is off, fai
 Settings ▸ "Lean sync core [Restart App]" (`LeanSyncCoreSettings.useLeanSyncCore`) overrides it, in every build too:
 Server key (nil, also when nothing is stored), On, Off. The override is the app's, in the account manager's shared data
 as the network engine's switch is, so it applies to every account and Clear Database keeps it; the key is each
-account's. `storedUseLeanSyncCore` resolves both when an account opens (the override read in the account manager
-transaction just before), for every account `accountWithId` builds and for the notification extension's
+account's. A store that holds no configuration (after Clear Database; a login, whose record keeps its id) opens on the
+key the account's last confirmed configuration had, which the main app records in the account manager too
+(`LeanSyncCoreServerKeys`, false as well; a logged-out account's counts until a live one has a key), else on the
+newest any account got. A login asks `help.getAppConfig` once before authorization (the server answers it over an
+unauthenticated connection; checked on a fresh install) and records the key for the account it becomes
+(`recordLoginLeanSyncCoreKey`, `LeanSyncCoreLoginKeyTests`), so a new install's first launch follows the server too.
+`storedUseLeanSyncCore` resolves all of it when an account opens (the account manager's part read in the transaction
+just before), for every account `accountWithId` builds and for the notification extension's
 `standaloneStateManager`, so a change takes effect at the next launch of each, as the Rust engine's kill switch does. The
 old path's code is unchanged; both paths share the interpretation, the replay, the event hub and `MainAppPollRead`
 (the coordinator is the old path's alone since M3 Task 6).
@@ -642,9 +648,10 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   (the truth timeline's "before" measure) turns the app's back to resolving first. `LeanSyncCoreRefsTests`.
 - **A poll reads before it asks** (decision 4): `readPollInputs` is `MainAppPollRead` in one transaction; its
   invalidated channels are the channel machine's (above). The limit rides in the request, so retries resend it.
-- **The core owns retries** (decision 8): `send` issues getDifference (`requestDifference`, `.mainApp`) or
-  updates.getState once, with no `retryRequest`; every `MTRpcError` crosses as a definite error. AUTH_KEY_DUPLICATED
-  (406) ends the cycle; anything else is retried after `min(5000, 200 · n)` ms.
+- **The core owns retries** (decision 8): `send` issues getDifference (`requestDifference`, `.mainApp`) or the first
+  launch's batch once, with no `retryRequest`; every getDifference `MTRpcError` crosses as a definite error.
+  AUTH_KEY_DUPLICATED (406) ends the cycle; anything else is retried after `min(5000, 200 · n)` ms. The batch's
+  failures cross as transient ones and are retried alike.
 - **Commits** (decisions 5 and 6). A batch: `initialStateWithUpdateGroups` over the pushed groups without the channel
   machine's updates and `updateChannelPts` groups (M4, M3's follow-up 2: a peer only a channel update names no longer
   rejects the account's part with `missingPeers`, and the channel commit's own snapshot asks its explicit polls), the
@@ -653,12 +660,67 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   follows), the plan's merges, its state written once, `finalStateWithUpdates` with the plan's updates
   (`shouldPoll`/`missingUpdates` false: the machine decides the follow-up), then the replay
   (`.verified`). The executor reports `AccountFinalState.shouldPoll` as `forcesPoll` and `discard` as `discarded`. A
-  difference: `applyDifferenceAnswer`'s steps with the found states on a rejection. updates.getState's answer:
-  `changedState` into a record with no inner state yet; a record that has one is not written (`rejected`). A rejection
+  difference: `applyDifferenceAnswer`'s steps with the found states on a rejection. A rejection
   reads the stored state in the replay's own transaction. A plan an executor cannot run (a difference plan without its
-  request's state or its answer, an initial-state plan without its state: the machine makes neither) is answered
+  request's state or its answer: the machine makes none) is answered
   `rejected` with no state found, so the poll asks again rather than waiting for an answer that never comes. DEBUG builds
   assert after every applied commit that the stored state is the one the machine planned (the runtime audit).
+- **A first launch is one batch, then an account reset's write** (M8a, M8b). Without an inner state the poll sends
+  the request `firstPage 50 32` (`syncCoreSendFirstLaunchBatch`): `Network.requestFirstLaunchBatch`, updates.getState
+  and the root list's and the archive's top pages (`messages.getDialogs` from the top, the root's with its pinned
+  chats and `folder_id` 0 as every main-list page, 50 and 32), each page sent with `invokeAfterMsg` to the state, so
+  the server computes both after it: one round trip. The account's folders (`messages.getDialogFilters`, the owner:
+  "First load the folder tabs in that batch") go out in the same turn, unchained: they carry no pts, so how often they
+  went out does not matter and their error is no folders. The commit stores them in its transaction as the folders'
+  sync stores an answer into a store that never synced them (`storeFirstLaunchFolders`; a store with folders of its own
+  or synced ones is left to that sync), so the folder tabs show with the page; the folders' sync still runs later and
+  resolves the peers they name (`testAFirstLaunchStoresTheBatchsFolders`). The page shows at its write: the server
+  answers fewer than 50 (46 on K1), so the hole below the page lies inside the chat list screen's 50-entry window, and
+  a window at the top of the list shows its chats above its highest hole (`EngineChatList`,
+  `ChatListShortFirstPageTests`; before, such a window showed only the archive row until the next page filled that
+  hole, a second round trip). The batch is used only when each page's answer came from a send whose `invokeAfterMsg`
+  named the getState send whose answer is the state (E-1; a whole batch sent again after a transport restart, each page
+  chained to the state's new send, is used), however often each went out (`NetworkFirstLaunchBatch.answered`);
+  otherwise (`.repeatNeeded`, logged with each answer's send and chain), and on getState's or the root page's error, the
+  core gets a transient failure and sends the whole batch again after the backoff. The archive's error is an empty
+  archive page. The host builds the page from the two answers (`fetchedFirstLaunchPage`: the root's pinned chats are
+  its dialogs flagged pinned, in the answer's order, no getPinnedDialogs; every chat of the archive's page is the
+  archive's), holds it by the batch's token (`SyncCoreHost.firstLaunchPages`, dropped once committed, when the next
+  batch is sent and at teardown) and gives the core the state (`Answer.firstPage`). Its effect `firstLaunchCommit`
+  (`syncCoreFirstLaunchCommit`) is `_internal_resetAccountState(…, installing:, prefetched:)`: no request of its own,
+  one transaction that installs the batch's whole state (pts, qts, date, seq) with the page, its channels' states
+  included. A forum topic of the page's messages that is neither stored nor carried in full is a follow-up registered
+  in that transaction (`pendingForumThreadInfos`; no getForumTopicsByID before the write), custom emoji too. It writes
+  nothing unless the record is still there with no inner state (another writer, or none), nor when the answers are
+  too old to store (`FetchedAnswerAge`, measured from before the batch went out); `resetDone` then reads what is
+  stored, and the machine sends the batch again after the backoff (`min(5000, 200 · n)` ms) when there is still none.
+  With a state stored, the chain goes on with a getDifference from it, as after a reset. A push meanwhile waits behind
+  the commit. The extension never sends the batch (no stored state ends its poll) and never runs this reset. The
+  `differenceTooLong` reset, the other way round, writes nothing into a record without an inner state
+  (`requiresInnerState`): a page without a state is no store to continue from. `LeanSyncCoreHostTests`:
+  `testAFirstLaunchSendsOneBatch`, `testPinsComeFromTheRootAnswer`, `testAPageChainedToAnEarlierSendOfTheStateIsNotWritten`,
+  `testABatchSentAgainWholeIsWritten`, `testAnUnchainedPageIsNotWritten`, `testAnArchiveErrorWritesAnEmptyArchivePage`,
+  `testAForumTopicIsAFollowUp`,
+  `testAStaleBatchIsSentAgain`. On the truth timeline a fresh login's page is stored after one round trip (`pageRT` 1, after
+  the batch's three requests; M8a's was 2: getState, then the reset's requests), which `testCatchUpTimeline` checks on the
+  core path. The proofs: `first_page_one_round_trip`, `batch_answer_commits` (`SyncCore/CLAUDE.md`).
+- **The other machines start at the first state** (M8a, as the model's world does: `cl_silent_before_state` and the
+  other domains' likewise). Until the host learns of a stored state, only the account machine and the priority machine
+  run (`SyncCoreHost.othersStarted`). The host learns of one at the poll's read finding one (`syncCoreReadPollInputs`,
+  so an install with a state starts them at its launch, as before), at a reset's result with one (a first launch's
+  write, or a state another writer stored meanwhile), or at the read the first input kept for them asks
+  (`syncCoreReadStoredStateForStart`): a core that is never launched (a supplementary account's) reads no poll inputs,
+  and a view may want something before the launch (`testANeverLaunchedCoreHoldsNothing`). Until then every input for the channel, chat-list, topic-list,
+  history, read-state, outbox and follow-up machines waits in `beforeStart`, in the order it came: a view's want, a
+  watch, a user's outbox change and an owed reset are kept, never dropped. `startOthers()` gives them to their machines
+  before the reset's `resetDone` and the channels its write moved, but for a chat-list want of a hole the write removed
+  (it rebuilt the chat list; the view wants its new holes as it shows them, and the model's machine starts with no
+  want: `testAKeptWantOfAHoleTheWriteRemovedIsNotSent`). A channel push before then is dropped, as a push
+  before a launch is. The getDifference after the first state names the channels that moved, and a channel left
+  behind is polled when opened. So a first launch sends nothing but its batch before its commit
+  (`LeanSyncCoreHostTests`: `testNothingButTheAccountSendsBeforeTheFirstState`,
+  `testTheShownHoleIsFilledOnceTheOthersStart`, `testAnOutboxChangeBeforeTheFirstStateIsSentAfterIt`). The
+  extension's core starts with them: it never installs a state.
 - **Chain ends and channel resets** (decision 6; M3 Task 6, its chain-end rule superseded on 2026-11-02 by the owner:
   "Start after first slice"): a difference slice's commit hands the channels it named to the channel machine at once
   (`askChannelResets` → `resetAsked … true`, before the slice's `committed`), so their resets run beside the chain's
@@ -1847,7 +1909,9 @@ Requests per scenario, from the code and the harness's `requestNames`. Transacti
   (`ChatListForumThreadsTests`). `resolveMissingPeerChatInfos`' `peerDialogs` runs after the thread resolve, so its
   full topics are stored directly (`.ResetForumTopic`).
 - **`pollStateUpdateCompletion`:** 1 `help.test` each time the barrier reaches the head alone; it holds the head.
-- **Launch / `reset()`:** 1 getDifference chain; without an inner state, 1 `updates.getState` first.
+- **Launch / `reset()`:** 1 getDifference chain; without an inner state, first 1 `updates.getState` (the old path),
+  or on the core path the first launch's batch (M8b: `updates.getState` and two `getDialogs`, the root's and the
+  archive's, chained to it, one round trip), before that chain.
 - **Long offline within `pts_total_limit`:** one getDifference per slice, each with its own snapshot, resolve, replay.
 - **`stateChangedMeanwhile` / refused difference replay:** +1 getDifference at once, no backoff (Q6).
 - **`differenceTooLong`:** at least 4: getDifference, `getDialogs` + `getPinnedDialogs`, the follow-up getDifference
@@ -1982,8 +2046,8 @@ bash docs/superpowers/plans/2026-10-14-state-sync-foundation/run-loop.sh 1 20 <o
 ```
 
 `--suite sync` (CLAUDE.md, "Running tests") runs both TelegramCore targets (old path and core path), the Lean core's
-proofs (the world theorems, which no app build checks) and `#guard`s and the Lean runtime's tests; nothing runs them in
-CI. `run-make.sh test` is `Make.py test --target //submodules/TelegramCore:TelegramCoreTests`, the old path alone.
+proofs (which every app build checks too, CI's included) and `#guard`s and the Lean runtime's tests; CI runs none of
+the tests. `run-make.sh test` is `Make.py test --target //submodules/TelegramCore:TelegramCoreTests`, the old path alone.
 
 - `StateSyncTestCase` runs the real manager over a temporary Postbox (`StateSyncFixture`) and a real `Network` talking
   to `ScriptedServer`: answers by `on(_:_:)` (one-shot, in order), `always`, `.hold` + `release(_:with:)`; pushes by
@@ -2136,14 +2200,17 @@ The suite runs the fixed sessions, each fault on its own, a large account's rese
 seeds. Long runs take seed ranges; `TRUTH_SHAPE=large` and `TRUTH_TIMING=jitter` select the world and the timing:
 
 ```sh
-bash docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh 1 5000 /absolute/outdir 250
+bash docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh 1 250 /absolute/outdir 250
+bash docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh 231 231 /absolute/outdir 1   # one seed alone
 TRUTH_SHAPE=large TRUTH_TIMING=jitter \
-    bash docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh 1 1000 /absolute/outdir 250
+    bash docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh 1 50 /absolute/outdir 50
 ```
 
 They write `results.txt` (one `TRUTH seed=` line each) and `seed-<n>.txt` (a failing seed's steps, requests and
-world). A change to state sync runs 1–5000 and the large world, and compares with the last runs; a new failing seed
-gets a shrunk test before its fix. The comparison with master, and every model ruling, is
+world). A chunk of 250 seeds takes about 15 minutes. A change to state sync runs seeds 1–250 on the path it changes
+(`TRUTH_TARGET=TelegramCoreTestsLeanSyncCore` for the core path) and each failing seed again alone, and compares with
+the last run; no multi-hour run is a gate, and longer ranges and the large world are for investigations. A new failing
+seed gets a shrunk test before its fix. The comparison with master, and every model ruling, is
 `docs/superpowers/reports/2026-10-25-state-sync-truth-run.md`.
 
 ## Pointers

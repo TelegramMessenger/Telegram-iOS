@@ -431,6 +431,12 @@ open class GalleryControllerNode: ASDisplayNode, ASScrollViewDelegate, ASGesture
         guard self.areControlsHidden != hidden && (!self.isDismissed || hidden) else {
             return
         }
+        if hidden && !self.isDismissed && isVoiceOverRunningForLayout {
+            // VoiceOver: hidden controls are out of reach (Share, Edit, Delete, More, the title), and a double tap on the
+            // picture, a video starting to play or turning to landscape would hide them with nothing telling the user
+            // how to bring them back.
+            return
+        }
         self.areControlsHidden = hidden
         self.controlsVisibilityChanged?(!hidden)
         if animated {

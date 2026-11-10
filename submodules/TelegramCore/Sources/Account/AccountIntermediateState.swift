@@ -15,7 +15,7 @@ struct AccountStateChannelState: Equatable {
 
 enum PeerLiveTypingDraftUpdateContent {
     case plain(text: String, entities: [MessageTextEntity])
-    case rich(RichTextMessageAttribute)
+    case rich(RichTextMessageAttribute, [TypingDraftBlockGroup])
 }
 
 final class AccountInitialState {

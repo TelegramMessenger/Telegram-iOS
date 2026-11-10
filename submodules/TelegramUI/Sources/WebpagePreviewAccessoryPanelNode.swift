@@ -36,6 +36,8 @@ final class WebpagePreviewAccessoryPanelNode: AccessoryPanelNode {
         self.strings = strings
         
         self.closeButton = HighlightableButtonNode()
+        self.closeButton.accessibilityLabel = strings.VoiceOver_DiscardPreparedContent
+        self.closeButton.accessibilityTraits = [.button]
         self.closeButton.setImage(PresentationResourcesChat.chatInputPanelCloseIconImage(theme), for: [])
         self.closeButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -8.0, bottom: -8.0, right: -8.0)
         self.closeButton.displaysAsynchronously = false

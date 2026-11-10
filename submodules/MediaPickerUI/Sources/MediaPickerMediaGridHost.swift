@@ -903,6 +903,7 @@ final class MediaPickerMediaGridHost: MediaPickerGridHost, MediaPickerGridCellSt
                 self?.zoomingStarted?()
             }
             self?.updateOverlays()
+            self?.updateDownloadOverlaysVisibility()
         }
         gridView.onTargetLevelChanged = { [weak self, weak gridView] _ in
             guard let self, let gridView, self.gridView === gridView else {
@@ -1561,6 +1562,23 @@ final class MediaPickerMediaGridHost: MediaPickerGridHost, MediaPickerGridCellSt
                 overlay.view.frame = frame
             }
         }
+        self.updateDownloadOverlaysVisibility()
+    }
+
+    // Download rings sit in the grid's `overlayView`, which a zoom transition does not move, and are larger than a cell
+    // at 15 and 31: hidden during a zoom and at the compact levels, as the spoiler overlays are.
+    private var downloadOverlaysHidden: Bool {
+        guard let gridView = self.gridView else {
+            return true
+        }
+        return gridView.isZooming || !gridView.level.isInteractive
+    }
+
+    private func updateDownloadOverlaysVisibility() {
+        let isHidden = self.downloadOverlaysHidden
+        for (_, overlay) in self.downloadOverlays where overlay.view.isHidden != isHidden {
+            overlay.view.isHidden = isHidden
+        }
     }
 
     private func downloadStatusChanged(identifier: String, status: AssetDownloadStatus) {
@@ -1576,6 +1594,7 @@ final class MediaPickerMediaGridHost: MediaPickerGridHost, MediaPickerGridCellSt
             } else {
                 overlay = RadialStatusNode(backgroundNodeColor: UIColor(rgb: 0x000000, alpha: 0.6))
                 overlay.isUserInteractionEnabled = false
+                overlay.view.isHidden = self.downloadOverlaysHidden
                 self.downloadOverlays[identifier] = overlay
                 self.gridView?.overlayView.addSubview(overlay.view)
             }

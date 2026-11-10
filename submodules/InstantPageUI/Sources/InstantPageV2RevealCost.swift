@@ -18,6 +18,8 @@ extension InstantPageV2RevealCostMap {
         case details(start: Int, end: Int, body: InstantPageV2RevealCostMap?)
         case codeBlock(start: Int, end: Int)
         case table(start: Int, end: Int, rows: [TableRow], title: InstantPageV2RevealCostMap?)
+        /// An item that `revealsInstantly`: no cost, hidden until the cursor reaches `start`, then shown whole.
+        case instant(start: Int)
     }
 
     fileprivate struct TableRow {
@@ -272,7 +274,7 @@ private extension InstantPageV2RevealCostMap.Entry {
             return (start, end)
         case let .table(start, end, _, _):
             return (start, end)
-        case let .thinking(start):
+        case let .thinking(start), let .instant(start):
             return (start, start)
         }
     }
@@ -428,7 +430,7 @@ private func revealedExtent(entry: InstantPageV2RevealCostMap.Entry, item: Insta
         let _ = start
         if revealedCount < end { return nil }
         return item.frame
-    case let .thinking(start):
+    case let .thinking(start), let .instant(start):
         // Revealed (and contributes its full height) once the cursor reaches its index position.
         // A top thinking block (start == 0) is revealed from the first frame.
         if revealedCount < start { return nil }
@@ -521,6 +523,12 @@ private func revealedTextExtent(textItem: InstantPageTextItem, itemFrame: CGRect
 private func computeEntries(items: [InstantPageV2LaidOutItem], cursor: inout Int) -> [InstantPageV2RevealCostMap.Entry] {
     var entries: [InstantPageV2RevealCostMap.Entry] = []
     for item in items {
+        if item.revealsInstantly {
+            // Zero cost, like a thinking block: the reveal spends no time on it, and positions after it are the
+            // same as if it were not there.
+            entries.append(.instant(start: cursor))
+            continue
+        }
         switch item {
         case let .text(text):
             let start = cursor
@@ -694,6 +702,13 @@ private func applyRevealEntry(view: InstantPageItemView, entry: InstantPageV2Rev
         // (never char-reveal-masked) — the shimmer is the only ongoing animation.
         let visible = revealedCount >= start
         applyVisibility(view: view, visible: visible, animated: animated)
+    case let .instant(start):
+        // Never animated: no glyph snippets, no fade, no row mask growing.
+        if revealedCount >= start {
+            clearRevealOn(view: view, animated: false)
+        } else {
+            applyVisibility(view: view, visible: false, animated: false)
+        }
     }
 }
 

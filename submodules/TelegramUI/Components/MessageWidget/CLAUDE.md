@@ -9,10 +9,11 @@ TL `string`s since the 2026-10-27 schema), `ph` (`public_data_hash`) and `wi` (`
 compressed as the server does, zlib at level 9, through the SDK's `zlib`, never Compression's `COMPRESSION_ZLIB`, which
 is raw deflate);
 `ChatMessageWidgetBubbleContentNode` draws it as a live widget in a bubble of its own, the message's text as its
-caption below. The authority is widget-sandbox, vendored at tag v0.6.1 in `third-party/widget-sandbox` (`corpus/`,
+caption below. The authority is widget-sandbox, vendored at tag v0.6.3 in `third-party/widget-sandbox` (`corpus/`,
 `conformance/`, `stress/`; v0.3.0 brought strict limits, the finger rule, held requests, `openTelegramLink` and the
 stress kit, v0.4.0 the time over the widget, the content safe area, v0.5.0 the wallet, v0.6.0 the launch's limits and
-the heavy-box paint limit, v0.6.1 QuickJS's security fixes, which `third-party/quickjs-ng` already had); the client's spec is
+the heavy-box paint limit, v0.6.1 to v0.6.3 QuickJS's security fixes, which `third-party/quickjs-ng` is merged with, and v0.6.3's renderer
+exhaustion attacks, answered in the litehtml fork's edits 200 to 203); the client's spec is
 `docs/superpowers/specs/2026-10-19-message-widgets-v0.1.0-client-design.md` (milestones V1–V6; §8, §9 and §10 hold this client's v0.1.1, v0.1.2 and v0.1.3 decisions), and v0.2's (the bot's
 state, the message context, requests) is `docs/superpowers/specs/2026-10-26-message-widgets-v0.2-design.md`. The runtime, `WidgetRuntime`, has its own record:
 [`docs/message-widgets-native-runtime.md`](../../../../docs/message-widgets-native-runtime.md). Code:
@@ -92,7 +93,22 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   `WidgetFrame.bottomLeftColor`/`bottomRightColor`) through `chatBubbleMediaCorner`'s mask, as a photo's does; a
   transparent corner leaves the bubble's own. The date sits where a photo's does, 8 pt from the edges. Check in the
   widget harness with `-widget-caption off` and `-harness-side incoming`: the harness draws no outgoing gradient
-  bubble (it has no wallpaper backdrop).
+  bubble (it has no wallpaper backdrop). **Except directly under the bubble's header** (a forward's "Forwarded from",
+  "via @bot", a reply; issue #179), with or without a caption below: there the widget sits inside the bubble as a photo
+  does, padded by a photo's insets (`underHeaderInsets`), its radii the bubble's less that padding (concentric), its
+  tail corner at a photo's padding. Filling the bubble, the widget spans its whole frame, a point past its outline on
+  each side: with the bubble's own colour showing above it, under the header, that reads as a card of its own over a
+  bubble that ends at the header. A caption above the widget (`invert_media`) leaves it filling the bubble, and so does
+  bubble-free mode, whose card outline is drawn outside the content. Harness: `-harness-forwarded on`,
+  `testUnderAForwardHeaderTheWidgetSitsInsideItsBubble`.
+- **A bubble with a gradient is one colour** (sdk-v1 §5.1, widget-sandbox v0.6.2): a bubble whose theme fill has more
+  than one colour, none translucent (the outgoing bubble of many themes), is painted over its whole size (header,
+  caption, reactions) in the `bg_color` the widget is told, the gradient's average, so a widget that paints its own
+  background in it meets the bubble with no edge as the chat scrolls. The widget node declares the colour
+  (`messageWidgetBubbleFill`, `ChatMessageBubbleContentProperties.bubbleFill`) and the bubble's backdrop paints it in
+  place of the wallpaper's portal (`ChatMessageBubbleBackdrop.solidFill`), under the bubble's mask, outline and
+  highlight. A translucent fill, a bubble of one colour and the pill of a widget that may not run keep the theme's
+  drawing. Check on the simulator with Debug Settings ▸ "Insert widget conformance set" under a gradient theme.
 - **The time over the widget is its content safe area** (widget-sandbox v0.4.0, sdk-v1 §2.17, §5.12). With no caption
   below the widget (none, or one shown above it, `invert_media`) the bubble draws the date over its bottom right corner,
   as on a photo, and tells the widget what it covers (`MessageWidgetContentSafeArea`, through the registry each pass):
@@ -252,8 +268,8 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   (max 2)") and the `paint-limit` / `backdrop-limit` diagnostic (`Runtime::stopForPaint`); the frame that passed the
   limit is its frozen frame, drawn without the effects (`WRTree.drawsEffects` false: `LayerTreePainter` draws no
   transparency, a box at opacity 0 not at all, no filter, no backdrop, no blurred shadow and no pseudo-element's
-  shadow: twidget edit 92 marks a `::before`'s or an `::after`'s). An `<svg>` is one box here: its shapes have no box of
-  their own and count nothing (a divergence). `HeavyBoxTests`, `PaintPolicyTests`,
+  shadow: twidget edit 119 marks a `::before`'s or an `::after`'s). An `<svg>` is one box here: its shapes have no box
+  of their own and count nothing (a divergence). `HeavyBoxTests`, `PaintPolicyTests`,
   `LayerTreePainterTests.testAFrameWithoutEffectsDrawsNone` and `testAFrameWithoutEffectsDrawsNoPseudoElementShadow`.
 - **The stress kit** (`MessageWidgetStress`, widget-sandbox `stress/`, CLIENTS.md): the widget harness's `-widget-stress
   measure|production` and DEBUG builds' Debug Settings ▸ "Run widget stress kit (measure)" and "(production)" run its
@@ -333,21 +349,46 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   (edit 65); a smaller one is painted by every tile its ink reaches. On an animated widget, blurred effects are still
   the frame's cost (the runtime record's "Measured", paint cost per frame). **Measure paint cost in the widget
   harness's app process**: the hostless test processes have no Metal device and paint no CSS filter.
-- **Every flush after the boot is incremental**: a patch of litehtml's render tree published as mirror operations.
-  The runtime builds its litehtml document once, at the boot (`RenderTree::build`), and has no other build: a path that
+- **Every flush after the boot is incremental**: a patch of litehtml's render tree published as mirror operations. The
+  runtime builds its litehtml document once, at the boot (`RenderTree::build`), and has no other build: a path that
   cannot patch hands the change to the next (the text and attribute path, the structure path, its walk of the cut), and
   a refusal at the last is an inconsistency that stops the widget with a `render-internal` diagnostic
   (`RenderTree::stopInternally`), as is a report the mirror cannot place (`LayerMirror::Inconsistent`). The fork never
   re-creates its render tree after the boot: a block-level child of a block formatting context inserted or removed is
-  linked or unlinked alone (twidget edit 89), any other patch replaces the render subtree of its nearest boundary in
-  place (edit 74), and the mirror re-places what they bring (`LayerMirror`'s file comment). A patch's time is the
-  renderer's, never the widget's slice (above).
-  `:WidgetRuntimeCorpusIncrementalTests` runs every corpus document and fixture (one build each, no inconsistency), and
-  the randomized oracles (`testRandomEditsMatchARebuild`, `testOpsMatchAFreshMirror`) fail on any flush that builds or
-  stops the widget. A fork predicate's refusal names its reason (twidget edit 76). A patch equals a
+  linked or unlinked alone (twidget edit 89), and so is a child of an inline context or of an inline (a paragraph's
+  text, a `<span>`, a decorated block's `textContent`: edit 95) and a floated or positioned one (edit 96), or restyled
+  to another box (shown, hidden, made a flex box, floated or positioned: edits 92, 101; a paragraph's or a `<span>`'s
+  child too, a `<span>` shown or made an inline-block: edit 116), a table's row inserted into or removed from a row
+  group (the grid made again in place: edit 100) and a row group or a caption into or from a table (edit 113), a block
+  context's other children beside an unchanged run of table parts outside a table, whose anonymous table is kept (edit
+  112), and a flex container's child inserted, removed or restyled to another box (an anonymous wrapper made or dropped
+  with it: edit 102), a run of a block formatting context that changes gets a new anonymous block around its kept pieces
+  (edit 109: a span inserted, a block made inline), a child moved within its parent keeps its element, render items and
+  layers (edit 110: a list re-sorted by `appendChild`; `RenderTree::flushStructure` keeps its entry), and a block
+  container whose children flip its formatting context gets a new item holding its children's items as they were (edit
+  106), a restyle, text or structure change inside a `display: none` subtree that no id reaches (an SVG-named element
+  bearing one at or above it, or below a restyled element, an element bearing one brought, taken or moved, or an id the
+  session changed: an `<svg>` draws by reference only through an id) replaces nothing (edits 97, 117), a restyle that
+  changes no box keeps every item (paint, geometry, text metrics, an animation, a background longhand: edits 63, 93; a
+  corner radius, whose overflow clip and backdrop the mirror computes again throughout the restyled subtree: edit 104),
+  the element's `::before` and `::after` included when they print and match as they did (edit 98), each that does not
+  made again and linked alone (edit 114; a counted element's compared once the counter run has printed it: edit 118),
+  and so does an attribute only selectors read (a data attribute, `title`, `role`, `aria-*`, `hidden`'s value, …) set,
+  changed or removed, which reaches the render only through the rules that match on it and `attr()` (edits 103, 107),
+  and a restyle whose refused properties are only the outer box's (`display`, `float`, `position`) when the box comes
+  out as it was (edit 108), a `<table>`'s own restyle on those terms (edit 111); under a theme or a custom property
+  changed on its declarer, what an element reads through `var()` keeps it only where a kept restyle would (edits 99,
+  105), a change inside an `<svg>` changes none (a shape's attributes or style, structure or text there, and the svg's
+  own attributes unless they change its box; an `<a>` there, or a `::before` that comes, goes or prints otherwise, still
+  replaces: edits 94, 98; the svg is one leaf item that paints what it holds), any other patch replaces the render
+  subtree of its nearest boundary in place (edit 74), and the mirror re-places what they bring, a re-placement keeping
+  the layers of every render item it keeps (`LayerMirror`'s file comment). A patch's time is the renderer's, never the
+  widget's slice (above). `:WidgetRuntimeCorpusIncrementalTests` runs every corpus document and fixture (one build each,
+  no inconsistency), and the randomized oracles (`testRandomEditsMatchARebuild`, `testOpsMatchAFreshMirror`) fail on any
+  flush that builds or stops the widget. A fork predicate's refusal names its reason (twidget edit 76). A patch equals a
   fresh build in its style bytes too, and the elements it restyled reach the style-change step (CSS transitions) as a
-  build's elements do. A patch near a cap cuts where a fresh build would: both hand the caps out in one order,
-  counting only what renders (the runtime record's "A patch cuts where a build cuts").
+  build's elements do. A patch near a cap cuts where a fresh build would: both hand the caps out in one order, counting
+  only what renders (the runtime record's "A patch cuts where a build cuts").
 - **The runtime opens nothing; the app asks Telegram's server for a widget in exactly two ways** (widget-sandbox v0.2;
   the user's decision, `docs/superpowers/specs/2026-10-26-message-widgets-v0.2-design.md` §4.A). Both requests go only
   to Telegram's server, carry only the bot's data and never a URL, and `openLink` always prompts.

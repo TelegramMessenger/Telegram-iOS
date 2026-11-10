@@ -604,6 +604,7 @@ public final class RichTextEditorView: UIView, UIScrollViewDelegate {
     public func makePullQuote() { canvas.makePullQuote() }
     public func wrapInBlockQuote() { canvas.wrapInBlockQuote() }
     public func unwrapBlockQuoteLevel() { canvas.unwrapBlockQuoteLevel() }
+    public func toggleBlockQuote() { canvas.toggleBlockQuote() }
 
     // TASK 39b — **these two deliberately do NOT wrap `synchronizingExternalChange`, and that is the
     // whole ruling, not an omission.** `effectiveUndoManager?.undo()` INVOKES `registerUndo`'s closure

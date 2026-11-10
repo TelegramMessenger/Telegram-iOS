@@ -93,12 +93,22 @@ Conversions:
   crashed at `AdaptedPostboxEncoder.swift:94` when a draft containing a `.media` block was persisted (it is
   encoded by `ChatInputMedia.encode(to:)`) — fixed by giving it the same custom keyed Codable.
 
-`isEntityExpressible(options:)` is the routing switch: text / quote / collapsed-quote / code / mention / date /
-custom-emoji-in-body are entity-expressible (normal text+entities path); heading / list / table / media are
-not (→ structured `.instantPage` path). The `EntityExpressibleOptions` bag narrows this: with
-`.quotesRequireRichContent`, a `.quote` paragraph and a `.collapsedQuote` are treated as NOT entity-expressible,
+`isEntityExpressible(options:)` is the routing switch: text / a flat `.blockQuote` (body paragraphs, no author),
+collapsed or not / code / mention / date / custom-emoji-in-body are entity-expressible (normal text+entities path);
+heading / list / table / media are not (→ structured `.instantPage` path). The `EntityExpressibleOptions` bag
+narrows this: with `.quotesRequireRichContent`, any `.blockQuote` is treated as NOT entity-expressible,
 so quote-bearing content routes onto the rich path even though entities could represent it (opted into by the
 send-options preview and the attachment-menu rich-editor send — see §5).
+
+A **collapsed quote** follows the same rule. One of flat text sends as text + `.BlockQuote(isCollapsed: true)`,
+which keeps the fold at any line count, and collapsing it does not latch the dual-field composer to the native
+editor (`ChatTextInputPanelNode.desiredUseNative` latches on `!isEntityExpressible()`). Loaded back from its
+entities (a `.textEntities` draft restore, a sent message opened for editing) it parses as the same flat collapsed
+quote, not a quote nested in one (`collapsedBlockBody` in `ChatInputContentConversion.swift`), so it stays on the
+text route (`CollapsedQuoteSendRouteTests`). A collapsed quote with an author line, or with anything but body
+paragraphs inside (a heading, list, code block or quote), takes the rich path, which keeps the fold too:
+`pageBlockBlockquote` and `pageBlockBlockquoteBlocks` both carry `collapsed` in `flags.0`
+(`CollapsedQuoteWireProbeTests`, `InstantPageBlockQuoteCollapsedWireTests`).
 
 ---
 
@@ -670,13 +680,6 @@ when the message is sent — a separate send-path change.
 
 ## 8. Accepted limitations & deferred work
 
-- **Cross-device collapsed-quote fidelity (multi-block only):** drafts sync as
-  `Api.InputRichMessage.inputRichMessage(blocks: [Api.PageBlock])`
-  (`ManagedSynchronizeChatInputStateOperations.swift`), so a **single-paragraph** collapsed quote now
-  keeps its collapsed state across devices — `pageBlockBlockquote` carries `collapsed:flags.0?true`.
-  A quote with two or more blocks still serializes as `pageBlockBlockquoteBlocks`, which has no such
-  flag, and arrives expanded. Closing that needs a server-side
-  `pageBlockBlockquoteBlocks flags:# collapsed:flags.0?true`.
 - **Custom-emoji `enableAnimation`** has no `RichText` carrier, so it canonicalizes to `true` on the reverse
   (re-derived at decoration; pinned by `test_customEmoji_enableAnimationFalse`).
 - **Forum/monoforum topic drafts** and **folder/archived dialog drafts** are not restored on the `fetchChatList`

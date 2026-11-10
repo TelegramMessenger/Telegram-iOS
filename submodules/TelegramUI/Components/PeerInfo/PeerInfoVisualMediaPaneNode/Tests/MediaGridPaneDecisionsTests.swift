@@ -13,6 +13,20 @@ final class MediaGridPaneDecisionsTests: XCTestCase {
         XCTAssertEqual(mediaGridPaneLevelColumns(storedColumns: 15), 15)
     }
 
+    func testStoredLevelMappingForLegacyGrid() {
+        // MediaGrid stores 15 for its overview level; the legacy grid has no level 15 and could not zoom from it.
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 15), 12)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 13), 12)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 12), 12)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 5), 5)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 3), 3)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 2), 2)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 1), 2)
+        XCTAssertEqual(legacyGridLevelColumns(storedColumns: 0), 2)
+        // A legacy level read back by MediaGrid lands where it was.
+        XCTAssertEqual(mediaGridPaneLevelColumns(storedColumns: legacyGridLevelColumns(storedColumns: 15)), 15)
+    }
+
     func testPreviewWidths() {
         XCTAssertEqual(mediaGridPanePreviewWidths, [64, 150, 200, 280])
         XCTAssertEqual(mediaGridPanePreviewWidth(cellPointWidth: 30.0), 64)

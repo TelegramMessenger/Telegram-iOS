@@ -355,6 +355,24 @@ public func chatInputRuns(fromAttributedString attributedText: NSAttributedStrin
                          in: NSRange(location: 0, length: attributedText.length))
 }
 
+/// The body a `.collapsedBlock` placeholder carries, without the collapsed quote's own `.block` attribute.
+/// `chatInputStateStringWithAppliedEntities` (a `.textEntities` draft restore, a sent message opened for
+/// editing) folds a `.BlockQuote(isCollapsed: true)` run into the placeholder with that run's
+/// `.block(quote, isCollapsed: true)` still on it, where the composer's collapse toggle removes it. Read as
+/// is, it is a second quote nested in the collapsed one, which the entity set cannot express. Only a
+/// COLLAPSED quote attribute is the quote itself: a nested quote's body arrives expanded (a nested collapsed
+/// quote is its own `.collapsedBlock`), and a code block keeps its attribute. Content already stored in the
+/// structural form (`ChatInputContent`) does not pass through here.
+private func collapsedBlockBody(_ content: NSAttributedString) -> NSAttributedString {
+    let result = NSMutableAttributedString(attributedString: content)
+    content.enumerateAttribute(ChatTextInputAttributes.block, in: NSRange(location: 0, length: content.length), options: []) { value, range, _ in
+        if let quote = value as? ChatTextInputTextQuoteAttribute, case .quote = quote.kind, quote.isCollapsed {
+            result.removeAttribute(ChatTextInputAttributes.block, range: range)
+        }
+    }
+    return result
+}
+
 public func chatInputContent(from attributedText: NSAttributedString) -> ChatInputContent {
     let full = attributedText.string as NSString
     var blocks: [ChatInputBlock] = []
@@ -440,7 +458,7 @@ public func chatInputContent(from attributedText: NSAttributedString) -> ChatInp
         case let .collapsedBlock(content):
             // `.collapsedBlock` attribute now maps to a collapsed `.blockQuote` (Task 16b).
             blocks.append(.blockQuote(ChatInputBlockQuote(
-                content: chatInputContent(from: content),
+                content: chatInputContent(from: collapsedBlockBody(content)),
                 collapsed: true)))
         }
         cursor = carve.range.location + carve.range.length

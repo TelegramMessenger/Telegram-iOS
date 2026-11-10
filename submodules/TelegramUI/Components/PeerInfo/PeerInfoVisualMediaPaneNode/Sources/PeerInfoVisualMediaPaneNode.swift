@@ -1675,7 +1675,7 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
                 return
             }
             if let value = value {
-                strongSelf.updateZoomLevel(level: ZoomLevel(rawValue: value.zoomLevel))
+                strongSelf.updateZoomLevel(level: ZoomLevel(rawValue: legacyGridLevelColumns(storedColumns: value.zoomLevel)))
             }
             strongSelf.requestHistoryAroundVisiblePosition(synchronous: false, reloadAtTop: false)
         })

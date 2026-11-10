@@ -29,6 +29,10 @@ structure Shape where
   /-- Whether the server keeps the outbox's copies (M6b): the archive and the pinned chats change and dialogs page by
   them, each chat has a draft (`Server.answerExt`). -/
   outbox : Bool := false
+  /-- The chat list's arrangement at the start (`TruthWorld.arrangeChatList`, M8b): the root list's pinned chats in
+  order, and the archived chats. A run keeps it (no move pins or archives a chat in the M3 world). -/
+  pinned : Array Peer := #[]
+  archived : Array Peer := #[]
   deriving DecidableEq, Repr, Inhabited
 
 /-- `TruthShape.small`: three private chats, a basic group, a broadcast channel and a megagroup. -/
@@ -168,12 +172,14 @@ structure Server where
   folderLog : List FolderEntry := []
   deriving DecidableEq, Repr, Inhabited
 
-/-- A world with the shape's chats and no message: pts 1, qts 0, seq 1, every channel at pts 1 and delivered. -/
+/-- A world with the shape's chats and no message: pts 1, qts 0, seq 1, every channel at pts 1 and delivered; the
+shape's arrangement of the chat list. -/
 def Server.make (shape : Shape) (baseDate : Nat) : Server :=
   { shape, pts := 1, qts := 0, seq := 1, date := baseDate, holdsClock := false, nextAccountId := 1,
     accountLog := [],
     channels := shape.channels.map fun id => { id, pts := 1, delivered := 1, nextId := 1, log := [] },
-    chats := shape.accountChats.map fun peer => { peer, messages := [], clearedTop := none, historyClearIds := [] } }
+    chats := shape.accountChats.map fun peer => { peer, messages := [], clearedTop := none, historyClearIds := [] },
+    pinned := shape.pinned.toList, archived := shape.archived.toList }
 
 def Server.channel? (server : Server) (id : Nat) : Option ChannelState :=
   server.channels.find? (·.id == id)
@@ -340,6 +346,11 @@ def Server.makeWith (shape : Shape) (baseDate : Nat) : Server :=
   if shape.savedMessages then
     { server with chats := server.chats ++ [{ peer := .selfUser, messages := [], clearedTop := none, historyClearIds := [] }] }
   else server
+
+/-- The chat list's arrangement as `TruthWorld.arrangeChatList` draws it: the root list's pinned chats, in order, and
+the archived chats; no pts moves (the truth world sets them directly). -/
+def Server.arrange (server : Server) (pinned archived : Array Peer) : Server :=
+  { server with pinned := pinned.toList, archived := archived.toList }
 
 /-- The forum's topics, in the order they were made. -/
 def Server.topicsOf (server : Server) (forum : Nat) : List Topic :=
