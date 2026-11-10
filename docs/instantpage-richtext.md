@@ -413,6 +413,16 @@ web Instant View articles and by editor-authored slideshow albums. Design + plan
 - **Slideshow pages are created eagerly, deviating from V1's lazy central±1 paging.** In a chat bubble a slideshow is a handful of images, so eager creation avoids V1's index bookkeeping and makes the gallery transition source available for **every** page (even off-screen). Height = the tallest image `fitted(boundingWidth × 1200)`; only `.image` inner blocks render (matches V1 — videos become empty pages).
 - **The slideshow registers under EVERY contained media index, and re-registers on an in-window rebuild.** The item matching pairs slideshows by kind alone (static media views by media id or `index`), so a slideshow view can be reused for a *different* slideshow; `rebuildPages()` re-runs `registerMedias()` (guarded by `window != nil`) so the new indices land in the registry. The gallery hooks iterate the live page nodes and match by `InstantPageMedia` identity, so registering one view under N indices is idempotent.
 - **The slideshow follows the gallery's current item.** The gallery reports each item it swipes to as its hidden media, and the slideshow scrolls (unanimated) to that item's page; asked for a transition node, it scrolls there too before answering. So the viewer closes, or is swiped away, onto the item's own slot, and the carousel and its dots stay on it, as a chat album does. Answering nil for a scrolled-away page instead left the carousel on the tapped page and the close a plain fade.
+- **A fitted media hands the gallery its own rect, not the whole image node** (issue #193). A slideshow page (and a
+  tall single media) is aspect-fitted with `.blurBackground`'s blurred fill around it, and every gallery item animates
+  from the bounds of the node it is handed and flies that node's snapshot, ignoring the rect it is given. So
+  `InstantPageImageNode.transitionNode` returns an empty node over the media's rect (`fittedMediaRect`) and a snapshot
+  clipped to it; handing over the image node started the zoom at the cell's aspect ratio with the strips, drew the
+  photo twice and jumped partway. The fill, which hides with the media, fades out as the gallery takes the media and
+  back in as it closes. The gallery hands the media back (`hiddenMedia` nil) only once its fly-back has landed, so the
+  fade-in starts when the gallery asks for the transition node while it holds the media (the close beginning), over
+  the fly-back's 0.25 s spring, with the media's own rect still masked out until the hand-back. A fill no wider than
+  the full-width bleed plus a point keeps the whole-node path.
 - **The 4 static media views answer the gallery hooks with explicit per-class witnesses, NOT a shared protocol-extension override** — an extension-only implementation is statically dispatched and would silently bind to the nil default when invoked through the `InstantPageItemView`-typed registry wrapper.
 
 ## InstantPage V2 media spoiler (revealable dust)
