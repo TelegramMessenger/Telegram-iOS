@@ -63,6 +63,10 @@ height (`visibleStatusBarHeights`). Hosted layouts (`reservedCornersForHostedLay
   with a sheet. Component environments carry `statusBarHeight` (compact), `fullStatusBarHeight`,
   `navigationBarTrailingButtonsInset` and `reservedCorners`; a screen that builds an
   `Environment` by hand must pass them all (the defaults are 0 / `.none`).
+  While the in-call status bar (a call, a joined voice chat or live stream) spans the top, it is as tall as the
+  island, which is then inside it: `NavigationController` lays its screens out in
+  `layout.belowInCallStatusBar(height:)`, without the top blocks the bar covers, so top bars sit below the bar as on
+  other phones (#178).
 - Sheets: `sheetHeaderCornerInsets(...)`, `resizableSheetHorizontalPlacement`, `sheetBandPlacement`,
   `centeredAlertSideInsets` for centred alerts (`Display/Source/SheetPlacement.swift`); per-corner bottoms with `layout.screenCornerRadii.sheetBottomCornerRadii(inset:)` and
   `CALayer.applyCornerRadiiIfNeeded` (`Display/Source/CALayerCornerRadii.swift`, private `cornerRadii` via KVC,
