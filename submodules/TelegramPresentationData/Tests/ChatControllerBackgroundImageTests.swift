@@ -88,6 +88,76 @@ final class ChatControllerBackgroundImageTests: XCTestCase {
         XCTAssertNotNil(self.image(self.fileWallpaper(resource: resource, blur: true), allowsUnblurredFallback: false))
     }
 
+    private func makeMediaBox() -> MediaBox {
+        let path = self.basePath + "-\(UUID().uuidString)"
+        try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        let mediaBox = MediaBox(basePath: path, isMainProcess: true)
+        ChatControllerBackgroundImageTests.retainedMediaBoxes.append(mediaBox)
+        return mediaBox
+    }
+
+    // Stands in for the app's blur: the generated representation is a blue image.
+    private func installBlurredRepresentationGenerator(_ mediaBox: MediaBox) {
+        let basePath = self.basePath!
+        let data = self.jpegData(color: .blue)
+        mediaBox.fetchCachedResourceRepresentation = { _, _ in
+            let path = basePath + "-blurred-\(UUID().uuidString).jpg"
+            try? data.write(to: URL(fileURLWithPath: path))
+            return .single(.temporaryPath(path))
+        }
+    }
+
+    private func waitForFile(atPath path: String, timeout: TimeInterval = 5.0) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if FileManager.default.fileExists(atPath: path) {
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        return FileManager.default.fileExists(atPath: path)
+    }
+
+    private func finalSignalImage(_ wallpaper: TelegramWallpaper, accountManagerMediaBox: MediaBox, accountMediaBox: MediaBox) -> UIImage? {
+        let received = self.expectation(description: "final image")
+        var result: UIImage?
+        let disposable = chatControllerBackgroundImageSignal(wallpaper: wallpaper, mediaBox: accountManagerMediaBox, accountMediaBox: accountMediaBox).start(next: { value in
+            if let (image, isFinal) = value, isFinal, result == nil {
+                result = image
+                received.fulfill()
+            }
+        })
+        self.wait(for: [received], timeout: 5.0)
+        disposable.dispose()
+        return result
+    }
+
+    // The blurred image generated in the account media box lands in the shared one as its blurred representation: as its
+    // original it would be blurred a second time there on a later load, and shown when the wallpaper's blur is off.
+    func testBlurredFileSignalStoresBlurredImageAsSharedRepresentationNotOriginal() {
+        let accountManagerMediaBox = self.makeMediaBox()
+        let accountMediaBox = self.makeMediaBox()
+        let resource = LocalFileMediaResource(fileId: 1006)
+        accountMediaBox.storeResourceData(resource.id, data: self.jpegData(color: .red), synchronous: true)
+        self.installBlurredRepresentationGenerator(accountMediaBox)
+
+        XCTAssertNotNil(self.finalSignalImage(self.fileWallpaper(resource: resource, blur: true), accountManagerMediaBox: accountManagerMediaBox, accountMediaBox: accountMediaBox))
+
+        XCTAssertTrue(self.waitForFile(atPath: accountManagerMediaBox.cachedRepresentationCompletePath(resource.id, representation: CachedBlurredWallpaperRepresentation())))
+        XCTAssertNil(accountManagerMediaBox.completedResourcePath(resource))
+    }
+
+    // An original only in the shared media box is blurred there, without a download into the account's.
+    func testBlurredFileSignalBlursOriginalInSharedMediaBox() {
+        let accountManagerMediaBox = self.makeMediaBox()
+        let accountMediaBox = self.makeMediaBox()
+        let resource = LocalFileMediaResource(fileId: 1007)
+        accountManagerMediaBox.storeResourceData(resource.id, data: self.jpegData(color: .red), synchronous: true)
+        self.installBlurredRepresentationGenerator(accountManagerMediaBox)
+
+        XCTAssertNotNil(self.finalSignalImage(self.fileWallpaper(resource: resource, blur: true), accountManagerMediaBox: accountManagerMediaBox, accountMediaBox: accountMediaBox))
+    }
+
     func testUnblurredFileResolvesToOriginalWithoutFallback() {
         let resource = LocalFileMediaResource(fileId: 1005)
         self.storeOriginal(resource)

@@ -191,13 +191,19 @@ public func chatControllerBackgroundImageSignal(wallpaper: TelegramWallpaper, me
                                 cacheWallpaper(image?.0)
                             }
                         } else {
+                            // Blurred where the original is, downloading it into the account's media box if neither
+                            // has it; the result is kept in `mediaBox` as its blurred representation, never as its
+                            // original, which would be blurred again there and shown with the blur off.
+                            let blurringMediaBox = mediaBox.completedResourcePath(file.file.resource) != nil ? mediaBox : accountMediaBox
                             return Signal { subscriber in
-                                let fetch = fetchedMediaResource(mediaBox: accountMediaBox, userLocation: .other, userContentType: .other, reference: MediaResourceReference.wallpaper(wallpaper: WallpaperReference.slug(file.slug), resource: file.file.resource)).start()
+                                let fetch = blurringMediaBox === accountMediaBox ? fetchedMediaResource(mediaBox: accountMediaBox, userLocation: .other, userContentType: .other, reference: MediaResourceReference.wallpaper(wallpaper: WallpaperReference.slug(file.slug), resource: file.file.resource)).start() : EmptyDisposable
                                 var didOutputBlurred = false
-                                let data = accountMediaBox.cachedResourceRepresentation(file.file.resource, representation: representation, complete: true, fetch: true, attemptSynchronously: true).start(next: { data in
+                                let data = blurringMediaBox.cachedResourceRepresentation(file.file.resource, representation: representation, complete: true, fetch: true, attemptSynchronously: true).start(next: { data in
                                     if data.complete {
                                         if let image = UIImage(contentsOfFile: data.path)?.precomposed() {
-                                            mediaBox.copyResourceData(file.file.resource.id, fromTempPath: data.path)
+                                            if blurringMediaBox !== mediaBox, let blurredData = try? Data(contentsOf: URL(fileURLWithPath: data.path)) {
+                                                mediaBox.storeCachedResourceRepresentation(file.file.resource, representation: representation, data: blurredData)
+                                            }
                                             subscriber.putNext((image, true))
                                         }
                                     } else if !didOutputBlurred {
