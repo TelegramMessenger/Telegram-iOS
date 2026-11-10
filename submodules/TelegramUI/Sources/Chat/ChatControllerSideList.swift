@@ -153,7 +153,7 @@ extension ChatControllerImpl {
             listController.interceptPeerSelection = { [weak self] peerId, threadId, messageId in
                 return self?.handleSideListSelection(peerId: peerId, threadId: threadId, messageId: messageId) ?? false
             }
-            listController.subChatRemovalCommitted = { [weak self] parentPeerId, threadId in
+            listController.subChatRemovalConfirmed = { [weak self] parentPeerId, threadId in
                 guard let self else {
                     return
                 }

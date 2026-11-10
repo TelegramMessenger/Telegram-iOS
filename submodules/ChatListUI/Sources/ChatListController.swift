@@ -150,8 +150,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     private var dismissSearchOnDisappear = false
     public var onDidAppear: (() -> Void)?
     public var interceptPeerSelection: ((EnginePeer.Id, Int64?, EngineMessage.Id?) -> Bool)?
-    /// A sub-chat's removal from this list is committed (its parent, its thread), before the removal is applied.
-    public var subChatRemovalCommitted: ((EnginePeer.Id, Int64) -> Void)?
+    /// The user confirmed removing a sub-chat from this list (its parent, its thread); the removal itself waits for
+    /// its Undo toast.
+    public var subChatRemovalConfirmed: ((EnginePeer.Id, Int64) -> Void)?
     /// Hosted by the chat side list: compact inline rows, an "All Messages" row, a rounded highlight.
     public let isSideList: Bool
     /// True once the list's rows are laid out: the chat side list slides in only then. Loads the controller's node.
@@ -2040,7 +2041,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                         if subChatActions.menu.isEmpty {
                             gesture?.cancel()
                         } else {
-                            strongSelf.openSubChatContextMenu(parentPeerId: parentPeerId, peerId: peer.peerId, actions: subChatActions.menu, node: node, gesture: gesture, location: location)
+                            strongSelf.openSubChatContextMenu(parentPeerId: parentPeerId, peerId: peer.peerId, messageId: nil, actions: .single(subChatActions.menu), node: node, gesture: gesture, location: location)
                         }
                         return
                     }
@@ -2154,6 +2155,29 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         self.chatListDisplayNode.peerContextAction = { [weak self] peer, source, node, gesture, location in
             guard let strongSelf = self else {
                 gesture?.cancel()
+                return
+            }
+            
+            if case let .savedMessagesChats(parentPeerId) = strongSelf.location, case let .search(messageId) = source {
+                // A search hit in a sub-chat list is the parent's sub-chat with the peer, as its rows are. A hit of the
+                // parent itself (a message outside the side list) is no sub-chat, and the parent's own menu is not the
+                // list's.
+                if peer.id == parentPeerId {
+                    gesture?.cancel()
+                    return
+                }
+                let context = strongSelf.context
+                let threadId = peer.id.toInt64()
+                let deletion = chatListRowDeletion(location: strongSelf.location, accountPeerId: context.account.peerId)
+                let actions = combineLatest(
+                    context.engine.data.get(TelegramEngine.EngineData.Item.Peer.ThreadData(id: parentPeerId, threadId: threadId)),
+                    context.engine.peers.getForumChannelPinnedTopics(id: parentPeerId)
+                )
+                |> map { threadData, pinnedThreadIds -> [ChatListSubChatAction] in
+                    let isUnread = threadData.flatMap { $0.incomingUnreadCount != 0 || $0.isMarkedUnread } ?? false
+                    return chatListSubChatActions(deletion: deletion, isAllThreadsRow: false, isPinned: pinnedThreadIds.contains(threadId), isUnread: isUnread)?.menu ?? []
+                }
+                strongSelf.openSubChatContextMenu(parentPeerId: parentPeerId, peerId: peer.id, messageId: messageId, actions: actions, node: node, gesture: gesture, location: location)
                 return
             }
             
@@ -5927,28 +5951,37 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         self.present(alertScreen, in: .window(.root))
     }
     
-    /// The long-press menu of a row of a sub-chat list, over a preview of the sub-chat (`parentPeerId`'s thread with
-    /// `peerId`), which does not read it.
-    private func openSubChatContextMenu(parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, actions: [ChatListSubChatAction], node: ASDisplayNode, gesture: ContextGesture?, location: CGPoint?) {
+    /// The long-press menu of a row or a search hit of a sub-chat list, over a preview of the sub-chat
+    /// (`parentPeerId`'s thread with `peerId`, at `messageId` for a message hit), which does not read it.
+    private func openSubChatContextMenu(parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, messageId: EngineMessage.Id?, actions: Signal<[ChatListSubChatAction], NoError>, node: ASDisplayNode, gesture: ContextGesture?, location: CGPoint?) {
         let isMonoforum = parentPeerId != self.context.account.peerId
         let threadId = peerId.toInt64()
-
+        
         let source: ContextContentSource
         if let location {
             source = .location(ChatListContextLocationContentSource(controller: self, location: location))
         } else {
+            let subject: ChatControllerSubject? = messageId.flatMap { .message(id: .id($0), highlight: nil, timecode: nil, setupReply: false) }
             let chatController = self.context.sharedContext.makeChatController(context: self.context, chatLocation: .replyThread(message: ChatReplyThreadMessage(
                 peerId: parentPeerId, threadId: threadId, channelMessageId: nil, isChannelPost: false, isForumPost: isMonoforum, isMonoforumPost: isMonoforum, maxMessage: nil, maxReadIncomingMessageId: nil, maxReadOutgoingMessageId: nil, unreadCount: 0, initialFilledHoles: IndexSet(), initialAnchor: .automatic, isNotAvailable: false
-            )), subject: nil, botStart: nil, mode: .standard(.previewing), params: nil)
+            )), subject: subject, botStart: nil, mode: .standard(.previewing), params: nil)
             chatController.canReadHistory.set(false)
             source = .controller(ContextControllerContentSourceImpl(controller: chatController, sourceNode: node, navigationController: self.navigationController as? NavigationController))
         }
-
-        let items = chatListSubChatMenuItems(context: self.context, parentPeerId: parentPeerId, peerId: peerId, actions: actions, chatListController: self)
-        let contextController = makeContextController(context: self.context, presentationData: self.presentationData, source: source, items: .single(ContextController.Items(content: .list(items))), gesture: gesture)
+        
+        let context = self.context
+        let items = actions
+        |> deliverOnMainQueue
+        |> map { [weak self] actions -> ContextController.Items in
+            guard let self else {
+                return ContextController.Items(content: .list([]))
+            }
+            return ContextController.Items(content: .list(chatListSubChatMenuItems(context: context, parentPeerId: parentPeerId, peerId: peerId, actions: actions, chatListController: self)))
+        }
+        let contextController = makeContextController(context: self.context, presentationData: self.presentationData, source: source, items: items, gesture: gesture)
         self.presentInGlobalOverlay(contextController)
     }
-
+    
     /// Deletes a row of a sub-chat list: `peerId` is the sub-chat's peer, a sub-chat of `parentPeerId`.
     private func deleteSubChat(parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, isSavedMessages: Bool) {
         let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
@@ -5971,6 +6004,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
 
     private func scheduleSubChatRemoval(parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, isSavedMessages: Bool) {
+        // Now, not when the toast commits: closing the side list commits it, from inside a tap that switches threads.
+        self.subChatRemovalConfirmed?(parentPeerId, peerId.toInt64())
+        
         self.forEachController({ controller in
             if let controller = controller as? UndoOverlayController {
                 controller.dismissWithCommitActionAndReplacementAnimation()
@@ -5995,7 +6031,6 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             }
             if value == .commit {
                 self.chatListDisplayNode.effectiveContainerNode.currentItemNode.setCurrentRemovingItemId(itemId)
-                self.subChatRemovalCommitted?(parentPeerId, peerId.toInt64())
 
                 let removal: Signal<Never, NoError>
                 if isSavedMessages {

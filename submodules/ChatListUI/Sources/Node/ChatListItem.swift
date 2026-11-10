@@ -2045,6 +2045,10 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         if item.interaction.activateChatPreview == nil {
             enablePreview = false
         }
+        if case let .peer(peerData) = item.content, peerData.isSideListAllThreadsItem, case .savedMessagesChats = item.chatListLocation {
+            // It stands for the parent chat, which has no menu in its sub-chat list (`chatListSubChatActions`).
+            enablePreview = false
+        }
         
         self.avatarNode.setStoryStats(storyStats: storyState.flatMap { storyState in
             return AvatarNode.StoryStats(
