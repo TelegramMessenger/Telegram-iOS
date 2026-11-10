@@ -301,6 +301,9 @@ public final class ShareScreen: ViewControllerComponentContainer {
     fileprivate private(set) var startAtTimestampEnabled = false
     private let peerDisposable = MetaDisposable()
     private let showSenderNames = ValuePromise<Bool>(true)
+    private var showsSenderNames = true {
+        didSet { self.showSenderNames.set(self.showsSenderNames) }
+    }
     fileprivate let contentReady = Promise<Bool>(false)
     public var shareStory: (() -> Void)? {
         didSet { self.refreshComponent() }
@@ -527,14 +530,22 @@ public final class ShareScreen: ViewControllerComponentContainer {
         self.presentInGlobalOverlay(menu)
     }
 
+    private var showsSenderNameOptions: Bool {
+        return self.externalConfiguration == nil && self.sender.sendsForwards
+    }
+
+    /// "Hide Sender's Name" from the Send button's menu, for whichever send follows: the menu's own or the button's.
+    private var hidesSenderNames: Bool {
+        return self.showsSenderNameOptions && !self.showsSenderNames
+    }
+
     fileprivate func presentSendOptions(source: UIView) {
         guard !self.sender.isSending, !self.model.selection.peers.isEmpty else { return }
         let data = self.context.sharedContext.currentPresentationData.with { $0 }
         let isExternal = self.externalConfiguration != nil
-        let showsSenderNameOptions = !isExternal && self.sender.sendsForwards
+        let showsSenderNameOptions = self.showsSenderNameOptions
         let canSendInHighQuality = self.canSendInHighQuality
-        let showNames = self.showSenderNames
-        let items: Signal<ContextController.Items, NoError> = showNames.get()
+        let items: Signal<ContextController.Items, NoError> = self.showSenderNames.get()
         |> map { [weak self] showNamesValue -> ContextController.Items in
             func sendItem(_ title: String, icon: String, silently: Bool) -> ContextMenuItem {
                 return .action(ContextMenuActionItem(text: title, icon: { theme in
@@ -542,15 +553,14 @@ public final class ShareScreen: ViewControllerComponentContainer {
                 }, action: { _, dismiss in
                     dismiss(.default)
                     guard let self else { return }
-                    self.sender.hidesSenderNames = showsSenderNameOptions && !showNamesValue
-                    self.sender.send(peers: self.model.selection.peers, topics: self.model.selection.topics, caption: self.captureCaption?() ?? self.caption, silently: silently)
+                    self.sender.send(peers: self.model.selection.peers, topics: self.model.selection.topics, caption: self.captureCaption?() ?? self.caption, silently: silently, hidesSenderNames: self.hidesSenderNames)
                 }))
             }
             func checkItem(_ title: String, isChecked: Bool, value: Bool) -> ContextMenuItem {
                 return .action(ContextMenuActionItem(text: title, icon: { theme in
                     isChecked ? generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Check"), color: theme.contextMenu.primaryColor) : UIImage()
                 }, action: { _, _ in
-                    showNames.set(value)
+                    self?.showsSenderNames = value
                 }))
             }
             var items: [ContextMenuItem] = []
@@ -695,7 +705,7 @@ public final class ShareScreen: ViewControllerComponentContainer {
             if self.copyIsLink, let linkCopied = self.linkCopied { linkCopied(self.effectiveStartTimestamp) } else { self.actionCompleted?() }
             self.close()
         } else {
-            self.sender.send(peers: self.model.selection.peers, topics: self.model.selection.topics, caption: caption)
+            self.sender.send(peers: self.model.selection.peers, topics: self.model.selection.topics, caption: caption, hidesSenderNames: self.hidesSenderNames)
         }
     }
 

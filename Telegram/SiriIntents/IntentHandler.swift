@@ -11,6 +11,7 @@ import AppLockState
 import UIKit
 import GeneratedSources
 import WidgetItems
+import AvatarPlaceholderColors
 
 /// The account the extension opened for an earlier request. The process outlives a single
 /// request, and opening an account costs time Siri does not give us, so it is kept - but only
@@ -945,7 +946,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
                         }
                     }
                     
-                    let items = mapPeersToFriends(accountId: accountId, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, peers: peers)
+                    let items = mapPeersToFriends(accountId: accountId, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, availableReplyColors: currentAvailableColorOptions(transaction: transaction, scope: .replies), peers: peers)
                     
                     return INObjectSection<Friend>(title: accountTitle, items: items)
                 })
@@ -1118,7 +1119,7 @@ private final class WidgetIntentHandler {
                         }
                     }
                     
-                    let items = mapPeersToFriends(accountId: accountId, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, peers: peers)
+                    let items = mapPeersToFriends(accountId: accountId, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, availableReplyColors: currentAvailableColorOptions(transaction: transaction, scope: .replies), peers: peers)
                     
                     return INObjectSection<Friend>(title: accountTitle, items: items)
                 })
@@ -1181,7 +1182,7 @@ private final class WidgetIntentHandler {
                         }
                     }
                     
-                    let items = mapPeersToFriends(accountId: accountId, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, peers: peers)
+                    let items = mapPeersToFriends(accountId: accountId, accountPeerId: accountPeerId, mediaBox: postbox.mediaBox, availableReplyColors: currentAvailableColorOptions(transaction: transaction, scope: .replies), peers: peers)
                     
                     return items
                 })
@@ -1297,17 +1298,19 @@ private extension UIColor {
     }
 }
 
-private let gradientColors: [NSArray] = [
-    [UIColor(rgb: 0xff516a).cgColor, UIColor(rgb: 0xff885e).cgColor],
-    [UIColor(rgb: 0xffa85c).cgColor, UIColor(rgb: 0xffcd6a).cgColor],
-    [UIColor(rgb: 0x665fff).cgColor, UIColor(rgb: 0x82b1ff).cgColor],
-    [UIColor(rgb: 0x54cb68).cgColor, UIColor(rgb: 0xa0de7e).cgColor],
-    [UIColor(rgb: 0x4acccd).cgColor, UIColor(rgb: 0x00fcfd).cgColor],
-    [UIColor(rgb: 0x2a9ef1).cgColor, UIColor(rgb: 0x72d5fd).cgColor],
-    [UIColor(rgb: 0xd669ed).cgColor, UIColor(rgb: 0xe0a2f3).cgColor],
-]
+/// The gradient of `peer`'s placeholder, as the app's `AvatarNode` picks it (nil: none, drawn gray).
+func intentsAvatarGradientIndex(peer: Peer, availableReplyColors: EngineAvailableColorOptions) -> Int? {
+    return avatarPlaceholderGradientIndex(peer: EnginePeer(peer), availableReplyColors: availableReplyColors)
+}
 
-private func avatarViewLettersImage(size: CGSize, peerId: Int64, accountPeerId: Int64, letters: [String]) -> UIImage? {
+/// The cache key of a placeholder avatar: peers with the same letters can have different colours.
+func intentsLettersAvatarCacheKey(letters: [String], gradientIndex: Int?) -> String {
+    return "lettersAvatar2-\(avatarPlaceholderCacheKey(letters: letters, gradientIndex: gradientIndex))"
+}
+
+/// The placeholder of `peer` without a photo, in the app's colour.
+func avatarViewLettersImage(size: CGSize, peer: Peer, availableReplyColors: EngineAvailableColorOptions) -> UIImage? {
+    let letters = peer.displayLetters
     UIGraphicsBeginImageContextWithOptions(size, false, 2.0)
     let context = UIGraphicsGetCurrentContext()
     
@@ -1315,9 +1318,7 @@ private func avatarViewLettersImage(size: CGSize, peerId: Int64, accountPeerId: 
     context?.addEllipse(in: CGRect(x: 0.0, y: 0.0, width: size.width, height: size.height))
     context?.clip()
     
-    let colorIndex = abs(Int(accountPeerId + peerId))
-    
-    let colorsArray = gradientColors[colorIndex % gradientColors.count]
+    let colorsArray = avatarPlaceholderColors(gradientIndex: intentsAvatarGradientIndex(peer: peer, availableReplyColors: availableReplyColors)).map(\.cgColor) as NSArray
     var locations: [CGFloat] = [1.0, 0.0]
     let gradient = CGGradient(colorsSpace: deviceColorSpace, colors: colorsArray, locations: &locations)!
     
@@ -1349,11 +1350,11 @@ private func avatarViewLettersImage(size: CGSize, peerId: Int64, accountPeerId: 
     return image
 }
 
-private func avatarImage(path: String?, peerId: Int64, accountPeerId: Int64, letters: [String], size: CGSize, style: AvatarClipStyle) -> UIImage {
+private func avatarImage(path: String?, peer: Peer, availableReplyColors: EngineAvailableColorOptions, size: CGSize, style: AvatarClipStyle) -> UIImage {
     if let path = path, let image = UIImage(contentsOfFile: path), let roundImage = avatarRoundImage(size: size, source: image, style: style) {
         return roundImage
     } else {
-        return avatarViewLettersImage(size: size, peerId: peerId, accountPeerId: accountPeerId, letters: letters)!
+        return avatarViewLettersImage(size: size, peer: peer, availableReplyColors: availableReplyColors)!
     }
 }
 
@@ -1426,7 +1427,7 @@ private func savedMessagesImage(size: CGSize) -> UIImage? {
 }
 
 @available(iOSApplicationExtension 14.0, iOS 14.0, *)
-private func mapPeersToFriends(accountId: AccountRecordId, accountPeerId: PeerId, mediaBox: MediaBox, peers: [Peer]) -> [Friend] {
+private func mapPeersToFriends(accountId: AccountRecordId, accountPeerId: PeerId, mediaBox: MediaBox, availableReplyColors: EngineAvailableColorOptions, peers: [Peer]) -> [Friend] {
     var items: [Friend] = []
     for peer in peers {
         autoreleasepool {
@@ -1465,7 +1466,7 @@ private func mapPeersToFriends(accountId: AccountRecordId, accountPeerId: PeerId
                     } catch {
                     }
                 } else {
-                    let image = avatarImage(path: path, peerId: peer.id.toInt64(), accountPeerId: accountPeerId.toInt64(), letters: peer.displayLetters, size: CGSize(width: 50.0, height: 50.0), style: isForum ? .roundedRect : .round)
+                    let image = avatarImage(path: path, peer: peer, availableReplyColors: availableReplyColors, size: CGSize(width: 50.0, height: 50.0), style: isForum ? .roundedRect : .round)
                     if let data = image.pngData() {
                         let _ = try? data.write(to: URL(fileURLWithPath: cachedPath), options: .atomic)
                     }
@@ -1477,7 +1478,7 @@ private func mapPeersToFriends(accountId: AccountRecordId, accountPeerId: PeerId
                 }
             }
             if profileImage == nil {
-                let cachedPath = mediaBox.cachedRepresentationPathForId("lettersAvatar-\(peer.displayLetters.joined(separator: ","))", representationId: "intents.png", keepDuration: .shortLived)
+                let cachedPath = mediaBox.cachedRepresentationPathForId(intentsLettersAvatarCacheKey(letters: peer.displayLetters, gradientIndex: intentsAvatarGradientIndex(peer: peer, availableReplyColors: availableReplyColors)), representationId: "intents.png", keepDuration: .shortLived)
                 if let _ = fileSize(cachedPath) {
                     do {
                         let data = try Data(contentsOf: URL(fileURLWithPath: cachedPath), options: .alwaysMapped)
@@ -1485,7 +1486,7 @@ private func mapPeersToFriends(accountId: AccountRecordId, accountPeerId: PeerId
                     } catch {
                     }
                 } else {
-                    let image = avatarImage(path: nil, peerId: peer.id.toInt64(), accountPeerId: accountPeerId.toInt64(), letters: peer.displayLetters, size: CGSize(width: 50.0, height: 50.0), style: isForum ? .roundedRect : .round)
+                    let image = avatarImage(path: nil, peer: peer, availableReplyColors: availableReplyColors, size: CGSize(width: 50.0, height: 50.0), style: isForum ? .roundedRect : .round)
                     if let data = image.pngData() {
                         let _ = try? data.write(to: URL(fileURLWithPath: cachedPath), options: .atomic)
                     }

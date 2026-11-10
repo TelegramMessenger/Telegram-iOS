@@ -457,5 +457,16 @@ public extension TelegramEngine {
         public func settingsUpdates() -> Signal<EngineAgentSettings, NoError> {
             return self.account.stateManager.agentSettingsUpdates()
         }
+
+        /// The settings as last stored, at once and after every change; nil until they were loaded once. Nothing is
+        /// requested: an `AgentSettingsContext` keeps them fresh.
+        public func cachedSettings() -> Signal<EngineAgentSettings?, NoError> {
+            let key = PostboxViewKey.cachedItem(agentSettingsCacheKey())
+            return self.account.postbox.combinedView(keys: [key])
+            |> map { views -> EngineAgentSettings? in
+                return (views.views[key] as? CachedItemView)?.value?.get(EngineAgentSettings.self)
+            }
+            |> distinctUntilChanged
+        }
     }
 }

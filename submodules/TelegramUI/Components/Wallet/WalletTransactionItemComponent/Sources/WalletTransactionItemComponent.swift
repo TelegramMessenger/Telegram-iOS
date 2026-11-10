@@ -259,6 +259,11 @@ private final class WalletTransactionServiceIconComponent: Component {
 }
 
 public final class WalletTransactionItemComponent: Component {
+    /// How much taller a row with a collectible card is than a plain transaction row. Lists that size rows ahead of
+    /// layout (`WalletScreen`'s lazy sections, which assert the measured height) add exactly this, so the card row's
+    /// height must not depend on font metrics: it is the plain row's height (title, subtitle, date) plus this constant.
+    public static let collectibleRowExtraHeight: CGFloat = 31.0
+
     public struct Content: Equatable {
         public let avatar: AnyComponent<Empty>?
         public let title: AnyComponent<Empty>
@@ -377,6 +382,8 @@ public final class WalletTransactionItemComponent: Component {
         private let date = ComponentView<Empty>()
         private let amount = ComponentView<Empty>()
         private let amountIcon = ComponentView<Empty>()
+        private let secondaryAmount = ComponentView<Empty>()
+        private let secondaryAmountIcon = ComponentView<Empty>()
         private let collectibleBackground = ComponentView<Empty>()
         private let collectibleImage = ComponentView<Empty>()
         private let collectibleTitle = ComponentView<Empty>()
@@ -490,6 +497,8 @@ public final class WalletTransactionItemComponent: Component {
             self.date.view?.isHidden = hidden
             self.amount.view?.isHidden = hidden
             self.amountIcon.view?.isHidden = hidden
+            self.secondaryAmount.view?.isHidden = hidden
+            self.secondaryAmountIcon.view?.isHidden = hidden
             self.collectibleBackground.view?.isHidden = hidden
             self.collectibleImage.view?.isHidden = hidden
             self.collectibleTitle.view?.isHidden = hidden
@@ -723,6 +732,17 @@ public final class WalletTransactionItemComponent: Component {
             let isSelfTransfer = transaction.isSelfTransfer(walletAddress: component.walletAddress)
             let displayedDirection: WalletContext.Transaction.Direction = isSelfTransfer ? .incoming : transaction.direction
             let displayedAmount = isSelfTransfer ? abs(transaction.amount) : transaction.amount
+            let onchainGiftAction = transaction.onchainGiftAction
+            // Which way the collectible itself went: a purchase brings the gift in while the Grams go out.
+            let collectibleDirection: WalletContext.Transaction.Direction
+            switch onchainGiftAction {
+            case .buy, .delist:
+                collectibleDirection = .incoming
+            case .list:
+                collectibleDirection = .outgoing
+            case nil:
+                collectibleDirection = displayedDirection
+            }
             var subtitleText: String
             var amountValue: Int64
             var amountPrefix: String = ""
@@ -773,9 +793,8 @@ public final class WalletTransactionItemComponent: Component {
                     }
                     amountValue = displayedAmount
                     amountColor = component.theme.list.itemPrimaryTextColor
-                    amountIconColor = transaction.collectible != nil
-                        ? component.theme.list.itemSecondaryTextColor
-                        : nil
+                    // The gift icon takes the color of "–1 item" next to it (pending rows included).
+                    amountIconColor = transaction.collectible != nil ? amountColor : nil
                     avatarPeer = .transaction(.outgoing)
                 case .unknown:
                     subtitleText = ""
@@ -797,9 +816,62 @@ public final class WalletTransactionItemComponent: Component {
                         break
                     }
                 }
+                if transaction.collectible != nil {
+                    switch collectibleDirection {
+                    case .incoming:
+                        amountColor = component.theme.list.itemDisclosureActions.constructive.fillColor
+                        amountIconColor = amountColor
+                    case .outgoing:
+                        amountColor = component.theme.list.itemPrimaryTextColor
+                        amountIconColor = amountColor
+                    case .unknown:
+                        break
+                    }
+                }
+                switch onchainGiftAction {
+                case .buy:
+                    avatarPeer = .transaction(.exchange)
+                case .list:
+                    avatarPeer = .transaction(.outgoing)
+                case .delist:
+                    avatarPeer = .transaction(.incoming)
+                case nil:
+                    break
+                }
             }
             if !isServiceTransaction, let peer = transaction.peer.peer {
                 avatarPeer = .transactionPeer(.peer(peer))
+            }
+
+            // What happened to the collectible, shown in its card (or as the subtitle when the card is missing).
+            var collectibleActionText: String?
+            if let onchainGiftAction {
+                switch onchainGiftAction {
+                case .buy:
+                    collectibleActionText = component.strings.Wallet_Transaction_CollectiblePurchased
+                case .list:
+                    collectibleActionText = component.strings.Wallet_Transaction_CollectiblePutOnSale
+                case .delist:
+                    collectibleActionText = component.strings.Wallet_Transaction_CollectibleRemovedFromSale
+                }
+            } else if transaction.collectible != nil && !isServiceTransaction {
+                let movedWithinProfile: Bool
+                if case .telegramGift(true) = transaction.peer {
+                    movedWithinProfile = true
+                } else {
+                    movedWithinProfile = false
+                }
+                switch collectibleDirection {
+                case .incoming:
+                    collectibleActionText = movedWithinProfile ? component.strings.Wallet_Transaction_CollectibleMovedFromProfile : component.strings.Wallet_Transaction_CollectibleReceived
+                case .outgoing:
+                    collectibleActionText = movedWithinProfile ? component.strings.Wallet_Transaction_CollectibleMovedToProfile : component.strings.Wallet_Transaction_CollectibleSent
+                case .unknown:
+                    break
+                }
+            }
+            if transaction.collectible == nil, let collectibleActionText {
+                subtitleText = collectibleActionText
             }
             
             if amountValue > 0 {
@@ -1016,7 +1088,7 @@ public final class WalletTransactionItemComponent: Component {
             let amountText: String
             let amountIconName: String
             if transaction.collectible != nil {
-                amountText = (displayedDirection == .incoming ? "+" : "–") + component.strings.Wallet_Transaction_ItemCount(1)
+                amountText = (collectibleDirection == .incoming ? "+" : "–") + component.strings.Wallet_Transaction_ItemCount(1)
                 amountIconName = "Wallet/TransactionCollectible"
             } else if transaction.currency == .ton {
                 amountText = amountPrefix + formatTonAmountText(
@@ -1076,6 +1148,57 @@ public final class WalletTransactionItemComponent: Component {
 
             let amountSpacing: CGFloat = 1.0
             let displaysAmount = !isDeployContract
+
+            // A purchase moves both the gift and the Grams: the price goes on a second line under "+1 item".
+            var secondaryAmountContentSize: CGSize?
+            var secondaryAmountSize = CGSize()
+            var secondaryAmountIconSize = CGSize()
+            if onchainGiftAction == .buy, transaction.collectible != nil, transaction.currency == .ton, transaction.amount != 0 {
+                let secondaryAmountColor: UIColor
+                if transaction.status == .failed {
+                    secondaryAmountColor = component.theme.list.itemDestructiveColor
+                } else if transaction.amount > 0 {
+                    secondaryAmountColor = component.theme.list.itemDisclosureActions.constructive.fillColor
+                } else {
+                    secondaryAmountColor = component.theme.list.itemPrimaryTextColor
+                }
+                let secondaryAmountText = (transaction.amount > 0 ? "+" : "–") + formatTonAmountText(
+                    abs(transaction.amount),
+                    dateTimeFormat: component.dateTimeFormat,
+                    showPlus: false,
+                    maxDecimalPositions: 3
+                )
+                secondaryAmountIconSize = self.secondaryAmountIcon.update(
+                    transition: transition,
+                    component: AnyComponent(WalletTransactionGramIconComponent(
+                        isPending: false,
+                        pendingColor: component.theme.list.itemSecondaryTextColor,
+                        tintColor: transaction.status == .failed ? secondaryAmountColor : nil
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: 18.0, height: 18.0)
+                )
+                secondaryAmountSize = self.secondaryAmount.update(
+                    transition: transition,
+                    component: AnyComponent(MultilineTextComponent(
+                        text: .plain(tonAmountAttributedString(
+                            secondaryAmountText,
+                            integralFont: Font.semibold(15.0),
+                            fractionalFont: Font.semibold(12.0),
+                            color: .white,
+                            decimalSeparator: component.dateTimeFormat.decimalSeparator
+                        )),
+                        maximumNumberOfLines: 1,
+                        tintColor: secondaryAmountColor
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: max(0.0, textAvailableWidth - secondaryAmountIconSize.width - 3.0), height: 100.0)
+                )
+                secondaryAmountContentSize = CGSize(
+                    width: secondaryAmountSize.width + amountSpacing + secondaryAmountIconSize.width,
+                    height: max(secondaryAmountSize.height, secondaryAmountIconSize.height)
+                )
+            }
             let amountContentWidth = displaysAmount ? amountSize.width + amountSpacing + amountIconSize.width : 0.0
             let titleToAmountSpacing: CGFloat = 12.0
             let titleAvailableWidth = max(
@@ -1108,7 +1231,12 @@ public final class WalletTransactionItemComponent: Component {
                     peerTitle = component.strings.Wallet_Transaction_CryptoTopUp
                 }
             case .unsupported:
-                peerTitle = walletTransactionCounterparty(nil, strings: component.strings)
+                if onchainGiftAction != nil {
+                    // An on-chain gift operation names no counterparty: it runs on Telegram's marketplace contracts.
+                    peerTitle = component.strings.Wallet_Transaction_Telegram
+                } else {
+                    peerTitle = walletTransactionCounterparty(nil, strings: component.strings)
+                }
             }
             let titleSize = self.title.update(
                 transition: transition,
@@ -1206,41 +1334,19 @@ public final class WalletTransactionItemComponent: Component {
             contentHeight += titleSize.height
             contentHeight += 2.0
 
-            if let subtitleView = self.subtitle.view {
-                if subtitleView.superview == nil {
-                    self.addSubview(subtitleView)
-                }
-                transition.setFrame(
-                    view: subtitleView,
-                    frame: CGRect(origin: CGPoint(x: textOriginX, y: contentHeight), size: subtitleSize)
-                )
-            }
-            contentHeight += subtitleSize.height
-            contentHeight += 4.0
-
-            if let dateView = self.date.view {
-                if dateView.superview == nil {
-                    self.addSubview(dateView)
-                }
-                transition.setFrame(
-                    view: dateView,
-                    frame: CGRect(origin: CGPoint(x: textOriginX, y: contentHeight), size: dateSize)
-                )
-            }
-            contentHeight += dateSize.height
-            contentHeight += 1.0
-
             if let collectible = transaction.collectible {
-                contentHeight += 8.0
+                contentHeight += 4.0
                 let collectibleImageSize = CGSize(width: 40.0, height: 40.0)
                 let collectibleTextOriginX: CGFloat = 50.0
-                let collectibleTextAvailableWidth = max(0.0, textAvailableWidth - collectibleTextOriginX - 8.0)
+                // Keep the card clear of the second amount line on the right.
+                let collectibleMaxWidth = max(0.0, textAvailableWidth - (secondaryAmountContentSize.map { $0.width + 12.0 } ?? 0.0))
+                let collectibleTextAvailableWidth = max(0.0, collectibleMaxWidth - collectibleTextOriginX - 8.0)
                 let collectibleTitleSize = self.collectibleTitle.update(
                     transition: transition,
                     component: AnyComponent(MultilineTextComponent(
                         text: .plain(NSAttributedString(
                             string: collectible.name,
-                            font: Font.semibold(14.0),
+                            font: collectibleActionText != nil ? Font.regular(14.0) : Font.semibold(14.0),
                             textColor: component.theme.list.itemPrimaryTextColor
                         )),
                         maximumNumberOfLines: 1
@@ -1259,21 +1365,32 @@ public final class WalletTransactionItemComponent: Component {
                 case .other:
                     collectibleTypeText = component.strings.Wallet_Transaction_Collectible
                 }
+                let collectibleSubtitleString: NSAttributedString
+                if let collectibleActionText {
+                    let isFailed = transaction.status == .failed
+                    collectibleSubtitleString = NSAttributedString(
+                        string: isFailed ? component.strings.Wallet_Transaction_FailedOperation(collectibleActionText).string : collectibleActionText,
+                        font: Font.semibold(14.0),
+                        textColor: isFailed ? component.theme.list.itemDestructiveColor : component.theme.list.itemPrimaryTextColor
+                    )
+                } else {
+                    collectibleSubtitleString = NSAttributedString(
+                        string: collectibleTypeText,
+                        font: Font.regular(13.0),
+                        textColor: component.theme.list.itemSecondaryTextColor
+                    )
+                }
                 let collectibleSubtitleSize = self.collectibleSubtitle.update(
                     transition: transition,
                     component: AnyComponent(MultilineTextComponent(
-                        text: .plain(NSAttributedString(
-                            string: collectibleTypeText,
-                            font: Font.regular(13.0),
-                            textColor: component.theme.list.itemSecondaryTextColor
-                        )),
+                        text: .plain(collectibleSubtitleString),
                         maximumNumberOfLines: 1
                     )),
                     environment: {},
                     containerSize: CGSize(width: collectibleTextAvailableWidth, height: 100.0)
                 )
                 let collectibleContentWidth = min(
-                    textAvailableWidth,
+                    collectibleMaxWidth,
                     collectibleTextOriginX + max(collectibleTitleSize.width, collectibleSubtitleSize.width) + 10.0
                 )
                 let collectibleFrame = CGRect(
@@ -1355,7 +1472,7 @@ public final class WalletTransactionItemComponent: Component {
                     )
                 }
                 contentHeight += collectibleFrame.height
-                contentHeight += 1.0
+                contentHeight += 5.0
             } else {
                 self.collectibleBackground.view?.isHidden = true
                 if let collectibleImageView = self.collectibleImage.view {
@@ -1375,6 +1492,39 @@ public final class WalletTransactionItemComponent: Component {
                 self.collectibleTitle.view?.isHidden = true
                 self.collectibleSubtitle.view?.isHidden = true
             }
+
+
+            // A collectible's card says what happened to it, so its row has no subtitle line.
+            if let subtitleView = self.subtitle.view {
+                if subtitleView.superview == nil {
+                    self.addSubview(subtitleView)
+                }
+                subtitleView.isHidden = transaction.collectible != nil
+                transition.setFrame(
+                    view: subtitleView,
+                    frame: CGRect(origin: CGPoint(x: textOriginX, y: contentHeight), size: subtitleSize)
+                )
+            }
+            if transaction.collectible == nil {
+                contentHeight += subtitleSize.height
+                contentHeight += 4.0
+            } else {
+                // The card replaces the subtitle line; the date sits where a plain row's date would, moved down by
+                // `collectibleRowExtraHeight`, so the row's height matches what the list reserved for it.
+                contentHeight = 2.0 + titleSize.height + 2.0 + subtitleSize.height + 4.0 + WalletTransactionItemComponent.collectibleRowExtraHeight
+            }
+
+            if let dateView = self.date.view {
+                if dateView.superview == nil {
+                    self.addSubview(dateView)
+                }
+                transition.setFrame(
+                    view: dateView,
+                    frame: CGRect(origin: CGPoint(x: textOriginX, y: contentHeight), size: dateSize)
+                )
+            }
+            contentHeight += dateSize.height
+            contentHeight += 1.0
 
             let amountOriginX = max(0.0, availableSize.width - amountContentWidth)
             let amountOriginY = floor((titleSize.height - amountSize.height) * 0.5)
@@ -1403,6 +1553,39 @@ public final class WalletTransactionItemComponent: Component {
                         size: amountIconSize
                     )
                 )
+            }
+
+            if let secondaryAmountContentSize {
+                let secondaryAmountOrigin = CGPoint(
+                    x: max(0.0, availableSize.width - secondaryAmountContentSize.width),
+                    y: amountOriginY + 24.0
+                )
+                if let secondaryAmountView = self.secondaryAmount.view {
+                    if secondaryAmountView.superview == nil {
+                        self.addSubview(secondaryAmountView)
+                    }
+                    secondaryAmountView.isHidden = false
+                    transition.setFrame(view: secondaryAmountView, frame: CGRect(origin: secondaryAmountOrigin, size: secondaryAmountSize))
+                }
+                if let secondaryAmountIconView = self.secondaryAmountIcon.view {
+                    if secondaryAmountIconView.superview == nil {
+                        self.addSubview(secondaryAmountIconView)
+                    }
+                    secondaryAmountIconView.isHidden = false
+                    transition.setFrame(
+                        view: secondaryAmountIconView,
+                        frame: CGRect(
+                            origin: CGPoint(
+                                x: secondaryAmountOrigin.x + secondaryAmountSize.width + amountSpacing,
+                                y: floorToScreenPixels(secondaryAmountOrigin.y + (secondaryAmountSize.height - secondaryAmountIconSize.height) * 0.5) + UIScreenPixel
+                            ),
+                            size: secondaryAmountIconSize
+                        )
+                    )
+                }
+            } else {
+                self.secondaryAmount.view?.isHidden = true
+                self.secondaryAmountIcon.view?.isHidden = true
             }
 
             if let presentation = self.transferPresentation, component.animatesPendingTransfer {

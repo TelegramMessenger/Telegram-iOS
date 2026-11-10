@@ -132,6 +132,11 @@ inductive PReachable : PWorld → Prop
   | initial (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat) :
     shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
       PReachable { main := World.initial shape baseDate limits policy ptsTotalLimit }
+  /-- A fresh login (M8a): the M3 world's fresh base. -/
+  | fresh (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat)
+      (resetPage : Nat) :
+    shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
+      PReachable { main := World.fresh shape baseDate limits policy ptsTotalLimit resetPage }
   | step : PReachable w → PStep w w' → PReachable w'
 
 /-- `chatListCurrent`'s definition (decision 5) over the world: the chain committed, the first page read with no hole

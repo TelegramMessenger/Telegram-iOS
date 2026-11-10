@@ -246,6 +246,7 @@ public final class MessageInputPanelComponent: Component {
     public let displayGiftSendButton: Bool
     public let returnKeyType: UIReturnKeyType?
     public let returnKeyAction: (() -> Void)?
+    public let returnKeyInsertsNewline: Bool
     public let resetInputContents: SendMessageInput?
     public let nextInputMode: (Bool) -> InputMode?
     public let areVoiceMessagesAvailable: Bool
@@ -319,6 +320,7 @@ public final class MessageInputPanelComponent: Component {
         displayGiftSendButton: Bool = false,
         returnKeyType: UIReturnKeyType? = nil,
         returnKeyAction: (() -> Void)? = nil,
+        returnKeyInsertsNewline: Bool = false,
         resetInputContents: SendMessageInput?,
         nextInputMode: @escaping (Bool) -> InputMode?,
         areVoiceMessagesAvailable: Bool,
@@ -392,6 +394,7 @@ public final class MessageInputPanelComponent: Component {
         self.displayGiftSendButton = displayGiftSendButton
         self.returnKeyType = returnKeyType
         self.returnKeyAction = returnKeyAction
+        self.returnKeyInsertsNewline = returnKeyInsertsNewline
         self.resetInputContents = resetInputContents
         self.areVoiceMessagesAvailable = areVoiceMessagesAvailable
         self.presentController = presentController
@@ -493,6 +496,9 @@ public final class MessageInputPanelComponent: Component {
             return false
         }
         if (lhs.returnKeyAction == nil) != (rhs.returnKeyAction == nil) {
+            return false
+        }
+        if lhs.returnKeyInsertsNewline != rhs.returnKeyInsertsNewline {
             return false
         }
         if lhs.resetInputContents != rhs.resetInputContents {
@@ -1307,11 +1313,13 @@ public final class MessageInputPanelComponent: Component {
             }
             self.textField.parentState = state
 
-            let returnKeyType = component.returnKeyType ?? ([.videoChat, .gift].contains(component.style) ? UIReturnKeyType.send : UIReturnKeyType.default)
+            // A sending style's Return sends, unless the caller keeps sending to its own button and Return types a new line.
+            let returnKeySends = [.videoChat, .gift].contains(component.style) && !component.returnKeyInsertsNewline
+            let returnKeyType = component.returnKeyType ?? (returnKeySends ? UIReturnKeyType.send : UIReturnKeyType.default)
             let returnKeyAction: (() -> Void)?
             if let customReturnKeyAction = component.returnKeyAction {
                 returnKeyAction = customReturnKeyAction
-            } else if [.videoChat, .gift].contains(component.style) {
+            } else if returnKeySends {
                 returnKeyAction = { [weak self] in
                     self?.sendMessageAction()
                 }
@@ -1350,7 +1358,7 @@ public final class MessageInputPanelComponent: Component {
                         }
                     },
                     isOneLineWhenUnfocused: component.style == .media,
-                    emptyLineHandling: [.videoChat, .gift].contains(component.style) ? .notAllowed : .allowed,
+                    emptyLineHandling: returnKeySends ? .notAllowed : .allowed,
                     formatMenuAvailability: formatMenuAvailability,
                     returnKeyType: returnKeyType,
                     lockedFormatAction: {
@@ -1362,7 +1370,10 @@ public final class MessageInputPanelComponent: Component {
                     paste: { data in
                         component.paste(data)
                     },
-                    returnKeyAction: returnKeyAction
+                    returnKeyAction: returnKeyAction,
+                    commandReturnKeyAction: component.returnKeyInsertsNewline ? { [weak self] in
+                        self?.sendMessageAction()
+                    } : nil
                 )),
                 environment: {},
                 containerSize: availableTextFieldSize

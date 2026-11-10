@@ -648,7 +648,19 @@ private final class SheetContent: CombinedComponent {
             self.updated(transition: .easeInOut(duration: 0.2))
 
             let strings = self.context.sharedContext.currentPresentationData.with { $0 }.strings
-            self.connectDisposable.set((self.settingsContext.connect(provider: provider.id, key: key)
+            let settingsContext = self.settingsContext
+            self.connectDisposable.set((settingsContext.connect(provider: provider.id, key: key)
+            |> mapToSignal { settings -> Signal<EngineAgentSettings, EngineAgentError> in
+                // A provider just added becomes the active one. The key is connected either way: a failed switch
+                // leaves the previous provider active.
+                if settings.activeProvider == provider.id {
+                    return .single(settings)
+                }
+                return settingsContext.setActiveProvider(provider.id)
+                |> `catch` { _ -> Signal<EngineAgentSettings, EngineAgentError> in
+                    return .single(settings)
+                }
+            }
             |> deliverOnMainQueue).startStrict(next: { _ in
                 complete(provider)
             }, error: { [weak self] error in

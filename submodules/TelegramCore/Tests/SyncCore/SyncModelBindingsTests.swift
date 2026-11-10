@@ -8,7 +8,7 @@ final class SyncModelBindingsTests: XCTestCase {
     private let limits = SyncModelLimits(differenceSlice: 20, channelDifferenceTooLong: 60, channelTooLongMessages: 20)
 
     private func smallWorld() -> SyncModelServerRef {
-        return syncModelMake(shape: SyncModelShape(users: [201, 202, 203], basicGroups: [801], broadcastChannels: [301], megagroups: [302], groupMembers: [201, 202, 203], forums: [], savedMessages: false, readStates: false, outbox: false), baseDate: self.baseDate)
+        return syncModelMake(shape: SyncModelShape(users: [201, 202, 203], basicGroups: [801], broadcastChannels: [301], megagroups: [302], groupMembers: [201, 202, 203], forums: [], savedMessages: false, readStates: false, outbox: false, pinned: [], archived: []), baseDate: self.baseDate)
     }
 
     func testTheModelStartsAfterTheCore() {

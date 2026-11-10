@@ -305,9 +305,9 @@ public struct ChatInputContent: Equatable {
                 if !bq.author.isEmpty { return false }
                 // FLAT-ONLY rule: expressible only when every child block is a plain body paragraph with no
                 // list membership (the message-entity blockquote can represent exactly one level of flat-text
-                // quote). Collapsed or not: the entity carries the fold (`.BlockQuote(isCollapsed:)`), whereas
-                // the rich path drops it for a quote of two or more blocks (`pageBlockBlockquoteBlocks` has no
-                // `collapsed` field), so collapsing a quote must not move it onto the rich path.
+                // quote). Collapsed or not: the entity carries the fold (`.BlockQuote(isCollapsed:)`), so
+                // collapsing a flat quote keeps it on the text route and does not latch the dual-field composer
+                // to the native editor.
                 if options.contains(.quotesRequireRichContent) { return false }
                 if !bq.content.isEntityExpressible() {
                     return false

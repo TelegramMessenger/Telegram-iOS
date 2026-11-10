@@ -163,15 +163,18 @@ def OChoice.quiescent : OChoice → Bool
   | .main c => c.quiescent
   | .ob c => c.quiescent
 
-/-- What an M3 step does to the outbox: a kill and a launch take its machine with the app's; nothing else touches it
-(the operation logs persist, and the extension does not run the outbox). -/
-def OutboxWorld.afterMain (w : OutboxWorld) : Choice → OutboxWorld
+/-- What an M3 step does to the outbox: a kill takes its machine with the app's, a launch starts it once the store has
+a state, a first launch's commit starts it (M8a); nothing else touches it (the operation logs persist, and the extension
+does not run the outbox). `main` is the M3 world before the step. -/
+def OutboxWorld.afterMain (w : OutboxWorld) (main : World) : Choice → OutboxWorld
   | .kill => w.killed
-  | .launch => w.launched
+  | .launch => if main.store.state.isSome then w.launched else w
+  | .commitFirstLaunch i =>
+    if (main.firstLaunchAnswers[i]?).isSome && main.store.state.isNone then w.launched else w
   | _ => w
 
 def OWorld.next (w : OWorld) : OChoice → Option OWorld
-  | .main c => (w.main.next c).map fun main => { main, ob := w.ob.afterMain c }
+  | .main c => (w.main.next c).map fun main => { main, ob := w.ob.afterMain w.main c }
   | .ob c => (w.ob.next c).map fun ob => { w with ob }
 
 inductive OStep : OWorld → OWorld → Prop
@@ -188,6 +191,11 @@ inductive OReachable : OWorld → Prop
   | initial (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat) :
     shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
       OReachable { main := World.initial shape baseDate limits policy ptsTotalLimit, ob := {} }
+  /-- A fresh login (M8a): the M3 world's fresh base. -/
+  | fresh (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat)
+      (resetPage : Nat) :
+    shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages →
+      OReachable { main := World.fresh shape baseDate limits policy ptsTotalLimit resetPage, ob := {} }
   | step : OReachable w → OStep w w' → OReachable w'
 
 /-! ### `no_lost_change`'s vocabulary (spec section 7) -/

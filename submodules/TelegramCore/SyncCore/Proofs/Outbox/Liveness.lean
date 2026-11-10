@@ -178,6 +178,7 @@ theorem ObKinds.next {w w' : OutboxWorld} (hk : ObKinds w) {c : ObChoice} (h : w
 theorem obKinds_always {w : OWorld} (h : OReachable w) : ObKinds w.ob := by
   induction h with
   | initial => intro x hx; simp at hx
+  | fresh => intro x hx; simp at hx
   | step _ hs ih =>
     obtain ⟨c, hc⟩ := hs
     cases c with
@@ -187,7 +188,8 @@ theorem obKinds_always {w : OWorld} (h : OReachable w) : ObKinds w.ob := by
       unfold OutboxWorld.afterMain
       split
       · intro x hx; simp [OutboxWorld.killed] at hx
-      · exact ih
+      · split <;> exact ih
+      · split <;> exact ih
       · exact ih
     | ob c =>
       simp only [OWorld.next, Option.map_eq_some_iff] at hc
@@ -596,9 +598,9 @@ theorem ob_lift_main {m m' : World} {n : Nat} (r : QuiescentRun m n m') :
     intro W hm
     obtain ⟨c, hq, hwat, hn⟩ := s
     subst hm
-    have st : OQuiescentStep W { main := m1, ob := W.ob.afterMain c } :=
+    have st : OQuiescentStep W { main := m1, ob := W.ob.afterMain W.main c } :=
       .main c hq hwat (by simp [OWorld.next, hn])
-    obtain ⟨W', r', hm'⟩ := ih { main := m1, ob := W.ob.afterMain c } rfl
+    obtain ⟨W', r', hm'⟩ := ih { main := m1, ob := W.ob.afterMain W.main c } rfl
     exact ⟨W', .step st r', hm'⟩
 
 /-- The M3 run to a terminal world, lifted: the M3 world synced, every channel synced, the outbox's core running. -/
@@ -618,7 +620,7 @@ theorem ob_main_phase {w : OWorld} (h : OReachable w) :
       exact ht m'.launched (.next .launch rfl (Or.inl (Proofs.terminal_watches ht)) (by simp [World.next, hco]))
   have hsy := Proofs.terminal_synced hm' ht
   have hch := fun c (hc : c ∈ m'.server.channels) => Proofs.channel_terminal_synced hm' ht hc
-  refine ⟨W1, r1, by rw [(oInv_always h1).link, hm1]; exact hcore, ?_⟩
+  refine ⟨W1, r1, by rw [(oInv_always h1).link, hm1]; simp [hcore, Proofs.terminal_state hm' ht], ?_⟩
   intro W2 hm2
   rw [hm2, hm1]; exact ⟨hsy, hch⟩
 

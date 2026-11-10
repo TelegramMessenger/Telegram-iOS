@@ -6,10 +6,10 @@ import TelegramCore
 /// A quote collapsed in the composer is sent as a collapsed (expandable) message-entity blockquote,
 /// `.BlockQuote(isCollapsed: true)`, like every other client sends it.
 ///
-/// Issue #199: a collapsed `.blockQuote` counted as not entity-expressible, so collapsing a quote latched
-/// the dual-field composer to the native editor and sent the message on the rich (InstantPage) path. A
-/// quote of two or more lines there becomes `pageBlockBlockquoteBlocks`, which has no `collapsed` field,
-/// so it arrived as a full, expanded quote.
+/// A collapsed quote of flat text (body paragraphs, no author) is entity-expressible like an expanded one,
+/// so collapsing it keeps the dual-field composer on the legacy field and the message on the text route.
+/// A collapsed quote the entity set cannot express (an author line, anything but body paragraphs inside)
+/// takes the rich (InstantPage) path, which keeps the fold too (`CollapsedQuoteWireProbeTests`).
 final class CollapsedQuoteSendRouteTests: XCTestCase {
     private func p(_ text: String) -> ChatInputBlock {
         return .paragraph(ChatInputParagraph(style: .body, runs: [ChatInputRun(text: text)]))
@@ -69,7 +69,7 @@ final class CollapsedQuoteSendRouteTests: XCTestCase {
 
     /// A collapsed quote loaded back from its entities (a `.textEntities` draft restore, a sent message
     /// opened for editing) is the same flat collapsed quote, not a quote nested in a quote: the nested
-    /// form is not entity-expressible and would latch the composer to the native editor again.
+    /// form is not entity-expressible, so it would latch the composer to the native editor and send rich.
     func test_collapsedQuoteReloadedFromEntities_isTheSameFlatCollapsedQuote() {
         let content = chatInputContent(from: legacyCollapsedInput())
         let sent = chatComposerTextMessages(effectiveInputText: expandedInputStateAttributedString(attributedString(from: content))).pieces[0]

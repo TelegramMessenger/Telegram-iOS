@@ -178,3 +178,9 @@ public func peerInfoNavigationBarTheme(glass: PeerInfoNavigationGlass, base: Nav
 public func peerInfoNavigationRowButtonCount(_ keys: [PeerInfoHeaderNavigationButtonKey], iconsInSideColumn: Bool) -> Int {
     return keys.filter({ !iconsInSideColumn || !peerInfoNavigationButtonIsIcon($0) }).count
 }
+
+/// How many right buttons the header's title clears: the bar shows one set at a time, so the wider row of the two,
+/// never both together (an editable bot's Edit and its pane's more are never beside each other).
+public func peerInfoNavigationTitleRowButtonCount(_ sets: (normal: PeerInfoNavigationButtonSet, expanded: PeerInfoNavigationButtonSet), iconsInSideColumn: Bool) -> Int {
+    return max(peerInfoNavigationRowButtonCount(sets.normal.right, iconsInSideColumn: iconsInSideColumn), peerInfoNavigationRowButtonCount(sets.expanded.right, iconsInSideColumn: iconsInSideColumn))
+}

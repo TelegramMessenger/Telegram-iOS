@@ -30,12 +30,13 @@ option it runs every test of the workspace (`--suite all`: `//...` but what `.ba
 with Bazel files of their own and symlinked second copies of packages; wildcards skip `manual` tests), about 80 minutes
 on a warm cache, 40 of them `ComposerHarnessTests`.
 `--suite sync` runs state sync's: both TelegramCore targets (old path and Lean core path), the Lean
-core's proofs (the world theorems, which no app build checks) and `#guard`s and the Lean runtime's tests, about 30
+core's proofs (which every app build checks too) and `#guard`s and the Lean runtime's tests, about 30
 minutes, mostly the two TelegramCore targets side by side. **Every change to state sync or the Lean core runs it**
 (`Sources/State/`, `TelegramCore/SyncCore/`, `Tests/StateSync/`, `third-party/lean-runtime/`); no CI job does. The suites
 are `TEST_SUITES` in `Make.py`; a suite runs four tests at a time (`TEST_SUITE_JOBS`), since more at once timed tests
 out and filled the disk, and those tagged `exclusive` (timed checks that broke beside other tests) alone after the rest.
-`--target <label>` runs one test instead (or one package's, `//<package>:all`), e.g.:
+`--target <label>` runs one test instead (or one package's, `//<package>:all`); repeated, it runs several side by
+side in one bazel run, e.g.:
 
 ```sh
 source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
@@ -81,7 +82,8 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests`,
 `//submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode:ChatMessageTextBubbleContentNodeTests`,
 `//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests`,
-`//Telegram/NotificationService:NotificationServiceTests`,
+`//Telegram/NotificationService:NotificationServiceTests`, `//Telegram:IntentsExtensionTests`,
+`//Telegram:WidgetExtensionTests`,
 `//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests`,
 `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests`, `//submodules/MediaPlayer:UniversalMediaPlayerTests`,
 `//submodules/UndoUI:UndoUITests`, `//submodules/ShareItems:ShareItemsTests`,
@@ -96,10 +98,12 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramUI/Components/InteractiveTextComponent:InteractiveTextComponentTests`,
 `//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests`,
 `//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests`,
+`//submodules/TelegramUI/Components/PeerInfo/PeerInfoRatingComponent:PeerInfoRatingComponentTests`,
 `//submodules/TelegramUI/Components/LegacyMessageInputPanel:LegacyMessageInputPanelTests`,
 `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests`,
 `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests`,
 `//submodules/TelegramUI/Components/MediaGrid:MediaGridAccessibilityTests`,
+`//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests`,
 `//submodules/TelegramPresentationData:TelegramPresentationDataTests`,
 `//submodules/TranslateUI:TranslateUITests`,
 `//submodules/TelegramUI/Components/ShareScreen:ShareScreenTests`,
