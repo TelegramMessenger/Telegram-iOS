@@ -1382,8 +1382,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
                                                origin: .beforeBlock,
                                                transition: transition)
             // What `animateInsertion` does besides the slide is the message's own, and some of it is no
-            // animation of the row at all: a received dice rolls to its value from there (when it rolls
-            // otherwise is `ChatDiceRollPolicy`'s). So the arriving rows are told, on the passes ListViewImpl
+            // animation of the row at all: a received dice rolls to its value from there, and shows its
+            // final face on every other path. So the arriving rows are told, on the passes ListViewImpl
             // calls it on: those that animate their insertions (ListView.swift:2126). Not on every animated
             // pass: going down to the newest messages from further up arrives here too, on an animated
             // scroll, and the messages it brings in were already in the chat. Their nodes are built by now,

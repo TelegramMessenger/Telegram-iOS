@@ -76,14 +76,6 @@ CoreList chat backend (`CoreListChatHistoryBackend`, through `chatHistoryTransac
 never a chat's first population, older history loading in, a pass without it (an animated scroll down to the newest
 messages included) or the fast send.
 
-`//submodules/TelegramUI/Components/Chat/ManagedDiceAnimationNode:ManagedDiceAnimationNodeTests` covers
-`ChatDiceRollPolicy`, when a dice message (🎲 🎯 🏀 ⚽ 🎳 🎰) rolls to its value, after Telegram Android: one that arrives
-(received, or sent from another device unless forwarded) or a received one first seen unread (Android's `wasUnread`,
-`isUnseen`), unless sticker animations are stopped; not again when it
-comes back on screen or its chat is opened again, nor on a tap (the tooltip only), and never in a loop. Never without
-its value (a sent dice rolls to the server's on its own), never over a roll still running. Replaying on appearance and
-on a tap are its two product constants, off.
-
 `//submodules/TelegramUI/Components/InteractiveTextComponent:InteractiveTextComponentTests` covers
 `InteractiveTextNode`'s layout of a truncated line (a story caption's "Show more", a collapsed quote): custom emoji
 past the cut are not laid out, the last one before it keeps its own place, and a link's highlight across the cut starts

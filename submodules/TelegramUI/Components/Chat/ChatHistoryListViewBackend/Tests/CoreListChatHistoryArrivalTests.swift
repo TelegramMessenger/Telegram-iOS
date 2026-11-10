@@ -138,7 +138,8 @@ final class CoreListChatHistoryArrivalTests: XCTestCase {
     }
 
     /// Going down to the newest messages from further up the chat brings them in at the newest edge on an animated
-    /// scroll, without `.AnimateInsertion`: they were already in the chat, so they did not arrive.
+    /// scroll, without `.AnimateInsertion`: they were already in the chat, and a received dice among them keeps its
+    /// final face.
     func testMessagesBroughtInByAnAnimatedScrollDidNotArrive() {
         let (backend, _) = self.populated(5)
         let newer = MessageItem()
