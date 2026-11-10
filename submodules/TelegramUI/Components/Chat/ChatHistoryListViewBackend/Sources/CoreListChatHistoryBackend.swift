@@ -350,6 +350,9 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     // scope too.
     var headerFlashTimer: SwiftSignalKit.Timer?
     var isFlashingHeaders = false
+    // The same for stacked headers (a forum's topic pills), which stay longer (`listViewHeaderFlashDelay`).
+    var stackedHeaderFlashTimer: SwiftSignalKit.Timer?
+    var isFlashingStackedHeaders = false
 
     // MARK: - Callbacks the controller installs
     var displayedItemRangeChanged: (ListViewDisplayedItemRange, Any?) -> Void = { _, _ in }
@@ -973,6 +976,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // The timer holds `self` weakly, so this is not a cycle — but a fired timer on a dead
         // backend is still wasted work on the main run loop.
         self.headerFlashTimer?.invalidate()
+        self.stackedHeaderFlashTimer?.invalidate()
     }
 
     override func layout() {

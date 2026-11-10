@@ -76,10 +76,10 @@ final class CoreListHeaderAttachedItem: CoreListAttachedItem {
     // learns it.
     private static let stackingGap: CGFloat = 27.0
 
-    // The header's own space IS the group. In a forum or monoforum two spaces coexist: the date pill is
+    // The header's own space IS the group. In a monoforum two spaces coexist: the date pill is
     // space 2, keyed on a rounded timestamp, and the topic header is space 3, keyed on the
-    // separableThreadId and the same day, so a topic run never crosses a date run (ChatMessageDateHeader.init).
-    // A tag rather than a type — see CoreListAttachedItem.
+    // separableThreadId with the timestamp zeroed (ChatMessageDateHeader.swift:80-88). A tag rather
+    // than a type — see CoreListAttachedItem.
     var stackingGroup: AnyHashable? {
         return AnyHashable(self.header.id.space)
     }
@@ -102,7 +102,7 @@ final class CoreListHeaderAttachedItem: CoreListAttachedItem {
     // reappears only on the next flag flip, i.e. the user's next drag.
     func view() -> UIView & CoreListAttachedItemView {
         return CoreListHeaderHostView(header: self.header,
-                                      isFlashingOnScrolling: self.backend?.isFlashingHeaders ?? false,
+                                      isFlashingOnScrolling: self.backend?.isFlashingHeader(self.header) ?? false,
                                       leftInset: self.leftInset,
                                       rightInset: self.rightInset,
                                       backend: self.backend)
@@ -372,31 +372,53 @@ extension CoreListChatHistoryBackend {
     // ListViewImpl's deceleration term into its timer.
     //
     // Its `scroller.isDragging` term is kept as such: while a finger is down the headers stay, however long it holds
-    // still, and the drag's end (`didEndDragging`) starts the delay again. The delay is the longer one in a chat
-    // whose headers stack (a forum's topic pills under the dates), so a topic pill can still be tapped once it stops.
+    // still, and the drag's end (`didEndDragging`) starts the delay again. A stacked header (a forum's topic pill under
+    // its date) has its own flag and the longer delay, so it can still be tapped once the list stops and the dates
+    // have gone.
     func noteHeaderFlashingActivity() {
         self.headerFlashTimer?.invalidate()
-        let hasStackedHeaders = self.coreList.loadedAttachmentViews.contains(where: { ($0 as? CoreListHeaderHostView)?.header.stackingId != nil })
-        let timer = SwiftSignalKit.Timer(timeout: listViewHeadersFlashDelay(hasStackedHeaders: hasStackedHeaders), repeat: false, completion: { [weak self] in
+        self.stackedHeaderFlashTimer?.invalidate()
+        self.headerFlashTimer = self.startHeaderFlashTimer(isStacked: false)
+        self.stackedHeaderFlashTimer = self.startHeaderFlashTimer(isStacked: true)
+        self.setHeadersFlashing(true, isStacked: false, animated: true)
+        self.setHeadersFlashing(true, isStacked: true, animated: true)
+    }
+
+    private func startHeaderFlashTimer(isStacked: Bool) -> SwiftSignalKit.Timer {
+        let timer = SwiftSignalKit.Timer(timeout: listViewHeaderFlashDelay(isStacked: isStacked), repeat: false, completion: { [weak self] in
             guard let self else {
                 return
             }
-            self.headerFlashTimer = nil
+            if isStacked {
+                self.stackedHeaderFlashTimer = nil
+            } else {
+                self.headerFlashTimer = nil
+            }
             if self.isTracking {
                 return
             }
-            self.setHeadersFlashing(false, animated: true)
+            self.setHeadersFlashing(false, isStacked: isStacked, animated: true)
         }, queue: Queue.mainQueue())
-        self.headerFlashTimer = timer
         timer.start()
-        self.setHeadersFlashing(true, animated: true)
+        return timer
     }
 
-    func setHeadersFlashing(_ flashing: Bool, animated: Bool) {
-        guard self.isFlashingHeaders != flashing else {
-            return
+    func isFlashingHeader(_ header: ListViewItemHeader) -> Bool {
+        return header.stackingId != nil ? self.isFlashingStackedHeaders : self.isFlashingHeaders
+    }
+
+    func setHeadersFlashing(_ flashing: Bool, isStacked: Bool, animated: Bool) {
+        if isStacked {
+            guard self.isFlashingStackedHeaders != flashing else {
+                return
+            }
+            self.isFlashingStackedHeaders = flashing
+        } else {
+            guard self.isFlashingHeaders != flashing else {
+                return
+            }
+            self.isFlashingHeaders = flashing
         }
-        self.isFlashingHeaders = flashing
         self.pushHeaderFlashingState(animated: animated)
     }
 
@@ -405,8 +427,9 @@ extension CoreListChatHistoryBackend {
     // pushed to it.
     func pushHeaderFlashingState(animated: Bool) {
         for view in self.coreList.loadedAttachmentViews {
-            (view as? CoreListHeaderHostView)?.updateFlashingOnScrolling(self.isFlashingHeaders,
-                                                                         animated: animated)
+            if let view = view as? CoreListHeaderHostView {
+                view.updateFlashingOnScrolling(self.isFlashingHeader(view.header), animated: animated)
+            }
         }
     }
 }

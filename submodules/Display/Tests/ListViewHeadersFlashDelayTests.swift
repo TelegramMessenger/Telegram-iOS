@@ -1,15 +1,15 @@
 import XCTest
 @testable import Display
 
-/// How long a list keeps its sticky headers after it stops scrolling: a forum's topic pills, stacked under the dates, stay
-/// long enough to be tapped; other lists keep the short delay.
+/// How long a sticky header stays after the list stops scrolling: a header stacked under another (a forum's topic pill
+/// under its date) stays long enough to be tapped; the others keep the short delay.
 final class ListViewHeadersFlashDelayTests: XCTestCase {
     func test_plainHeaders_keepTheShortDelay() {
-        XCTAssertEqual(listViewHeadersFlashDelay(hasStackedHeaders: false), 0.3)
+        XCTAssertEqual(listViewHeaderFlashDelay(isStacked: false), 0.3)
     }
 
     func test_stackedHeaders_stayLongEnoughToTap() {
-        XCTAssertEqual(listViewHeadersFlashDelay(hasStackedHeaders: true), listViewStackedHeadersFlashDelay)
-        XCTAssertGreaterThanOrEqual(listViewStackedHeadersFlashDelay, 1.5)
+        XCTAssertEqual(listViewHeaderFlashDelay(isStacked: true), listViewStackedHeaderFlashDelay)
+        XCTAssertGreaterThanOrEqual(listViewStackedHeaderFlashDelay, 1.5)
     }
 }

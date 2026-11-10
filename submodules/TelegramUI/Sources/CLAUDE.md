@@ -22,7 +22,7 @@ widget harness hosts the chat's own list. Two implementations:
   choice from `ChatHistoryListNodeImpl.usesCoreListBackend`; don't re-derive the policy.
 
 Its architecture, the identity-rotation invariant and its open items (per-item animation selectivity,
-`stationaryItemRange` bounds; topic-header stacking is seen at rest and in a drag, not yet checked in a fling) are in
+`stationaryItemRange` bounds; topic-header stacking is implemented but not runtime-verified) are in
 [`docs/chat/corelist-chat-history-backend.md`](../../../docs/chat/corelist-chat-history-backend.md).
 
 Contract rules:

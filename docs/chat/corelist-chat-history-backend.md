@@ -544,8 +544,8 @@ gutter avatars (`ChatMessageDateHeader.swift:676,1220`) stay tappable while the 
 this backend they are absorbed like any other tap. That has never worked here, so it is not a
 regression — it needs a host-supplied predicate seam, deferred deliberately. Not runtime-confirmed.
 
-What stays is the delay after content stops (0.3s; 2s in a chat whose headers stack, a forum's topic pills
-under the dates, `listViewHeadersFlashDelay`), while a parked pill is still flashing and hittable. A
+What stays is the delay after content stops (0.3s for a date pill; 2s for a header stacked under one, a forum's
+topic pill, so it can be tapped: `listViewHeaderFlashDelay`), while a parked pill is still flashing and hittable. A
 touch there that slides less than the scroll pan's 10pt hysteresis never begins the pan, so a plain
 `UITapGestureRecognizer` (which tolerates far more movement) took a slight swipe off the pill as a tap and
 `navigateToFirstDateMessage` jumped the chat to that date. `ListViewTapGestureRecognizer` therefore fails a
@@ -980,7 +980,8 @@ Four things are load-bearing:
   than reporting neither. Flashing needs no CoreList seam: `onVisibleWindowChanged` is the
   `engine.onScroll` sink and ticks through momentum, so "no content movement for the delay" is the
   predicate `ListViewImpl`'s timer expresses (`ListView.swift:859`); its `isDragging` term is kept by
-  not hiding while `isTracking` and restarting the delay at `didEndDragging`.
+  not hiding while `isTracking` and restarting the delay at `didEndDragging`. Stacked headers (topic
+  pills) have their own flag and longer timer (`isFlashingStackedHeaders`), so they outlast the dates.
 - **`attachedItems` is built once per entry**, not computed per access: `AttachmentRuns.pendingRuns`
   consults it per row during stacking as well as once per window build. It depends only on the item's
   headers, so a geometry-only pass cannot invalidate it.
@@ -1035,14 +1036,10 @@ attachment's frame and its stick distance deliberately solve at different offset
   runs first entered the loaded window, and a topic header and its date pill rarely arrive in the
   same pass. The render now re-asserts the order every frame.
 
-  A topic header's id carries its day (`ChatMessageDateHeader.init`), so a topic run never crosses a
-  date run: a day that continues the previous day's topic heads with its date and its topic pill, both
-  shown at rest (they share the run's first row), and the message reserves room for both. Before, the
-  run spanned the boundary and its pill, yielded under the new day's date, counted as parked and hid at
-  rest while the date stayed. This applies to a monoforum's peer headers too. Seen in a forum's All view
-  on the simulator (at rest, a drag, the parked pill under a parked date); a momentum **fling** still
-  matters for the check — a nudge that works while dragging but not while flinging means the yield is
-  not reaching the baked track. Note the precedent recorded below: of six chat behaviors verified during
+  **Not runtime-verified.** It needs a monoforum whose topics span a day boundary, which cannot be
+  synthesized on the simulator, and the check must include a momentum **fling** rather than only a
+  slow drag — a nudge that works while dragging but not while flinging means the yield is not
+  reaching the baked track. Note the precedent recorded below: of six chat behaviors verified during
   the scroll-to-item work, two failed on first contact and neither failure was visible to a green
   suite.
 - ~~**`ListViewItemNode.attachedHeaderNodes`**~~ Done, and as an ENGINE feature rather than a chat

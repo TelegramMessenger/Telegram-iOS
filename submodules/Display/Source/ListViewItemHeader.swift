@@ -28,13 +28,14 @@ public extension ListViewItemHeader {
     }
 }
 
-/// How long a list whose headers stack (a forum's topic pills under the dates) keeps them shown after it stops scrolling:
-/// long enough to tap a topic pill. The dates stay as long, so the two hide together.
-public let listViewStackedHeadersFlashDelay: Double = 2.0
+/// How long a header stacked under another (a forum's topic pill under its date) stays shown after the list stops
+/// scrolling: long enough to tap it.
+public let listViewStackedHeaderFlashDelay: Double = 2.0
 
-/// How long a list keeps its sticky headers shown after it stops scrolling.
-public func listViewHeadersFlashDelay(hasStackedHeaders: Bool) -> Double {
-    return hasStackedHeaders ? listViewStackedHeadersFlashDelay : 0.3
+/// How long a sticky header stays shown after the list stops scrolling: a stacked one (`ListViewItemHeader.stackingId`)
+/// longer than the others, which keep the short delay.
+public func listViewHeaderFlashDelay(isStacked: Bool) -> Double {
+    return isStacked ? listViewStackedHeaderFlashDelay : 0.3
 }
 
 open class ListViewItemHeaderNode: ASDisplayNode {

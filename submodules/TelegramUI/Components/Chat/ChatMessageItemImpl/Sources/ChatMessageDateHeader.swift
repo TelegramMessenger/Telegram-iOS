@@ -79,9 +79,7 @@ public final class ChatMessageDateHeader: ListViewItemHeader {
         self.action = action
         self.roundedTimestamp = dateHeaderTimestampId(timestamp: timestamp)
         if let _ = self.displayHeader {
-            // Keyed by the day as well: a topic's run ends with its day, so a day's first message heads with its topic under
-            // the date rather than under a pill parked from the day before, which hides at rest while the date stays.
-            self.idValue = ChatMessageDateHeader.Id(roundedTimestamp: Int64(self.roundedTimestamp), separableThreadId: separableThreadId)
+            self.idValue = ChatMessageDateHeader.Id(roundedTimestamp: 0, separableThreadId: separableThreadId)
             self.id = ListViewItemNode.HeaderId(space: 3, id: self.idValue)
             self.stackingId = ListViewItemNode.HeaderId(space: 2, id: ChatMessageDateHeader.Id(roundedTimestamp: Int64(self.roundedTimestamp), separableThreadId: nil))
         } else {
