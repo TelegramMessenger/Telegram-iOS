@@ -343,13 +343,16 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     // visible, because in that pre-threshold window the content is not yet scrolling — so the inset
     // compensation is the only thing moving it, in the same direction and by the same amount the finger
     // would have. The handover is continuous rather than a step.
-    private var isTracking = false
+    private(set) var isTracking = false
 
     // Backing state for the header flashing driver in CoreListChatHistoryHeaders.swift.
     // `SwiftSignalKit.Timer` explicitly: `Timer` alone is ambiguous here, since Foundation's is in
     // scope too.
     var headerFlashTimer: SwiftSignalKit.Timer?
     var isFlashingHeaders = false
+    // The same for stacked headers (a forum's topic pills), which stay longer (`listViewHeaderFlashDelay`).
+    var stackedHeaderFlashTimer: SwiftSignalKit.Timer?
+    var isFlashingStackedHeaders = false
 
     // MARK: - Callbacks the controller installs
     var displayedItemRangeChanged: (ListViewDisplayedItemRange, Any?) -> Void = { _, _ in }
@@ -940,6 +943,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             guard let self else { return }
             self.isTracking = false
             self.scrollMotion.holding = false
+            // The headers stayed while the finger was down; their delay starts from its lift.
+            self.noteHeaderFlashingActivity()
 
             let isDecelerating = self.coreList.isScrollFlightActive
             // `contentOffset.y < -48.0` (ListView.swift:913) against the near edge. Its only consumer is
@@ -971,6 +976,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // The timer holds `self` weakly, so this is not a cycle — but a fired timer on a dead
         // backend is still wasted work on the main run loop.
         self.headerFlashTimer?.invalidate()
+        self.stackedHeaderFlashTimer?.invalidate()
     }
 
     override func layout() {
