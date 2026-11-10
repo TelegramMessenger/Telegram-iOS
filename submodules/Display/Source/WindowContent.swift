@@ -401,7 +401,9 @@ public extension UIView {
     }
 }
 
-private func layoutMetricsForWindowSize(size: CGSize, orientation: UIInterfaceOrientation?) -> LayoutMetrics {
+/// The size classes of a window of this size, which `ContainerViewLayout.metrics` carries. Regular-width: an iPad's
+/// window, and iPhone Duo's unfolded landscape.
+public func layoutMetricsForWindowSize(size: CGSize, orientation: UIInterfaceOrientation?) -> LayoutMetrics {
     if size.width > 690.0 && size.height > 650.0 {
         return LayoutMetrics(widthClass: .regular, heightClass: .regular, orientation: orientation, windowSize: size)
     } else {
