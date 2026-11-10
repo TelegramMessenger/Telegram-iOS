@@ -235,18 +235,22 @@ func hardwareKeyboardBarLiftsInput(keyboardFrame: CGRect, screenBounds: CGRect) 
 // nothing about where the keyboard is (probably posted for an undocked keyboard). A zero-height frame at or below the
 // bottom of the screen is the hidden keyboard: the hardware-keyboard bar shows from it and hides to it ({0, 1180, 820, 0}
 // on an iPad Air 11", iOS 27 simulator). Ignoring it as well (until #219) kept the bar's height as the input height after
-// the bar was gone, leaving the chat's input panel and the chat list's tab bar above an empty strip.
-func tabletIgnoresEmptyKeyboardFrame(_ keyboardFrame: CGRect, screenBounds: CGRect) -> Bool {
+// the bar was gone, leaving the chat's input panel and the chat list's tab bar above an empty strip. With no input height
+// to clear it is still ignored, so that it does not take over the transition of a pending size change.
+func tabletIgnoresEmptyKeyboardFrame(_ keyboardFrame: CGRect, screenBounds: CGRect, currentInputHeight: CGFloat?) -> Bool {
     if !keyboardFrame.isEmpty {
         return false
     }
-    let isHidden = keyboardFrame.width > 0.0 && keyboardFrame.minY >= screenBounds.maxY - 1.0
-    return !isHidden
+    return !isHiddenKeyboardFrame(keyboardFrame, screenBounds: screenBounds) || currentInputHeight == nil
+}
+
+func isHiddenKeyboardFrame(_ keyboardFrame: CGRect, screenBounds: CGRect) -> Bool {
+    return keyboardFrame.width > 0.0 && keyboardFrame.minY >= screenBounds.maxY - 1.0
 }
 
 // Whether Window1's input height is the hardware-keyboard bar's, which a will-hide notification resets: should the bar's
 // hide come with a frame Window1 ignores, that alone would keep the bar's height (#219). A software keyboard's hide, and
-// an input accessory's, is left to its frame, as before.
+// an input accessory's, is left to its frame, as before; so is a will-hide whose own frame is still on screen.
 struct HardwareKeyboardBarInputHeight {
     private(set) var isTaken = false
 
@@ -255,20 +259,24 @@ struct HardwareKeyboardBarInputHeight {
     }
 
     // Whether the input height is reset.
-    mutating func keyboardWillHide() -> Bool {
+    mutating func keyboardWillHide(keyboardFrame: CGRect, screenBounds: CGRect) -> Bool {
+        if !keyboardFrame.isEmpty && !isHiddenKeyboardFrame(keyboardFrame, screenBounds: screenBounds) {
+            return false
+        }
         let wasTaken = self.isTaken
         self.isTaken = false
         return wasTaken
     }
 }
 
-// Whether a keyboard frame posts the hardware-keyboard bar again at the input height the window already has, so that
-// Window1 lays its screens out again although its layout is unchanged (#219). A navigation container lays a screen it shows
-// while a keyboard is up out without the input height (the keyboard then belongs to the screen leaving) until the
-// window's next layout: a chat opened in the split view's pane while the bar was up, whose field then took the focus, got
-// no layout pass and stayed under the bar, while the chat list's tab bar sat above it.
-func hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: Bool, inputHeight: CGFloat, currentInputHeight: CGFloat?) -> Bool {
-    return isHardwareKeyboardBar && inputHeight > 0.0 && currentInputHeight == inputHeight
+// Whether Window1 lays its screens out with the next commit although its layout may be unchanged: it does for every frame
+// of the hardware-keyboard bar it takes (#219). A navigation container lays a screen it shows while a keyboard is up out
+// without the input height (the keyboard then belongs to the screen leaving) until the window's next layout: a chat opened
+// in the split view's pane while the bar was up, whose field then took the focus, posted the bar at the height the window
+// already had (or after a hide in the same run-loop turn, which nets out), got no layout pass and stayed under the bar,
+// while the chat list's tab bar sat above it.
+func hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: Bool, inputHeight: CGFloat) -> Bool {
+    return isHardwareKeyboardBar && inputHeight > 0.0
 }
 
 private var keyboardFrameLogger: ((() -> String) -> Void)?
@@ -779,7 +787,7 @@ public class Window1 {
                 }
                 
                 var keyboardFrame: CGRect = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue ?? CGRect()
-                if isTablet && tabletIgnoresEmptyKeyboardFrame(keyboardFrame, screenBounds: (notification.object as? UIScreen)?.bounds ?? UIScreen.main.bounds) {
+                if isTablet && tabletIgnoresEmptyKeyboardFrame(keyboardFrame, screenBounds: (notification.object as? UIScreen)?.bounds ?? UIScreen.main.bounds, currentInputHeight: (strongSelf.updatingLayout?.layout ?? strongSelf.windowLayout).inputHeight) {
                     keyboardFrameLog("\(notification.name.rawValue) frame=\(keyboardFrameLogDescription(keyboardFrame)) ignored=empty")
                     return
                 }
@@ -891,7 +899,7 @@ public class Window1 {
                         keyboardHeight = 0.0
                     }
                     strongSelf.hardwareKeyboardBarInputHeight.keyboardFrameTaken(isHardwareKeyboardBar: isBar, inputHeight: keyboardHeight)
-                    reappliesLayout = hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: isBar, inputHeight: keyboardHeight, currentInputHeight: (strongSelf.updatingLayout?.layout ?? strongSelf.windowLayout).inputHeight)
+                    reappliesLayout = hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: isBar, inputHeight: keyboardHeight)
                     let windowSize = strongSelf.windowLayout.size
                     let inputHeight = keyboardHeight
                     keyboardFrameLog(keyboardFrameLogLine(name: notification.name.rawValue, keyboardFrame: keyboardFrameEnd, screenBounds: screenBounds, windowSize: windowSize, isHardwareKeyboardBar: isBar, inputHeight: inputHeight))
@@ -924,7 +932,6 @@ public class Window1 {
                 
                 strongSelf.updateLayout { $0.update(inputHeight: keyboardHeight.isLessThanOrEqualTo(0.0) ? nil : keyboardHeight, transition: transition, overrideTransition: false) }
                 if reappliesLayout {
-                    keyboardFrameLog("\(notification.name.rawValue) reapplies inputHeight=\(keyboardHeight)")
                     strongSelf.reapplyContainerLayout(transition: transition)
                 }
             }
@@ -934,7 +941,8 @@ public class Window1 {
                 return
             }
             let keyboardFrameEnd = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? CGRect()
-            let resetsBar = self.hardwareKeyboardBarInputHeight.keyboardWillHide() && (self.updatingLayout?.layout ?? self.windowLayout).inputHeight != nil
+            let screenBounds = (notification.object as? UIScreen)?.bounds ?? UIScreen.main.bounds
+            let resetsBar = self.hardwareKeyboardBarInputHeight.keyboardWillHide(keyboardFrame: keyboardFrameEnd, screenBounds: screenBounds) && (self.updatingLayout?.layout ?? self.windowLayout).inputHeight != nil
             keyboardFrameLog("\(notification.name.rawValue) frame=\(keyboardFrameLogDescription(keyboardFrameEnd)) resetsBar=\(resetsBar)")
             if resetsBar {
                 var duration: Double = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0.0

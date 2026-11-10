@@ -98,72 +98,89 @@ final class HardwareKeyboardBarTests: XCTestCase {
         // (begin {0, 1180, 820, 0}, end {0, 1111.5, 820, 68.5} on an iPad Air 11", iOS 27 simulator). The hiding frame
         // is empty, and Window1 dropped every empty frame on an iPad, so the bar's height stayed the input height: the
         // chat's input panel and the chat list's tab bar kept floating above a bar that was gone.
-        let screenBounds = CGRect(x: 0.0, y: 0.0, width: 1210.0, height: 834.0)
-        let shown = CGRect(x: 0.0, y: 765.5, width: 1210.0, height: 68.5)
-        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(shown, screenBounds: screenBounds))
+        let screenBounds = CGRect(x: 0.0, y: 0.0, width: 820.0, height: 1180.0)
+        let shown = CGRect(x: 0.0, y: 1111.5, width: 820.0, height: 68.5)
+        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(shown, screenBounds: screenBounds, currentInputHeight: nil))
         XCTAssertTrue(isHardwareKeyboardBar(keyboardFrame: shown, deviceType: .tablet, responderHasInputViews: false))
 
-        let hidden = CGRect(x: 0.0, y: 834.0, width: 1210.0, height: 0.0)
-        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(hidden, screenBounds: screenBounds))
+        let hidden = CGRect(x: 0.0, y: 1180.0, width: 820.0, height: 0.0)
+        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(hidden, screenBounds: screenBounds, currentInputHeight: 68.5))
         XCTAssertFalse(isHardwareKeyboardBar(keyboardFrame: hidden, deviceType: .tablet, responderHasInputViews: false))
     }
 
     func test_tablet_zeroHeightFrameBelowTheScreen_isNotIgnored() {
-        let screenBounds = CGRect(x: 0.0, y: 0.0, width: 820.0, height: 1180.0)
-        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 1180.0, width: 820.0, height: 0.0), screenBounds: screenBounds))
-        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 1200.0, width: 820.0, height: 0.0), screenBounds: screenBounds))
+        let screenBounds = CGRect(x: 0.0, y: 0.0, width: 1210.0, height: 834.0)
+        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 834.0, width: 1210.0, height: 0.0), screenBounds: screenBounds, currentInputHeight: 68.5))
+        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 900.0, width: 1210.0, height: 0.0), screenBounds: screenBounds, currentInputHeight: 337.0))
+    }
+
+    func test_tablet_zeroHeightFrameBelowTheScreen_withNoInputHeight_isStillIgnored() {
+        // Nothing to clear: taken, it would only hand a pending size change the keyboard's transition.
+        let screenBounds = CGRect(x: 0.0, y: 0.0, width: 1210.0, height: 834.0)
+        XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 834.0, width: 1210.0, height: 0.0), screenBounds: screenBounds, currentInputHeight: nil))
     }
 
     func test_tablet_zeroFrame_isStillIgnored() {
         // CGRect.zero and other empty frames off the bottom edge say nothing about where the keyboard is (probably an
         // undocked keyboard): they are ignored as before.
         let screenBounds = CGRect(x: 0.0, y: 0.0, width: 820.0, height: 1180.0)
-        XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(), screenBounds: screenBounds))
-        XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 500.0, width: 820.0, height: 0.0), screenBounds: screenBounds))
-        XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 1180.0, width: 0.0, height: 0.0), screenBounds: screenBounds))
+        XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(), screenBounds: screenBounds, currentInputHeight: 68.5))
+        XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 500.0, width: 820.0, height: 0.0), screenBounds: screenBounds, currentInputHeight: 68.5))
+        XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 1180.0, width: 0.0, height: 0.0), screenBounds: screenBounds, currentInputHeight: 68.5))
     }
 
     func test_tablet_barShownThenWillHide_resetsTheInputHeight() {
         // Should the bar's hide come with a frame that is ignored (CGRect.zero), the will-hide that UIKit posts with it
         // resets the bar's input height.
+        let screenBounds = CGRect(x: 0.0, y: 0.0, width: 1210.0, height: 834.0)
         var state = HardwareKeyboardBarInputHeight()
         state.keyboardFrameTaken(isHardwareKeyboardBar: true, inputHeight: 68.5)
         XCTAssertTrue(state.isTaken)
-        XCTAssertTrue(state.keyboardWillHide())
+        XCTAssertTrue(state.keyboardWillHide(keyboardFrame: CGRect(), screenBounds: screenBounds))
         XCTAssertFalse(state.isTaken)
-        XCTAssertFalse(state.keyboardWillHide())
+        XCTAssertFalse(state.keyboardWillHide(keyboardFrame: CGRect(), screenBounds: screenBounds))
+
+        state.keyboardFrameTaken(isHardwareKeyboardBar: true, inputHeight: 68.5)
+        XCTAssertTrue(state.keyboardWillHide(keyboardFrame: CGRect(x: 0.0, y: 834.0, width: 1210.0, height: 68.5), screenBounds: screenBounds))
+    }
+
+    func test_tablet_willHideWithItsFrameOnScreen_keepsTheBar() {
+        // The bar is never taken off from under a frame that is still on screen (#153's overlap).
+        let screenBounds = CGRect(x: 0.0, y: 0.0, width: 1210.0, height: 834.0)
+        var state = HardwareKeyboardBarInputHeight()
+        state.keyboardFrameTaken(isHardwareKeyboardBar: true, inputHeight: 68.5)
+        XCTAssertFalse(state.keyboardWillHide(keyboardFrame: CGRect(x: 0.0, y: 765.5, width: 1210.0, height: 68.5), screenBounds: screenBounds))
+        XCTAssertTrue(state.isTaken)
     }
 
     func test_tablet_barHiddenByItsFrame_willHideChangesNothing() {
         var state = HardwareKeyboardBarInputHeight()
         state.keyboardFrameTaken(isHardwareKeyboardBar: true, inputHeight: 68.5)
         state.keyboardFrameTaken(isHardwareKeyboardBar: false, inputHeight: 0.0)
-        XCTAssertFalse(state.keyboardWillHide())
+        XCTAssertFalse(state.keyboardWillHide(keyboardFrame: CGRect(), screenBounds: CGRect(x: 0.0, y: 0.0, width: 1210.0, height: 834.0)))
     }
 
     func test_softwareKeyboardOrIgnoredBar_willHideChangesNothing() {
         // A software keyboard's hide is its frame's business, as before; so is a bar that was not taken as the height.
+        let screenBounds = CGRect(x: 0.0, y: 0.0, width: 1210.0, height: 834.0)
         var state = HardwareKeyboardBarInputHeight()
         state.keyboardFrameTaken(isHardwareKeyboardBar: false, inputHeight: 337.0)
-        XCTAssertFalse(state.keyboardWillHide())
+        XCTAssertFalse(state.keyboardWillHide(keyboardFrame: CGRect(), screenBounds: screenBounds))
         state.keyboardFrameTaken(isHardwareKeyboardBar: true, inputHeight: 0.0)
-        XCTAssertFalse(state.keyboardWillHide())
+        XCTAssertFalse(state.keyboardWillHide(keyboardFrame: CGRect(), screenBounds: screenBounds))
     }
 
-    func test_tablet_barPostedAgainAtTheAppliedHeight_reappliesTheLayout() {
+    func test_tablet_barTaken_reappliesTheLayout() {
         // #219, the chat pane under the bar: the screen a navigation container shows while a keyboard is up is laid out
         // without the input height, which it gets with the window's next layout. Focusing its field posts the bar's
-        // frame, but at the height the window already has, so without a layout pass of its own it stayed under the bar.
-        XCTAssertTrue(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: true, inputHeight: 68.5, currentInputHeight: 68.5))
+        // frame at the height the window already has, or after a hide in the same run-loop turn that nets out: either
+        // way the window's layout is unchanged, and without a layout pass the chat stayed under the bar.
+        XCTAssertTrue(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: true, inputHeight: 68.5))
     }
 
-    func test_tablet_barAtANewHeight_isAnOrdinaryUpdate() {
-        XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: true, inputHeight: 68.5, currentInputHeight: nil))
-        XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: true, inputHeight: 68.5, currentInputHeight: 337.0))
-    }
-
-    func test_softwareKeyboardOrNoBar_atTheAppliedHeight_reappliesNothing() {
-        XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: false, inputHeight: 337.0, currentInputHeight: 337.0))
-        XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: true, inputHeight: 0.0, currentInputHeight: nil))
+    func test_softwareKeyboardOrIgnoredBar_reappliesNothing() {
+        XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: false, inputHeight: 337.0))
+        XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: false, inputHeight: 44.0))
+        XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: true, inputHeight: 0.0))
     }
 }
