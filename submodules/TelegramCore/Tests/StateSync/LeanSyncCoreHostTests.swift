@@ -619,7 +619,7 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         guard batch.count == 3 else {
             return
         }
-        XCTAssertEqual(batch[1].payload, Api.functions.messages.getDialogs(flags: 0, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 50, hash: 0).1.makeData(), "the root's top page, pinned chats included")
+        XCTAssertEqual(batch[1].payload, Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 50, hash: 0).1.makeData(), "the root's top page (folder_id 0, the main list), pinned chats included")
         XCTAssertEqual(batch[2].payload, Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 32, hash: 0).1.makeData(), "the archive's top page (folder_id is flags.1)")
         XCTAssertFalse(batch[0].chained)
         XCTAssertTrue(batch[1].chained && batch[2].chained, "the pages are not chained to the state")

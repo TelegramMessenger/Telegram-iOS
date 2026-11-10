@@ -668,8 +668,9 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
 - **A first launch is one batch, then an account reset's write** (M8a, M8b). Without an inner state the poll sends
   the request `firstPage 50 32` (`syncCoreSendFirstLaunchBatch`): `Network.requestFirstLaunchBatch`, updates.getState
   and the root list's and the archive's top pages (`messages.getDialogs` from the top, the root's with its pinned
-  chats, 50 and 32), each page sent with `invokeAfterMsg` to the state, so the server computes both after it: one round
-  trip. The batch is used only when each request went out under one message id and both pages carried the chain
+  chats and `folder_id` 0 as every main-list page, 50 and 32), each page sent with `invokeAfterMsg` to the state, so
+  the server computes both after it: one round trip. The batch is used only when each request went out under one
+  message id and both pages carried the chain
   (`NetworkFirstLaunchBatch.answered`); otherwise (`.repeatNeeded`), and on getState's or the root page's error, the
   core gets a transient failure and sends the whole batch again after the backoff. The archive's error is an empty
   archive page. The host builds the page from the two answers (`fetchedFirstLaunchPage`: the root's pinned chats are

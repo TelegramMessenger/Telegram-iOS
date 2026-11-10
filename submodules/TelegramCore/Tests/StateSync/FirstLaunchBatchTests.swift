@@ -45,7 +45,7 @@ final class FirstLaunchBatchTests: StateSyncTestCase {
         let names = self.server.requests.map(\.name)
         XCTAssertEqual(names, [Name.getState, Name.getDialogs, Name.getDialogs], "getState first, then both pages")
         let requests = self.server.requests
-        XCTAssertEqual(requests[1].payload, Api.functions.messages.getDialogs(flags: 0, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 50, hash: 0).1.makeData(), "the root, pinned chats included")
+        XCTAssertEqual(requests[1].payload, Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 50, hash: 0).1.makeData(), "the root (folder_id 0, as every main-list page), pinned chats included")
         XCTAssertEqual(requests[2].payload, Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 32, hash: 0).1.makeData(), "the archive (folder_id is flags.1), its pinned chats included")
     }
 
