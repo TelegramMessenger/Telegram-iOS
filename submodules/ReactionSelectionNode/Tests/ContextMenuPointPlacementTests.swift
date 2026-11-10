@@ -6,18 +6,29 @@ import ReactionContextGeometry
 // the point, the menu opens below it, and the two never overlap, near any screen edge. The screen's left and right edges
 // only move the bar and the menu sideways; the separation is vertical, so the cases are the top and bottom edges.
 final class ContextMenuPointPlacementTests: XCTestCase {
-    // An 11-inch iPad in portrait, as ContextControllerExtractedPresentationNode lays it out.
+    // An 11-inch iPad in portrait, as ContextControllerExtractedPresentationNode lays it out: a bar with a tail, so the
+    // menu opens 7 + 4pt below the point.
     private let screenHeight: CGFloat = 1194.0
     private let topInset: CGFloat = 24.0 + 8.0
     private let barHeight: CGFloat = 46.0
-    private let spacing: CGFloat = 7.0
-    private var minY: CGFloat { self.topInset + self.barHeight + 18.0 }
+    private let spacing: CGFloat = 7.0 + 4.0
+    private var minY: CGFloat { self.minY(leftInset: 0.0) }
     private var maxY: CGFloat { self.screenHeight - 10.0 - 20.0 }
 
-    // ReactionContextNode's bar: its bottom 7pt above the anchor, its top no higher than the top inset + 11.
-    private func barFrame(anchorY: CGFloat) -> (minY: CGFloat, maxY: CGFloat) {
-        let minY = max(self.topInset + 11.0, anchorY - 7.0 - self.barHeight)
-        return (minY, minY + self.barHeight)
+    // Where the presentation node lets the point go: below the room it reserves above (the bar and 18pt) and low enough
+    // for the bar to hang at its full distance below its top clamp (ReactionContextNode.minAnchorY).
+    private func minY(leftInset: CGFloat) -> CGFloat {
+        let barMinY = reactionContextBarMinY(topInset: self.topInset, backgroundLeftInset: leftInset + 6.0, forceTailToRight: false)
+        return max(self.topInset + self.barHeight + 18.0, reactionContextBarMinAnchorY(barMinY: barMinY, height: self.barHeight))
+    }
+
+    // ReactionContextNode's bar: its bottom 7pt above the anchor, its top no higher than its clamp (the background's left
+    // inset is the layout's plus the bar's own 6pt). The tail's small circle ends 18pt below the bar's bottom
+    // (ReactionContextBackgroundNode: the large circle centred on the bottom edge, the small one 2pt below it).
+    private func barFrame(anchorY: CGFloat, leftInset: CGFloat = 0.0) -> (minY: CGFloat, maxY: CGFloat, tailMaxY: CGFloat) {
+        let clamp = reactionContextBarMinY(topInset: self.topInset, backgroundLeftInset: leftInset + 6.0, forceTailToRight: false)
+        let minY = max(clamp, anchorY - reactionContextBarAnchorSpacing - self.barHeight)
+        return (minY, minY + self.barHeight, minY + self.barHeight + 8.0 + 2.0 + 8.0)
     }
 
     private func menuFrame(anchorY: CGFloat, menuHeight: CGFloat) -> (minY: CGFloat, maxY: CGFloat) {
@@ -33,7 +44,7 @@ final class ContextMenuPointPlacementTests: XCTestCase {
         let anchorY = self.anchorY(pointY: pointY, menuHeight: menuHeight)
         let bar = self.barFrame(anchorY: anchorY)
         let menu = self.menuFrame(anchorY: anchorY, menuHeight: menuHeight)
-        XCTAssertLessThan(bar.maxY, menu.minY, "the bar overlaps the menu (point \(pointY), menu \(menuHeight))", file: file, line: line)
+        XCTAssertLessThan(bar.tailMaxY, menu.minY, "the bar or its tail overlaps the menu (point \(pointY), menu \(menuHeight))", file: file, line: line)
         XCTAssertGreaterThanOrEqual(bar.minY, self.topInset, file: file, line: line)
         XCTAssertLessThanOrEqual(menu.maxY, self.maxY, "the menu runs off the bottom (point \(pointY), menu \(menuHeight))", file: file, line: line)
     }
@@ -80,11 +91,9 @@ final class ContextMenuPointPlacementTests: XCTestCase {
     // it, as ContextControllerExtractedPresentationNode adds it.
     func testALeftSafeInsetKeepsTheMenuBelowTheBar() {
         let leftInset: CGFloat = 62.0
-        let minY = self.minY + leftInset
         for pointY in stride(from: CGFloat(0.0), through: CGFloat(300.0), by: 10.0) {
-            let anchorY = contextMenuPointAnchorY(pointY: pointY, menuHeight: 200.0, spacing: self.spacing, minY: minY, maxY: self.maxY)
-            let barMinY = max(self.topInset + 11.0 + leftInset, anchorY - 7.0 - self.barHeight)
-            XCTAssertLessThan(barMinY + self.barHeight, self.menuFrame(anchorY: anchorY, menuHeight: 200.0).minY)
+            let anchorY = contextMenuPointAnchorY(pointY: pointY, menuHeight: 200.0, spacing: self.spacing, minY: self.minY(leftInset: leftInset), maxY: self.maxY)
+            XCTAssertLessThan(self.barFrame(anchorY: anchorY, leftInset: leftInset).tailMaxY, self.menuFrame(anchorY: anchorY, menuHeight: 200.0).minY)
         }
     }
 

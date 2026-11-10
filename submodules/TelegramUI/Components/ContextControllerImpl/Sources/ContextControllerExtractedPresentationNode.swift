@@ -1166,11 +1166,12 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 )
             }
             
-            // A menu opened at a point keeps below the reaction bar. ReactionContextNode keeps the bar the top inset + 11pt
-            // + the left safe inset from the top; contentTopInset leaves out the left inset.
+            // A menu opened at a point keeps below the reaction bar: the point stays low enough for the bar to hang above
+            // it at its full distance, as the bar's top clamp (deeper than contentTopInset leaves room for) would hold it
+            // down onto the menu.
             var pointMenuMinY = contentTopInset
-            if case .location = self.source, self.reactionContextNode != nil {
-                pointMenuMinY += layout.safeInsets.left
+            if case .location = self.source, let reactionContextNode = self.reactionContextNode {
+                pointMenuMinY = max(pointMenuMinY, reactionContextNode.minAnchorY(insets: UIEdgeInsets(top: topInset, left: layout.safeInsets.left, bottom: 0.0, right: layout.safeInsets.right)))
             }
             
             let actionsConstrainedHeight: CGFloat

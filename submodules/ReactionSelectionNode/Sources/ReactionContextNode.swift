@@ -426,6 +426,16 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         return self.contentTopInset + self.currentContentHeight
     }
     
+    /// What `updateLayout` adds to its side insets for the bar's background.
+    private static let backgroundSideInset: CGFloat = 6.0
+    
+    /// The highest anchor the bar hangs from at its full distance, for the insets given to `updateLayout`: above it, the
+    /// bar's top clamp holds the bar down onto whatever is below the anchor.
+    public func minAnchorY(insets: UIEdgeInsets) -> CGFloat {
+        let barMinY = reactionContextBarMinY(topInset: insets.top, backgroundLeftInset: insets.left + ReactionContextNode.backgroundSideInset, forceTailToRight: self.forceTailToRight)
+        return reactionContextBarMinAnchorY(barMinY: barMinY, height: self.contentHeight)
+    }
+    
     private var currentContentHeight: CGFloat = 46.0
     public private(set) var isExpanded: Bool = false
     public private(set) var canBeExpanded: Bool = false
@@ -898,7 +908,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             sideInset = 11.0 + insets.left
             rightSideInset = 11.0 + insets.right
         }
-        let backgroundOffset: CGPoint = CGPoint(x: 22.0, y: -7.0)
+        let backgroundOffset: CGPoint = CGPoint(x: 22.0, y: -reactionContextBarAnchorSpacing)
         
         var rect: CGRect
         let isLeftAligned: Bool
@@ -915,7 +925,7 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
             rect = CGRect(origin: CGPoint(x: anchorRect.minX - backgroundOffset.x - 4.0, y: anchorRect.minY - contentSize.height + backgroundOffset.y), size: contentSize)
             isLeftAligned = false
         }
-        rect.origin.y = max(insets.top + sideInset, rect.origin.y)
+        rect.origin.y = max(reactionContextBarMinY(topInset: insets.top, backgroundLeftInset: insets.left, forceTailToRight: self.forceTailToRight), rect.origin.y)
         // Master's clamp between the side insets; a bar lined up with the anchor may come as close to the screen edges as
         // the anchor itself, keeping the right side's own extra inset (iPhone Duo's strip).
         let barInsets = reactionContextBarInsets(sideInset: sideInset, rightSideInset: rightSideInset, anchorMinX: anchorRect.minX, alignsToAnchorLeadingEdge: self.alignsToAnchorLeadingEdge, forceTailToRight: self.forceTailToRight)
@@ -1387,8 +1397,8 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
         let contentHeight = verticalInset * 2.0 + rowHeight
         
         var backgroundInsets = insets
-        backgroundInsets.left += sideInset
-        backgroundInsets.right += sideInset
+        backgroundInsets.left += ReactionContextNode.backgroundSideInset
+        backgroundInsets.right += ReactionContextNode.backgroundSideInset
         
         let (actualBackgroundFrame, visualBackgroundFrame, isLeftAligned, cloudSourcePoint) = self.calculateBackgroundFrame(containerSize: CGSize(width: size.width, height: size.height), insets: backgroundInsets, anchorRect: anchorRect, contentSize: CGSize(width: visibleContentWidth, height: contentHeight), centerAligned: centerAligned)
         self.isLeftAligned = isLeftAligned
