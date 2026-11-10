@@ -3678,7 +3678,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 }
                 break
             }
-            
+            // Under centred content without an action (a story mention) the reactions are centred too.
+            if case .center = alignment {
+                centerAligned = true
+            }
+
             var maximumNodeWidth = maximumNodeWidth
             if hasInstantVideo {
                 maximumNodeWidth = min(309.0, baseWidth - 84.0)
@@ -6213,7 +6217,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             
             var reactionButtonsOriginX: CGFloat
             if case .center = alignment {
-                reactionButtonsOriginX = backgroundFrame.minX + 3.0
+                // Where centred content without a background starts, so the row centres on it: 3 with a bubble's
+                // insets (which service messages keep without bubbles too), 0 for a message laid out without a bubble.
+                reactionButtonsOriginX = backgroundFrame.minX + floor(layoutConstants.bubble.contentInsets.right + layoutConstants.bubble.contentInsets.left) / 2.0
             } else {
                 reactionButtonsOriginX = backgroundFrame.minX + (incoming ? (layoutConstants.bubble.contentInsets.left + 2.0) : (layoutConstants.bubble.contentInsets.right - 2.0))
             }
