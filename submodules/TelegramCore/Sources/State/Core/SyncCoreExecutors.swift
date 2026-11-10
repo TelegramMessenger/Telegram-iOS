@@ -126,7 +126,8 @@ extension AccountStateManager.Impl {
     }
 
     /// `send (firstPage rootLimit archiveLimit)` (M8b): the first launch's batch in one round trip, `updates.getState`
-    /// with the root list's and the archive's top pages chained to it (`Network.requestFirstLaunchBatch`). The pinned
+    /// with the root list's and the archive's top pages chained to it, and the account's folders
+    /// (`Network.requestFirstLaunchBatch`). The pinned
     /// lists' write mark and the answers' age clock are read before it goes out, as the account reset reads them; the
     /// page is held by the batch's token (`SyncCoreHost.firstLaunchPages`) for its commit, and the core gets the state.
     /// An answer that may have been computed out of order (`.repeatNeeded`), getState's error and the root page's are a
@@ -156,7 +157,7 @@ extension AccountStateManager.Impl {
                     return
                 }
                 switch batch {
-                case let .answered(state, root, archive):
+                case let .answered(state, root, archive, folders):
                     let rootDialogs: Api.messages.Dialogs
                     switch root {
                     case let .dialogs(dialogs):
@@ -184,11 +185,13 @@ extension AccountStateManager.Impl {
                         archiveDialogs = nil
                     }
                     let chats = fetchedFirstLaunchPage(root: rootDialogs, archive: archiveDialogs, accountPeerId: accountPeerId)
+                    // The folders' error is no folders: the folders' sync asks for them later.
+                    let firstLaunchFolders = folders.map(FirstLaunchFolders.init)
                     let answer = syncCoreFirstPageAnswer(state)
                     if case let .firstPage(firstState) = answer {
-                        host.firstLaunchPages[token.n] = SyncCoreFirstLaunchPage(state: firstState.authorized, chats: chats, fetchStartedAt: fetchStartedAt, pinnedWriteMark: pinnedWriteMark)
+                        host.firstLaunchPages[token.n] = SyncCoreFirstLaunchPage(state: firstState.authorized, chats: chats, fetchStartedAt: fetchStartedAt, pinnedWriteMark: pinnedWriteMark, folders: firstLaunchFolders)
                     }
-                    Logger.shared.log("State", "SyncCoreHost: the first launch's batch answered: \(chats.chatPeerIds.count) root dialogs (\(chats.pinnedItemIds?.count ?? 0) pinned), \(chats.peerGroupIds.count) archived")
+                    Logger.shared.log("State", "SyncCoreHost: the first launch's batch answered: \(chats.chatPeerIds.count) root dialogs (\(chats.pinnedItemIds?.count ?? 0) pinned), \(chats.peerGroupIds.count) archived, \(firstLaunchFolders.map { "\($0.filters.count) folders" } ?? "no folders (an error)")")
                     host.feed(.answered(token: token, answer: answer))
                 case .repeatNeeded:
                     Logger.shared.log("State", "SyncCoreHost: the first launch's batch went out again or unchained; nothing of it is used, sent again")
@@ -490,9 +493,9 @@ extension AccountStateManager.Impl {
     func syncCoreFirstLaunchCommit(_ host: SyncCoreHost, token: SyncCoreToken, batch: SyncCoreToken, state: SyncCoreAccountState) {
         let installing = state.authorized
         let page = host.firstLaunchPages.removeValue(forKey: batch.n)
-        var prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64)?
+        var prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64, folders: FirstLaunchFolders?)?
         if let page, page.state == installing {
-            prefetched = (chats: page.chats, fetchStartedAt: page.fetchStartedAt, pinnedWriteMark: page.pinnedWriteMark)
+            prefetched = (chats: page.chats, fetchStartedAt: page.fetchStartedAt, pinnedWriteMark: page.pinnedWriteMark, folders: page.folders)
         } else {
             Logger.shared.log("State", "SyncCoreHost: UNEXPECTED: the first launch's commit has no page of its batch \(batch.n) (held: \(page != nil)); fetching one, more round trips")
             assertionFailure("a first launch's commit without its batch's page")
@@ -503,7 +506,7 @@ extension AccountStateManager.Impl {
 
     /// The reset's run on the core path, both kinds: the write, then the stored state read for the machine's projection,
     /// and each channel the write moved as the channel machine's `storeChanged`.
-    private func syncCoreRunReset(_ host: SyncCoreHost, token: SyncCoreToken, pts replyPts: Int32, keepsHigherStoredPts: Bool, installing: AuthorizedAccountState.State?, prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64)? = nil) {
+    private func syncCoreRunReset(_ host: SyncCoreHost, token: SyncCoreToken, pts replyPts: Int32, keepsHigherStoredPts: Bool, installing: AuthorizedAccountState.State?, prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64, folders: FirstLaunchFolders?)? = nil) {
         let postbox = self.postbox
         let queue = self.queue
         let moved = Atomic<Set<PeerId>>(value: Set())
@@ -767,4 +770,6 @@ struct SyncCoreFirstLaunchPage {
     let chats: FetchedChatList
     let fetchStartedAt: Double
     let pinnedWriteMark: Int64
+    /// The batch's folders, nil when their request answered an error.
+    let folders: FirstLaunchFolders?
 }

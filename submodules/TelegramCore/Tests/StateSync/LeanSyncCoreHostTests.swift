@@ -13,6 +13,9 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
     override func setUpWithError() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["LEAN_SYNC_CORE"] == "1", "the core path's tests run on TelegramCoreTestsLeanSyncCore")
         try super.setUpWithError()
+        // A first launch's batch asks for the account's folders too (`messages.getDialogFilters`); none unless a test
+        // scripts some (a one-shot answer goes first).
+        self.server.always(Name.getDialogFilters, { _ in .result(StateSyncApi.dialogFilters()) })
     }
 
     /// A manager the fixture does not keep, so the test holds its only reference.
@@ -576,12 +579,15 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
 
     // MARK: - M8b: the first launch is one batch
 
-    /// The batch's answers (getState, then the root's page and the archive's, as the batch sends them), and every
-    /// getDifference empty.
-    private func scriptBatch(pts: Int32 = 300, root: Api.messages.Dialogs, archive: ScriptedAnswer = .result(StateSyncApi.dialogs())) {
+    /// The batch's answers (getState, then the root's page and the archive's, as the batch sends them, and the folders),
+    /// and every getDifference empty.
+    private func scriptBatch(pts: Int32 = 300, root: Api.messages.Dialogs, archive: ScriptedAnswer = .result(StateSyncApi.dialogs()), folders: ScriptedAnswer? = nil) {
         self.server.on(Name.getState, .result(StateSyncApi.state(pts: pts, qts: 7, date: self.baseDate, seq: 20)))
         self.server.on(Name.getDialogs, .result(root))
         self.server.on(Name.getDialogs, archive)
+        if let folders {
+            self.server.on(Name.getDialogFilters, folders)
+        }
         self.server.always(Name.getDifference, { _ in .result(StateSyncApi.differenceEmpty(date: self.baseDate + 5, seq: 20)) })
     }
 
@@ -606,7 +612,8 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
     }
 
     /// M8b: a first launch sends one batch, getState and then the root's and the archive's top pages, each chained to the
-    /// state (`invokeAfterMsg`), and nothing else before its write: no pinned chats' request, no topics' request.
+    /// state (`invokeAfterMsg`), and the account's folders, unchained; nothing else before its write: no pinned chats'
+    /// request, no topics' request.
     func testAFirstLaunchSendsOneBatch() {
         self.fixture.seedAccount(state: nil)
         self.scriptBatch(root: self.channelPage(pts: 70))
@@ -615,15 +622,69 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
 
         XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
         let batch = self.requestsBeforeTheFirstPoll
-        XCTAssertEqual(batch.map(\.name), [Name.getState, Name.getDialogs, Name.getDialogs], "log: \(self.server.requestNames)")
-        guard batch.count == 3 else {
+        XCTAssertEqual(batch.map(\.name), [Name.getState, Name.getDialogs, Name.getDialogs, Name.getDialogFilters], "log: \(self.server.requestNames)")
+        guard batch.count == 4 else {
             return
         }
         XCTAssertEqual(batch[1].payload, Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 0, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 50, hash: 0).1.makeData(), "the root's top page (folder_id 0, the main list), pinned chats included")
         XCTAssertEqual(batch[2].payload, Api.functions.messages.getDialogs(flags: 1 << 1, folderId: 1, offsetDate: 0, offsetId: 0, offsetPeer: .inputPeerEmpty, limit: 32, hash: 0).1.makeData(), "the archive's top page (folder_id is flags.1)")
         XCTAssertFalse(batch[0].chained)
         XCTAssertTrue(batch[1].chained && batch[2].chained, "the pages are not chained to the state")
+        XCTAssertFalse(batch[3].chained, "the folders depend on nothing")
         XCTAssertFalse(self.server.requestNames.contains(Name.getPinnedDialogs), "log: \(self.server.requestNames)")
+    }
+
+    private func storedFolders() -> ChatListFiltersState? {
+        return self.fixture.transaction { $0.getPreferencesEntry(key: PreferencesKeys.chatListFilters)?.get(ChatListFiltersState.self) } ?? nil
+    }
+
+    /// The owner (2026-11-10): "First load the folder tabs in that batch". The batch's folders are stored with its page
+    /// and state, as the folders' sync stores an answer into a store that never synced them (the server's folders, and
+    /// the same as the stored base), so the chat list's folder tabs show with its first page.
+    func testAFirstLaunchStoresTheBatchsFolders() {
+        self.fixture.seedAccount(state: nil)
+        let apiFolders: [Api.DialogFilter] = [.dialogFilterDefault, StateSyncApi.contactsFolder(id: 2, title: "Work")]
+        self.scriptBatch(root: StateSyncApi.dialogs(), folders: .result(StateSyncApi.dialogFilters(tags: true, folders: apiFolders)))
+        self.runFirstLaunch()
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
+        let expected = apiFolders.map(ChatListFilter.init(apiFilter:))
+        let stored = self.storedFolders()
+        XCTAssertEqual(stored?.filters, expected)
+        XCTAssertEqual(stored?.remoteFilters, expected)
+        XCTAssertEqual(stored?.displayTags, true)
+        XCTAssertEqual(stored?.remoteDisplayTags, true)
+        XCTAssertEqual(self.requestsBeforeTheFirstPoll.filter { $0.name == Name.getDialogFilters }.count, 1, "log: \(self.server.requestNames)")
+    }
+
+    /// A store that synced its folders already keeps them: the folders' sync merges the server's later, against its base.
+    func testAFirstLaunchKeepsFoldersTheStoreSynced() {
+        self.fixture.seedAccount(state: nil)
+        let synced = ChatListFilter(apiFilter: StateSyncApi.contactsFolder(id: 3, title: "Mine"))
+        self.fixture.transaction { transaction -> Void in
+            let _ = updateChatListFiltersState(transaction: transaction, { state in
+                var state = state
+                state.filters = [synced]
+                state.remoteFilters = [synced]
+                return state
+            })
+        }
+        self.scriptBatch(root: StateSyncApi.dialogs(), folders: .result(StateSyncApi.dialogFilters(folders: [StateSyncApi.contactsFolder(id: 2, title: "Work")])))
+        self.runFirstLaunch()
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
+        XCTAssertEqual(self.storedFolders()?.filters, [synced])
+        XCTAssertEqual(self.storedFolders()?.remoteFilters, [synced])
+    }
+
+    /// The folders' error commits the page without them; the folders' sync asks for them later.
+    func testAFoldersErrorCommitsThePageWithoutFolders() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptBatch(root: StateSyncApi.dialogs(), folders: .error(code: 400, text: "METHOD_INVALID"))
+        self.runFirstLaunch()
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
+        XCTAssertNil(self.storedFolders()?.remoteFilters, "folders stored from an error")
     }
 
     /// M8b: the root's pinned chats come from its answer, in the answer's order (the dialogs' `pinned` flag): no
@@ -679,7 +740,7 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertTrue(self.includedInChatList(StateSyncFixture.channelPeerId(301)))
         let archiveHoles = self.fixture.transaction { $0.allChatListHoles(groupId: Namespaces.PeerGroup.archive) } ?? []
         XCTAssertFalse(archiveHoles.isEmpty, "no hole at the archive's top")
-        XCTAssertEqual(self.requestsBeforeTheFirstPoll.map(\.name), [Name.getState, Name.getDialogs, Name.getDialogs], "log: \(self.server.requestNames)")
+        XCTAssertEqual(self.requestsBeforeTheFirstPoll.map(\.name), [Name.getState, Name.getDialogs, Name.getDialogs, Name.getDialogFilters], "log: \(self.server.requestNames)")
     }
 
     /// M8b, Review Focus 5: a forum on page 1 whose topic the answer does not carry in full. The page is written without
@@ -700,8 +761,8 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
         XCTAssertNotNil(self.fixture.message(MessageId(peerId: StateSyncFixture.channelPeerId(420), namespace: Namespaces.Message.Cloud, id: 40)))
         let names = self.server.requestNames
-        XCTAssertEqual(Array(names.prefix(3)), [Name.getState, Name.getDialogs, Name.getDialogs], "log: \(names)")
-        XCTAssertEqual(self.requestsBeforeTheFirstPoll.map(\.name).filter { $0 != "messages.getForumTopicsByID" }, [Name.getState, Name.getDialogs, Name.getDialogs], "log: \(names)")
+        XCTAssertEqual(Array(names.prefix(4)), [Name.getState, Name.getDialogs, Name.getDialogs, Name.getDialogFilters], "log: \(names)")
+        XCTAssertEqual(self.requestsBeforeTheFirstPoll.map(\.name).filter { $0 != "messages.getForumTopicsByID" }, [Name.getState, Name.getDialogs, Name.getDialogs, Name.getDialogFilters], "log: \(names)")
         let pending = self.fixture.transaction { transaction in
             return transaction.getPreferencesEntry(key: PreferencesKeys.pendingForumThreadInfos)?.get(PendingForumThreadInfos.self)?.items ?? []
         } ?? []
@@ -732,7 +793,7 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         self.drainOperationQueue()
 
         XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
-        XCTAssertEqual(self.requestsBeforeTheFirstPoll.map(\.name), [Name.getState, Name.getDialogs, Name.getDialogs, Name.getState, Name.getDialogs, Name.getDialogs], "log: \(self.server.requestNames)")
+        XCTAssertEqual(self.requestsBeforeTheFirstPoll.map(\.name), [Name.getState, Name.getDialogs, Name.getDialogs, Name.getDialogFilters, Name.getState, Name.getDialogs, Name.getDialogs, Name.getDialogFilters], "log: \(self.server.requestNames)")
     }
 
     // MARK: - M8a: the other machines start at the first state
@@ -765,7 +826,7 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         self.managerQueueRoundTrip()
 
         let names = self.server.requestNames
-        XCTAssertTrue(names.allSatisfy { [Name.getState, Name.getDialogs].contains($0) }, "log: \(names)")
+        XCTAssertTrue(names.allSatisfy { [Name.getState, Name.getDialogs, Name.getDialogFilters].contains($0) }, "log: \(names)")
         XCTAssertEqual(names.filter { $0 == Name.getDialogs }.count, 2, "the shown hole was filled before the first state: \(names)")
         XCTAssertNil(self.fixture.accountState()?.state)
     }

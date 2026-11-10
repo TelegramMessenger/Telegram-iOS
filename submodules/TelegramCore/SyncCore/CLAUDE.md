@@ -180,7 +180,9 @@ requires `0 < limits.differenceSlice` and `0 < limits.channelTooLongMessages`.
 
 Since M8a a first launch is an account reset, and since M8b one batch: a launch over a store without a state sends
 `firstPage 50 32` (`Request.firstLaunchBatch`), getState with the root list's and the archive's top pages, one request in
-`World.requests`. Its `.answer` holds the server's state (`firstLaunches`); `.answerFirstPages` computes the pages then,
+`World.requests`. The host also sends the account's folders in that batch (`messages.getDialogFilters`, unchained) and
+stores them in the commit's transaction; folders are app settings with no pts, so the model has no part of them. The
+batch's `.answer` holds the server's state (`firstLaunches`); `.answerFirstPages` computes the pages then,
 after the state, as `invokeAfterMsg` makes the server do (S-1), holds them in `batchPages` under the batch's token and
 delivers `Answer.firstPage`; a failure fails the whole batch. The core's `firstLaunchCommit t batch st` effect takes the
 held page of `(batch, st)` into `firstLaunchAnswers` (with no held page, which no run reaches, it computes the page

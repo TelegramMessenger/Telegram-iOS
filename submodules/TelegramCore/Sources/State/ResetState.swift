@@ -10,6 +10,8 @@ private struct FetchedAccountReset {
     let fetchStartedAt: Double
     /// The mark of the pinned lists' server writes when its requests went out (`setServerPinnedItemIds(since:)`).
     let pinnedWriteMark: Int64
+    /// A first launch's folders, from its batch (`storeFirstLaunchFolders`); nil for the reset's own fetch.
+    let folders: FirstLaunchFolders?
 }
 
 /// The account reset after `updates.differenceTooLong` (spec section 3 of the differenceTooLong design).
@@ -38,17 +40,18 @@ private struct FetchedAccountReset {
 /// `requiresInnerState` (the core path's differenceTooLong reset, M8a): it writes nothing at all into a record without an
 /// inner state, which has no pts to continue from (a page without a state is no store the sync core proves anything of).
 /// `prefetched` (the core path's first launch, M8b): the page its batch fetched with the state, with when the batch went
-/// out and the pinned lists' write mark before it; the reset sends no request of its own. Its forum topics were not
+/// out and the pinned lists' write mark before it, and the account's folders it fetched too (stored in the same
+/// transaction, `storeFirstLaunchFolders`); the reset sends no request of its own. Its forum topics were not
 /// resolved first: the ones neither stored nor carried in full are follow-ups registered in the write's transaction
 /// (`pendingForumThreadInfos`). Answers too old to store write nothing and complete (the core sends the batch again)
 /// instead of fetching again.
-func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeerId: PeerId, pts: Int32, staleRestarts: Int = 0, keepsHigherStoredPts: Bool = false, installing: AuthorizedAccountState.State? = nil, requiresInnerState: Bool = false, prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64)? = nil, wroteChannels: ((Set<PeerId>) -> Void)? = nil, registerReferences: ((Transaction, [StoreMessage]) -> Void)? = nil) -> Signal<Never, NoError> {
+func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeerId: PeerId, pts: Int32, staleRestarts: Int = 0, keepsHigherStoredPts: Bool = false, installing: AuthorizedAccountState.State? = nil, requiresInnerState: Bool = false, prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64, folders: FirstLaunchFolders?)? = nil, wroteChannels: ((Set<PeerId>) -> Void)? = nil, registerReferences: ((Transaction, [StoreMessage]) -> Void)? = nil) -> Signal<Never, NoError> {
     precondition(installing == nil || !keepsHigherStoredPts, "a first launch has no stored pts to keep")
     precondition(installing == nil || !requiresInnerState, "a first launch has no inner state")
     precondition(prefetched == nil || installing != nil, "only a first launch's batch prefetches the page")
     let fetchedReset: Signal<FetchedAccountReset, NoError>
     if let prefetched {
-        fetchedReset = .single(FetchedAccountReset(chats: prefetched.chats, fetchStartedAt: prefetched.fetchStartedAt, pinnedWriteMark: prefetched.pinnedWriteMark))
+        fetchedReset = .single(FetchedAccountReset(chats: prefetched.chats, fetchStartedAt: prefetched.fetchStartedAt, pinnedWriteMark: prefetched.pinnedWriteMark, folders: prefetched.folders))
     } else {
         fetchedReset = fetchAccountResetPage(postbox: postbox, network: network, accountPeerId: accountPeerId, resolvesEmoji: registerReferences == nil)
     }
@@ -84,7 +87,7 @@ private func fetchAccountResetPage(postbox: Postbox, network: Network, accountPe
             Logger.shared.log("State", "account reset got messages.dialogsNotModified, keeping the state; the next differenceTooLong retries the reset")
             return .complete()
         }
-        return .single(FetchedAccountReset(chats: fetchedChats, fetchStartedAt: fetchStartedAt, pinnedWriteMark: answer.pinnedWriteMark))
+        return .single(FetchedAccountReset(chats: fetchedChats, fetchStartedAt: fetchStartedAt, pinnedWriteMark: answer.pinnedWriteMark, folders: nil))
     }
 }
 
@@ -356,6 +359,10 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                 // A first launch: getState's whole state, in the transaction that wrote the first page.
                 Logger.shared.log("State", "first-launch reset: installing pts \(installing.pts), qts \(installing.qts), date \(installing.date), seq \(installing.seq)")
                 transaction.setState(currentState.changedState(installing))
+                if let folders = fetched.folders {
+                    // The batch's folders, so the folder tabs show with the page (the owner, 2026-11-10).
+                    storeFirstLaunchFolders(transaction: transaction, folders)
+                }
             } else if keepsHigherStoredPts, let currentInnerState = (transaction.getState() as? AuthorizedAccountState)?.state, currentInnerState.pts > pts {
                 Logger.shared.log("State", "account reset: the stored pts \(currentInnerState.pts) is past the reset's \(pts) (another writer moved it), keeping it")
             } else if let currentState = transaction.getState() as? AuthorizedAccountState, let currentInnerState = currentState.state {
