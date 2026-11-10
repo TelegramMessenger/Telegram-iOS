@@ -71,7 +71,7 @@ func _internal_requestSimpleWebView(postbox: Postbox, network: Network, botId: P
     |> switchToLatest
 }
 
-func _internal_requestMainWebView(postbox: Postbox, network: Network, peerId: PeerId, botId: PeerId, source: RequestSimpleWebViewSource, themeParams: [String: Any]?) -> Signal<RequestWebViewResult, RequestWebViewError> {
+func _internal_requestMainWebView(postbox: Postbox, network: Network, peerId: PeerId, botId: PeerId, source: RequestSimpleWebViewSource, themeParams: [String: Any]?, compact: Bool, fullscreen: Bool) -> Signal<RequestWebViewResult, RequestWebViewError> {
     var serializedThemeParams: Api.DataJSON?
     if let themeParams = themeParams, let data = try? JSONSerialization.data(withJSONObject: themeParams, options: []), let dataString = String(data: data, encoding: .utf8) {
         serializedThemeParams = .dataJSON(.init(data: dataString))
@@ -98,6 +98,12 @@ func _internal_requestMainWebView(postbox: Postbox, network: Network, peerId: Pe
             flags |= (1 << 2)
         default:
             break
+        }
+        if compact {
+            flags |= (1 << 7)
+        }
+        if fullscreen {
+            flags |= (1 << 8)
         }
         return network.request(Api.functions.messages.requestMainWebView(flags: flags, peer: inputPeer, bot: inputUser, startParam: startParam, themeParams: serializedThemeParams, platform: botWebViewPlatform))
         |> mapError { _ -> RequestWebViewError in
