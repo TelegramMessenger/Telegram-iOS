@@ -8,6 +8,7 @@
 
 #include "Sources/DOM/Element.h"
 #include "Sources/Render/HitTest.h"
+#include "Sources/Runtime/Runtime.h"
 #include "Sources/Support/Values.h"
 
 namespace wr {
@@ -85,9 +86,18 @@ private:
 };
 
 /// The layout a geometry member reads, after flushing what is pending (RenderTree::flushForQuery, whose time is the
-/// task's query time): past 100 ms of it in one task the widget stops with StopReason::LayoutQuery and this throws
-/// Aborted. nullptr when there is no render tree (a document that is not laid out).
-RenderTree* layoutForQuery(JSContext* ctx);
+/// task's query time). `query` is the question as upstream's shim would ask it (Runtime::countQuery), none for what
+/// upstream answers without the renderer (the viewport, an element outside the document): past 128 counted queries in
+/// one task, or 1000 ms of their time, the widget stops with StopReason::LayoutQuery and this throws Aborted. nullptr when
+/// there is no render tree (a document that is not laid out).
+RenderTree* layoutForQuery(JSContext* ctx, std::optional<QueryKey> query);
+
+/// The question a member of `element` asks (`kind`, with `args`), or none when the element is outside the document:
+/// upstream's elQuery answers such an element without a round trip.
+std::optional<QueryKey> elementQuery(JSContext* ctx, const Element& element, QueryKind kind, uint64_t args = 0);
+
+/// A point's question's arguments (elementFromPoint).
+uint64_t pointArgs(double x, double y);
 
 /// The size `element` is laid out at, its content box (CSS px, before transforms), after a layout query, and which of
 /// its dimensions the CSS leaves auto; nullopt when it is not being rendered. HTML img's width and height when the

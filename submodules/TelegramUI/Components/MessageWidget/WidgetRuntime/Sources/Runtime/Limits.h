@@ -19,15 +19,22 @@ struct Limits {
     /// One attribute value, an inline `style` included. UTF-16 units. 0: none (compat: the render's byte budget).
     size_t attributeUnits = 8192;
     /// Operations in one batch (a flush): nodes made, inserted or removed, attributes set or removed, text changed, one
-    /// per canvas drawn on. 0: none.
+    /// per canvas drawn on, one per renderer call (v0.6.0: Runtime::addRendererCall). 0: none.
     size_t opsPerBatch = 10000;
     /// Style rules and `@keyframes` in the document's stylesheets. 0: none.
     size_t cssRules = 400;
     size_t cssKeyframes = 32;
-    /// Commands to one canvas in one task: past it the command throws RangeError (strict) or is dropped (compat).
-    size_t canvasCommands = 10000;
+    /// Commands to one canvas in one task: past it the command throws RangeError (strict) or is dropped (compat). 4,000
+    /// since widget-sandbox v0.6.0 (10,000 before).
+    size_t canvasCommands = 4000;
     /// The canvases a build sees, width × height together. 0: none (compat: the bitmap allocator's own cap).
     uint64_t canvasPixels = uint64_t(2048) * 2048;
+    /// Nodes in the document (elements, Texts, Comments; widget-sandbox v0.6.0), compared once a batch is applied. 0:
+    /// none (compat: the render walk's 50,000, kMaxRenderNodes).
+    size_t documentNodes = 2000;
+    /// widget-sandbox v0.6.0's heavy boxes are counted (16, 2 with backdrop-filter: Render/PaintPolicy.h); compat counts
+    /// none.
+    bool countsPaint = true;
     /// Live timers (`setTimeout`, `setInterval`): past it `RangeError("too many timers")`.
     size_t timers = 64;
     /// Script animations rendered; the rest are not (`animation-limit`).
@@ -48,6 +55,8 @@ struct Limits {
         limits.cssKeyframes = 0;
         limits.canvasCommands = 400000;
         limits.canvasPixels = 0;
+        limits.documentNodes = 0;
+        limits.countsPaint = false;
         limits.timers = 256;
         limits.renderedAnimations = 1024;
         limits.memoryBytes = size_t(64) << 20;

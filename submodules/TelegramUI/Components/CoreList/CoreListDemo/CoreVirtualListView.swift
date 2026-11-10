@@ -919,6 +919,12 @@ public final class CoreVirtualListView: UIView {
         get { self.engine.shouldStopScrollingOnRelease }
         set { self.engine.shouldStopScrollingOnRelease = newValue }
     }
+    // Asked when the scroll pan is about to begin from a move, with the pan: false keeps the list off the touch. For a
+    // host whose rows can claim a drag the pan would otherwise take in the same event; see `ScrollEngine.panShouldBegin`.
+    public var scrollPanShouldBegin: ((UIPanGestureRecognizer) -> Bool)? {
+        get { self.engine.panShouldBegin }
+        set { self.engine.panShouldBegin = newValue }
+    }
     // Fired when a momentum flight stops carrying the content: both the authoritative settle
     // (`finalizeFlight`) and the interruption (`catchFlight`, when a new touch grabs the list
     // mid-flight) reach it, because both are the engine reporting `onFlightChanged(nil)`.

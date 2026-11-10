@@ -29,6 +29,12 @@ namespace wr {
                           std::to_string(Runtime::from(ctx).limits().textBudgetUnits) + " characters");
 }
 
+/// The document's nodes past Limits::documentNodes (widget-sandbox v0.6.0, validator.ts checkTotals).
+[[noreturn]] inline void stopForNodes(JSContext* ctx, size_t nodes) {
+    stopForLimit(ctx, "Node limit exceeded: " + std::to_string(nodes) + " nodes in the document (max " +
+                          std::to_string(Runtime::from(ctx).limits().documentNodes) + ")");
+}
+
 /// One attribute value past Limits::attributeUnits.
 [[noreturn]] inline void stopForAttribute(JSContext* ctx, size_t units) {
     stopForLimit(ctx, "Attribute limit exceeded: a value of " + std::to_string(units) + " characters (max " +

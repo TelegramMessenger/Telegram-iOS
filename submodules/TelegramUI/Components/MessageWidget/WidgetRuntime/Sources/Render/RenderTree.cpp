@@ -1,5 +1,7 @@
 #include "Sources/Render/RenderTree.h"
 #include "Sources/Animation/AnimationState.h"
+#include "Sources/Animation/Animation.h"
+#include "Sources/Animation/KeyframeEffect.h"
 #include "Sources/Animation/CSSAnimationRules.h"
 
 #include <algorithm>
@@ -22,6 +24,7 @@
 #include "Sources/Render/LayerDiff.h"
 #include "Sources/Render/RenderCut.h"
 #include "Sources/Render/RenderDump.h"
+#include "Sources/Runtime/LimitStops.h"
 #include "Sources/Runtime/Runtime.h"
 #include "Sources/Support/Callbacks.h"
 #include "Sources/Support/Errors.h"
@@ -568,7 +571,7 @@ void RenderTree::build(JSContext* ctx) {
         next->mayCutSteps = m_container.options().selectorStepCut;
         buildDocument(ctx, m_container, *next);
         next->naturalWidth =
-            double(next->document->render(litehtml::pixel_t(float(m_container.options().width))).value());
+            this->layOut(ctx, *next->document, next->elementCount);
         // Task 10b: the new document's mirror, keyed from the new build's maps (with the previous keys carried over).
         {
             struct Keys {
@@ -629,21 +632,24 @@ void RenderTree::flush(JSContext* ctx) {
             break;
         }
         animation::StyleChange change;
-        if (pass == 0) {
-            // Read before anything is published: a failure here leaves the published state as it was.
-            try {
-                change = this->pendingStyleChange(ctx);
-            } catch (...) {
-                abortForCaughtException(ctx);
-            }
+        // Read before anything is published: a failure here leaves the published state as it was. The second pass reads
+        // it for the heavy boxes alone (it runs no step).
+        try {
+            change = this->pendingStyleChange(ctx);
+        } catch (...) {
+            abortForCaughtException(ctx);
         }
         // A build restyles every element, so after one the step looks at all of them; but only when this flush changed
         // something the step reads.
         bool restyles = change.all || change.removed || !change.elements.empty();
         // A tap's :hover and :active are no declaration the step reads, but what they restyle is.
         const bool stateChanged = (m_journal.kinds() & journalBit(JournalKind::State)) != 0;
+        // A Text's data can restyle its parent (:empty) and what reaches from there: a change of the widget's, which an
+        // animated frame never makes.
+        const bool textChanged = (m_journal.kinds() & journalBit(JournalKind::Text)) != 0;
         const uint64_t builds = m_buildCount;
         this->publishJournal(ctx);
+        std::vector<litehtml::element::ptr> restyled;
         if (m_buildCount != builds && (restyles || stateChanged)) {
             change.all = true;
             change.elements.clear();
@@ -651,7 +657,7 @@ void RenderTree::flush(JSContext* ctx) {
         } else if (m_buildCount == builds && m_current.document) {
             // A patch restyled what its changes reach (twidget edits 75 and 77), which the step looks at as at what a
             // build styled, when the flush changed something it reads (an animated frame changes no declaration).
-            std::vector<litehtml::element::ptr> restyled = m_current.document->take_restyled();
+            restyled = m_current.document->take_restyled();
             if (pass == 0 && (restyles || stateChanged)) {
                 try {
                     this->noteRestyled(ctx, restyled, change);
@@ -659,6 +665,23 @@ void RenderTree::flush(JSContext* ctx) {
                     abortForCaughtException(ctx);
                 }
                 restyles = change.all || change.removed || !change.elements.empty();
+            }
+        }
+        // widget-sandbox v0.6.0's heavy boxes: what each pass's changes restyled is counted again at the flush's end, the
+        // second pass's included (what the style-change step's own script changed), a Text's too. A frame that only moves
+        // animated values counts nothing: its boxes' rule 5 already holds.
+        if (m_buildCount != builds || change.all) {
+            m_paint.markAll();
+        } else {
+            // Only an element in the document enters the ledger: removal purges its subtree from it (forget), so the
+            // ledger never holds an element that can be freed (the final review's C1).
+            for (const Ref<Element>& element : change.elements) {
+                if (element->isConnected(ctx)) {
+                    m_paint.markChanged(*element);
+                }
+            }
+            if (restyles || stateChanged || textChanged) {
+                this->markPaintRestyled(ctx, restyled);
             }
         }
         if (pass == 0 && restyles && Runtime::from(ctx).stopReason() == StopReason::None) {
@@ -674,6 +697,219 @@ void RenderTree::flush(JSContext* ctx) {
         }
     }
     m_domAttributeChanges.clear();
+    this->countPaint(ctx);
+}
+
+namespace {
+
+/// A `<button>` that is disabled (its attribute) or held down (:active): its opacity is the button's own dimming
+/// (paint-policy.ts `buttonState`).
+paint::Style::Button paintButtonState(JSContext* ctx, const Element& element) {
+    Element& button = const_cast<Element&>(element);
+    if (!button.hasHTMLName(DOMState::of(ctx).name(Name::button))) {
+        return paint::Style::Button::None;
+    }
+    if (button.hasAttribute(ctx, String::fromUTF8(ctx, "disabled"))) {
+        return paint::Style::Button::Disabled;
+    }
+    HostState* host = HostState::find(ctx);
+    return host && host->userActions().active(ctx, button) ? paint::Style::Button::Pressed : paint::Style::Button::None;
+}
+
+/// Whether litehtml generated `pseudo` for `element` (ComputedStyle's lookup: its first or last child, so tagged).
+bool generatesPseudoElement(litehtml::element& element, PseudoElement pseudo) {
+    const auto& children = element.children();
+    if (children.empty()) {
+        return false;
+    }
+    const litehtml::element::ptr& candidate = pseudo == PseudoElement::Before ? children.front() : children.back();
+    return candidate->tag() == (pseudo == PseudoElement::Before ? litehtml::__tag_before_ : litehtml::__tag_after_);
+}
+
+} // namespace
+
+void RenderTree::countPaint(JSContext* ctx) {
+    Runtime& runtime = Runtime::from(ctx);
+    animation::AnimationState* animations = animation::AnimationState::find(ctx);
+    // Script animations are synced while any is tracked, and while any is still counted: the last one tracked can be
+    // released (cancelled, finished) with its count still held.
+    const bool scripted = (animations && animations->liveCount() > 0) || !m_paint.scripted().empty();
+    if (!runtime.limits().stops || !runtime.limits().countsPaint || runtime.stopReason() != StopReason::None || !m_current.document || !m_document ||
+        (!m_paint.pending() && !scripted)) {
+        return;
+    }
+    Element* root = m_document->documentElement(ctx);
+    if (m_paint.takeAll()) {
+        m_paint.takeChanged();
+        m_paint.takeSelf();
+        if (root) {
+            this->scanPaint(ctx, *root, false);
+        }
+    } else {
+        const std::unordered_set<const Element*> changed = m_paint.takeChanged();
+        auto covered = [&](const Element& element) {
+            for (const Element* up = element.parentElementNode(); up; up = up->parentElementNode()) {
+                if (changed.contains(up)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (const Element* element : changed) {
+            if (const_cast<Element*>(element)->isConnected(ctx) && !covered(*element)) {
+                this->scanPaint(ctx, *element, this->paintHidden(*element));
+            }
+        }
+        for (const Element* element : m_paint.takeSelf()) {
+            if (changed.contains(element) || covered(*element) || !const_cast<Element*>(element)->isConnected(ctx) ||
+                this->paintHidden(*element)) {
+                continue;
+            }
+            // Its own values only: an animation of rule 5 ended on it.
+            auto entry = m_current.nodes.find(const_cast<Element*>(element));
+            if (entry == m_current.nodes.end() || !entry->second.element) {
+                continue;
+            }
+            litehtml::element& styled = *entry->second.element;
+            const std::string display = computedValue(styled, "display", PseudoElement::None);
+            if (paint::hidesSubtree(display)) {
+                continue;
+            }
+            m_paint.noteVisited();
+            paint::Style style;
+            style.display = display;
+            style.boxShadow = computedValue(styled, "box-shadow", PseudoElement::None);
+            style.filter = computedValue(styled, "filter", PseudoElement::None);
+            style.backdropFilter = computedValue(styled, "backdrop-filter", PseudoElement::None);
+            style.opacity = computedValue(styled, "opacity", PseudoElement::None);
+            style.button = paintButtonState(ctx, *element);
+            m_paint.counter().setBox(PaintBoxKey{element, PseudoElement::None}, paint::boxPaint(style, false));
+        }
+    }
+    if (scripted) {
+        // Rule 5 for script animations: counted while they run, with a target (the shim's Web Animations).
+        std::map<uint64_t, const Element*>& counted = m_paint.scripted();
+        std::map<uint64_t, std::pair<const Element*, paint::BoxPaint>> running;
+        if (animations) {
+            animations->forEachTracked([&](Animation& animation) {
+                if (animation.compositeClass() != 2 || animation.state() != Animation::PlayState::Running) {
+                    return;
+                }
+                KeyframeEffect* effect = animation.keyframeEffect();
+                Element* target = effect ? effect->targetElement() : nullptr;
+                if (!target || effect->targetsPseudoElement() || !target->isConnected(ctx)) {
+                    return;
+                }
+                if (std::optional<paint::BoxPaint> p = paint::animationPaint(animation::paintKeyframes(effect->keyframes()))) {
+                    running.emplace(animation.sequence(), std::make_pair(target, *p));
+                }
+            });
+        }
+        for (auto it = counted.begin(); it != counted.end();) {
+            auto now = running.find(it->first);
+            if (now == running.end() || now->second.first != it->second ||
+                !m_paint.counter().animating(PaintBoxKey{it->second, PseudoElement::None}, "w:" + std::to_string(it->first))) {
+                m_paint.animationEnded(*it->second, "w:" + std::to_string(it->first));
+                it = counted.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const auto& [sequence, target] : running) {
+            if (!counted.contains(sequence)) {
+                m_paint.animationStarted(*target.first, "w:" + std::to_string(sequence), target.second);
+                counted.emplace(sequence, target.first);
+            }
+        }
+    }
+    m_paint.counted();
+    if (std::optional<paint::Verdict> verdict = m_paint.counter().check()) {
+        runtime.stopForPaint(paint::limitMessage(verdict->code, verdict->count), paint::codeName(verdict->code));
+        throw Aborted{};
+    }
+}
+
+void RenderTree::markPaintRestyled(JSContext* ctx, const std::vector<litehtml::element::ptr>& restyled) {
+    for (const litehtml::element::ptr& top : restyled) {
+        // A generated element (::before, ::after) or an anonymous box maps to no node: its nearest element holds it.
+        for (litehtml::element::ptr el = top; el; el = el->parent()) {
+            auto found = m_current.elements.find(el.get());
+            if (found == m_current.elements.end() || !found->second->isElement()) {
+                continue;
+            }
+            Element& element = static_cast<Element&>(*found->second);
+            if (element.isConnected(ctx)) {
+                m_paint.markChanged(element);
+            }
+            break;
+        }
+    }
+}
+
+bool RenderTree::paintHidden(const Element& element) const {
+    for (const Element* up = element.parentElementNode(); up; up = up->parentElementNode()) {
+        auto entry = m_current.nodes.find(const_cast<Element*>(up));
+        if (entry == m_current.nodes.end() || !entry->second.element) {
+            return true;
+        }
+        if (paint::hidesSubtree(computedValue(*entry->second.element, "display", PseudoElement::None))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void RenderTree::scanPaint(JSContext* ctx, const Element& top, bool hidden) {
+    paint::Counter<PaintBoxKey, PaintBoxKeyHash>& counter = m_paint.counter();
+    // A hidden box builds none but keeps its running animations: ours run on through display: none, so no new start comes
+    // when it is shown again (the final review's I2; a browser cancels and restarts them). Only removal drops them.
+    auto clear = [&](const Node& node) {
+        for (PseudoElement pseudo : {PseudoElement::None, PseudoElement::Before, PseudoElement::After}) {
+            counter.setBox(PaintBoxKey{&node, pseudo}, std::nullopt);
+        }
+    };
+    const Node* node = &top;
+    while (node) {
+        bool skip = !node->isElement();
+        if (node->isElement()) {
+            const Element& element = static_cast<const Element&>(*node);
+            auto entry = m_current.nodes.find(const_cast<Element*>(&element));
+            litehtml::element* styled = entry != m_current.nodes.end() ? entry->second.element.get() : nullptr;
+            const std::string display = styled && !hidden ? computedValue(*styled, "display", PseudoElement::None) : std::string("none");
+            if (!styled || hidden || paint::hidesSubtree(display)) {
+                // Neither it nor anything under it builds a box.
+                for (const Node* gone = node; gone; gone = gone->nextInTreeOrder(node)) {
+                    clear(*gone);
+                }
+                skip = true;
+            } else {
+                m_paint.noteVisited();
+                paint::Style style;
+                style.display = display;
+                style.boxShadow = computedValue(*styled, "box-shadow", PseudoElement::None);
+                style.filter = computedValue(*styled, "filter", PseudoElement::None);
+                style.backdropFilter = computedValue(*styled, "backdrop-filter", PseudoElement::None);
+                style.opacity = computedValue(*styled, "opacity", PseudoElement::None);
+                style.button = paintButtonState(ctx, element);
+                counter.setBox(PaintBoxKey{&element, PseudoElement::None}, paint::boxPaint(style, false));
+                for (PseudoElement pseudo : {PseudoElement::Before, PseudoElement::After}) {
+                    if (!generatesPseudoElement(*styled, pseudo)) {
+                        counter.setBox(PaintBoxKey{&element, pseudo}, std::nullopt);
+                        continue;
+                    }
+                    paint::Style generated;
+                    generated.display = computedValue(*styled, "display", pseudo);
+                    generated.content = computedValue(*styled, "content", pseudo);
+                    generated.boxShadow = computedValue(*styled, "box-shadow", pseudo);
+                    generated.filter = computedValue(*styled, "filter", pseudo);
+                    generated.backdropFilter = computedValue(*styled, "backdrop-filter", pseudo);
+                    generated.opacity = computedValue(*styled, "opacity", pseudo);
+                    counter.setBox(PaintBoxKey{&element, pseudo}, paint::boxPaint(generated, true));
+                }
+            }
+        }
+        node = skip ? node->nextSkippingChildren(&top) : node->nextInTreeOrder(&top);
+    }
 }
 
 void RenderTree::noteRestyled(JSContext* ctx, const std::vector<litehtml::element::ptr>& restyled,
@@ -777,6 +1013,9 @@ void RenderTree::publishJournal(JSContext* ctx) {
         this->publishRepaints(ctx);
         return;
     }
+    // Once the batch is applied in the DOM, before any of it is rendered: past the node cap the widget stops, and the
+    // published state stays.
+    this->checkDocumentNodes(ctx);
     // The boot's build; every later flush patches.
     if (!m_journal.built()) {
         this->build(ctx);
@@ -1405,7 +1644,7 @@ RenderTree::PatchResult RenderTree::flushPatch(JSContext* ctx, const std::unorde
             m_current.input.swap(newInput);
         }
         m_current.naturalWidth =
-            double(document.render(litehtml::pixel_t(float(m_container.options().width))).value());
+            this->layOut(ctx, document, m_current.elementCount);
         this->styleLimits(document, limits);
         // Task 10b: the operations the fork's reports give, the painted canvases with them.
         this->reportRepaints();
@@ -1766,7 +2005,7 @@ RenderTree::PatchResult RenderTree::flushRoot(JSContext* ctx, litehtml::document
         m_current.stepCut = false; // the commit replayed a cut boot's matching (twidget edit 84)
         m_lastPatchSteps = used;
         m_current.naturalWidth =
-            double(document.render(litehtml::pixel_t(float(m_container.options().width))).value());
+            this->layOut(ctx, document, m_current.elementCount);
         limits = staging.limits;
         this->styleLimits(document, limits);
         this->reportRepaints();
@@ -1815,6 +2054,15 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
     std::vector<ptrdiff_t> before;
     std::vector<const StructurePatch*> landing;
     RenderString newInput{JSAllocator<char>(rt)};
+    // Twidget edit 110: each parent whose children moved within it, with its kept children's litehtml elements and
+    // pieces in DOM order, and the room its render input's content takes while it is put in that order.
+    struct Reorder {
+        Node* node = nullptr;
+        litehtml::element::ptr parent;
+        std::vector<litehtml::element::ptr> order;
+    };
+    std::vector<Reorder> reorders;
+    RenderString permuted{JSAllocator<char>(rt)};
     std::vector<RenderNodeMap::node_type> nodeGraveyard;
     std::vector<RenderElementMap::node_type> elementGraveyard;
     RenderSubtreeTotals totals;
@@ -1957,12 +2205,52 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
         // can_replace_text takes it), after the insertions. Any other node goes and is built again where it is, its
         // parent's children reconciled as a removal's and an insertion's are; a <style>'s is built again with its
         // sheet. A state change alone is set in place (step 4).
+        // Twidget edit 110: a node moved within its parent, outside walk mode (mapped, journaled removed, and now a
+        // child of the dirty parent its element or first piece is under) keeps its entry, and its own changes are set
+        // in place as a kept node's; its parent's litehtml children are put in DOM order (move_children). One that goes
+        // with something removed, moved elsewhere or built again goes with it.
+        std::unordered_set<Node*> moved;
+        std::unordered_set<Node*> reordered;
+        // A <style> moved, or a node holding one, changes the order the sheets apply in: it goes and is built again, its
+        // sheet read again in tree order (twidget edit 81). Each <style>'s ancestors, once, when a move is first seen.
+        std::unordered_set<const Node*> holdsSheet;
+        bool sheetsWalked = false;
+        if (!walk) {
+            for (const JournalEntry& journaled : m_journal.entries()) {
+                Node* node = journaled.node.get();
+                auto self = m_current.nodes.find(node);
+                if ((journaled.kinds & journalBit(JournalKind::Removed)) == 0 || self == m_current.nodes.end() ||
+                    !node->parent() || !dirtySet.count(node->parent())) {
+                    continue;
+                }
+                if (!sheetsWalked) {
+                    sheetsWalked = true;
+                    for (const auto& [sheetNode, sheet] : m_current.sheets) {
+                        for (const Node* up = sheetNode; up && holdsSheet.insert(up).second; up = up->parent()) {
+                        }
+                    }
+                }
+                if (holdsSheet.count(node)) {
+                    continue;
+                }
+                const RenderEntry& entry = self->second;
+                const litehtml::element::ptr at =
+                    entry.element ? entry.element : (entry.pieces.empty() ? nullptr : entry.pieces.front());
+                const litehtml::element::ptr up = at ? at->parent() : nullptr;
+                auto parent = up ? m_current.elements.find(up.get()) : m_current.elements.end();
+                if (parent != m_current.elements.end() && parent->second == node->parent()) {
+                    moved.insert(node);
+                    reordered.insert(node->parent());
+                }
+            }
+        }
         std::vector<Node*> builtAgain;
         std::unordered_set<const Node*> setInPlace;
         for (const JournalEntry& journaled : m_journal.entries()) {
             constexpr JournalKinds kContent = journalBit(JournalKind::Text) | journalBit(JournalKind::Attribute);
             Node& node = *journaled.node;
-            if ((journaled.kinds & kContent) == 0 || (journaled.kinds & journalBit(JournalKind::Removed)) != 0 ||
+            if ((journaled.kinds & kContent) == 0 ||
+                ((journaled.kinds & journalBit(JournalKind::Removed)) != 0 && !moved.count(&node)) ||
                 !m_current.nodes.count(&node) || !node.parent()) {
                 continue;
             }
@@ -2171,14 +2459,14 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
         };
         // 2. What goes. Every removal is planned, and counted, before anything is built: a move from A to B keeps its
         // old element under A until A is reconciled, so B must see it as gone. A node that was mapped and removed in the
-        // task (moved, within its parent or out of it, or gone) has a Removed entry: it goes, and is built again where it
-        // is now.
+        // task (moved out of its parent, or gone) has a Removed entry: it goes, and is built again where it is now; one
+        // moved within its parent stays (above).
         // Each once: walking the cut can build again a node the journal moved.
         std::vector<Node*> goners;
         std::unordered_set<Node*> gone;
         for (const JournalEntry& journaled : m_journal.entries()) {
             if ((journaled.kinds & journalBit(JournalKind::Removed)) != 0 && m_current.nodes.count(journaled.node.get()) &&
-                gone.insert(journaled.node.get()).second) {
+                !moved.count(journaled.node.get()) && gone.insert(journaled.node.get()).second) {
                 goners.push_back(journaled.node.get());
             }
         }
@@ -2341,11 +2629,21 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
             // <table>) has the second and not the first.
             std::vector<size_t> waiting;
             std::vector<size_t> waitingInput;
+            Reorder* reorder = nullptr;
+            if (reordered.count(&parent)) {
+                reorders.push_back({&parent, entry.element, {}});
+                reorder = &reorders.back();
+            }
             for (size_t k = 0; k < parent.childCount(); k++) {
                 Node* child = parent.childAt(k);
                 auto kept = m_current.nodes.find(child);
                 if (kept != m_current.nodes.end() && !releasedSet.count(child)) {
                     const RenderEntry& anchor = kept->second;
+                    if (reorder && anchor.element) {
+                        reorder->order.push_back(anchor.element);
+                    } else if (reorder) {
+                        reorder->order.insert(reorder->order.end(), anchor.pieces.begin(), anchor.pieces.end());
+                    }
                     litehtml::element::ptr at =
                         anchor.element ? anchor.element : (anchor.pieces.empty() ? nullptr : anchor.pieces.front());
                     if (at) {
@@ -2482,6 +2780,11 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
         for (const litehtml::element::ptr& element : removals) {
             if (!document.can_remove_subtree(element, &growth)) {
                 return this->refusedBy("refused by can_remove_subtree", document);
+            }
+        }
+        for (const Reorder& reorder : reorders) {
+            if (!document.can_move_children(reorder.parent)) {
+                return this->refusedBy("refused by can_move_children", document);
             }
         }
         for (const Insertion& insertion : insertions) {
@@ -2643,6 +2946,9 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
                 total = total - patch.length + (patch.to - patch.from);
             }
             newInput.reserve(total);
+            if (!reorders.empty()) {
+                permuted.reserve(total);
+            }
             from = 0;
             for (StructurePatch& patch : patches) {
                 newInput.append(m_current.input.data() + from, patch.offset - from);
@@ -2683,6 +2989,12 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
         for (const litehtml::element::ptr& element : removals) {
             if (!document.remove_subtree(element)) {
                 this->stopInternally(ctx, "remove_subtree refused");
+            }
+        }
+        // Twidget edit 110: the kept children in DOM order, so that each insertion's anchor is where it belongs.
+        for (const Reorder& reorder : reorders) {
+            if (!document.move_children(reorder.parent, reorder.order)) {
+                this->stopInternally(ctx, "move_children refused");
             }
         }
         for (const Insertion& insertion : insertions) {
@@ -2739,8 +3051,8 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
             this->stopInternally(ctx, "set_pseudo_classes refused");
         }
         // The maps. What went moves to the graveyards (freed after the publish), the kept entries' places move with the
-        // patches, and what came takes its place from its patch. A node built again (moved, or built again where it is)
-        // keeps its key, as one a replaced document element keeps (Task 10b).
+        // patches, and what came takes its place from its patch. A node built again (moved to another parent, or built
+        // again where it is) keeps its key, as one a replaced document element keeps (Task 10b).
         for (auto& [node, entry] : staging.nodes) {
             if (auto kept = m_current.nodes.find(node); kept != m_current.nodes.end()) {
                 entry.key = kept->second.key;
@@ -2864,6 +3176,64 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
                 own.entry->inputLength = own.escaped.size();
             }
         }
+        // Twidget edit 110: each reordered parent's content in the render input, which the patches above left in the
+        // children's old order, put in DOM order: its children's places are its content, each taken with its subtree's
+        // entries to where it now goes.
+        if (keepInput) {
+            for (const Reorder& reorder : reorders) {
+                const RenderEntry& self = m_current.nodes.find(reorder.node)->second;
+                if (self.inputOffset == kNoRenderInput || self.inputEnd == kNoRenderInput) {
+                    continue;
+                }
+                const size_t from = self.inputOffset + self.inputLength;
+                const size_t to = self.inputEnd - self.endTagLength;
+                auto place = [&](Node* child, size_t& start, size_t& end) {
+                    auto kept = m_current.nodes.find(child);
+                    if (kept == m_current.nodes.end() || kept->second.inputOffset == kNoRenderInput) {
+                        return false;
+                    }
+                    const RenderEntry& entry = kept->second;
+                    start = entry.inputOffset;
+                    end = entry.element ? entry.inputEnd : entry.inputOffset + entry.inputLength;
+                    return true;
+                };
+                permuted.clear();
+                size_t start = 0;
+                size_t end = 0;
+                for (size_t k = 0; k < reorder.node->childCount(); k++) {
+                    if (place(reorder.node->childAt(k), start, end)) {
+                        if (start < from || end > to || end < start) {
+                            this->stopInternally(ctx, "a moved child's input outside its parent's");
+                        }
+                        permuted.append(m_current.input.data() + start, end - start);
+                    }
+                }
+                if (permuted.size() != to - from) {
+                    this->stopInternally(ctx, "a reordered parent's input not its children's");
+                }
+                size_t at = from;
+                for (size_t k = 0; k < reorder.node->childCount(); k++) {
+                    Node* child = reorder.node->childAt(k);
+                    if (!place(child, start, end)) {
+                        continue;
+                    }
+                    const ptrdiff_t delta = ptrdiff_t(at) - ptrdiff_t(start);
+                    for (Node* node = delta ? child : nullptr; node; node = node->nextInTreeOrder(child)) {
+                        auto kept = m_current.nodes.find(node);
+                        if (kept == m_current.nodes.end() || kept->second.inputOffset == kNoRenderInput) {
+                            continue;
+                        }
+                        RenderEntry& entry = kept->second;
+                        entry.inputOffset = size_t(ptrdiff_t(entry.inputOffset) + delta);
+                        if (entry.element && entry.inputEnd != kNoRenderInput) {
+                            entry.inputEnd = size_t(ptrdiff_t(entry.inputEnd) + delta);
+                        }
+                    }
+                    at += end - start;
+                }
+                std::copy(permuted.begin(), permuted.end(), m_current.input.begin() + ptrdiff_t(from));
+            }
+        }
         // Twidget edit 84: near a cap the commit replays the style pass, within the patch's step limit.
         document.set_replay_step_limit(this->replayStepLimit(ctx));
         document.commit_patch();
@@ -2877,7 +3247,7 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
         m_current.stepCut = false; // the commit replayed a cut boot's matching (twidget edit 84)
         m_lastPatchSteps = used;
         m_current.naturalWidth =
-            double(document.render(litehtml::pixel_t(float(m_container.options().width))).value());
+            this->layOut(ctx, document, m_current.elementCount);
         if (walk) {
             limits = cut->limits;
         }
@@ -3025,6 +3395,45 @@ void RenderTree::installPatch(MirrorPublish& published) {
     m_subtreeReplacements += published.replaced;
 }
 
+void RenderTree::checkDocumentNodes(JSContext* ctx) {
+    Runtime& runtime = Runtime::from(ctx);
+    const Limits& limits = runtime.limits();
+    if (!limits.stops || !limits.documentNodes || runtime.totalOps() == m_nodesCountedAtOps) {
+        return;
+    }
+    m_nodesCountedAtOps = runtime.totalOps();
+    DOMState* state = DOMState::find(ctx);
+    if (!state || !state->hasDocument()) {
+        return;
+    }
+    Document& document = state->document();
+    size_t nodes = 0;
+    for (Node* node = document.firstChildNode(); node; node = node->nextInTreeOrder(&document)) {
+        const NodeType type = node->type();
+        nodes += type == NodeType::Element || type == NodeType::Text || type == NodeType::Comment ? 1 : 0;
+    }
+    if (nodes > limits.documentNodes) {
+        stopForNodes(ctx, nodes);
+    }
+}
+
+double RenderTree::layOut(JSContext* ctx, litehtml::document& document, size_t elements) {
+    // Upstream's: the heaviest widget of its corpus lays out 2,600 boxes.
+    constexpr uint64_t kLayoutBoxes = 100000;
+    constexpr uint64_t kLayoutBoxesPerElement = 50;
+    const uint64_t budget = kLayoutBoxes + kLayoutBoxesPerElement * uint64_t(elements);
+    document.set_layout_budget(budget);
+    const double width = double(document.render(litehtml::pixel_t(float(m_container.options().width))).value());
+    m_mostLayoutBoxes = std::max(m_mostLayoutBoxes, document.layouts_fresh());
+    if (document.layout_over_budget()) {
+        Runtime::from(ctx).stopForLayout("Layout limit exceeded: one layout laid out more than " + std::to_string(budget) +
+                                         " boxes (max " + std::to_string(kLayoutBoxes) + " + " +
+                                         std::to_string(kLayoutBoxesPerElement) + " per element)");
+        throw Aborted{};
+    }
+    return width;
+}
+
 void RenderTree::stopInternally(JSContext* ctx, const char* why) {
     Runtime& runtime = Runtime::from(ctx);
     try {
@@ -3136,6 +3545,7 @@ void RenderTree::setWidth(JSContext* ctx, double width) {
     options.width = width;
     m_container.setOptions(std::move(options));
     m_journal.markEnvironment(); // twidget edit 79: the next flush applies it in its patch
+    m_paint.markAll();
 }
 
 void RenderTree::setTheme(JSContext* ctx, Theme theme, std::string rootDeclarations) {
@@ -3148,6 +3558,7 @@ void RenderTree::setTheme(JSContext* ctx, Theme theme, std::string rootDeclarati
     options.rootDeclarations = std::move(rootDeclarations);
     m_container.setOptions(std::move(options));
     m_journal.markEnvironment(); // twidget edit 80
+    m_paint.markAll();
 }
 
 void RenderTree::setContentSafeArea(JSContext* ctx, std::string declarations) {
@@ -3158,6 +3569,7 @@ void RenderTree::setContentSafeArea(JSContext* ctx, std::string declarations) {
     options.contentSafeAreaDeclarations = std::move(declarations);
     m_container.setOptions(std::move(options));
     m_journal.markEnvironment(); // twidget edit 80: the root declarations change in place, as the theme's
+    m_paint.markAll();
 }
 
 void RenderTree::setReducedMotion(JSContext* ctx, bool reduced) {
@@ -3168,6 +3580,7 @@ void RenderTree::setReducedMotion(JSContext* ctx, bool reduced) {
     options.reducedMotion = reduced;
     m_container.setOptions(std::move(options));
     m_journal.markEnvironment(); // twidget edit 79
+    m_paint.markAll();
 }
 
 void RenderTree::canvasPainted(const Element& canvas) {
@@ -3232,6 +3645,12 @@ void RenderTree::nodeInserted(Node& node) {
 }
 
 void RenderTree::nodeRemoved(Node& node, Node& oldParent) {
+    // Its boxes leave the heavy-box count (widget-sandbox v0.6.0), their animations with them.
+    m_paint.forget(node, [&](const std::function<void(const Node&)>& each) {
+        for (const Node* n = &node; n; n = n->nextInTreeOrder(&node)) {
+            each(*n);
+        }
+    });
     // The user-action state follows the tree (M1d plan, Task 3): it may journal a state change before the entry below.
     if (HostState* host = HostState::find(m_ctx)) {
         host->userActions().nodeRemoved(m_ctx, node, oldParent);

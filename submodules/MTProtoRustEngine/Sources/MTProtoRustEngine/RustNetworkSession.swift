@@ -20,6 +20,9 @@ final class RustPendingRequest {
     var isInEngine = false
     var isFinished = false
     var errorState = RustEngineErrorState()
+    /// The msg_ids it went out under in the engine before the host sent it to the engine again (after an
+    /// unparsable answer, a key rotation): added to its answer's `transmissions`.
+    var earlierTransmissions = 0
     var resubmitTimer: SwiftSignalKit.Timer?
     var verificationDisposable: MTDisposable?
     var verificationTimer: SwiftSignalKit.Timer?
@@ -458,7 +461,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
             self.connectionWatchdog = nil
             rustEngineImportantLog("\(self.logPrefix) draining into another session: \(self.activeRequests.count) requests, deadline \(deadline) s")
             for pending in self.activeRequests where !pending.isInEngine && !pending.isFinished && !pending.isCancelled {
-                self.moveToDrainTarget(pending, after: 0.0)
+                self.moveToDrainTarget(pending, after: 0.0, mayHaveRun: false)
             }
             guard let engine = self.engine, self.handle != 0 else {
                 self.finishDrain()
@@ -486,13 +489,15 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         return self.drainTarget != nil
     }
 
-    private func moveToDrainTarget(_ pending: RustPendingRequest, after delay: Double) {
+    /// `mayHaveRun`: it may have reached the server in this session, so its answer elsewhere counts one more
+    /// transmission.
+    private func moveToDrainTarget(_ pending: RustPendingRequest, after delay: Double, mayHaveRun: Bool) {
         guard let target = self.drainTarget else {
             return
         }
         let engineId = pending.engineId
         self.finish(pending)
-        let disposable = networkEngineMove(pending.request, to: target, after: delay)
+        let disposable = networkEngineMove(pending.request, to: target, after: delay, transmissions: pending.earlierTransmissions + (mayHaveRun ? 1 : 0))
         var isCancelled = false
         let _ = pending.control.modify { current in
             var updated = current
@@ -533,7 +538,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         }
         switch decision {
         case let .move(delay):
-            self.moveToDrainTarget(pending, after: delay)
+            self.moveToDrainTarget(pending, after: delay, mayHaveRun: mayHaveRun)
         case .fail:
             rustEngineImportantLog("\(self.logPrefix) #\(event.requestId) \(pending.request.shortMetadata.description) may have run here and may not run again: \(networkEngineSwitchedError.errorDescription ?? "")")
             self.finish(pending)
@@ -561,7 +566,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
                 event.flags = rustEngineReleasedMayHaveRunFlag
                 self.handleReleased(withUnsafePointer(to: &event) { RustEngineEvent($0) })
             } else {
-                self.moveToDrainTarget(pending, after: 0.0)
+                self.moveToDrainTarget(pending, after: 0.0, mayHaveRun: false)
             }
         }
         if !left.isEmpty {
@@ -592,7 +597,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         self.activeRequests.append(pending)
         self.activeByLocalId[pending.localId] = pending
         if self.isDraining {
-            self.moveToDrainTarget(pending, after: 0.0)
+            self.moveToDrainTarget(pending, after: 0.0, mayHaveRun: false)
             return
         }
         self.sendToEngine(pending)
@@ -601,7 +606,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
 
     private func sendToEngine(_ pending: RustPendingRequest) {
         if self.isDraining {
-            self.moveToDrainTarget(pending, after: 0.0)
+            self.moveToDrainTarget(pending, after: 0.0, mayHaveRun: false)
             return
         }
         guard let engine = self.engine, self.handle != 0 else {
@@ -872,7 +877,9 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
             self.finish(pending)
             return
         }
-        let info = self.responseInfo(event)
+        var info = self.responseInfo(event)
+        info.transmissions = rustEngineCompletedTransmissions(flags: event.flags, earlier: pending.earlierTransmissions)
+        info.sentAfterDependency = rustEngineCompletedChained(flags: event.flags)
         let data = event.payload ?? Data()
         if let result = pending.request.parse(data) {
             rustEngineLog("\(self.logPrefix) completed #\(event.requestId)")
@@ -893,6 +900,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         }
         if RustEngineParseFailurePolicy.shouldResubmit(parseFailures: pending.errorState.parseFailures, gateAllowsRetry: gateAllowsRetry) {
             pending.errorState.didResubmit()
+            pending.earlierTransmissions = info.transmissions
             pending.resubmitTimer?.invalidate()
             let timer = SwiftSignalKit.Timer(timeout: RustEngineParseFailurePolicy.retryDelay, repeat: false, completion: { [weak self, weak pending] in
                 guard let self = self, let pending = pending else {
@@ -945,6 +953,7 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
                     pending.releaseResources()
                 }
                 pending.errorState.didResubmit()
+                pending.earlierTransmissions += 1
                 rustEngineLog("\(self.logPrefix) #\(event.requestId) goes again under the new temporary key")
                 self.sendToEngine(pending)
                 return

@@ -351,6 +351,54 @@ final class TouchRecognizerTests: MessageWidgetTestCase {
         recognizer.touchesEnded([touch], with: UIEvent())
     }
 
+    /// The chat list's pan asks as it is about to begin (`takesHorizontalDrag(near:)`), since a fast swipe or a stall
+    /// delivers the first move past both its threshold and `claimDistance`, and the pan then begins in that event before
+    /// this recognizer has seen the move. A claimed press not decided yet is the widget's to take, as is one it took
+    /// sideways; nothing is once the finger lifts.
+    func testAClaimedDragNotDecidedYetIsTheWidgetsToTake() {
+        let (recognizer, _) = self.recognizer(press: MessageWidgetPress(claim: [.horizontal], takesTaps: true, hold: false))
+        var at = CGPoint.zero
+        recognizer.touchLocation = { _ in at }
+        let touch = UITouch()
+        XCTAssertFalse(recognizer.takesHorizontalDrag(near: at), "no finger is down")
+        recognizer.touchesBegan([touch], with: UIEvent())
+        XCTAssertTrue(recognizer.takesHorizontalDrag(near: at))
+        at = CGPoint(x: 2.0, y: 0.0)
+        recognizer.touchesMoved([touch], with: UIEvent())
+        XCTAssertTrue(recognizer.takesHorizontalDrag(near: at), "short of the claim distance")
+        at = CGPoint(x: 6.0, y: 0.0)
+        recognizer.touchesMoved([touch], with: UIEvent())
+        XCTAssertTrue(recognizer.takesHorizontalDrag(near: at), "taken sideways")
+        recognizer.touchesEnded([touch], with: UIEvent())
+        XCTAssertFalse(recognizer.takesHorizontalDrag(near: at), "the finger lifted")
+    }
+
+    /// A claimed press whose finger went vertical first leaves the drag to the chat: a vertical drag is never a widget's,
+    /// so the list's pan must begin even if the move turns sideways by the time it asks.
+    func testAClaimedDragDecidedVerticalIsTheChats() {
+        let (recognizer, _) = self.recognizer(press: MessageWidgetPress(claim: [.horizontal], takesTaps: true, hold: false))
+        var at = CGPoint.zero
+        recognizer.touchLocation = { _ in at }
+        let touch = UITouch()
+        recognizer.touchesBegan([touch], with: UIEvent())
+        at = CGPoint(x: 1.0, y: 6.0)
+        recognizer.touchesMoved([touch], with: UIEvent())
+        at = CGPoint(x: 14.0, y: 7.0)
+        recognizer.touchesMoved([touch], with: UIEvent())
+        XCTAssertFalse(recognizer.takesHorizontalDrag(near: at))
+        recognizer.touchesEnded([touch], with: UIEvent())
+    }
+
+    /// A press that claims no drag never keeps the chat's pan off the touch.
+    func testAnUnclaimedPressLeavesTheDragToTheChat() {
+        let (recognizer, _) = self.recognizer(press: MessageWidgetPress(claim: [], takesTaps: true, hold: true))
+        recognizer.touchLocation = { _ in .zero }
+        let touch = UITouch()
+        recognizer.touchesBegan([touch], with: UIEvent())
+        XCTAssertFalse(recognizer.takesHorizontalDrag(near: .zero))
+        recognizer.touchesEnded([touch], with: UIEvent())
+    }
+
     /// An iPad pointer (a trackpad, a mouse) presses as the policy's mouse, with its button: its down, moves and end
     /// carry both.
     func testAPointerTouchPressesAsAMouse() {

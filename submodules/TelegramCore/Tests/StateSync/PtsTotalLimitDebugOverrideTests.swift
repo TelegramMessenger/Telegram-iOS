@@ -14,9 +14,8 @@ extension StateSyncFixture {
     }
 }
 
-/// The Debug Settings override of `pts_total_limit` (`StateSyncDebugSettings.ptsTotalLimitOverride`). DEBUG builds
-/// send it instead of the app configuration's value; other builds ignore it. The test target is built in DEBUG
-/// (`Make.py test` forces `debug_sim_arm64`); the `#else` branches keep each test meaningful in any other build.
+/// The Debug Settings override of `pts_total_limit` (`StateSyncDebugSettings.ptsTotalLimitOverride`): every build sends
+/// it instead of the app configuration's value.
 final class PtsTotalLimitDebugOverrideTests: StateSyncTestCase {
     /// A set override wins over the app configuration.
     func testOverrideWinsOverAppConfiguration() {
@@ -24,11 +23,7 @@ final class PtsTotalLimitDebugOverrideTests: StateSyncTestCase {
         self.fixture.seedStateSyncDebugSettings(StateSyncDebugSettings(ptsTotalLimitOverride: 10))
         self.launchIdle()
 
-        #if DEBUG
         let expected: Int32? = 10
-        #else
-        let expected: Int32? = 500
-        #endif
         XCTAssertEqual(self.server.requestNames, [Name.getDifference])
         self.assertGetDifference(0, pts: 100, date: self.baseDate, qts: 5, ptsTotalLimit: expected)
     }
@@ -39,11 +34,7 @@ final class PtsTotalLimitDebugOverrideTests: StateSyncTestCase {
         self.fixture.seedStateSyncDebugSettings(StateSyncDebugSettings(ptsTotalLimitOverride: 0))
         self.launchIdle()
 
-        #if DEBUG
         let expected: Int32? = nil
-        #else
-        let expected: Int32? = 500
-        #endif
         XCTAssertEqual(self.server.requestNames, [Name.getDifference])
         self.assertGetDifference(0, pts: 100, date: self.baseDate, qts: 5, ptsTotalLimit: expected)
     }
@@ -76,11 +67,7 @@ final class PtsTotalLimitDebugOverrideNotificationExtensionTests: StateSyncTestC
 
         XCTAssertEqual(self.fixture.wait(self.stateManager.standalonePollDifference()), true)
 
-        #if DEBUG
         let expected: Int32? = 10
-        #else
-        let expected: Int32? = 500
-        #endif
         XCTAssertEqual(self.server.requestNames, [Name.getDifference])
         self.assertGetDifference(0, pts: 100, date: Int32.max, qts: 5, ptsTotalLimit: expected)
     }
@@ -95,15 +82,13 @@ final class StateSyncDebugSettingsCodingTests: XCTestCase {
         }
     }
 
-    /// The Lean sync core switch (`useLeanSyncCore`): settings stored before it existed decode without it (nil, the old
-    /// path); each value round-trips.
-    func testUseLeanSyncCoreRoundTripsAndDefaultsToNil() {
-        let old = PreferencesEntry(StateSyncDebugSettings(ptsTotalLimitOverride: 10))?.get(StateSyncDebugSettings.self)
-        XCTAssertEqual(old?.ptsTotalLimitOverride, 10)
-        XCTAssertNil(old?.useLeanSyncCore)
+    /// The Lean sync core's override (`LeanSyncCoreSettings`, the account manager's): nil (the server key) by default, and
+    /// each value round-trips.
+    func testLeanSyncCoreSettingsRoundTripAndDefaultToTheKey() {
+        XCTAssertNil(LeanSyncCoreSettings.defaultSettings.useLeanSyncCore)
         for value in [nil, false, true] as [Bool?] {
-            let settings = StateSyncDebugSettings(ptsTotalLimitOverride: nil, useLeanSyncCore: value)
-            XCTAssertEqual(PreferencesEntry(settings)?.get(StateSyncDebugSettings.self)?.useLeanSyncCore, value, "useLeanSyncCore \(String(describing: value))")
+            let settings = LeanSyncCoreSettings(useLeanSyncCore: value)
+            XCTAssertEqual(PreferencesEntry(settings)?.get(LeanSyncCoreSettings.self), settings, "useLeanSyncCore \(String(describing: value))")
         }
     }
 }

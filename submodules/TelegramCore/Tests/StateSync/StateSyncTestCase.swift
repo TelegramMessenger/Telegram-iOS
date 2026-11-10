@@ -130,6 +130,16 @@ class StateSyncTestCase: XCTestCase {
         return MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: id)
     }
 
+    /// The payload of `updates.getChannelDifference` for `channelId` from `pts`, as the host sends it (limit 2 in DEBUG).
+    func channelDifferencePayload(channelId: Int64, pts: Int32) -> Data {
+        #if DEBUG
+        let limit: Int32 = 2
+        #else
+        let limit: Int32 = 100
+        #endif
+        return Api.functions.updates.getChannelDifference(flags: 0, channel: .inputChannel(.init(channelId: channelId, accessHash: 1)), filter: .channelMessagesFilterEmpty, pts: pts, limit: limit).1.makeData()
+    }
+
     /// An incoming private message from user `userId` in the chat with them.
     func incomingMessage(_ id: Int32, from userId: Int64, date: Int32? = nil) -> Api.Message {
         return StateSyncApi.privateMessage(id: id, peerUserId: userId, fromUserId: userId, date: date ?? (self.baseDate + 2))

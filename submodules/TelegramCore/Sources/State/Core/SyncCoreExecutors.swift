@@ -32,6 +32,10 @@ extension AccountStateManager.Impl {
                     return
                 }
                 let stored = read.state?.state
+                if stored != nil {
+                    // A state is stored: the other machines start (M8a; at the launch's read on an install that has one).
+                    host.startOthers()
+                }
                 if host.kind == .mainApp, let state = read.state {
                     host.askOwedChannelResets(state.invalidatedChannels.filter {
                         $0.validityMarker != currentValidityMarker && $0.peerId.namespace == Namespaces.Peer.CloudChannel
@@ -41,6 +45,20 @@ extension AccountStateManager.Impl {
                 host.feed(.pollInputs(token: token, inputs: inputs))
             }
         }))
+    }
+
+    /// Whether a state is stored, read once for a host that keeps inputs for its other machines before it has read one
+    /// (M8a): a core that is never launched (a supplementary account's) never reads its poll inputs, and starts them
+    /// here; a first launch finds none and waits for its reset.
+    func syncCoreReadStoredStateForStart(_ host: SyncCoreHost) {
+        let _ = (self.postbox.transaction { transaction -> Bool in
+            return (transaction.getState() as? AuthorizedAccountState)?.state != nil
+        }
+        |> deliverOn(self.queue)).start(next: { [weak host] hasState in
+            if hasState {
+                host?.startOthers()
+            }
+        })
     }
 
     /// The extension's read (`fetchAndApplyDifference(.notificationExtension)`): it waits for an authorized record in
@@ -71,8 +89,8 @@ extension AccountStateManager.Impl {
     }
 
     /// `send`: getDifference (`requestDifference`, `.mainApp`, or the extension's `.notificationExtension` with the
-    /// limit read again before every try) or updates.getState, once; the core owns the retries (decision 8), so every
-    /// `MTRpcError` is fed as a definite answer.
+    /// limit read again before every try) or the first launch's batch (M8b), once; the core owns the retries (decision
+    /// 8), so every getDifference `MTRpcError` is fed as a definite answer.
     func syncCoreSend(_ host: SyncCoreHost, token: SyncCoreToken, request: SyncCoreRequest) {
         let queue = self.queue
         switch request {
@@ -102,18 +120,90 @@ extension AccountStateManager.Impl {
                     host?.feed(.answered(token: token, answer: syncCoreFailure(error)))
                 }
             }))
-        case .getState:
-            let signal = self.network.request(Api.functions.updates.getState())
-            host.inFlight(token).set(signal.start(next: { [weak host] state in
-                queue.async {
-                    host?.feed(.answered(token: token, answer: syncCoreAnswer(state)))
-                }
-            }, error: { [weak host] error in
-                queue.async {
-                    host?.feed(.answered(token: token, answer: syncCoreFailure(error)))
-                }
-            }))
+        case let .firstPage(rootLimit, archiveLimit):
+            self.syncCoreSendFirstLaunchBatch(host, token: token, rootLimit: rootLimit, archiveLimit: archiveLimit)
         }
+    }
+
+    /// `send (firstPage rootLimit archiveLimit)` (M8b): the first launch's batch in one round trip, `updates.getState`
+    /// with the root list's and the archive's top pages chained to it, and the account's folders
+    /// (`Network.requestFirstLaunchBatch`). The pinned
+    /// lists' write mark and the answers' age clock are read before it goes out, as the account reset reads them; the
+    /// page is held by the batch's token (`SyncCoreHost.firstLaunchPages`) for its commit, and the core gets the state.
+    /// An answer that may have been computed out of order (`.repeatNeeded`), getState's error and the root page's are a
+    /// transient failure: the core sends the whole batch again after its backoff. The archive's error is an empty
+    /// archive page (an account without an archive).
+    private func syncCoreSendFirstLaunchBatch(_ host: SyncCoreHost, token: SyncCoreToken, rootLimit: UInt64, archiveLimit: UInt64) {
+        let queue = self.queue
+        let network = self.network
+        let accountPeerId = self.accountPeerId
+        // A new batch: an earlier one's page is no commit's any more.
+        host.firstLaunchPages.removeAll()
+        let signal = self.postbox.transaction { transaction -> Int64 in
+            return transaction.pinnedItemsServerWriteMark()
+        }
+        |> castError(MTRpcError.self)
+        |> mapToSignal { pinnedWriteMark -> Signal<(NetworkFirstLaunchBatch, Double, Int64), MTRpcError> in
+            // The batch's answers are none of them older than this.
+            let fetchStartedAt = FetchedAnswerAge.now()
+            return network.requestFirstLaunchBatch(rootLimit: Int32(clamping: rootLimit), archiveLimit: Int32(clamping: archiveLimit))
+            |> map { batch -> (NetworkFirstLaunchBatch, Double, Int64) in
+                return (batch, fetchStartedAt, pinnedWriteMark)
+            }
+        }
+        host.inFlight(token).set(signal.start(next: { [weak host] batch, fetchStartedAt, pinnedWriteMark in
+            queue.async {
+                guard let host else {
+                    return
+                }
+                switch batch {
+                case let .answered(state, root, archive, folders):
+                    let rootDialogs: Api.messages.Dialogs
+                    switch root {
+                    case let .dialogs(dialogs):
+                        if case .dialogsNotModified = dialogs {
+                            Logger.shared.log("State", "SyncCoreHost: the first launch's batch got messages.dialogsNotModified for the root list; sent again")
+                            host.feed(.answered(token: token, answer: .failed(error: .transient)))
+                            return
+                        }
+                        rootDialogs = dialogs
+                    case let .error(error):
+                        Logger.shared.log("State", "SyncCoreHost: the first launch's root page failed (\(error.errorCode) \(error.errorDescription ?? "")); the batch is sent again")
+                        host.feed(.answered(token: token, answer: .failed(error: .transient)))
+                        return
+                    }
+                    var archiveDialogs: Api.messages.Dialogs?
+                    switch archive {
+                    case let .dialogs(dialogs):
+                        if case .dialogsNotModified = dialogs {
+                            archiveDialogs = nil
+                        } else {
+                            archiveDialogs = dialogs
+                        }
+                    case let .error(error):
+                        Logger.shared.log("State", "SyncCoreHost: the first launch's archive page answered \(error.errorCode) \(error.errorDescription ?? ""); an empty archive page")
+                        archiveDialogs = nil
+                    }
+                    let chats = fetchedFirstLaunchPage(root: rootDialogs, archive: archiveDialogs, accountPeerId: accountPeerId)
+                    // The folders' error is no folders: the folders' sync asks for them later.
+                    let firstLaunchFolders = folders.map(FirstLaunchFolders.init)
+                    let answer = syncCoreFirstPageAnswer(state)
+                    if case let .firstPage(firstState) = answer {
+                        host.firstLaunchPages[token.n] = SyncCoreFirstLaunchPage(state: firstState.authorized, chats: chats, fetchStartedAt: fetchStartedAt, pinnedWriteMark: pinnedWriteMark, folders: firstLaunchFolders)
+                    }
+                    Logger.shared.log("State", "SyncCoreHost: the first launch's batch answered: \(chats.chatPeerIds.count) root dialogs (\(chats.pinnedItemIds?.count ?? 0) pinned), \(chats.peerGroupIds.count) archived, \(firstLaunchFolders.map { "\($0.filters.count) folders" } ?? "no folders (an error)")")
+                    host.feed(.answered(token: token, answer: answer))
+                case .repeatNeeded:
+                    Logger.shared.log("State", "SyncCoreHost: the first launch's batch went out again or unchained; nothing of it is used, sent again")
+                    host.feed(.answered(token: token, answer: .failed(error: .transient)))
+                }
+            }
+        }, error: { [weak host] error in
+            queue.async {
+                Logger.shared.log("State", "SyncCoreHost: the first launch's getState failed (\(error.errorCode) \(error.errorDescription ?? "")); the batch is sent again")
+                host?.feed(.answered(token: token, answer: .failed(error: .transient)))
+            }
+        }))
     }
 
     func syncCoreCommit(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreWritePlan) {
@@ -123,8 +213,6 @@ extension AccountStateManager.Impl {
             self.syncCoreCommitBatch(host, token: token, plan: plan)
         case .difference:
             self.syncCoreCommitDifference(host, token: token, plan: plan)
-        case .initialState:
-            self.syncCoreCommitInitialState(host, token: token, plan: plan)
         }
     }
 
@@ -340,33 +428,6 @@ extension AccountStateManager.Impl {
         }))
     }
 
-    /// updates.getState's answer, written into the stored record (`changedState`) when it has no inner state yet, as
-    /// the old path's poll does; a record that has one by now (another writer) or no record is not written.
-    private func syncCoreCommitInitialState(_ host: SyncCoreHost, token: SyncCoreToken, plan: SyncCoreWritePlan) {
-        guard let plannedState = plan.state?.authorized else {
-            // `initialStatePlan` always sets it; answered as a difference plan without its guard is.
-            Logger.shared.log("State", "SyncCoreHost: an initial-state plan without its state")
-            host.feed(.committed(token: token, result: .rejected(found: nil)))
-            return
-        }
-        let queue = self.queue
-        let signal = self.postbox.transaction { transaction -> SyncCoreCommitResult in
-            guard let currentState = transaction.getState() as? AuthorizedAccountState else {
-                return .rejected(found: nil)
-            }
-            if let stored = currentState.state {
-                return .rejected(found: SyncCoreAccountState(stored))
-            }
-            transaction.setState(currentState.changedState(plannedState))
-            return .applied(events: nil, forcesPoll: false)
-        }
-        host.inFlight(token).set(signal.start(next: { [weak host] result in
-            queue.async {
-                host?.feed(.committed(token: token, result: result))
-            }
-        }))
-    }
-
     /// `replayPrebuilt`: `runReplayPrebuilt`'s replay; the caller's completion runs after the answer is fed,
     /// whatever the replay came to.
     func syncCoreReplayPrebuilt(_ host: SyncCoreHost, token: SyncCoreToken, box: SyncCorePrebuiltBox) {
@@ -419,13 +480,40 @@ extension AccountStateManager.Impl {
     func syncCoreResetAccount(_ host: SyncCoreHost, token: SyncCoreToken, pts: UInt64) {
         let replyPts = syncCoreValue(pts)
         Logger.shared.log("State", "SyncCoreHost: reset \(host.resetCount) to pts \(replyPts)")
+        self.syncCoreRunReset(host, token: token, pts: replyPts, keepsHigherStoredPts: true, installing: nil)
+    }
+
+    /// `firstLaunchCommit batch state` (M8b): a first launch (no inner state stored) is the account reset installing the
+    /// batch's state with the page the batch fetched (`firstLaunchPages`), in its one transaction, with no request of its
+    /// own. It writes nothing unless the record still has no inner state, nor when the answers are too old to store
+    /// (`FetchedAnswerAge`); the machine then reads what is stored (none: the batch again after the backoff). The
+    /// batch's page for this state is always held: the model proves its commit finds it (`first_commit_takes_its_batch`).
+    /// Without it (a host bug) the reset fetches the page itself, as M8a's did: correct, but more round trips, so a debug
+    /// build stops there.
+    func syncCoreFirstLaunchCommit(_ host: SyncCoreHost, token: SyncCoreToken, batch: SyncCoreToken, state: SyncCoreAccountState) {
+        let installing = state.authorized
+        let page = host.firstLaunchPages.removeValue(forKey: batch.n)
+        var prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64, folders: FirstLaunchFolders?)?
+        if let page, page.state == installing {
+            prefetched = (chats: page.chats, fetchStartedAt: page.fetchStartedAt, pinnedWriteMark: page.pinnedWriteMark, folders: page.folders)
+        } else {
+            Logger.shared.log("State", "SyncCoreHost: UNEXPECTED: the first launch's commit has no page of its batch \(batch.n) (held: \(page != nil)); fetching one, more round trips")
+            assertionFailure("a first launch's commit without its batch's page")
+        }
+        Logger.shared.log("State", "SyncCoreHost: first launch, a reset installing pts \(installing.pts), qts \(installing.qts), date \(installing.date), seq \(installing.seq), \(prefetched == nil ? "fetching its page" : "with the batch's page")")
+        self.syncCoreRunReset(host, token: token, pts: installing.pts, keepsHigherStoredPts: false, installing: installing, prefetched: prefetched)
+    }
+
+    /// The reset's run on the core path, both kinds: the write, then the stored state read for the machine's projection,
+    /// and each channel the write moved as the channel machine's `storeChanged`.
+    private func syncCoreRunReset(_ host: SyncCoreHost, token: SyncCoreToken, pts replyPts: Int32, keepsHigherStoredPts: Bool, installing: AuthorizedAccountState.State?, prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64, folders: FirstLaunchFolders?)? = nil) {
         let postbox = self.postbox
         let queue = self.queue
         let moved = Atomic<Set<PeerId>>(value: Set())
         let chatListResetEpoch = self.chatListResetEpoch
         let openPeers = host.refsOpenPeers
         let skeletons = host.refsSkeletons
-        let reset = _internal_resetAccountState(postbox: postbox, network: self.network, accountPeerId: self.accountPeerId, pts: replyPts, keepsHigherStoredPts: true, wroteChannels: { channels in
+        let reset = _internal_resetAccountState(postbox: postbox, network: self.network, accountPeerId: self.accountPeerId, pts: replyPts, keepsHigherStoredPts: keepsHigherStoredPts, installing: installing, requiresInnerState: installing == nil, prefetched: prefetched, wroteChannels: { channels in
             // Inside the reset's transaction, which rebuilt the chat-list holes: a page sent before it writes nothing.
             let _ = moved.swap(channels)
             let _ = chatListResetEpoch.modify { $0 + 1 }
@@ -439,16 +527,28 @@ extension AccountStateManager.Impl {
                 return
             }
             let channels = moved.with { $0 }
-            self.accountResetDisposable.set(postbox.transaction { transaction -> (AuthorizedAccountState.State?, [(PeerId, SyncCoreChannelState?)]) in
+            self.accountResetDisposable.set(postbox.transaction { transaction -> (AuthorizedAccountState.State?, [(PeerId, SyncCoreChannelState?)], Set<SyncCoreChatListHoleKey>) in
                 let stored = (transaction.getState() as? AuthorizedAccountState)?.state
                 let states = channels.map { peerId in
                     (peerId, (transaction.getPeerChatState(peerId) as? ChannelState).map(SyncCoreChannelState.init))
                 }
-                return (stored, states)
-            }.start(next: { [weak self, weak host] stored, states in
+                // The chat-list holes after the write, which rebuilt them.
+                var holes = Set<SyncCoreChatListHoleKey>()
+                for groupId in [PeerGroupId.root, Namespaces.PeerGroup.archive] {
+                    for hole in transaction.allChatListHoles(groupId: groupId) {
+                        holes.insert(SyncCoreChatListHoleKey(ChatListHolesEntry(groupId: groupId, hole: hole)))
+                    }
+                }
+                return (stored, states, holes)
+            }.start(next: { [weak self, weak host] stored, states, holes in
                 queue.async {
                     guard let host else {
                         return
+                    }
+                    if stored != nil {
+                        // A first launch's write (or a state another writer stored meanwhile): the other machines start
+                        // (M8a), before the channels the write moved are told, without the wants of holes it removed.
+                        host.startOthers(storedChatListHoles: holes)
                     }
                     host.feed(.resetDone(token: token, stored: stored.map { SyncCoreAccountState($0) }))
                     for (peerId, state) in states where peerId.namespace == Namespaces.Peer.CloudChannel {
@@ -661,4 +761,15 @@ private func syncCoreAuditCommit(plannedState: AuthorizedAccountState.State?, tr
         }
     }
     #endif
+}
+
+/// A first launch's batch's page (M8b), held by the host for the batch's commit: the state it was answered with, the
+/// page built from its two answers, when the batch went out and the pinned lists' write mark before it.
+struct SyncCoreFirstLaunchPage {
+    let state: AuthorizedAccountState.State
+    let chats: FetchedChatList
+    let fetchStartedAt: Double
+    let pinnedWriteMark: Int64
+    /// The batch's folders, nil when their request answered an error.
+    let folders: FirstLaunchFolders?
 }

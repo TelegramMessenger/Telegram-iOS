@@ -1983,13 +1983,10 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 label = "Off"
             }
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: "Lean sync core [Restart App]", label: label, sectionId: self.section, style: .blocks, action: {
-                guard let context = arguments.context else {
-                    return
-                }
                 let presentationData = arguments.sharedContext.currentPresentationData.with { $0 }
                 let actionSheet = ActionSheetController(presentationData: presentationData)
                 var items: [ActionSheetItem] = [
-                    ActionSheetTextItem(title: "The account's state sync on the Lean sync core, from the next launch (debug builds only). Server key: the app configuration's ios_lean_sync_core decides, as in release builds.", parseMarkdown: false)
+                    ActionSheetTextItem(title: "Every account's state sync on the Lean sync core, from the next launch. Kept by the app, so Clear Database keeps it. Server key: each account's app configuration (ios_lean_sync_core) decides.", parseMarkdown: false)
                 ]
                 let options: [(title: String, value: Bool?)] = [
                     ("Server key", nil),
@@ -1999,7 +1996,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                 for option in options {
                     items.append(ActionSheetButtonItem(title: option.title, color: .accent, action: { [weak actionSheet] in
                         actionSheet?.dismissAnimated()
-                        let _ = updateStateSyncDebugSettings(engine: context.engine, { settings in
+                        let _ = updateLeanSyncCoreSettings(accountManager: arguments.sharedContext.accountManager, { settings in
                             var settings = settings
                             settings.useLeanSyncCore = option.value
                             return settings
@@ -2187,7 +2184,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     }
 }
 
-private func debugControllerEntries(context: AccountContext?, sharedContext: SharedAccountContext, presentationData: PresentationData, loggingSettings: LoggingSettings, mediaInputSettings: MediaInputSettings, experimentalSettings: ExperimentalUISettings, networkSettings: NetworkSettings?, networkEngineSettings: NetworkEngineSettings, hasLegacyAppData: Bool, useBetaFeatures: Bool, stateSyncDebugSettings: StateSyncDebugSettings) -> [DebugControllerEntry] {
+private func debugControllerEntries(context: AccountContext?, sharedContext: SharedAccountContext, presentationData: PresentationData, loggingSettings: LoggingSettings, mediaInputSettings: MediaInputSettings, experimentalSettings: ExperimentalUISettings, networkSettings: NetworkSettings?, networkEngineSettings: NetworkEngineSettings, hasLegacyAppData: Bool, useBetaFeatures: Bool, stateSyncDebugSettings: StateSyncDebugSettings, leanSyncCoreSettings: LeanSyncCoreSettings) -> [DebugControllerEntry] {
     var entries: [DebugControllerEntry] = [.versionInfo(presentationData.theme)]
 
     let isMainApp = sharedContext.applicationBindings.isMainApp
@@ -2343,13 +2340,11 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
             // still declines (WEB proxy, DC address overrides) and mtproto_engine_rust_disabled
             // forces MtProtoKit.
             entries.append(.networkEngineInfo("Engine: \(context.account.network.engineKind.rawValue)"))
-            #if DEBUG
-            // TelegramCore honours the override only in DEBUG builds (`currentPtsTotalLimit`).
+            // The account's `pts_total_limit` override (`currentPtsTotalLimit`), in every build.
             entries.append(.ptsTotalLimitOverride(stateSyncDebugSettings.ptsTotalLimitOverride))
-            // Overrides `ios_lean_sync_core` when the account is opened (`storedUseLeanSyncCore`, DEBUG builds only):
-            // takes effect at the next launch.
-            entries.append(.useLeanSyncCore(stateSyncDebugSettings.useLeanSyncCore))
-            #endif
+            // Overrides `ios_lean_sync_core` for every account when it is opened (`storedUseLeanSyncCore`), in every
+            // build: the app's setting, so it takes effect at the next launch and Clear Database keeps it.
+            entries.append(.useLeanSyncCore(leanSyncCoreSettings.useLeanSyncCore))
             // The recording exists on the core path only: shown in DEBUG builds, and to the key's testers.
             #if DEBUG
             entries.append(.exportSyncRecording)
@@ -2407,7 +2402,7 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
         preferencesSignal = .single((nil, nil))
     }
     
-    let signal = combineLatest(sharedContext.presentationData, sharedContext.accountManager.sharedData(keys: Set([SharedDataKeys.loggingSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings, SharedDataKeys.networkEngineSettings])), preferencesSignal)
+    let signal = combineLatest(sharedContext.presentationData, sharedContext.accountManager.sharedData(keys: Set([SharedDataKeys.loggingSettings, ApplicationSpecificSharedDataKeys.mediaInputSettings, ApplicationSpecificSharedDataKeys.experimentalUISettings, SharedDataKeys.networkEngineSettings, SharedDataKeys.leanSyncCoreSettings])), preferencesSignal)
     |> map { presentationData, sharedData, preferences -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let loggingSettings: LoggingSettings
         if let value = sharedData.entries[SharedDataKeys.loggingSettings]?.get(LoggingSettings.self) {
@@ -2428,6 +2423,7 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
         let networkSettings: NetworkSettings? = preferences.0?.get(NetworkSettings.self)
         let stateSyncDebugSettings: StateSyncDebugSettings = preferences.1?.get(StateSyncDebugSettings.self) ?? StateSyncDebugSettings.defaultSettings
         let networkEngineSettings: NetworkEngineSettings = sharedData.entries[SharedDataKeys.networkEngineSettings]?.get(NetworkEngineSettings.self) ?? NetworkEngineSettings.defaultSettings
+        let leanSyncCoreSettings: LeanSyncCoreSettings = sharedData.entries[SharedDataKeys.leanSyncCoreSettings]?.get(LeanSyncCoreSettings.self) ?? LeanSyncCoreSettings.defaultSettings
         
         var leftNavigationButton: ItemListNavigationButton?
         if modal {
@@ -2442,7 +2438,7 @@ public func debugController(sharedContext: SharedAccountContext, context: Accoun
         }
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text("Debug Settings"), leftNavigationButton: leftNavigationButton, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: debugControllerEntries(context: context, sharedContext: sharedContext, presentationData: presentationData, loggingSettings: loggingSettings, mediaInputSettings: mediaInputSettings, experimentalSettings: experimentalSettings, networkSettings: networkSettings, networkEngineSettings: networkEngineSettings, hasLegacyAppData: hasLegacyAppData, useBetaFeatures: useBetaFeatures, stateSyncDebugSettings: stateSyncDebugSettings), style: .blocks)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: debugControllerEntries(context: context, sharedContext: sharedContext, presentationData: presentationData, loggingSettings: loggingSettings, mediaInputSettings: mediaInputSettings, experimentalSettings: experimentalSettings, networkSettings: networkSettings, networkEngineSettings: networkEngineSettings, hasLegacyAppData: hasLegacyAppData, useBetaFeatures: useBetaFeatures, stateSyncDebugSettings: stateSyncDebugSettings, leanSyncCoreSettings: leanSyncCoreSettings), style: .blocks)
         
         return (controllerState, (listState, arguments))
     }

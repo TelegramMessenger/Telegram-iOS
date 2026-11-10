@@ -597,9 +597,10 @@ public final class ChatTitleComponent: Component {
         private var component: ChatTitleComponent?
         private weak var state: EmptyComponentState?
         
-        /// An agent bot's chat shows its model under the title, and follows the composer's model chip.
-        private var agentSelectionPeerId: EnginePeer.Id?
-        private let agentSelectionDisposable = MetaDisposable()
+        /// An agent bot's chat shows the agent's model under the title, and follows it when it changes.
+        private var isObservingAgentSettings = false
+        private var agentModelName: String?
+        private let agentSettingsDisposable = MetaDisposable()
         
         override init(frame: CGRect) {
             self.contentContainer = UIView()
@@ -630,23 +631,25 @@ public final class ChatTitleComponent: Component {
         }
         
         deinit {
-            self.agentSelectionDisposable.dispose()
+            self.agentSettingsDisposable.dispose()
         }
         
-        private func observeAgentSelection(peerId: EnginePeer.Id) {
-            if self.agentSelectionPeerId == peerId {
+        private func observeAgentSettings(context: AccountContext) {
+            if self.isObservingAgentSettings {
                 return
             }
-            self.agentSelectionPeerId = peerId
-            // The signal delivers the current value at once, inside the update that subscribes; skip it.
-            var isFirst = true
-            self.agentSelectionDisposable.set((AgentChatPlaceholderOptions.shared.selectionSignal(peerId: peerId)
-            |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
-                if isFirst {
-                    isFirst = false
+            self.isObservingAgentSettings = true
+            self.agentSettingsDisposable.set((context.engine.agent.cachedSettings()
+            |> map { settings -> String? in
+                return settings?.modelName ?? settings?.model
+            }
+            |> distinctUntilChanged
+            |> deliverOnMainQueue).startStrict(next: { [weak self] modelName in
+                guard let self, self.agentModelName != modelName else {
                     return
                 }
-                self?.state?.updated(transition: .spring(duration: 0.4))
+                self.agentModelName = modelName
+                self.state?.updated(transition: .spring(duration: 0.4))
             }))
         }
         
@@ -1078,8 +1081,9 @@ public final class ChatTitleComponent: Component {
                                     let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
                                     state = .info(string, .generic)
                                 } else if let _ = user.botInfo, isAgentBotPeer(appConfiguration: component.context.currentAppConfiguration.with({ $0 }), peerId: user.id) {
-                                    self.observeAgentSelection(peerId: user.id)
-                                    let statusText = AgentChatPlaceholderOptions.shared.selection(peerId: user.id).model.fullTitle
+                                    self.observeAgentSettings(context: component.context)
+                                    // Until the agent's settings are known, a bot's usual status.
+                                    let statusText = self.agentModelName ?? component.strings.Bot_GenericBotStatus
                                     let string = NSAttributedString(string: statusText, font: subtitleFont, textColor: component.theme.chat.inputPanel.inputControlColor)
                                     state = .info(string, .generic)
                                 } else if let _ = user.botInfo {

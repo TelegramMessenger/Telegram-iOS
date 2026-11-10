@@ -271,6 +271,41 @@ theorem fedOk_storeFold_le {α : Type} (l : List α) (f : α → ChannelId) (g :
       W.chMeasure + (l.map fun d => Qc + Rc + Kp * S (f d)).sum := by
   obtain ⟨_, _, hb⟩ := fedOk_storeFold l f g h; simp only [hS] at hb; exact hb
 
+/-- The changes told for the listed channels of a list. -/
+theorem fedOk_storeFoldIte {α : Type} (l : List α) (p : α → Bool) (f : α → ChannelId)
+    (g : α → Option Channels.ChannelState) :
+    ∀ {W : World} {s : State Unit}, FedOk W s →
+      ∃ s', FedOk (l.foldl (fun w d => if p d then w.chFeed (.storeChanged (f d) (g d)) else w) W) s' ∧
+        (l.foldl (fun w d => if p d then w.chFeed (.storeChanged (f d) (g d)) else w) W).chMeasure ≤
+          W.chMeasure + (l.map fun d => Qc + Rc + Kp * W.sPts (f d)).sum := by
+  induction l with
+  | nil => intro W s h; exact ⟨s, h, by simp⟩
+  | cons d rest ih =>
+    intro W s h
+    simp only [List.foldl_cons]
+    by_cases hp : p d = true
+    · rw [if_pos hp]
+      obtain ⟨h1, h2⟩ := fedOk_storeChanged h (f d) (g d)
+      obtain ⟨s', h3, h4⟩ := ih h1
+      have hS : ∀ x, (W.chFeed (.storeChanged (f d) (g d))).sPts x = W.sPts x := fun x => by
+        unfold World.sPts; rw [chFeed_server]
+      simp only [hS] at h4
+      refine ⟨s', h3, ?_⟩
+      simp only [List.map_cons, List.sum_cons]
+      omega
+    · rw [if_neg hp]
+      obtain ⟨s', h3, h4⟩ := ih h
+      refine ⟨s', h3, ?_⟩
+      simp only [List.map_cons, List.sum_cons]
+      omega
+
+theorem fedOk_storeFoldIte_le {α : Type} (l : List α) (p : α → Bool) (f : α → ChannelId)
+    (g : α → Option Channels.ChannelState) {W : World} {s : State Unit} (h : FedOk W s) (S : ChannelId → Nat)
+    (hS : ∀ y, W.sPts y = S y) :
+    (l.foldl (fun w d => if p d then w.chFeed (.storeChanged (f d) (g d)) else w) W).chMeasure ≤
+      W.chMeasure + (l.map fun d => Qc + Rc + Kp * S (f d)).sum := by
+  obtain ⟨_, _, hb⟩ := fedOk_storeFoldIte l p f g h; simp only [hS] at hb; exact hb
+
 /-! ### Another writer moves a channel's stored state -/
 
 theorem runC_st_le (E E' : Env) (F F' : Token → Facts) (ρ : Running) (hS : E'.S = E.S)
@@ -387,19 +422,56 @@ theorem askAfterCommit_rd (w : World) (p : Account.WritePlan Unit) (r : Account.
     · rfl
   · rfl
 
-theorem performEffect_rd (w : World) (e : Account.Effect Unit) :
+theorem performEffect_rd (w : World) (e : Account.Effect Unit) (hne : ∀ t b st, e ≠ .firstLaunchCommit t b st) :
     (w.performEffect e).chan.resetDialogs = w.chan.resetDialogs := by
   cases e with
   | commit t p =>
     rw [performEffect_commit_def]; exact askAfterCommit_rd _ _ _
   | endChain t ev =>
     rw [performEffect_endChain_def]; exact askNamedResets_rd _
+  | firstLaunchCommit t b st => exact absurd rfl (hne t b st)
   | _ => rfl
+
+theorem channelsStarted_rd (w : World) : w.channelsStarted.chan.resetDialogs = w.chan.resetDialogs := by
+  unfold World.channelsStarted; dsimp only; split
+  · rfl
+  · rw [chFeed_rd]
 
 theorem launched_rd (w : World) : w.launched.chan.resetDialogs = w.chan.resetDialogs := by
   unfold World.launched; dsimp only; split
+  · rw [channelsStarted_rd, (feed_chan _ _).1]
   · rw [(feed_chan _ _).1]
-  · rw [chFeed_rd, (feed_chan _ _).1]
+
+theorem chFeedIte_fold_rd {α : Type} (l : List α) (p : α → Bool) (f : α → Channels.Input Unit) (w : World) :
+    (l.foldl (fun w d => if p d then w.chFeed (f d) else w) w).chan.resetDialogs = w.chan.resetDialogs := by
+  induction l generalizing w with
+  | nil => rfl
+  | cons d rest ih =>
+    simp only [List.foldl_cons]; rw [ih]
+    split
+    · rw [chFeed_rd]
+    · rfl
+
+theorem commitAccountReset_rd {w w' : World} {i : Nat} (h : w.next (.commitAccountReset i) = some w') :
+    ∃ t, w'.chan.resetDialogs = w.chan.resetDialogs.filter (·.1 != t) := by
+  simp only [World.next, Option.map_eq_some_iff] at h
+  obtain ⟨x, _, rfl⟩ := h
+  refine ⟨x.1, ?_⟩
+  split
+  · simp only [chFeedIte_fold_rd]
+  · rfl
+
+theorem commitFirstLaunch_rd {w w' : World} {i : Nat} (h : w.next (.commitFirstLaunch i) = some w') :
+    ∃ t, w'.chan.resetDialogs = w.chan.resetDialogs.filter (·.1 != t) := by
+  simp only [World.next, Option.map_eq_some_iff] at h
+  obtain ⟨x, _, rfl⟩ := h
+  refine ⟨x.1, ?_⟩
+  split
+  · simp only [chFeedIte_fold_rd]
+    split
+    · rfl
+    · simp only [channelsStarted_rd]
+  · rfl
 
 theorem mutated_rd (w : World) (m : Mutation) : (w.mutated m).chan.resetDialogs = w.chan.resetDialogs := by
   unfold World.mutated; dsimp only; split <;> (try split) <;> rfl
@@ -408,14 +480,35 @@ theorem chPerformEffect_rd (w : World) (e : Channels.Effect Unit) :
     (w.chPerformEffect e).chan.resetDialogs = w.chan.resetDialogs := by
   cases e <;> simp only [World.chPerformEffect] <;> (try rw [(feed_chan _ _).1]) <;> rfl
 
-/-- What a step does to the dialogs: nothing, one answer's added, one answer's written, or all gone. -/
+/-- What a step does to the dialogs: nothing, one answer's added, one answer's written, all gone, or a batch's
+held pages' added (M8b). -/
 theorem next_rd {w w' : World} {c : Choice} (h : w.next c = some w') :
     w'.chan.resetDialogs = w.chan.resetDialogs ∨
       (∃ t, w'.chan.resetDialogs = w.chan.resetDialogs ++ [(t, w.resetChannelDialogs)]) ∨
-      (∃ t, w'.chan.resetDialogs = w.chan.resetDialogs.filter (·.1 != t)) ∨ w'.chan.resetDialogs = [] := by
+      (∃ t, w'.chan.resetDialogs = w.chan.resetDialogs.filter (·.1 != t)) ∨ w'.chan.resetDialogs = [] ∨
+      (∃ t x, x ∈ w.batchPages ∧ w'.chan.resetDialogs = w.chan.resetDialogs ++ [(t, x.2.2.2)]) := by
   have hext : ∀ (v : World) (e : Account.Effect Unit), (v.extPerformEffect e).chan = v.chan := by
     intro v e; cases e <;> rfl
-  cases c <;> simp only [World.next] at h
+  cases c
+  case commitAccountReset i => exact .inr (.inr (.inl (commitAccountReset_rd h)))
+  case commitFirstLaunch i => exact .inr (.inr (.inl (commitFirstLaunch_rd h)))
+  case perform i =>
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨e, _, rfl⟩ := h
+    cases e with
+    | firstLaunchCommit t b st =>
+      simp only [World.performEffect]
+      split
+      · rename_i page hfind
+        exact .inr (.inr (.inr (.inr ⟨t, page, List.mem_of_find?_eq_some hfind, rfl⟩)))
+      · exact .inr (.inl ⟨t, rfl⟩)
+    | _ => exact .inl (performEffect_rd _ _ (fun _ _ _ h => by cases h))
+  case answer i =>
+    simp only [World.next] at h; split at h
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, h⟩ := h
+      split at h <;> (subst h; exact .inl rfl)
+    · cases h
+  all_goals simp only [World.next] at h
   all_goals first
     | (simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h)
     | (split at h <;> (try simp only [Option.map_eq_some_iff, Option.some.injEq] at h) <;>
@@ -424,12 +517,115 @@ theorem next_rd {w w' : World} {c : Choice} (h : w.next c = some w') :
     | skip
   all_goals first
     | exact .inl rfl
-    | (apply Or.inl; simp only [mutated_rd, chFeed_rd, performEffect_rd, launched_rd, chPerformEffect_rd,
+    | (apply Or.inl; simp only [mutated_rd, chFeed_rd, launched_rd, chPerformEffect_rd,
         (feed_chan _ _).1, (extFeed_chan _ _).1, hext]; done)
-    | exact .inr (.inr (.inr rfl))
+    | exact .inr (.inr (.inr (.inl rfl)))
     | (cases h)
     | exact .inr (.inl ⟨_, rfl⟩)
     | (apply Or.inr; apply Or.inr; apply Or.inl; exact ⟨_, by rw [chFeed_fold_rd]⟩)
+
+theorem chFeed_bp (w : World) (i : Channels.Input Unit) : (w.chFeed i).batchPages = w.batchPages := by
+  unfold World.chFeed; split <;> rfl
+
+theorem channelsStarted_bp (w : World) : w.channelsStarted.batchPages = w.batchPages := by
+  unfold World.channelsStarted; dsimp only; split
+  · rfl
+  · rw [chFeed_bp]
+
+theorem launched_bp (w : World) : w.launched.batchPages = w.batchPages := by
+  unfold World.launched; dsimp only; split
+  · rw [channelsStarted_bp, (feed_parts _ _).2.2.2]
+  · rw [(feed_parts _ _).2.2.2]
+
+theorem chFeedIte_fold_bp {α : Type} (l : List α) (p : α → Bool) (f : α → Channels.Input Unit) (w : World) :
+    (l.foldl (fun w d => if p d then w.chFeed (f d) else w) w).batchPages = w.batchPages := by
+  induction l generalizing w with
+  | nil => rfl
+  | cons d rest ih =>
+    simp only [List.foldl_cons]; rw [ih]
+    split
+    · rw [chFeed_bp]
+    · rfl
+
+theorem chFeed_fold_bp {α : Type} (l : List α) (f : α → Channels.Input Unit) (w : World) :
+    (l.foldl (fun w d => w.chFeed (f d)) w).batchPages = w.batchPages := by
+  induction l generalizing w with
+  | nil => rfl
+  | cons d rest ih => simp only [List.foldl_cons]; rw [ih, chFeed_bp]
+
+theorem chPerformEffect_bp (w : World) (e : Channels.Effect Unit) :
+    (w.chPerformEffect e).batchPages = w.batchPages := by
+  cases e <;> simp only [World.chPerformEffect] <;> (try rw [(feed_parts _ _).2.2.2]) <;> rfl
+
+/-- What a step does to the batches' held pages (M8b): each one after it was there before, or is the batch's
+just answered, with the server's dialogs as of the step. -/
+theorem next_pages {w w' : World} {c : Choice} (h : w.next c = some w') :
+    ∀ x ∈ w'.batchPages, x ∈ w.batchPages ∨ x.2.2.2 = w.resetChannelDialogs := by
+  suffices H : w'.batchPages = w.batchPages ∨
+      (∃ y, w'.batchPages = w.batchPages ++ [y] ∧ y.2.2.2 = w.resetChannelDialogs) ∨
+      (∀ x ∈ w'.batchPages, x ∈ w.batchPages) by
+    intro x hx
+    rcases H with he | ⟨y, he, hy⟩ | hs
+    · rw [he] at hx; exact .inl hx
+    · rw [he] at hx
+      rcases List.mem_append.mp hx with hx | hx
+      · exact .inl hx
+      · simp only [List.mem_singleton] at hx; subst hx; exact .inr hy
+    · exact .inl (hs x hx)
+  have hext : ∀ (v : World) (e : Account.Effect Unit), (v.extPerformEffect e).batchPages = v.batchPages := by
+    intro v e; cases e <;> rfl
+  cases c
+  case perform i =>
+    simp only [World.next, Option.map_eq_some_iff] at h
+    obtain ⟨e, _, rfl⟩ := h
+    cases e with
+    | firstLaunchCommit t b st =>
+      refine .inr (.inr fun x hx => ?_)
+      simp only [World.performEffect] at hx
+      split at hx
+      · exact (List.mem_filter.mp hx).1
+      · exact hx
+    | _ => exact .inl rfl
+  case answer i =>
+    simp only [World.next] at h; split at h
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, h⟩ := h
+      split at h <;> (subst h; exact .inl rfl)
+    · cases h
+  case answerFirstPages i =>
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h
+    exact .inr (.inl ⟨_, rfl, rfl⟩)
+  case kill =>
+    simp only [World.next] at h; split at h
+    · simp only [Option.some.injEq] at h; subst h
+      exact .inr (.inr fun x hx => by simp [World.killed] at hx)
+    · cases h
+  case commitAccountReset i =>
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨x, _, rfl⟩ := h
+    refine .inl ?_
+    split
+    · simp only [chFeedIte_fold_bp]
+    · rfl
+  case commitFirstLaunch i =>
+    simp only [World.next, Option.map_eq_some_iff] at h; obtain ⟨x, _, rfl⟩ := h
+    refine .inl ?_
+    split
+    · simp only [chFeedIte_fold_bp]
+      split
+      · rfl
+      · simp only [channelsStarted_bp]
+    · rfl
+  all_goals simp only [World.next] at h
+  all_goals first
+    | (simp only [Option.map_eq_some_iff] at h; obtain ⟨_, _, rfl⟩ := h)
+    | (split at h <;> (try simp only [Option.map_eq_some_iff, Option.some.injEq] at h) <;>
+        (try obtain ⟨_, _, rfl⟩ := h) <;> (try subst h))
+    | (simp only [Option.some.injEq] at h; subst h)
+    | skip
+  all_goals first
+    | exact .inl rfl
+    | (apply Or.inl; simp only [mutated_pages, chFeed_bp, launched_bp, chPerformEffect_bp, channelsStarted_bp,
+        (feed_parts _ _).2.2.2, (extFeed_parts _ _).2.2.2, hext, chFeed_fold_bp]; done)
+    | (cases h)
 
 theorem resetChannelDialogs_keys (w : World) :
     w.resetChannelDialogs.map (·.1) =
@@ -452,44 +648,68 @@ theorem resetChannelDialogs_keys (w : World) :
     · simp only [↓reduceIte, Bool.not_true, Bool.false_and, Bool.false_eq_true]
       exact ih
 
-theorem dialogsOk_of_reachable {w : World} (h : Reachable w) : DialogsOk w := by
+/-- The server's dialogs as a reset takes them: distinct server channels. -/
+theorem resetChannelDialogs_ok {w : World} (inv : Inv w) :
+    (w.resetChannelDialogs.map (·.1)).Nodup ∧ ∀ d ∈ w.resetChannelDialogs, d.1 ∈ w.chIds := by
+  have hg := good_of_inv inv
+  have hk := resetChannelDialogs_keys w
+  refine ⟨?_, fun d hd => ?_⟩
+  · rw [hk]
+    have : w.server.shape.channels.Nodup := by rw [shape_chIds inv]; exact hg.ids
+    exact this.sublist List.filter_sublist
+  · have hm : d.1 ∈ w.resetChannelDialogs.map (·.1) := List.mem_map.mpr ⟨d, hd, rfl⟩
+    rw [hk] at hm
+    have hp := (List.mem_filter.mp hm).2
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hp
+    apply Classical.byContradiction; intro hn'
+    have : w.server.channelPts? d.1 = none := by
+      apply channelPts?_none_of
+      intro q hq hq1
+      apply hn'
+      obtain ⟨c', hc', he'⟩ := List.mem_map.mp hq
+      exact List.mem_map.mpr ⟨c', hc', by rw [← hq1, ← he']⟩
+    rw [this] at hp; simp at hp
+
+/-- The batches' held pages' dialogs (M8b), as the reset's: distinct server channels. -/
+def PagesOk (w : World) : Prop :=
+  ∀ x ∈ w.batchPages, (x.2.2.2.map (·.1)).Nodup ∧ ∀ d ∈ x.2.2.2, d.1 ∈ w.chIds
+
+theorem dialogsPagesOk_of_reachable {w : World} (h : Reachable w) : DialogsOk w ∧ PagesOk w := by
   induction h with
-  | initial => intro x hx; simp [World.initial] at hx
+  | initial => exact ⟨fun x hx => by simp [World.initial] at hx, fun x hx => by simp [World.initial] at hx⟩
+  | fresh =>
+    exact ⟨fun x hx => by simp [World.fresh, World.initial] at hx, fun x hx => by simp [World.fresh, World.initial] at hx⟩
   | step hr s ih =>
     rename_i w0 w1
     have hids := step_chIds hr s
-    have inv := inv_of_reachable hr
-    have hg := good_of_inv inv
+    have F := resetChannelDialogs_ok (inv_of_reachable hr)
     obtain ⟨c, hn⟩ := s
     have keep : ∀ x ∈ w0.chan.resetDialogs, (x.2.map (·.1)).Nodup ∧ ∀ d ∈ x.2, d.1 ∈ w1.chIds := fun x hx => by
-      rw [hids]; exact ih x hx
-    rcases next_rd hn with he | ⟨t, he⟩ | ⟨t, he⟩ | he
-    · intro x hx; rw [he] at hx; exact keep x hx
-    · intro x hx
-      rw [he] at hx
-      rcases List.mem_append.mp hx with hx | hx
-      · exact keep x hx
-      · simp only [List.mem_singleton] at hx; subst hx
-        have hk := resetChannelDialogs_keys w0
-        refine ⟨?_, fun d hd => ?_⟩
-        · rw [hk]
-          have : w0.server.shape.channels.Nodup := by rw [shape_chIds inv]; exact hg.ids
-          exact this.sublist List.filter_sublist
-        · have hm : d.1 ∈ w0.resetChannelDialogs.map (·.1) := List.mem_map.mpr ⟨d, hd, rfl⟩
-          rw [hk] at hm
-          have hp := (List.mem_filter.mp hm).2
-          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hp
-          rw [hids]
-          apply Classical.byContradiction; intro hn'
-          have : w0.server.channelPts? d.1 = none := by
-            apply channelPts?_none_of
-            intro q hq hq1
-            apply hn'
-            obtain ⟨c', hc', he'⟩ := List.mem_map.mp hq
-            exact List.mem_map.mpr ⟨c', hc', by rw [← hq1, ← he']⟩
-          rw [this] at hp; simp at hp
-    · intro x hx; rw [he] at hx; exact keep x (List.mem_filter.mp hx).1
-    · intro x hx; rw [he] at hx; cases hx
+      rw [hids]; exact ih.1 x hx
+    have keepP : ∀ x ∈ w0.batchPages, (x.2.2.2.map (·.1)).Nodup ∧ ∀ d ∈ x.2.2.2, d.1 ∈ w1.chIds := fun x hx => by
+      rw [hids]; exact ih.2 x hx
+    have fresh : (w0.resetChannelDialogs.map (·.1)).Nodup ∧ ∀ d ∈ w0.resetChannelDialogs, d.1 ∈ w1.chIds := by
+      rw [hids]; exact F
+    refine ⟨?_, fun x hx => ?_⟩
+    · rcases next_rd hn with he | ⟨t, he⟩ | ⟨t, he⟩ | he | ⟨t, y, hy, he⟩
+      · intro x hx; rw [he] at hx; exact keep x hx
+      · intro x hx
+        rw [he] at hx
+        rcases List.mem_append.mp hx with hx | hx
+        · exact keep x hx
+        · simp only [List.mem_singleton] at hx; subst hx; exact fresh
+      · intro x hx; rw [he] at hx; exact keep x (List.mem_filter.mp hx).1
+      · intro x hx; rw [he] at hx; cases hx
+      · intro x hx
+        rw [he] at hx
+        rcases List.mem_append.mp hx with hx | hx
+        · exact keep x hx
+        · simp only [List.mem_singleton] at hx; subst hx; exact keepP y hy
+    · rcases next_pages hn x hx with hx | hx
+      · exact keepP x hx
+      · rw [hx]; exact fresh
+
+theorem dialogsOk_of_reachable {w : World} (h : Reachable w) : DialogsOk w := (dialogsPagesOk_of_reachable h).1
 
 /-! ### Sums over distinct server channels -/
 
@@ -557,12 +777,24 @@ theorem resetChannel_other (cs : ChannelStore) (ch pts : Nat) (top : Option Nat)
     · dsimp only
       rw [hset]
       split <;> rfl
-  · exact hset _ _
+  · dsimp only
+    rw [hset]
+    split <;> rfl
 
 def withChannels (V : World) (cs : ChannelStore) : World := { V with store := { V.store with channels := cs } }
 
+/-- One dialog of the reset's write: a listed channel's state, top and hole; one the page left out, a hole. -/
+def chResetStep (cs : ChannelStore) (d : Nat × Nat × ResetTop) : ChannelStore :=
+  if d.2.2.listed then cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message else cs.resetUnlisted d.1 d.2.2.top
+
 def chResetFold (cs : ChannelStore) (dialogs : List (Nat × Nat × ResetTop)) : ChannelStore :=
-  dialogs.foldl (fun cs d => cs.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message) cs
+  dialogs.foldl chResetStep cs
+
+theorem chResetStep_other (cs : ChannelStore) (d : Nat × Nat × ResetTop) {x : Nat} (hx : x ≠ d.1) :
+    (chResetStep cs d).state x = cs.state x := by
+  unfold chResetStep; split
+  · exact resetChannel_other _ _ _ _ _ hx
+  · rfl
 
 /-- The reset's write of its dialogs' channels, one channel at a time. -/
 theorem resetFold_bound (dialogs : List (Nat × Nat × ResetTop)) :
@@ -574,16 +806,16 @@ theorem resetFold_bound (dialogs : List (Nat × Nat × ResetTop)) :
   | cons d rest ih =>
     intro V s hg hcs live
     simp only [List.map_cons, List.sum_cons]
-    have h1 := store_one (W := V) (W' := withChannels V (V.store.channels.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message))
-      hg hcs live d.1 rfl rfl (fun x hx => resetChannel_other _ _ _ _ _ hx)
-    have h2 := ih (V := withChannels V (V.store.channels.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message)) hg hcs live
-    have hs : ∀ n, (withChannels V (V.store.channels.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message)).sPts n =
+    have h1 := store_one (W := V) (W' := withChannels V (chResetStep V.store.channels d))
+      hg hcs live d.1 rfl rfl (fun x hx => chResetStep_other _ _ hx)
+    have h2 := ih (V := withChannels V (chResetStep V.store.channels d)) hg hcs live
+    have hs : ∀ n, (withChannels V (chResetStep V.store.channels d)).sPts n =
         V.sPts n := fun _ => rfl
-    have hz : ∀ n, ((withChannels V (V.store.channels.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message)).env n).z =
+    have hz : ∀ n, ((withChannels V (chResetStep V.store.channels d)).env n).z =
         (V.env n).z := fun _ => rfl
     simp only [hs, hz] at h2
-    have he : (withChannels (withChannels V (V.store.channels.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message))
-        (chResetFold (withChannels V (V.store.channels.resetChannel d.1 d.2.1 d.2.2.top d.2.2.message)).store.channels
+    have he : (withChannels (withChannels V (chResetStep V.store.channels d))
+        (chResetFold (withChannels V (chResetStep V.store.channels d)).store.channels
           rest)).chMeasure = (withChannels V (chResetFold V.store.channels (d :: rest))).chMeasure := rfl
     rw [he] at h2
     exact Nat.le_trans h2 (by omega)
@@ -701,18 +933,22 @@ theorem endChain_delta {w : World} (h : Reachable w) (hwat : w.chan.watches = []
 
 /-- A commit performed: a difference slice's resets asked for the channels its answer named. -/
 theorem commit_delta {w : World} (h : Reachable w) (hwat : w.chan.watches = []) {i : Nat} (t : Token)
-    (p : Account.WritePlan Unit) :
+    (p : Account.WritePlan Unit) (he : w.effects[i]? = some (.commit t p)) :
     ({ w with effects := w.effects.eraseIdx i }.performEffect (.commit t p)).chMeasure ≤ w.chMeasure + w.delta := by
   have L := cl_of_reachable h
   have M := cm_of_reachable h
-  have hg := good_of_inv (inv_of_reachable h)
+  have inv := inv_of_reachable h
+  have hg := good_of_inv inv
+  have hmem := List.mem_of_getElem? he
+  obtain ⟨c, hcore⟩ := core_of_mem inv.app hmem
+  have hpok := ((inv.app.inv c hcore).commitHead t p hmem).2
   have M1 : CM ({ w with effects := w.effects.eraseIdx i }.commitMoved t p) :=
     cm_same M rfl (by show (w.store.commit p).store.channels.owed = _; rw [store_commit_channels]) rfl
   have hC : ({ w with effects := w.effects.eraseIdx i }.commitMoved t p).chMeasure = w.chMeasure :=
     chMeasure_congr rfl (by show (w.store.commit p).store.channels.states = _; rw [store_commit_channels])
       rfl rfl rfl rfl rfl rfl rfl rfl
   have hA := askAfterCommit_delta (w := { w with effects := w.effects.eraseIdx i }.commitMoved t p)
-    (cl_same L rfl rfl) M1 hg hwat p (w.store.commit p).result
+    (cl_same L rfl rfl (commit_isSome hpok w.store)) M1 hg hwat p (w.store.commit p).result
   rw [hC] at hA
   rw [performEffect_commit_def]
   obtain ⟨o, cw, heq⟩ := askAfterCommit_eq ({ w with effects := w.effects.eraseIdx i }.commitMoved t p) p
@@ -726,16 +962,88 @@ theorem sum_map_add {α : Type} (l : List α) (f g : α → Nat) :
   | nil => simp
   | cons a rest ih => simp only [List.map_cons, List.sum_cons]; omega
 
-def launchPre (w : World) : World :=
-  { w with core := some (Account.initial w.policy),
-           chan := { w.chan with core := some (Channels.initial { limit := w.limits.differenceSlice }) } }
+/-- The world with the channel machine's initial state. -/
+def startedPre (V : World) : World :=
+  { V with chan := { V.chan with core := some (Channels.initial { limit := V.limits.differenceSlice }) } }
 
-theorem launched_eq (w : World) : w.launched =
-    if ((launchPre w).feed .launched).store.channels.owed.isEmpty then (launchPre w).feed .launched
-    else ((launchPre w).feed .launched).chFeed
-      (.resetAsked (((launchPre w).feed .launched).store.channels.owed.map (⟨·⟩)) false) := rfl
+theorem channelsStarted_eq (V : World) : V.channelsStarted =
+    if V.store.channels.owed.isEmpty then startedPre V
+    else (startedPre V).chFeed (.resetAsked (V.store.channels.owed.map (⟨·⟩)) false) := rfl
 
-/-- A launch: every channel may be behind, and the owed resets are asked for. -/
+/-- The channel machine started over an idle channel part (a launch over a stored state, a first launch's write):
+every channel may be behind, and the owed resets are asked for. -/
+theorem started_delta {V : World} (hg : GoodChannels V.server) (hch : V.chan.core = none) (hi : V.chan.inbox = [])
+    (howed : ∀ n ∈ V.store.channels.owed, n ∈ V.chIds) :
+    ∃ s, FedOk V.channelsStarted s ∧ V.channelsStarted.chMeasure ≤
+      V.chMeasure + (V.server.channels.map fun c => Lc + (1 + Qc + Rc + Kp * c.pts)).sum + 1 := by
+  rw [channelsStarted_eq]
+  generalize hpre : startedPre V = pre
+  -- the machine started: each channel at most behind
+  have hpreC : pre.chMeasure ≤ V.chMeasure + (V.server.channels.map fun _ => Lc).sum := by
+    have hs : serverCost pre ≤ serverCost V + (V.server.channels.map fun _ => Lc).sum := by
+      rw [serverCost_pairs, serverCost_pairs]
+      have hp : pre.pairs = V.pairs := by rw [← hpre]; rfl
+      have hsp : ∀ n, pre.stPts n = V.stPts n := fun n => by rw [← hpre]; rfl
+      have hbw : ∀ n, V.channelBehind n = false := fun n => by simp [World.channelBehind, hch]
+      simp only [hp, hsp, hbw]
+      have hb : (V.pairs.map fun q => if pre.channelBehind q.1 = true then Lc else 0).sum ≤
+          (V.server.channels.map fun _ => Lc).sum := by
+        have : (V.server.channels.map fun _ => Lc) = V.pairs.map fun _ => Lc := by
+          simp [World.pairs, List.map_map, Function.comp_def]
+        rw [this]; exact sum_map_le _ _ _ (fun q _ => ite_zero_le _ _)
+      have hz : ∀ l : List (Nat × Nat), (l.map fun _ => (0 : Nat)).sum = 0 := by
+        intro l; induction l <;> simp_all
+      simp only [Bool.false_eq_true, ↓reduceIte, hz, Nat.add_zero]
+      omega
+    have hc : coreCost pre = coreCost V := by
+      unfold coreCost; rw [hch, ← hpre]; simp [startedPre, Channels.initial]
+    have hi' : itemsCost pre = itemsCost V := by
+      rw [← hpre]; rfl
+    unfold World.chMeasure; omega
+  have hcore : pre.chan.core = some (Channels.initial { limit := V.limits.differenceSlice }) := by rw [← hpre]; rfl
+  have hF : FedOk pre (Channels.initial { limit := V.limits.differenceSlice }) :=
+    ⟨hcore, live_initial _, fun x hx => by rw [← hpre] at hx; simp [startedPre, hi] at hx, fun x => rfl,
+      by rw [← hpre]; exact hg⟩
+  have h4 := sum_map_add V.server.channels (fun _ => Lc) (fun c => 1 + Qc + Rc + Kp * c.pts)
+  simp only [← Nat.add_assoc] at h4
+  split
+  · refine ⟨_, hF, ?_⟩
+    simp only [← Nat.add_assoc]
+    omega
+  · rw [chFeed_fed hcore]
+    have hstep : (Channels.initial { limit := V.limits.differenceSlice } : State Unit).step
+        (.resetAsked (V.store.channels.owed.map (⟨·⟩)) false) =
+        (Channels.initial { limit := V.limits.differenceSlice } : State Unit).onResetAsked
+          (V.store.channels.owed.map (⟨·⟩)) false := rfl
+    rw [hstep]
+    obtain ⟨hF', hb⟩ := fedOk_resetAsked hF (V.store.channels.owed.map (⟨·⟩)) false
+    refine ⟨_, hF', ?_⟩
+    have hS : ∀ x, pre.sPts x = V.sPts x := fun x => by rw [← hpre]; rfl
+    simp only [hS] at hb
+    have hn : ((V.store.channels.owed.map (⟨·⟩) : List ChannelId)).eraseDups.Nodup := nodup_eraseDups_gen _
+    have hsub : ∀ x ∈ ((V.store.channels.owed.map (⟨·⟩) : List ChannelId)).eraseDups, x.id ∈ V.chIds := by
+      intro x hx
+      obtain ⟨n, hn', rfl⟩ := List.mem_map.mp (List.mem_eraseDups.mp hx)
+      exact howed n hn'
+    have h1 := sum_server hg _ hn hsub (fun S => 1 + Qc + Rc + Kp * S)
+    have h2 := sum_one_add ((V.store.channels.owed.map (⟨·⟩) : List ChannelId)).eraseDups
+      (fun x => Qc + Rc + Kp * V.sPts x)
+    simp only [← Nat.add_assoc] at h1 h2
+    simp only [← Nat.add_assoc]
+    omega
+
+/-- The started machine then told about the listed channels a write set. -/
+theorem startedFold_delta {α : Type} {V : World} (l : List α) (p : α → Bool) (f : α → ChannelId)
+    (g : α → Option Channels.ChannelState) (hg : GoodChannels V.server) (hch : V.chan.core = none)
+    (hi : V.chan.inbox = []) (howed : ∀ n ∈ V.store.channels.owed, n ∈ V.chIds) :
+    (l.foldl (fun w d => if p d then w.chFeed (.storeChanged (f d) (g d)) else w) V.channelsStarted).chMeasure ≤
+      V.chMeasure + (V.server.channels.map fun c => Lc + (1 + Qc + Rc + Kp * c.pts)).sum + 1 +
+        (l.map fun d => Qc + Rc + Kp * V.sPts (f d)).sum := by
+  obtain ⟨s, hF, hb⟩ := started_delta hg hch hi howed
+  have h2 := fedOk_storeFoldIte_le l p f g hF V.sPts (fun y => by unfold World.sPts; rw [channelsStarted_server])
+  omega
+
+/-- A launch: without a state stored the channel machine waits (M8a); with one it starts. -/
 theorem launch_delta {w : World} (h : Reachable w) (hwat : w.chan.watches = []) (hcn : w.core = none) :
     w.launched.chMeasure ≤ w.chMeasure + w.delta := by
   have L := cl_of_reachable h
@@ -744,74 +1052,53 @@ theorem launch_delta {w : World} (h : Reachable w) (hwat : w.chan.watches = []) 
   have hch : w.chan.core = none := by
     have := L.cores; rw [hcn] at this; simpa using this
   obtain ⟨he, hr, hi, ht⟩ := L.idle hch
-  rw [launched_eq]
-  generalize hpre : launchPre w = pre
-  -- the machine started: each channel at most behind
-  have hpreC : pre.chMeasure ≤ w.chMeasure + (w.server.channels.map fun _ => Lc).sum := by
-    have hs : serverCost pre ≤ serverCost w + (w.server.channels.map fun _ => Lc).sum := by
-      rw [serverCost_pairs, serverCost_pairs]
-      have hp : pre.pairs = w.pairs := by rw [← hpre]; rfl
-      have hsp : ∀ n, pre.stPts n = w.stPts n := fun n => by rw [← hpre]; rfl
-      have hbw : ∀ n, w.channelBehind n = false := fun n => by simp [World.channelBehind, hch]
-      simp only [hp, hsp, hbw]
-      have hb : (w.pairs.map fun q => if pre.channelBehind q.1 = true then Lc else 0).sum ≤
-          (w.server.channels.map fun _ => Lc).sum := by
-        have : (w.server.channels.map fun _ => Lc) = w.pairs.map fun _ => Lc := by
-          simp [World.pairs, List.map_map, Function.comp_def]
-        rw [this]; exact sum_map_le _ _ _ (fun q _ => ite_zero_le _ _)
-      have hz : ∀ l : List (Nat × Nat), (l.map fun _ => (0 : Nat)).sum = 0 := by
-        intro l; induction l <;> simp_all
-      simp only [Bool.false_eq_true, ↓reduceIte, hz, Nat.add_zero]
-      omega
-    have hc : coreCost pre = coreCost w := by
-      unfold coreCost; rw [hch, ← hpre]; simp [launchPre, Channels.initial]
-    have hi' : itemsCost pre = itemsCost w := by
-      rw [← hpre]; rfl
-    unfold World.chMeasure; omega
-  have hst : (pre.feed .launched).chMeasure = pre.chMeasure :=
-    chMeasure_eq_of (feed_server _ _) (feed_store _ _) (feed_chan _ _).1
-  split
-  · rw [hst]
-    have : (w.server.channels.map fun _ => Lc).sum ≤ w.delta := by
-      unfold World.delta
-      have := sum_map_le w.server.channels (fun _ => Lc) (fun c => dPer c.pts)
-        (fun c _ => by simp only [dPer, Lc]; omega)
-      omega
-    omega
-  · have hcore : (pre.feed .launched).chan.core = some (Channels.initial { limit := w.limits.differenceSlice }) := by
-      rw [(feed_chan _ _).1, ← hpre]; rfl
-    have hF : FedOk (pre.feed .launched) (Channels.initial { limit := w.limits.differenceSlice }) :=
-      ⟨hcore, live_initial _, fun x hx => by
-        rw [(feed_chan _ _).1, ← hpre] at hx; simp [launchPre, hi] at hx,
-       fun x => rfl, by rw [feed_server, ← hpre]; exact hg⟩
-    rw [chFeed_fed hcore]
-    have hstep : (Channels.initial { limit := w.limits.differenceSlice } : State Unit).step
-        (.resetAsked ((pre.feed .launched).store.channels.owed.map (⟨·⟩)) false) =
-        (Channels.initial { limit := w.limits.differenceSlice } : State Unit).onResetAsked
-          ((pre.feed .launched).store.channels.owed.map (⟨·⟩)) false := rfl
-    rw [hstep]
-    have hb := (fedOk_resetAsked hF ((pre.feed .launched).store.channels.owed.map (⟨·⟩)) false).2
-    have hS : ∀ x, (pre.feed .launched).sPts x = w.sPts x := fun x => by
-      unfold World.sPts; rw [feed_server, ← hpre]; rfl
-    have howed : (pre.feed .launched).store.channels.owed = w.store.channels.owed := by
-      rw [feed_store, ← hpre]; rfl
-    simp only [hS, howed] at hb
-    rw [hst] at hb
-    have hn : ((w.store.channels.owed.map (⟨·⟩) : List ChannelId)).eraseDups.Nodup := nodup_eraseDups_gen _
-    have hsub : ∀ x ∈ ((w.store.channels.owed.map (⟨·⟩) : List ChannelId)).eraseDups, x.id ∈ w.chIds := by
-      intro x hx
-      obtain ⟨n, hn', rfl⟩ := List.mem_map.mp (List.mem_eraseDups.mp hx)
-      exact M.owed n hn'
-    have h1 := sum_server hg _ hn hsub (fun S => 1 + Qc + Rc + Kp * S)
-    have h2 := sum_one_add ((w.store.channels.owed.map (⟨·⟩) : List ChannelId)).eraseDups
-      (fun x => Qc + Rc + Kp * w.sPts x)
-    have h3 := sum_map_le w.server.channels (fun c => Lc + (1 + Qc + Rc + Kp * c.pts)) (fun c => dPer c.pts)
-      (fun c _ => by simp only [dPer, Qc, Rc, Lc, Kp]; omega)
-    have h4 := sum_map_add w.server.channels (fun _ => Lc) (fun c => 1 + Qc + Rc + Kp * c.pts)
-    simp only [← Nat.add_assoc] at h1 h2 h3 h4
-    simp only [howed]
+  have hfc := feed_chan ({ w with core := some (Account.initial w.policy) } : World) .launched
+  have hfeed : (({ w with core := some (Account.initial w.policy) } : World).feed .launched).chMeasure = w.chMeasure :=
+    chMeasure_eq_of (feed_server _ _) (feed_store _ _) hfc.1
+  have hdel : (w.server.channels.map fun c => Lc + (1 + Qc + Rc + Kp * c.pts)).sum + 1 ≤ w.delta := by
     unfold World.delta
+    have := sum_map_le w.server.channels (fun c => Lc + (1 + Qc + Rc + Kp * c.pts)) (fun c => dPer c.pts)
+      (fun c _ => by simp only [dPer, Qc, Rc, Lc, Kp]; omega)
     omega
+  unfold World.launched
+  dsimp only
+  split
+  · obtain ⟨_, _, hb⟩ := started_delta (V := ({ w with core := some (Account.initial w.policy) } : World).feed .launched)
+      (by rw [feed_server]; exact hg) (by rw [hfc.1]; exact hch) (by rw [hfc.1]; exact hi)
+      (fun n hn => by rw [feed_store] at hn; unfold World.chIds; rw [feed_server]; exact M.owed n hn)
+    simp only [hfeed, feed_server] at hb
+    omega
+  · rw [hfeed]; omega
+
+/-- The written channels of a first launch, before its machine starts: no machine, so only the gaps move, and they only
+drop (the store held no channel state, `first_launch_atomic`). -/
+theorem chMeasure_written {w W : World} (hsv : W.server = w.server) (hch : w.chan.core = none)
+    (hc : W.chan.core = none) (he : W.chan.effects = []) (hr : W.chan.requests = []) (hi : W.chan.inbox = [])
+    (he' : w.chan.effects = []) (hr' : w.chan.requests = []) (hi' : w.chan.inbox = [])
+    (ht : W.chan.timers = w.chan.timers) (hpu : W.chan.pushes = w.chan.pushes) (hw : W.chan.watches = w.chan.watches)
+    (hst : w.store.channels.states = []) : W.chMeasure ≤ w.chMeasure := by
+  unfold World.chMeasure
+  have hco : coreCost W = coreCost w := by unfold coreCost; rw [hc, hch]; rfl
+  have hit : itemsCost W = itemsCost w := by
+    unfold itemsCost
+    rw [he, hr, hi, he', hr', hi', ht, hpu, hw]
+    have hp : ∀ n : ChannelId, pushC (W.env n) = pushC (w.env n) := fun n => by
+      simp only [pushC, Env.z, World.env, World.sPts, hsv]
+    simp only [hp, List.map_nil]
+  have hs : serverCost W ≤ serverCost w := by
+    unfold serverCost
+    have hbW : ∀ n, W.channelBehind n = false := fun n => by simp [World.channelBehind, hc]
+    have hbw : ∀ n, w.channelBehind n = false := fun n => by simp [World.channelBehind, hch]
+    have hstw : ∀ n, w.stPts n = 0 := fun n => by simp [World.stPts, ChannelStore.state, hst]
+    have hz : ∀ l : List Model.ChannelState, (l.map fun _ => (0 : Nat)).sum = 0 := by
+      intro l; induction l <;> simp_all
+    have h1 : (W.server.channels.map fun c => c.pts - W.stPts c.id).sum ≤
+        (w.server.channels.map fun c => c.pts - w.stPts c.id).sum := by
+      rw [hsv]; exact sum_map_le _ _ _ (fun c _ => by rw [hstw]; omega)
+    simp only [hbW, hbw, Bool.false_eq_true, ↓reduceIte, hz]
+    have := Nat.mul_le_mul_left Kp h1
+    omega
+  omega
 
 /-- The account reset's write: its dialogs' channels move and the machine is told. -/
 theorem commitReset_delta {w w' : World} (h : Reachable w) (hwat : w.chan.watches = []) {i : Nat}
@@ -823,12 +1110,17 @@ theorem commitReset_delta {w w' : World} (h : Reachable w) (hwat : w.chan.watche
   obtain ⟨LI, -⟩ := linv_of_reachable h
   simp only [World.next, Option.map_eq_some_iff] at hn
   obtain ⟨x, hx, rfl⟩ := hn
+  split
+  rotate_left
+  · -- a record without a state: the reset writes nothing
+    exact Nat.le_trans (Nat.le_of_eq (chMeasure_congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)) (Nat.le_add_right _ _)
+  rename_i hsome
   have hmem : x ∈ w.accountResetAnswers := List.mem_of_getElem? hx
   have hin : (x.1, Proofs.Cls.reset) ∈ w.items :=
-    mem_items.mpr (.inr (.inr (.inr (.inr (.inr (List.mem_map.mpr ⟨_, hmem, rfl⟩))))))
+    mem_items.mpr (.inr (.inr (.inr (.inr (.inr (.inl (List.mem_map.mpr ⟨_, hmem, rfl⟩)))))))
   obtain ⟨c, hcore⟩ := core_of_item LI.inv hin
   obtain ⟨cs, hcs⟩ : ∃ cs, w.chan.core = some cs := by
-    have := L.cores; rw [hcore] at this; exact Option.isSome_iff_exists.mp (by simpa using this)
+    have := L.cores; rw [hcore, hsome] at this; exact Option.isSome_iff_exists.mp (by simpa using this)
   have live := L.live cs hcs
   generalize hdl : ((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD [] = dialogs
   -- the dialogs list distinct server channels
@@ -838,7 +1130,8 @@ theorem commitReset_delta {w w' : World} (h : Reachable w) (hwat : w.chan.watche
     | none => simp
     | some y => exact D y (List.mem_of_find?_eq_some hf)
   -- the machine told of each, after the write of all
-  refine Nat.le_trans (fedOk_storeFold_le dialogs (fun d => ⟨d.1⟩) _ (s := cs) ?hF w.sPts ?hS) ?_
+  refine Nat.le_trans (fedOk_storeFoldIte_le dialogs (fun d => d.2.2.listed) (fun d => ⟨d.1⟩) _ (s := cs) ?hF w.sPts
+    ?hS) ?_
   case hF =>
     exact ⟨hcs, live, fun y hy τ k hk => L.lt cs hcs (τ, k) (by
       simp only [World.chItems, List.mem_append]
@@ -869,6 +1162,66 @@ theorem commitReset_delta {w w' : World} (h : Reachable w) (hwat : w.chan.watche
   unfold World.delta
   omega
 
+theorem le_of_written {a a' A B C : Nat} (h : a ≤ a') (hC : A + 1 + B ≤ C) : a + A + 1 + B ≤ a' + C := by omega
+
+/-- A first launch's write: the channel machine starts over the written channels (their gaps only drop: the store had
+none), then hears about the listed ones. -/
+theorem commitFirst_delta {w w' : World} (h : Reachable w) (hwat : w.chan.watches = []) {i : Nat}
+    (hn : w.next (.commitFirstLaunch i) = some w') : w'.chMeasure ≤ w.chMeasure + w.delta := by
+  have L := cl_of_reachable h
+  have M := cm_of_reachable h
+  have hg := good_of_inv (inv_of_reachable h)
+  have D := dialogsOk_of_reachable h
+  simp only [World.next, Option.map_eq_some_iff] at hn
+  obtain ⟨x, hx, rfl⟩ := hn
+  split
+  rotate_left
+  · -- another writer stored a state first: nothing is written
+    exact Nat.le_trans (Nat.le_of_eq (chMeasure_congr rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl)) (Nat.le_add_right _ _)
+  rename_i hn0
+  have hn' : w.store.state = none := Option.isNone_iff_eq_none.mp hn0
+  have hchn : w.chan.core = none := by have := L.cores; rw [hn'] at this; simpa using this
+  obtain ⟨he, hr, hi, ht⟩ := L.idle hchn
+  have hstates : w.store.channels.states = [] := (first_launch_atomic h hn').2.2.1
+  generalize hdl : ((w.chan.resetDialogs.find? (·.1 == x.1)).map (·.2)).getD [] = dialogs
+  have hdk : (dialogs.map (·.1)).Nodup ∧ ∀ d ∈ dialogs, d.1 ∈ w.chIds := by
+    rw [← hdl]
+    cases hf : w.chan.resetDialogs.find? (·.1 == x.1) with
+    | none => simp
+    | some y => exact D y (List.mem_of_find?_eq_some hf)
+  split
+  · rename_i hsome; simp [hchn] at hsome
+  refine Nat.le_trans (startedFold_delta _ _ _ _ hg hchn hi (fun n hn => by
+    simp only [resetDialogs_owed] at hn; exact M.owed n hn)) (le_of_written ?_ ?_)
+  · exact chMeasure_written rfl hchn hchn he hr hi he hr hi rfl rfl rfl hstates
+  have hl : (dialogs.map fun d => (⟨d.1⟩ : ChannelId)).Nodup := by
+    have := List.Pairwise.map (R := fun a b : Nat => a ≠ b) (S := fun a b : ChannelId => a ≠ b) (fun n => (⟨n⟩ : ChannelId))
+      (fun a b h h' => h (by cases h'; rfl)) hdk.1
+    rw [List.map_map] at this; exact this
+  have hsub : ∀ y ∈ dialogs.map fun d => (⟨d.1⟩ : ChannelId), y.id ∈ w.chIds := by
+    intro y hy; obtain ⟨d, hd, rfl⟩ := List.mem_map.mp hy; exact hdk.2 d hd
+  have h1 := sum_server hg _ hl hsub (fun S => Qc + Rc + Kp * S)
+  rw [List.map_map] at h1
+  have h3 := sum_map_le w.server.channels
+    (fun c => Lc + (1 + Qc + Rc + Kp * c.pts) + (Qc + Rc + Kp * c.pts)) (fun c => dPer c.pts)
+    (fun c _ => by simp only [dPer, Qc, Rc, Lc, Kp]; omega)
+  have h4 := sum_map_add w.server.channels (fun c => Lc + (1 + Qc + Rc + Kp * c.pts)) (fun c => Qc + Rc + Kp * c.pts)
+  simp only [Function.comp_def] at h1
+  simp only [World.sPts] at h1 ⊢
+  unfold World.delta
+  omega
+
+/-- The server's delivery marks the reset's answer sets leave its channels' pts. -/
+theorem pts_setDelivered_foldIte (s : Server) (l : List (Nat × Nat × ResetTop)) :
+    PtsKeep s (l.foldl (fun server d => if d.2.2.listed then server.setDelivered d.1 d.2.1 else server) s) := by
+  induction l generalizing s with
+  | nil => rfl
+  | cons d rest ih =>
+    simp only [List.foldl_cons]
+    split
+    · exact PtsKeep.trans (pts_setDelivered s d.1 d.2.1) (ih _)
+    · exact ih _
+
 theorem pts_answerOf {w : World} {r : Account.Request} {s' : Server} {a : Account.Answer Unit}
     (h : w.answerOf r = some (s', a)) : PtsKeep w.server s' := by
   unfold World.answerOf at h
@@ -894,15 +1247,30 @@ theorem delta_step {w w' : World} (h : Reachable w) (hwat : w.chan.watches = [])
       exact same (chMeasure_eq_of (by rw [feed_server]) (by rw [feed_store]) (by rw [(feed_chan _ _).1]))
     · cases hn
   · -- perform
-    simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨e, _, rfl⟩ := hn
+    simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨e, he, rfl⟩ := hn
     cases e with
     | endChain t ev => exact endChain_delta h hwat t ev
-    | commit t p => exact commit_delta h hwat t p
+    | commit t p => exact commit_delta h hwat t p he
+    | firstLaunchCommit t b st =>
+      -- the batch's commit (M8b): the reset's dialogs (not priced) and the server's delivery marks
+      rename_i i
+      have hp : PtsKeep w.server
+          ({ w with effects := w.effects.eraseIdx i }.performEffect (.firstLaunchCommit t b st)).server := by
+        rcases performEffect_server_cases { w with effects := w.effects.eraseIdx i } (.firstLaunchCommit t b st) with
+          hs | ⟨l, hs⟩
+        · rw [hs]; try rfl
+        · rw [hs]; exact pts_setDelivered_foldIte _ _
+      obtain ⟨tops, ps, s', rd, _, heq⟩ :=
+        performEffect_firstLaunchCommit_shape { w with effects := w.effects.eraseIdx i } t b st
+      have hm : ({ w with effects := w.effects.eraseIdx i }.performEffect (.firstLaunchCommit t b st)).chMeasure =
+          w.chMeasure := by
+        rw [heq] at hp ⊢; exact chMeasure_congr hp rfl rfl rfl rfl rfl rfl rfl rfl rfl
+      exact same hm
     | _ => exact same (chMeasure_eq_of rfl rfl rfl)
   · -- answer
     simp only [World.next] at hn; split at hn
-    · simp only [Option.map_eq_some_iff] at hn; obtain ⟨⟨s', a⟩, ha, rfl⟩ := hn
-      exact same (chMeasure_congr (pts_answerOf ha) rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+    · simp only [Option.map_eq_some_iff] at hn; obtain ⟨⟨s', a⟩, ha, hn⟩ := hn
+      split at hn <;> (subst hn; exact same (chMeasure_congr (pts_answerOf ha) rfl rfl rfl rfl rfl rfl rfl rfl rfl))
     · cases hn
   · -- deliver
     simp only [World.next] at hn; split at hn
@@ -920,9 +1288,14 @@ theorem delta_step {w w' : World} (h : Reachable w) (hwat : w.chan.watches = [])
     · cases hn
   · -- answerAccountReset
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn
-    exact same (chMeasure_congr (pts_setDelivered_fold _ _) rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+    exact same (chMeasure_congr (pts_setDelivered_foldIte _ _) rfl rfl rfl rfl rfl rfl rfl rfl rfl)
   · -- commitAccountReset
     exact commitReset_delta h hwat hn
+  · -- answerFirstPages
+    simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨_, _, rfl⟩ := hn
+    exact same (chMeasure_congr (pts_setDelivered_foldIte _ _) rfl rfl rfl rfl rfl rfl rfl rfl rfl)
+  · -- commitFirstLaunch
+    exact commitFirst_delta h hwat hn
   · -- extPerform
     simp only [World.next, Option.map_eq_some_iff] at hn; obtain ⟨e, _, rfl⟩ := hn
     cases e with

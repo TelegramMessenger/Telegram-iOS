@@ -423,20 +423,23 @@ WR_TEST(testAPaintOnlyInlineStyleKeepsTheTree) {
         expectMatchesRebuild(env, ("paint-only " + n).c_str());
         CHECK_EQ(env.render().subtreeReplacements(), replaced);
     }
-    edit(env, "document.getElementById('b').style.display = 'inline-block'");
+    // A table cell outside a table, which no link takes (a block made inline-block or floated links alone: twidget edits
+    // 101, 109).
+    edit(env, "document.getElementById('b').style.display = 'table-cell'");
     expectMatchesRebuild(env, "display");
     CHECK(env.render().subtreeReplacements() > replaced);
     replaced = env.render().subtreeReplacements();
-    edit(env, "const b = document.getElementById('b'); b.style.transform = 'none'; b.style.cssFloat = 'left'");
-    expectMatchesRebuild(env, "transform beside float");
+    edit(env, "const b = document.getElementById('b'); b.style.transform = 'none'; b.style.whiteSpace = 'pre'");
+    expectMatchesRebuild(env, "transform beside white-space");
     CHECK(env.render().subtreeReplacements() > replaced);
     CHECK_EQ(env.render().buildCount(), builds);
 }
 
-// twidget edit 63: a change of a box's geometry alone (its size, margins, padding, offsets, gaps, flex sizes) keeps
-// litehtml's render tree, which only the layout reads them from; the restyle marks the box's layout dirty and the next
-// layout places it. A change that shapes the tree (display, position, float) still replaces a render subtree, which the
-// mirror places with operations. Inline style and a class rule alike; each flush equals a rebuild.
+// twidget edit 63: a change of a box's geometry alone (its size, margins, padding, offsets, gaps, flex sizes, border widths
+// and styles) keeps litehtml's render tree on any box, an inline's too (edit 93: the items read their outlines again);
+// the restyle marks the box's layout dirty and the next layout places it. A change that shapes the tree (display,
+// position, float) of a block-level child's own box links it alone (edits 92, 101: positioned or floated too; edit 109:
+// made inline, into a run). Inline style and a class rule alike; each flush equals a rebuild.
 WR_TEST(testAGeometryChangeKeepsTheTree) {
     RenderEnv env("<!doctype html><style>.wide{width:200px;padding:6px} .gone{display:none} .abs{position:absolute}</style>"
                   "<body><div id=bar style='width:10px;height:8px;background:#0a0'></div>"
@@ -455,12 +458,6 @@ WR_TEST(testAGeometryChangeKeepsTheTree) {
         }
         CHECK_EQ(env.render().subtreeReplacements(), replacements);
     };
-    auto replaced = [&](const std::string& script, const char* what) {
-        edit(env, script);
-        expectMatchesRebuild(env, what);
-        CHECK(env.render().subtreeReplacements() > replacements);
-        replacements = env.render().subtreeReplacements();
-    };
     for (int i = 1; i <= 3; i++) {
         kept("document.getElementById('bar').style.width = '" + std::to_string(i * 50) + "px'", "a progress bar's width");
         kept("document.getElementById('box').style.left = '" + std::to_string(i * 7) + "px'", "a relative box's left");
@@ -471,12 +468,14 @@ WR_TEST(testAGeometryChangeKeepsTheTree) {
     kept("const p = document.getElementById('p'); p.style.marginTop = '12px'; p.style.paddingLeft = '9px'", "margin and padding");
     kept("document.getElementById('flex').style.gap = '11px'; document.getElementById('f1').style.flexGrow = '1'", "gap and flex-grow");
     kept("document.getElementById('p').className = 'wide'", "a class whose rule sets width and padding");
-    // An inline element's geometry is its line's: its subtree is built again (the line is laid out anew), a paint group
-    // after it in the line included.
-    replaced("document.getElementById('k').style.paddingLeft = '20px'", "an inline element's padding before a paint group");
-    replaced("document.getElementById('p').className = 'gone'", "a class whose rule sets display");
-    replaced("document.getElementById('box').style.position = 'absolute'", "position");
-    replaced("document.getElementById('bar').style.width = '20px'; document.getElementById('bar').style.cssFloat = 'left'", "width beside float");
+    // An inline element's padding: its item reads it again, the line is laid out anew, and the paint group after it in the
+    // line moves.
+    kept("document.getElementById('k').style.paddingLeft = '20px'", "an inline element's padding before a paint group");
+    kept("document.getElementById('p').className = 'gone'", "a class whose rule hides a block (relinked alone)");
+    kept("document.getElementById('box').style.position = 'absolute'", "position (relinked alone)");
+    kept("document.getElementById('bar').style.width = '20px'; document.getElementById('bar').style.cssFloat = 'left'",
+         "width beside float (relinked alone)");
+    kept("document.getElementById('flex').style.display = 'inline'", "a block made inline (twidget edit 109: it joins a run)");
     CHECK_EQ(env.render().buildCount(), builds);
 }
 
@@ -722,6 +721,7 @@ WR_TEST(testFontSizeZeroPatchMatchesRebuild) {
 // twidget edit 77: a class on <html> that rules read in an ancestor position is one patch over the document, its reach
 // walked once; a descendant's display that flips with it is replaced and placed.
 WR_TEST(testARootClassPatches) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     std::string page = "<!doctype html><html><head><style>body{margin:0} .dark p{color:#eee} .big b{display:block}</style>"
                        "</head><body>";
     for (int i = 0; i < 600; i++) {

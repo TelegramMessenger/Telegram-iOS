@@ -359,13 +359,15 @@ WR_TEST(testAnOwnTextBesideStructureNearTheTextCap) {
 
 // The `textContent = …` idiom on an element whose only child is a Text (one mapped Text out, one new Text in, nothing
 // else under that parent) is the text path's replacement: litehtml keeps its render tree and the flush publishes
-// operations, beside an attribute change on another element too. Every other shape is structure: a replaced render
-// subtree, which the mirror places with operations too.
+// operations, beside an attribute change on another element too. Every other shape is structure: the old children
+// unlinked and the new ones linked in their inline context (twidget edit 95), which the mirror places with operations
+// too.
 WR_TEST(testATextSwapIsATextPatch) {
     RenderEnv env("<!doctype html><style>.k{color:#c00}</style><body><p id=c>0</p><div id=m>m</div>"
                   "<div id=e><b>b</b> t</div><p id=f>f</p></body>");
     const uint64_t builds = env.render().buildCount();
     uint64_t replaced = env.render().subtreeReplacements();
+    uint64_t swaps = env.render().swappedTexts();
     // Operations.
     auto published = [&](const char* what) {
         if (env.render().layerOps().empty()) {
@@ -379,6 +381,8 @@ WR_TEST(testATextSwapIsATextPatch) {
             std::printf("  a render subtree was replaced after: %s\n", what);
         }
         CHECK_EQ(env.render().subtreeReplacements(), replaced);
+        CHECK(env.render().swappedTexts() > swaps);
+        swaps = env.render().swappedTexts();
     };
     for (const char* swapped : {"111", "two words", "3"}) {
         patches(env, byId("c") + ".textContent = '" + swapped + "'");
@@ -390,12 +394,12 @@ WR_TEST(testATextSwapIsATextPatch) {
     text("its own class");
     patches(env, byId("c") + ".textContent = 'a'; " + byId("f") + ".textContent = 'b'; " + byId("c") + ".firstChild.data = 'c'");
     text("two swaps and a data change");
-    // An element child replaced, a second Text, the text emptied: structure, a replaced render subtree, which the mirror
-    // places with operations.
+    // An element child replaced, a second Text, the text emptied: structure, linked and unlinked, which the mirror places
+    // with operations.
     auto structure = [&](const char* what) {
         published(what);
-        CHECK(env.render().subtreeReplacements() > replaced);
-        replaced = env.render().subtreeReplacements();
+        CHECK_EQ(env.render().swappedTexts(), swaps);
+        CHECK_EQ(env.render().subtreeReplacements(), replaced);
     };
     patches(env, byId("e") + ".textContent = 'was an element'");
     structure("was an element");
@@ -450,6 +454,7 @@ WR_TEST(testStructurePatchMatchesRebuild) {
 // (Ruling E51). One element holding a 16 KiB custom property made the old estimate (every element holding the largest
 // value of every property) refuse any patch reaching 1,024 elements, though the real charge is small: these patch.
 WR_TEST(testOnlyTheEstimateRefusedTheseAndTheyPatch) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     std::string page = "<!doctype html><style>body{margin:0} #one{--x:" + std::string(16384, 'x') +
                        "} .on{padding:1px} .w:hover p{color:#c00}</style><body><div id=one></div><div class=w id=w>";
     for (int i = 0; i < 1100; i++) {
@@ -700,6 +705,7 @@ WR_TEST(testRandomEditsMatchARebuild) {
         {":empty beside sibling combinators", 110, 112, base + kEmptySiblingSheet, ""},
         // Twidget edit 90: what the environment matched in a flush is matched again by a structure change's sibling reach.
         {"sibling selectors and the environment", 113, 115, sibling + wr_test::kEnvironmentSheet, ""},
+        {"text styles", 116, 118, base, ""},
     };
     groups[3].limit = "text-pieces";
     // Selector steps are a budget of each task (Ruling E19): a patch near litehtml's budget patches; the group checks
@@ -790,6 +796,7 @@ WR_TEST(testRandomEditsMatchARebuild) {
     named("document level").kinds = {29, 29, 29, 0, 6, 9};
     named("br attributes").kinds = {30, 30, 30, 0, 2};
     named("mass").kinds = {31, 31, 31, 6};
+    named("text styles").kinds = {32, 32, 32, 0, 1, 2, 3, 4, 6};
     // Each mass flush lays out 5,000 more spans, and the oracle builds it again.
     named("mass").edits = 40;
     const std::string helpers = wr_test::kEditHelpersJS;
@@ -1190,6 +1197,26 @@ WR_TEST(testAHiddenSpriteChangeRepaintsItsUsers) {
     expectMatchesRebuild(env, "the sprite removed from a hidden div");
 }
 
+// Twidget edit 94: inside a hidden sprite sheet nothing has a render item, so a change there replaces nothing; every <svg>
+// that draws the changed symbol through a <use> paints it as a rebuild does.
+WR_TEST(testAChangeInsideAHiddenSpriteRepaintsItsUsers) {
+    RenderEnv env("<!doctype html><body style='margin:0'><svg style='display:none'><g id=dot>"
+                  "<circle id=c cx=10 cy=10 r=4 fill='#0a0'></circle></g></svg>"
+                  "<p>before</p><svg width=40 height=20><use href='#dot'></use></svg></body>");
+    expectMatchesRebuild(env, "the boot");
+    env.env().eval("const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect'); r.setAttribute('x', '20');"
+                   " r.setAttribute('width', '8'); r.setAttribute('height', '8'); r.setAttribute('fill', '#00a');"
+                   " document.getElementById('dot').append(r)");
+    env.flush();
+    expectMatchesRebuild(env, "a shape appended inside a hidden sprite");
+    env.env().eval("document.getElementById('c').setAttribute('r', '9')");
+    env.flush();
+    expectMatchesRebuild(env, "a shape's attribute inside a hidden sprite");
+    env.env().eval("document.getElementById('c').remove()");
+    env.flush();
+    expectMatchesRebuild(env, "a shape removed inside a hidden sprite");
+}
+
 // Review Focus 5: a <use> or a url(#…) paint resolves its target document-wide, so whatever changes one, a re-placement
 // or a restyle with the render tree kept (a neutral fill), repaints every <svg> that draws it.
 WR_TEST(testSvgReferenceUsersRepaint) {
@@ -1366,6 +1393,7 @@ WR_TEST(testAnEmptyFlipThroughOfSReachesEarlierSiblings) {
 // Twidget edit 90: an append to a long list under sibling and positional rules matches nothing again but the new item (a
 // rule reads only preceding siblings): it patches, as under plain rules, and equals a fresh build.
 WR_TEST(testAnAppendUnderSiblingSelectorsPatches) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     for (const char* sheet : {"li + li{color:#c00} li:nth-child(2n) span{color:#00c}", "li.never{color:#c00} li.never span{color:#00c}"}) {
         std::string page = std::string("<!doctype html><style>") + sheet + "</style><body><ul id=l>";
         for (int i = 0; i < 1000; i++) {
@@ -1469,6 +1497,7 @@ WR_TEST(testStructureFallsBack) {
 // 2,000 the boot is cut by litehtml's budget and the change patches, replaying the style pass uncut (twidget edit 84),
 // never stopping the widget.
 WR_TEST(testCounterLookupsCountAsSelectorSteps) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     const auto list = [](int items, bool counted) {
         std::string page = std::string("<!doctype html><style>li{color:#333} .k{color:#c00}") +
                            (counted ? " ol{counter-reset:n} li{counter-increment:n} li::before{content:counter(n) '. '}" : "") +
@@ -1750,6 +1779,7 @@ WR_TEST(testAMassChangePatches) {
 // Twidget edit 88: one task that fills every .e and one that empties them, beside rules that change their next sibling's
 // box and content and every later sibling's match, patch and equal a fresh build.
 WR_TEST(testStructureBesideEmptySiblingsPatches) {
+    wr_test::ScopedLimits noNodeCap(wr_test::strictWithoutNodeCap());
     std::string page = "<!doctype html><style>.e:empty + p{display:none} .e:not(:empty) + p::before{content:'x'}"
                        " .e:empty ~ i{color:#c00}</style><body>";
     for (int i = 0; i < 1000; i++) {
@@ -2368,3 +2398,124 @@ WR_TEST(testARefusedElementsOwnChangeRendersNothing) {
                      ".content.append(e); " + byId("c") + ".append('w')");
 }
 
+// Twidget edit 97: a <use> resolves an id to the first element bearing it (svg_element_by_id), so an HTML element with
+// that id inserted into a hidden panel before the used element changes what the <use> draws (nothing), and removing it
+// gives the circle back, though the element itself is drawn by nothing: each is seeded and equals a rebuild.
+WR_TEST(testAnIdShadowingAUseTargetFromAHiddenPanelMatchesARebuild) {
+    RenderEnv env("<!doctype html><body style='margin:0'><div id=h style='display:none'></div>"
+                  "<p>before</p><svg width=40 height=20><defs><circle id=dot cx=10 cy=10 r=4 fill='#0a0'></circle></defs>"
+                  "<use href='#dot'></use></svg></body>");
+    expectMatchesRebuild(env, "the boot");
+    env.env().eval("const s = document.createElement('span'); s.id = 'dot'; document.getElementById('h').append(s)");
+    env.flush();
+    expectMatchesRebuild(env, "a <span id=dot> inserted into the hidden panel");
+    env.env().eval("document.getElementById('h').firstChild.remove()");
+    env.flush();
+    expectMatchesRebuild(env, "the shadowing <span id=dot> removed");
+}
+
+// The same through a url(#g) paint (select_one("#g")).
+WR_TEST(testAnIdShadowingAGradientFromAHiddenPanelMatchesARebuild) {
+    RenderEnv env("<!doctype html><body style='margin:0'><div id=h style='display:none'></div>"
+                  "<p>before</p><svg width=40 height=20><defs><linearGradient id=g><stop offset=0 stop-color='#f00'></stop>"
+                  "<stop offset=1 stop-color='#00f'></stop></linearGradient></defs>"
+                  "<rect width=20 height=20 fill='url(#g)'></rect></svg></body>");
+    expectMatchesRebuild(env, "the boot");
+    env.env().eval("const b = document.createElement('b'); b.id = 'g'; document.getElementById('h').append(b)");
+    env.flush();
+    expectMatchesRebuild(env, "a <b id=g> inserted into the hidden panel");
+    env.env().eval("document.getElementById('h').firstChild.remove()");
+    env.flush();
+    expectMatchesRebuild(env, "the shadowing <b id=g> removed");
+}
+
+// Twidget edit 97: a hidden element's text and its class in one flush, in every order, and an inserted hidden element's
+// text changed then shown: each equals a rebuild (a show makes the subtree with the new text).
+WR_TEST(testHiddenTextAndAShowInOneFlushMatchARebuild) {
+    RenderEnv env("<!doctype html><style>.x{display:none}</style><body style='margin:0'>"
+                  "<svg width=10 height=10><circle cx=5 cy=5 r=4 fill=red></circle></svg>"
+                  "<div id=h class=x><span id=s>old words</span></div><p>after</p></body>");
+    expectMatchesRebuild(env, "the boot");
+    for (const char* script : {"document.getElementById('s').textContent = 'new longer words'; document.getElementById('h').className = ''",
+                               "document.getElementById('h').className = 'x'; document.getElementById('s').textContent = 'again'",
+                               "document.getElementById('h').className = ''; document.getElementById('s').textContent = 'third';"
+                               " document.getElementById('h').className = 'x'",
+                               "document.getElementById('h').className = ''; document.getElementById('h').className = 'x';"
+                               " document.getElementById('s').textContent = 'fourth'; document.getElementById('h').className = ''",
+                               "const d = document.createElement('div'); d.className = 'x'; d.id = 'n'; d.textContent = 'a';"
+                               " document.body.append(d); d.firstChild.data = 'b'; d.className = ''"}) {
+        env.env().eval(script);
+        env.flush();
+        expectMatchesRebuild(env, script);
+    }
+}
+
+// Twidget edit 110: a node moved within its parent keeps its element, and the flush patches to a rebuild's dumps, the
+// render input with them: an element moved, a Text moved, a move beside an insertion and a removal under the same
+// parent, a fresh node anchored at a moved sibling, a moved node's own attribute and text changed, a moved Text's data
+// changed, a child moved inside a parent moved in the same flush, every child appended again in the order it has; and
+// under a list's counters and a :first-child rule, in a flex row and in an inline context.
+WR_TEST(testMovesWithinAParentPatch) {
+    const char* const page = "<!doctype html><body><div id=p><div id=a>a</div><div id=b>b <i id=i>i</i> <b id=j>j</b></div>"
+                             "tail<div id=c>c</div><div id=d>d</div></div></body>";
+    const char* const p = "const p = document.getElementById('p'); const a = document.getElementById('a');"
+                          " const b = document.getElementById('b'); const c = document.getElementById('c');"
+                          " const d = document.getElementById('d'); ";
+    for (const char* script : {
+             "p.insertBefore(c, a)",
+             "p.appendChild(p.firstChild)",
+             "p.insertBefore(p.childNodes[2], a)",
+             "const n = document.createElement('p'); n.textContent = 'new'; p.insertBefore(n, c); p.appendChild(a);"
+             " d.remove()",
+             "const n = document.createElement('span'); n.textContent = 'n'; p.insertBefore(d, a); p.insertBefore(n, a);"
+             " p.insertBefore(c, a)",
+             "d.className = 'x'; d.firstChild.data = 'dd'; p.insertBefore(d, p.firstChild)",
+             "const t = p.childNodes[2]; t.data = 'tale'; p.appendChild(t)",
+             "b.appendChild(document.getElementById('i')); p.insertBefore(b, p.firstChild)",
+             "for (const n of [...p.childNodes]) p.appendChild(n)",
+         }) {
+        RenderEnv env(page);
+        patches(env, std::string(p) + script);
+    }
+    {
+        RenderEnv env("<!doctype html><style>ol{counter-reset:n} li{counter-increment:n} li::before{content:counter(n) '. '}"
+                      " li:first-child{color:#c00}</style><body><ol id=l><li>a</li><li>b</li><li>c</li></ol></body>");
+        patches(env, "const l = document.getElementById('l'); l.appendChild(l.firstElementChild)");
+        patches(env, "const l = document.getElementById('l'); l.insertBefore(l.lastElementChild, l.firstElementChild)");
+    }
+    {
+        RenderEnv env("<!doctype html><body><div id=f style='display:flex'><span>a</span>text<div>b</div><i>c</i></div>"
+                      "<p id=q><b>one</b> two <i>three</i></p></body>");
+        patches(env, "const f = document.getElementById('f'); f.appendChild(f.firstElementChild)");
+        patches(env, "const q = document.getElementById('q'); q.appendChild(q.firstChild)");
+    }
+}
+
+// A <style> moved within its parent, or an element holding one, changes the order the sheets apply in: it goes and is
+// built again, its sheet read again in tree order (twidget edit 81). So does a reorder of hidden <svg> definitions that
+// share an id, which edit 97 tells the svg drawing them. Each flush patches to a rebuild's dumps.
+WR_TEST(testMovesThatReorderSheetsAndDefinitionsPatch) {
+    const char* const sheets = "<style id=s1>p{color:#f00;padding:2px}</style><style id=s2>p{color:#00f;padding:10px}</style>";
+    {
+        RenderEnv env(std::string("<!doctype html><body>") + sheets + "<p>t</p></body>");
+        patches(env, "document.body.insertBefore(document.getElementById('s2'), document.getElementById('s1'))");
+    }
+    {
+        RenderEnv env("<!doctype html><body><style>p{padding:2px}</style><div id=w><style>p{padding:10px}</style></div>"
+                      "<p>t</p></body>");
+        patches(env, "document.body.insertBefore(document.getElementById('w'), document.body.firstChild)");
+    }
+    {
+        RenderEnv env(std::string("<!doctype html><head>") + sheets + "</head><body><p>t</p></body>");
+        patches(env, "document.head.appendChild(document.getElementById('s1'))");
+    }
+    {
+        RenderEnv env("<!doctype html><body><div id=h style='display:none'>"
+                      "<svg id=s1 width=0 height=0><defs><linearGradient id=g><stop offset=0 stop-color='#f00'/>"
+                      "<stop offset=1 stop-color='#f00'/></linearGradient></defs></svg>"
+                      "<svg id=s2 width=0 height=0><defs><linearGradient id=g><stop offset=0 stop-color='#00f'/>"
+                      "<stop offset=1 stop-color='#00f'/></linearGradient></defs></svg></div>"
+                      "<svg width=40 height=20><rect width=40 height=20 fill='url(#g)'/></svg></body>");
+        patches(env, "document.getElementById('h').appendChild(document.getElementById('s1'))");
+    }
+}

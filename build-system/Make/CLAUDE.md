@@ -24,16 +24,6 @@ rules_rust 0.74.0 knows checksums only up to Rust 1.98.0, so `MODULE.bazel` supp
 `rust.toolchain(sha256s = …)`. **Bumping the Rust version means updating that dict** (each archive's checksum is at
 `static.rust-lang.org/dist/<archive>.sha256`), or dropping it once rules_rust's `known_shas.bzl` covers the version.
 
-## Tests in a VM (`vm-test`)
-
-`Make.py vm-test` runs tests in an ephemeral tart clone as `vm-build` builds (the same lock, upload and cache host):
-first each `--target` with `Make.py test` (simulator tests, codesigned like a build; default the TelegramCore tests on
-the Lean sync core's path), then the `--hostTarget` patterns with the bazel binary Make.py fetched (default the Lean
-sync core's proofs and `#guard`s, `//third-party/lean-runtime/...` and `//submodules/TelegramCore/SyncCore/...`).
-Every target runs even after one failed; the test logs come back to `build/test-artifacts` (the CI job's artifacts).
-The `lean_sync_core_tests` job runs it on merge requests that touch the core, `Sources/State/` or `Tests/StateSync/`.
-The image must hold the simulator runtime `Make.py test` pins (iPhone 17, iOS 26.5).
-
 ## Replaying a release-only compiler crash from a CI log
 
 For crashes like "Swift 6.4: SimplifyCFG crash in release builds only" in the root `CLAUDE.md`.

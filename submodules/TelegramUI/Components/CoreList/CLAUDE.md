@@ -64,6 +64,12 @@ dismissal). **Suppression is a zero-velocity release, not a skipped one:** `Rele
 `endDrag` would strand the list off its edge). `UIKitScrollEngine` projects `targetContentOffset` onto the
 current offset. `ReleaseSuppressionTests`.
 
+`panShouldBegin` is consulted when the pan is about to begin from a move, first in `PhysicsScrollEngine`'s
+`gestureRecognizerShouldBegin` (its two-touch deferral returns early, and the chat always has its selection pan there):
+false keeps the list off the touch, for a host whose rows can claim a drag the pan would otherwise begin on in the same
+event (the chat's message widgets). It is neither a simultaneity grant nor a failure dependency (the limbo gotcha below).
+`UIKitScrollEngine` does not consult it: its pan is `UIScrollView`'s.
+
 - `UIKitScrollEngine`: the default engine, the only list component that knows `UIScrollView`. Private
   10,000,000-pt virtual canvas; programmatic offset writes must not re-enter the user-scroll callback.
 - `PhysicsScrollEngine`: `.stepped` (main-thread display-link physics) or `.keyframe` (render-server
@@ -244,7 +250,8 @@ release/retire path is unchecked on device.
 
 For TelegramUI's `CoreListChatHistoryBackend` and the News feeds:
 - `onVisibleWindowChanged` (after each rebalance); `onLoadedEdgeReached`; `willBeginDragging`/
-  `didEndDragging` (the finger-down interval); `shouldStopScrolling` → `shouldStopScrollingOnRelease`.
+  `didEndDragging` (the finger-down interval); `shouldStopScrolling` → `shouldStopScrollingOnRelease`;
+  `scrollPanShouldBegin` → `panShouldBegin` (the chat backend: `CoreListChatHistoryBackend.touchTakesHorizontalDrag`).
 - `scroll(by:)`: a user-driven scroll with no drag (the chat's two-finger selection auto-scroll, via
   `scrollWithDirection`). A drag frame without the finger: if the step can move (judged at the presented
   position, clamped to the declared edges, never pulled back from overscroll), it releases the pin latch and

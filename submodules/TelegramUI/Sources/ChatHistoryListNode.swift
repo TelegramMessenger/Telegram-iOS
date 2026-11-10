@@ -594,6 +594,16 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         self.nextHistoryLocationId += 5
         return id
     }
+
+    /// The messages of the view the chat shows. A navigation hands them to its next view, which a hole added since (a
+    /// channel's too-long answer, after which every hole change remakes the view) then never hides: the chat does not
+    /// blink empty while the hole is filled again (`ChatHistoryLocationInput.keptMessageIds`).
+    private func shownMessageIds() -> Set<EngineMessage.Id> {
+        guard let historyView = (self.listView.opaqueTransactionState as? ChatHistoryTransactionOpaqueState)?.historyView else {
+            return Set()
+        }
+        return Set(historyView.originalView.entries.map { $0.message.id })
+    }
     
     private let ignoreMessagesInTimestampRangePromise = ValuePromise<ClosedRange<Int32>?>(nil)
     var ignoreMessagesInTimestampRange: ClosedRange<Int32>? = nil {
@@ -1040,21 +1050,14 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         nextClientId += 1
 
         self.rotated = rotated
-        // CoreList is the DEFAULT backend for the rotated history — the bottom-up chat proper, which is
-        // the only surface it has been built and verified against. `rotated` is `false` by default on
-        // this initializer, so every other list built from it (the overlay audio player's playlist, the
-        // shared-context message list, an embedded chat preview) keeps `ListViewImpl` without naming it.
+        // CoreList backs the rotated history — the bottom-up chat proper, which is the only surface it
+        // has been built and verified against. `rotated` is `false` by default on this initializer, so
+        // every other list built from it (the overlay audio player's playlist, the shared-context message
+        // list, an embedded chat preview) keeps `ListViewImpl` without naming it.
         var useCoreListBackend = rotated
-        // The Debug Settings switch keeps its original meaning — force CoreList on — which after the
-        // default flip is only reachable for the non-rotated lists above.
+        // The Debug Settings switch forces CoreList on for the non-rotated lists above as well.
         if context.sharedContext.immediateExperimentalUISettings.coreListChatBackend {
             useCoreListBackend = true
-        }
-        // Server rollback. It outranks the debug switch deliberately: the point of a killswitch is that
-        // setting it guarantees no CoreList in the field, and a device-local opt-out for the flag already
-        // exists (turn the switch off).
-        if let _ = context.getAppConfigValue("ios_killswitch_disable_corelist_chat_backend") {
-            useCoreListBackend = false
         }
         self.usesCoreListBackend = useCoreListBackend
         self.pinsSentMessagesAtOnce = rotated && chatIsAgentChat(appConfiguration: context.currentAppConfiguration.with { $0 }, peerId: chatLocation.peerId)
@@ -2109,7 +2112,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                                 }
                             }
                             if let anchorIndex = anchorIndex {
-                                strongSelf.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Navigation(index: .message(anchorIndex), anchorIndex: .message(anchorIndex), count: historyMessageCount, highlight: false), id: (strongSelf.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0)
+                                strongSelf.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Navigation(index: .message(anchorIndex), anchorIndex: .message(anchorIndex), count: historyMessageCount, highlight: false), id: (strongSelf.chatHistoryLocationValue?.id).flatMap({ $0 + 1 }) ?? 0, keptMessageIds: strongSelf.shownMessageIds())
                             }
                         } else {
                             if let subject = subject, case let .message(messageSubject, highlight, _, setupReply, cachedAnchor) = subject {
@@ -3808,26 +3811,26 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             if mathesFirst && historyView.originalView.laterId != nil {
                 let locationInput: ChatHistoryLocation = .Navigation(index: .message(lastEntry.index), anchorIndex: .message(lastEntry.index), count: historyMessageCount, highlight: false)
                 if self.chatHistoryLocationValue?.content != locationInput {
-                    self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId())
+                    self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId(), keptMessageIds: self.shownMessageIds())
                 }
             } else if mathesFirst, historyView.originalView.laterId == nil, !historyView.originalView.holeLater, let chatHistoryLocationValue = self.chatHistoryLocationValue, !chatHistoryLocationValue.isAtUpperBound, historyView.originalView.anchorIndex != .upperBound {
                 if self.chatHistoryLocationValue == historyView.locationInput {
-                    self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Navigation(index: .upperBound, anchorIndex: .upperBound, count: historyMessageCount, highlight: false), id: self.takeNextHistoryLocationId())
+                    self.chatHistoryLocationValue = ChatHistoryLocationInput(content: .Navigation(index: .upperBound, anchorIndex: .upperBound, count: historyMessageCount, highlight: false), id: self.takeNextHistoryLocationId(), keptMessageIds: self.shownMessageIds())
                 }
             } else if mathesLast {
                 let locationInput: ChatHistoryLocation = .Navigation(index: .message(firstEntry.index), anchorIndex: .message(firstEntry.index), count: historyMessageCount, highlight: false)
                 if historyView.originalView.earlierId != nil {
                     if self.chatHistoryLocationValue?.content != locationInput {
-                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId())
+                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId(), keptMessageIds: self.shownMessageIds())
                     }
                 } else if historyView.originalView.holeEarlier, case let .custom(_, _, _, _, _, _, loadMore) = self.source, let loadMore {
                     if self.chatHistoryLocationValue?.content != locationInput {
-                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId())
+                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId(), keptMessageIds: self.shownMessageIds())
                         loadMore()
                     }
                 } else if case let .customChatContents(customChatContents) = self.subject, case .hashTagSearch = customChatContents.kind {
                     if self.chatHistoryLocationValue?.content != locationInput {
-                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId())
+                        self.chatHistoryLocationValue = ChatHistoryLocationInput(content: locationInput, id: self.takeNextHistoryLocationId(), keptMessageIds: self.shownMessageIds())
                         customChatContents.loadMore()
                     }
                 }

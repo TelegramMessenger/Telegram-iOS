@@ -65,9 +65,13 @@ $BZL test $CACHE --test_output=all --test_filter='HarnessSendTests' \
   repo still do that; pass `--test_env=REUSE_GLOBAL_SIMULATOR=1` when running them, and delete stray
   booted `New-*` simulators you created. **Reuse has a trap the runners now handle:** installd will
   not replace an installed app at an unchanged build number, so a reused simulator can run the
-  PREVIOUS build. Both runners set `pre_action = ":UninstallHarnessFromTestSims"`, which uninstalls
-  the harness from every booted `BAZEL_TEST_*` simulator before each run (verified: installed binary
-  md5 == fresh .ipa). Don't remove it.
+  PREVIOUS build. Both hosted runners set `pre_action = ":UninstallHarnessFromTestSims"`, which uninstalls
+  the harness from the target's own simulator before each run (verified: installed binary
+  md5 == fresh .ipa). Don't remove it. **It clears only the simulator the target's env names**
+  (`HARNESS_TEST_SIMULATOR`): an uninstall terminates a harness under test, and the full suite runs the Tier 1
+  and Tier 2 targets side by side (a run ended that way stops at "Simulator device failed to launch
+  org.telegram.ComposerHarness"). A new hosted target sets it to its runner's `BAZEL_TEST_<device>_<os>`; a
+  hostless one uses `HarnessHostlessTestRunner`, which clears nothing.
 - **The reused test simulator can run a STALE host app.** With the host's version unchanged,
   installd keeps the previously installed `ComposerHarness.app` (hard-link cache, the same trap
   as the root `CLAUDE.md`'s `simctl install`), so a test run after an app-side change can execute
@@ -419,6 +423,9 @@ simulator can still write the clipboard, and the fuzz tracks `changeCount` for t
    invisible; drain setup, then count.
 4. **Height and inset findings are provisional** until reproduced in the real app.
 5. Append every finding to `docs/findings.md`.
+6. **A defect left open is pinned with a strict `XCTExpectFailure`, never a red test** (`HarnessLegacyCrossBlockEditUndoTests`):
+   the suite stays green, and the case goes red the day the defect is fixed. Bazel's runner needs
+   `build-system/bazel-patches/xctestrunner-expected-failures.patch` for it (without it the target fails after passing).
 
 ## Driving the simulator: pre-baked hazards
 

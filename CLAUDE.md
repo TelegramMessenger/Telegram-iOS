@@ -24,7 +24,19 @@ Add `--continueOnError` after `build` (forwards to bazel's `--keep_going`) when 
 
 The build needs `TELEGRAM_CODESIGNING_GIT_PASSWORD` in the environment. It is set in `~/.zshrc` but Claude Code's bash tool does NOT source shell config by default. Prefix build commands with `source ~/.zshrc 2>/dev/null;` to pick it up.
 
-**Running tests.** `Make.py test` runs Bazel test targets (same config + codesigning as `build`, forced `debug_sim_arm64`). It accepts `--target <label>` (default `Tests/AllTests`) so a single `ios_unit_test` can run in isolation, e.g.:
+**Running tests.** `Make.py test` runs Bazel tests (same config + codesigning as `build`, forced `debug_sim_arm64`), iOS
+and host (macOS) tests in one bazel run that builds only tests and runs every one even after another failed. With no
+option it runs every test of the workspace (`--suite all`: `//...` but what `.bazelignore` leaves out, vendored trees
+with Bazel files of their own and symlinked second copies of packages; wildcards skip `manual` tests), about 80 minutes
+on a warm cache, 40 of them `ComposerHarnessTests`.
+`--suite sync` runs state sync's: both TelegramCore targets (old path and Lean core path), the Lean
+core's proofs (which every app build checks too) and `#guard`s and the Lean runtime's tests, about 30
+minutes, mostly the two TelegramCore targets side by side. **Every change to state sync or the Lean core runs it**
+(`Sources/State/`, `TelegramCore/SyncCore/`, `Tests/StateSync/`, `third-party/lean-runtime/`); no CI job does. The suites
+are `TEST_SUITES` in `Make.py`; a suite runs four tests at a time (`TEST_SUITE_JOBS`), since more at once timed tests
+out and filled the disk, and those tagged `exclusive` (timed checks that broke beside other tests) alone after the rest.
+`--target <label>` runs one test instead (or one package's, `//<package>:all`); repeated, it runs several side by
+side in one bazel run, e.g.:
 
 ```sh
 source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVersion --cacheDir ~/telegram-bazel-cache \
@@ -33,7 +45,7 @@ source ~/.zshrc 2>/dev/null; python3 build-system/Make/Make.py --overrideXcodeVe
  --gitCodesigningType development --gitCodesigningUseCurrent --target //submodules/TextFormat:TextFormatTests
 ```
 
-An `ios_unit_test` here needs an `ios_test_runner` pinned to a real device/OS (e.g. `iPhone 17` / `26.5`) — the default runner picks an invalid device and the test process exits 15. **Run targets via `--target`, not the default suite:** `Tests/AllTests` references a dangling `//submodules/TgVoipWebrtc:TgCallsTests`, so the default fails to build until that suite is repaired.
+An `ios_unit_test` here needs an `ios_test_runner` pinned to a real device/OS (e.g. `iPhone 17` / `26.5`) — the default runner picks an invalid device and the test process exits 15.
 
 **A failing iOS test run must not sit in `simctl diagnose`** for up to 10 minutes after its last test:
 `MODULE.bazel` patches xctestrunner so that it does not (why, and what the patch changes:

@@ -80,12 +80,10 @@ EventLoop::EventLoop(JSContext* ctx)
       m_timers(ctx),
       m_frames(ctx) {
     JS_SetHostPromiseRejectionTracker(JS_GetRuntime(ctx), &trackRejection, this);
-    Runtime::from(ctx).setQuotaLeft([this] { return Runtime::from(m_ctx).cpuLimits().cpuQuotaMs - m_jsBudget.used(this->quotaNow()); });
 }
 
 EventLoop::~EventLoop() {
     JS_SetHostPromiseRejectionTracker(JS_GetRuntime(m_ctx), nullptr, nullptr);
-    Runtime::from(m_ctx).setQuotaLeft(nullptr);
 }
 
 EventLoop& EventLoop::of(JSContext* ctx) {
@@ -220,6 +218,9 @@ void EventLoop::endStep() {
 
 void EventLoop::flushForHostChange(TaskKind kind) {
     Runtime& runtime = Runtime::from(m_ctx);
+    // The renderer's answers change with the theme, the width, the viewport and the safe area (upstream's shim drops
+    // its cached ones then: globals.ts).
+    runtime.forgetQueryAnswers();
     RenderTree* render = HostState::of(m_ctx).render();
     if (!render || runtime.stopReason() != StopReason::None) {
         return;

@@ -327,7 +327,10 @@ class BazelCommandLine:
         print(subprocess.list2cmdline(combined_arguments))
         call_executable(combined_arguments)
 
-    def invoke_test(self, test_target='Tests/AllTests', test_filter=None):
+    def invoke_test(self, test_patterns, test_filter=None, test_jobs=None):
+        """Runs the tests `test_patterns` match (bazel target patterns; a `-` one subtracts), iOS and host (macOS) tests
+        in one run: only tests are built, and every test runs even after one failed to build or pass. `test_jobs`: at
+        most that many tests at once (bazel's default: one per core)."""
         combined_arguments = [
             self.build_environment.bazel_path
         ]
@@ -336,8 +339,11 @@ class BazelCommandLine:
 
         combined_arguments += ['--cache_test_results=no']
         combined_arguments += ['--test_output=errors']
+        combined_arguments += ['--build_tests_only']
+        combined_arguments += ['--keep_going']
+        if test_jobs is not None:
+            combined_arguments += ['--local_test_jobs={}'.format(test_jobs)]
 
-        combined_arguments += [test_target]
         if test_filter:
             combined_arguments += ['--test_filter={}'.format(test_filter)]
 
@@ -357,6 +363,9 @@ class BazelCommandLine:
             ]
 
         combined_arguments += self.configuration_args
+
+        # After `--`, so a subtracting pattern is not read as an option.
+        combined_arguments += ['--'] + list(test_patterns)
 
         print('TelegramBuild: running')
         print(subprocess.list2cmdline(combined_arguments))
@@ -698,6 +707,24 @@ def build(bazel, arguments):
         shutil.rmtree(artifacts_path + '/DSYMs')
 
 
+# What `Make.py test --suite` runs: bazel target patterns, iOS and host (macOS) tests together (`invoke_test`).
+TEST_SUITES = {
+    # Every test of the workspace (`.bazelignore` keeps vendored trees with Bazel files of their own out of `//...`).
+    # Wildcards skip `manual` tests.
+    'all': ['//...'],
+    # State sync: TelegramCore's tests on both paths (`Tests/StateSync`, the truth server's sessions), the Lean sync
+    # core's proofs (the world theorems, `ModelProofsTest`, which app builds do not check) and `#guard`s, and the Lean
+    # runtime. Run for every change to the core, `TelegramCore/Sources/State/`, `Tests/StateSync/` or the runtime.
+    'sync': [
+        '//submodules/TelegramCore:TelegramCoreTests',
+        '//submodules/TelegramCore:TelegramCoreTestsLeanSyncCore',
+        '//submodules/TelegramCore/SyncCore/...',
+        '//third-party/lean-runtime/...',
+    ],
+}
+TEST_SUITE_JOBS = 4
+
+
 def test(bazel, arguments):
     if PostboxImportCheck.run(os.getcwd()) != 0:
         sys.exit(1)
@@ -724,7 +751,13 @@ def test(bazel, arguments):
     bazel_command_line.set_configuration('debug_sim_arm64')
     bazel_command_line.set_build_number('10000')
 
-    bazel_command_line.invoke_test(test_target=arguments.target, test_filter=arguments.testFilter)
+    if arguments.target is not None:
+        # Several targets go to one bazel invocation, which runs them in parallel.
+        bazel_command_line.invoke_test(test_patterns=arguments.target, test_filter=arguments.testFilter)
+    else:
+        # A suite runs four tests at a time: each iOS test boots a simulator of its own, and at bazel's default (one per
+        # core) the simulators starve each other into timeouts.
+        bazel_command_line.invoke_test(test_patterns=TEST_SUITES[arguments.suite], test_filter=arguments.testFilter, test_jobs=TEST_SUITE_JOBS)
 
 
 def query(bazel, arguments):
@@ -952,15 +985,23 @@ if __name__ == '__main__':
 
     testParser = subparsers.add_parser(
         'test', help='''
-            Run all tests.
+            Run tests: a suite (default: every test), or one target.
             '''
     )
     add_project_and_build_common_arguments(testParser)
     testParser.add_argument(
+        '--suite',
+        choices=sorted(TEST_SUITES.keys()),
+        default='all',
+        help='The tests to run: all (default; every iOS and host test) or sync (state sync and the Lean sync core, for '
+             'any change to them).'
+    )
+    testParser.add_argument(
         '--target',
         type=str,
-        default='Tests/AllTests',
-        help='Bazel test target to run (default: Tests/AllTests, the full suite).'
+        action='append',
+        default=None,
+        help='A bazel test target to run instead of a suite; repeat it to run several in one invocation, in parallel.'
     )
     testParser.add_argument(
         '--testFilter',
@@ -1210,51 +1251,6 @@ if __name__ == '__main__':
     )
     add_remote_watch_arguments(vm_build_parser)
     add_vm_lock_arguments(vm_build_parser)
-
-    vm_test_parser = subparsers.add_parser('vm-test', help='Run tests in a VM: host bazel tests, then simulator test targets with the test command.')
-    add_codesigning_common_arguments(vm_test_parser)
-    vm_test_parser.add_argument(
-        '--cacheHost',
-        required=False,
-        type=str,
-        help='Bazel remote cache host address.'
-    )
-    vm_test_parser.add_argument(
-        '--target',
-        action='append',
-        default=None,
-        help='A simulator test target, run with the test command (repeatable; default: //submodules/TelegramCore:TelegramCoreTestsLeanSyncCore).',
-        metavar='label'
-    )
-    vm_test_parser.add_argument(
-        '--hostTarget',
-        action='append',
-        default=None,
-        help='A host (macOS) bazel test pattern (repeatable; default: //third-party/lean-runtime/... and //submodules/TelegramCore/SyncCore/..., the Lean sync core\'s tests and proofs).',
-        metavar='pattern'
-    )
-    vm_test_parser.add_argument(
-        '--vmImage',
-        required=False,
-        type=str,
-        help='Name of the Tart image to clone. Defaults to macos-<macos_version>-xcode-<xcode_version> as declared in versions.json.',
-        metavar='name'
-    )
-    vm_test_parser.add_argument(
-        '--vmCpu',
-        required=False,
-        type=int,
-        help='Number of CPUs to give the ephemeral VM clone. Defaults to the host CPU count minus one.',
-        metavar='n'
-    )
-    vm_test_parser.add_argument(
-        '--vmMemory',
-        required=False,
-        type=int,
-        help='Memory in megabytes to give the ephemeral VM clone. Defaults to half of host memory, capped at 32 GB.',
-        metavar='megabytes'
-    )
-    add_vm_lock_arguments(vm_test_parser)
 
     generate_profiles_build_parser = subparsers.add_parser('generate-verification-profiles', help='Generate provisioning profiles that can be used to build a veritication IPA.')
     add_codesigning_common_arguments(generate_profiles_build_parser)
@@ -1596,43 +1592,6 @@ if __name__ == '__main__':
                 ipa1_path=args.ipa1,
                 ipa2_path=args.ipa2
             )
-        elif args.commandName == 'vm-test':
-            base_path = os.getcwd()
-            versions = BuildEnvironmentVersions(base_path=base_path)
-            # The lock is taken before build-input/remote-input is rebuilt, as for vm-build.
-            with TartBuild.exclusive_vm_build(
-                target=args.vmImage if args.vmImage is not None else TartBuild.default_vm_image_name(versions.macos_version, versions.xcode_version),
-                mode='ephemeral',
-                wait=args.waitForLock
-            ):
-                remote_input_path = '{}/build-input/remote-input'.format(base_path)
-                if os.path.exists(remote_input_path):
-                    shutil.rmtree(remote_input_path)
-                os.makedirs(remote_input_path)
-                os.makedirs(remote_input_path + '/certs')
-                os.makedirs(remote_input_path + '/profiles')
-
-                resolve_configuration(
-                    base_path=os.getcwd(),
-                    bazel_command_line=None,
-                    arguments=args,
-                    additional_codesigning_output_path=remote_input_path
-                )
-
-                shutil.copyfile(args.configurationPath, remote_input_path + '/configuration.json')
-
-                TartBuild.remote_test_tart(
-                    macos_version=versions.macos_version,
-                    bazel_cache_host=args.cacheHost,
-                    build_input_data_path=remote_input_path,
-                    test_targets=args.target if args.target is not None else ['//submodules/TelegramCore:TelegramCoreTestsLeanSyncCore'],
-                    host_test_targets=args.hostTarget if args.hostTarget is not None else ['//third-party/lean-runtime/...', '//submodules/TelegramCore/SyncCore/...'],
-                    vm_image=args.vmImage,
-                    override_xcode_version=args.overrideXcodeVersion,
-                    ephemeral_vm=True,
-                    vm_cpu=args.vmCpu,
-                    vm_memory=args.vmMemory
-                )
         elif args.commandName == 'vm-deploy-testflight':
             env = os.environ
             if 'APPSTORE_CONNECT_USERNAME' not in env:

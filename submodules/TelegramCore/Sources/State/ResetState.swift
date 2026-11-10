@@ -10,6 +10,8 @@ private struct FetchedAccountReset {
     let fetchStartedAt: Double
     /// The mark of the pinned lists' server writes when its requests went out (`setServerPinnedItemIds(since:)`).
     let pinnedWriteMark: Int64
+    /// A first launch's folders, from its batch (`storeFirstLaunchFolders`); nil for the reset's own fetch.
+    let folders: FirstLaunchFolders?
 }
 
 /// The account reset after `updates.differenceTooLong` (spec section 3 of the differenceTooLong design).
@@ -32,7 +34,35 @@ private struct FetchedAccountReset {
 /// transaction, which channels' states it moved, for the channel machine (`storeChanged`, M3's follow-up 4).
 /// `registerReferences` (the core path, M7b): the page is stored first and what its messages reference is registered as
 /// follow-ups in the reset's transaction; nil resolves it before the write.
-func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeerId: PeerId, pts: Int32, staleRestarts: Int = 0, keepsHigherStoredPts: Bool = false, wroteChannels: ((Set<PeerId>) -> Void)? = nil, registerReferences: ((Transaction, [StoreMessage]) -> Void)? = nil) -> Signal<Never, NoError> {
+/// `installing` (the core path's first launch, M8a): the record has no inner state yet, and the reset installs this one,
+/// getState's whole state, with the first page in its one transaction. It writes nothing at all unless the record is
+/// still there without an inner state (another writer, or no record): the caller reads what is stored.
+/// `requiresInnerState` (the core path's differenceTooLong reset, M8a): it writes nothing at all into a record without an
+/// inner state, which has no pts to continue from (a page without a state is no store the sync core proves anything of).
+/// `prefetched` (the core path's first launch, M8b): the page its batch fetched with the state, with when the batch went
+/// out and the pinned lists' write mark before it, and the account's folders it fetched too (stored in the same
+/// transaction, `storeFirstLaunchFolders`); the reset sends no request of its own. Its forum topics were not
+/// resolved first: the ones neither stored nor carried in full are follow-ups registered in the write's transaction
+/// (`pendingForumThreadInfos`). Answers too old to store write nothing and complete (the core sends the batch again)
+/// instead of fetching again.
+func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeerId: PeerId, pts: Int32, staleRestarts: Int = 0, keepsHigherStoredPts: Bool = false, installing: AuthorizedAccountState.State? = nil, requiresInnerState: Bool = false, prefetched: (chats: FetchedChatList, fetchStartedAt: Double, pinnedWriteMark: Int64, folders: FirstLaunchFolders?)? = nil, wroteChannels: ((Set<PeerId>) -> Void)? = nil, registerReferences: ((Transaction, [StoreMessage]) -> Void)? = nil) -> Signal<Never, NoError> {
+    precondition(installing == nil || !keepsHigherStoredPts, "a first launch has no stored pts to keep")
+    precondition(installing == nil || !requiresInnerState, "a first launch has no inner state")
+    precondition(prefetched == nil || installing != nil, "only a first launch's batch prefetches the page")
+    let fetchedReset: Signal<FetchedAccountReset, NoError>
+    if let prefetched {
+        fetchedReset = .single(FetchedAccountReset(chats: prefetched.chats, fetchStartedAt: prefetched.fetchStartedAt, pinnedWriteMark: prefetched.pinnedWriteMark, folders: prefetched.folders))
+    } else {
+        fetchedReset = fetchAccountResetPage(postbox: postbox, network: network, accountPeerId: accountPeerId, resolvesEmoji: registerReferences == nil)
+    }
+    return fetchedReset
+    |> mapToSignal { fetched -> Signal<Never, NoError> in
+        return writeAccountReset(postbox: postbox, network: network, accountPeerId: accountPeerId, pts: pts, staleRestarts: staleRestarts, keepsHigherStoredPts: keepsHigherStoredPts, installing: installing, requiresInnerState: requiresInnerState, prefetched: prefetched != nil, fetched: fetched, wroteChannels: wroteChannels, registerReferences: registerReferences)
+    }
+}
+
+/// The reset's own fetch: the root list's first page with its pinned chats and the folders they reference.
+private func fetchAccountResetPage(postbox: Postbox, network: Network, accountPeerId: PeerId, resolvesEmoji: Bool) -> Signal<FetchedAccountReset, NoError> {
     // The pinned lists' server writes so far, read before the requests go out (owner, 2026-11-05: "Epoch guard, both
     // (Recommended)").
     return postbox.transaction { transaction -> Int64 in
@@ -43,7 +73,7 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
         let fetchStartedAt = FetchedAnswerAge.now()
         // The root list's first page (M7a, the owner: "Yes, make the reset 50 too", both paths): its lower bound becomes
         // the next hole, filled by later pages of 100.
-        return fetchChatList(accountPeerId: accountPeerId, postbox: postbox, network: network, location: .general, upperBound: .absoluteUpperBound(), hash: 0, limit: chatListFirstPageLimit, resolvesEmoji: registerReferences == nil)
+        return fetchChatList(accountPeerId: accountPeerId, postbox: postbox, network: network, location: .general, upperBound: .absoluteUpperBound(), hash: 0, limit: chatListFirstPageLimit, resolvesEmoji: resolvesEmoji)
         |> map { fetchedChats -> (fetchedChats: FetchedChatList?, fetchStartedAt: Double, pinnedWriteMark: Int64) in
             return (fetchedChats: fetchedChats, fetchStartedAt: fetchStartedAt, pinnedWriteMark: pinnedWriteMark)
         }
@@ -57,16 +87,65 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
             Logger.shared.log("State", "account reset got messages.dialogsNotModified, keeping the state; the next differenceTooLong retries the reset")
             return .complete()
         }
-        return .single(FetchedAccountReset(chats: fetchedChats, fetchStartedAt: fetchStartedAt, pinnedWriteMark: answer.pinnedWriteMark))
+        return .single(FetchedAccountReset(chats: fetchedChats, fetchStartedAt: fetchStartedAt, pinnedWriteMark: answer.pinnedWriteMark, folders: nil))
     }
-    |> mapToSignal { fetched -> Signal<Never, NoError> in
+}
+
+/// The reset's write of `fetched` (`_internal_resetAccountState`), and its restart after answers too old to store.
+private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId: PeerId, pts: Int32, staleRestarts: Int, keepsHigherStoredPts: Bool, installing: AuthorizedAccountState.State?, requiresInnerState: Bool, prefetched: Bool, fetched: FetchedAccountReset, wroteChannels: ((Set<PeerId>) -> Void)?, registerReferences: ((Transaction, [StoreMessage]) -> Void)?) -> Signal<Never, NoError> {
+    do {
         let fetchedChats = fetched.chats
-        return withResolvedAssociatedMessagesOrStoringFirst(storesFirst: registerReferences != nil, register: registerReferences, postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Bool in
+        // A prefetched page's forum topics were not resolved first (M8b): the ones its messages are in.
+        let unresolvedThreadIds = prefetched ? fetchedChats.forumThreadIds.sorted(by: { lhs, rhs in
+            if lhs.peerId != rhs.peerId {
+                return lhs.peerId.toInt64() < rhs.peerId.toInt64()
+            }
+            return lhs.threadId < rhs.threadId
+        }) : []
+        // Set by a first launch's reset that finds the record has a state by now: it writes nothing, and the follow-ups
+        // its page would register (in the same transaction, after the write) are not registered either.
+        let writesNothing = Atomic<Bool>(value: false)
+        let register: ((Transaction, [StoreMessage]) -> Void)? = registerReferences.map { registerReferences in
+            return { transaction, messages in
+                if !writesNothing.with({ $0 }) {
+                    registerReferences(transaction, messages)
+                }
+            }
+        }
+        return withResolvedAssociatedMessagesOrStoringFirst(storesFirst: registerReferences != nil, register: register, postbox: postbox, source: .network(network), accountPeerId: accountPeerId, parsedPeers: fetchedChats.peers, storeMessages: fetchedChats.storeMessages, resolveThreads: false, { transaction, additionalPeers, additionalMessages -> Bool in
+            if installing != nil {
+                // A first launch's reset writes nothing once the record has an inner state (another writer installed
+                // one) or is gone; it is done either way, and the caller reads what is stored.
+                guard let currentState = transaction.getState() as? AuthorizedAccountState, currentState.state == nil else {
+                    Logger.shared.log("State", "first-launch reset: the record has an inner state by now, or none at all; writing nothing")
+                    let _ = writesNothing.swap(true)
+                    return true
+                }
+            } else if requiresInnerState {
+                guard let currentState = transaction.getState() as? AuthorizedAccountState, currentState.state != nil else {
+                    Logger.shared.log("State", "account reset: the record has no inner state; writing nothing")
+                    let _ = writesNothing.swap(true)
+                    return true
+                }
+            }
             // Answers older than the record of recent deletions keeps one may predate a deletion it has already
             // forgotten (FetchedAnswerAge): they write nothing, and the reset starts again below.
             if FetchedAnswerAge.isTooOldToStore(answeredAt: fetched.fetchStartedAt) {
                 Logger.shared.log("State", "account reset: the answers are \(Int(FetchedAnswerAge.now() - fetched.fetchStartedAt)) s old, older than the record of recent deletions keeps one; writing nothing, fetching the chat list again")
                 return false
+            }
+            // A prefetched page's topics neither stored (before the records are cleared below) nor carried in full: a
+            // follow-up registered with the write (M8b).
+            var pendingThreadIds: [(PeerId, [Int64])] = []
+            for threadId in unresolvedThreadIds {
+                if transaction.getMessageHistoryThreadInfo(peerId: threadId.peerId, threadId: threadId.threadId) != nil || fetchedChats.threadInfos[threadId] != nil {
+                    continue
+                }
+                if let last = pendingThreadIds.last, last.0 == threadId.peerId {
+                    pendingThreadIds[pendingThreadIds.count - 1].1.append(threadId.threadId)
+                } else {
+                    pendingThreadIds.append((threadId.peerId, [threadId.threadId]))
+                }
             }
             // The topics' records cleared below, kept for their local reads: a topic the answers list again keeps a local
             // read ahead of the server's (`messageHistoryThreadDataKeepingLocalRead`), as the chats' marks are kept.
@@ -276,7 +355,15 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
             
             transaction.reindexUnreadCounters()
             
-            if keepsHigherStoredPts, let currentInnerState = (transaction.getState() as? AuthorizedAccountState)?.state, currentInnerState.pts > pts {
+            if let installing, let currentState = transaction.getState() as? AuthorizedAccountState {
+                // A first launch: getState's whole state, in the transaction that wrote the first page.
+                Logger.shared.log("State", "first-launch reset: installing pts \(installing.pts), qts \(installing.qts), date \(installing.date), seq \(installing.seq)")
+                transaction.setState(currentState.changedState(installing))
+                if let folders = fetched.folders {
+                    // The batch's folders, so the folder tabs show with the page (the owner, 2026-11-10).
+                    storeFirstLaunchFolders(transaction: transaction, folders)
+                }
+            } else if keepsHigherStoredPts, let currentInnerState = (transaction.getState() as? AuthorizedAccountState)?.state, currentInnerState.pts > pts {
                 Logger.shared.log("State", "account reset: the stored pts \(currentInnerState.pts) is past the reset's \(pts) (another writer moved it), keeping it")
             } else if let currentState = transaction.getState() as? AuthorizedAccountState, let currentInnerState = currentState.state {
                 // The pts differenceTooLong carried is the state to continue from (the constructor's own
@@ -285,16 +372,25 @@ func _internal_resetAccountState(postbox: Postbox, network: Network, accountPeer
                 Logger.shared.log("State", "account reset: pts \(currentInnerState.pts) -> \(pts), keeping qts \(currentInnerState.qts), date \(currentInnerState.date), seq \(currentInnerState.seq)")
                 transaction.setState(currentState.changedState(AuthorizedAccountState.State(pts: pts, qts: currentInnerState.qts, date: currentInnerState.date, seq: currentInnerState.seq)))
             }
+            for (peerId, threadIds) in pendingThreadIds {
+                addPendingForumThreadInfos(transaction: transaction, peerId: peerId, threadIds: threadIds)
+            }
             return true
         })
         |> mapToSignal { written -> Signal<Never, NoError> in
             if written {
                 return .complete()
             }
+            if prefetched {
+                // The batch's answers are too old to store: the core reads that nothing was written and sends the batch
+                // again after its backoff (M8b).
+                Logger.shared.log("State", "first-launch reset: the batch's answers are too old to store; writing nothing, the batch is sent again")
+                return .complete()
+            }
             let restarts = staleRestarts + 1
             let restartDelay = FetchedAnswerAge.staleRestartDelay(restarts)
             Logger.shared.log("State", "account reset: restart \(restarts) in a row after answers too old to store, waiting \(restartDelay) s first")
-            let restart = _internal_resetAccountState(postbox: postbox, network: network, accountPeerId: accountPeerId, pts: pts, staleRestarts: restarts, keepsHigherStoredPts: keepsHigherStoredPts, wroteChannels: wroteChannels, registerReferences: registerReferences)
+            let restart = _internal_resetAccountState(postbox: postbox, network: network, accountPeerId: accountPeerId, pts: pts, staleRestarts: restarts, keepsHigherStoredPts: keepsHigherStoredPts, installing: installing, requiresInnerState: requiresInnerState, wroteChannels: wroteChannels, registerReferences: registerReferences)
             if restartDelay > 0.0 {
                 // Inside this reset's subscription, so whoever holds it (the manager's `accountResetDisposable`)
                 // still cancels the wait.

@@ -37,21 +37,21 @@ bool flushStops(RenderEnv& env) {
 
 } // namespace
 
-/// auto/19: the 10,001st command for one canvas in one task throws RangeError, after 10,000 drawn.
-WR_TEST(testTheTenThousandFirstCommandThrows) {
+/// auto/19 (widget-sandbox v0.6.0): the 4,001st command for one canvas in one task throws RangeError, after 4,000 drawn.
+WR_TEST(testThe4001stCommandThrows) {
     RenderEnv env(kPage);
-    CHECK_EQ(drawInATask(env, 10001),
-             std::string("10000 RangeError: Canvas limit exceeded: more than 10000 commands for one canvas in one task (max 10000)"));
+    CHECK_EQ(drawInATask(env, 4001),
+             std::string("4000 RangeError: Canvas limit exceeded: more than 4000 commands for one canvas in one task (max 4000)"));
     CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
 }
 
 /// Each task starts the count again, and each canvas has its own.
 WR_TEST(testTheCommandCountIsPerTaskAndCanvas) {
     RenderEnv env(kPage);
-    CHECK_EQ(drawInATask(env, 10000), std::string("10000"));
-    CHECK_EQ(drawInATask(env, 10000), std::string("10000"));
+    CHECK_EQ(drawInATask(env, 4000), std::string("4000"));
+    CHECK_EQ(drawInATask(env, 4000), std::string("4000"));
     env.env().eval("window.result = ''; setTimeout(() => { const other = document.createElement('canvas').getContext('2d');"
-                   " for (let i = 0; i < 10000; i++) { cx.fillRect(0, 0, 1, 1); other.fillRect(0, 0, 1, 1); } result = 'ok'; }); 1");
+                   " for (let i = 0; i < 4000; i++) { cx.fillRect(0, 0, 1, 1); other.fillRect(0, 0, 1, 1); } result = 'ok'; }); 1");
     env.env().drain();
     CHECK_EQ(env.env().eval("result"), std::string("ok"));
 }
@@ -59,7 +59,7 @@ WR_TEST(testTheCommandCountIsPerTaskAndCanvas) {
 /// A state change and a path step are commands; a query is not.
 WR_TEST(testStateChangesAndPathsCountQueriesDoNot) {
     RenderEnv env(kPage);
-    env.env().eval("window.result = ''; setTimeout(() => { try { for (let i = 0; i < 5000; i++) { cx.fillStyle = '#123456'; cx.lineTo(i, 1); }"
+    env.env().eval("window.result = ''; setTimeout(() => { try { for (let i = 0; i < 2000; i++) { cx.fillStyle = '#123456'; cx.lineTo(i, 1); }"
                    " cx.save(); } catch (e) { result = e.name; } }); 1");
     env.env().drain();
     CHECK_EQ(env.env().eval("result"), std::string("RangeError"));

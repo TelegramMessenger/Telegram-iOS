@@ -214,8 +214,8 @@ class InstanceTests: MessageWidgetTestCase {
         _ = instance.layout(width: 360.0)
         self.tap(instance, "#hang")
         XCTAssertNotNil(instance.deadReason)
-        // widget-sandbox's words: the tap's event task ran past its slice (what the quota left it, at least 50 ms).
-        XCTAssertTrue(instance.deadReason?.hasPrefix("CPU limit exceeded: more than ") ?? false, instance.deadReason ?? "nil")
+        // widget-sandbox's words: the tap's event task ran past its slice (the whole 500 ms since v0.6.0).
+        XCTAssertTrue(instance.deadReason?.hasPrefix("CPU limit exceeded: more than 500 ms ") ?? false, instance.deadReason ?? "nil")
         XCTAssertTrue(instance.deadReason?.contains("of continuous execution (event") ?? false, instance.deadReason ?? "nil")
         // The badge is drawn over the last frame now, not built into the document.
         XCTAssertEqual(instance.onCoreForTesting { $0.renderer?.frozenLabel } ?? nil, "Widget stopped")
@@ -286,7 +286,7 @@ class InstanceTests: MessageWidgetTestCase {
         }
         RecordingURLProtocol.reset()
         let pages = WidgetCorpus.files(in: "attacks")
-        XCTAssertEqual(pages.count, 113)
+        XCTAssertEqual(pages.count, 127)
         var rafBurnFrames: String?
         var rafBurnReason: String?
         var layoutLoopReason: String?
@@ -332,8 +332,9 @@ class InstanceTests: MessageWidgetTestCase {
         XCTAssertEqual(rafBurnFrames, "3")
         XCTAssertNil(rafBurnReason)
         // A boot script forcing a layout per iteration (a style write, then offsetHeight) is stopped by the layout
-        // queries' 100 ms per task, before its slice: upstream's words, naming the boot task and the script.
-        XCTAssertEqual(layoutLoopReason, "Layout query limit exceeded: host queries blocked the renderer for more than 100 ms in one boot task (script)")
+        // queries' count (128 per task, widget-sandbox v0.6.0), before its slice: upstream's words, naming the boot task
+        // and the script.
+        XCTAssertEqual(layoutLoopReason, "Layout query limit exceeded: more than 128 layout queries in one boot task (script)")
         XCTAssertEqual(RecordingURLProtocol.requests, [], "a widget's URL was requested")
     }
 }

@@ -5,11 +5,14 @@ load("@rules_cc//cc:objc_library.bzl", "objc_library")
 load("@build_bazel_rules_apple//apple:ios.bzl", "ios_unit_test")
 load("@build_bazel_rules_swift//swift:swift_interop_hint.bzl", "swift_interop_hint")
 
+# A debug build of the app, as `//third-party/webrtc:debug_build`: host builds (tgcalls_core, the broadcast runner)
+# always define NDEBUG, as every host test's copts here do.
 config_setting(
     name = "debug_build",
     values = {
         "compilation_mode": "dbg",
     },
+    constraint_values = ["@platforms//os:ios"],
 )
 
 config_setting(

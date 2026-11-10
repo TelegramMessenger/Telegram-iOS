@@ -91,6 +91,8 @@ theorem pw_step_main {w w' : PWorld} (s : PStep w w') : w'.main = w.main ∨ Ste
 theorem pw_main_reachable {w : PWorld} (h : PReachable w) : Reachable w.main := by
   induction h with
   | initial shape baseDate limits policy ptsTotalLimit h1 h2 h3 => exact .initial shape baseDate limits policy ptsTotalLimit h1 h2 h3
+  | fresh shape baseDate limits policy ptsTotalLimit resetPage h1 h2 h3 =>
+    exact .fresh shape baseDate limits policy ptsTotalLimit resetPage h1 h2 h3
   | step _ s ih =>
     rcases pw_step_main s with he | hs
     · exact he ▸ ih
@@ -220,6 +222,7 @@ theorem PInv.next {w w' : PWorld} (hi : PInv w) {c : PChoice} (h : w.next c = so
 theorem pInv_always {w : PWorld} (h : PReachable w) : PInv w := by
   induction h with
   | initial => exact pInv_initial _
+  | fresh => exact pInv_initial _
   | step _ s ih => obtain ⟨c, hc⟩ := s; exact ih.next hc
 
 /-! ### `chatListCurrent` is sound over the world -/

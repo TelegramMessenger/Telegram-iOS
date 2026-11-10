@@ -101,6 +101,9 @@ namespace litehtml
         explicit html_tag(const std::shared_ptr<document>& doc);
         // constructor for anonymous wrapper boxes
         explicit html_tag(const std::shared_ptr<element>& parent, const std::string& style = "display: block");
+        // Telegram (VENDOR.md edit 93): an anonymous wrapper box's element, whose style its constructor computed from its
+        // parent's (it is in no element's children, so a restyle of the parent does not reach it).
+        bool                          anonymous_box() const { return m_anonymous_style; }
 
         bool                          appendChild(const element::ptr& el) override;
         bool                          accepts_child(string_id /*tag*/) const override { return true; } // Telegram (VENDOR.md edit 83)
@@ -136,6 +139,10 @@ namespace litehtml
         void        adopt_matched(html_tag& other);
         // The rules matched, by selector, with whether each applied: sorted.
         std::vector<std::pair<const css_selector*, bool>> used_rules() const;
+        // Telegram (VENDOR.md edit 99): each property the matched style holds a var() in, not yet substituted (a raw
+        // one's name without its "-lh-raw-"), with the custom properties its var()s name, fallbacks' included, appended
+        // to `out`.
+        void        matched_var_uses(std::vector<std::pair<std::string, std::vector<std::string>>>& out) const;
         // Telegram (VENDOR.md edit 78): the pass's rules applied to this element's generated children, where a build's
         // apply_stylesheet reaches them: its ::before and a form control's lh-* parts right after its own rules
         // (`after` false), its ::after once its descendants are matched (`after` true).

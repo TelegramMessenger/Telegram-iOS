@@ -67,6 +67,8 @@ public:
     void dispose(JSRuntime* rt) override;
 
 private:
+    /// Drops `target`'s observation; whether it had one.
+    bool forget(JSContext* ctx, Element* target);
     enum class Box { Content, Border, DevicePixel };
     struct Observation {
         Held target;

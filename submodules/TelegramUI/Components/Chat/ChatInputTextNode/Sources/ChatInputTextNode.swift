@@ -492,7 +492,49 @@ private final class ChatInputTextLegacyInternal: NSObject, ChatInputTextInternal
         self.customLayoutManager.delegate = self
         self.customTextStorage.delegate = self
     }
-    
+
+    /// Set on the view's own (display) storage only: keeps what `lastReplacement` needs.
+    var tracksReplacements: Bool = false
+    /// The storage as it stood after its last edit: what the next character edit replaced.
+    private var textBeforeEdit = NSAttributedString()
+    /// The last character edit that replaced text: where the new text is, and the composer's inline formatting that
+    /// covered the whole text it replaced. Taken by the view when the edit was the user's
+    /// (`ChatInputTextView.restoreReplacementFormatting`).
+    private var lastReplacement: (range: NSRange, formatting: [NSAttributedString.Key: Any])?
+
+    func takeLastReplacement() -> (range: NSRange, formatting: [NSAttributedString.Key: Any])? {
+        let value = self.lastReplacement
+        self.lastReplacement = nil
+        return value
+    }
+
+    @objc func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorage.EditActions, range editedRange: NSRange, changeInLength delta: Int) {
+        if !self.tracksReplacements || !editedMask.contains(.editedCharacters) {
+            return
+        }
+        self.lastReplacement = nil
+        let replaced = NSRange(location: editedRange.location, length: editedRange.length - delta)
+        if replaced.length <= 0 || editedRange.length <= 0 || replaced.location + replaced.length > self.textBeforeEdit.length {
+            return
+        }
+        var formatting: [NSAttributedString.Key: Any] = [:]
+        for key in ChatInputTextView.replacementFormattingKeys {
+            var effectiveRange = NSRange(location: NSNotFound, length: 0)
+            if let value = self.textBeforeEdit.attribute(key, at: replaced.location, longestEffectiveRange: &effectiveRange, in: replaced), effectiveRange == replaced {
+                formatting[key] = value
+            }
+        }
+        if !formatting.isEmpty {
+            self.lastReplacement = (editedRange, formatting)
+        }
+    }
+
+    @objc func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorage.EditActions, range editedRange: NSRange, changeInLength delta: Int) {
+        if self.tracksReplacements {
+            self.textBeforeEdit = NSAttributedString(attributedString: textStorage)
+        }
+    }
+
     @objc func layoutManager(_ layoutManager: NSLayoutManager, paragraphSpacingBeforeGlyphAt glyphIndex: Int, withProposedLineFragmentRect rect: CGRect) -> CGFloat {
         guard let textStorage = layoutManager.textStorage else {
             return 0.0
@@ -1258,7 +1300,9 @@ public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate,
     }
 
     public init(disableTiling: Bool) {
-        self.displayInternal = ChatInputTextLegacyInternal()
+        let displayInternal = ChatInputTextLegacyInternal()
+        displayInternal.tracksReplacements = true
+        self.displayInternal = displayInternal
         self.measureInternal = ChatInputTextLegacyInternal()
         
         super.init(frame: CGRect(), textContainer: self.displayInternal.textContainer, disableTiling: disableTiling)
@@ -1376,7 +1420,11 @@ public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate,
 
     @objc public func textViewDidChange(_ textView: UITextView) {
         self.selectionChangedForEditedText = true
-                
+
+        if let replacement = (self.displayInternal as? ChatInputTextLegacyInternal)?.takeLastReplacement(), !self.appliesTextInPlace {
+            self.restoreReplacementFormatting(replacement)
+        }
+
         self.updateTextContainerInset()
         
         self.customDelegate?.chatInputTextNodeDidUpdateText()
@@ -1404,6 +1452,44 @@ public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate,
         return self.customDelegate?.chatInputTextNodeMenu(forTextRange: range, suggestedActions: suggestedActions)
     }
     
+    /// The composer's inline formatting, which a keyboard replacement keeps.
+    static let replacementFormattingKeys: [NSAttributedString.Key] = [
+        ChatTextInputAttributes.bold,
+        ChatTextInputAttributes.italic,
+        ChatTextInputAttributes.monospace,
+        ChatTextInputAttributes.strikethrough,
+        ChatTextInputAttributes.underline,
+        ChatTextInputAttributes.spoiler
+    ]
+
+    /// The keyboard's replacements (an autocorrection, an accepted prediction, the double-space period) go through
+    /// `-[UITextView replaceRangeWithTextWithoutClosingTyping:replacementText:]`, which asks no `shouldChangeTextIn` and
+    /// inserts the text with the replaced text's font but none of the composer's own keys, so the model, which reads
+    /// formatting from those keys alone, lost it (`HarnessLegacyAutocorrectFormattingTests`). A user's edit whose new text
+    /// came with no composer key at all takes the inline formatting that covered the whole text it replaced
+    /// (`ChatInputTextLegacyInternal.takeLastReplacement`). Typing and pasting bring the typing attributes, which carry
+    /// the keys, so they are left as they are (a plain paste over bold comes in bold either way,
+    /// `testAPlainPasteOverABoldWordComesInBold`).
+    private func restoreReplacementFormatting(_ replacement: (range: NSRange, formatting: [NSAttributedString.Key: Any])) {
+        let range = replacement.range
+        if range.length == 0 || range.location + range.length > self.textStorage.length {
+            return
+        }
+        var carriesComposerKey = false
+        self.textStorage.enumerateAttributes(in: range, options: [], using: { attributes, _, stop in
+            if attributes.keys.contains(where: { ChatTextInputAttributes.allAttributes.contains($0) }) {
+                carriesComposerKey = true
+                stop.pointee = true
+            }
+        })
+        if carriesComposerKey {
+            return
+        }
+        self.textStorage.beginEditing()
+        self.textStorage.addAttributes(replacement.formatting, range: range)
+        self.textStorage.endEditing()
+    }
+
     @objc public func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         guard let customDelegate = self.customDelegate else {
             return true

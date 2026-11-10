@@ -123,6 +123,10 @@ std::optional<String> Element::attributeValue(JSContext* ctx, JSAtom localName) 
     return valueOf(ctx, m_attributes[size_t(i)].value);
 }
 
+void Element::noteRendererCall(JSContext* ctx) {
+    Runtime::from(ctx).addRendererCall(this->isConnected(ctx));
+}
+
 void Element::setAttributeValue(JSContext* ctx, JSAtom localName, const String& value) {
     int i = this->findByNamespace(ctx, Namespace::None, JS_ATOM_NULL, localName);
     if (i < 0) {

@@ -194,6 +194,10 @@ void litehtml::line_box::add_item(std::unique_ptr<line_box_item> item)
     } else
     {
         item->get_el()->skip(true);
+        // Telegram (VENDOR.md edit 95): a skipped space has a fresh one's place, which no layout set (its size is this
+        // layout's), not the one a layout before a change gave it.
+        item->get_el()->pos().x = 0;
+        item->get_el()->pos().y = 0;
     }
 }
 

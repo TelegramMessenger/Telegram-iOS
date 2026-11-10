@@ -16,14 +16,12 @@ let defaultPtsTotalLimit: Int32 = 10000
 /// that starts each poll, so every request of a chain carries it, slices included; the notification extension
 /// reads it before each request and leaves the reset to the app (Q3).
 ///
-/// In DEBUG builds the Debug Settings override (`StateSyncDebugSettings.ptsTotalLimitOverride`) wins when it is set:
-/// below 1 it sends no limit, otherwise its value. Release builds never read it.
+/// The Debug Settings override (`StateSyncDebugSettings.ptsTotalLimitOverride`) wins when it is set, in every build:
+/// below 1 it sends no limit, otherwise its value.
 func currentPtsTotalLimit(transaction: Transaction) -> Int32? {
-    #if DEBUG
     if let override = transaction.getPreferencesEntry(key: PreferencesKeys.stateSyncDebugSettings)?.get(StateSyncDebugSettings.self)?.ptsTotalLimitOverride {
         return override >= 1 ? override : nil
     }
-    #endif
     let appConfiguration = currentAppConfiguration(transaction: transaction)
     guard let data = appConfiguration.data, let value = data["pts_total_limit"] as? Double, value.isFinite else {
         return defaultPtsTotalLimit

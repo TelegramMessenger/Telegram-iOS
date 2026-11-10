@@ -57,6 +57,27 @@ DocumentTimeline& AnimationState::documentTimeline(JSContext* ctx) {
     return *m_timeline;
 }
 
+std::vector<paint::Keyframe> paintKeyframes(const Vector<Keyframe>& keyframes) {
+    std::vector<paint::Keyframe> out;
+    out.reserve(keyframes.size());
+    for (const Keyframe& keyframe : keyframes) {
+        paint::Keyframe frame;
+        frame.offset = keyframe.computedOffset;
+        for (const auto& [property, value] : keyframe.values) {
+            frame.values.push_back({property ? std::string(property->data(), property->size()) : std::string(),
+                                    value ? std::optional<std::string>(std::string(value->data(), value->size())) : std::nullopt});
+        }
+        out.push_back(std::move(frame));
+    }
+    return out;
+}
+
+void AnimationState::forEachTracked(const std::function<void(Animation&)>& visit) {
+    for (Ref<Animation>& animation : m_animations) {
+        visit(*animation);
+    }
+}
+
 void AnimationState::track(JSContext* ctx, Animation& animation) {
     if (animation.isTracked()) {
         return;
@@ -157,6 +178,29 @@ void AnimationState::queueEvent(JSContext* ctx, Animation& animation, const char
 
 void AnimationState::queueCSSEvent(JSContext* ctx, Animation& animation, Element& target, CSSEventKind kind, const char* type,
                                    std::string_view name, double elapsedSeconds, std::optional<double> scheduledTime) {
+    // widget-sandbox v0.6.0's heavy boxes, rule 5: a CSS animation or transition counts from its start event to its end
+    // or cancel event, by its keyframes (a transition's: its two ends), whether or not the event reaches a listener.
+    // Only for an element in the document: one outside it (a replayed animation of a removed owner) can be freed, and
+    // removal has already purged the ledger of it (the final review's C1).
+    if (HostState* host = HostState::find(ctx); host && host->render() && target.isConnected(ctx)) {
+        const std::string id = std::string(kind == CSSEventKind::Transition ? "t:" : "a:") + std::string(name);
+        const std::string_view event(type);
+        if (event == "animationstart" || event == "transitionstart") {
+            KeyframeEffect* effect = animation.keyframeEffect();
+            std::optional<paint::BoxPaint> p = effect ? paint::animationPaint(paintKeyframes(effect->keyframes()))
+                                                      : std::optional<paint::BoxPaint>();
+            if (!effect && kind == CSSEventKind::Transition) {
+                // Its values unknown: by its property alone (paint-policy.ts cssAnimationPaint).
+                p = paint::animationPaint({paint::Keyframe{0.0, {{std::string(name), std::nullopt}}},
+                                           paint::Keyframe{1.0, {{std::string(name), std::nullopt}}}});
+            }
+            if (p) {
+                host->render()->paintLedger().animationStarted(target, id, *p);
+            }
+        } else if (event == "animationend" || event == "animationcancel" || event == "transitionend" || event == "transitioncancel") {
+            host->render()->paintLedger().animationEnded(target, id);
+        }
+    }
     if (m_events.size() >= kMaxQueuedEvents) {
         return;
     }

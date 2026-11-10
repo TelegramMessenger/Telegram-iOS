@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "quickjs.h"
+#include "Sources/Render/PaintPolicy.h"
 #include "Sources/Support/Allocator.h"
 #include "Sources/Support/PlatformObject.h"
 #include "Sources/Support/Values.h"
@@ -25,6 +26,8 @@ class Element;
 class RenderTree;
 
 namespace animation {
+
+struct Keyframe;
 
 /// What a flush resolved styles for again (V5f plan, Task 2; RenderTree::pendingStyleChange): every rendered element, or
 /// these.
@@ -40,6 +43,10 @@ struct StyleChange {
     /// before-change style of an element no transition tracked yet (CSS Transitions 1).
     std::vector<std::pair<const Element*, DeclaredValues>> before;
 };
+
+/// An effect's keyframes as paint-policy.ts's animationPaint reads getKeyframes(): each one's computed offset and its
+/// (property, value) pairs.
+std::vector<paint::Keyframe> paintKeyframes(const Vector<Keyframe>& keyframes);
 
 /// The reference renderer's initial value of a property (opacity 1, transform none, …), or empty.
 std::string_view initialValue(std::string_view property);
@@ -67,6 +74,8 @@ public:
     void track(JSContext* ctx, Animation& animation);
     /// The animations held.
     size_t liveCount() const { return m_animations.size(); }
+    /// Each animation held (the heavy-box count's rule 5 for script animations, RenderTree::countPaint).
+    void forEachTracked(const std::function<void(Animation&)>& visit);
 
     /// HTML "update animations and send events", its first half: the document time becomes `timestamp`, every pending
     /// task whose timeline has a time runs, and every animation's finished state is updated. The caller then performs a

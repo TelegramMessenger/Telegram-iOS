@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "quickjs.h"
@@ -56,6 +57,27 @@ inline constexpr uintptr_t kGlobalMemberTag = uintptr_t(1) << 31;
 /// of the value is its index.
 inline constexpr uintptr_t kLazyGlobalTag = uintptr_t(1) << 32;
 static_assert(sizeof(uintptr_t) == 8, "kLazyGlobalTag needs a 64-bit opaque");
+
+/// A layout query's question, by which upstream's shim caches the renderer's answer (sandbox/host.ts `query`, layout.ts):
+/// Box covers every offset, client and scroll metric of an element; ComputedStyle is getComputedStyle's whole answer for
+/// an element or its pseudo-element (`args`), CustomProperty one custom property (`args` its name's hash); SVG a method
+/// with its arguments; ElementFromPoint a point; Animations (`getAnimations`) is never cached.
+enum class QueryKind : uint8_t { Box, Rect, Rects, ComputedStyle, CustomProperty, SVG, ElementFromPoint, Animations };
+
+struct QueryKey {
+    QueryKind kind;
+    const void* node = nullptr;
+    uint64_t args = 0;
+    bool operator==(const QueryKey&) const = default;
+};
+
+struct QueryKeyHash {
+    size_t operator()(const QueryKey& key) const {
+        size_t h = std::hash<const void*>{}(key.node);
+        h ^= std::hash<uint64_t>{}(key.args) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        return h ^ (size_t(key.kind) << 56);
+    }
+};
 
 /// Registers the class of WebIDL pair iterator objects (Sources/Runtime/PairIterators.cpp) on `rt`, into `id`.
 void registerPairIteratorClass(JSRuntime* rt, JSClassID& id);
@@ -169,6 +191,16 @@ public:
             this->stop(StopReason::Limit);
         }
     }
+    /// widget-sandbox v0.6.0's paint limit (RenderTree::countPaint): latches Limit with `reason` (upstream's "Paint limit
+    /// exceeded: …"), posts the diagnostic `code` ("paint-limit" / "backdrop-limit") with it, and marks the stop as the
+    /// paint limit's, whose frozen frame is drawn without its effects (paintStopped). The caller throws Aborted.
+    void stopForPaint(const std::string& reason, std::string_view code);
+    /// widget-sandbox v0.6.3's layout bound (RenderTree::layOut): posts the diagnostic `layout-limit` with `reason` and
+    /// latches Limit with it, under every policy (a layout past the bound would not end). The caller throws Aborted.
+    void stopForLayout(const std::string& reason);
+    /// Whether the widget stopped at the paint limit: its last frame is drawn without blurred shadows, filters,
+    /// backdrop filters or transparency.
+    bool paintStopped() const { return m_paintStopped; }
     /// The reason of a Limit, Cpu or LayoutQuery stop (upstream's words); empty for any other.
     const std::string& stopDetail() const { return m_stopDetail; }
 
@@ -180,12 +212,9 @@ public:
     void setCpuClock(CpuClock clock) { m_clock = std::move(clock); }
     /// A task of `kind` starts with `sliceMs` of CPU (CpuBudget's decision). QuickJS's interrupt handler reads the
     /// clocks at every call: past the slice, or past the wall-clock backstop max(10 x slice, 5 s), the widget stops (Cpu,
-    /// "CPU limit exceeded: …"); past 100 ms of the task's layout queries, it stops (LayoutQuery). `where` names the
-    /// task in the message (its kind, or `script`).
+    /// "CPU limit exceeded: …"); past 128 layout queries in the task or 1000 ms of their time, it stops (LayoutQuery).
+    /// `where` names the task in the message (its kind, or `script`).
     void beginSlice(std::string_view kind, double sliceMs, std::string_view where = {});
-    /// What the JS quota has left now, for a CPU stop's message, which upstream computes at the kill (the event loop's,
-    /// whose budget it is; without one, the whole quota).
-    void setQuotaLeft(std::function<double()> quotaLeft) { m_quotaLeft = std::move(quotaLeft); }
     struct SliceUsage {
         /// The task's own CPU time, our renderer's taken out.
         double jsMs = 0;
@@ -197,8 +226,18 @@ public:
     /// Ends the slice begun last: no deadline until the next.
     SliceUsage endSlice();
     bool inSlice() const { return m_sliceActive; }
-    /// Whether the slice's layout queries passed their 100 ms (twidget::CpuBudget::kQueryBudgetMs).
-    bool queryBudgetSpent() const;
+    /// Which of the slice's layout-query limits it passed (twidget::CpuBudget::queryLimitHit, widget-sandbox v0.6.0):
+    /// "count" past 128 queries, "time" past 1000 ms of them, "" when neither (or outside a slice).
+    std::string_view queryLimitHit() const;
+    /// A layout query of the current task: counted unless upstream's shim would answer it from its cache, which holds
+    /// an answer until a flush sends operations (any operation since the last query here: Runtime::addOps), keeping the
+    /// Box answers when every one of them was box-neutral, and drops them all at a host change (forgetQueryAnswers).
+    void countQuery(const QueryKey& key);
+    /// The theme, the width, the viewport or the safe area changed: no cached answer survives.
+    void forgetQueryAnswers() { m_queryAnswers.clear(); }
+    /// The questions kept at most: they live outside the widget's heap (upstream's cache is on its JS heap).
+    static constexpr size_t kMaxQueryAnswers = 4096;
+    size_t queryAnswersForTesting() const { return m_queryAnswers.size(); }
     /// Latches LayoutQuery with upstream's message (the caller throws Aborted).
     void stopForLayoutQueries();
     /// Latches Cpu with upstream's cpuKillAfterMs message: the widget was throttled for `throttledForMs` on end.
@@ -248,7 +287,17 @@ public:
     uint64_t batchSerial() const { return m_batchSerial; }
     /// Adds `count` operations to the batch. Under strict, past Limits::opsPerBatch it stops the widget ("Ops limit
     /// exceeded") and throws Aborted; once stopped it only counts. Inside a QuietOps scope it counts nothing.
-    void addOps(uint64_t count);
+    /// `boxNeutral`: an inline-style property upstream's shim keeps the box answers past (box-neutral.ts).
+    void addOps(uint64_t count, bool boxNeutral = false);
+    /// A renderer method call or property set on an element (widget-sandbox v0.6.0: `scrollTo`, `scrollBy`, the scroll
+    /// offsets' setters, pointer capture, ResizeObserver's observe and unobserve), one operation of the batch when the
+    /// element is in the document, as upstream's shim sends one only for a node the renderer has (capture.ts
+    /// `callMethod`, `pushProp`).
+    void addRendererCall(bool connected) {
+        if (connected) {
+            this->addOps(1);
+        }
+    }
     /// While alive, the DOM's changes count no operations: a change the caller counted itself (replaceAllChildren's sole
     /// text, one `data` operation upstream) is made of removals and insertions that would count again.
     class QuietOps {
@@ -471,12 +520,17 @@ private:
     std::string m_sliceKind;
     std::string m_sliceWhere;
     double m_sliceMs = 0;
-    std::function<double()> m_quotaLeft;
     double m_sliceCpuStart = 0;
     double m_cpuDeadline = 0;
     double m_wallDeadline = 0;
     double m_renderMs = 0;
     double m_queryMs = 0;
+    /// The task's layout queries (countQuery), and the questions answered since the last operation.
+    uint64_t m_taskQueries = 0;
+    bool m_paintStopped = false;
+    std::unordered_set<QueryKey, QueryKeyHash> m_queryAnswers;
+    uint64_t m_queryOpsMark = 0;
+    bool m_opsBoxNeutral = true;
     int m_renderDepth = 0;
     /// The outermost render scope's: whether it is a layout query's, and where its clocks were last read.
     bool m_renderQuery = false;

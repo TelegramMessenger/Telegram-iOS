@@ -27,8 +27,8 @@ CGContextRef createBitmap(size_t width, size_t height) {
 // draws the document with every later item skipped.
 class Walk {
 public:
-    Walk(const LayerTree& tree, LHHostContainer& host, const PaintItem* stopAt)
-        : m_tree(tree), m_host(host), m_container(host.container()), m_stopAt(stopAt) {}
+    Walk(const LayerTree& tree, LHHostContainer& host, const PaintItem* stopAt, bool effects)
+        : m_tree(tree), m_host(host), m_container(host.container()), m_stopAt(stopAt), m_effects(effects) {}
 
     bool stopped() const { return m_stopped; }
 
@@ -48,11 +48,29 @@ public:
                 this->layer(child, ctx);
                 break;
             case Layer::Kind::Group:
+                if (!m_effects) {
+                    // Without effects (widget-sandbox v0.6.0's paint limit): no transparency. A box at opacity 0 stays
+                    // invisible, as upstream makes it `visibility: hidden`.
+                    if (child.group.opacity <= 0) {
+                        break;
+                    }
+                    litehtml::paint_group opaque = child.group;
+                    opaque.opacity = 1;
+                    m_container.begin_group(hdc, opaque);
+                    this->layer(child, ctx);
+                    m_container.end_group(hdc);
+                    break;
+                }
                 m_container.begin_group(hdc, child.group);
                 this->layer(child, ctx);
                 m_container.end_group(hdc);
                 break;
             case Layer::Kind::Filter: {
+                if (!m_effects) {
+                    // Without effects: the contents unfiltered.
+                    this->layer(child, ctx);
+                    break;
+                }
                 // The filter's bitmap spans what litehtml's ink hands LHDocument's draw_filtered: the contents grown by
                 // the filter's reach (a blur bleeds out by 3 × its radius, a drop shadow by its offset too). The
                 // contents alone cut a blurred circle off at its square.
@@ -144,6 +162,11 @@ private:
         }
         case PaintItem::Kind::BoxShadow: {
             const auto& s = std::get<BoxShadowItem>(item.payload);
+            // Without effects: an element's shadow layer without blur stays (a ring, an inset fill), a blurred one goes,
+            // and a pseudo-element keeps none (upstream's `::before, ::after { box-shadow: none }`; twidget edit 119).
+            if (!m_effects && (s.shadow.blur.value() > 0 || s.shadow.generated)) {
+                break;
+            }
             m_container.draw_box_shadow(hdc, s.box, s.radius, s.shadow);
             break;
         }
@@ -151,6 +174,9 @@ private:
             m_container.draw_path(hdc, std::get<PathItem>(item.payload).path);
             break;
         case PaintItem::Kind::Backdrop: {
+            if (!m_effects) {
+                break;
+            }
             const auto& b = std::get<BackdropItem>(item.payload);
             litehtml::filter_paint filter;
             filter.steps = &b.steps;
@@ -185,10 +211,12 @@ private:
     LHHostContainer& m_host;
     litehtml::document_container& m_container;
     const PaintItem* m_stopAt;
+    const bool m_effects;
     bool m_stopped = false;
 };
 
-void paintWith(const LayerTree& tree, CGContextRef context, const PaintItem* stopAt, int depth, LHEffectStore* effects);
+void paintWith(const LayerTree& tree, CGContextRef context, const PaintItem* stopAt, int depth, LHEffectStore* effects,
+               bool drawsEffects);
 
 // The tree's backdrops in paint order.
 void collectBackdrops(const Layer& layer, std::vector<const void*>& owners) {
@@ -227,7 +255,7 @@ CGImageRef backdropSource(const LayerTree& tree, const void* owner, CGRect rect,
     CGContextTranslateCTM(ctx, -rect.origin.x, -rect.origin.y);
     CGContextSetAllowsFontSmoothing(ctx, false);
     CGContextSetShouldAntialias(ctx, true);
-    paintWith(tree, ctx, static_cast<const PaintItem*>(owner), depth + 1, nullptr);
+    paintWith(tree, ctx, static_cast<const PaintItem*>(owner), depth + 1, nullptr, true);
     CGImageRef image = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
     return image;
@@ -235,7 +263,8 @@ CGImageRef backdropSource(const LayerTree& tree, const void* owner, CGRect rect,
 
 // `effects` only for the paint of a tile: a backdrop's source, painted while its backdrop is made, makes its own, so that
 // no making waits for another that may be waiting for it.
-void paintWith(const LayerTree& tree, CGContextRef context, const PaintItem* stopAt, int depth, LHEffectStore* effects) {
+void paintWith(const LayerTree& tree, CGContextRef context, const PaintItem* stopAt, int depth, LHEffectStore* effects,
+               bool drawsEffects) {
     LHHostContainer host;
     host.setBackdropSource([&tree, depth](const void* owner, CGRect r, CGFloat sx, CGFloat sy, bool flipped) {
         return backdropSource(tree, owner, r, sx, sy, flipped, depth);
@@ -246,7 +275,7 @@ void paintWith(const LayerTree& tree, CGContextRef context, const PaintItem* sto
     host.allowBackdrops(backdrops);
     CGContextSaveGState(context);
     host.beginPaint(context);
-    Walk walk(tree, host, stopAt);
+    Walk walk(tree, host, stopAt, drawsEffects);
     walk.layer(tree.root(), context);
     host.endPaint();
     CGContextRestoreGState(context);
@@ -254,15 +283,16 @@ void paintWith(const LayerTree& tree, CGContextRef context, const PaintItem* sto
 
 } // namespace
 
-void LayerTreePainter::paint(const LayerTree& tree, CGContextRef context, CGRect rect, CGFloat scale, LHEffectStore* effects) {
+void LayerTreePainter::paint(const LayerTree& tree, CGContextRef context, CGRect rect, CGFloat scale, LHEffectStore* effects,
+                             bool drawsEffects) {
     CGContextSaveGState(context);
     CGContextScaleCTM(context, scale, scale);
     CGContextTranslateCTM(context, -rect.origin.x, -rect.origin.y);
-    paintWith(tree, context, nullptr, 0, effects);
+    paintWith(tree, context, nullptr, 0, effects, drawsEffects);
     CGContextRestoreGState(context);
 }
 
-CGImageRef LayerTreePainter::copyImage(const LayerTree& tree, CGRect rect, CGFloat scale, LHEffectStore* effects) {
+CGImageRef LayerTreePainter::copyImage(const LayerTree& tree, CGRect rect, CGFloat scale, LHEffectStore* effects, bool drawsEffects) {
     const size_t pw = size_t(std::ceil(rect.size.width * scale));
     const size_t ph = size_t(std::ceil(rect.size.height * scale));
     if (pw == 0 || ph == 0 || pw > kMaxSide || ph > kMaxSide) {
@@ -277,7 +307,7 @@ CGImageRef LayerTreePainter::copyImage(const LayerTree& tree, CGRect rect, CGFlo
     CGContextScaleCTM(ctx, 1, -1);
     CGContextSetAllowsFontSmoothing(ctx, false);
     CGContextSetShouldAntialias(ctx, true);
-    LayerTreePainter::paint(tree, ctx, rect, scale, effects);
+    LayerTreePainter::paint(tree, ctx, rect, scale, effects, drawsEffects);
     CGImageRef image = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
     return image;

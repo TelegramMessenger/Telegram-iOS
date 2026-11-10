@@ -280,7 +280,7 @@ final class ResolveStageRetryTests: StateSyncTestCase {
         XCTAssertEqual(storeMessage.threadId, 7)
         var state = AccountMutableState(initialState: AccountInitialState(state: self.state(pts: 100), peerIds: Set(), peerIdsRequiringLocalChatState: Set(), channelStates: [:], peerChatInfos: [:], locallyGeneratedMessageTimestamps: [:], channelsToPollExplicitely: Set()), initialPeers: [forum.id: forum], initialReferencedReplyMessageIds: ReferencedReplyMessageIds(), initialReferencedGeneralMessageIds: Set(), initialStoredMessages: Set(), initialStoredStories: [:], initialReadInboxMaxIds: [:], storedMessagesByPeerIdAndTimestamp: [:], initialSentScheduledMessageIds: Set())
         state.addMessages([storeMessage], location: .Random)
-        self.server.always(getForumTopicsByID, { _ in .result(Api.messages.ForumTopics.forumTopics(.init(flags: 0, count: 0, topics: [.forumTopicDeleted(.init(id: 7))], messages: [], chats: [], users: [], pts: 10))) })
+        self.server.always(getForumTopicsByID, { _ in .result(Api.messages.ForumTopics.forumTopicsLegacy(.init(flags: 0, count: 0, topics: [.forumTopicDeleted(.init(id: 7))], messages: [], chats: [], users: [], pts: 10))) })
 
         let _ = self.fixture.wait(resolveForumThreads(accountPeerId: StateSyncFixture.accountPeerId, postbox: self.fixture.postbox, source: .network(self.network), state: state), timeout: 5.0)
 

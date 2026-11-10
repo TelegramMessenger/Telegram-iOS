@@ -17,6 +17,7 @@ final class AgentComposerToolbarView: UIView {
         private let contentView: UIView
         private let backgroundView: UIView
         private let titleView: ImmediateTextView
+        private let effortView: ImmediateTextView
         /// At Max the chip carries a little of the slider's Max, quietly: a violet capsule with faint dust drifting
         /// inside.
         private var maxDustLayer: CAEmitterLayer?
@@ -33,11 +34,15 @@ final class AgentComposerToolbarView: UIView {
             self.titleView = ImmediateTextView()
             self.titleView.isUserInteractionEnabled = false
             self.titleView.maximumNumberOfLines = 1
+            self.effortView = ImmediateTextView()
+            self.effortView.isUserInteractionEnabled = false
+            self.effortView.maximumNumberOfLines = 1
 
             super.init(frame: frame)
 
             self.contentView.addSubview(self.backgroundView)
             self.contentView.addSubview(self.titleView)
+            self.contentView.addSubview(self.effortView)
             self.addSubview(self.contentView)
             self.isUserInteractionEnabled = false
 
@@ -67,23 +72,36 @@ final class AgentComposerToolbarView: UIView {
             self.action?(self)
         }
 
-        func update(model: String, effort: String, isMax: Bool, theme: PresentationTheme, height: CGFloat) -> CGSize {
+        /// `isAction`: the chip is a button that does something ("Add Your Key"), its title in the accent color.
+        func update(model: String, effort: String, isMax: Bool, isAction: Bool, theme: PresentationTheme, height: CGFloat) -> CGSize {
             let sideInset: CGFloat = 12.0
             let isDark = theme.overallDarkAppearance
 
-            let title = NSMutableAttributedString(string: model, font: Font.medium(15.0), textColor: theme.chat.inputPanel.primaryTextColor)
-            let effortColor: UIColor
-            if isMax {
-                effortColor = isDark ? UIColor(rgb: 0xb18cff) : UIColor(rgb: 0x7b45ff)
-            } else {
-                effortColor = theme.list.itemSecondaryTextColor
-            }
-            title.append(NSAttributedString(string: " " + effort, font: Font.medium(15.0), textColor: effortColor))
-            self.titleView.attributedText = title
-            let titleSize = self.titleView.updateLayout(CGSize(width: 240.0, height: height))
+            // A long model name ("Llama 3.3 Nemotron Super 49B") is cut short, never the effort after it.
+            let maxTextWidth: CGFloat = 200.0
 
-            let size = CGSize(width: ceil(titleSize.width) + sideInset * 2.0, height: height)
+            // A model without effort shows its name alone.
+            var effortSize = CGSize()
+            var effortSpacing: CGFloat = 0.0
+            if !effort.isEmpty {
+                let effortColor: UIColor
+                if isMax {
+                    effortColor = isDark ? UIColor(rgb: 0xb18cff) : UIColor(rgb: 0x7b45ff)
+                } else {
+                    effortColor = theme.list.itemSecondaryTextColor
+                }
+                self.effortView.attributedText = NSAttributedString(string: effort, font: Font.medium(15.0), textColor: effortColor)
+                effortSize = self.effortView.updateLayout(CGSize(width: maxTextWidth, height: height))
+                effortSpacing = 4.0
+            }
+            self.effortView.isHidden = effort.isEmpty
+
+            self.titleView.attributedText = NSAttributedString(string: model, font: Font.medium(15.0), textColor: isAction ? theme.chat.inputPanel.panelControlAccentColor : theme.chat.inputPanel.primaryTextColor)
+            let titleSize = self.titleView.updateLayout(CGSize(width: max(40.0, maxTextWidth - effortSize.width - effortSpacing), height: height))
+
+            let size = CGSize(width: ceil(titleSize.width + effortSpacing + effortSize.width) + sideInset * 2.0, height: height)
             self.titleView.frame = CGRect(origin: CGPoint(x: sideInset, y: floorToScreenPixels((height - titleSize.height) * 0.5)), size: titleSize)
+            self.effortView.frame = CGRect(origin: CGPoint(x: sideInset + titleSize.width + effortSpacing, y: floorToScreenPixels((height - effortSize.height) * 0.5)), size: effortSize)
 
             if isMax {
                 // At Max the capsule takes the violet of the Max slider instead of gray.
@@ -180,7 +198,7 @@ final class AgentComposerToolbarView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(size: CGSize, theme: PresentationTheme, glassTintColor: GlassBackgroundView.TintColor, modelTitle: String, effortTitle: String, isMax: Bool, isChipHidden: Bool, isAttachmentEnabled: Bool, transition: ContainedViewLayoutTransition) {
+    func update(size: CGSize, theme: PresentationTheme, glassTintColor: GlassBackgroundView.TintColor, modelTitle: String, effortTitle: String, isMax: Bool, isChipAction: Bool = false, isChipHidden: Bool, isAttachmentEnabled: Bool, transition: ContainedViewLayoutTransition) {
         let chipHeight: CGFloat = 34.0
 
         // Measured from the design: the attachment icon is centred 25pt from the container's left edge and the chip
@@ -200,7 +218,7 @@ final class AgentComposerToolbarView: UIView {
         }
         self.attachmentIconView.alpha = isAttachmentEnabled ? 1.0 : 0.4
 
-        let chipSize = self.chip.update(model: modelTitle, effort: effortTitle, isMax: isMax, theme: theme, height: chipHeight)
+        let chipSize = self.chip.update(model: modelTitle, effort: effortTitle, isMax: isMax, isAction: isChipAction, theme: theme, height: chipHeight)
         let chipFrame = CGRect(origin: CGPoint(x: 45.3, y: floorToScreenPixels((size.height - chipHeight) * 0.5)), size: chipSize)
         transition.updateFrame(view: self.chip, frame: chipFrame)
         transition.updateFrame(view: self.chip.button, frame: chipFrame)

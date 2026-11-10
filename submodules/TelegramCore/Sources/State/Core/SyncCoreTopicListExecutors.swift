@@ -181,12 +181,9 @@ extension AccountStateManager.Impl {
                 return network.request(Api.functions.messages.getForumTopicsByID(peer: inputPeer, topics: threadIds.map { Int32(clamping: $0) }))
                 |> map { result -> [Int64] in
                     var gone: [Int64] = []
-                    switch result {
-                    case let .forumTopics(data):
-                        for topic in data.topics {
-                            if case let .forumTopicDeleted(deleted) = topic {
-                                gone.append(Int64(deleted.id))
-                            }
+                    for topic in result.payload.topics {
+                        if case let .forumTopicDeleted(deleted) = topic {
+                            gone.append(Int64(deleted.id))
                         }
                     }
                     return gone

@@ -46,12 +46,18 @@ None of these shows up as a build error:
   listed with `top_message` 0: the server keeps its old top id as
   a `messageActionHistoryClear` service message, so the history fill's confirmation empties it.
 - `updates.getDifference` carries `pts_total_limit` from the app-config key `pts_total_limit` (default 10000; 0 or less
-  sends none, the server's off switch). Debug Settings ▸ "Difference limit" overrides it in DEBUG builds.
+  sends none, the server's off switch). Debug Settings ▸ "Difference limit" overrides it in every build.
 - The app configuration's `ios_lean_sync_core` (every build; absent or false: the old path) runs the
   `AccountStateManager` of every account `accountWithId` builds, and the notification extension's
   `standaloneStateManager`, on the Lean sync core's path (`useLeanSyncCore`; `docs/state-sync.md`, "The core path"),
-  from the next launch. Debug Settings ▸ "Lean sync core [Restart App]" overrides it in DEBUG builds (Server key, On,
-  Off). Both are read in one place, `storedUseLeanSyncCore` (`LeanSyncCoreSwitch.swift`).
+  from the next launch. Debug Settings ▸ "Lean sync core [Restart App]" overrides it in every build (Server key, On,
+  Off) for every account: the override is the app's (`LeanSyncCoreSettings`, account manager shared data, as the network
+  engine's switch), so Clear Database keeps it. A store without a configuration (after Clear Database; a login, whose
+  record keeps its id) opens on the key the account's last confirmed configuration had, which the main app keeps in the
+  account manager too (`LeanSyncCoreServerKeys`, false as well), else on the newest any account got. A login asks
+  `help.getAppConfig` once before authorization (the server answers it unauthenticated) and records its key for the
+  new account, so a new install's first launch follows the server too (`recordLoginLeanSyncCoreKey`). All of it is
+  resolved in one place, `storedUseLeanSyncCore` (`LeanSyncCoreSwitch.swift`).
 - **On the core path channels are the channel machine's** (M3; `docs/state-sync.md`, "Channels are the channel
   machine's"): pushed channel updates, gap and view polls, channel resets and the extension's channel work go through
   `Sources/State/Core/SyncCoreChannelExecutors.swift`, each write guarded by its own channel's state. Code on the shared
@@ -60,6 +66,10 @@ None of these shows up as a build error:
   `applyPeerDialogs`), so a change to it reaches both paths. Likewise the chat list (M4): `ManagedChatListHoles` hands
   its views' holes to the chat-list machine (`SyncCoreChatListExecutors.swift`) instead of `fetchChatListHole`; the
   page's write is shared (`writeFetchedChatListPage`), without channel states on the core path.
+- **Every change to state sync runs `Make.py test --suite sync`** (a change under `Sources/State/`,
+  `TelegramCore/SyncCore/`, `Tests/StateSync/` or `third-party/lean-runtime/`): both TelegramCore targets below, the Lean
+  core's proofs (`ModelProofsTest`; every app build checks them too) and `#guard`s, and the runtime's tests, in one
+  run. No CI job runs the suite.
 - **Behaviour is pinned by `Tests/StateSync`** in `//submodules/TelegramCore:TelegramCoreTests`, and on the core path in
   `:TelegramCoreTestsLeanSyncCore` (the same tests with `LEAN_SYNC_CORE=1`; a change to either path runs both, the core
   target by `docs/superpowers/plans/2026-10-27-lean-sync-core-m2a/run-core-tests.sh` and, for an ordering change, 20
@@ -72,8 +82,9 @@ None of these shows up as a build error:
   flips that test in its own commit; an ordering change passes 20 consecutive runs
   (`bash docs/superpowers/plans/2026-10-14-state-sync-foundation/run-loop.sh 1 20 <outdir>`). The truth server
   (`Tests/StateSync/TruthServer`) runs random sessions against a model of the server and compares the app's Postbox
-  with it; a change to sync runs seeds 1–5000
-  (`docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh`) and compares with the last run
+  with it; a change to sync runs seeds 1–250 on the path it changes (one chunk, about 15 minutes) and each failing seed
+  again alone (`docs/superpowers/plans/2026-10-25-state-sync-truth-server/run-truth.sh`; no multi-hour run is a gate,
+  longer ranges are for investigations) and compares with the last run
   (`docs/state-sync.md`, "Changing state sync safely").
 
 ## Opening a channel at a post (history fill and the poll gate)
@@ -104,6 +115,14 @@ TelegramCore around it. Four rules keep the critical path at one `messages.getHi
   stored message** (F-1, `docs/state-sync.md` rule 31): a thread's fill, the pinned list or a reply target store
   messages newer than ones the channel missed. Any new code that creates a `ChannelState` from a dialog sets the
   anchor to the dialog's top; nothing else but in-order updates, too-long answers and fills to the top may move it.
+- **A hole added under an open chat never hides what it shows.** A channel opened from News has no anchor until a fill
+  reaches its top, so a too-long answer before that (the view's poll, a second after the open) puts its hole over the
+  open fill's messages. A loaded Postbox view does not take in a hole added after it was made; the change reaches the
+  chat as `.FillHole`, and `ChatHistoryListNode`'s `applyHole` makes a new view around what it shows, which reads the
+  hole and, with its anchor inside, was empty until the fill. Every navigation the history node makes hands its new
+  view the messages it showed (`ChatHistoryLocationInput.keptMessageIds`, Postbox's `keepingMessageIdsUnderHoles`): no
+  hole clips them, and the view still reports the hole for its fill, whose deletions and new messages then apply
+  (`ChannelTooLongOpenChatTests`, `MessageHistoryViewKeptMessagesTests`).
 
 ## Forum topics, and references that arrive late (skeletons)
 

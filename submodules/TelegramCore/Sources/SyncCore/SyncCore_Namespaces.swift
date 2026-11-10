@@ -666,7 +666,7 @@ public struct PreferencesKeys {
         return key
     }
     
-    /// `StateSyncDebugSettings`: Debug Settings for state sync, honoured only in DEBUG builds.
+    /// `StateSyncDebugSettings`: Debug Settings for state sync (the account's).
     public static let stateSyncDebugSettings: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: PreferencesKeyValues.stateSyncDebugSettings.rawValue)
@@ -687,6 +687,8 @@ private enum SharedDataKeyValues: Int32 {
     case deviceContacts = 11
     case networkEngineSettings = 12
     case networkEngineState = 13
+    case leanSyncCoreSettings = 14
+    case leanSyncCoreServerKeys = 15
 }
 
 public struct SharedDataKeys {
@@ -759,6 +761,20 @@ public struct SharedDataKeys {
     public static let networkEngineState: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: SharedDataKeyValues.networkEngineState.rawValue)
+        return key
+    }()
+
+    /// `LeanSyncCoreSettings`: Debug Settings' Lean sync core override, the app's.
+    public static let leanSyncCoreSettings: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: SharedDataKeyValues.leanSyncCoreSettings.rawValue)
+        return key
+    }()
+
+    /// `LeanSyncCoreServerKeys`: `ios_lean_sync_core` as each account last got it, for a store without a configuration.
+    public static let leanSyncCoreServerKeys: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: SharedDataKeyValues.leanSyncCoreServerKeys.rawValue)
         return key
     }()
 }

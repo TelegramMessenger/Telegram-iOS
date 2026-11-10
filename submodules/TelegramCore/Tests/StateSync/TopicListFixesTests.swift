@@ -136,8 +136,8 @@ final class TopicListFixesTests: StateSyncTestCase {
             users: users,
             state: StateSyncApi.state(pts: 101, qts: 5, date: self.baseDate + 1, seq: 10)
         )) })
-        let topics: Api.messages.ForumTopics = .forumTopics(.init(flags: 0, count: 1, topics: [StateSyncApi.forumTopic(id: 1, peer: StateSyncApi.peerUser(205), title: "General", topMessage: 40)], messages: [storyPost], chats: [forum], users: users, pts: 60))
-        self.server.always("messages.getForumTopics", { _ in .result(topics) })
+        let topics: Api.messages.ForumTopics = .forumTopicsLegacy(.init(flags: 0, count: 1, topics: [StateSyncApi.forumTopic(id: 1, peer: StateSyncApi.peerUser(205), title: "General", topMessage: 40)], messages: [storyPost], chats: [forum], users: users, pts: 60))
+        self.server.always("messages.getForumTopicsLegacy", { _ in .result(topics) })
         self.server.always("messages.getForumTopicsByID", { _ in .result(topics) })
         self.server.always(Name.getChannelDifference, { _ in .result(StateSyncApi.channelDifferenceEmpty(pts: 60)) })
         // Story 9 is gone: the answer leaves it out.
@@ -145,7 +145,7 @@ final class TopicListFixesTests: StateSyncTestCase {
 
         self.fixture.resetStateManager()
         self.fixture.eventually(timeout: 10.0) {
-            return self.server.requestNames.contains("messages.getForumTopics")
+            return self.server.requestNames.contains("messages.getForumTopicsLegacy")
         }
         let deadline = Date().addingTimeInterval(5.0)
         while Date() < deadline && (self.fixture.transaction { $0.getStory(id: storyId) } ?? nil) == nil {

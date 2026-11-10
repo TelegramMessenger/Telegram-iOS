@@ -55,6 +55,18 @@ const wr::Limits& testLimits() {
     return g_limits;
 }
 
+wr::Limits strictWithoutPaintCount() {
+    wr::Limits limits = wr::Limits::strict();
+    limits.countsPaint = false;
+    return limits;
+}
+
+wr::Limits strictWithoutNodeCap() {
+    wr::Limits limits = wr::Limits::strict();
+    limits.documentNodes = 0;
+    return limits;
+}
+
 ScopedCpuLimits::ScopedCpuLimits(const wr::CpuLimits& limits) : m_previous(g_cpuLimits) {
     g_cpuLimits = limits;
 }

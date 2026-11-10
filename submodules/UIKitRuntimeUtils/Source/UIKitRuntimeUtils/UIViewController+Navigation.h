@@ -78,6 +78,11 @@ typedef NS_OPTIONS(NSUInteger, UIResponderDisableAutomaticKeyboardHandling) {
 @property (nonatomic) UIResponderDisableAutomaticKeyboardHandling disableAutomaticKeyboardHandling;
 
 @property (nonatomic, copy) BOOL (^_Nullable interactiveTransitionGestureRecognizerTest)(CGPoint);
+/// Whether the view takes the horizontal drag of the touch under way at a point (in its own coordinates) for itself: a
+/// message widget's press that claims horizontal drags, before its own recognizer has decided the touch's direction. A
+/// list's scroll pan asks it when about to begin on a move that is mostly sideways, and stays off the touch on true
+/// (`CoreVirtualListView.scrollPanShouldBegin`). Answers about a touch already under way and never starts anything.
+@property (nonatomic, copy) BOOL (^_Nullable takesHorizontalDragTest)(CGPoint);
 
 - (void)input_setInputAccessoryHeightProvider:(CGFloat (^_Nullable)())block;
 - (CGFloat)input_getInputAccessoryHeight;

@@ -40,7 +40,7 @@ private enum ChatListForumApi {
 
     /// Answer to `messages.getForumTopicsByID`.
     static func forumTopics(_ topics: [Api.ForumTopic], pts: Int32) -> Api.messages.ForumTopics {
-        return .forumTopics(.init(flags: 0, count: Int32(topics.count), topics: topics, messages: [], chats: [], users: [], pts: pts))
+        return .forumTopicsLegacy(.init(flags: 0, count: Int32(topics.count), topics: topics, messages: [], chats: [], users: [], pts: pts))
     }
 }
 
