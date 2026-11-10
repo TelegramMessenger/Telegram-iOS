@@ -1797,6 +1797,7 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
     // were in flight is stored as its edit (owner decision 2026-10-25).
     let topMessages = fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: fetchedChats.storeMessages, logTag: "State", logPrefix: "chat list hole fill, top messages"), since: fetchStartedAt, logTag: "State", logPrefix: "chat list hole fill, top messages")
     let _ = transaction.addMessages(topMessages, location: .UpperHistoryBlock)
+    refreshStoredForumTopics(transaction: transaction, topics: fetchedChats.forumTopics, messages: topMessages)
     let _ = transaction.addMessages(fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: additionalMessages, logTag: "State", logPrefix: "chat list hole fill, reply targets"), since: fetchStartedAt, logTag: "State", logPrefix: "chat list hole fill, reply targets"), location: .Random)
     // The stored messages above a private chat's or basic group's top stay (this fill moves no pts, so one may
     // have arrived while the page was in flight; owner, 2026-10-24), but under a hole, which the top's

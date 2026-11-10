@@ -124,6 +124,9 @@ enum AccountStateMutationOperation {
     case AddPeerLiveTypingDraftStop(peerAndThreadId: PeerAndThreadId, randomId: Int64, timestamp: Int32)
     case UpdatePinnedItemIds(PeerGroupId, AccountStateUpdatePinnedItemIdsOperation)
     case UpdatePinnedSavedItemIds(AccountStateUpdatePinnedItemIdsOperation)
+    /// An answer's `topics` applied to the stored topics (`refreshStoredForumTopics`): the messages and the one chat the
+    /// answer is about, when it is one chat's, say whose topic a deleted one was.
+    case RefreshStoredForumTopics([Api.ForumTopic], [StoreMessage], PeerId?)
     case UpdatePinnedTopic(peerId: PeerId, threadId: Int64, isPinned: Bool)
     case UpdatePinnedTopicOrder(peerId: PeerId, threadIds: [Int64])
     case EditForumTopic(peerId: PeerId, threadId: Int64, components: [TelegramMediaActionType.ForumTopicEditComponent])
@@ -139,6 +142,8 @@ enum AccountStateMutationOperation {
     case UpdateLangPack(String, Api.LangPackDifference?)
     case UpdateMinAvailableMessage(MessageId)
     case UpdatePeerChatInclusion(peerId: PeerId, groupId: PeerGroupId, changedGroup: Bool)
+    case RaiseChatListMinTimestamp(peerId: PeerId, timestamp: Int32)
+    case RestoreChatListMinTimestamp(peerId: PeerId)
     case UpdateTheme(TelegramTheme)
     case SyncChatListFilters
     case UpdateChatListFilterOrder(order: [Int32])
@@ -365,6 +370,14 @@ struct AccountMutableState {
     mutating func addAnswerForumTopics(_ topics: [Api.ForumTopic]?) {
         self.answerForumTopics.merge(threadDataOfFullForumTopics(topics), uniquingKeysWith: { _, rhs in rhs })
     }
+
+    /// Applies the `topics` an answer carries to the topics already stored, deleted ones included
+    /// (`.RefreshStoredForumTopics`); `peerId` is the chat the answer is about when it is one chat's.
+    mutating func addRefreshStoredForumTopics(_ topics: [Api.ForumTopic]?, messages: [StoreMessage], peerId: PeerId?) {
+        if let topics, !topics.isEmpty {
+            self.addOperation(.RefreshStoredForumTopics(topics, messages, peerId))
+        }
+    }
     
     mutating func addPreCachedResource(_ resource: MediaResource, data: Data) {
         self.preCachedResources.append((resource, data))
@@ -585,6 +598,17 @@ struct AccountMutableState {
     
     mutating func updatePeerChatInclusion(peerId: PeerId, groupId: PeerGroupId, changedGroup: Bool) {
         self.addOperation(.UpdatePeerChatInclusion(peerId: peerId, groupId: groupId, changedGroup: changedGroup))
+    }
+
+    /// Sorts a channel's dialog at `timestamp`, the date of the message an `updateChannelTooLong` stood for, until the
+    /// channel's reset (or a poll) is replayed and `restoreChatListMinTimestamp` puts its join date back.
+    mutating func raiseChatListMinTimestamp(peerId: PeerId, timestamp: Int32) {
+        self.addOperation(.RaiseChatListMinTimestamp(peerId: peerId, timestamp: timestamp))
+    }
+
+    /// Puts a channel's chat-list minimum timestamp back to its join date after `raiseChatListMinTimestamp`.
+    mutating func restoreChatListMinTimestamp(peerId: PeerId) {
+        self.addOperation(.RestoreChatListMinTimestamp(peerId: peerId))
     }
             
     mutating func updateTheme(_ theme: TelegramTheme) {
@@ -811,7 +835,7 @@ struct AccountMutableState {
     
     mutating func addOperation(_ operation: AccountStateMutationOperation) {
         switch operation {
-        case .DeleteMessages, .DeleteMessagesWithGlobalIds, .EditMessage, .UpsertEphemeralReplacement, .DeleteEphemeralMessages, .UpdateMessagePoll, .UpdateMessageReactions, .UpdateMedia, .ReadOutbox, .MergePeerPresences, .UpdateSecretChat, .AddSecretMessages, .ReadSecretOutbox, .AddPeerInputActivity, .AddPeerLiveTypingDraftUpdate, .AddPeerLiveTypingDraftStop, .UpdateCachedPeerData, .UpdatePinnedItemIds, .UpdatePinnedSavedItemIds, .UpdatePinnedTopic, .UpdatePinnedTopicOrder, .EditForumTopic, .ReadMessageContents, .UpdateMessageImpressionCount, .UpdateInstalledStickerPacks, .UpdateRecentGifs, .UpdateChatInputState, .UpdateCall, .AddCallSignalingData, .UpdateLangPack, .UpdateMinAvailableMessage, .UpdatePeerChatUnreadMark, .UpdatePeerChatInclusion, .UpdateTheme, .UpdateWallpaper, .SyncChatListFilters, .UpdateChatListFilterOrder, .UpdateChatListFilter, .UpdateReadThread, .UpdateGroupCallParticipants, .UpdateGroupCall, .UpdateGroupCallChainBlocks, .UpdateGroupCallMessage, .UpdateGroupCallOpaqueMessage, .UpdateMessagesPinned, .UpdateAutoremoveTimeout, .UpdateAttachMenuBots, .UpdateAudioTranscription, .UpdateConfig, .UpdateMessageWidgetData, .UpdateExtendedMedia, .ResetForumTopic, .UpdateStory, .UpdateReadStories, .UpdateStoryStealthMode, .UpdateStorySentReaction, .UpdateNewAuthorization, .UpdateNewBotConnection, .UpdateWebBrowserSettings, .UpdateWebBrowserException, .UpdateStarsBalance, .UpdateStarsRevenueStatus, .UpdateStarsReactionsDefaultPrivacy, .ReportMessageDelivery, .UpdateMonoForumNoPaidException, .UpdateReadFeed, .UpdateStarGiftAuctionState, .UpdateStarGiftAuctionMyState, .UpdateEmojiGameInfo, .UpdateWalletState, .UpdateAgentSettings, .UpdateWalletTransfer, .UpdateWalletTonConnectEvent:
+        case .DeleteMessages, .DeleteMessagesWithGlobalIds, .EditMessage, .UpsertEphemeralReplacement, .DeleteEphemeralMessages, .UpdateMessagePoll, .UpdateMessageReactions, .UpdateMedia, .ReadOutbox, .MergePeerPresences, .UpdateSecretChat, .AddSecretMessages, .ReadSecretOutbox, .AddPeerInputActivity, .AddPeerLiveTypingDraftUpdate, .AddPeerLiveTypingDraftStop, .UpdateCachedPeerData, .UpdatePinnedItemIds, .UpdatePinnedSavedItemIds, .RefreshStoredForumTopics, .EditForumTopic, .UpdatePinnedTopic, .UpdatePinnedTopicOrder, .ReadMessageContents, .UpdateMessageImpressionCount, .UpdateInstalledStickerPacks, .UpdateRecentGifs, .UpdateChatInputState, .UpdateCall, .AddCallSignalingData, .UpdateLangPack, .UpdateMinAvailableMessage, .UpdatePeerChatUnreadMark, .UpdatePeerChatInclusion, .RaiseChatListMinTimestamp, .RestoreChatListMinTimestamp, .UpdateTheme, .UpdateWallpaper, .SyncChatListFilters, .UpdateChatListFilterOrder, .UpdateChatListFilter, .UpdateReadThread, .UpdateGroupCallParticipants, .UpdateGroupCall, .UpdateGroupCallChainBlocks, .UpdateGroupCallMessage, .UpdateGroupCallOpaqueMessage, .UpdateMessagesPinned, .UpdateAutoremoveTimeout, .UpdateAttachMenuBots, .UpdateAudioTranscription, .UpdateConfig, .UpdateMessageWidgetData, .UpdateExtendedMedia, .ResetForumTopic, .UpdateStory, .UpdateReadStories, .UpdateStoryStealthMode, .UpdateStorySentReaction, .UpdateNewAuthorization, .UpdateNewBotConnection, .UpdateWebBrowserSettings, .UpdateWebBrowserException, .UpdateStarsBalance, .UpdateStarsRevenueStatus, .UpdateStarsReactionsDefaultPrivacy, .ReportMessageDelivery, .UpdateMonoForumNoPaidException, .UpdateReadFeed, .UpdateStarGiftAuctionState, .UpdateStarGiftAuctionMyState, .UpdateEmojiGameInfo, .UpdateWalletState, .UpdateAgentSettings, .UpdateWalletTransfer, .UpdateWalletTonConnectEvent:
                 break
             case let .AddMessages(messages, location):
                 for message in messages {

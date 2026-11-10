@@ -423,6 +423,10 @@ final class ReplayContext {
                     self.applyUpdateMinAvailableMessage(id)
                 case let .UpdatePeerChatInclusion(peerId, groupId, changedGroup):
                     self.applyUpdatePeerChatInclusion(peerId, groupId, changedGroup)
+                case let .RaiseChatListMinTimestamp(peerId, timestamp):
+                    self.applyRaiseChatListMinTimestamp(peerId, timestamp)
+                case let .RestoreChatListMinTimestamp(peerId):
+                    self.applyRestoreChatListMinTimestamp(peerId)
                 case let .EditMessage(id, message):
                     self.applyEditMessage(id, message)
                 case let .UpdateMessagePoll(pollId, apiPoll, results):
@@ -485,6 +489,8 @@ final class ReplayContext {
                     self.applyUpdatePinnedItemIds(groupId, pinnedOperation)
                 case let .UpdatePinnedSavedItemIds(pinnedOperation):
                     self.applyUpdatePinnedSavedItemIds(pinnedOperation)
+                case let .RefreshStoredForumTopics(topics, messages, peerId):
+                    refreshStoredForumTopics(transaction: transaction, topics: topics, messages: messages, peerId: peerId)
                 case let .UpdatePinnedTopic(peerId, threadId, isPinned):
                     self.applyUpdatePinnedTopic(peerId, threadId, isPinned)
                 case let .UpdatePinnedTopicOrder(peerId, threadIds):

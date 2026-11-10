@@ -1072,6 +1072,11 @@ func resolveMissingPeerChatInfos(accountPeerId: PeerId, network: Network, state:
                             updatedState.addMessages([message], location: topMessageIds.contains(id) ? .UpperHistoryBlock : .Random)
                         }
                     }
+                    // `resolveForumThreads` has run: the full topics the answer carries are stored with the messages.
+                    for (topicId, data) in threadDataOfFullForumTopics(peerDialogsData.topics) {
+                        updatedState.operations.append(.ResetForumTopic(topicId: topicId, data: data, pts: nil))
+                    }
+                    updatedState.addRefreshStoredForumTopics(peerDialogsData.topics, messages: storeMessages, peerId: nil)
             }
             return (updatedState, hadError)
         }
@@ -1146,4 +1151,53 @@ func threadDataOfFullForumTopics(_ topics: [Api.ForumTopic]?) -> [PeerAndBoundTh
         result[PeerAndBoundThreadId(peerId: forumTopicData.peer.peerId, threadId: Int64(forumTopicData.id))] = storeMessageHistoryThreadData(forumTopic: forumTopicData)
     }
     return result
+}
+
+/// The `topics` an answer carries applied to the topics already stored (`.RefreshStoredForumTopics`, the chat list's
+/// page writes): a stored topic takes the answer's title (kept when `title_missing`, flags.7), icon, ownership, date,
+/// author, closed and hidden, full or `short` (flags.5), and keeps its read marks, counters and notification settings,
+/// which the replay's messages and read updates maintain. A topic not stored is left to `resolveForumThreads`
+/// (`threadDataOfFullForumTopics`). A deleted topic, which names no chat, drops the stored info of its chat: `peerId`
+/// when the answer is one chat's, else the one chat the answer's messages and topics give that id.
+func refreshStoredForumTopics(transaction: Transaction, topics: [Api.ForumTopic], messages: [StoreMessage], peerId: PeerId? = nil) {
+    var peersByThreadId: [Int32: Set<PeerId>] = [:]
+    for message in messages {
+        if let threadId = message.threadId, let id = Int32(exactly: threadId) {
+            peersByThreadId[id, default: []].insert(message.id.peerId)
+        }
+    }
+    for topic in topics {
+        if case let .forumTopic(data) = topic {
+            peersByThreadId[data.id, default: []].insert(data.peer.peerId)
+        }
+    }
+    for topic in topics {
+        switch topic {
+        case let .forumTopic(data):
+            let topicPeerId = data.peer.peerId
+            let threadId = Int64(data.id)
+            guard let stored = transaction.getMessageHistoryThreadInfo(peerId: topicPeerId, threadId: threadId)?.data.get(MessageHistoryThreadData.self) else {
+                continue
+            }
+            var updated = stored
+            updated.creationDate = data.date
+            updated.isOwnedByMe = (data.flags & (1 << 1)) != 0
+            updated.author = data.fromId.peerId
+            updated.info = EngineMessageHistoryThread.Info(
+                title: (data.flags & (1 << 7)) != 0 ? stored.info.title : data.title,
+                icon: data.iconEmojiId == 0 ? nil : data.iconEmojiId,
+                iconColor: data.iconColor
+            )
+            updated.isClosed = (data.flags & (1 << 2)) != 0
+            updated.isHidden = (data.flags & (1 << 6)) != 0
+            if updated != stored, let entry = StoredMessageHistoryThreadInfo(updated) {
+                transaction.setMessageHistoryThreadInfo(peerId: topicPeerId, threadId: threadId, info: entry)
+            }
+        case let .forumTopicDeleted(data):
+            let candidates = peersByThreadId[data.id]
+            if let chatPeerId = peerId ?? (candidates?.count == 1 ? candidates?.first : nil) {
+                transaction.setMessageHistoryThreadInfo(peerId: chatPeerId, threadId: Int64(data.id), info: nil)
+            }
+        }
+    }
 }

@@ -138,7 +138,9 @@ A cold topic shows its messages after one round trip (`getReplies`).
 - **Sync answers carry their topics too** (`topics` of a difference, a channel difference, `messages.dialogs` and
   `peerDialogs`): `resolveForumThreads` takes a missing topic from there instead of `getForumTopicsByID`
   (`answerForumTopics`, `FetchedChatList.answerThreadInfos`). Only a full topic stands in: a `short` one has no top
-  message, read marks or counters, so it is requested as before (`threadDataOfFullForumTopics`).
+  message, read marks or counters, so it is requested as before (`threadDataOfFullForumTopics`). Every carried topic
+  also refreshes a stored one's title, icon and flags, never its counters, and a deleted one drops its stored info
+  (`refreshStoredForumTopics`, `.RefreshStoredForumTopics`).
 - **Forum fills store the reply targets they fetch** (the topics branch of `withResolvedAssociatedMessages`).
 - **Messages waiting for references that arrive after the store are registered** in
   `AccountViewTracker.pendingMessageReferences`.

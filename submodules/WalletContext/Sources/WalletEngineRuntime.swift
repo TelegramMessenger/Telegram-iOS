@@ -1762,6 +1762,25 @@ extension WalletEngineRuntime {
         return value
     }
 
+    func widgetWalletStateInit(address: String) async throws -> Data {
+        try await self.withFfi {
+            guard let descriptor = self.descriptor, walletEngineAddressesEqual(descriptor.address, address) else { throw WalletContext.WalletError.unavailable }
+            let account = try self.lifecycle.tonConnectAccount(descriptor: descriptor)
+            guard walletEngineAddressesEqual(account.address, address), let data = Data(base64Encoded: account.walletStateInit), !data.isEmpty else { throw WalletContext.WalletError.unavailable }
+            return data
+        }
+    }
+
+    func signWidgetData(_ payload: TonConnectSignDataPayload, domain: String, timestamp: UInt64, address: String) async throws -> TonConnectSignedData {
+        try await self.withFfi {
+            try await self.ensureKeyRotationAllowsSigning()
+            guard let descriptor = self.descriptor, walletEngineAddressesEqual(descriptor.address, address) else { throw WalletContext.WalletError.unavailable }
+            let signed = try await self.lifecycle.signTonConnectData(request: TonConnectSignDataSignRequest(descriptor: descriptor, request: payload.engineRequest, domain: domain, timestamp: timestamp))
+            guard self.descriptor == descriptor, signed.signature.count == 64, signed.publicKey.count == 32 else { throw WalletContext.WalletError.unavailable }
+            return signed
+        }
+    }
+
     func signTonConnectData(_ payload: TonConnectSignDataPayload, domain: String, timestamp: UInt64, wallet: TonConnectWalletIdentity, beforeSigning: @escaping @Sendable () throws -> Void = {}) async throws -> TonConnectSignedData {
         try await self.withFfi(beforeSigning: beforeSigning) {
             try await self.ensureKeyRotationAllowsSigning()

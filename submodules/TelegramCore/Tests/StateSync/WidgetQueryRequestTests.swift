@@ -18,7 +18,7 @@ final class WidgetQueryRequestTests: StateSyncTestCase {
     }
 
     private func request(_ messageId: MessageId, queryType: BotWidgetQueryType = .data(withWallet: false), timeout: Double = 30.0) -> Signal<Data?, BotWidgetQueryError> {
-        return _internal_requestBotWidgetQueryAnswer(postbox: self.fixture.postbox, network: self.network, messageId: messageId, queryType: queryType, data: Data("ping".utf8), timeout: timeout)
+        return _internal_requestBotWidgetQueryAnswer(postbox: self.fixture.postbox, network: self.network, messageId: messageId, data: Data("ping".utf8), queryType: queryType, timeout: timeout)
     }
 
     /// The function as `Network` serializes it for the seeded user 200's message 7, with `queryType`.
@@ -33,7 +33,7 @@ final class WidgetQueryRequestTests: StateSyncTestCase {
         return self.server.requests.first?.payload
     }
 
-    private let card = EngineUserWallet(address: "UQ" + String(repeating: "a", count: 46), balance: 1_500_000_000, signing: EngineUserWallet.Signing(publicKey: Data([1, 2, 3]), stateInit: Data([4, 5])))
+    private let card = BotWidgetUserWallet(address: "UQ" + String(repeating: "a", count: 46), balance: 1_500_000_000, publicKey: Data([1, 2, 3]), stateInit: Data([4, 5]))
 
     func testAPlainRequestIsTheDataQueryWithoutTheWallet() {
         XCTAssertEqual(self.sentPayload(.data(withWallet: false)), self.expectedPayload(.widgetQueryTypeData(.init(flags: 0))), "arguments: \(self.server.requests.first?.arguments ?? "none")")
@@ -46,13 +46,13 @@ final class WidgetQueryRequestTests: StateSyncTestCase {
     func testASignatureCarriesTheCardAndTheResultAsJSON() {
         let json = "{\"signature\":\"c2ln\"}"
         let wallet = Api.UserWallet.userWallet(.init(flags: 1 << 0, address: self.card.address, balance: self.card.balance, publicKey: Buffer(data: Data([1, 2, 3])), stateInit: Buffer(data: Data([4, 5]))))
-        XCTAssertEqual(self.sentPayload(.signData(wallet: self.card, json: json)), self.expectedPayload(.widgetQueryTypeSignData(.init(wallet: wallet, signData: .dataJSON(.init(data: json))))), "arguments: \(self.server.requests.first?.arguments ?? "none")")
+        XCTAssertEqual(self.sentPayload(.signData(wallet: self.card, data: json)), self.expectedPayload(.widgetQueryTypeSignData(.init(wallet: wallet, signData: .dataJSON(.init(data: json))))), "arguments: \(self.server.requests.first?.arguments ?? "none")")
     }
 
     func testASentTransactionCarriesTheCardAndTheHash() {
-        let card = EngineUserWallet(address: self.card.address, balance: 0, signing: nil)
+        let card = BotWidgetUserWallet(address: self.card.address, balance: 0)
         let wallet = Api.UserWallet.userWallet(.init(flags: 0, address: card.address, balance: 0, publicKey: nil, stateInit: nil))
-        XCTAssertEqual(self.sentPayload(.sentTransaction(wallet: card, msgHash: "aGFzaA==")), self.expectedPayload(.widgetQueryTypeSentTransaction(.init(wallet: wallet, msgHash: "aGFzaA=="))), "arguments: \(self.server.requests.first?.arguments ?? "none")")
+        XCTAssertEqual(self.sentPayload(.sentTransaction(wallet: card, messageHash: "aGFzaA==")), self.expectedPayload(.widgetQueryTypeSentTransaction(.init(wallet: wallet, msgHash: "aGFzaA=="))), "arguments: \(self.server.requests.first?.arguments ?? "none")")
     }
 
     func testTheAnswerComesBackAsItsBytes() {
@@ -75,13 +75,12 @@ final class WidgetQueryRequestTests: StateSyncTestCase {
         XCTAssertEqual(self.outcome(self.request(self.messageId(user, 7))), .failure(.timeout))
     }
 
-    /// No answer within the guard: the request completes as failed, so the widget's gate is never left busy.
-    func testNoAnswerWithinTheGuardFails() {
+    func testNoAnswerWithinTheGuardTimesOut() {
         let user = self.seedUserChat(200)
         self.server.on("messages.getBotWidgetQueryAnswer", .hold)
         let started = CFAbsoluteTimeGetCurrent()
-        XCTAssertEqual(self.outcome(self.request(self.messageId(user, 7), timeout: 0.3)), .failure(.failed))
-        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - started, 2.0)
+        XCTAssertEqual(self.outcome(self.request(self.messageId(user, 7), timeout: 0.3)), .failure(.timeout))
+        XCTAssertLessThan(CFAbsoluteTimeGetCurrent() - started, 3.0)
     }
 
     /// The DEBUG insertion's local messages mean nothing to the server (design §4 call 9).

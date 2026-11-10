@@ -136,19 +136,25 @@ func resetChannels(accountPeerId: PeerId, postbox: Postbox, network: Network, pe
         }
     }
     |> mapToSignal { result, sentAt -> Signal<AccountMutableState, NoError> in
-        return applyPeerDialogs(accountPeerId: accountPeerId, postbox: postbox, network: network, result: result, sentAt: sentAt, state: state)
+        // Answered or not, a reset ends what `.RaiseChatListMinTimestamp` raised for its channels (the old path's raise).
+        var updatedState = state
+        for peer in peers {
+            updatedState.restoreChatListMinTimestamp(peerId: peer.id)
+        }
+        return applyPeerDialogs(accountPeerId: accountPeerId, postbox: postbox, network: network, result: result, sentAt: sentAt, state: updatedState, requestedPeerId: peers.count == 1 ? peers.first?.id : nil)
     }
 }
 
 /// A channel reset's answer (`messages.getPeerDialogs`; nil: it failed) applied to `state`: each dialog's read state,
 /// tag summaries, pts with `invalidatedPts` at it, notification settings and inclusion, its top messages above a hole,
-/// then the forum topics and what the messages reference. `resetChannels`, and the core path's reset commits. The top
+/// then the forum topics and what the messages reference; the answer's `topics` refresh the stored ones
+/// (`.RefreshStoredForumTopics`). `resetChannels`, and the core path's reset commits. The top
 /// messages go through the record of recent deletions and edits (`fetchedMessagesWithoutRecentDeletions`,
 /// `fetchedMessagesWithRecentEdits`, since `sentAt`, when the request went out), as the account reset's do (the owner's
 /// ruling on M6b's P1: a message the app deleted while the reset was in flight is not stored again).
-func applyPeerDialogs(accountPeerId: PeerId, postbox: Postbox, network: Network, result: Api.messages.PeerDialogs?, sentAt: Double, state: AccountMutableState, references: SyncReferencePolicy = .inline) -> Signal<AccountMutableState, NoError> {
+func applyPeerDialogs(accountPeerId: PeerId, postbox: Postbox, network: Network, result: Api.messages.PeerDialogs?, sentAt: Double, state: AccountMutableState, references: SyncReferencePolicy = .inline, requestedPeerId: PeerId? = nil) -> Signal<AccountMutableState, NoError> {
     return postbox.transaction { transaction -> (AccountMutableState, Set<PeerId>) in
-        return applyPeerDialogsContent(accountPeerId: accountPeerId, result: result, state: state, storable: { messages in
+        return applyPeerDialogsContent(accountPeerId: accountPeerId, result: result, state: state, requestedPeerId: requestedPeerId, storable: { messages in
             let notDeleted = fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: messages, logTag: "State", logPrefix: "channel reset, top messages")
             return fetchedMessagesWithRecentEdits(transaction: transaction, messages: notDeleted, since: sentAt, logTag: "State", logPrefix: "channel reset, top messages")
         })
@@ -159,7 +165,7 @@ func applyPeerDialogs(accountPeerId: PeerId, postbox: Postbox, network: Network,
 }
 
 /// `applyPeerDialogs`' synchronous part, its top messages through `storable`.
-private func applyPeerDialogsContent(accountPeerId: PeerId, result: Api.messages.PeerDialogs?, state: AccountMutableState, storable: ([StoreMessage]) -> [StoreMessage]) -> (AccountMutableState, Set<PeerId>) {
+private func applyPeerDialogsContent(accountPeerId: PeerId, result: Api.messages.PeerDialogs?, state: AccountMutableState, requestedPeerId: PeerId?, storable: ([StoreMessage]) -> [StoreMessage]) -> (AccountMutableState, Set<PeerId>) {
     var updatedState = state
     
     var dialogsChats: [Api.Chat] = []
@@ -290,6 +296,9 @@ private func applyPeerDialogsContent(accountPeerId: PeerId, result: Api.messages
     }
     
     updatedState.addMessages(storable(storeMessages), location: .UpperHistoryBlock)
+    if case let .peerDialogs(peerDialogsData)? = result {
+        updatedState.addRefreshStoredForumTopics(peerDialogsData.topics, messages: storeMessages, peerId: resetForumTopics.count == 1 ? resetForumTopics.first : resetForumTopics.isEmpty ? requestedPeerId : nil)
+    }
     
     for (peerId, peerReadStates) in readStates {
         for (namespace, state) in peerReadStates {
@@ -426,7 +435,10 @@ func pollChannel(accountPeerId: PeerId, postbox: Postbox, network: Network, peer
             guard let difference = difference else {
                 return .single(.channelUnavailable(state))
             }
-            return applyChannelDifference(accountPeerId: accountPeerId, postbox: postbox, network: network, peer: peer, difference: difference, state: state)
+            // Every answer ends what `.RaiseChatListMinTimestamp` raised for the channel (the old path's raise).
+            var updatedState = state
+            updatedState.restoreChatListMinTimestamp(peerId: peer.id)
+            return applyChannelDifference(accountPeerId: accountPeerId, postbox: postbox, network: network, peer: peer, difference: difference, state: updatedState)
         }
     } else {
         Logger.shared.log("State", "can't poll channel \(peer.id): can't create inputChannel")
@@ -436,7 +448,8 @@ func pollChannel(accountPeerId: PeerId, postbox: Postbox, network: Network, peer
 
 /// A getChannelDifference answer for `peer` applied to `state` (`pollChannel`, and the core path's channel difference
 /// and too-long commits): the pts, the new messages and other updates; a too-long answer's dialog pts with
-/// `invalidatedPts` at it, its messages above a hole, its read state and summaries, and the forum topics.
+/// `invalidatedPts` at it, its messages above a hole, its read state and summaries, and the forum topics; the answer's
+/// `topics` refresh the stored ones (`.RefreshStoredForumTopics`).
 func applyChannelDifference(accountPeerId: PeerId, postbox: Postbox, network: Network, peer: Peer, difference: Api.updates.ChannelDifference, state: AccountMutableState, references: SyncReferencePolicy = .inline) -> Signal<ChannelPollOutcome, NoError> {
     switch difference {
     case let .channelDifference(channelDifferenceData):
@@ -571,7 +584,8 @@ func applyChannelDifference(accountPeerId: PeerId, postbox: Postbox, network: Ne
                 break
             }
         }
-        
+        updatedState.addRefreshStoredForumTopics(channelDifferenceData.topics, messages: [], peerId: peer.id)
+
         return resolveForumThreads(accountPeerId: accountPeerId, postbox: postbox, source: .network(network), state: updatedState)
         |> mapToSignal { updatedState -> Signal<ChannelPollOutcome, NoError> in
             if references == .storeFirst {
@@ -669,6 +683,7 @@ func applyChannelDifference(accountPeerId: PeerId, postbox: Postbox, network: Ne
         } else {
             assertionFailure()
         }
+        updatedState.addRefreshStoredForumTopics(channelDifferenceTooLongData.topics, messages: [], peerId: peer.id)
         
         var resetTopicsSignals: [Signal<StateResetForumTopics, NoError>] = []
         for resetForumTopicPeerId in resetForumTopics {

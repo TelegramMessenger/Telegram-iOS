@@ -132,3 +132,5 @@ To park one:
 3. run `generate-swiftpm.sh`.
 
 Bringing one back is the reverse: its entries as the server has them, and its condition in all four places.
+
+Both API conditions are defined for TelegramCore and its tests. Generic `query:!X` wrappers are generated from the schema into Api0.swift; each appends the inner request and returns its response parser unchanged. They do not allocate schema-table objects.

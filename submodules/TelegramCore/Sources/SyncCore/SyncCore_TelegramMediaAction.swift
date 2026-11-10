@@ -325,7 +325,7 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
     case suggestedPostApprovalStatus(status: SuggestedPostApprovalStatus)
     case giftTon(currency: String, amount: Int64, cryptoCurrency: String?, cryptoAmount: Int64?, transactionId: String?)
     /// `onrampProviderName`: the on-ramp provider the grams were bought through (`onramp_provider_name`), when they were.
-    case gramTransfer(amount: Int64, peerAddress: String, transactionId: String, comment: String?, commentEncrypted: Bool, onrampProviderName: String?)
+    case gramTransfer(amount: Int64, peerAddress: String, transactionId: String, comment: String?, commentEncrypted: Bool, onrampProviderName: String? = nil)
     case suggestedPostSuccess(amount: CurrencyAmount)
     case suggestedPostRefund(SuggestedPostRefund)
     case suggestedBirthday(TelegramBirthday)

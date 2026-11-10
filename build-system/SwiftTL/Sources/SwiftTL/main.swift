@@ -66,7 +66,9 @@ do {
             schemaHash = schemaHash &* 0x100000001b3
         }
 
-        let generatedFiles = try CodeGenerator.generate(apiPrefix: apiPrefix, types: resolvedTypes, functions: resolvedFunctions, constructorOrder: constructorOrder, typeOrder: typeOrder, layout: layout, schemaHash: schemaHash)
+        var generatedFiles = try CodeGenerator.generate(apiPrefix: apiPrefix, types: resolvedTypes, functions: resolvedFunctions, constructorOrder: constructorOrder, typeOrder: typeOrder, layout: layout, schemaHash: schemaHash)
+
+        generatedFiles["Api0.swift", default: ""] += try GenericFunctionGenerator.generate(schema: data, apiPrefix: apiPrefix)
 
         for (name, fileData) in generatedFiles {
             let filePath = URL(fileURLWithPath: outputDirectoryPath).appendingPathComponent(name).path

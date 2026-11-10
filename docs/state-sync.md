@@ -894,16 +894,16 @@ the latter. `replayFinalState` runs, in order:
    `applyDeleteMessages` passes `_internal_deleteMessages` an optional, hence escaping, thread-stats callback that
    writes an accumulator through `self`.
 4. `batchContentAndDeferStateOperations`: adjacent `.AddMessages` at one location merge; scheduled and quick-reply adds
-   accumulate; any of the other 82 content operations is a barrier that emits the pending batches in the fixed order
+   accumulate; any of the other 85 content operations is a barrier that emits the pending batches in the fixed order
    AddMessages, AddScheduledMessages, AddQuickReplyMessages, then itself (so their relative order within a run is not
    kept). `.UpdateState`, `.UpdateChannelState`, `.UpdateChannelInvalidationPts` and
    `.UpdateChannelSynchronizedUntilMessage` end no batch and go into `StateAdvance`, last value per kind and channel
    (`ReplayBatchingTests`).
-5. `applyContentOperations`: 89 labels, no default. `walletTonConnectEvents(operation:)` runs first for each operation;
+5. `applyContentOperations`: 92 labels, no default. `walletTonConnectEvents(operation:)` runs first for each operation;
    then a read-state operation for a stored non-member channel (not a monoforum) is skipped (invariant 30);
-   `.UpdateAttachMenuBots` and `.UpdateWalletTonConnectEvent` do nothing; the four state labels are unreachable; the
-   other 83 call one family method: Messages 19, Settings 11, Payments 9, ReadStates 8, Calls 7, Peers 7, ChatList 6,
-   Threads 6, Stories 4, SecretChats 3, Typing 3.
+   `.UpdateAttachMenuBots` and `.UpdateWalletTonConnectEvent` do nothing; the four state labels are unreachable;
+   `.RefreshStoredForumTopics` calls `refreshStoredForumTopics`; the other 85 call one family method: Messages 19,
+   Settings 11, Payments 9, ReadStates 8, ChatList 8, Calls 7, Peers 7, Threads 6, Stories 4, SecretChats 3, Typing 3.
 6. `applyStateAdvance`, after all content: the account state (`applyUpdateState` force-casts the stored state and keeps
    the stored date and seq under `keepsStoredDate`), then every channel pts, every `invalidatedPts`, every
    `synchronizedUntilMessageId`. Channel writes create a missing `ChannelState` (pts 0 for the last two) and overwrite
@@ -1066,9 +1066,11 @@ A `differenceSlice` is replayed (its intermediate state stored) and the chain go
 the head that reads that state; all slices' events are unioned and delivered once at the chain's end
 (`testSliceChainContinuesFromIntermediateState`). `finalStateWithDifference` takes the state from `difference.state` or
 `differenceSlice.intermediateState` (`differenceEmpty` keeps pts and qts, takes date and seq), merges chats and users,
-adds every `new_message` as `.AddMessages` at `.UpperHistoryBlock` with no sequence check, adds `new_encrypted_messages`
-as one `.AddSecretMessages`, and passes `other_updates` to `finalStateWithUpdates` with `shouldResetChannels: true` and
-`updatesDate: nil`. Its snapshot goes through `initialStateWithPeerIds`, which force-unwraps the stored state (G9).
+adds every `new_message` as `.AddMessages` at `.UpperHistoryBlock` with no sequence check, keeps the full `topics` for
+`resolveForumThreads` (`addAnswerForumTopics`) and applies all of them to the stored topics
+(`.RefreshStoredForumTopics`, after the new messages), adds `new_encrypted_messages` as one `.AddSecretMessages`, and
+passes `other_updates` to `finalStateWithUpdates` with `shouldResetChannels: true` and `updatesDate: nil`. Its snapshot
+goes through `initialStateWithPeerIds`, which force-unwraps the stored state (G9).
 
 ### `differenceTooLong` and the account reset
 
@@ -1168,7 +1170,7 @@ A channel to recover whose peer is not in `updatedState.peers` is logged and ski
 ### Recovery requests
 
 `ChannelRecoveryRequests` holds `polls: [PeerId: Int32?]` (a key is a poll request; the value an `updateChannelTooLong`
-pts hint) and `gaps: Set<PeerId>`, both private. `requestPoll(_:ptsHint:)` inserts with `updateValue(_:forKey:)` only
+pts hint), `gaps: Set<PeerId>` and `lastMessageDates: [PeerId: Int32]` (layer 234's `last_msg_date`), all private. `requestPoll(_:ptsHint:)` inserts with `updateValue(_:forKey:)` only
 when the key is absent (first hint wins); `noteUnknownChannelState` is a hint-less request; `markGap` reports only a
 channel's first gap; `channelIds` is `Set(polls.keys).union(gaps)`, rebuilt per read (`ChannelRecoveryRequestsTests`).
 Sites (`grep -n 'requestPoll\|noteUnknownChannelState\|markGap' Sources/State/Sync/UpdateInterpreter*.swift`):
@@ -1182,7 +1184,21 @@ Channel pts rule (the same five updates), against `updatedState.channelStates`: 
 gapped or unknown-state updates are not applied and the poll's or reset's answer brings the content. An applied new or
 edited message gets `ChannelMessageStateVersionAttribute(pts:)`; a new one advances `synchronizedUntilMessageId`.
 `applyChannelTooLong` does nothing when a poll is already requested and skips when the channel pts of
-`UpdateInterpreter.state` (the batch's STARTING snapshot's) is >= the hint; the hint never sets the poll's pts.
+`UpdateInterpreter.state` (the batch's STARTING snapshot's) is >= the hint; the hint never sets the poll's pts. Since
+layer 234 the update can carry `last_msg_id` and `last_msg_date` (flags.1: it stood for a new message too large to
+push; also set in a difference, for the last skipped message). When the channel is to be polled (requested now or
+already) and both are present, the date is noted (`noteLastMessageDate`, the latest wins). Only the asynchronous reset
+uses it: `finalStateWithChannelRecovery` adds `.RaiseChatListMinTimestamp(date)` for each channel it hands to
+`asyncResetChannels`, so the difference's replay sorts the dialog at that date (through
+`updatePeerChatInclusionWithMinTimestamp`: it never lowers the minimum and never includes a peer that is not
+included) until the reset is replayed. Every `resetChannels` call, answered or not, and every `pollChannel` answer add
+`.RestoreChatListMinTimestamp`, which lowers a channel's minimum back to its `creationDate` (its join date, the value
+`updatePeers` keeps) when it is above it; a reset not yet replayed when the app quits runs again from its persisted
+invalidated-channel record. The push path and the inline reset store the message in the same replay and raise
+nothing; an update skipped by pts notes nothing (`ChannelTooLongLastMessageTests`). Old path only: the core path's
+difference commit passes `raisesTooLongChannels: false` and ranks the channel by its in-memory top instead
+(`syncCoreChannelTooLongTops`, "The core path"), and the shared `applyPeerDialogs`/`applyChannelDifference` restore
+nothing.
 
 Snapshots: `initialStateWithPeerIds` loads stored `ChannelState.pts` into `channelStates` and puts an active channel in
 `channelsToPollExplicitely` when it has no stored Cloud top message or is stored as a non-member.
@@ -1197,19 +1213,25 @@ that is the batch's interpreted branch. CHANNEL_PRIVATE and CHANNEL_INVALID give
 error is retried by `retryRequest` without limit (C5). A peer without an input channel gives `.noInputChannel`: no
 request, no error (`testChannelGapForAChannelWithoutAccessHashAppliesTheBatchWithoutARequest`). Only
 `.channelUnavailable` sets `hadError`, making the batch `.applyThenPoll`
-(`testChannelPollAnsweredChannelPrivateAppliesTheBatchThenPolls`).
+(`testChannelPollAnsweredChannelPrivateAppliesTheBatchThenPolls`). All three answers add
+`.RestoreChatListMinTimestamp` for the channel (Recovery requests, `applyChannelTooLong`).
 
 - `channelDifference`: channel pts := the answer's; new messages stamped with it, added at `.UpperHistoryBlock`,
-  advancing `synchronizedUntilMessageId`; `other_updates` through `pollChannel`'s own 7-case switch, not
-  `UpdateInterpreter` (D4); then `resolveForumThreads(state:)` and `resolveAssociatedStories`. The flags are bound to
+  advancing `synchronizedUntilMessageId`; `other_updates`
+  through `pollChannel`'s own 7-case switch, not
+  `UpdateInterpreter` (D4); the answer's `topics` refresh the stored topics (`.RefreshStoredForumTopics` with the
+  channel, so a deleted topic needs no message); then `resolveForumThreads(state:)` and `resolveAssociatedStories`. The flags are bound to
   `_` in all three arms: `final` is never read and a partial difference is not continued (C4).
 - `channelDifferenceEmpty`: the pts only; the state is still replayed.
 - `channelDifferenceTooLong` with a `.dialog` pts: pts and `invalidatedPts` := the dialog pts; previous-state hole; a
   topic-list reset; the top message at `.UpperHistoryBlock` (advancing `synchronizedUntilMessageId`), the rest at
-  `.Random`; read state and three tag summaries reset. Without a pts: `assertionFailure()` and `.applied` with nothing
+  `.Random`; read state and three tag summaries reset; the answer's `topics` refresh the stored topics, as above.
+  Without a pts: `assertionFailure()` and `.applied` with nothing
   applied (C8). No harness test answers `channelDifferenceTooLong`.
 
-`resetChannels` sends one `messages.getPeerDialogs`; any error gives nil, no retry, two identical catch arms (C6). Per
+`resetChannels` sends one `messages.getPeerDialogs`; any error gives nil, no retry, two identical catch arms (C6). It
+first adds `.RestoreChatListMinTimestamp` for every channel it was asked to reset, answered or not; the answer
+(`applyPeerDialogs`) refreshes the stored topics with its `topics` (with the chat when the answer has one dialog). Per
 `.dialog`: read state, tag summaries (top message non-zero), channel pts and `invalidatedPts` (the dialog pts),
 notification settings, chat inclusion, autoremove timeout, a topic-list reset (failing locally with no request for a
 channel that is neither forum nor monoforum); top messages at `.UpperHistoryBlock`; previous-state hole and
@@ -1880,7 +1902,12 @@ Requests per scenario, from the code and the harness's `requestNames`. Transacti
   flags.7). The state keeps them in `AccountMutableState.answerForumTopics` (`addAnswerForumTopics`: the difference,
   `pollChannel`'s answers, `resetChannels`' dialogs), the chat list in `FetchedChatList.answerThreadInfos`. A thread
   info `resolveForumThreads` finds missing is taken from there (a `.ResetForumTopic`, or `threadInfos`) and not
-  requested; one already stored is left as it is, as before (`AnswerForumTopicsTests`).
+  requested (`AnswerForumTopicsTests`). Every carried topic, `short` and `title_missing` ones too, then refreshes an
+  info already stored (`refreshStoredForumTopics`: title unless missing, icon, ownership, date, author, closed and
+  hidden; counters, read marks and notification settings stay), and a `forumTopicDeleted` drops the stored info of the
+  chat the answer is about, or of the one chat the answer's messages and topics give that id
+  (`ChatListForumThreadsTests`). `resolveMissingPeerChatInfos`' `peerDialogs` runs after the thread resolve, so its
+  full topics are stored directly (`.ResetForumTopic`).
 - **`pollStateUpdateCompletion`:** 1 `help.test` each time the barrier reaches the head alone; it holds the head.
 - **Launch / `reset()`:** 1 getDifference chain; without an inner state, first 1 `updates.getState` (the old path),
   or on the core path the first launch's batch (M8b: `updates.getState` and two `getDialogs`, the root's and the
@@ -2193,3 +2220,8 @@ seed gets a shrunk test before its fix. The comparison with master, and every mo
   `docs/superpowers/specs/2026-10-15-difference-too-long-design.md` (the differenceTooLong rules).
 - `docs/superpowers/plans/`: the stage plans, kept as history.
 - `docs/superpowers/plans/2026-10-14-state-sync-foundation/followups.md`: what each stage parked.
+
+The layer 234 integration keeps `updateChannelTooLong`'s last-message raise (Recovery requests) and the forum-topic
+snapshots' refresh and deletions ("Forum topics an answer carries"); topic edits are `EditForumTopic`. News and agent
+updates use their enabled Core API conditions on this branch. Generic request wrappers forward their inner response
+parser without changing sync ordering.

@@ -24,6 +24,8 @@ struct ParsedDialogs {
     let channelStates: [PeerId: Int32]
     let topMessageIds: [PeerId: MessageId]
     let storeMessages: [StoreMessage]
+    /// Every forum topic the answer carried (`topics`), for `refreshStoredForumTopics`.
+    let forumTopics: [Api.ForumTopic]
     let ttlPeriods: [PeerId: CachedPeerAutoremoveTimeout]
     let viewForumAsMessages: [PeerId: Bool]
     let inputStates: [(PeerId, Api.DraftMessage)]
@@ -214,6 +216,7 @@ private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMe
         channelStates: channelStates,
         topMessageIds: topMessageIds,
         storeMessages: storeMessages,
+        forumTopics: apiTopics ?? [],
         ttlPeriods: ttlPeriods,
         viewForumAsMessages: viewForumAsMessages,
         inputStates: inputStates,
@@ -236,6 +239,9 @@ struct FetchedChatList {
     var pollVoteTagSummaries: [PeerId: MessageHistoryTagNamespaceSummary]
     var channelStates: [PeerId: Int32]
     var storeMessages: [StoreMessage]
+    /// Every forum topic the answers carried (`topics`): the page's write refreshes the stored ones with them
+    /// (`refreshStoredForumTopics`).
+    var forumTopics: [Api.ForumTopic] = []
     /// The top message of every fetched dialog whose `top_message` is not 0: the page's own, the pinned ones and,
     /// on a `.general` page, the archived ones fetched from the folders it references. Read only by the account
     /// reset's ghost-tail rule (`storedCloudMessagesAboveTopMessages`).
@@ -470,6 +476,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                     var pollVoteTagSummaries: [PeerId: MessageHistoryTagNamespaceSummary] = [:]
                     var channelStates: [PeerId: Int32] = [:]
                     var storeMessages: [StoreMessage] = []
+                    var forumTopics: [Api.ForumTopic] = []
                     var topMessageIds: [PeerId: MessageId] = [:]
                     var answerThreadInfos: [PeerAndBoundThreadId: StoreMessageHistoryThreadData] = [:]
                     
@@ -483,6 +490,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                     pollVoteTagSummaries.merge(parsedRemoteChats.pollVoteTagSummaries, uniquingKeysWith: { _, updated in updated })
                     channelStates.merge(parsedRemoteChats.channelStates, uniquingKeysWith: { _, updated in updated })
                     storeMessages.append(contentsOf: parsedRemoteChats.storeMessages)
+                    forumTopics.append(contentsOf: parsedRemoteChats.forumTopics)
                     topMessageIds.merge(parsedRemoteChats.topMessageIds, uniquingKeysWith: { _, updated in updated })
                     answerThreadInfos.merge(parsedRemoteChats.answerThreadInfos, uniquingKeysWith: { _, updated in updated })
                     
@@ -497,6 +505,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                         pollVoteTagSummaries.merge(parsedPinnedChats.pollVoteTagSummaries, uniquingKeysWith: { _, updated in updated })
                         channelStates.merge(parsedPinnedChats.channelStates, uniquingKeysWith: { _, updated in updated })
                         storeMessages.append(contentsOf: parsedPinnedChats.storeMessages)
+                        forumTopics.append(contentsOf: parsedPinnedChats.forumTopics)
                         topMessageIds.merge(parsedPinnedChats.topMessageIds, uniquingKeysWith: { _, updated in updated })
                         answerThreadInfos.merge(parsedPinnedChats.answerThreadInfos, uniquingKeysWith: { _, updated in updated })
                     }
@@ -523,6 +532,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                         pollVoteTagSummaries.merge(folderChats.pollVoteTagSummaries, uniquingKeysWith: { _, updated in updated })
                         channelStates.merge(folderChats.channelStates, uniquingKeysWith: { _, updated in updated })
                         storeMessages.append(contentsOf: folderChats.storeMessages)
+                        forumTopics.append(contentsOf: folderChats.forumTopics)
                         // The archived dialogs are listed only in `peerGroupIds`; with their tops merged, the
                         // ghost-tail rule knows the top of one whose top message the page does not carry.
                         topMessageIds.merge(folderChats.topMessageIds, uniquingKeysWith: { _, updated in updated })
@@ -563,6 +573,7 @@ func fetchChatListAttempt(accountPeerId: PeerId, postbox: Postbox, network: Netw
                         pollVoteTagSummaries: pollVoteTagSummaries,
                         channelStates: channelStates,
                         storeMessages: storeMessages,
+                        forumTopics: forumTopics,
                         topMessageIds: topMessageIds,
                     
                         lowerNonPinnedIndex: parsedRemoteChats.lowerNonPinnedIndex,

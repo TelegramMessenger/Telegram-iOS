@@ -156,9 +156,8 @@ enum StateSyncApi {
         return .updateDeleteChannelMessages(.init(channelId: channelId, messages: messages, pts: pts, ptsCount: ptsCount))
     }
 
-    /// `updateChannelTooLong#f4e4e5a`: `pts` flags.0; never `last_msg_id`/`last_msg_date` (flags.1), which the client
-    /// does not read.
-    /// `updateChannelTooLong`: `pts` flags.0; `top` (the channel's newest message: `last_msg_id`, `last_msg_date`) flags.1.
+    /// `updateChannelTooLong#f4e4e5a`: `pts` flags.0; `top` (the channel's newest message: `last_msg_id`,
+    /// `last_msg_date`) flags.1.
     static func updateChannelTooLong(channelId: Int64, pts: Int32?, top: (id: Int32, date: Int32)? = nil) -> Api.Update {
         return .updateChannelTooLong(.init(flags: (pts != nil ? (1 << 0) : 0) | (top != nil ? (1 << 1) : 0), channelId: channelId, pts: pts, lastMsgId: top?.id, lastMsgDate: top?.date))
     }

@@ -4,20 +4,52 @@ import SwiftSignalKit
 internal import TelegramApi
 import MtProtoKit
 
-/// Why a message widget's request to its bot (`messages.getBotWidgetQueryAnswer`) has no answer (widget-sandbox v0.2,
-/// sdk-v1 §5.11): the widget's promise rejects with `TIMEOUT`, `RATE_LIMITED` or `FAILED`.
-public enum BotWidgetQueryError: Error, Equatable {
-    case timeout
-    case rateLimited
-    case failed
+public struct BotWidgetUserWallet: Equatable, Sendable {
+    public let address: String
+    public let balance: Int64
+    public let publicKey: Data?
+    public let stateInit: Data?
+
+    public init(address: String, balance: Int64) {
+        self.address = address
+        self.balance = balance
+        self.publicKey = nil
+        self.stateInit = nil
+    }
+
+    public init(address: String, balance: Int64, publicKey: Data, stateInit: Data) {
+        self.address = address
+        self.balance = balance
+        self.publicKey = publicKey
+        self.stateInit = stateInit
+    }
+
+    var apiWallet: Api.UserWallet {
+        .userWallet(.init(flags: publicKey == nil ? 0 : 1, address: address, balance: balance, publicKey: publicKey.map { Buffer(data: $0) }, stateInit: stateInit.map { Buffer(data: $0) }))
+    }
 }
 
-/// The user's wallet as the client hands it to the server with a wallet query (`userWallet`, layer 233): the wallet's
-/// address, its balance in nanotons and, for a signature, what verifies it.
-public struct EngineUserWallet: Equatable {
-    /// What a verifier needs for a signature: the wallet's public key and its `StateInit` (a bag of cells), which
-    /// `userWallet` carries together (`flags.0`).
-    public struct Signing: Equatable {
+public enum BotWidgetQueryType: Equatable, Sendable {
+    case data(withWallet: Bool)
+    case signData(wallet: BotWidgetUserWallet, data: String)
+    case sentTransaction(wallet: BotWidgetUserWallet, messageHash: String)
+
+    var apiType: Api.WidgetQueryType {
+        switch self {
+        case let .data(withWallet):
+            return .widgetQueryTypeData(.init(flags: withWallet ? 1 : 0))
+        case let .signData(wallet, data):
+            return .widgetQueryTypeSignData(.init(wallet: wallet.apiWallet, signData: .dataJSON(.init(data: data))))
+        case let .sentTransaction(wallet, messageHash):
+            return .widgetQueryTypeSentTransaction(.init(wallet: wallet.apiWallet, msgHash: messageHash))
+        }
+    }
+}
+
+public typealias EngineUserWallet = BotWidgetUserWallet
+
+public extension BotWidgetUserWallet {
+    struct Signing: Equatable, Sendable {
         public let publicKey: Data
         public let stateInit: Data
 
@@ -27,45 +59,31 @@ public struct EngineUserWallet: Equatable {
         }
     }
 
-    public let address: String
-    public let balance: Int64
-    public let signing: Signing?
-
-    public init(address: String, balance: Int64, signing: Signing?) {
-        self.address = address
-        self.balance = balance
-        self.signing = signing
-    }
-}
-
-/// What a widget query is (`WidgetQueryType`, widget-sandbox v0.5.0, sdk-v1 §5.13): a request (`with_wallet` when the
-/// widget asked, on a tap, for the user's wallet card), the outcome of a signature (TON Connect's `signData` result as
-/// JSON) or of a sent transaction (its message hash as the server returned it).
-public enum BotWidgetQueryType: Equatable {
-    case data(withWallet: Bool)
-    case signData(wallet: EngineUserWallet, json: String)
-    case sentTransaction(wallet: EngineUserWallet, msgHash: String)
-
-    var apiQueryType: Api.WidgetQueryType {
-        switch self {
-        case let .data(withWallet):
-            return .widgetQueryTypeData(.init(flags: withWallet ? 1 << 0 : 0))
-        case let .signData(wallet, json):
-            return .widgetQueryTypeSignData(.init(wallet: wallet.apiUserWallet, signData: .dataJSON(.init(data: json))))
-        case let .sentTransaction(wallet, msgHash):
-            return .widgetQueryTypeSentTransaction(.init(wallet: wallet.apiUserWallet, msgHash: msgHash))
+    init(address: String, balance: Int64, signing: Signing?) {
+        if let signing {
+            self.init(address: address, balance: balance, publicKey: signing.publicKey, stateInit: signing.stateInit)
+        } else {
+            self.init(address: address, balance: balance)
         }
     }
 }
 
-extension EngineUserWallet {
-    var apiUserWallet: Api.UserWallet {
-        return .userWallet(.init(flags: self.signing == nil ? 0 : 1 << 0, address: self.address, balance: self.balance, publicKey: self.signing.map { Buffer(data: $0.publicKey) }, stateInit: self.signing.map { Buffer(data: $0.stateInit) }))
+public extension BotWidgetQueryType {
+    static func signData(wallet: EngineUserWallet, json: String) -> Self {
+        return .signData(wallet: wallet, data: json)
+    }
+
+    static func sentTransaction(wallet: EngineUserWallet, msgHash: String) -> Self {
+        return .sentTransaction(wallet: wallet, messageHash: msgHash)
     }
 }
 
-/// The tag's mapping (design §4 call 5): `WIDGET_RESPONSE_TIMEOUT` is a timeout, a flood wait a rate limit, and everything
-/// else a failure, `WIDGET_QUERY_NOT_ALLOWED` included.
+public enum BotWidgetQueryError: Error, Equatable {
+    case timeout
+    case rateLimited
+    case failed
+}
+
 func botWidgetQueryError(_ error: MTRpcError) -> BotWidgetQueryError {
     if error.errorDescription == "WIDGET_RESPONSE_TIMEOUT" {
         return .timeout
@@ -76,15 +94,7 @@ func botWidgetQueryError(_ error: MTRpcError) -> BotWidgetQueryError {
     }
 }
 
-/// Sends a widget's query of `queryType` (`data`: a request's, admitted by the widget's request gate, or a wallet call's
-/// label) to the bot of the message `messageId`, and yields the answer's `result` (nil without one). One of the two
-/// requests the app makes for a widget (design §4.A): only to Telegram's server, only the bot's data.
-///
-/// Exactly one outcome: a message that is not a cloud message (a local one means nothing to the server), or one whose
-/// peer is unknown, fails at once, and no answer within `timeout` fails too (the server's own limit is 15 s; this keeps
-/// a lost connection from leaving the widget's gate busy). Flood waits are not waited out (`automaticFloodWait: false`),
-/// so a rate limit reaches the widget instead of the guard firing first.
-func _internal_requestBotWidgetQueryAnswer(postbox: Postbox, network: Network, messageId: MessageId, queryType: BotWidgetQueryType, data: Data, timeout guardTimeout: Double = 30.0) -> Signal<Data?, BotWidgetQueryError> {
+func _internal_requestBotWidgetQueryAnswer(postbox: Postbox, network: Network, messageId: MessageId, data: Data, queryType: BotWidgetQueryType = .data(withWallet: false), timeout guardTimeout: Double = 30.0) -> Signal<Data?, BotWidgetQueryError> {
     if messageId.namespace != Namespaces.Message.Cloud {
         return .fail(.failed)
     }
@@ -96,7 +106,7 @@ func _internal_requestBotWidgetQueryAnswer(postbox: Postbox, network: Network, m
         guard let inputPeer else {
             return .fail(.failed)
         }
-        return network.request(Api.functions.messages.getBotWidgetQueryAnswer(peer: inputPeer, msgId: messageId.id, queryType: queryType.apiQueryType, data: Buffer(data: data)), automaticFloodWait: false)
+        return network.request(Api.functions.messages.getBotWidgetQueryAnswer(peer: inputPeer, msgId: messageId.id, queryType: queryType.apiType, data: Buffer(data: data)), automaticFloodWait: false)
         |> mapError(botWidgetQueryError)
         |> map { answer -> Data? in
             switch answer {
@@ -105,5 +115,5 @@ func _internal_requestBotWidgetQueryAnswer(postbox: Postbox, network: Network, m
             }
         }
     }
-    |> timeout(guardTimeout, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.failed))
+    |> timeout(guardTimeout, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.timeout))
 }

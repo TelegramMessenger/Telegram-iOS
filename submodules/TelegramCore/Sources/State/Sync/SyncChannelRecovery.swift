@@ -31,6 +31,8 @@ struct ChannelRecoveryRequests {
     private var polls: [PeerId: Int32?] = [:]
     /// Channels whose update arrived after a pts gap.
     private var gaps = Set<PeerId>()
+    /// The latest `last_msg_date` an `updateChannelTooLong` (layer 234) named for a channel with a poll request.
+    private var lastMessageDates: [PeerId: Int32] = [:]
     
     /// Nothing to recover.
     var isEmpty: Bool {
@@ -50,6 +52,16 @@ struct ChannelRecoveryRequests {
         }
     }
     
+    /// The date of the newest message an `updateChannelTooLong` named for `peerId`; nil when none named one.
+    func lastMessageDate(for peerId: PeerId) -> Int32? {
+        return self.lastMessageDates[peerId]
+    }
+
+    /// Notes the date of the channel message an `updateChannelTooLong` stood for, keeping the latest.
+    mutating func noteLastMessageDate(_ peerId: PeerId, date: Int32) {
+        self.lastMessageDates[peerId] = max(self.lastMessageDates[peerId] ?? date, date)
+    }
+
     /// The pts hint of the poll request for `peerId`; nil without a hint or without a request (a gap only).
     func ptsHint(for peerId: PeerId) -> Int32? {
         if let hint = self.polls[peerId] {
@@ -89,8 +101,12 @@ struct ChannelRecoveryRequests {
 /// state (`pollChannel`) and the branches are merged back in `channelRecovery.channelIds` order. On the difference
 /// path the channels are reset (`resetChannels`), inline, or after the difference through `asyncResetChannels`
 /// when the caller passes it. Then forum threads, associated messages, associated stories and missing chat infos
-/// are resolved, in that order.
-func finalStateWithChannelRecovery(accountPeerId: PeerId, postbox: Postbox, network: Network, state updatedState: AccountMutableState, channelRecovery: ChannelRecoveryRequests, shouldPoll: Bool, missingUpdates: Bool, shouldResetChannels: Bool, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?, references: SyncReferencePolicy = .inline) -> Signal<AccountFinalState, NoError> {
+/// are resolved, in that order. A channel reset after the difference whose `updateChannelTooLong` named its last
+/// message (layer 234) gets `.RaiseChatListMinTimestamp` in the difference's state when `raisesTooLongChannels` (the
+/// old path; the core path ranks it by its in-memory top, `syncCoreChannelTooLongTops`), so its dialog sorts at that
+/// message's date until the reset, which always restores it, is replayed.
+func finalStateWithChannelRecovery(accountPeerId: PeerId, postbox: Postbox, network: Network, state initialState: AccountMutableState, channelRecovery: ChannelRecoveryRequests, shouldPoll: Bool, missingUpdates: Bool, shouldResetChannels: Bool, asyncResetChannels: (([(peer: Peer, pts: Int32?)]) -> Void)?, references: SyncReferencePolicy = .inline, raisesTooLongChannels: Bool = true) -> Signal<AccountFinalState, NoError> {
+    var updatedState = initialState
     var pollChannelSignals: [Signal<ChannelPollOutcome, NoError>] = []
     // The channels reset inline below, for `AccountFinalState.inlineChannelResets`.
     var inlineChannelResets: [(peerId: PeerId, pts: Int32?)] = []
@@ -108,6 +124,11 @@ func finalStateWithChannelRecovery(accountPeerId: PeerId, postbox: Postbox, netw
         
         if let asyncResetChannels = asyncResetChannels {
             pollChannelSignals = []
+            for peer in channelPeers where raisesTooLongChannels {
+                if let date = channelRecovery.lastMessageDate(for: peer.id) {
+                    updatedState.raiseChatListMinTimestamp(peerId: peer.id, timestamp: date)
+                }
+            }
             asyncResetChannels(channelPeers.map({ peer -> (peer: Peer, pts: Int32?) in
                 return (peer, channelRecovery.ptsHint(for: peer.id))
             }))
@@ -141,10 +162,11 @@ func finalStateWithChannelRecovery(accountPeerId: PeerId, postbox: Postbox, netw
         }
     }
     
+    let recoveredState = updatedState
     let resetInline = inlineChannelResets
     return combineLatest(pollChannelSignals)
     |> mapToSignal { states -> Signal<AccountFinalState, NoError> in
-        var finalState: AccountMutableState = updatedState
+        var finalState: AccountMutableState = recoveredState
         var hadError = false
         
         if shouldResetChannels && states.count != 0 {

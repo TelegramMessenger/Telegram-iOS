@@ -379,7 +379,7 @@ extension AccountStateManager.Impl {
                 Logger.shared.log("State", "pollDifference initial state \(requestedFrom) != current state \(snapshot.initialState.state)")
                 return .single(.rejected(found: SyncCoreAccountState(snapshot.initialState.state)))
             }
-            return finalStateWithDifference(accountPeerId: accountPeerId, postbox: postbox, network: network, state: snapshot, difference: difference, asyncResetChannels: asyncResetChannels, references: references)
+            return finalStateWithDifference(accountPeerId: accountPeerId, postbox: postbox, network: network, state: snapshot, difference: difference, asyncResetChannels: asyncResetChannels, references: references, raisesTooLongChannels: false)
             |> deliverOn(queue)
             |> mapToSignal { finalState -> Signal<SyncCoreCommitResult, NoError> in
                 if !finalState.state.preCachedResources.isEmpty {

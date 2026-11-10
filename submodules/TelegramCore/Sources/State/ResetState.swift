@@ -208,6 +208,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             // One edited while the answers were in flight is stored as its edit (owner decision 2026-10-25).
             let topMessages = fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: fetchedChats.storeMessages, logTag: "State", logPrefix: "account reset, top messages"), since: fetched.fetchStartedAt, logTag: "State", logPrefix: "account reset, top messages")
             let _ = transaction.addMessages(topMessages, location: .UpperHistoryBlock)
+            refreshStoredForumTopics(transaction: transaction, topics: fetchedChats.forumTopics, messages: topMessages)
             let _ = transaction.addMessages(fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: additionalMessages, logTag: "State", logPrefix: "account reset, reply targets"), since: fetched.fetchStartedAt, logTag: "State", logPrefix: "account reset, reply targets"), location: .Random)
             // The ghost tail (spec section 3 point 3, as amended 2026-10-24): every stored Cloud message above a
             // fetched dialog's top message, deleted as a received deletion without asking the server. The top messages
