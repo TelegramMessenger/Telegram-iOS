@@ -34,6 +34,8 @@ panel links into a test bundle only because `LegacyComponents` declares `MediaPl
 `//submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode:ChatMessageTextBubbleContentNodeTests`
 covers where a sent text's node starts its flight from the input field (`sendTransitionTextOffsetY`): past one line
 with its last line on the field's (bottom of the field), a single line crossfading with its first line on the field's.
+It also pins that toggling a collapsible quote fails the gestures around the bubble, as a spoiler reveal does: the
+bubble's recognizer would otherwise report the tap as one on the message, which dismisses the keyboard.
 
 `//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests` covers
 `peerInfoMessageChatDestination`, the chat that shared-media "View in Chat" opens. It is the chat the media tab
