@@ -265,7 +265,8 @@ final class PeerInfoHeaderNode: ASDisplayNode {
     var updateNavigationGlass: ((PeerInfoNavigationGlass, ContainedViewLayoutTransition) -> Void)?
     /// Whether the header puts something in the bar's row place (its search, a pane's own navigation content).
     var updateNavigationRowHidden: ((Bool, ContainedViewLayoutTransition) -> Void)?
-    /// The bar's right buttons in its row, both sets (the title clears them when the header is collapsed).
+    /// The bar's right buttons in its row, the wider of its two sets, which it never shows together (the title clears
+    /// them when the header is collapsed).
     var navigationRowRightButtonCount: Int = 0
     
     private(set) var contentButtonBackgroundColor: UIColor?
