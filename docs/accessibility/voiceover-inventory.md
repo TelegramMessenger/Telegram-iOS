@@ -283,7 +283,7 @@ read both with lldb (`expr -l objc -O -- @import UIKit;`, then walk `UIApplicati
 
 Open, outside the list: in every chat AXe lists a hidden bot "Start" button and several unnamed buttons in the input
 panel's glass container (the Start button's view is hidden and, when tried, not an element; the cause is not found).
-Fixed in issue #186 (below): the glass views list their content themselves.
+Fixed in issue #186 (below): the input panel's glass lists only the content it shows (`listsShownContentForAccessibility`).
 
 ## Borderline (chat-adjacent)
 

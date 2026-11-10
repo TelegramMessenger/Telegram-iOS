@@ -50,10 +50,10 @@ private final class ContentContainer: UIView {
     }
 }
 
-/// VoiceOver: the glass views name their content's elements themselves. UIKit walks a visual effect view's content view
-/// as it is, so what the glass holds but does not show stayed in the order: the input panel's send button scaled out to
-/// 0.001 (a 0.04 pt "Send"), its faded-out accessory buttons, and the hidden bot "Start" button that AXe listed in every
-/// chat. This keeps what the ASDK collector keeps (`_ASDisplayViewAccessiblity.mm`) except its culling to the visible
+/// VoiceOver: what a glass view that opts in (`listsShownContentForAccessibility`, the chat input panel's) lists itself.
+/// UIKit walks a visual effect view's content view as it is, so what the glass holds but does not show is in its order:
+/// the input panel's send button scaled out to 0.001 (a 0.04 pt "Send"), its faded-out accessory buttons, the hidden bot
+/// "Start" button. This keeps what the ASDK collector keeps (`_ASDisplayViewAccessiblity.mm`) except its culling to the visible
 /// rect (a glass chip scrolled out of view must stay reachable): shown views (not hidden, alpha at least 0.01, not
 /// `accessibilityElementsHidden`), elements and clipping containers only with a visible size, in reading order (by rows
 /// rather than its strict top-then-left).
@@ -748,8 +748,15 @@ public class GlassBackgroundView: UIView {
     @objc private func onHighlightGesture(_ recognizer: GlassHighlightGestureRecognizer) {
     }
     
+    /// VoiceOver lists only the content this glass shows, in reading order (`glassAccessibilityElements`), rather than
+    /// UIKit's walk of its content view. Off by default; the chat input panel turns it on for its glass.
+    public var listsShownContentForAccessibility: Bool = false
+
     override public var accessibilityElements: [Any]? {
         get {
+            if !self.listsShownContentForAccessibility {
+                return super.accessibilityElements
+            }
             var views = self.contentView.subviews
             for subview in self.subviews {
                 if subview === self.shadowView || subview === self.nativeParamsView || subview === self.legacyView || subview === self.foregroundView || subview === self.contentContainer || subview === self.legacyHighlightContainerView {
@@ -759,6 +766,7 @@ public class GlassBackgroundView: UIView {
             }
             return glassAccessibilityElements(views)
         } set(value) {
+            super.accessibilityElements = value
         }
     }
     
@@ -1095,10 +1103,17 @@ public final class GlassBackgroundContainerView: UIView {
         }
     }
     
+    /// As `GlassBackgroundView.listsShownContentForAccessibility`.
+    public var listsShownContentForAccessibility: Bool = false
+
     override public var accessibilityElements: [Any]? {
         get {
+            if !self.listsShownContentForAccessibility {
+                return super.accessibilityElements
+            }
             return glassAccessibilityElements(self.contentView.subviews)
         } set(value) {
+            super.accessibilityElements = value
         }
     }
     

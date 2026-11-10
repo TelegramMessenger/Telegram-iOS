@@ -2,8 +2,9 @@ import XCTest
 import UIKit
 import GlassBackgroundComponent
 
-/// VoiceOver lists only what a glass view shows (`glassAccessibilityElements`): its content's hidden, transparent and
-/// scaled-out children stay out, the rest in reading order.
+/// VoiceOver lists only what a glass view that opts in shows (`listsShownContentForAccessibility`, the chat input
+/// panel's): its content's hidden, transparent and scaled-out children stay out, the rest in reading order. Other glass
+/// views keep UIKit's own walk.
 final class GlassAccessibilityElementsTests: XCTestCase {
     private func makeElement(_ label: String, frame: CGRect) -> UIView {
         let view = UIView(frame: frame)
@@ -18,6 +19,7 @@ final class GlassAccessibilityElementsTests: XCTestCase {
 
     func testContainerListsOnlyShownContentInReadingOrder() {
         let container = GlassBackgroundContainerView()
+        container.listsShownContentForAccessibility = true
         container.frame = CGRect(x: 0.0, y: 0.0, width: 400.0, height: 100.0)
 
         let right = self.makeElement("right", frame: CGRect(x: 300.0, y: 10.0, width: 40.0, height: 40.0))
@@ -41,6 +43,7 @@ final class GlassAccessibilityElementsTests: XCTestCase {
 
     func testViewsOnOneLineReadLeftToRightWhateverTheirHeight() {
         let container = GlassBackgroundContainerView()
+        container.listsShownContentForAccessibility = true
         container.frame = CGRect(x: 0.0, y: 0.0, width: 400.0, height: 200.0)
 
         // The input panel with a draft of three lines: the field starts higher than the buttons aligned to its last line.
@@ -55,6 +58,7 @@ final class GlassAccessibilityElementsTests: XCTestCase {
 
     func testStackedLinesInOneRowReadFromTheTop() {
         let container = GlassBackgroundContainerView()
+        container.listsShownContentForAccessibility = true
         container.frame = CGRect(x: 0.0, y: 0.0, width: 400.0, height: 100.0)
 
         // An icon beside two stacked labels starting at one x, added bottom first, and a container the size of the glass
@@ -76,6 +80,7 @@ final class GlassAccessibilityElementsTests: XCTestCase {
 
     func testZeroSizeContainerIsKeptForItsChildren() {
         let container = GlassBackgroundContainerView()
+        container.listsShownContentForAccessibility = true
         container.frame = CGRect(x: 0.0, y: 0.0, width: 400.0, height: 100.0)
 
         // A wrapper without a size of its own that does not clip still shows its children.
@@ -96,6 +101,7 @@ final class GlassAccessibilityElementsTests: XCTestCase {
 
     func testBackgroundViewListsContentAndOwnSubviewsButNotItsLayers() {
         let glass = GlassBackgroundView(frame: CGRect(x: 0.0, y: 0.0, width: 200.0, height: 50.0))
+        glass.listsShownContentForAccessibility = true
 
         let content = self.makeElement("content", frame: CGRect(x: 10.0, y: 5.0, width: 40.0, height: 40.0))
         glass.contentView.addSubview(content)
@@ -106,5 +112,22 @@ final class GlassAccessibilityElementsTests: XCTestCase {
         glass.addSubview(direct)
 
         XCTAssertEqual(self.labels(glass.accessibilityElements), ["content", "direct"])
+    }
+
+    func testGlassThatDoesNotOptInKeepsUIKitsOwnWalk() {
+        let container = GlassBackgroundContainerView()
+        container.frame = CGRect(x: 0.0, y: 0.0, width: 400.0, height: 100.0)
+        let hidden = self.makeElement("hidden", frame: CGRect(x: 10.0, y: 10.0, width: 40.0, height: 40.0))
+        hidden.alpha = 0.0
+        container.contentView.addSubview(hidden)
+        XCTAssertNil(container.accessibilityElements)
+
+        let glass = GlassBackgroundView(frame: CGRect(x: 0.0, y: 0.0, width: 200.0, height: 50.0))
+        XCTAssertNil(glass.accessibilityElements)
+
+        // An order set from outside is kept.
+        let element = self.makeElement("set", frame: CGRect(x: 10.0, y: 5.0, width: 40.0, height: 40.0))
+        glass.accessibilityElements = [element]
+        XCTAssertEqual(self.labels(glass.accessibilityElements), ["set"])
     }
 }
