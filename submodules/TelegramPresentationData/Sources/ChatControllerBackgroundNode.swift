@@ -12,7 +12,9 @@ import FastBlur
 
 private var backgroundImageForWallpaper: (TelegramWallpaper, Bool, UIImage)?
 
-public func chatControllerBackgroundImage(theme: PresentationTheme?, wallpaper initialWallpaper: TelegramWallpaper, mediaBox: MediaBox, composed: Bool = true, knockoutMode: Bool, cached: Bool = true) -> UIImage? {
+/// `allowsUnblurredFallback: false` returns nil, rather than the unblurred original, for a blurred image wallpaper whose
+/// blurred representation is not generated yet, for a caller that loads the blurred one asynchronously instead.
+public func chatControllerBackgroundImage(theme: PresentationTheme?, wallpaper initialWallpaper: TelegramWallpaper, mediaBox: MediaBox, composed: Bool = true, knockoutMode: Bool, cached: Bool = true, allowsUnblurredFallback: Bool = true) -> UIImage? {
     var wallpaper = initialWallpaper
     if knockoutMode, let theme = theme {
         switch theme.name {
@@ -68,7 +70,7 @@ public func chatControllerBackgroundImage(theme: PresentationTheme?, wallpaper i
                         })
                         backgroundImage = image
                     }
-                    if backgroundImage == nil, let path = mediaBox.completedResourcePath(largest.resource) {
+                    if backgroundImage == nil, allowsUnblurredFallback || !(settings.blur && composed), let path = mediaBox.completedResourcePath(largest.resource) {
                         succeed = false
                         backgroundImage = UIImage(contentsOfFile: path)?.precomposed()
                     }
@@ -86,7 +88,7 @@ public func chatControllerBackgroundImage(theme: PresentationTheme?, wallpaper i
                         })
                         backgroundImage = image
                     }
-                    if backgroundImage == nil, let path = mediaBox.completedResourcePath(file.file.resource) {
+                    if backgroundImage == nil, allowsUnblurredFallback || !(file.settings.blur && composed), let path = mediaBox.completedResourcePath(file.file.resource) {
                         succeed = false
                         backgroundImage = UIImage(contentsOfFile: path)?.precomposed()
                     }
