@@ -669,8 +669,11 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   the request `firstPage 50 32` (`syncCoreSendFirstLaunchBatch`): `Network.requestFirstLaunchBatch`, updates.getState
   and the root list's and the archive's top pages (`messages.getDialogs` from the top, the root's with its pinned
   chats and `folder_id` 0 as every main-list page, 50 and 32), each page sent with `invokeAfterMsg` to the state, so
-  the server computes both after it: one round trip. The batch is used only when each request went out under one
-  message id and both pages carried the chain
+  the server computes both after it: one round trip. The page shows at its write: the server answers fewer than 50
+  (46 on K1), so the hole below the page lies inside the chat list screen's 50-entry window, and a window at the top of
+  the list shows its chats above its highest hole (`EngineChatList`, `ChatListShortFirstPageTests`; before, such a
+  window showed only the archive row until the next page filled that hole, a second round trip). The batch is used
+  only when each request went out under one message id and both pages carried the chain
   (`NetworkFirstLaunchBatch.answered`); otherwise (`.repeatNeeded`), and on getState's or the root page's error, the
   core gets a transient failure and sends the whole batch again after the backoff. The archive's error is an empty
   archive page. The host builds the page from the two answers (`fetchedFirstLaunchPage`: the root's pinned chats are
