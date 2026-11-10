@@ -734,12 +734,18 @@ public extension WalletContext {
         public struct StreamingData: Codable, Equatable, Sendable {
             public let normalBodyHash: String?
             public let gaslessBodyHash: String?
+            let gaslessRecipient: String?
             public var traceId: String?
             public var chainTraceId: String?
 
             public init(normalBodyHash: String?, gaslessBodyHash: String?, traceId: String? = nil, chainTraceId: String? = nil) {
+                self.init(normalBodyHash: normalBodyHash, gaslessBodyHash: gaslessBodyHash, gaslessRecipient: nil, traceId: traceId, chainTraceId: chainTraceId)
+            }
+
+            init(normalBodyHash: String?, gaslessBodyHash: String?, gaslessRecipient: String?, traceId: String? = nil, chainTraceId: String? = nil) {
                 self.normalBodyHash = normalBodyHash
                 self.gaslessBodyHash = gaslessBodyHash
+                self.gaslessRecipient = gaslessRecipient
                 self.traceId = traceId
                 self.chainTraceId = chainTraceId
             }
@@ -766,6 +772,10 @@ public extension WalletContext {
 
         public var gasless: Bool {
             return self.sentTransfer?.gasless ?? self.expectedGasless
+        }
+
+        var submittedRecipient: String {
+            self.sentTransfer?.gasless == true ? self.streamingData?.gaslessRecipient ?? self.recipient : self.recipient
         }
 
         public var streamingTraceId: String? {

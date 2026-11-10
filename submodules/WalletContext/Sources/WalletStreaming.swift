@@ -1015,7 +1015,7 @@ struct WalletStreamingPresentationOverlay {
         var pendingByRecipient: [String: [WalletContext.PendingTransfer]] = [:]
         for pending in pendingTransfers where pending.streamingTraceId == traceId
             && pending.collectibleAddress == nil && pending.amount > 0 {
-            guard let recipient = walletAddressMappingKey(pending.recipient) else {
+            guard let recipient = walletAddressMappingKey(pending.submittedRecipient) else {
                 continue
             }
             pendingByRecipient[recipient, default: []].append(pending)
@@ -1481,7 +1481,7 @@ func walletHistoryTransactionForPending(_ pending: WalletContext.PendingTransfer
             && !transaction.id.isEmpty
             && (transaction.status == .failed || transaction.status == .completed)
             && transaction.direction == .outgoing
-            && (transaction.peer.address.map { walletEngineAddressesEqual($0, pending.recipient) } ?? (pending.collectibleAddress != nil))
+            && (transaction.peer.address.map { walletEngineAddressesEqual($0, pending.submittedRecipient) } ?? (pending.collectibleAddress != nil))
     }
     return matches.count == 1 ? matches.first : nil
 }
@@ -1492,6 +1492,7 @@ struct WalletStreamingTransferIdentity {
     let recipient: String
     let normalBodyHash: String?
     let gaslessBodyHash: String?
+    let gaslessRecipient: String
 
     init?(pending: WalletContext.PendingTransfer) {
         guard pending.collectibleAddress == nil, let data = pending.streamingData else { return nil }
@@ -1499,6 +1500,7 @@ struct WalletStreamingTransferIdentity {
         self.recipient = pending.recipient
         self.normalBodyHash = data.normalBodyHash
         self.gaslessBodyHash = data.gaslessBodyHash
+        self.gaslessRecipient = data.gaslessRecipient ?? pending.recipient
     }
 
     init(record: WalletTransferSubmissionRecord) {
@@ -1506,6 +1508,7 @@ struct WalletStreamingTransferIdentity {
         self.recipient = record.recipient
         self.normalBodyHash = record.normalBodyHash
         self.gaslessBodyHash = record.gaslessBodyHash
+        self.gaslessRecipient = record.gaslessRecipient ?? record.recipient
     }
 }
 
@@ -1520,9 +1523,9 @@ func walletTransferBodyMatches(
               walletEngineAddressesEqual(walletAddress, evidence.walletAddress),
               evidence.transaction.direction == .outgoing,
               evidence.transaction.status != .failed,
-              let recipient = evidence.transaction.peer.address,
-              walletEngineAddressesEqual(identity.recipient, recipient) else { return false }
-        return [identity.normalBodyHash, identity.gaslessBodyHash].contains { walletStreamingHash($0) == bodyHash }
+              let recipient = evidence.transaction.peer.address else { return false }
+        return (walletStreamingHash(identity.normalBodyHash) == bodyHash && walletEngineAddressesEqual(identity.recipient, recipient))
+            || (walletStreamingHash(identity.gaslessBodyHash) == bodyHash && walletEngineAddressesEqual(identity.gaslessRecipient, recipient))
     }
     var result: [String: WalletStreamingTransferEvidence] = [:]
     for identity in identities {
