@@ -102,8 +102,10 @@ public func chatControllerBackgroundImage(theme: PresentationTheme?, wallpaper i
 }
 
 // A quick heavy blur of a small image, standing in for a wallpaper's blurred image while that is loaded or generated.
+// Made on the main thread: the context is at most 240 px (a tiny thumbnail's 40 px, scaled by 6), so a larger thumbnail
+// costs no more and is blurred as heavily.
 private func blurredWallpaperPlaceholder(thumbnailImage: UIImage) -> UIImage {
-    let thumbnailContextSize = CGSize(width: thumbnailImage.size.width * 6.0, height: thumbnailImage.size.height * 6.0)
+    let thumbnailContextSize = CGSize(width: thumbnailImage.size.width * 6.0, height: thumbnailImage.size.height * 6.0).aspectFittedOrSmaller(CGSize(width: 240.0, height: 240.0))
     guard let thumbnailContext = DrawingContext(size: thumbnailContextSize, scale: 1.0) else {
         return thumbnailImage
     }

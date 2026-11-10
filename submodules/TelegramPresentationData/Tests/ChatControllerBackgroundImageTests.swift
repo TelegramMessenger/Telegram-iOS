@@ -29,10 +29,12 @@ final class ChatControllerBackgroundImageTests: XCTestCase {
         super.tearDown()
     }
 
-    private func jpegData(color: UIColor) -> Data {
-        let image = UIGraphicsImageRenderer(size: CGSize(width: 4.0, height: 4.0)).image { context in
+    private func jpegData(color: UIColor, size: CGSize = CGSize(width: 4.0, height: 4.0)) -> Data {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
             color.setFill()
-            context.fill(CGRect(x: 0.0, y: 0.0, width: 4.0, height: 4.0))
+            context.fill(CGRect(origin: CGPoint(), size: size))
         }
         return image.jpegData(compressionQuality: 1.0)!
     }
@@ -158,29 +160,69 @@ final class ChatControllerBackgroundImageTests: XCTestCase {
         XCTAssertNotNil(self.finalSignalImage(self.fileWallpaper(resource: resource, blur: true), accountManagerMediaBox: accountManagerMediaBox, accountMediaBox: accountMediaBox))
     }
 
-    // A pending blurred `.image` (a custom wallpaper being uploaded) whose blurred image is still being generated shows a
-    // blurred copy of its thumbnail meanwhile, not nothing: the chat behind it would be blank until the blur is ready.
-    func testBlurredImageSignalShowsBlurredThumbnailWhileBlurredImageIsGenerated() {
-        let accountManagerMediaBox = self.makeMediaBox()
-        let accountMediaBox = self.makeMediaBox()
-        let thumbnailResource = LocalFileMediaResource(fileId: 1008)
-        let resource = LocalFileMediaResource(fileId: 1009)
-        accountManagerMediaBox.storeResourceData(thumbnailResource.id, data: self.jpegData(color: .green), synchronous: true)
-        accountManagerMediaBox.storeResourceData(resource.id, data: self.jpegData(color: .red), synchronous: true)
-        let wallpaper: TelegramWallpaper = .image([
-            TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: 2, height: 2), resource: thumbnailResource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false),
-            TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: 4, height: 4), resource: resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false)
-        ], WallpaperSettings(blur: true))
+    private func pendingImageWallpaper(thumbnailId: Int64?, resourceId: Int64, in mediaBox: MediaBox) -> TelegramWallpaper {
+        var representations: [TelegramMediaImageRepresentation] = []
+        if let thumbnailId {
+            // The thumbnail the upload helpers store: the crop fitted in 320x320.
+            let thumbnailResource = LocalFileMediaResource(fileId: thumbnailId)
+            mediaBox.storeResourceData(thumbnailResource.id, data: self.jpegData(color: .green, size: CGSize(width: 148.0, height: 320.0)), synchronous: true)
+            representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: 148, height: 320), resource: thumbnailResource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
+        }
+        let resource = LocalFileMediaResource(fileId: resourceId)
+        mediaBox.storeResourceData(resource.id, data: self.jpegData(color: .red, size: CGSize(width: 1440.0, height: 2960.0)), synchronous: true)
+        representations.append(TelegramMediaImageRepresentation(dimensions: PixelDimensions(width: 1440, height: 2960), resource: resource, progressiveSizes: [], immediateThumbnailData: nil, hasVideo: false, isPersonal: false))
+        return .image(representations, WallpaperSettings(blur: true))
+    }
 
+    // What the signal emits on subscription while the blurred image is still being generated (no generator here).
+    private func immediateSignalValues(_ wallpaper: TelegramWallpaper, accountManagerMediaBox: MediaBox) -> [(UIImage?, Bool)?] {
         var values: [(UIImage?, Bool)?] = []
-        let disposable = chatControllerBackgroundImageSignal(wallpaper: wallpaper, mediaBox: accountManagerMediaBox, accountMediaBox: accountMediaBox).start(next: { value in
+        let disposable = chatControllerBackgroundImageSignal(wallpaper: wallpaper, mediaBox: accountManagerMediaBox, accountMediaBox: self.makeMediaBox()).start(next: { value in
             values.append(value)
         })
         disposable.dispose()
+        return values
+    }
+
+    // A pending blurred `.image` (a custom wallpaper being uploaded) whose blurred image is still being generated shows a
+    // blurred copy of its thumbnail meanwhile, not nothing: the chat behind it would be blank until the blur is ready.
+    // The copy is made on the main thread, so it stays small.
+    func testBlurredImageSignalShowsSmallBlurredThumbnailWhileBlurredImageIsGenerated() {
+        let accountManagerMediaBox = self.makeMediaBox()
+        let wallpaper = self.pendingImageWallpaper(thumbnailId: 1008, resourceId: 1009, in: accountManagerMediaBox)
+
+        let values = self.immediateSignalValues(wallpaper, accountManagerMediaBox: accountManagerMediaBox)
 
         XCTAssertEqual(values.count, 1)
-        XCTAssertNotNil(values.first??.0)
         XCTAssertEqual(values.first??.1, false)
+        guard let placeholder = values.first??.0 else {
+            XCTFail("no placeholder")
+            return
+        }
+        XCTAssertLessThanOrEqual(max(placeholder.size.width, placeholder.size.height) * placeholder.scale, 240.0)
+    }
+
+    // The stand-in is never cached as the wallpaper's image: a later load would take it for the final one.
+    func testBlurredImageSignalDoesNotCacheThumbnailStandIn() {
+        let accountManagerMediaBox = self.makeMediaBox()
+        let wallpaper = self.pendingImageWallpaper(thumbnailId: 1010, resourceId: 1011, in: accountManagerMediaBox)
+
+        let _ = self.immediateSignalValues(wallpaper, accountManagerMediaBox: accountManagerMediaBox)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        let values = self.immediateSignalValues(wallpaper, accountManagerMediaBox: accountManagerMediaBox)
+
+        XCTAssertEqual(values.first??.1, false)
+    }
+
+    // Without a smaller representation there is nothing to stand in: nil, and the chat keeps what it shows.
+    func testBlurredImageSignalWithSingleRepresentationEmitsNothingWhileBlurredImageIsGenerated() {
+        let accountManagerMediaBox = self.makeMediaBox()
+        let wallpaper = self.pendingImageWallpaper(thumbnailId: nil, resourceId: 1012, in: accountManagerMediaBox)
+
+        let values = self.immediateSignalValues(wallpaper, accountManagerMediaBox: accountManagerMediaBox)
+
+        XCTAssertEqual(values.count, 1)
+        XCTAssertNil(values.first ?? nil)
     }
 
     func testUnblurredFileResolvesToOriginalWithoutFallback() {
