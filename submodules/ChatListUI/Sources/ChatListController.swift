@@ -153,6 +153,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     /// The user confirmed removing a sub-chat from this list (its parent, its thread); the removal itself waits for
     /// its Undo toast.
     public var subChatRemovalConfirmed: ((EnginePeer.Id, Int64) -> Void)?
+    /// The user undid a confirmed removal of a sub-chat (its parent, its thread).
+    public var subChatRemovalUndone: ((EnginePeer.Id, Int64) -> Void)?
     /// Hosted by the chat side list: compact inline rows, an "All Messages" row, a rounded highlight.
     public let isSideList: Bool
     /// True once the list's rows are laid out: the chat side list slides in only then. Loads the controller's node.
@@ -2159,9 +2161,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             }
             
             if case let .savedMessagesChats(parentPeerId) = strongSelf.location, case let .search(messageId) = source {
-                // A search hit in a sub-chat list is the parent's sub-chat with the peer, as its rows are. A hit of the
-                // parent itself (a message outside the side list) is no sub-chat, and the parent's own menu is not the
-                // list's.
+                // A search hit in a sub-chat list is the parent's sub-chat with the peer, as its rows are. A hit whose
+                // peer is the parent names no sub-chat: a message hit's sub-chat is not always resolved to its peer, so
+                // even in Saved Messages it need not be "My Notes"; and the parent's own menu is not the list's.
                 if peer.id == parentPeerId {
                     gesture?.cancel()
                     return
@@ -6060,6 +6062,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 })
                 return true
             } else if value == .undo {
+                self.subChatRemovalUndone?(parentPeerId, peerId.toInt64())
                 self.chatListDisplayNode.effectiveContainerNode.currentItemNode.setCurrentRemovingItemId(itemId)
                 self.chatListDisplayNode.effectiveContainerNode.updateState({ state in
                     var state = state

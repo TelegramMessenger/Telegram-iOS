@@ -153,13 +153,27 @@ extension ChatControllerImpl {
             listController.interceptPeerSelection = { [weak self] peerId, threadId, messageId in
                 return self?.handleSideListSelection(peerId: peerId, threadId: threadId, messageId: messageId) ?? false
             }
+            // The open thread a confirmed removal left, to return to if it is undone.
+            var threadLeftForRemoval: Int64?
             listController.subChatRemovalConfirmed = { [weak self] parentPeerId, threadId in
                 guard let self else {
                     return
                 }
+                threadLeftForRemoval = nil
                 // As the chat's own delete of a channel's direct messages (`openDeleteMonoforumPeer`).
                 if chatSideListLeavesThreadOnRemoval(kind: kind, currentThreadId: self.chatLocation.threadId, removedParentPeerId: parentPeerId, removedThreadId: threadId) {
+                    threadLeftForRemoval = threadId
                     self.updateChatLocationThread(threadId: nil)
+                }
+            }
+            listController.subChatRemovalUndone = { [weak self] parentPeerId, threadId in
+                guard let self, parentPeerId == kind.parentPeerId, threadLeftForRemoval == threadId else {
+                    return
+                }
+                threadLeftForRemoval = nil
+                // Unless the chat has moved on since.
+                if self.chatLocation.threadId == nil {
+                    self.updateChatLocationThread(threadId: threadId)
                 }
             }
             panel.newTopic = { [weak self] in
