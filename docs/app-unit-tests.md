@@ -155,7 +155,9 @@ chat and progress 0; a progress without a chat must count as no selection in pro
 `//submodules/PeerInfoUI:PeerInfoUITests` covers `channelVisibilityUsernameReleasedBySave`, which decides whether
 saving Channel/Group Type asks first: only a save that clears the chat's editable username (switching to Private, or
 emptying the link field) releases it for anyone to take; an already-private chat, private → public and a rename are not
-asked, and collectible usernames, only deactivated, are never named.
+asked, and collectible usernames, only deactivated, are never named. It also covers `channelVisibilityPrivateConfirmationMarkdownText`,
+which sets the link the alert names in bold: `t.me/<username>`, the username alone in a translation without `t.me/`,
+and a range outside the text leaves it plain.
 
 `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests` covers `EntityKeyboardSideInsets.swift`, the
 emoji / stickers / GIFs keyboard's placement beside the Duo's side strip: the grid and the centred controls (group
