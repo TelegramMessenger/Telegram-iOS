@@ -481,6 +481,39 @@ public final class SearchBarPlaceholderContentView: UIView {
         self.iconNode.isHidden = !isVisible
         self.plainIconNode.isHidden = !isVisible
     }
+
+    /// Grows the close button's icon in from nothing (`isVisible`, as the bar appears) or shrinks it away from where it
+    /// stands now, an appearance included (as the bar goes): `SearchBarCloseIconSwap`. Only the icon's presentation is
+    /// animated: its frame stays the layout's.
+    func animateCloseIcon(isVisible: Bool) {
+        guard let icon = self.close?.icon else {
+            return
+        }
+        let layer = icon.layer
+        let currentLayer = layer.presentation() ?? layer
+        let fromScale = (currentLayer.value(forKeyPath: "transform.scale") as? NSNumber).flatMap { CGFloat($0.doubleValue) } ?? 1.0
+        let fromAlpha = CGFloat(currentLayer.opacity)
+        layer.removeAnimation(forKey: "transform.scale")
+        layer.removeAnimation(forKey: "opacity")
+        if isVisible {
+            layer.animateScale(from: SearchBarCloseIconSwap.hiddenScale, to: 1.0, duration: SearchBarCloseIconSwap.inDuration, delay: SearchBarCloseIconSwap.inDelay)
+            layer.animateAlpha(from: 0.0, to: 1.0, duration: SearchBarCloseIconSwap.inDuration, delay: SearchBarCloseIconSwap.inDelay)
+        } else {
+            layer.animateScale(from: fromScale, to: SearchBarCloseIconSwap.hiddenScale, duration: SearchBarCloseIconSwap.outDuration, removeOnCompletion: false)
+            layer.animateAlpha(from: fromAlpha, to: 0.0, duration: SearchBarCloseIconSwap.outDuration, removeOnCompletion: false)
+        }
+    }
+}
+
+/// A glass search bar's close (X) taking the place of a screen's own glass button (its search, at the same spot) as
+/// the bar fades in over it, and giving it back: the outgoing icon shrinks away before the incoming one grows, so the
+/// two are never drawn over each other (the app's glass icon swap, scale and alpha, made sequential).
+public enum SearchBarCloseIconSwap {
+    public static let hiddenScale: CGFloat = 0.01
+    public static let outDuration: Double = 0.12
+    /// The incoming icon waits for the outgoing one to go.
+    public static let inDelay: Double = 0.12
+    public static let inDuration: Double = 0.2
 }
 
 public class SearchBarPlaceholderNode: ASDisplayNode {

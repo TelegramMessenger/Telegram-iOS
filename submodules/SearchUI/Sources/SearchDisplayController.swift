@@ -49,6 +49,11 @@ public final class SearchDisplayController {
     
     public var isDeactivating = false
     
+    /// The search bar's glass close (X) takes the place of a glass button of the screen's own, the screen's search,
+    /// with no placeholder to grow from: activated and deactivated without one, the close's icon grows in once that
+    /// button's icon has gone and shrinks before it comes back (`SearchBarCloseIconSwap`; the screen swaps its own).
+    public var closeReplacesScreenButton = false
+    
     private var isSearchingDisposable: Disposable?
     
     public init(
@@ -320,6 +325,9 @@ public final class SearchDisplayController {
         } else {
             if !self.searchBarIsExternal, let searchBar = self.searchBar {
                 searchBar.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeOut.rawValue)
+                if self.closeReplacesScreenButton {
+                    searchBar.animateCloseIcon(isVisible: true)
+                }
             }
             self.contentNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeOut.rawValue)
         }
@@ -342,6 +350,9 @@ public final class SearchDisplayController {
                     searchBar?.removeFromSupernode()
                 })
             } else {
+                if self.closeReplacesScreenButton && animated {
+                    searchBar.animateCloseIcon(isVisible: false)
+                }
                 searchBar.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.3, removeOnCompletion: false, completion: { [weak searchBar] finished in
                     if finished {
                         searchBar?.removeFromSupernode()

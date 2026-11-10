@@ -1386,6 +1386,11 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         node.isHidden = true*/
     }
     
+    /// The glass close (X) button's icon swapping with the screen button this bar covers (`SearchBarCloseIconSwap`).
+    public func animateCloseIcon(isVisible: Bool) {
+        (self.takenSearchPlaceholderContentView ?? self.inlineSearchPlaceholderContentsView)?.animateCloseIcon(isVisible: isVisible)
+    }
+    
     public func deactivate(clear: Bool = true) {
         self.textField.resignFirstResponder()
         if clear {

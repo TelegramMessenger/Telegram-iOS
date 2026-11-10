@@ -98,6 +98,22 @@ final class PeerInfoNavigationItemsTests: XCTestCase {
         XCTAssertNil(items.appliedSlotKey)
     }
 
+    // A search's close (X) stands in for the rightmost right button only: the pane's lone search, not Settings'
+    // search beside Edit.
+    func test_slotIsRightmost_onlyWhenNothingIsRightOfIt() {
+        let items = PeerInfoNavigationItems(slotNode: ASDisplayNode())
+        let navigationItem = UINavigationItem()
+        XCTAssertFalse(items.appliedSlotIsRightmost)
+        items.apply(self.set([], [.search]), resources: self.resources(), to: navigationItem, animated: false)
+        XCTAssertTrue(items.appliedSlotIsRightmost)
+        items.apply(self.set([.qrCode], [.search, .edit]), resources: self.resources(), to: navigationItem, animated: false)
+        XCTAssertFalse(items.appliedSlotIsRightmost)
+        items.apply(self.set([], [.standaloneSearch, .more]), resources: self.resources(), to: navigationItem, animated: false)
+        XCTAssertTrue(items.appliedSlotIsRightmost)
+        items.apply(self.set([], [.edit]), resources: self.resources(), to: navigationItem, animated: false)
+        XCTAssertFalse(items.appliedSlotIsRightmost)
+    }
+
     // Late data: Edit was there, post story arrives; Edit keeps its item.
     func test_addingAnItem_keepsTheOthersIdentities() {
         let items = PeerInfoNavigationItems(slotNode: ASDisplayNode())
