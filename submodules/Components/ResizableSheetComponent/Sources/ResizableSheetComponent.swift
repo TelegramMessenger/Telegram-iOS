@@ -1305,7 +1305,7 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
             // and the content dropped and slid back with the keyboard (#210).
             // The held inset only offsets the content and the scroll origin together, so a new status bar height
             // still moves the content with the container; a new width resets the scrolling and the inset with it.
-            if component.locksExpansion, !resetScrolling, let lockedTopInset = self.lockedTopInset {
+            if component.locksExpansion, !component.isFullscreen, !component.isEmbedded, !isCentered, !resetScrolling, let lockedTopInset = self.lockedTopInset {
                 topInset = lockedTopInset
             }
             
