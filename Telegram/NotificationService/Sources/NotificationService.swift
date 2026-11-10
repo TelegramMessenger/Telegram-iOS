@@ -1536,7 +1536,7 @@ private final class NotificationServiceHandler {
                                 let pollCompleted = Atomic<Bool>(value: false)
                                 let connectionGaveUp = Atomic<Bool>(value: false)
 
-                                let pollCompletion: (NotificationContent, Media?) -> Void = { content, customMedia in
+                                let pollCompletion: (NotificationContent, Message?) -> Void = { content, storedMessage in
                                     var content = content
 
                                     queue.async {
@@ -1547,7 +1547,7 @@ private final class NotificationServiceHandler {
                                             return
                                         }
                                         
-                                        let mediaAttachment = mediaAttachment ?? customMedia
+                                        let mediaAttachment = notificationMediaAttachment(payloadMedia: mediaAttachment, message: storedMessage)
 
                                         var fetchMediaSignal: Signal<Data?, NoError> = .single(nil)
                                         if let mediaAttachment {
@@ -2068,9 +2068,9 @@ private final class NotificationServiceHandler {
                                     })
                                 }
 
-                                let pollWithUpdatedContent: Signal<(NotificationContent, Media?), NoError>
+                                let pollWithUpdatedContent: Signal<(NotificationContent, Message?), NoError>
                                 if interactionAuthorId != nil || messageId != nil {
-                                    pollWithUpdatedContent = stateManager.postbox.transaction { transaction -> (NotificationContent, Media?) in
+                                    pollWithUpdatedContent = stateManager.postbox.transaction { transaction -> (NotificationContent, Message?) in
                                         var content = initialContent
                                         
                                         if let interactionAuthorId = interactionAuthorId {
@@ -2123,18 +2123,15 @@ private final class NotificationServiceHandler {
                                     }
                                     |> then(
                                         pollSignal
-                                        |> map { _ -> (NotificationContent, Media?) in }
+                                        |> map { _ -> (NotificationContent, Message?) in }
                                     )
                                     |> takeLast
-                                    |> mapToSignal { content, _ -> Signal<(NotificationContent, Media?), NoError> in
-                                        return stateManager.postbox.transaction { transaction -> (NotificationContent, Media?) in
+                                    |> mapToSignal { content, _ -> Signal<(NotificationContent, Message?), NoError> in
+                                        return stateManager.postbox.transaction { transaction -> (NotificationContent, Message?) in
                                             var content = content
                                             
-                                            var parsedMedia: Media?
-                                            if let messageId, let message = transaction.getMessage(messageId), !message.containsSecretMedia, !message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }) {
-                                                if let media = message.media.first {
-                                                    parsedMedia = media
-                                                }
+                                            let storedMessage = messageId.flatMap(transaction.getMessage)
+                                            if let message = storedMessage, !message.containsSecretMedia, !message.attributes.contains(where: { $0 is MediaSpoilerMessageAttribute }) {
                                                 if enableInlineEmoji, let author = message.author {
                                                     let authorTitle = author.debugDisplayTitle
                                                     var needsPrefix = false
@@ -2169,12 +2166,12 @@ private final class NotificationServiceHandler {
                                                 }
                                             }
                                             
-                                            return (content, parsedMedia)
+                                            return (content, storedMessage)
                                         }
                                     }
                                 } else {
                                     pollWithUpdatedContent = pollSignal
-                                    |> map { _ -> (NotificationContent, Media?) in }
+                                    |> map { _ -> (NotificationContent, Message?) in }
                                 }
                                 
                                 let reportDeliverySignal: Signal<Bool, NoError>
@@ -2190,19 +2187,19 @@ private final class NotificationServiceHandler {
                                 }
 
                                 var updatedContent = initialContent
-                                var updatedMedia: Media?
+                                var updatedMessage: Message?
                                 // The link is stored before any network work so the deadline and
                                 // payload-only fallbacks, which still deliver this notification, find
                                 // it committed; `then` keeps the fetch behind it.
                                 let linkedPollWithUpdatedContent = (recordNotificationLink
-                                |> map { _ -> (NotificationContent, Media?) in })
+                                |> map { _ -> (NotificationContent, Message?) in })
                                 |> then(pollWithUpdatedContent)
 
-                                strongSelf.pollDisposable.set(combineLatest(linkedPollWithUpdatedContent, reportDeliverySignal).start(next: { contentAndMedia, _ in
-                                    updatedContent = contentAndMedia.0
-                                    updatedMedia = contentAndMedia.1
+                                strongSelf.pollDisposable.set(combineLatest(linkedPollWithUpdatedContent, reportDeliverySignal).start(next: { contentAndMessage, _ in
+                                    updatedContent = contentAndMessage.0
+                                    updatedMessage = contentAndMessage.1
                                 }, completed: {
-                                    pollCompletion(updatedContent, updatedMedia)
+                                    pollCompletion(updatedContent, updatedMessage)
                                 }))
                             } else {
                                 completed()
