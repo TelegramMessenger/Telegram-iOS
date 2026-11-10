@@ -2424,7 +2424,19 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         let wallpaperBounds = CGRect(x: 0.0, y: 0.0, width: layout.size.width - wrappingInsets.left - wrappingInsets.right, height: layout.size.height)
         
         transition.updateFrame(node: self.backgroundNode, frame: wallpaperBounds)
-        
+
+        // Outside the chat screen (a profile pane, hashtag search, an overlay) the history covers only part of the
+        // window, and a context menu lifts a message preview out of it: past a portal source the size of the
+        // wallpaper, the bubble has no background. The sources reach over the whole screen around it instead.
+        let bubbleBackgroundSourceOutsets: UIEdgeInsets
+        if case .standard(.default) = self.chatPresentationInterfaceState.mode {
+            bubbleBackgroundSourceOutsets = UIEdgeInsets()
+        } else {
+            let screenExtent = max(mainWindowScreenBounds.width, mainWindowScreenBounds.height)
+            bubbleBackgroundSourceOutsets = UIEdgeInsets(top: screenExtent, left: screenExtent, bottom: screenExtent, right: screenExtent)
+        }
+        self.backgroundNode.updateBubbleBackgroundSourceOutsets(bubbleBackgroundSourceOutsets, transition: transition)
+
         var displayMode: WallpaperDisplayMode = .aspectFill
         if case .regular = layout.metrics.widthClass, let windowSize = layout.metrics.windowSize, windowSize.width > windowSize.height, layout.size.height == windowSize.height {
             displayMode = .aspectFit
