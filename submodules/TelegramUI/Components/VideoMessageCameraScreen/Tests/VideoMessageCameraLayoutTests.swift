@@ -87,4 +87,17 @@ final class VideoMessageCameraLayoutTests: XCTestCase {
         XCTAssertTrue(videoMessageCameraPreviewClaimsTouch(point: CGPoint(x: 184.5, y: 184.5), bounds: bounds, overInputPanel: false))
         XCTAssertFalse(videoMessageCameraPreviewClaimsTouch(point: CGPoint(x: 400.0, y: 10.0), bounds: bounds, overInputPanel: false))
     }
+
+    // The first layout comes before the view is in a window: the layout's landscape decides, not a portrait default.
+    func testOrientationBeforeTheViewIsInAWindowIsTheLayouts() {
+        XCTAssertEqual(videoMessageCameraInterfaceOrientation(windowScene: nil, layout: .landscapeLeft), .landscapeLeft)
+        XCTAssertEqual(videoMessageCameraInterfaceOrientation(windowScene: nil, layout: .landscapeRight), .landscapeRight)
+        XCTAssertEqual(videoMessageCameraInterfaceOrientation(windowScene: nil, layout: nil), .portrait)
+    }
+
+    // In a window the scene's orientation decides, as before.
+    func testOrientationInAWindowIsTheScenes() {
+        XCTAssertEqual(videoMessageCameraInterfaceOrientation(windowScene: .landscapeRight, layout: .landscapeLeft), .landscapeRight)
+        XCTAssertEqual(videoMessageCameraInterfaceOrientation(windowScene: .portrait, layout: nil), .portrait)
+    }
 }
