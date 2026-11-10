@@ -2509,8 +2509,11 @@ static void testVarSplicesAreBudgeted() {
         const double over = double(heap_in_use() - before) - double(baseline);
         std::printf("var budget: %-28s +%.1f MB over the baseline, %zu charged\n", k.name, over / 1048576, doc->style_bytes_charged());
         const auto posts = std::count(c.limits.begin(), c.limits.end(), std::string("style-bytes"));
-        if (posts != 1) std::printf("  %s: style-bytes posted %ld times\n", k.name, long(posts));
-        CHECK(posts == 1);
+        // Edit 203: the doubling chain is past 16,384 tokens at --a1 (--a0 is 10,923), so --a1 to --a10 and --z are
+        // invalid at computed-value time and nothing is spliced onto the elements: the budget is not reached.
+        const long expected = std::string(k.name) == "10-level doubling chain" ? 0 : 1;
+        if (posts != expected) std::printf("  %s: style-bytes posted %ld times\n", k.name, long(posts));
+        CHECK(posts == expected);
         CHECK(over < 2.0 * double(litehtml::document::max_style_bytes));
         CHECK(!dump_of(doc).empty());
     }

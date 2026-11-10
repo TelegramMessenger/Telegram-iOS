@@ -571,7 +571,7 @@ void RenderTree::build(JSContext* ctx) {
         next->mayCutSteps = m_container.options().selectorStepCut;
         buildDocument(ctx, m_container, *next);
         next->naturalWidth =
-            double(next->document->render(litehtml::pixel_t(float(m_container.options().width))).value());
+            this->layOut(ctx, *next->document, next->elementCount);
         // Task 10b: the new document's mirror, keyed from the new build's maps (with the previous keys carried over).
         {
             struct Keys {
@@ -1644,7 +1644,7 @@ RenderTree::PatchResult RenderTree::flushPatch(JSContext* ctx, const std::unorde
             m_current.input.swap(newInput);
         }
         m_current.naturalWidth =
-            double(document.render(litehtml::pixel_t(float(m_container.options().width))).value());
+            this->layOut(ctx, document, m_current.elementCount);
         this->styleLimits(document, limits);
         // Task 10b: the operations the fork's reports give, the painted canvases with them.
         this->reportRepaints();
@@ -2005,7 +2005,7 @@ RenderTree::PatchResult RenderTree::flushRoot(JSContext* ctx, litehtml::document
         m_current.stepCut = false; // the commit replayed a cut boot's matching (twidget edit 84)
         m_lastPatchSteps = used;
         m_current.naturalWidth =
-            double(document.render(litehtml::pixel_t(float(m_container.options().width))).value());
+            this->layOut(ctx, document, m_current.elementCount);
         limits = staging.limits;
         this->styleLimits(document, limits);
         this->reportRepaints();
@@ -3247,7 +3247,7 @@ RenderTree::PatchResult RenderTree::flushStructure(JSContext* ctx, bool walk) {
         m_current.stepCut = false; // the commit replayed a cut boot's matching (twidget edit 84)
         m_lastPatchSteps = used;
         m_current.naturalWidth =
-            double(document.render(litehtml::pixel_t(float(m_container.options().width))).value());
+            this->layOut(ctx, document, m_current.elementCount);
         if (walk) {
             limits = cut->limits;
         }
@@ -3415,6 +3415,23 @@ void RenderTree::checkDocumentNodes(JSContext* ctx) {
     if (nodes > limits.documentNodes) {
         stopForNodes(ctx, nodes);
     }
+}
+
+double RenderTree::layOut(JSContext* ctx, litehtml::document& document, size_t elements) {
+    // Upstream's: the heaviest widget of its corpus lays out 2,600 boxes.
+    constexpr uint64_t kLayoutBoxes = 100000;
+    constexpr uint64_t kLayoutBoxesPerElement = 50;
+    const uint64_t budget = kLayoutBoxes + kLayoutBoxesPerElement * uint64_t(elements);
+    document.set_layout_budget(budget);
+    const double width = double(document.render(litehtml::pixel_t(float(m_container.options().width))).value());
+    m_mostLayoutBoxes = std::max(m_mostLayoutBoxes, document.layouts_fresh());
+    if (document.layout_over_budget()) {
+        Runtime::from(ctx).stopForLayout("Layout limit exceeded: one layout laid out more than " + std::to_string(budget) +
+                                         " boxes (max " + std::to_string(kLayoutBoxes) + " + " +
+                                         std::to_string(kLayoutBoxesPerElement) + " per element)");
+        throw Aborted{};
+    }
+    return width;
 }
 
 void RenderTree::stopInternally(JSContext* ctx, const char* why) {

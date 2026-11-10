@@ -46,11 +46,19 @@ public struct NetworkEngineResponseInfo: Equatable {
     public var networkType: Int32
     /// Seconds between sending the request and receiving the response, or 0 when unknown.
     public var duration: Double
-    
-    public init(timestamp: Double, networkType: Int32, duration: Double) {
+    /// The message ids the request went out under, over every engine session it was in (a message sent again
+    /// under the same id counts once). More than one: the server may have run it more than once. Meaningful on a
+    /// success; an engine reports 1 when it does not know.
+    public var transmissions: Int
+    /// The answered message carried `invokeAfterMsg` to the request it depends on (`NetworkEngineRequest.dependsOn`).
+    public var sentAfterDependency: Bool
+
+    public init(timestamp: Double, networkType: Int32, duration: Double, transmissions: Int = 1, sentAfterDependency: Bool = false) {
         self.timestamp = timestamp
         self.networkType = networkType
         self.duration = duration
+        self.transmissions = transmissions
+        self.sentAfterDependency = sentAfterDependency
     }
 }
 
@@ -98,6 +106,9 @@ public final class NetworkEngineRequest {
     public let progress: ((Float, Int) -> Void)?
     private let shouldContinueAfterErrorImpl: (NetworkEngineErrorContext) -> Bool
     private let completedImpl: (Result<NetworkEngineResponse, NetworkEngineRequestFailure>) -> Void
+    /// The message ids it went out under in the engine sessions it moved from (`networkEngineMove`), added to its
+    /// answer's `transmissions`. Written before the move adds it to the next service.
+    private(set) var transmissionsBeforeMove: Int = 0
     /// Set by `NetworkTelemetry` before the request reaches an engine, and only read afterwards.
     var telemetry: NetworkTelemetry?
     var telemetryInfo: NetworkTelemetryRequestInfo?
@@ -162,12 +173,29 @@ public final class NetworkEngineRequest {
     
     /// Called by the engine exactly once, unless the request is cancelled first.
     public func completed(_ result: Result<NetworkEngineResponse, NetworkEngineRequestFailure>) {
+        var result = result
+        if self.transmissionsBeforeMove != 0 {
+            switch result {
+            case let .success(response):
+                var info = response.info
+                info.transmissions += self.transmissionsBeforeMove
+                result = .success(NetworkEngineResponse(result: response.result, info: info))
+            case let .failure(failure):
+                var info = failure.info
+                info.transmissions += self.transmissionsBeforeMove
+                result = .failure(NetworkEngineRequestFailure(error: failure.error, info: info))
+            }
+        }
         if let telemetry = self.telemetry, let info = self.telemetryInfo {
             telemetry.completed(request: self, info: info, result: result)
         }
         self.completedImpl(result)
     }
     
+    fileprivate func addTransmissionsBeforeMove(_ transmissions: Int) {
+        self.transmissionsBeforeMove += transmissions
+    }
+
     deinit {
         if let telemetry = self.telemetry, let info = self.telemetryInfo, !self.telemetryProgress.finished {
             telemetry.released(request: self, info: info)
@@ -309,8 +337,10 @@ public func networkEngineReleaseDecision(mayHaveRun: Bool, retryAfter: Double, a
 }
 
 /// Adds `request` to `service` now, or after `delay` seconds. The returned disposable cancels it in
-/// either case; disposed before the delay ends, the request never reaches `service`.
-public func networkEngineMove(_ request: NetworkEngineRequest, to service: NetworkEngineRequestService, after delay: Double) -> Disposable {
+/// either case; disposed before the delay ends, the request never reaches `service`. `transmissions`: the message
+/// ids it already went out under (at least 1 when it may have reached the server), added to its answer's.
+public func networkEngineMove(_ request: NetworkEngineRequest, to service: NetworkEngineRequestService, after delay: Double, transmissions: Int = 0) -> Disposable {
+    request.addTransmissionsBeforeMove(transmissions)
     if !(delay > 0.0) {
         return service.add(request)
     }

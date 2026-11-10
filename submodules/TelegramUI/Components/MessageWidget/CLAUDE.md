@@ -9,10 +9,11 @@ TL `string`s since the 2026-10-27 schema), `ph` (`public_data_hash`) and `wi` (`
 compressed as the server does, zlib at level 9, through the SDK's `zlib`, never Compression's `COMPRESSION_ZLIB`, which
 is raw deflate);
 `ChatMessageWidgetBubbleContentNode` draws it as a live widget in a bubble of its own, the message's text as its
-caption below. The authority is widget-sandbox, vendored at tag v0.6.1 in `third-party/widget-sandbox` (`corpus/`,
+caption below. The authority is widget-sandbox, vendored at tag v0.6.3 in `third-party/widget-sandbox` (`corpus/`,
 `conformance/`, `stress/`; v0.3.0 brought strict limits, the finger rule, held requests, `openTelegramLink` and the
 stress kit, v0.4.0 the time over the widget, the content safe area, v0.5.0 the wallet, v0.6.0 the launch's limits and
-the heavy-box paint limit, v0.6.1 QuickJS's security fixes, which `third-party/quickjs-ng` already had); the client's spec is
+the heavy-box paint limit, v0.6.1 to v0.6.3 QuickJS's security fixes, which `third-party/quickjs-ng` is merged with, and v0.6.3's renderer
+exhaustion attacks, answered in the litehtml fork's edits 200 to 203); the client's spec is
 `docs/superpowers/specs/2026-10-19-message-widgets-v0.1.0-client-design.md` (milestones V1–V6; §8, §9 and §10 hold this client's v0.1.1, v0.1.2 and v0.1.3 decisions), and v0.2's (the bot's
 state, the message context, requests) is `docs/superpowers/specs/2026-10-26-message-widgets-v0.2-design.md`. The runtime, `WidgetRuntime`, has its own record:
 [`docs/message-widgets-native-runtime.md`](../../../../docs/message-widgets-native-runtime.md). Code:
@@ -93,6 +94,14 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   transparent corner leaves the bubble's own. The date sits where a photo's does, 8 pt from the edges. Check in the
   widget harness with `-widget-caption off` and `-harness-side incoming`: the harness draws no outgoing gradient
   bubble (it has no wallpaper backdrop).
+- **A bubble with a gradient is one colour** (sdk-v1 §5.1, widget-sandbox v0.6.2): a bubble whose theme fill has more
+  than one colour, none translucent (the outgoing bubble of many themes), is painted over its whole size (header,
+  caption, reactions) in the `bg_color` the widget is told, the gradient's average, so a widget that paints its own
+  background in it meets the bubble with no edge as the chat scrolls. The widget node declares the colour
+  (`messageWidgetBubbleFill`, `ChatMessageBubbleContentProperties.bubbleFill`) and the bubble's backdrop paints it in
+  place of the wallpaper's portal (`ChatMessageBubbleBackdrop.solidFill`), under the bubble's mask, outline and
+  highlight. A translucent fill, a bubble of one colour and the pill of a widget that may not run keep the theme's
+  drawing. Check on the simulator with Debug Settings ▸ "Insert widget conformance set" under a gradient theme.
 - **The time over the widget is its content safe area** (widget-sandbox v0.4.0, sdk-v1 §2.17, §5.12). With no caption
   below the widget (none, or one shown above it, `invert_media`) the bubble draws the date over its bottom right corner,
   as on a photo, and tells the widget what it covers (`MessageWidgetContentSafeArea`, through the registry each pass):

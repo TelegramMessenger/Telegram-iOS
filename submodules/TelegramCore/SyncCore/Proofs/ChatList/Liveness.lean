@@ -17,7 +17,7 @@ def Quiet (w : ChatListWorld) : Prop := w.effects = [] ∧ w.requests = [] ∧ w
 theorem commit_store (w : ChatListWorld) (t : Token) (plan : ChatList.Plan Token) :
     (w.performEffect (.commit t plan)).store = w.store ∨
       ∃ e ∈ w.answered, e.2.1 = plan.hole ∧ plan.hole.index ∈ w.store.holes ∧
-        (w.performEffect (.commit t plan)).store = w.store.write plan.hole.index e.2.2 := by
+        (w.performEffect (.commit t plan)).store = w.store.writePinned plan.hole.index e.2.2 w.pinned := by
   cases hc : plan.content with
   | none => left; simp [ChatListWorld.performEffect, hc]
   | some ct =>
@@ -94,7 +94,7 @@ theorem drain_step {W : CWorld} (ci : CInv W) {s : ChatList.State} (hc : W.cl.co
     | commit t plan =>
       rcases commit_store { w with effects := rest } t plan with hs | ⟨e, hem, heh, hmem, hs⟩
       · rw [hs]; exact Nat.le_refl _
-      · rw [hs]
+      · rw [hs, writePinned_holes]
         exact write_H_le hmem (fun p hp => by
           have := hpages e hem p hp; rw [heh] at this; exact this)
     | send t h => exact Nat.le_refl _
@@ -371,7 +371,7 @@ theorem fill_cycle {W : CWorld} (h : CReachable W) {s : ChatList.State} (hc : W.
     simp [w4, w3, w2, w1, s3, plan]
   -- 5. the commit writes the page over the hole, which the store still has
   have hfresh : ∀ a ∈ W.cl.answered, a.1.n < s.token.n := fun a ha => m.fresh_a a ha
-  let w5 : ChatListWorld := { w4 with effects := [], store := W.cl.store.write hh page, answered := (W.cl.answered ++ [(s.token, R, page)]).filter (·.1 != s.token), inbox := [.committed s2.token .applied] }
+  let w5 : ChatListWorld := { w4 with effects := [], store := W.cl.store.writePinned hh page W.cl.pinned, answered := (W.cl.answered ++ [(s.token, R, page)]).filter (·.1 != s.token), inbox := [.committed s2.token .applied] }
   have hn5 : w4.next (.perform 0) = some w5 := by
     have hfind := find_fresh hfresh (R, page)
     simp only [ChatListWorld.next, w4, List.getElem?_cons_zero, Option.map_some, List.eraseIdx_cons_zero,
@@ -383,11 +383,12 @@ theorem fill_cycle {W : CWorld} (h : CReachable W) {s : ChatList.State} (hc : W.
       (.step (cl_qstep (W := { W with cl := w2 }) rfl hn3)
       (.step (cl_qstep (W := { W with cl := w3 }) rfl hn4)
       (.step (cl_qstep (W := { W with cl := w4 }) rfl hn5) (.refl _)))))
-  · show ((W.cl.store.write hh page).holes.map (fun x => 1 + coverCount W.cl.dialogs x)).sum <
+  · show ((W.cl.store.writePinned hh page W.cl.pinned).holes.map (fun x => 1 + coverCount W.cl.dialogs x)).sum <
       (W.cl.store.holes.map fun x => 1 + coverCount W.cl.dialogs x).sum
+    rw [writePinned_holes]
     refine write_H_lt (by rw [hholes]; exact List.mem_cons_self) (fun p hp => ?_)
     obtain ⟨hm, hcov⟩ := highestDialog_mem hp
-    exact ⟨hcov, (ci.keys p hm).1, hm⟩
+    exact ⟨((Bool.and_eq_true _ _).mp hcov).1, (ci.keys p hm).1, hm⟩
 
 /-! ### The theorem -/
 
@@ -427,8 +428,14 @@ theorem cl_synced (n : Nat) : ∀ W : CWorld, CReachable W → W.cl.core.isSome 
 theorem afterMain_viewing (cl : ChatListWorld) (main : World) (c : Choice) : (cl.afterMain main c).viewing = cl.viewing := by
   unfold ChatListWorld.afterMain; split
   · rfl
-  · rfl
   · split <;> rfl
+  · split
+    · obtain ⟨s, hs⟩ := resetToPage_eq cl main.resetPage; rw [hs]
+    · rfl
+  · split
+    · obtain ⟨s, hs⟩ := resetToPage_eq cl main.resetPage
+      show (cl.resetToPage main.resetPage).viewing = _; rw [hs]
+    · rfl
   · rfl
 
 /-- An M3 quiescent run, lifted to the combined world: the chat list follows it (kills, launches, resets), its view
@@ -463,7 +470,8 @@ theorem c_synced_reachable {w : CWorld} (h : CReachable w) (hv : w.cl.viewing = 
     | none =>
       exfalso
       exact ht m'.launched (.next .launch rfl (Or.inl (Proofs.terminal_watches ht)) (by simp [World.next, hco]))
-  have hc1 : W1.cl.core.isSome = true := by rw [(cInv_always h1).link, hm1]; exact hcore
+  have hc1 : W1.cl.core.isSome = true := by
+    rw [(cInv_always h1).link, hm1]; simp [hcore, Proofs.terminal_state hm' ht]
   obtain ⟨W2, r2, hm2, hs2⟩ := cl_synced (clH W1.cl) W1 h1 hc1 (hv1.trans hv) (Nat.le_refl _)
   refine ⟨W2, r1.trans r2, ?_, ?_, hs2⟩
   · rw [hm2, hm1]; exact Proofs.terminal_synced hm' ht

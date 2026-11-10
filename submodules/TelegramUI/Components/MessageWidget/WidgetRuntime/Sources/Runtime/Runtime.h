@@ -195,6 +195,9 @@ public:
     /// exceeded: …"), posts the diagnostic `code` ("paint-limit" / "backdrop-limit") with it, and marks the stop as the
     /// paint limit's, whose frozen frame is drawn without its effects (paintStopped). The caller throws Aborted.
     void stopForPaint(const std::string& reason, std::string_view code);
+    /// widget-sandbox v0.6.3's layout bound (RenderTree::layOut): posts the diagnostic `layout-limit` with `reason` and
+    /// latches Limit with it, under every policy (a layout past the bound would not end). The caller throws Aborted.
+    void stopForLayout(const std::string& reason);
     /// Whether the widget stopped at the paint limit: its last frame is drawn without blurred shadows, filters,
     /// backdrop filters or transparency.
     bool paintStopped() const { return m_paintStopped; }

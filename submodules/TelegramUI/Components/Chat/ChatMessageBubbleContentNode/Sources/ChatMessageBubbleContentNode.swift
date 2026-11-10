@@ -35,6 +35,9 @@ public struct ChatMessageBubbleContentProperties {
     public let avatarOffset: CGFloat?
     public let isDetached: Bool
     public let wantsReactionsOutside: Bool
+    /// One colour to paint the whole bubble in, instead of the theme's bubble background
+    /// (`ChatMessageBubbleBackdrop.solidFill`): a message widget in a bubble with a gradient, sdk-v1 §5.1.
+    public let bubbleFill: UIColor?
 
     public init(
         hidesSimpleAuthorHeader: Bool,
@@ -46,7 +49,8 @@ public struct ChatMessageBubbleContentProperties {
         hidesHeaders: Bool = false,
         avatarOffset: CGFloat? = nil,
         isDetached: Bool = false,
-        wantsReactionsOutside: Bool = false
+        wantsReactionsOutside: Bool = false,
+        bubbleFill: UIColor? = nil
     ) {
         self.hidesSimpleAuthorHeader = hidesSimpleAuthorHeader
         self.headerSpacing = headerSpacing
@@ -58,6 +62,7 @@ public struct ChatMessageBubbleContentProperties {
         self.avatarOffset = avatarOffset
         self.isDetached = isDetached
         self.wantsReactionsOutside = wantsReactionsOutside
+        self.bubbleFill = bubbleFill
     }
 }
 

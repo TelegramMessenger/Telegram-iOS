@@ -213,6 +213,31 @@ namespace litehtml
         void     note_layout_check_mismatch() { s_layout_mismatches.fetch_add(1, std::memory_order_relaxed); }
         void     note_layout_dirty(render_item* item) { m_layout_marked.push_back(item); }
         void     note_relayout_root(render_item* item) { m_relayout_roots.push_back(item); }
+        // Telegram (VENDOR.md edit 202): the layout budget. One layout (render()) lays out at most `budget` boxes afresh
+        // (render_item::render past its cache, a measurement included); past it every further box returns at once, laid
+        // out by nothing and cached by nothing, and layout_over_budget() says so until the next render(). 0: no budget.
+        // A box that measures its children several times per layout and caches two measurements repeats the work at
+        // every level of nested flex, grid or table boxes: 2^depth layouts, all inside this call.
+        uint64_t m_layout_budget      = 0;
+        uint64_t m_layouts_fresh      = 0;
+        bool     m_layout_over_budget = false;
+        void     set_layout_budget(uint64_t boxes) { m_layout_budget = boxes; }
+        uint64_t layout_budget() const { return m_layout_budget; }
+        // The boxes the last (or current) render() laid out afresh.
+        uint64_t layouts_fresh() const { return m_layouts_fresh; }
+        bool     layout_over_budget() const { return m_layout_over_budget; }
+        // Counts one box laid out afresh; false past the budget.
+        bool     charge_layout()
+        {
+            if(m_layout_over_budget)
+                return false;
+            if(++m_layouts_fresh > m_layout_budget && m_layout_budget != 0)
+            {
+                m_layout_over_budget = true;
+                return false;
+            }
+            return true;
+        }
         uint64_t m_render_tree_serial = 0;
         uint64_t m_positioned_epoch   = UINT64_MAX;
         uint64_t m_positioned_tree    = UINT64_MAX;

@@ -30,7 +30,7 @@ option it runs every test of the workspace (`--suite all`: `//...` but what `.ba
 with Bazel files of their own and symlinked second copies of packages; wildcards skip `manual` tests), about 80 minutes
 on a warm cache, 40 of them `ComposerHarnessTests`.
 `--suite sync` runs state sync's: both TelegramCore targets (old path and Lean core path), the Lean
-core's proofs (the world theorems, which no app build checks) and `#guard`s and the Lean runtime's tests, about 30
+core's proofs (which every app build checks too) and `#guard`s and the Lean runtime's tests, about 30
 minutes, mostly the two TelegramCore targets side by side. **Every change to state sync or the Lean core runs it**
 (`Sources/State/`, `TelegramCore/SyncCore/`, `Tests/StateSync/`, `third-party/lean-runtime/`); no CI job does. The suites
 are `TEST_SUITES` in `Make.py`; a suite runs four tests at a time (`TEST_SUITE_JOBS`), since more at once timed tests

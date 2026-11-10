@@ -180,10 +180,14 @@ final class AccountTaskManager {
                 let accountId = self.accountId
                 let appVersion = self.networkArguments.appVersion
                 confirmed = { configuration in
+                    // The Lean sync core's key, true and false, for a store of this account (or a login) that opens
+                    // without a configuration (`LeanSyncCoreServerKeys`).
+                    let leanSyncCoreKey = updateLeanSyncCoreServerKey(accountManager: accountManager, accountId: accountId, enabled: leanSyncCoreKeyEnabled(appConfiguration: configuration))
                     guard let rustDisabled = networkEngineServerFlag(appConfiguration: configuration) else {
-                        return .complete()
+                        return leanSyncCoreKey
                     }
-                    return updateNetworkEngineServerFlag(accountManager: accountManager, accountId: accountId, rustDisabled: rustDisabled, appVersion: appVersion)
+                    return leanSyncCoreKey
+                    |> then(updateNetworkEngineServerFlag(accountManager: accountManager, accountId: accountId, rustDisabled: rustDisabled, appVersion: appVersion))
                 }
             }
             self.configurationDisposable.set(managedAppConfigurationUpdates(postbox: self.stateManager.postbox, network: self.stateManager.network, confirmed: confirmed).start())

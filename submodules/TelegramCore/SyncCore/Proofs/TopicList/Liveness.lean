@@ -135,6 +135,7 @@ theorem TlKinds.next {w w' : TopicListWorld} (hk : TlKinds w) {c : TlChoice} (h 
 theorem tlKinds_always {w : TWorld} (h : TReachable w) : TlKinds w.tl := by
   induction h with
   | initial => intro x hx; simp at hx
+  | fresh => intro x hx; simp at hx
   | step _ hs ih =>
     obtain ⟨c, hc⟩ := hs
     cases c with
@@ -145,10 +146,9 @@ theorem tlKinds_always {w : TWorld} (h : TReachable w) : TlKinds w.tl := by
       unfold TopicListWorld.afterMain
       split
       · intro x hx; simp [TopicListWorld.killed] at hx
-      · exact ih
-      · split
-        · exact ih
-        · exact ih
+      · split <;> exact ih
+      · split <;> exact ih
+      · split <;> exact ih
       · exact ih
     | tl c =>
       simp only [TWorld.next, Option.map_eq_some_iff] at hc
@@ -858,6 +858,7 @@ theorem TlKnown.next {w w' : TopicListWorld} (kn : TlKnown w) {c : TlChoice} (h 
 theorem tlKnown_always {w : TWorld} (h : TReachable w) : TlKnown w.tl := by
   induction h with
   | initial => exact ⟨fun _ h => by simp at h, fun _ h => by simp at h⟩
+  | fresh => exact ⟨fun _ h => by simp at h, fun _ h => by simp at h⟩
   | step _ hs ih =>
     obtain ⟨c, hc⟩ := hs
     cases c with
@@ -868,9 +869,15 @@ theorem tlKnown_always {w : TWorld} (h : TReachable w) : TlKnown w.tl := by
       unfold TopicListWorld.afterMain
       split
       · exact ⟨ih.store, fun _ h => by simp [TopicListWorld.killed] at h⟩
-      · exact ⟨ih.store, ih.answered⟩
+      · split
+        · exact ⟨ih.store, ih.answered⟩
+        · exact ih
       · split
         · exact ⟨fun _ h => by simp [TopicListWorld.resetLists] at h, fun _ h => by simp [TopicListWorld.resetLists] at h⟩
+        · exact ih
+      · split
+        · exact ⟨fun _ h => by simp [TopicListWorld.resetLists, TopicListWorld.launched] at h,
+            fun _ h => by simp [TopicListWorld.resetLists, TopicListWorld.launched] at h⟩
         · exact ih
       · exact ih
     | tl c =>
@@ -970,7 +977,12 @@ theorem tl_afterMain_frame (tl : TopicListWorld) (main : World) (c : Choice) :
   unfold TopicListWorld.afterMain
   split
   · exact ⟨rfl, fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩, Or.inl rfl⟩
-  · exact ⟨rfl, id, Or.inl rfl⟩
+  · split
+    · exact ⟨rfl, id, Or.inl rfl⟩
+    · exact ⟨rfl, id, Or.inl rfl⟩
+  · split
+    · exact ⟨rfl, id, Or.inr rfl⟩
+    · exact ⟨rfl, id, Or.inl rfl⟩
   · split
     · exact ⟨rfl, id, Or.inr rfl⟩
     · exact ⟨rfl, id, Or.inl rfl⟩
@@ -1017,7 +1029,8 @@ theorem tl_main_phase {w : TWorld} (h : TReachable w) :
       exact ht m'.launched (.next .launch rfl (Or.inl (Proofs.terminal_watches ht)) (by simp [World.next, hco]))
   have hsy := Proofs.terminal_synced hm' ht
   have hch := fun c (hc : c ∈ m'.server.channels) => Proofs.channel_terminal_synced hm' ht hc
-  refine ⟨W1, r1, hm1 ▸ hsy, hm1 ▸ hch, by rw [(tInv_always h1).link, hm1]; exact hcore, hv1, hq1, hs1, ?_⟩
+  refine ⟨W1, r1, hm1 ▸ hsy, hm1 ▸ hch, by rw [(tInv_always h1).link, hm1]; simp [hcore, Proofs.terminal_state hm' ht],
+    hv1, hq1, hs1, ?_⟩
   intro W2 hm2
   rw [hm2, hm1]; exact ⟨hsy, hch⟩
 
