@@ -1584,6 +1584,17 @@ defers itself onto the same FIFO scheduler, behind the deferred pass. `InsertedB
 the geometry, the rigidity, the direction, the unloaded-row skip, the deferral, and the mid-slide
 composition, each with its own non-vacuity control.
 
+**The arriving rows are also told they arrived** (`ChatMessageItemView.animateArrival()`, only on a
+pass with `.AnimateInsertion`, as `ListViewImpl` calls `animateInsertion` only there). Not on every
+animated pass: going down to the newest messages from further up the chat can qualify as an arrival
+too, on an animated scroll, and what it brings in was already in the chat. Not calling `animateInsertion` drops
+more than its slide: a message's own content can start there, and a received dice (🎲 🎯 🏀 ⚽ 🎳 🎰)
+rolls to its value from it, showing its final face on every other path (`setupItem` sets it
+immediate). The rows are found by
+`stableId` among the loaded views right after the pass; a pass CoreList deferred for re-entrancy has not
+built them yet, so its rows are not told and show their final face. `CoreListChatHistoryArrivalTests`
+(`ChatHistoryListViewBackendTests`) pins which rows are told.
+
 ## Deferred items / known limitations
 
 These are still open:
