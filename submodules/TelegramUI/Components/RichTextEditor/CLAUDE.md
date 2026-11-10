@@ -354,12 +354,15 @@ dust) could go below a wash.
   `ChatControllerNode.sendCurrentMessage` and the harness's send oracle alike. The length the panel counts
   (`RichTextEditorChatInputNode.text`) is what the text route sends, code bodies, pull quotes and folded quotes included
   (`HarnessLengthCounterCodeBlockTests`).
-- **A folded quote survives sending and draft sync in every shape.** Every client hop carries `collapsed`
-  (`chatInputContent(fromDocument:)` / `(fromInstantPage:)`, `instantPage(from:)`, Postbox `qcol`, FlatBuffers
-  `collapsed:OptionalBool`; `isEntityExpressible()` refuses it, so it takes the rich path;
-  `CollapsedQuoteWireProbeTests`), and both wire forms carry it in `flags.0`: `pageBlockBlockquote` for one paragraph,
-  `pageBlockBlockquoteBlocks` for 2+ blocks (an author line does not count) (`InstantPage.swift`'s `apiInputBlock`,
-  `InstantPageBlockQuoteCollapsedWireTests`).
+- **A folded quote survives sending and draft sync in every shape.** A folded quote of flat text (body paragraphs,
+  no author) is entity-expressible like an open one: it sends as text + `.BlockQuote(isCollapsed: true)` at any line
+  count, folding it does not latch the dual-field composer to the native editor, and reloading it from its entities
+  gives the same flat folded quote (`CollapsedQuoteSendRouteTests`). One with an author line, or with anything but
+  body paragraphs inside (a heading, list, code block or quote), takes the rich path, where every client hop carries
+  `collapsed` (`chatInputContent(fromDocument:)` / `(fromInstantPage:)`, `instantPage(from:)`, Postbox `qcol`,
+  FlatBuffers `collapsed:OptionalBool`; `CollapsedQuoteWireProbeTests`), and both wire forms carry it in `flags.0`:
+  `pageBlockBlockquote` for one paragraph, `pageBlockBlockquoteBlocks` for 2+ blocks (an author line does not count)
+  (`InstantPage.swift`'s `apiInputBlock`, `InstantPageBlockQuoteCollapsedWireTests`).
 - Add menu: in a table cell it narrows to Formula and Button (a block placed from a cell lands after the table,
   `planAtomUnitPlacement`); "list" stays disabled in tables. Button (`RichText_MenuInlineButton`) ▸ Inline
   (`RichText.MenuButtonInline`) authors the pill in `ButtonEditorScreen`, then calls `insertInlineButton(_:)`; Row is

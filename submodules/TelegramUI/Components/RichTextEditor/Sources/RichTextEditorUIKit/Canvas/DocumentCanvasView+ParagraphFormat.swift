@@ -196,6 +196,30 @@ extension DocumentCanvasView {
         }
     }
 
+    /// Quote as a toggle, the engine editor's rule (`RichTextEngineEditorView.wrapInBlockQuote`, design §8.1):
+    /// when every text region the selection touches sits in one quote, that quote loses one level (the deepest
+    /// one they share); otherwise `wrapInBlockQuote`, which nests a selected quote with its neighbours. Decided
+    /// over the touched regions, not the endpoints: a Select All's structural range starts and ends outside a
+    /// quote that is all the document holds. The composer's Format ▸ Quote.
+    func toggleBlockQuote() {
+        let lo = min(selFrom, selTo), hi = max(selFrom, selTo)
+        // Nothing in a table cell, as `wrapInBlockQuote` refuses there.
+        guard !isInsideTable(lo), !isInsideTable(hi) else { return }
+        // A range's end is exclusive (a caret's is not): lines selected up to the start of the next line, as
+        // Shift+→ at a line's end or a handle at the next line's left edge leaves them, do not touch that line.
+        let touched = allLeafRegions().filter {
+            lo <= $0.globalStart + $0.length && (lo == hi ? hi >= $0.globalStart : hi > $0.globalStart)
+        }
+        guard let first = touched.first, let last = touched.last,
+              let quote = enclosingBlockQuote(at: first.globalStart),
+              let lastQuote = enclosingBlockQuote(at: last.globalStart),
+              quote.box === lastQuote.box else {
+            wrapInBlockQuote()
+            return
+        }
+        unwrapBlockQuote(quote)
+    }
+
     /// Fallback for cross-stack selections: wraps the touched TOP-LEVEL boxes (root stack) into one
     /// `Block.blockQuote`. Called when the selection endpoints don't share a single owning stack.
     private func wrapTopLevelInBlockQuote() {
@@ -262,7 +286,13 @@ extension DocumentCanvasView {
     /// "None": removes exactly one block-quote level around the caret — the deepest enclosing quote's children are
     /// spliced back into its parent stack in place. At level 1 they become top-level blocks. Runs in `editing { }`.
     func unwrapBlockQuoteLevel() {
-        guard let (bqBox, parentStack, index) = enclosingBlockQuote(at: min(anchor, head)) else { return }
+        guard let quote = enclosingBlockQuote(at: min(anchor, head)) else { return }
+        unwrapBlockQuote(quote)
+    }
+
+    /// Splices `quote`'s children back into its parent stack in its place. Runs in `editing { }`.
+    private func unwrapBlockQuote(_ quote: (box: BlockQuoteBox, parentStack: BlockStack, index: Int)) {
+        let (bqBox, parentStack, index) = quote
         guard case .blockQuote(let model) = bqBox.currentBlock() else { return }
         let childBoxes = model.children.compactMap {
             makeBox(for: $0, mapper: mapper, quoteStyle: quoteStyle, pullQuoteStyle: pullQuoteStyle,
