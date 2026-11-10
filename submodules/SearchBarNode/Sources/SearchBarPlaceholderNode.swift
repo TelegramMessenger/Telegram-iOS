@@ -490,15 +490,17 @@ public final class SearchBarPlaceholderContentView: UIView {
             return
         }
         let layer = icon.layer
-        let currentLayer = layer.presentation() ?? layer
-        let fromScale = (currentLayer.value(forKeyPath: "transform.scale") as? NSNumber).flatMap { CGFloat($0.doubleValue) } ?? 1.0
-        let fromAlpha = CGFloat(currentLayer.opacity)
-        layer.removeAnimation(forKey: "transform.scale")
-        layer.removeAnimation(forKey: "opacity")
         if isVisible {
+            layer.removeAnimation(forKey: "transform.scale")
+            layer.removeAnimation(forKey: "opacity")
             layer.animateScale(from: SearchBarCloseIconSwap.hiddenScale, to: 1.0, duration: SearchBarCloseIconSwap.inDuration, delay: SearchBarCloseIconSwap.inDelay)
             layer.animateAlpha(from: 0.0, to: 1.0, duration: SearchBarCloseIconSwap.inDuration, delay: SearchBarCloseIconSwap.inDelay)
         } else {
+            let currentLayer = layer.presentation() ?? layer
+            let fromScale = (currentLayer.value(forKeyPath: "transform.scale") as? NSNumber).flatMap { CGFloat($0.doubleValue) } ?? 1.0
+            let fromAlpha = CGFloat(currentLayer.opacity)
+            layer.removeAnimation(forKey: "transform.scale")
+            layer.removeAnimation(forKey: "opacity")
             layer.animateScale(from: fromScale, to: SearchBarCloseIconSwap.hiddenScale, duration: SearchBarCloseIconSwap.outDuration, removeOnCompletion: false)
             layer.animateAlpha(from: fromAlpha, to: 0.0, duration: SearchBarCloseIconSwap.outDuration, removeOnCompletion: false)
         }

@@ -49,9 +49,9 @@ public final class SearchDisplayController {
     
     public var isDeactivating = false
     
-    /// The search bar's glass close (X) takes the place of a glass button of the screen's own, the screen's search,
-    /// with no placeholder to grow from: activated and deactivated without one, the close's icon grows in once that
-    /// button's icon has gone and shrinks before it comes back (`SearchBarCloseIconSwap`; the screen swaps its own).
+    /// Activated and deactivated without a placeholder, the search bar's glass close (X) grows its icon in after a
+    /// delay and shrinks it on dismissal, so a screen whose own glass button the close covers can swap that button's
+    /// icon out and back with it, one icon at a time (`SearchBarCloseIconSwap`).
     public var closeReplacesScreenButton = false
     
     private var isSearchingDisposable: Disposable?
