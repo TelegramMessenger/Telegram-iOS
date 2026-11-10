@@ -22,9 +22,9 @@ def ClausesAt (store : Store) (P : Nat) (s : Server) (id : Nat) : Prop :=
   ((∀ e ∈ s.accountLog, P < e.pts → e.touches id = false) → store.message id = s.record id) ∧
   ((s.record id).isSome → (∃ e ∈ s.accountLog, e.pts ≤ P ∧ e.creates id = true) → (store.message id).isSome)
 
-/-- Agreement outside the holes. -/
+/-- Agreement outside the holes. A store without a state (before a first launch's reset, M8a) holds no message. -/
 def AgreesH (store : Store) (s : Server) : Prop :=
-  store.state.isSome ∧ ∀ id, hiddenB store s id = true ∨ ClausesAt store store.pts s id
+  (store.state = none → ∀ id, store.message id = none) ∧ ∀ id, hiddenB store s id = true ∨ ClausesAt store store.pts s id
 
 /-- Every stored message is in the chat its id was created in. -/
 def PeersTrue (store : Store) (s : Server) : Prop :=
@@ -63,8 +63,8 @@ theorem excused_of_hidden {shape : Shape} {s : Server} (h : ServerReachable shap
 
 theorem agrees_of_agreesH {shape : Shape} {s : Server} (h : ServerReachable shape s)
     {store : Store} (ha : AgreesH store s) (hp : PeersTrue store s) : Agrees store s := by
-  obtain ⟨hst, hids⟩ := ha
-  refine ⟨hst, ?_, ?_⟩
+  obtain ⟨_, hids⟩ := ha
+  refine ⟨?_, ?_⟩
   · intro id hu
     rcases hids id with hh | hcl
     · by_cases hs : (store.message id).isSome ∨ (s.record id).isSome
@@ -206,8 +206,9 @@ theorem shadow_state (store : Store) (s : Server) : (shadow store s).state = sto
 
 theorem shadow_pts (store : Store) (s : Server) : (shadow store s).pts = store.pts := rfl
 
-theorem shadow_strict {store : Store} {s : Server} (ha : AgreesH store s) : AgreesStrict (shadow store s) s := by
-  obtain ⟨hst, hids⟩ := ha
+theorem shadow_strict {store : Store} {s : Server} (ha : AgreesH store s) (hst : store.state.isSome) :
+    AgreesStrict (shadow store s) s := by
+  obtain ⟨_, hids⟩ := ha
   refine ⟨hst, agreesAt_of_clauses fun id => ?_⟩
   rw [shadow_pts]
   unfold ClausesAt
@@ -234,7 +235,9 @@ theorem apply_pts_eq (a b : Store) (p : WritePlan Unit) (h : a.state = b.state) 
 theorem agreesH_apply {store : Store} {s : Server} (ha : AgreesH store s) (p : WritePlan Unit)
     (ht : AgreesStrict ((shadow store s).apply p) s) : AgreesH (store.apply p) s := by
   refine ⟨?_, fun id => ?_⟩
-  · have := ht.1; rw [apply_state] at this ⊢; rwa [shadow_state] at this
+  · intro hnone
+    have := ht.1; rw [apply_state, shadow_state] at this; rw [apply_state] at hnone
+    rw [hnone] at this; cases this
   · rw [hidden_apply]
     by_cases hh : hiddenB store s id = true
     · exact .inl hh
@@ -470,7 +473,7 @@ theorem differenceH {shape₀ shape : Shape} {s₀ s : Server}     (h₀ : Serve
     (hplan : differencePlan st a = some plan) :
     AgreesH (store.apply plan) s ∧ st.pts ≤ (store.apply plan).pts := by
   have g₀ := good_of_reachable h₀
-  have hS := shadow_strict ha
+  have hS := shadow_strict ha (by rw [hst]; rfl)
   have hSpts : (shadow store s).pts = st.pts := by rw [shadow_pts]; exact pts_of_state hst
   have hR := rollback_strict h₀ h hmore hS
   rw [hSpts] at hR
@@ -484,7 +487,7 @@ theorem differenceH {shape₀ shape : Shape} {s₀ s : Server}     (h₀ : Serve
   have hpeq : ((rollback (shadow store s) s₀ more st.pts).apply plan).pts = (store.apply plan).pts :=
     apply_pts_eq _ _ _ (by rw [hRst, hst])
   have hnew : (store.apply plan).pts = st'.pts := by unfold Store.pts; rw [apply_state, hst']; rfl
-  refine ⟨⟨by rw [apply_state, hst']; rfl, fun id => ?_⟩, by rw [← hpeq]; exact hRle⟩
+  refine ⟨⟨fun hnone => (by rw [apply_state, hst'] at hnone; cases hnone), fun id => ?_⟩, by rw [← hpeq]; exact hRle⟩
   rw [hidden_apply]
   by_cases hh : hiddenB store s id = true
   · exact .inl hh
@@ -533,7 +536,7 @@ theorem batchH {shape : Shape} {s : Server} (h : ServerReachable shape s)
     {groups : Array (UpdateGroup Unit)} (hg : Genuine s groups) (sources : Array Unit) :
     AgreesH (store.apply (batchPlan st groups sources)) s ∧ store.pts ≤ (store.apply (batchPlan st groups sources)).pts := by
   have hst' : (shadow store s).state = some st := by rw [shadow_state]; exact hst
-  obtain ⟨hT, hle⟩ := batch_agrees h (shadow_strict ha) hst' hg (sources := sources)
+  obtain ⟨hT, hle⟩ := batch_agrees h (shadow_strict ha (by rw [hst]; rfl)) hst' hg (sources := sources)
   refine ⟨agreesH_apply ha _ hT, ?_⟩
   rw [shadow_pts, apply_pts_eq _ store _ (shadow_state store s)] at hle
   exact hle
@@ -560,7 +563,12 @@ theorem apply_redate (store : Store) (q : WritePlan Unit) (d e : Nat) :
 
 theorem agreesH_congr {a b : Store} {s : Server} (hm : ∀ id, a.message id = b.message id) (hp : a.pts = b.pts)
     (hh : a.holes = b.holes) (hs : a.state.isSome = b.state.isSome) (ha : AgreesH a s) : AgreesH b s := by
-  refine ⟨hs ▸ ha.1, fun id => ?_⟩
+  refine ⟨fun hb id => ?_, fun id => ?_⟩
+  · have ha0 : a.state = none := by
+      cases h : a.state with
+      | none => rfl
+      | some _ => rw [hb, h] at hs; cases hs
+    rw [← hm id]; exact ha.1 ha0 id
   have hhid : hiddenB b s id = hiddenB a s id := by unfold hiddenB Store.inHole; rw [hh]
   rw [hhid]
   rcases ha.2 id with h | h

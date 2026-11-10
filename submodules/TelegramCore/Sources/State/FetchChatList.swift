@@ -12,6 +12,8 @@ enum FetchChatListLocation {
 
 struct ParsedDialogs {
     let itemIds: [PeerId]
+    /// The dialogs flagged pinned, in the answer's order (M8b: the first launch's root page carries its pinned chats).
+    let pinnedItemIds: [PeerId]
     let peers: AccumulatedPeers
     
     let notificationSettings: [PeerId: PeerNotificationSettings]
@@ -70,6 +72,7 @@ private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMe
     
     var referencedFolders: [PeerGroupId: PeerGroupUnreadCountersSummary] = [:]
     var itemIds: [PeerId] = []
+    var pinnedItemIds: [PeerId] = []
     var inputStates: [(PeerId, Api.DraftMessage)] = []
     
     let peers = AccumulatedPeers(chats: apiChats, users: apiUsers)
@@ -98,6 +101,9 @@ private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMe
                     }
                     if !isExluded {
                         itemIds.append(peer.id)
+                        if (flags & (1 << 2)) != 0 {
+                            pinnedItemIds.append(peer.id)
+                        }
                     }
                 }
                 apiPeer = peer
@@ -198,6 +204,7 @@ private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMe
     
     return ParsedDialogs(
         itemIds: itemIds,
+        pinnedItemIds: pinnedItemIds,
         peers: peers,
         notificationSettings: notificationSettings,
         readStates: readStates,
@@ -247,6 +254,83 @@ struct FetchedChatList {
     /// The forum topics the answers carried in full (`threadDataOfFullForumTopics`): `resolveForumThreads` moves a
     /// missing one into `threadInfos` instead of requesting it.
     var answerThreadInfos: [PeerAndBoundThreadId: StoreMessageHistoryThreadData] = [:]
+
+    /// The forum and monoforum topics (and a bot's) the page's messages are in.
+    var forumThreadIds: Set<PeerAndBoundThreadId> {
+        var result = Set<PeerAndBoundThreadId>()
+        for message in self.storeMessages {
+            if let threadId = message.threadId {
+                // `get` also covers `users`, where the chat list's users (bots with topics among them) are.
+                let peer = self.peers.get(message.id.peerId)
+                if let channel = peer as? TelegramChannel, case .group = channel.info, (channel.flags.contains(.isForum) || channel.flags.contains(.isMonoforum)) {
+                    result.insert(PeerAndBoundThreadId(peerId: message.id.peerId, threadId: threadId))
+                } else if let user = peer as? TelegramUser, let botInfo = user.botInfo, botInfo.flags.contains(.hasForum) {
+                    result.insert(PeerAndBoundThreadId(peerId: message.id.peerId, threadId: threadId))
+                }
+            }
+        }
+        return result
+    }
+}
+
+/// The first launch's page (M8b) from its batch's two answers: the root list's top page, pinned chats included, and the
+/// archive's (nil: the archive answered an error, an empty page). It is the account reset's `FetchedChatList` with no
+/// request of its own: the root's pinned chats are its dialogs flagged pinned, in the answer's order (never nil: none
+/// pinned is an empty list); every chat of the archive's page is the archive's (`peerGroupIds`); the drafts are the
+/// root's, as the reset's page has them; the forum topics are those the answers carried in full (no
+/// `resolveForumThreads`: the others are the write's follow-ups), and custom emoji are follow-ups too (no fetch).
+func fetchedFirstLaunchPage(root: Api.messages.Dialogs, archive: Api.messages.Dialogs?, accountPeerId: PeerId) -> FetchedChatList {
+    let rootData = extractDialogsData(dialogs: root)
+    let parsedRoot = parseDialogs(accountPeerId: accountPeerId, apiDialogs: rootData.apiDialogs, apiMessages: rootData.apiMessages, apiChats: rootData.apiChats, apiUsers: rootData.apiUsers, apiTopics: rootData.apiTopics, apiIsAtLowestBoundary: rootData.apiIsAtLowestBoundary)
+    var result = FetchedChatList(
+        chatPeerIds: parsedRoot.itemIds,
+        peers: parsedRoot.peers,
+        notificationSettings: parsedRoot.notificationSettings,
+        ttlPeriods: parsedRoot.ttlPeriods,
+        viewForumAsMessages: parsedRoot.viewForumAsMessages,
+        readStates: parsedRoot.readStates,
+        mentionTagSummaries: parsedRoot.mentionTagSummaries,
+        reactionTagSummaries: parsedRoot.reactionTagSummaries,
+        pollVoteTagSummaries: parsedRoot.pollVoteTagSummaries,
+        channelStates: parsedRoot.channelStates,
+        storeMessages: parsedRoot.storeMessages,
+        topMessageIds: parsedRoot.topMessageIds,
+        lowerNonPinnedIndex: parsedRoot.lowerNonPinnedIndex,
+        pinnedItemIds: parsedRoot.pinnedItemIds,
+        folderSummaries: parsedRoot.referencedFolders,
+        peerGroupIds: [:],
+        threadInfos: [:],
+        inputStates: parsedRoot.inputStates,
+        answerThreadInfos: parsedRoot.answerThreadInfos
+    )
+    if let archive {
+        let archiveData = extractDialogsData(dialogs: archive)
+        let parsedArchive = parseDialogs(accountPeerId: accountPeerId, apiDialogs: archiveData.apiDialogs, apiMessages: archiveData.apiMessages, apiChats: archiveData.apiChats, apiUsers: archiveData.apiUsers, apiTopics: archiveData.apiTopics, apiIsAtLowestBoundary: archiveData.apiIsAtLowestBoundary)
+        for peerId in parsedArchive.itemIds {
+            result.peerGroupIds[peerId] = Namespaces.PeerGroup.archive
+        }
+        result.peers = result.peers.union(with: parsedArchive.peers)
+        result.notificationSettings.merge(parsedArchive.notificationSettings, uniquingKeysWith: { _, updated in updated })
+        result.ttlPeriods.merge(parsedArchive.ttlPeriods, uniquingKeysWith: { _, updated in updated })
+        result.viewForumAsMessages.merge(parsedArchive.viewForumAsMessages, uniquingKeysWith: { _, updated in updated })
+        result.readStates.merge(parsedArchive.readStates, uniquingKeysWith: { _, updated in updated })
+        result.mentionTagSummaries.merge(parsedArchive.mentionTagSummaries, uniquingKeysWith: { _, updated in updated })
+        result.reactionTagSummaries.merge(parsedArchive.reactionTagSummaries, uniquingKeysWith: { _, updated in updated })
+        result.pollVoteTagSummaries.merge(parsedArchive.pollVoteTagSummaries, uniquingKeysWith: { _, updated in updated })
+        result.channelStates.merge(parsedArchive.channelStates, uniquingKeysWith: { _, updated in updated })
+        result.storeMessages.append(contentsOf: parsedArchive.storeMessages)
+        // The archived dialogs are listed only in `peerGroupIds`; with their tops merged, the ghost-tail rule knows the
+        // top of each.
+        result.topMessageIds.merge(parsedArchive.topMessageIds, uniquingKeysWith: { _, updated in updated })
+        result.answerThreadInfos.merge(parsedArchive.answerThreadInfos, uniquingKeysWith: { _, updated in updated })
+    }
+    // The topics the page's messages are in that the answers carried in full, as `resolveForumThreads` takes them.
+    for threadId in result.forumThreadIds {
+        if let data = result.answerThreadInfos[threadId] {
+            result.threadInfos[threadId] = data
+        }
+    }
+    return result
 }
 
 /// How many dialogs a chat-list hole's page asks for (M7a, the owner: "Make it 50 then the rest", on both paths): the

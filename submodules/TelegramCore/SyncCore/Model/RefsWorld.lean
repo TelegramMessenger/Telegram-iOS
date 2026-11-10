@@ -240,14 +240,17 @@ def FChoice.quiescent : FChoice → Bool
   | .main c => c.quiescent
   | .rf c => c.quiescent
 
-/-- What an M3 step does to the follow-ups: a kill and a launch take their machine with the app's. -/
-def RefsWorld.afterMain (w : RefsWorld) : Choice → RefsWorld
+/-- What an M3 step does to the follow-ups: a kill takes their machine with the app's, a launch starts it once the
+store has a state, a first launch's commit starts it (M8a). `main` is the M3 world before the step. -/
+def RefsWorld.afterMain (w : RefsWorld) (main : World) : Choice → RefsWorld
   | .kill => w.killed
-  | .launch => w.launched
+  | .launch => if main.store.state.isSome then w.launched else w
+  | .commitFirstLaunch i =>
+    if (main.firstLaunchAnswers[i]?).isSome && main.store.state.isNone then w.launched else w
   | _ => w
 
 def FWorld.next (w : FWorld) : FChoice → Option FWorld
-  | .main c => (w.main.next c).map fun main => { main, rf := w.rf.afterMain c }
+  | .main c => (w.main.next c).map fun main => { main, rf := w.rf.afterMain w.main c }
   | .rf c => (w.rf.next c).map fun rf => { w with rf }
 
 inductive FStep : FWorld → FWorld → Prop
@@ -269,6 +272,13 @@ inductive FReachable : FWorld → Prop
       (keys : List Refs.Key) :
     shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages → keys.Nodup →
       FReachable { main := World.initial shape baseDate limits policy ptsTotalLimit,
+                   rf := { chats := keys.map fun k => { key := k, settled := 0, gen := 0 } } }
+  /-- A fresh login (M8a): the M3 world's fresh base. -/
+  | fresh (shape : Shape) (baseDate : Nat) (limits : Limits) (policy : Account.Policy) (ptsTotalLimit : Option Nat)
+      (resetPage : Nat)
+      (keys : List Refs.Key) :
+    shape.chats.Nodup → 0 < limits.differenceSlice → 0 < limits.channelTooLongMessages → keys.Nodup →
+      FReachable { main := World.fresh shape baseDate limits policy ptsTotalLimit resetPage,
                    rf := { chats := keys.map fun k => { key := k, settled := 0, gen := 0 } } }
   | step : FReachable w → FStep w w' → FReachable w'
 

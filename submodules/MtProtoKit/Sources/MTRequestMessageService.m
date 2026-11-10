@@ -490,6 +490,7 @@
         debugDescription = [debugDescription stringByAppendingString:@", disableUpdates"];
     }
     
+    request.sentAfterDependency = false;
     if (request.shouldDependOnRequest != nil)
     {
         NSUInteger index = [_requests indexOfObject:request];
@@ -514,6 +515,7 @@
                         
                         currentData = buffer.data;
                         
+                        request.sentAfterDependency = true;
                         debugDescription = [debugDescription stringByAppendingFormat:@", invokeAfter(%lld)", anotherRequest.requestContext.messageId];
                     }
                     else if (unresolvedDependencyOnRequestInternalId != nil) {
@@ -656,6 +658,7 @@
             id unresolvedDependencyOnRequestInternalId = autoreleasingUnresolvedDependencyOnRequestInternalId;
             if (unresolvedDependencyOnRequestInternalId != nil)
             {
+                __weak MTRequest *weakRequest = request;
                 outgoingMessage.dynamicDecorator = ^id (int64_t currentMessageId, NSData *currentData, NSDictionary *messageInternalIdToPreparedMessage)
                 {
                     id messageInternalId = requestInternalIdToMessageInternalId[unresolvedDependencyOnRequestInternalId];
@@ -668,6 +671,7 @@
                             [invokeAfterBuffer appendInt32:(int32_t)0xcb9f372d];
                             [invokeAfterBuffer appendInt64:preparedMessage.messageId];
                             [invokeAfterBuffer appendBytes:currentData.bytes length:currentData.length];
+                            weakRequest.sentAfterDependency = true;
                             if (MTLogEnabled()) {
                                 MTLog(@"[MTRequestMessageService] %lld dynamically added invokeAfter %lld", currentMessageId, preparedMessage.messageId);
                             }
@@ -715,6 +719,12 @@
                 if (messageInternalId != nil) {
                     MTPreparedMessage *preparedMessage = messageInternalIdToPreparedMessage[messageInternalId];
                     if (preparedMessage != nil) {
+                        // Counted before the reset check: a message prepared for a transaction may go out even when
+                        // the request was reset meanwhile.
+                        if (preparedMessage.messageId != request.lastTransmittedMessageId) {
+                            request.lastTransmittedMessageId = preparedMessage.messageId;
+                            request.transmissions += 1;
+                        }
                         NSNumber *nTransactionResetStateVersion = requestInternalIdToTransactionResetStateVersion[request.internalId];
                         if (nTransactionResetStateVersion != nil && [nTransactionResetStateVersion intValue] != request.transactionResetStateVersion) {
                             if (MTLogEnabled()) {
@@ -750,6 +760,10 @@
                     MTPreparedMessage *preparedMessage = messageInternalIdToPreparedMessage[messageInternalId];
                     if (preparedMessage != nil && messageInternalIdToTransactionId[messageInternalId] != nil)
                     {
+                        if (preparedMessage.messageId != request.lastTransmittedMessageId) {
+                            request.lastTransmittedMessageId = preparedMessage.messageId;
+                            request.transmissions += 1;
+                        }
                         NSNumber *nTransactionResetStateVersion = requestInternalIdToTransactionResetStateVersion[request.internalId];
                         if (nTransactionResetStateVersion != nil && [nTransactionResetStateVersion intValue] != request.transactionResetStateVersion) {
                             if (MTLogEnabled()) {
@@ -1076,7 +1090,7 @@
                             if (sentTimestamp != 0.0) {
                                 duration = CFAbsoluteTimeGetCurrent() - sentTimestamp;
                             }
-                            MTRequestResponseInfo *info = [[MTRequestResponseInfo alloc] initWithNetworkType:networkType timestamp:message.timestamp duration:duration];
+                            MTRequestResponseInfo *info = [[MTRequestResponseInfo alloc] initWithNetworkType:networkType timestamp:message.timestamp duration:duration transmissions:MAX(1, request.transmissions) sentAfterDependency:request.sentAfterDependency];
                             completed(rpcResult, info, rpcError);
                         }
                     }

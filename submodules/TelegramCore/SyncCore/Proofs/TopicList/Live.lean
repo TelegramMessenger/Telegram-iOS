@@ -1073,25 +1073,38 @@ theorem LInv.next {w w' : TopicListWorld} (hi : TlInv w) (li : LInv w) {c : TlCh
     · cases h; exact ⟨fun s hs => (li.on s hs).congr rfl rfl rfl rfl rfl⟩
     · cases h
 
+/-- The machine started over an idle topic-list world. -/
+theorem LInv.launchedOf {w : TopicListWorld} (hi : TlInv w) (hcn : w.core = none) : LInv w.launched := by
+  obtain ⟨he, _, _, _, _, _⟩ := hi.off hcn
+  refine ⟨fun s hs => ?_⟩
+  simp only [TopicListWorld.launched, Option.some.injEq] at hs; subst hs
+  exact { nodup := by simp [initial], fresh := by simp [initial], sat := by simp [State.sat, initial, State.nextHole],
+          ev := by simp [initial], evWait := by simp [initial],
+          cancelNot := by simp [TopicListWorld.launched, he], cancelFresh := by simp [TopicListWorld.launched, he] }
+
 theorem LInv.afterMain {w : TopicListWorld} (hi : TlInv w) (li : LInv w) (main : World) (c : Choice)
-    (hl : c = .launch → w.core = none) : LInv (w.afterMain main c) := by
+    (hl : c = .launch → w.core = none) (hf : main.store.state = none → w.core = none) :
+    LInv (w.afterMain main c) := by
   unfold TopicListWorld.afterMain
   split
   · exact ⟨fun s hs => by simp [TopicListWorld.killed] at hs⟩
-  · obtain ⟨he, _, _, _, _, _⟩ := hi.off (hl rfl)
-    refine ⟨fun s hs => ?_⟩
-    simp only [TopicListWorld.launched, Option.some.injEq] at hs; subst hs
-    exact { nodup := by simp [initial], fresh := by simp [initial], sat := by simp [State.sat, initial, State.nextHole],
-            ev := by simp [initial], evWait := by simp [initial],
-            cancelNot := by simp [TopicListWorld.launched, he], cancelFresh := by simp [TopicListWorld.launched, he] }
+  · split
+    · exact LInv.launchedOf hi (hl rfl)
+    · exact li
   · split
     · exact ⟨fun s hs => (li.on s hs).congr rfl rfl rfl rfl rfl⟩
+    · exact li
+  · split
+    · rename_i hcond
+      simp only [Bool.and_eq_true] at hcond
+      exact LInv.launchedOf hi.resetLists (hf (Option.isNone_iff_eq_none.mp hcond.2))
     · exact li
   · exact li
 
 theorem lInv_always {w : TWorld} (h : TReachable w) : LInv w.tl := by
   induction h with
   | initial => exact ⟨fun s hs => by simp at hs⟩
+  | fresh => exact ⟨fun s hs => by simp at hs⟩
   | step hr hs ih =>
     have ti := tInv_always hr
     obtain ⟨c, hc⟩ := hs
@@ -1099,7 +1112,7 @@ theorem lInv_always {w : TWorld} (h : TReachable w) : LInv w.tl := by
     | main c =>
       simp only [TWorld.next, Option.map_eq_some_iff] at hc
       obtain ⟨m, hm, rfl⟩ := hc
-      refine ih.afterMain ti.tl _ c ?_
+      refine ih.afterMain ti.tl _ c ?_ (fun hn => by have := ti.link; rw [hn] at this; simpa using this)
       rintro rfl
       simp only [World.next] at hm
       split at hm

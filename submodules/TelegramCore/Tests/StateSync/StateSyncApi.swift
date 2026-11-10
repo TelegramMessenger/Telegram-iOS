@@ -11,6 +11,7 @@ enum StateSyncRequestName {
     static let getPeerDialogs = "messages.getPeerDialogs"
     static let getDialogs = "messages.getDialogs"
     static let getPinnedDialogs = "messages.getPinnedDialogs"
+    static let getDialogFilters = "messages.getDialogFilters"
     static let channelsGetMessages = "channels.getMessages"
     static let messagesGetMessages = "messages.getMessages"
     static let receivedQueue = "messages.receivedQueue"
@@ -331,6 +332,16 @@ enum StateSyncApi {
     }
 
     /// Answer to `messages.getDialogs`: the complete list (`apiIsAtLowestBoundary == true`); `topics` flags.0.
+    /// `messages.dialogFilters`: the account's folders, `tags` its flags.0 (folder tags shown).
+    static func dialogFilters(tags: Bool = false, folders: [Api.DialogFilter] = []) -> Api.messages.DialogFilters {
+        return .dialogFilters(.init(flags: tags ? 1 : 0, filters: folders))
+    }
+
+    /// A folder of contacts (`dialogFilter` flags.0), nothing included by peer.
+    static func contactsFolder(id: Int32, title: String) -> Api.DialogFilter {
+        return .dialogFilter(.init(flags: 1 << 0, id: id, title: .textWithEntities(.init(text: title, entities: [])), emoticon: nil, color: nil, pinnedPeers: [], includePeers: [], excludePeers: []))
+    }
+
     static func dialogs(dialogs: [Api.Dialog] = [], messages: [Api.Message] = [], chats: [Api.Chat] = [], users: [Api.User] = [], topics: [Api.ForumTopic]? = nil) -> Api.messages.Dialogs {
         return .dialogs(.init(flags: topics != nil ? (1 << 0) : 0, topics: topics, dialogs: dialogs, messages: messages, chats: chats, users: users))
     }

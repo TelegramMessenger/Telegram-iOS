@@ -736,6 +736,21 @@ public func rustEngineReleasedMayHaveRun(flags: UInt32) -> Bool {
     return (flags & rustEngineReleasedMayHaveRunFlag) != 0
 }
 
+/// `MTEventKindCompleted`: the bits of `MTEvent.flags` saying the request went out under more than one msg_id
+/// (`MTCompletedSentAgain`) and that the answered message carried `invokeAfterMsg` (`MTCompletedChained`).
+public let rustEngineCompletedSentAgainFlag: UInt32 = 1 << 0
+public let rustEngineCompletedChainedFlag: UInt32 = 1 << 1
+
+/// The msg_ids a completed request went out under (`NetworkEngineResponseInfo.transmissions`): the engine's last
+/// copy of it (1, or 2 for more than one) after `earlier`, those of the copies the host sent the engine before.
+public func rustEngineCompletedTransmissions(flags: UInt32, earlier: Int) -> Int {
+    return earlier + ((flags & rustEngineCompletedSentAgainFlag) != 0 ? 2 : 1)
+}
+
+public func rustEngineCompletedChained(flags: UInt32) -> Bool {
+    return (flags & rustEngineCompletedChainedFlag) != 0
+}
+
 /// The session has a connection the server answered on (connected and past the connection's context
 /// update, or only waiting for its temporary key's bind): what the local health check calls connected.
 public func rustEngineHasAnsweredConnection(_ flags: RustEngineConnectionFlags) -> Bool {
