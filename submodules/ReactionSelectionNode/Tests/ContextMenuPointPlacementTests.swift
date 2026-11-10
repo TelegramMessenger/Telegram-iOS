@@ -70,11 +70,24 @@ final class ContextMenuPointPlacementTests: XCTestCase {
         }
     }
 
-    // A screen too short for both (a menu taller than its room): the bar keeps the top and the menu overflows below,
-    // where the menu's scroller reaches it, rather than the menu moving up under the bar.
+    // A screen too short for both (a menu taller than its room): the bar keeps its room at the top rather than the menu
+    // moving up under it. The caller then fits the menu in the room (ContextControllerExtractedPresentationNode measures
+    // it again when a tip made it taller than the height it was given).
     func testOnAShortScreenTheBarKeepsTheTop() {
         let anchorY = contextMenuPointAnchorY(pointY: 300.0, menuHeight: 500.0, spacing: self.spacing, minY: self.minY, maxY: 400.0)
         XCTAssertEqual(anchorY, self.minY)
+    }
+
+    // A left safe inset (an iPhone in landscape) lowers the bar's top clamp by as much; the point's minimum goes down with
+    // it, as ContextControllerExtractedPresentationNode adds it.
+    func testALeftSafeInsetKeepsTheMenuBelowTheBar() {
+        let leftInset: CGFloat = 62.0
+        let minY = self.minY + leftInset
+        for pointY in stride(from: CGFloat(0.0), through: CGFloat(300.0), by: 10.0) {
+            let anchorY = contextMenuPointAnchorY(pointY: pointY, menuHeight: 200.0, spacing: self.spacing, minY: minY, maxY: self.maxY)
+            let barMinY = max(self.topInset + 11.0 + leftInset, anchorY - 7.0 - self.barHeight)
+            XCTAssertLessThan(barMinY + self.barHeight, self.menuFrame(anchorY: anchorY, menuHeight: 200.0).minY)
+        }
     }
 
     // Every pointer position and menu height that fits: never an overlap, never off screen.

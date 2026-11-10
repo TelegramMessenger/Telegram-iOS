@@ -937,6 +937,10 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 reactionContextNode.updateLayout(size: layout.size, insets: UIEdgeInsets(top: topInset, left: layout.safeInsets.left, bottom: 0.0, right: layout.safeInsets.right), anchorRect: CGRect(origin: CGPoint(x: 0.0, y: layout.size.height), size: CGSize(width: 1.0, height: 1.0)), isCoveredByInput: false, isAnimatingOut: false, transition: .immediate)
             }
             contentTopInset += reactionContextNode.contentHeight + 18.0
+            if case .location = self.source, reactionContextNode.displayTail {
+                // The bar's tail points at the point, and its small circle ends 11pt below it: open the menu below that.
+                contentActionsSpacing += 4.0
+            }
         } else if let reactionContextNode = self.reactionContextNode {
             self.reactionContextNode = nil
             removedReactionContextNode = reactionContextNode
@@ -1214,12 +1218,28 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 mainActionsConstrainedHeight -= additionalActionsSize.height + 10.0
             }
             
-            let actionsSize = self.actionsStackNode.update(
+            var actionsSize = self.actionsStackNode.update(
                 presentationData: presentationData,
                 constrainedSize: CGSize(width: layout.size.width, height: mainActionsConstrainedHeight),
                 presentation: actionsStackPresentation,
                 transition: transition
             )
+            if case .location = self.source, actionsSize.height > mainActionsConstrainedHeight {
+                // A tip (text selection, custom emoji) goes below the items after they were fitted to the height they
+                // were given. Fit them again in the room the tip leaves: a menu taller than its room would be scrolled up
+                // under the reaction bar.
+                actionsSize = self.actionsStackNode.update(
+                    presentationData: presentationData,
+                    constrainedSize: CGSize(width: layout.size.width, height: max(0.0, mainActionsConstrainedHeight * 2.0 - actionsSize.height)),
+                    presentation: actionsStackPresentation,
+                    transition: transition
+                )
+            }
+            
+            var totalActionsHeight: CGFloat = actionsSize.height
+            if additionalActionsSize.height != 0.0 {
+                totalActionsHeight += 10.0 + additionalActionsSize.height
+            }
             
             if isContentResizeableVertically && self.actionsStackNode.topPositionLock == nil {
                 var contentHeight = layout.size.height - contentTopInset - contentActionsSpacing - bottomInset - layout.intrinsicInsets.bottom - actionsSize.height
@@ -1244,8 +1264,7 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                 } else if case .location = self.source {
                     // The reaction bar is not in the scroller: a menu running past the bottom, which the scroller
                     // brought up into view, ended under the bar left at the pointer. Move the point with the menu.
-                    let menuHeight = actionsSize.height + (additionalActionsSize.height > 0.0 ? additionalActionsSize.height + 10.0 : 0.0)
-                    contentRect.origin.y = contextMenuPointAnchorY(pointY: contentRect.minY, menuHeight: menuHeight, spacing: contentActionsSpacing, minY: pointMenuMinY, maxY: layout.size.height - bottomInset - layout.intrinsicInsets.bottom)
+                    contentRect.origin.y = contextMenuPointAnchorY(pointY: contentRect.minY, menuHeight: totalActionsHeight, spacing: contentActionsSpacing, minY: pointMenuMinY, maxY: layout.size.height - bottomInset - layout.intrinsicInsets.bottom)
                 } else if keepInPlace {
                 } else {
                     if contentRect.minY < contentTopInset {
@@ -1318,11 +1337,6 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
             }
             
             transition.updateFrame(node: self.contentRectDebugNode, frame: contentRect, beginWithCurrentState: true)
-            
-            var totalActionsHeight: CGFloat = actionsSize.height
-            if additionalActionsSize.height != 0.0 {
-                totalActionsHeight += 10.0 + additionalActionsSize.height
-            }
             
             var actionsAboveReference = false
             if case let .reference(source) = self.source, let actionsPosition = (source.transitionInfo() ?? self.liquidMorphReferenceInfo)?.actionsPosition, case .top = actionsPosition {
