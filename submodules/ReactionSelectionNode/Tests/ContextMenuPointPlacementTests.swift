@@ -81,7 +81,7 @@ final class ContextMenuPointPlacementTests: XCTestCase {
     }
 
     // A screen too short for both (a menu taller than its room): the bar keeps its room at the top rather than the menu
-    // moving up under it; the menu runs past the bottom, and the context controller opens it at its top.
+    // moving up under it, and the menu scrolls inside that room (contextMenuPointLayout).
     func testOnAShortScreenTheBarKeepsTheTop() {
         let anchorY = contextMenuPointAnchorY(pointY: 300.0, menuHeight: 500.0, spacing: self.spacing, minY: self.minY, maxY: 400.0)
         XCTAssertEqual(anchorY, self.minY)
@@ -105,5 +105,97 @@ final class ContextMenuPointPlacementTests: XCTestCase {
                 self.assertSeparatedAndOnScreen(pointY: pointY, menuHeight: menuHeight)
             }
         }
+    }
+
+    // MARK: - The whole layout: the menu's frame, kept on screen
+
+    private func layout(pointX: CGFloat = 300.0, pointY: CGFloat, menuHeight: CGFloat) -> (anchorY: CGFloat, menuFrame: CGRect) {
+        return contextMenuPointLayout(pointY: pointY, menuX: pointX + 2.0, menuSize: CGSize(width: 250.0, height: menuHeight), spacing: self.spacing, minX: 12.0, maxX: 834.0 - 12.0, minY: self.minY, maxY: self.maxY)
+    }
+
+    // A menu taller than the room below the bar (large text, a short window) is no taller than that room, ends at the
+    // bottom margin and scrolls inside: nothing of it runs off screen.
+    func testATallMenuScrollsInsideTheRoomBelowTheBar() {
+        let room = contextMenuPointMenuMaxHeight(spacing: self.spacing, minY: self.minY, maxY: self.maxY)
+        XCTAssertEqual(room, self.maxY - self.minY - 1.0 - self.spacing)
+        for pointY in stride(from: CGFloat(0.0), through: self.screenHeight, by: 100.0) {
+            let layout = self.layout(pointY: pointY, menuHeight: 2000.0)
+            XCTAssertEqual(layout.anchorY, self.minY)
+            XCTAssertEqual(layout.menuFrame.height, room)
+            XCTAssertEqual(layout.menuFrame.maxY, self.maxY)
+        }
+        XCTAssertEqual(self.layout(pointY: 400.0, menuHeight: 380.0).menuFrame.height, 380.0)
+    }
+
+    // The menu opens just right of the pointer, and keeps the margins at both sides.
+    func testTheMenuKeepsTheSideMargins() {
+        XCTAssertEqual(self.layout(pointX: 300.0, pointY: 400.0, menuHeight: 380.0).menuFrame.minX, 302.0)
+        XCTAssertEqual(self.layout(pointX: 800.0, pointY: 400.0, menuHeight: 380.0).menuFrame.maxX, 834.0 - 12.0)
+        XCTAssertEqual(self.layout(pointX: -5.0, pointY: 400.0, menuHeight: 380.0).menuFrame.minX, 12.0)
+    }
+
+    private struct Screen {
+        let name: String
+        let size: CGSize
+        let topInset: CGFloat
+        let safeLeft: CGFloat
+        let safeRight: CGFloat
+        let bottomInset: CGFloat
+    }
+
+    // Every pointer position and menu height (up to large text's), on iPad and iPhone screens in both orientations and a
+    // short Stage Manager window, with and without the bar's title: the bar and the menu stay inside the screen's
+    // margins (the safe area, the top inset, the long-press menu's 12pt at the sides and 10pt at the bottom) and the bar
+    // and its tail stay clear of the menu.
+    func testEverythingStaysOnScreen() {
+        let screens: [Screen] = [
+            Screen(name: "iPad portrait", size: CGSize(width: 834.0, height: 1194.0), topInset: 24.0 + 8.0, safeLeft: 0.0, safeRight: 0.0, bottomInset: 20.0),
+            Screen(name: "iPad landscape", size: CGSize(width: 1194.0, height: 834.0), topInset: 24.0 + 8.0, safeLeft: 0.0, safeRight: 0.0, bottomInset: 20.0),
+            Screen(name: "Stage Manager", size: CGSize(width: 700.0, height: 420.0), topInset: 24.0 + 8.0, safeLeft: 0.0, safeRight: 0.0, bottomInset: 0.0),
+            Screen(name: "iPhone portrait", size: CGSize(width: 402.0, height: 874.0), topInset: 54.0 + 8.0, safeLeft: 0.0, safeRight: 0.0, bottomInset: 34.0),
+            Screen(name: "iPhone landscape", size: CGSize(width: 874.0, height: 402.0), topInset: 0.0 + 8.0, safeLeft: 62.0, safeRight: 62.0, bottomInset: 21.0),
+        ]
+        let menuWidth: CGFloat = 250.0
+        let barWidth: CGFloat = 330.0
+        var failures: [String] = []
+        func check(_ condition: Bool, _ what: @autoclosure () -> String) {
+            if !condition {
+                failures.append(what())
+            }
+        }
+        for screen in screens {
+            for barHeight in [CGFloat(46.0), CGFloat(66.0)] {
+                let barMinY = reactionContextBarMinY(topInset: screen.topInset, backgroundLeftInset: screen.safeLeft + 6.0, forceTailToRight: false)
+                let minY = max(screen.topInset + barHeight + 18.0, reactionContextBarMinAnchorY(barMinY: barMinY, height: barHeight))
+                let maxY = screen.size.height - 10.0 - screen.bottomInset
+                let minX = screen.safeLeft + 12.0
+                let maxX = screen.size.width - screen.safeRight - 12.0
+                let room = contextMenuPointMenuMaxHeight(spacing: self.spacing, minY: minY, maxY: maxY)
+                check(room > 100.0 && room < screen.size.height, "\(screen.name): room \(room)")
+                for menuHeight in stride(from: CGFloat(44.0), through: CGFloat(2000.0), by: 61.0) {
+                    for pointY in stride(from: CGFloat(-10.0), through: screen.size.height + 10.0, by: 23.0) {
+                        for pointX in stride(from: CGFloat(-10.0), through: screen.size.width + 10.0, by: 97.0) {
+                            let layout = contextMenuPointLayout(pointY: pointY, menuX: pointX + 2.0, menuSize: CGSize(width: menuWidth, height: menuHeight), spacing: self.spacing, minX: minX, maxX: maxX, minY: minY, maxY: maxY)
+                            let menu = layout.menuFrame
+                            let what = "\(screen.name), bar \(barHeight), point (\(pointX), \(pointY)), menu \(menuHeight) -> \(menu)"
+                            check(menu.height == min(menuHeight, room), "height: " + what)
+                            check(menu.minX >= minX && menu.maxX <= maxX, "sides: " + what)
+                            check(menu.maxY <= maxY, "bottom: " + what)
+
+                            // ReactionContextNode's bar: hanging 7pt above the point, no higher than its clamp, beside the
+                            // point and clamped between its side insets (11pt, the bar's 6pt and the safe area).
+                            let barTop = max(barMinY, layout.anchorY - reactionContextBarAnchorSpacing - barHeight)
+                            let tailBottom = barTop + barHeight + 8.0 + 2.0 + 8.0
+                            let preferredBarX = pointX < screen.size.width - (pointX + 1.0) ? pointX + 1.0 - barWidth + 22.0 : pointX - 22.0 - 4.0
+                            let barX = reactionContextClampedBarX(x: preferredBarX, width: barWidth, containerWidth: screen.size.width, leftInset: 11.0 + screen.safeLeft + 6.0, rightInset: 11.0 + screen.safeRight + 6.0)
+                            check(barTop >= screen.topInset, "bar top: " + what)
+                            check(barX >= screen.safeLeft + 12.0 && barX + barWidth <= screen.size.width - screen.safeRight - 12.0, "bar sides: " + what)
+                            check(tailBottom < menu.minY, "bar over the menu: " + what)
+                        }
+                    }
+                }
+            }
+        }
+        XCTAssertTrue(failures.isEmpty, "\(failures.count) failures, e.g. \(failures.prefix(4))")
     }
 }
