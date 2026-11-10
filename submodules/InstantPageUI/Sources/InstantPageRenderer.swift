@@ -579,16 +579,8 @@ public final class InstantPageV2View: UIView {
         var validIds: [InlineStickerItemLayer.Key] = []
 
         for view in self.itemViews {
-            // Top-level `.text` items host their emoji directly. The thinking block hosts emoji on
-            // its shimmer-wrapped inner text view, which the page never sees as a top-level item —
-            // so without this it is skipped and the emoji never get layers (invisible). Nested V2
-            // sub-layouts (details bodies, table cells) instead run their own updateInlineEmoji.
-            let textView: InstantPageV2TextView
-            if let topLevelTextView = view as? InstantPageV2TextView {
-                textView = topLevelTextView
-            } else if let thinkingView = view as? InstantPageV2ThinkingView {
-                textView = thinkingView.textView
-            } else {
+            // Nested V2 sub-layouts (details bodies, table cells) run their own updateInlineEmoji.
+            guard let textView = InstantPageV2View.inlineAttachmentHostTextView(of: view) else {
                 continue
             }
             let textItem = textView.item.textItem
@@ -728,6 +720,22 @@ public final class InstantPageV2View: UIView {
         self.updateEmojiReveal(animated: false)
     }
 
+    /// The text view of a direct item view whose inline emoji and images this page hosts. Top-level
+    /// `.text` items host them directly. The thinking block's shimmer-wrapped inner text view and a
+    /// details block's title are text views the page never sees as top-level items, so without
+    /// naming them here their inline attachments never get layers or views and stay invisible.
+    static func inlineAttachmentHostTextView(of view: InstantPageItemView) -> InstantPageV2TextView? {
+        if let topLevelTextView = view as? InstantPageV2TextView {
+            return topLevelTextView
+        } else if let thinkingView = view as? InstantPageV2ThinkingView {
+            return thinkingView.textView
+        } else if let detailsView = view as? InstantPageV2DetailsView {
+            return detailsView.titleTextView
+        } else {
+            return nil
+        }
+    }
+
     private func isInsideFadingItemView(_ view: UIView) -> Bool {
         return self.fadingItemViews.contains(where: { view.isDescendant(of: $0) })
     }
@@ -743,15 +751,8 @@ public final class InstantPageV2View: UIView {
         var validKeys: Set<InlineImageKey> = []
 
         for view in self.itemViews {
-            // Same nesting as updateInlineEmoji: top-level `.text` items host their inline images
-            // directly; the thinking block hosts them on its shimmer-wrapped inner text view, which
-            // the page never sees as a top-level item. Nested V2 sub-layouts run their own pass.
-            let textView: InstantPageV2TextView
-            if let topLevelTextView = view as? InstantPageV2TextView {
-                textView = topLevelTextView
-            } else if let thinkingView = view as? InstantPageV2ThinkingView {
-                textView = thinkingView.textView
-            } else {
+            // Same nesting as updateInlineEmoji. Nested V2 sub-layouts run their own pass.
+            guard let textView = InstantPageV2View.inlineAttachmentHostTextView(of: view) else {
                 continue
             }
             let textItem = textView.item.textItem

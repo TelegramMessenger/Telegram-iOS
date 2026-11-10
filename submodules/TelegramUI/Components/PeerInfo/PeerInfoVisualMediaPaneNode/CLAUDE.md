@@ -12,8 +12,10 @@ reaches either photo/video pane only through `PeerInfoVisualMediaPane` (`Sources
 - **Levels** 3, 5 and 15 (`availableLevels`); 15 is an overview level as in the picker: a tap zooms to 5 around the cell,
   no pan-to-select, no long-press menu, no duration or live-photo badges (spoiler and sensitive blur stay). 15 still
   loads real previews (`compactLevelsRequestSharpImages`). The level stored in `VisualMediaStoredState` (2–12 from the
-  old grid) maps 2–3 → 3, 4–7 → 5, 8+ → 15 (`mediaGridPaneLevelColumns`); a landed zoom stores 3, 5 or 15. Rotation and
-  iPad keep the level (`isLandscape: false`).
+  old grid) maps 2–3 → 3, 4–7 → 5, 8+ → 15 (`mediaGridPaneLevelColumns`); a landed zoom stores 3, 5 or 15. The old pane
+  reads it clamped to its 2–12 (`legacyGridLevelColumns`): SparseItemGrid has no level 15, and a pane started at 15 (after
+  the killswitch or the Debug setting) could neither pinch nor zoom from the menu. Rotation and iPad keep the level
+  (`isLandscape: false`).
 - **Data** (`MediaGridPaneDataSource`): the index space is `SparseMessageList`'s total count (100 while nothing is known,
   as before). An index without a message is a hole: no image request, a shimmer cell. A state update becomes one
   `MediaGridChanges`: overlap indices whose message changed are `changed`, a count change inserts or removes at the end,

@@ -343,13 +343,16 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
     // visible, because in that pre-threshold window the content is not yet scrolling — so the inset
     // compensation is the only thing moving it, in the same direction and by the same amount the finger
     // would have. The handover is continuous rather than a step.
-    private var isTracking = false
+    private(set) var isTracking = false
 
     // Backing state for the header flashing driver in CoreListChatHistoryHeaders.swift.
     // `SwiftSignalKit.Timer` explicitly: `Timer` alone is ambiguous here, since Foundation's is in
     // scope too.
     var headerFlashTimer: SwiftSignalKit.Timer?
     var isFlashingHeaders = false
+    // The same for stacked headers (a forum's topic pills), which stay longer (`listViewHeaderFlashDelay`).
+    var stackedHeaderFlashTimer: SwiftSignalKit.Timer?
+    var isFlashingStackedHeaders = false
 
     // MARK: - Callbacks the controller installs
     var displayedItemRangeChanged: (ListViewDisplayedItemRange, Any?) -> Void = { _, _ in }
@@ -940,6 +943,8 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             guard let self else { return }
             self.isTracking = false
             self.scrollMotion.holding = false
+            // The headers stayed while the finger was down; their delay starts from its lift.
+            self.noteHeaderFlashingActivity()
 
             let isDecelerating = self.coreList.isScrollFlightActive
             // `contentOffset.y < -48.0` (ListView.swift:913) against the near edge. Its only consumer is
@@ -971,6 +976,7 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         // The timer holds `self` weakly, so this is not a cycle — but a fired timer on a dead
         // backend is still wasted work on the main run loop.
         self.headerFlashTimer?.invalidate()
+        self.stackedHeaderFlashTimer?.invalidate()
     }
 
     override func layout() {
@@ -1381,6 +1387,17 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
             self.coreList.animateInsertedBlock(identities: arrivingStableIds,
                                                origin: .beforeBlock,
                                                transition: transition)
+            // What `animateInsertion` does besides the slide is the message's own, and some of it is no
+            // animation of the row at all: a received dice rolls to its value from there, and shows its
+            // final face on every other path. So the arriving rows are told, on the passes ListViewImpl
+            // calls it on: those that animate their insertions (ListView.swift:2126). Not on every animated
+            // pass: going down to the newest messages from further up arrives here too, on an animated
+            // scroll, and the messages it brings in were already in the chat. Their nodes are built by now,
+            // inside `applyChanges`; a pass CoreList deferred for re-entrancy has not built them, and its
+            // rows are not told.
+            if options.contains(.AnimateInsertion) {
+                self.notifyArrivals(Set(arrivingStableIds))
+            }
         }
 
         // Transaction end is where programmatic movement is reported: setOffset / applyShift /
@@ -1419,8 +1436,18 @@ final class CoreListChatHistoryBackend: ASDisplayNode, ChatHistoryListViewBacken
         completion(self.displayedItemRange)
     }
 
+    /// Tells the loaded rows of these entries that they arrived (`ChatMessageItemView.animateArrival`).
+    private func notifyArrivals(_ stableIds: Set<AnyHashable>) {
+        for entry in self.coreList.loadedItemEntries {
+            guard let hostView = entry.view as? CoreListNodeHostView, stableIds.contains(AnyHashable(hostView.stableId)) else {
+                continue
+            }
+            (hostView.itemNode as? ChatMessageItemView)?.animateArrival()
+        }
+    }
+
     /// The stable ids of a transaction that is a plain arrival at the newest edge, or nil when it is
-    /// anything else. Feeds the entering-block slide above.
+    /// anything else. Feeds the entering-block slide and the arrival notification above.
     ///
     /// Positional rather than by message direction: a bot's reply, a message from another peer and one
     /// you sent from a second device all land the same way, and the backend deals in stableIds and
@@ -2067,7 +2094,8 @@ private final class CoreListEntryItem: CoreListItem {
     }
 
     func view() -> UIView & CoreListItemView {
-        return CoreListNodeHostView(listItem: self.listItem,
+        return CoreListNodeHostView(stableId: self.stableId,
+                                    listItem: self.listItem,
                                     neighbors: self.neighbors,
                                     leftInset: self.leftInset,
                                     rightInset: self.rightInset,
@@ -2100,6 +2128,7 @@ private final class CoreListEntryItem: CoreListItem {
 
     func apply(to view: UIView & CoreListItemView, transition: CoreListTransition) {
         (view as? CoreListNodeHostView)?.setListItem(self.listItem,
+                                                     stableId: self.stableId,
                                                      neighbors: self.neighbors,
                                                      leftInset: self.leftInset,
                                                      rightInset: self.rightInset,
@@ -2109,6 +2138,8 @@ private final class CoreListEntryItem: CoreListItem {
 
 // Hosts a ListViewItemNode's view inside CoreVirtualListView
 private final class CoreListNodeHostView: UIView, CoreListItemView {
+    /// The entry this view shows, by the backend's key: what tells the backend which views are a pass's arrivals.
+    fileprivate private(set) var stableId: UInt64
     private var listItem: ListViewItem
     private var neighbors: ListViewItemNeighbors
     fileprivate private(set) var itemNode: ListViewItemNode?
@@ -2134,7 +2165,8 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
     private var leftInset: CGFloat
     private var rightInset: CGFloat
 
-    init(listItem: ListViewItem, neighbors: ListViewItemNeighbors, leftInset: CGFloat, rightInset: CGFloat, rotated: Bool, backend: CoreListChatHistoryBackend?) {
+    init(stableId: UInt64, listItem: ListViewItem, neighbors: ListViewItemNeighbors, leftInset: CGFloat, rightInset: CGFloat, rotated: Bool, backend: CoreListChatHistoryBackend?) {
+        self.stableId = stableId
         self.listItem = listItem
         self.neighbors = neighbors
         self.leftInset = leftInset
@@ -2176,10 +2208,12 @@ private final class CoreListNodeHostView: UIView, CoreListItemView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func setListItem(_ item: ListViewItem,
+                     stableId: UInt64,
                      neighbors: ListViewItemNeighbors,
                      leftInset: CGFloat,
                      rightInset: CGFloat,
                      transition: CoreListTransition) {
+        self.stableId = stableId
         self.listItem = item
         self.neighbors = neighbors
         self.leftInset = leftInset

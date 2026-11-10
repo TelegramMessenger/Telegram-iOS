@@ -50,15 +50,20 @@ public struct NetworkEngineResponseInfo: Equatable {
     /// under the same id counts once). More than one: the server may have run it more than once. Meaningful on a
     /// success; an engine reports 1 when it does not know.
     public var transmissions: Int
-    /// The answered message carried `invokeAfterMsg` to the request it depends on (`NetworkEngineRequest.dependsOn`).
-    public var sentAfterDependency: Bool
+    /// The message id the answer is for: the send whose execution the answer is. 0 when the engine does not know.
+    public var answeredMessageId: Int64
+    /// The message id the answered send's `invokeAfterMsg` named, the request it depends on
+    /// (`NetworkEngineRequest.dependsOn`): the server ran this send after that message's execution. 0 when it carried
+    /// none, or when the engine cannot tell which one its message id went out with.
+    public var chainedToMessageId: Int64
 
-    public init(timestamp: Double, networkType: Int32, duration: Double, transmissions: Int = 1, sentAfterDependency: Bool = false) {
+    public init(timestamp: Double, networkType: Int32, duration: Double, transmissions: Int = 1, answeredMessageId: Int64 = 0, chainedToMessageId: Int64 = 0) {
         self.timestamp = timestamp
         self.networkType = networkType
         self.duration = duration
         self.transmissions = transmissions
-        self.sentAfterDependency = sentAfterDependency
+        self.answeredMessageId = answeredMessageId
+        self.chainedToMessageId = chainedToMessageId
     }
 }
 

@@ -93,7 +93,14 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   `WidgetFrame.bottomLeftColor`/`bottomRightColor`) through `chatBubbleMediaCorner`'s mask, as a photo's does; a
   transparent corner leaves the bubble's own. The date sits where a photo's does, 8 pt from the edges. Check in the
   widget harness with `-widget-caption off` and `-harness-side incoming`: the harness draws no outgoing gradient
-  bubble (it has no wallpaper backdrop).
+  bubble (it has no wallpaper backdrop). **Except directly under the bubble's header** (a forward's "Forwarded from",
+  "via @bot", a reply; issue #179), with or without a caption below: there the widget sits inside the bubble as a photo
+  does, padded by a photo's insets (`underHeaderInsets`), its radii the bubble's less that padding (concentric), its
+  tail corner at a photo's padding. Filling the bubble, the widget spans its whole frame, a point past its outline on
+  each side: with the bubble's own colour showing above it, under the header, that reads as a card of its own over a
+  bubble that ends at the header. A caption above the widget (`invert_media`) leaves it filling the bubble, and so does
+  bubble-free mode, whose card outline is drawn outside the content. Harness: `-harness-forwarded on`,
+  `testUnderAForwardHeaderTheWidgetSitsInsideItsBubble`.
 - **A bubble with a gradient is one colour** (sdk-v1 §5.1, widget-sandbox v0.6.2): a bubble whose theme fill has more
   than one colour, none translucent (the outgoing bubble of many themes), is painted over its whole size (header,
   caption, reactions) in the `bg_color` the widget is told, the gradient's average, so a widget that paints its own

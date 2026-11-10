@@ -89,7 +89,20 @@ private final class AccountPeerContextItemNode: ASDisplayNode, ContextMenuCustom
         
         self.avatarNode.setPeer(context: self.item.context, account: self.item.account, theme: self.presentationData.theme, peer: self.item.peer)
         
-        if self.item.peer.emojiStatus != nil {
+        var iconContent: EmojiStatusComponent.Content?
+        if case let .user(user) = self.item.peer {
+            if let emojiStatus = user.emojiStatus {
+                iconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 28.0, height: 28.0), placeholderColor: self.presentationData.theme.list.mediaPlaceholderColor, themeColor: self.presentationData.theme.list.itemAccentColor, loopMode: .forever)
+            } else if user.isPremium {
+                iconContent = .premium(color: self.presentationData.theme.list.itemAccentColor)
+            }
+        } else if case let .channel(channel) = self.item.peer {
+            if let emojiStatus = channel.emojiStatus {
+                iconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 28.0, height: 28.0), placeholderColor: self.presentationData.theme.list.mediaPlaceholderColor, themeColor: self.presentationData.theme.list.itemAccentColor, loopMode: .forever)
+            }
+        }
+        // The badge (emoji status or Premium star) follows the name, so its width is kept out of the name's.
+        if iconContent != nil {
             rightTextInset += 32.0
         }
     
@@ -100,18 +113,6 @@ private final class AccountPeerContextItemNode: ASDisplayNode, ContextMenuCustom
             let textFrame = CGRect(origin: CGPoint(x: iconSideInset + 40.0, y: verticalOrigin), size: textSize)
             transition.updateFrameAdditive(node: self.textNode, frame: textFrame)
             
-            var iconContent: EmojiStatusComponent.Content?
-            if case let .user(user) = self.item.peer {
-                if let emojiStatus = user.emojiStatus {
-                    iconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 28.0, height: 28.0), placeholderColor: self.presentationData.theme.list.mediaPlaceholderColor, themeColor: self.presentationData.theme.list.itemAccentColor, loopMode: .forever)
-                } else if user.isPremium {
-                    iconContent = .premium(color: self.presentationData.theme.list.itemAccentColor)
-                }
-            } else if case let .channel(channel) = self.item.peer {
-                if let emojiStatus = channel.emojiStatus {
-                    iconContent = .animation(content: .customEmoji(fileId: emojiStatus.fileId), size: CGSize(width: 28.0, height: 28.0), placeholderColor: self.presentationData.theme.list.mediaPlaceholderColor, themeColor: self.presentationData.theme.list.itemAccentColor, loopMode: .forever)
-                }
-            }
             if let iconContent {
                 let emojiStatusSize = self.emojiStatusView.update(
                     transition: .immediate,

@@ -95,13 +95,16 @@ let chatMediaEditorCoverGalleryButtonOffset: CGFloat = 16.0
 public let chatMediaEditorCoverSaveButtonHeight: CGFloat = 50.0
 let chatMediaEditorCoverSideInset: CGFloat = 16.0
 
-public func chatMediaEditorCoverButtonFrame(size: CGSize, safeInsets: UIEdgeInsets, headerFrame: CGRect, buttonWidth: CGFloat, toolbarSide: ChatMediaEditorToolbarSide? = nil) -> CGRect {
+/// The Edit Cover button above the trimmer, centred on it: on the side insets of the trimmer's rows
+/// (`chatMediaEditorScrubberFrame` with the same `reservedCorners`).
+public func chatMediaEditorCoverButtonFrame(size: CGSize, safeInsets: UIEdgeInsets, headerFrame: CGRect, buttonWidth: CGFloat, toolbarSide: ChatMediaEditorToolbarSide? = nil, reservedCorners: ContainerViewLayoutCorners = .none) -> CGRect {
     let trackMinY = headerFrame.minY + floor((headerFrame.height - chatMediaEditorCoverScrubberTrackHeight) / 2.0)
     if toolbarSide != nil {
         return CGRect(x: headerFrame.minX + floorToScreenPixels((headerFrame.width - buttonWidth) / 2.0), y: trackMinY - 1.0 - chatMediaEditorCoverButtonHeight, width: buttonWidth, height: chatMediaEditorCoverButtonHeight)
     }
-    let availableWidth = size.width - safeInsets.left - safeInsets.right
-    return CGRect(x: safeInsets.left + floorToScreenPixels((availableWidth - buttonWidth) / 2.0), y: trackMinY - 1.0 - chatMediaEditorCoverButtonHeight, width: buttonWidth, height: chatMediaEditorCoverButtonHeight)
+    let sideInsets = bandSideInsets(forBandFrom: headerFrame.minY, to: headerFrame.maxY, containerHeight: size.height, safeInsets: safeInsets, reservedCorners: reservedCorners)
+    let availableWidth = size.width - sideInsets.left - sideInsets.right
+    return CGRect(x: sideInsets.left + floorToScreenPixels((availableWidth - buttonWidth) / 2.0), y: trackMinY - 1.0 - chatMediaEditorCoverButtonHeight, width: buttonWidth, height: chatMediaEditorCoverButtonHeight)
 }
 
 public func chatMediaEditorCoverGalleryButtonFrame(coverButtonFrame: CGRect, size: CGSize, safeInsets: UIEdgeInsets, buttonWidth: CGFloat) -> CGRect {

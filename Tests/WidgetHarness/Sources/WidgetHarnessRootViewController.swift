@@ -105,6 +105,7 @@ public final class WidgetHarnessRootViewController: UIViewController {
         host.canQuery = self.options.canQuery
         host.backgroundQuery = self.options.backgroundQuery
         host.botChat = self.options.botChat
+        host.forwarded = self.options.forwarded
         host.onContextMenuChange = { [weak self] open in
             self?.contextMenuChanged(open: open)
         }

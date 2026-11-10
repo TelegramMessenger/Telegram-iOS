@@ -108,7 +108,7 @@ private extension NetworkEngineErrorContext {
 private extension NetworkEngineResponseInfo {
     init(_ info: MTRequestResponseInfo?) {
         if let info = info {
-            self.init(timestamp: info.timestamp, networkType: info.networkType, duration: info.duration, transmissions: Int(info.transmissions), sentAfterDependency: info.sentAfterDependency)
+            self.init(timestamp: info.timestamp, networkType: info.networkType, duration: info.duration, transmissions: Int(info.transmissions), answeredMessageId: info.answeredMessageId, chainedToMessageId: info.chainedToMessageId)
         } else {
             self.init(timestamp: 0.0, networkType: 1, duration: 0.0)
         }

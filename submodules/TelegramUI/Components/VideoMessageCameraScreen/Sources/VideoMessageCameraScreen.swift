@@ -1609,8 +1609,8 @@ public class VideoMessageCameraScreen: ViewController {
             var previewFrame: CGRect
             if layout.metrics.isTablet {
                 // Use the scene this view actually lives in; `connectedScenes` is unordered and a
-                // tablet can have several window scenes.
-                let statusBarOrientation = self.containerView.window?.windowScene?.interfaceOrientation ?? .portrait
+                // tablet can have several window scenes. The first layout comes before the view is in a window.
+                let statusBarOrientation = videoMessageCameraInterfaceOrientation(windowScene: self.containerView.window?.windowScene?.interfaceOrientation, layout: layout.metrics.orientation)
                 
                 // The side the circle sits at keeps that side's strip inset too (iPhone Duo's unfolded screen in landscape).
                 if statusBarOrientation == .landscapeLeft {

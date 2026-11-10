@@ -792,6 +792,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                             hadUpdates = true
                         }
                     } else {
+                        Logger.shared.log("SharedAccountContext", "removing record \(accountRecord.0): its account opened unauthorized")
                         let _ = accountManager.transaction({ transaction in
                             transaction.updateRecord(accountRecord.0, { _ in
                                 return nil

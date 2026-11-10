@@ -42,7 +42,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
     private let forwardedMessageIds: [EngineMessage.Id]
     private let hasTypeHeaders: Bool
     private let requestPeerType: [ReplyMarkupButtonRequestPeerType]?
-    private let suggestedPeers: [EnginePeer]
+    private let topPeers: [ChatListNodeTopPeer]
     private let excludedPeerIds: Set<EnginePeer.Id>
 
     private var presentationInterfaceState: ChatPresentationInterfaceState
@@ -136,7 +136,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
         showPeerTypeRequirements: Bool = true,
         hasCreation: Bool,
         createNewGroup: (() -> Void)?,
-        suggestedPeers: [EnginePeer],
+        topPeers: [ChatListNodeTopPeer],
         excludedPeerIds: Set<EnginePeer.Id>,
         present: @escaping (ViewController, Any?) -> Void,
         presentInGlobalOverlay: @escaping (ViewController, Any?) -> Void,
@@ -153,7 +153,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
         self.forwardedMessageIds = forwardedMessageIds
         self.hasTypeHeaders = hasTypeHeaders
         self.requestPeerType = requestPeerType
-        self.suggestedPeers = suggestedPeers
+        self.topPeers = topPeers
         self.excludedPeerIds = excludedPeerIds
 
         self.presentationData = presentationData
@@ -237,7 +237,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
         if let requestPeerType = self.requestPeerType {
             chatListMode = .peerType(type: requestPeerType, hasCreate: hasCreation, excludedPeerIds: self.excludedPeerIds, includeCommunities: self.filter.contains(.includeCommunities))
         } else {
-            chatListMode = .peers(filter: filter, isSelecting: false, additionalCategories: chatListCategories, topPeers: self.suggestedPeers, chatListFilters: nil, displayAutoremoveTimeout: false, displayPresence: false)
+            chatListMode = .peers(filter: filter, isSelecting: false, additionalCategories: chatListCategories, topPeers: self.topPeers, chatListFilters: nil, displayAutoremoveTimeout: false, displayPresence: false)
         }
 
         if hasFilters {

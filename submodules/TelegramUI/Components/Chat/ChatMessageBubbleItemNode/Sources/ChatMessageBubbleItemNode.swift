@@ -1094,7 +1094,7 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             }
             
             if let singleUrl = accessibilityData.singleUrl {
-                strongSelf.item?.controllerInteraction.openUrl(ChatControllerInteraction.OpenUrl(url: singleUrl, concealed: false, external: false, message: strongSelf.item?.content.firstMessage))
+                strongSelf.item?.controllerInteraction.openUrl(ChatControllerInteraction.OpenUrl(url: singleUrl, concealed: accessibilityData.singleUrlConcealed, external: false, message: strongSelf.item?.content.firstMessage))
                 return true
             }
             
@@ -3678,7 +3678,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 }
                 break
             }
-            
+            // Under centred content without an action (a story mention) the reactions are centred too.
+            if case .center = alignment {
+                centerAligned = true
+            }
+
             var maximumNodeWidth = maximumNodeWidth
             if hasInstantVideo {
                 maximumNodeWidth = min(309.0, baseWidth - 84.0)
@@ -6213,7 +6217,9 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             
             var reactionButtonsOriginX: CGFloat
             if case .center = alignment {
-                reactionButtonsOriginX = backgroundFrame.minX + 3.0
+                // Where centred content without a background starts, so the row centres on it: 3 with a bubble's
+                // insets (which service messages keep without bubbles too), 0 for a message laid out without a bubble.
+                reactionButtonsOriginX = backgroundFrame.minX + floor(layoutConstants.bubble.contentInsets.right + layoutConstants.bubble.contentInsets.left) / 2.0
             } else {
                 reactionButtonsOriginX = backgroundFrame.minX + (incoming ? (layoutConstants.bubble.contentInsets.left + 2.0) : (layoutConstants.bubble.contentInsets.right - 2.0))
             }
@@ -6564,13 +6570,23 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         self.messageAccessibilityArea.accessibilityValue = accessibilityData.value
         self.messageAccessibilityArea.accessibilityHint = accessibilityData.hint
         self.messageAccessibilityArea.accessibilityTraits = accessibilityData.traits
-        if let customActions = accessibilityData.customActions {
-            self.messageAccessibilityArea.accessibilityCustomActions = customActions.map({ action -> UIAccessibilityCustomAction in
-                return ChatMessageAccessibilityCustomAction(name: action.name, target: self, selector: #selector(self.performLocalAccessibilityCustomAction(_:)), action: action.action)
+        // A text's links come first, one action each (named by the link's text, as `applyAccessibilityText` names them),
+        // so that every link can be opened, not only a message's single one.
+        var customActions: [UIAccessibilityCustomAction] = accessibilityData.links.map { link -> UIAccessibilityCustomAction in
+            return UIAccessibilityCustomAction(name: link.text, actionHandler: { [weak self] _ in
+                guard let self, let item = self.item else {
+                    return false
+                }
+                item.controllerInteraction.openUrl(ChatControllerInteraction.OpenUrl(url: link.url, concealed: link.concealed, external: false, message: item.content.firstMessage))
+                return true
             })
-        } else {
-            self.messageAccessibilityArea.accessibilityCustomActions = nil
         }
+        if let messageActions = accessibilityData.customActions {
+            customActions.append(contentsOf: messageActions.map({ action -> UIAccessibilityCustomAction in
+                return ChatMessageAccessibilityCustomAction(name: action.name, target: self, selector: #selector(self.performLocalAccessibilityCustomAction(_:)), action: action.action)
+            }))
+        }
+        self.messageAccessibilityArea.accessibilityCustomActions = customActions.isEmpty ? nil : customActions
     }
     
     @objc private func performLocalAccessibilityCustomAction(_ action: UIAccessibilityCustomAction) {

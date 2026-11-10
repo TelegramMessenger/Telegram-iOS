@@ -24,7 +24,7 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
     private let filter: ChatListNodePeersFilter
     private let forumPeerId: (id: EnginePeer.Id, isMonoforum: Bool)?
     private let selectForumThreads: Bool
-    private let suggestedPeers: [EnginePeer]
+    private let topPeers: [ChatListNodeTopPeer]
     private let excludedPeerIds: Set<EnginePeer.Id>
     
     private let attemptSelection: ((EnginePeer, Int64?, ChatListDisabledPeerReason) -> Void)?
@@ -117,7 +117,12 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
         self.immediatelySwitchToContacts = params.immediatelySwitchToContacts
         self.immediatelyActivateMultipleSelection = params.immediatelyActivateMultipleSelection
         self.multipleSelectionLimit = params.multipleSelectionLimit
-        self.suggestedPeers = params.suggestedPeers
+        var topPeers: [ChatListNodeTopPeer] = []
+        if let (channel, monoforum) = params.channelDirectMessages {
+            topPeers.append(.channelDirectMessages(channel: channel, monoforum: monoforum))
+        }
+        topPeers.append(contentsOf: params.suggestedPeers.map(ChatListNodeTopPeer.peer))
+        self.topPeers = topPeers
         self.excludedPeerIds = params.excludedPeerIds
         
         super.init(navigationBarPresentationData: NavigationBarPresentationData(presentationData: self.presentationData))
@@ -310,7 +315,9 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
                     return
                 }
 
-                if !mainChannel.isMonoForum || mainChannel.hasPermission(.manageDirect) {
+                // A forum lists its topics; a channel's direct messages list their threads only for the channel's
+                // admins (`mainChannel` is then the channel), anyone else writes to the chat itself.
+                if !peer.isMonoForum || mainChannel.hasPermission(.manageDirect) {
                     let displayPeer = EnginePeer(mainChannel)
 
                     let controller = PeerSelectionControllerImpl(
@@ -369,7 +376,7 @@ public final class PeerSelectionControllerImpl: ViewController, PeerSelectionCon
             showPeerTypeRequirements: self.showPeerTypeRequirements,
             hasCreation: self.hasCreation,
             createNewGroup: self.createNewGroup,
-            suggestedPeers: self.suggestedPeers,
+            topPeers: self.topPeers,
             excludedPeerIds: self.excludedPeerIds,
             present: { [weak self] c, a in
                 self?.present(c, in: .window(.root), with: a)

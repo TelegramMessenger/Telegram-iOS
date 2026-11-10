@@ -289,10 +289,13 @@ Where each theorem is checked:
   taken. What stays trusted there: that the host writes what the model's reset commits write (differential test 2, both
   resets) and starts its other machines where the model does (`LeanSyncCoreHostTests`); the first launch's batch's
   three assumptions (M8b): S-1, the server runs a request sent under `invokeAfterMsg(m)` after `m` (the world computes
-  the pages at `answerFirstPages`, after the state's `.answer`); E-1, the answers the core gets come from one execution
-  of each request, enforced by the engines (each reports a request's transmissions and whether it went out chained,
-  `NetworkEngineResponseInfo`; `Network.requestFirstLaunchBatch` answers `.repeatNeeded` otherwise and the host sends
-  the batch again; `MTRequestTransmissionTests`, the Rust engine's mapping test, `FirstLaunchBatchTests`); S-2 (owner,
+  the pages at `answerFirstPages`, after the state's `.answer`); E-1, each page the core gets was answered by a send
+  whose `invokeAfterMsg` named the getState send whose answer is the state, enforced by the engines (each reports the
+  message id an answer is for and the one its send's `invokeAfterMsg` named, `NetworkEngineResponseInfo`; a message id
+  prepared again with another chain reports none) and checked by `Network.requestFirstLaunchBatch`, which answers
+  `.repeatNeeded` otherwise and the host sends the batch again. How often each went out does not matter: getState and
+  getDialogs only read, so executions whose answers are not used change nothing (`MTRequestTransmissionTests`, the
+  Rust engine's `transmissions` tests and `ffi_completed`, its mapping test, `FirstLaunchBatchTests`); S-2 (owner,
   2026-11-08), a chat list's top page carries every pinned chat of the list, in pin order, whatever its limit, the
   archive's too (the host takes the root's pins from its dialogs' pinned flags, no getPinnedDialogs:
   `testPinsComeFromTheRootAnswer`); the differential test arranges

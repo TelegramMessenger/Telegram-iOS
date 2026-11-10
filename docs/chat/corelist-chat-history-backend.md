@@ -544,7 +544,8 @@ gutter avatars (`ChatMessageDateHeader.swift:676,1220`) stay tappable while the 
 this backend they are absorbed like any other tap. That has never worked here, so it is not a
 regression — it needs a host-supplied predicate seam, deferred deliberately. Not runtime-confirmed.
 
-What stays is the 0.3s after content stops, while a parked date pill is still flashing and hittable. A
+What stays is the delay after content stops (0.3s for a date pill; 2s for a header stacked under one, a forum's
+topic pill, so it can be tapped: `listViewHeaderFlashDelay`), while a parked pill is still flashing and hittable. A
 touch there that slides less than the scroll pan's 10pt hysteresis never begins the pan, so a plain
 `UITapGestureRecognizer` (which tolerates far more movement) took a slight swipe off the pill as a tap and
 `navigateToFirstDateMessage` jumped the chat to that date. `ListViewTapGestureRecognizer` therefore fails a
@@ -977,8 +978,10 @@ Four things are load-bearing:
   `flashingOnScrolling || stickDistanceFactor < 0.5`, so reporting the factor without driving the
   flashing hides the pill for exactly as long as it is parked at the display edge — strictly worse
   than reporting neither. Flashing needs no CoreList seam: `onVisibleWindowChanged` is the
-  `engine.onScroll` sink and ticks through momentum, so "no content movement for 0.3s" is the
-  predicate `ListViewImpl`'s timer expresses (`ListView.swift:859`).
+  `engine.onScroll` sink and ticks through momentum, so "no content movement for the delay" is the
+  predicate `ListViewImpl`'s timer expresses (`ListView.swift:859`); its `isDragging` term is kept by
+  not hiding while `isTracking` and restarting the delay at `didEndDragging`. Stacked headers (topic
+  pills) have their own flag and longer timer (`isFlashingStackedHeaders`), so they outlast the dates.
 - **`attachedItems` is built once per entry**, not computed per access: `AttachmentRuns.pendingRuns`
   consults it per row during stacking as well as once per window build. It depends only on the item's
   headers, so a geometry-only pass cannot invalidate it.
@@ -1580,6 +1583,17 @@ read afterwards would find the previous window and displace the wrong rows. `ani
 defers itself onto the same FIFO scheduler, behind the deferred pass. `InsertedBlockSlideTests` pins
 the geometry, the rigidity, the direction, the unloaded-row skip, the deferral, and the mid-slide
 composition, each with its own non-vacuity control.
+
+**The arriving rows are also told they arrived** (`ChatMessageItemView.animateArrival()`, only on a
+pass with `.AnimateInsertion`, as `ListViewImpl` calls `animateInsertion` only there). Not on every
+animated pass: going down to the newest messages from further up the chat can qualify as an arrival
+too, on an animated scroll, and what it brings in was already in the chat. Not calling `animateInsertion` drops
+more than its slide: a message's own content can start there, and a received dice (🎲 🎯 🏀 ⚽ 🎳 🎰)
+rolls to its value from it, showing its final face on every other path (`setupItem` sets it
+immediate). The rows are found by
+`stableId` among the loaded views right after the pass; a pass CoreList deferred for re-entrancy has not
+built them yet, so its rows are not told and show their final face. `CoreListChatHistoryArrivalTests`
+(`ChatHistoryListViewBackendTests`) pins which rows are told.
 
 ## Deferred items / known limitations
 

@@ -56,6 +56,8 @@ swift_library(
     ]),
     deps = [
         ":ChatMessageTextBubbleContentNode",
+        "//submodules/AsyncDisplayKit",
+        "//submodules/TelegramUI/Components/InteractiveTextComponent",
     ],
 )
 

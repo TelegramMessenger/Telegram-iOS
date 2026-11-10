@@ -148,7 +148,15 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
         }
         
         self.textNode.textNode.requestToggleBlockCollapsed = { [weak self] blockId in
-            guard let self, let item = self.item else {
+            guard let self else {
+                return
+            }
+            
+            // The text node's own recognizer took this tap, as it does a spoiler's: fail the bubble's, or it reports
+            // the tap as one on the message (`clickThroughMessage`), which dismisses the chat's input.
+            cancelParentGestures(view: self.view)
+            
+            guard let item = self.item else {
                 return
             }
             if self.expandedBlockIds.contains(blockId) {

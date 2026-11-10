@@ -34,6 +34,8 @@ panel links into a test bundle only because `LegacyComponents` declares `MediaPl
 `//submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode:ChatMessageTextBubbleContentNodeTests`
 covers where a sent text's node starts its flight from the input field (`sendTransitionTextOffsetY`): past one line
 with its last line on the field's (bottom of the field), a single line crossfading with its first line on the field's.
+It also pins that toggling a collapsible quote fails the gestures around the bubble, as a spoiler reveal does: the
+bubble's recognizer would otherwise report the tap as one on the message, which dismisses the keyboard.
 
 `//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests` covers
 `peerInfoMessageChatDestination`, the chat that shared-media "View in Chat" opens. It is the chat the media tab
@@ -48,7 +50,18 @@ recipient account when several are signed in (`NotificationRecipientAccount.swif
 Accounts" off only the current account notifies, so its notifications are not named. On iOS 15+ the system draws a
 communication notification's title from the sender `INPerson`'s `displayName` and hides `content.subtitle`, so anything
 the title must show goes into the sender's name. `NotificationContent` is private, so keep such decisions in testable
-helpers.
+helpers. It also pins which media a push attaches (`notificationMediaAttachment`): none for a stored message whose media is
+under a spoiler, self-destructing or paid, not even the payload's `attachb64`, since a photo does not say it was sent
+under a spoiler; that decision is TelegramCore's `Message.hidesMediaInNotifications`
+(`MessageHidesMediaInNotificationsTests`), which also leaves the in-app notification banner without a thumbnail.
+
+A peer's placeholder avatar (the gradient circle with its initials) takes its colour from one rule,
+`AvatarPlaceholderColors` (the peer's name colour, then its id), which `AvatarNode` and every extension that draws one
+use: the notification service extension, the Siri intents extension (the widgets' chat picker) and the chat widgets.
+`NotificationServiceTests` pins the rule against `AvatarNode`'s `calculateAvatarColors`; `//Telegram:IntentsExtensionTests`
+and `//Telegram:WidgetExtensionTests` render each extension's placeholder and read its gradient back
+(`AvatarPlaceholderColorsTestSupport`). A placeholder cached by its letters is keyed by its gradient too
+(`avatarPlaceholderCacheKey`).
 
 `//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests` covers
 `EditableTokenListPeerAlias`, the one decision a chat picker's token (e.g. Add Chats for a folder) uses for both its
@@ -68,6 +81,13 @@ the chat's translation off as it always did.
 `//submodules/TelegramUI/Components/ChatTitleView:ChatTitleViewTests` covers `chatTitleLeadingIconsLayout`, the
 placement of the icons before a chat header's title: a secret chat's lock next to the name, and a third-party
 verification icon to the left of the lock, never on top of it.
+
+`//submodules/TelegramUI/Components/Chat/ChatHistoryListViewBackend:ChatHistoryListViewBackendTests` drives the real
+CoreList chat backend (`CoreListChatHistoryBackend`, through `chatHistoryTransaction`) with rows whose nodes are bare
+`ChatMessageItemView` subclasses, built synchronously as the chat's are. It pins which rows are told they arrived
+(`animateArrival`, from which a received dice rolls): those inserted at the newest edge in a pass with `.AnimateInsertion`,
+never a chat's first population, older history loading in, a pass without it (an animated scroll down to the newest
+messages included) or the fast send.
 
 `//submodules/TelegramUI/Components/InteractiveTextComponent:InteractiveTextComponentTests` covers
 `InteractiveTextNode`'s layout of a truncated line (a story caption's "Show more", a collapsed quote): custom emoji
@@ -105,6 +125,11 @@ channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behave
 caret, a tap on the shown caret opens the Select / Select All menu (a tap that closes the menu does not reopen it), and
 "Select" takes the reaction right of the caret, or the last one at the end of the field.
 
+`//submodules/TelegramUI/Components/PeerInfo/PeerInfoRatingComponent:PeerInfoRatingComponentTests` covers where the
+profile level badge draws its number (`ratingBackgroundImage`): centred by the glyphs' visible bounds, measured in
+the rendered image at 3x, for 1, 7, 8, 11, 88, 100 and 999. The badge shapes are app-bundle SVGs that a test process
+does not have, so the image holds the number alone.
+
 `//submodules/MediaPlayer:UniversalMediaPlayerTests` drives a real `ChunkMediaPlayerV2` (wait for
 `MediaPlayerNode.videoLayer`, which the node creates asynchronously, before constructing it) from an `.externalParts`
 promise. With no parts the player stays buffering, so the clock only moves on a seek; a part backed by an empty
@@ -118,6 +143,12 @@ and that no-op `seek` re-runs the end check synchronously until the stack overfl
 chat's presentation context carries its history list's side insets (the safe insets, left and right swapped), so the
 context's left inset widens the toast's margin less the Duo's side strip; with equal side insets the metrics are the
 previous ones.
+
+`//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests` covers
+`itemFrameAdvance`, how the emoji and sticker keyboard's renderer moves an animation on per tick of its fixed 60 Hz (30
+Hz in Low Power Mode or on two cores) timer: it plays at the item's own frame rate, also when a frame's end falls
+between ticks (a 24 fps video sticker, 2.5 ticks a frame, played 1.67x as fast when the tick was compared with the time
+left of a frame instead of with its duration).
 
 `//submodules/ShareItems:ShareItemsTests` covers `shareItemGroupingKeys`, which items the share extension sends as
 albums: several photos and videos, several music files or several other files get one key per 10, in order; a GIF
@@ -133,14 +164,19 @@ is on screen (at most 4 s); an open that reports nothing is released after 1 s, 
 `chatHistoryMaxVisibleReadIndex`, the newest message a chat reads from the rows on screen: a row under the top inset
 does not count, one starting up to 100 points above it does, and in a thread (a forum topic, a reply or monoforum
 thread) a row holding a non-cloud message is left out. And `chatHistoryEndScrollLandsAtNewestMessageTop`, where the
-go-down button lands: at the top of a newest message taller than the visible area (or not loaded yet), at the end once
-that top is reached, for one that fits, and for a live draft (a streamed reply still coming in).
+go-down button lands: at the top of a newest message taller than the visible area (between the list's insets) none of
+which is on screen yet, or not loaded yet; at the end once any of it is on screen, once the first tap has landed, for
+one that fits, and for a live draft (a streamed reply still coming in). A day's first message is measured without its
+date header's space (`chatHistoryMessageFrame`), for the fit too, as the scroll to an anchored post is.
 
 `//submodules/ReactionSelectionNode:ReactionContextGeometryTests` covers the reaction bar's pure geometry (`Geometry/`,
 linked without AccountContext), among it `reactionContextBackgroundContentBounds`, what the reaction panel's background
 (the glass) covers. Its tail's circles widen it only when the tail is shown: a hidden tail can point well past the panel
 (a story's input row, wider than iPhone Duo's landscape card), and the glass reached out to it. Circles under the panel
-give the same bounds as before.
+give the same bounds as before. `reactionContextContentClipDelay` and `reactionContextContentClipFollowsBar` time an
+opening picker's content: it opens on its own a frame or two after the glass bar's scheduled start, and restarts on the
+bar's animation only for a bar that starts before that. Content that waited for a bar delayed by a busy main queue left
+an empty bar for up to 2 s (#207, the Saved Messages tag picker under the "Forwarded to Saved Messages" toast).
 
 `//submodules/ContactsPeerItem:ContactsPeerItemTests` covers `ContactItemHighlighting`, the Contacts list's highlight of
 the chat a split view's detail pane shows. When the split goes away (folding iPhone Duo) it clears the selection with no
@@ -150,7 +186,9 @@ chat and progress 0; a progress without a chat must count as no selection in pro
 `//submodules/PeerInfoUI:PeerInfoUITests` covers `channelVisibilityUsernameReleasedBySave`, which decides whether
 saving Channel/Group Type asks first: only a save that clears the chat's editable username (switching to Private, or
 emptying the link field) releases it for anyone to take; an already-private chat, private → public and a rename are not
-asked, and collectible usernames, only deactivated, are never named.
+asked, and collectible usernames, only deactivated, are never named. It also covers `channelVisibilityPrivateConfirmationMarkdownText`,
+which sets the link the alert names in bold: `t.me/<username>`, the username alone in a translation without `t.me/`,
+and a range outside the text leaves it plain.
 
 `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests` covers `EntityKeyboardSideInsets.swift`, the
 emoji / stickers / GIFs keyboard's placement beside the Duo's side strip: the grid and the centred controls (group

@@ -131,6 +131,7 @@ public final class ForwardAccessoryPanelNode: AccessoryPanelNode {
         
         self.closeButton = HighlightableButtonNode()
         self.closeButton.accessibilityLabel = strings.VoiceOver_DiscardPreparedContent
+        self.closeButton.accessibilityTraits = [.button]
         self.closeButton.setImage(PresentationResourcesChat.chatInputPanelCloseIconImage(theme), for: [])
         self.closeButton.hitTestSlop = UIEdgeInsets(top: -8.0, left: -8.0, bottom: -8.0, right: -8.0)
         self.closeButton.displaysAsynchronously = false
@@ -368,13 +369,8 @@ public final class ForwardAccessoryPanelNode: AccessoryPanelNode {
         self.originalText = text
         self.textNode.visibility = true
         
-        let headerString: String
-        if messages.count == 1 {
-            headerString = "Forward message"
-        } else {
-            headerString = "Forward messages"
-        }
-        self.actionArea.accessibilityLabel = "\(headerString). From: \(authors).\n\(accessibilityText)"
+        // The text names the senders already ("<names>: <text>", "From: <names>"), or says that they are removed.
+        self.actionArea.accessibilityLabel = "\(title).\n\(accessibilityText)"
         
         let titleSize = self.titleNode.updateLayout(CGSize(width: bounds.size.width - leftInset - textLineInset - rightInset - textRightInset, height: bounds.size.height))
         self.titleNode.frame = CGRect(origin: CGPoint(x: leftInset + textLineInset, y: 7.0), size: titleSize)

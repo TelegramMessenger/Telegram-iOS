@@ -13,8 +13,9 @@
 #import "MTTestSupport.h"
 #import "MTRpcResultMessage.h"
 
-// What a completed request reports about how it went out (M8b's E-1): the message ids it went out under (a
-// retransmit under the same message id is one) and whether the answered send carried invokeAfterMsg.
+// What a completed request reports about how it went out (E-1): the message ids it went out under (a retransmit
+// under the same message id is one), the message id its answer is for, and the message id that send's invokeAfterMsg
+// named.
 
 static const NSInteger kTransmissionDatacenterId = 2;
 
@@ -92,6 +93,18 @@ static const NSInteger kTransmissionDatacenterId = 2;
 /// As MTProto does: each message gets its id (its dynamic decorator applied against the prepared messages of the
 /// transaction), the transaction is prepared and then completed.
 - (void)send:(MTMessageTransaction *)transaction messageIds:(NSDictionary<NSString *, NSNumber *> *)messageIds {
+    NSDictionary *prepared = [self prepare:transaction messageIds:messageIds];
+    NSMutableDictionary *transactionIds = [[NSMutableDictionary alloc] init];
+    for (id internalId in prepared) {
+        transactionIds[internalId] = @(1);
+    }
+    MTTestOnManagerQueue(^{
+        transaction.completion(transactionIds, prepared, @{});
+    });
+}
+
+/// As MTProto does up to the transaction's preparation: each message gets its id and its dynamic decoration.
+- (NSDictionary *)prepare:(MTMessageTransaction *)transaction messageIds:(NSDictionary<NSString *, NSNumber *> *)messageIds {
     NSMutableDictionary *prepared = [[NSMutableDictionary alloc] init];
     for (MTOutgoingMessage *message in transaction.messagePayload) {
         NSNumber *messageId = messageIds[(NSString *)message.metadata];
@@ -106,14 +119,10 @@ static const NSInteger kTransmissionDatacenterId = 2;
             prepared[message.internalId] = [[MTPreparedMessage alloc] initWithData:data messageId:own.messageId seqNo:own.seqNo salt:0 requiresConfirmation:true hasHighPriority:false];
         }
     }
-    NSMutableDictionary *transactionIds = [[NSMutableDictionary alloc] init];
-    for (id internalId in prepared) {
-        transactionIds[internalId] = @(1);
-    }
     MTTestOnManagerQueue(^{
         transaction.prepared(prepared);
-        transaction.completion(transactionIds, prepared, @{});
     });
+    return prepared;
 }
 
 - (void)deliverResult:(int64_t)messageId {
@@ -136,7 +145,8 @@ static const NSInteger kTransmissionDatacenterId = 2;
     [self send:[self transaction] messageIds:@{@"a": @(5000)}];
     [self deliverResult:5000];
     XCTAssertEqual([self info:@"a"].transmissions, 1);
-    XCTAssertFalse([self info:@"a"].sentAfterDependency);
+    XCTAssertEqual([self info:@"a"].answeredMessageId, 5000);
+    XCTAssertEqual([self info:@"a"].chainedToMessageId, 0);
 }
 
 - (void)testATransportFailureCountsASecondTransmission {
@@ -170,8 +180,10 @@ static const NSInteger kTransmissionDatacenterId = 2;
     [self deliverResult:5000];
     [self deliverResult:5004];
     XCTAssertEqual([self info:@"page"].transmissions, 1);
-    XCTAssertTrue([self info:@"page"].sentAfterDependency);
-    XCTAssertFalse([self info:@"state"].sentAfterDependency);
+    XCTAssertEqual([self info:@"page"].answeredMessageId, 5004);
+    XCTAssertEqual([self info:@"page"].chainedToMessageId, 5000);
+    XCTAssertEqual([self info:@"state"].answeredMessageId, 5000);
+    XCTAssertEqual([self info:@"state"].chainedToMessageId, 0);
 }
 
 - (void)testADependentOfASentRequestIsChained {
@@ -182,7 +194,7 @@ static const NSInteger kTransmissionDatacenterId = 2;
     XCTAssertNil([self message:@"page" in:transaction].dynamicDecorator, @"chained when decorated");
     [self send:transaction messageIds:@{@"page": @(5004)}];
     [self deliverResult:5004];
-    XCTAssertTrue([self info:@"page"].sentAfterDependency);
+    XCTAssertEqual([self info:@"page"].chainedToMessageId, 5000);
 }
 
 - (void)testADependentOfAHeldRequestIsUnchained {
@@ -198,7 +210,60 @@ static const NSInteger kTransmissionDatacenterId = 2;
     [self send:transaction messageIds:@{@"page": @(5004)}];
     [self deliverResult:5004];
     XCTAssertEqual([self info:@"page"].transmissions, 1);
-    XCTAssertFalse([self info:@"page"].sentAfterDependency);
+    XCTAssertEqual([self info:@"page"].chainedToMessageId, 0);
+}
+
+- (void)testBothSentAgainChainThePageToTheStatesNewId {
+    [self addRequest:@"state" dependsOn:nil];
+    [self addRequest:@"page" dependsOn:@"state"];
+    [self send:[self transaction] messageIds:@{@"state": @(5000), @"page": @(5004)}];
+    MTTestOnManagerQueue(^{
+        [self->_service mtProtoAllTransactionsMayHaveFailed:self->_proto];
+    });
+    [self send:[self transaction] messageIds:@{@"state": @(5008), @"page": @(5012)}];
+    [self deliverResult:5008];
+    [self deliverResult:5012];
+    XCTAssertEqual([self info:@"state"].transmissions, 2);
+    XCTAssertEqual([self info:@"page"].transmissions, 2);
+    XCTAssertEqual([self info:@"state"].answeredMessageId, 5008);
+    XCTAssertEqual([self info:@"page"].chainedToMessageId, 5008, @"chained to the send of the state that answered");
+}
+
+- (void)testAStateSentAgainAloneLeavesThePageChainedToItsFirstId {
+    [self addRequest:@"state" dependsOn:nil];
+    [self addRequest:@"page" dependsOn:@"state"];
+    [self send:[self transaction] messageIds:@{@"state": @(5000), @"page": @(5004)}];
+    [self deliverResult:5004];
+    MTTestOnManagerQueue(^{
+        [self->_service mtProtoAllTransactionsMayHaveFailed:self->_proto];
+    });
+    MTMessageTransaction *again = [self transaction];
+    XCTAssertNil([self message:@"page" in:again], @"the page has its answer");
+    [self send:again messageIds:@{@"state": @(5008)}];
+    [self deliverResult:5008];
+    XCTAssertEqual([self info:@"state"].answeredMessageId, 5008);
+    XCTAssertEqual([self info:@"page"].chainedToMessageId, 5000, @"names the state's first send, not the one that answered");
+}
+
+- (void)testAMessageIdPreparedAgainWithAnotherTargetReportsNoChain {
+    MTRequest *state = [self addRequest:@"state" dependsOn:nil];
+    [self addRequest:@"page" dependsOn:@"state"];
+    MTMessageTransaction *first = [self transaction];
+    [self prepare:first messageIds:@{@"state": @(5000), @"page": @(5004)}];
+    // The transaction failed after its preparation and the state then lost its message id while the page kept its
+    // own, so the page goes again under 5004 chained to the state's new send; the server may have run 5004's first
+    // content, chained to 5000.
+    MTTestOnManagerQueue(^{
+        first.failed();
+        state.requestContext = nil;
+    });
+    MTMessageTransaction *again = [self transaction];
+    XCTAssertEqual([self message:@"page" in:again].messageId, 5004, @"the page goes again under its message id");
+    [self send:again messageIds:@{@"state": @(5008), @"page": @(5004)}];
+    [self deliverResult:5008];
+    [self deliverResult:5004];
+    XCTAssertEqual([self info:@"page"].answeredMessageId, 5004);
+    XCTAssertEqual([self info:@"page"].chainedToMessageId, 0, @"one message id, two chains: reported as none");
 }
 
 @end

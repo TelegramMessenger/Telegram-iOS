@@ -32,11 +32,13 @@ final class CollapsedQuoteWireProbeTests: XCTestCase {
         return (collapsed, blocks.count, content.isEntityExpressible())
     }
 
-    /// A folded quote is never entity-expressible, so the composer always takes the RICH path for
-    /// one, the only path that carries a fold at all.
-    func test_aFoldedQuoteAlwaysTakesTheRichPath() {
-        XCTAssertFalse(sent(foldedQuote(children: [para("a", "one")])).entityExpressible)
-        XCTAssertFalse(sent(foldedQuote(children: [para("a", "one"), para("b", "two")])).entityExpressible)
+    /// A folded quote of flat text is entity-expressible, so the composer sends it as text + a
+    /// collapsed blockquote entity, whatever its paragraph count. One with an author line is not, and
+    /// takes the rich path through the hops below.
+    func test_aFoldedFlatQuoteTakesTheTextPath() {
+        XCTAssertTrue(sent(foldedQuote(children: [para("a", "one")])).entityExpressible)
+        XCTAssertTrue(sent(foldedQuote(children: [para("a", "one"), para("b", "two")])).entityExpressible)
+        XCTAssertFalse(sent(foldedQuote(children: [para("a", "one")], author: "Ada")).entityExpressible)
     }
 
     /// Every client hop preserves the flag, whatever the quote's shape.

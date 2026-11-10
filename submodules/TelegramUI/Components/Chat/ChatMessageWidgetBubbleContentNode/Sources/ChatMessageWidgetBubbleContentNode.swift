@@ -51,8 +51,26 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
     private static let path: [Int] = []
     /// The padding of the bubble's own around the widget: none (widget-sandbox v0.1.1, sdk-v1 §5.1 "The widget view
     /// fills the bubble"). The widget's body margin, the text tokens' padding, is the inset, and a background the widget
-    /// paints reaches the bubble's rounded edges.
+    /// paints reaches the bubble's rounded edges. Under the bubble's header (`underHeaderInsets`) the widget no longer
+    /// fills the bubble, and sits in it as a photo does.
     static let bubbleInset: CGFloat = 0.0
+
+    /// The padding around a widget under the bubble's header (a forward's "Forwarded from", a reply; issue #179): a
+    /// photo's in the same bubble (`ChatMessageMediaBubbleContentNode`), so the bubble's outline goes around the header and
+    /// the widget together. At no padding the widget would span the bubble's whole frame, past the outline at its sides,
+    /// and under the header it then reads as a card of its own over a bubble that ends at the header.
+    static func underHeaderInsets(item: ChatMessageBubbleContentItem, incoming: Bool, layoutConstants: ChatMessageItemLayoutConstants) -> UIEdgeInsets {
+        if case .color = item.presentationData.theme.wallpaper {
+            let colors = incoming ? item.presentationData.theme.theme.chat.message.incoming.bubble.withoutWallpaper : item.presentationData.theme.theme.chat.message.outgoing.bubble.withoutWallpaper
+            if colors.fill[0] == colors.stroke || colors.stroke.alpha.isZero {
+                return UIEdgeInsets(top: 1.0, left: 1.0, bottom: 1.0, right: 1.0)
+            } else {
+                return layoutConstants.bubble.strokeInsets
+            }
+        } else {
+            return layoutConstants.image.bubbleInsets
+        }
+    }
 
     private let registry: MessageWidgetRegistry
     /// Clips the widget to the bubble's height and corners.
@@ -329,13 +347,21 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                 incoming = false
             }
             let inset = ChatMessageWidgetBubbleContentNode.bubbleInset
-            let bubbleInsets = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
+            let fillingInsets = UIEdgeInsets(top: inset, left: inset, bottom: inset, right: inset)
             // sdk-v1 §5.1: a bubble with a gradient that holds a widget is one colour, the widget's `bg_color`, header,
             // caption and reactions included. The pill of a widget that may not run keeps the theme's bubble.
             let bubbleFill = renderable ? messageWidgetBubbleFill(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper, incoming: incoming) : nil
             let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: true, headerSpacing: 5.0, hidesBackground: .never, forceFullCorners: false, forceAlignment: .none, bubbleFill: bubbleFill)
 
             return (contentProperties, nil, CGFloat.greatestFiniteMagnitude, { constrainedSize, position in
+                // The widget fills its bubble unless the bubble's header is above it: then it sits inside, as a photo does.
+                // Without bubbles a widget is a card whose outline is drawn outside the content, header or not, so it
+                // keeps filling it.
+                var isUnderHeader = false
+                if !item.bubbleStyle.isBubbleless, case let .linear(top, _) = position, case .Neighbour(_, .header, _) = top {
+                    isUnderHeader = true
+                }
+                let bubbleInsets = isUnderHeader ? ChatMessageWidgetBubbleContentNode.underHeaderInsets(item: item, incoming: incoming, layoutConstants: layoutConstants) : fillingInsets
                 let maximumWidgetWidth = max(1.0, constrainedSize.width - bubbleInsets.left - bubbleInsets.right)
                 let widgetWidth = MessageWidgetBubbleSize.width(anchors: anchors, maximumWidth: maximumWidgetWidth)
 
@@ -559,10 +585,12 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                     let frameWidth = showsPill ? boundingWidth - bubbleInsets.left - bubbleInsets.right : widgetWidth
                     let widgetFrame = CGRect(x: floor((boundingWidth - frameWidth) / 2.0), y: bubbleInsets.top, width: frameWidth, height: widgetHeight)
                     // The bubble's own radii, as its background draws them (`messageBubbleImage`: a merged corner is the
-                    // auxiliary radius when the setting merges corners), so the widget's edge is the bubble's.
+                    // auxiliary radius when the setting merges corners), so the widget's edge is the bubble's; less the
+                    // padding inside the bubble, so an inset widget's corners are concentric with the bubble's.
                     let bubbleCorners = item.presentationData.chatBubbleCorners
                     let mergedRadius = (bubbleCorners.mergeBubbleCorners && bubbleCorners.mainRadius >= 10.0) ? bubbleCorners.auxiliaryRadius : bubbleCorners.mainRadius
-                    let corners = chatMessageBubbleImageContentCorners(relativeContentPosition: position, normalRadius: bubbleCorners.mainRadius, mergedRadius: mergedRadius, mergedWithAnotherContentRadius: layoutConstants.image.contentMergedCornerRadius, layoutConstants: layoutConstants, chatPresentationData: item.presentationData)
+                    let normalRadius = max(0.0, bubbleCorners.mainRadius - bubbleInsets.left)
+                    let corners = chatMessageBubbleImageContentCorners(relativeContentPosition: position, normalRadius: normalRadius, mergedRadius: max(0.0, mergedRadius - bubbleInsets.left), mergedWithAnotherContentRadius: layoutConstants.image.contentMergedCornerRadius, layoutConstants: layoutConstants, chatPresentationData: item.presentationData)
                     // The bubble's body is square where its tail joins it; an incoming bubble without tails is rounded there.
                     let drawsTail = !incoming || bubbleCorners.hasTails
                     var tailOnLeft: Bool?
@@ -573,7 +601,8 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                             tailOnLeft = false
                         }
                     }
-                    let tailImage = tailOnLeft.flatMap { PresentationResourcesChat.chatBubbleMediaCorner(item.presentationData.theme.theme, incoming: $0, mainRadius: bubbleCorners.mainRadius, inset: 0.0) }
+                    // The tail corner at the padding a photo's takes (`chatMessageBubbleImageContentCorners`).
+                    let tailImage = tailOnLeft.flatMap { PresentationResourcesChat.chatBubbleMediaCorner(item.presentationData.theme.theme, incoming: $0, mainRadius: normalRadius, inset: max(0.0, ($0 ? bubbleInsets.left : bubbleInsets.right) - 1.0)) }
                     let statusFrame = CGRect(origin: CGPoint(x: layoutSize.width - statusRight - statusSize.width, y: layoutSize.height - statusBottom - statusSize.height), size: statusSize)
 
                     return (layoutSize, { [weak self] animation, _, _ in
@@ -600,7 +629,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                         if let tailOnLeft, let tailImage {
                             // The image's body edge is 6 pt in from its tail side (mediaBubbleCornerImage).
                             let size = tailImage.size
-                            let x = tailOnLeft ? widgetFrame.minX - (size.width - bubbleCorners.mainRadius - 1.0) : widgetFrame.maxX - (bubbleCorners.mainRadius + 1.0)
+                            let x = tailOnLeft ? widgetFrame.minX - (size.width - normalRadius - 1.0) : widgetFrame.maxX - (normalRadius + 1.0)
                             animation.animator.updateFrame(layer: self.tailLayer, frame: CGRect(x: x, y: widgetFrame.maxY - size.height, width: size.width, height: size.height), completion: nil)
                             self.tailMask.frame = CGRect(origin: CGPoint(), size: size)
                             self.tailMask.contentsScale = tailImage.scale
