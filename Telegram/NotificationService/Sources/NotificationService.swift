@@ -18,6 +18,7 @@ import AppLockState
 import NotificationsPresentationData
 import RangeSet
 import ConvertOpusToAAC
+import AvatarPlaceholderColors
 import CoreServices
 import ImageIO
 import UniformTypeIdentifiers
@@ -360,17 +361,17 @@ private extension UIColor {
     }
 }
 
-private let gradientColors: [NSArray] = [
-    [UIColor(rgb: 0xff516a).cgColor, UIColor(rgb: 0xff885e).cgColor],
-    [UIColor(rgb: 0xffa85c).cgColor, UIColor(rgb: 0xffcd6a).cgColor],
-    [UIColor(rgb: 0x665fff).cgColor, UIColor(rgb: 0x82b1ff).cgColor],
-    [UIColor(rgb: 0x54cb68).cgColor, UIColor(rgb: 0xa0de7e).cgColor],
-    [UIColor(rgb: 0x4acccd).cgColor, UIColor(rgb: 0x00fcfd).cgColor],
-    [UIColor(rgb: 0x2a9ef1).cgColor, UIColor(rgb: 0x72d5fd).cgColor],
-    [UIColor(rgb: 0xd669ed).cgColor, UIColor(rgb: 0xe0a2f3).cgColor],
-]
+/// The gradient of `peer`'s placeholder avatar, as the app's `AvatarNode` picks it (nil: none, drawn gray).
+func notificationAvatarGradientIndex(peer: Peer, availableReplyColors: EngineAvailableColorOptions) -> Int? {
+    return avatarPlaceholderGradientIndex(peer: EnginePeer(peer), availableReplyColors: availableReplyColors)
+}
 
-private func avatarViewLettersImage(size: CGSize, peerId: PeerId, letters: [String], isStory: Bool) -> UIImage? {
+/// The cache key of a placeholder avatar: peers with the same letters can have different colours.
+func notificationLettersAvatarCacheKey(letters: [String], gradientIndex: Int?, isStory: Bool) -> String {
+    return "lettersAvatar3-\(avatarPlaceholderCacheKey(letters: letters, gradientIndex: gradientIndex))\(isStory ? "-story" : "")"
+}
+
+func avatarViewLettersImage(size: CGSize, peer: Peer, availableReplyColors: EngineAvailableColorOptions, letters: [String], isStory: Bool) -> UIImage? {
     UIGraphicsBeginImageContextWithOptions(size, false, 2.0)
     let context = UIGraphicsGetCurrentContext()
 
@@ -382,14 +383,7 @@ private func avatarViewLettersImage(size: CGSize, peerId: PeerId, letters: [Stri
     }
     context?.clip()
 
-    let colorIndex: Int
-    if peerId.namespace == .max {
-        colorIndex = 0
-    } else {
-        colorIndex = abs(Int(clamping: peerId.id._internalGetInt64Value()))
-    }
-
-    let colorsArray = gradientColors[colorIndex % gradientColors.count]
+    let colorsArray = avatarPlaceholderColors(gradientIndex: notificationAvatarGradientIndex(peer: peer, availableReplyColors: availableReplyColors)).map(\.cgColor) as NSArray
     var locations: [CGFloat] = [1.0, 0.0]
     let gradient = CGGradient(colorsSpace: deviceColorSpace, colors: colorsArray, locations: &locations)!
 
@@ -442,11 +436,11 @@ private func avatarViewLettersImage(size: CGSize, peerId: PeerId, letters: [Stri
     return image
 }
 
-private func avatarImage(path: String?, peerId: PeerId, letters: [String], size: CGSize, isStory: Bool) -> UIImage {
+private func avatarImage(path: String?, peer: Peer, availableReplyColors: EngineAvailableColorOptions, letters: [String], size: CGSize, isStory: Bool) -> UIImage {
     if let path = path, let image = UIImage(contentsOfFile: path), let roundImage = avatarRoundImage(size: size, source: image, isStory: isStory) {
         return roundImage
     } else {
-        return avatarViewLettersImage(size: size, peerId: peerId, letters: letters, isStory: isStory)!
+        return avatarViewLettersImage(size: size, peer: peer, availableReplyColors: availableReplyColors, letters: letters, isStory: isStory)!
     }
 }
 
@@ -465,13 +459,13 @@ private func storeTemporaryImage(path: String, fileExtension: String) -> String 
 }
 
 @available(iOS 15.0, *)
-private func peerAvatar(mediaBox: MediaBox, accountPeerId: PeerId, peer: Peer, isStory: Bool) -> INImage? {
+private func peerAvatar(mediaBox: MediaBox, accountPeerId: PeerId, peer: Peer, availableReplyColors: EngineAvailableColorOptions, isStory: Bool) -> INImage? {
     if let resource = smallestImageRepresentation(peer.profileImageRepresentations)?.resource, let path = mediaBox.completedResourcePath(resource) {
         let cachedPath = mediaBox.cachedRepresentationPathForId(resource.id.stringRepresentation, representationId: "intents\(isStory ? "-story2" : "").png", keepDuration: .shortLived)
         if let _ = fileSize(cachedPath), !"".isEmpty {
             return INImage(url: URL(fileURLWithPath: storeTemporaryImage(path: cachedPath, fileExtension: "jpg")))
         } else {
-            let image = avatarImage(path: path, peerId: peer.id, letters: peer.displayLetters, size: CGSize(width: 50.0, height: 50.0), isStory: isStory)
+            let image = avatarImage(path: path, peer: peer, availableReplyColors: availableReplyColors, letters: peer.displayLetters, size: CGSize(width: 50.0, height: 50.0), isStory: isStory)
             if let data = image.pngData() {
                 let _ = try? FileManager.default.removeItem(atPath: cachedPath)
                 let _ = try? data.write(to: URL(fileURLWithPath: cachedPath), options: .atomic)
@@ -481,11 +475,11 @@ private func peerAvatar(mediaBox: MediaBox, accountPeerId: PeerId, peer: Peer, i
         }
     }
 
-    let cachedPath = mediaBox.cachedRepresentationPathForId("lettersAvatar2-\(peer.displayLetters.joined(separator: ","))\(isStory ? "-story" : "")", representationId: "intents.png", keepDuration: .shortLived)
+    let cachedPath = mediaBox.cachedRepresentationPathForId(notificationLettersAvatarCacheKey(letters: peer.displayLetters, gradientIndex: notificationAvatarGradientIndex(peer: peer, availableReplyColors: availableReplyColors), isStory: isStory), representationId: "intents.png", keepDuration: .shortLived)
     if let _ = fileSize(cachedPath) {
         return INImage(url: URL(fileURLWithPath: storeTemporaryImage(path: cachedPath, fileExtension: "jpg")))
     } else {
-        let image = avatarImage(path: nil, peerId: peer.id, letters: peer.displayLetters, size: CGSize(width: 50.0, height: 50.0), isStory: isStory)
+        let image = avatarImage(path: nil, peer: peer, availableReplyColors: availableReplyColors, letters: peer.displayLetters, size: CGSize(width: 50.0, height: 50.0), isStory: isStory)
         if let data = image.pngData() {
             let _ = try? data.write(to: URL(fileURLWithPath: cachedPath), options: .atomic)
         }
@@ -555,9 +549,9 @@ private struct NotificationContent: CustomStringConvertible {
         return string
     }
 
-    mutating func addSenderInfo(mediaBox: MediaBox, accountPeerId: PeerId, peer: Peer, topicTitle: String?, contactIdentifier: String?, isStory: Bool) {
+    mutating func addSenderInfo(mediaBox: MediaBox, accountPeerId: PeerId, peer: Peer, availableReplyColors: EngineAvailableColorOptions, topicTitle: String?, contactIdentifier: String?, isStory: Bool) {
         if #available(iOS 15.0, *) {
-            let image = peerAvatar(mediaBox: mediaBox, accountPeerId: accountPeerId, peer: peer, isStory: isStory)
+            let image = peerAvatar(mediaBox: mediaBox, accountPeerId: accountPeerId, peer: peer, availableReplyColors: availableReplyColors, isStory: isStory)
 
             self.senderImage = image
 
@@ -2095,7 +2089,7 @@ private final class NotificationServiceHandler {
                                                     return true
                                                 })
                                                 
-                                                content.addSenderInfo(mediaBox: stateManager.postbox.mediaBox, accountPeerId: stateManager.accountPeerId, peer: peer, topicTitle: topicTitle, contactIdentifier: foundLocalId, isStory: false)
+                                                content.addSenderInfo(mediaBox: stateManager.postbox.mediaBox, accountPeerId: stateManager.accountPeerId, peer: peer, availableReplyColors: currentAvailableColorOptions(transaction: transaction, scope: .replies), topicTitle: topicTitle, contactIdentifier: foundLocalId, isStory: false)
                                             }
                                         }
                                         
@@ -2455,7 +2449,7 @@ private final class NotificationServiceHandler {
                                                     return true
                                                 })
                                                 
-                                                content.addSenderInfo(mediaBox: stateManager.postbox.mediaBox, accountPeerId: stateManager.accountPeerId, peer: peer, topicTitle: topicTitle, contactIdentifier: foundLocalId, isStory: false)
+                                                content.addSenderInfo(mediaBox: stateManager.postbox.mediaBox, accountPeerId: stateManager.accountPeerId, peer: peer, availableReplyColors: currentAvailableColorOptions(transaction: transaction, scope: .replies), topicTitle: topicTitle, contactIdentifier: foundLocalId, isStory: false)
                                             }
                                         }
 
