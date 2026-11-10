@@ -144,6 +144,13 @@ chat's presentation context carries its history list's side insets (the safe ins
 context's left inset widens the toast's margin less the Duo's side strip; with equal side insets the metrics are the
 previous ones.
 
+`//submodules/TelegramUI/Components/Chat/ChatSideListPanel:ChatSideListPanelTests` covers
+`ChatSideListWindowPresence`, which keeps the chat side list's view out of the window while the list is closed. The
+panel is made, closed, as soon as a chat with a side list appears, and lays the list out past the chat's right edge; in
+the window there its rows count as visible to it, so their animated emoji kept playing all the time the chat was open.
+The list joins the window before it moves on screen and leaves once a close has finished sliding (a layout pass at the
+closed position completes at once while the slide still runs). The panel itself needs `PresentationStrings`.
+
 `//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests` covers
 `itemFrameAdvance`, how the emoji and sticker keyboard's renderer moves an animation on per tick of its fixed 60 Hz (30
 Hz in Low Power Mode or on two cores) timer: it plays at the item's own frame rate, also when a frame's end falls

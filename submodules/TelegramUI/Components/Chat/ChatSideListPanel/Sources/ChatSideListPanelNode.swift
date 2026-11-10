@@ -65,6 +65,7 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     private var validListLayout: ContainerViewLayout?
     private var panStartFraction: CGFloat = 0.0
     private var panRecognizer: UIPanGestureRecognizer?
+    private var listWindowPresence: ChatSideListWindowPresence?
 
     private let closeAccessibilityLabel: String
     public var requestClose: (() -> Void)?
@@ -181,7 +182,10 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     override public func didLoad() {
         super.didLoad()
 
-        self.listContainer.view.addSubview(self.listController.view)
+        let listWindowPresence = ChatSideListWindowPresence(container: self.listContainer.view, content: self.listController.view)
+        self.listWindowPresence = listWindowPresence
+        listWindowPresence.willMove(openFraction: self.openFraction)
+        listWindowPresence.moveCompleted()
 
         // A layer that renders nothing gets no real touches; transparent contents make the strip tappable.
         self.stripNode.view.layer.contents = generateImage(CGSize(width: 1.0, height: 1.0), opaque: false, rotatedContext: { size, context in
@@ -305,7 +309,10 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
         let offset = self.isDocked ? openFraction * listLayout.size.width : openFraction * (layout.size.width - ChatSideListPanelNode.stripWidth)
         let listFrame = CGRect(origin: CGPoint(x: layout.size.width - offset, y: 0.0), size: listLayout.size)
         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(), size: layout.size))
-        transition.updateFrame(node: self.listContainer, frame: listFrame)
+        self.listWindowPresence?.willMove(openFraction: openFraction)
+        transition.updateFrame(node: self.listContainer, frame: listFrame, completion: { [weak self] _ in
+            self?.listWindowPresence?.moveCompleted()
+        })
         // Beside the chat there is nothing of it to tap; over it, a tap on what shows closes the column.
         let hasStrip = !self.isDocked || self.coversChat
         self.stripNode.isHidden = !hasStrip
