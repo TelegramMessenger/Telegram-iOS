@@ -414,9 +414,10 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
 
     /// For the host's `animateRemoved`: a row the list removes while its options are open (the action took it out of the
     /// list, as Read does in a folder of unread chats) leaves sideways, as a fill does, instead of closing first. False,
-    /// doing nothing, for a row that is not open.
+    /// doing nothing, for a row that is not open, and with Reduce Motion, where a fill would turn the row into the option
+    /// at once: the host's own removal (a fade) suits that better.
     public func animateRevealOptionsOutForRemoval() -> Bool {
-        guard self.motion.state != .filling, self.isRevealOptionsActive, self.motion.wantsOpen, self.activeRevealNode != nil else {
+        guard !UIAccessibility.isReduceMotionEnabled, self.motion.state != .filling, self.isRevealOptionsActive, self.motion.wantsOpen, self.activeRevealNode != nil else {
             return false
         }
         self.animateRevealOptionsFill()

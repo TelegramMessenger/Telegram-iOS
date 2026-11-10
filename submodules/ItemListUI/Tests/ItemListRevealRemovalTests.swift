@@ -62,6 +62,30 @@ final class ItemListRevealRemovalTests: XCTestCase {
         XCTAssertEqual(node.closedCount, 1)
     }
 
+    // ListView's own order: `insertNodeAtIndex` calls `animateRemoved` before it adds the node back.
+    func testFillStartedWhileOutOfTheHierarchyIsNotCutShort() {
+        let node = self.openRow()
+
+        node.revealHierarchyExited()
+        XCTAssertTrue(node.animateRevealOptionsOutForRemoval())
+        node.revealHierarchyEntered()
+        self.turnMainQueue()
+        for _ in 0 ..< 120 {
+            node.advanceRevealAnimations(by: 1.0 / 60.0)
+        }
+        XCTAssertGreaterThan(node.revealOffset, self.size.width)
+
+        // A fill the deferred close finds still out of the hierarchy goes on too.
+        let other = self.openRow()
+        other.revealHierarchyExited()
+        XCTAssertTrue(other.animateRevealOptionsOutForRemoval())
+        self.turnMainQueue()
+        for _ in 0 ..< 120 {
+            other.advanceRevealAnimations(by: 1.0 / 60.0)
+        }
+        XCTAssertGreaterThan(other.revealOffset, self.size.width)
+    }
+
     func testRowThatLeavesTheHierarchyForGoodCloses() {
         let node = self.openRow()
 
