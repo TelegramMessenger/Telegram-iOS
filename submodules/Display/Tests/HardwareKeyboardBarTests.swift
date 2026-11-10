@@ -92,4 +92,61 @@ final class HardwareKeyboardBarTests: XCTestCase {
         )
         XCTAssertEqual(line, "UIKeyboardWillChangeFrameNotification frame=(0.0, 834.0, 1210.0, 68.5) screen=(1210.0, 834.0) window=(1210.0, 834.0) bottom=offscreen width=full bar=true inputHeight=0.0")
     }
+
+    func test_tablet_barShownThenHiddenWithZeroHeightFrame_resetsTheInputHeight() {
+        // #219: iPadOS shows the bar from a zero-height frame at the bottom edge and hides it to that frame again
+        // (begin {0, 1180, 820, 0}, end {0, 1111.5, 820, 68.5} on an iPad Air 11", iOS 27 simulator). The hiding frame
+        // is empty, and Window1 dropped every empty frame on an iPad, so the bar's height stayed the input height: the
+        // chat's input panel and the chat list's tab bar kept floating above a bar that was gone.
+        let screenBounds = CGRect(x: 0.0, y: 0.0, width: 1210.0, height: 834.0)
+        let shown = CGRect(x: 0.0, y: 765.5, width: 1210.0, height: 68.5)
+        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(shown, screenBounds: screenBounds))
+        XCTAssertTrue(isHardwareKeyboardBar(keyboardFrame: shown, deviceType: .tablet, responderHasInputViews: false))
+
+        let hidden = CGRect(x: 0.0, y: 834.0, width: 1210.0, height: 0.0)
+        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(hidden, screenBounds: screenBounds))
+        XCTAssertFalse(isHardwareKeyboardBar(keyboardFrame: hidden, deviceType: .tablet, responderHasInputViews: false))
+    }
+
+    func test_tablet_zeroHeightFrameBelowTheScreen_isNotIgnored() {
+        let screenBounds = CGRect(x: 0.0, y: 0.0, width: 820.0, height: 1180.0)
+        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 1180.0, width: 820.0, height: 0.0), screenBounds: screenBounds))
+        XCTAssertFalse(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 1200.0, width: 820.0, height: 0.0), screenBounds: screenBounds))
+    }
+
+    func test_tablet_zeroFrame_isStillIgnored() {
+        // An iPad posts CGRect.zero, which says nothing about where the keyboard is (an undocked keyboard; the begin
+        // frame of a software keyboard's show): it is ignored as before.
+        let screenBounds = CGRect(x: 0.0, y: 0.0, width: 820.0, height: 1180.0)
+        XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(), screenBounds: screenBounds))
+        XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 500.0, width: 820.0, height: 0.0), screenBounds: screenBounds))
+        XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 1180.0, width: 0.0, height: 0.0), screenBounds: screenBounds))
+    }
+
+    func test_tablet_barShownThenWillHide_resetsTheInputHeight() {
+        // Should the bar's hide come with a frame that is ignored (CGRect.zero), the will-hide that UIKit posts with it
+        // resets the bar's input height.
+        var state = HardwareKeyboardBarInputHeight()
+        state.keyboardFrameTaken(isHardwareKeyboardBar: true, inputHeight: 68.5)
+        XCTAssertTrue(state.isTaken)
+        XCTAssertTrue(state.keyboardWillHide())
+        XCTAssertFalse(state.isTaken)
+        XCTAssertFalse(state.keyboardWillHide())
+    }
+
+    func test_tablet_barHiddenByItsFrame_willHideChangesNothing() {
+        var state = HardwareKeyboardBarInputHeight()
+        state.keyboardFrameTaken(isHardwareKeyboardBar: true, inputHeight: 68.5)
+        state.keyboardFrameTaken(isHardwareKeyboardBar: false, inputHeight: 0.0)
+        XCTAssertFalse(state.keyboardWillHide())
+    }
+
+    func test_softwareKeyboardOrIgnoredBar_willHideChangesNothing() {
+        // A software keyboard's hide is its frame's business, as before; so is a bar that was not taken as the height.
+        var state = HardwareKeyboardBarInputHeight()
+        state.keyboardFrameTaken(isHardwareKeyboardBar: false, inputHeight: 337.0)
+        XCTAssertFalse(state.keyboardWillHide())
+        state.keyboardFrameTaken(isHardwareKeyboardBar: true, inputHeight: 0.0)
+        XCTAssertFalse(state.keyboardWillHide())
+    }
 }
