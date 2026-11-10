@@ -117,10 +117,24 @@ final class ItemListRevealRemovalTests: XCTestCase {
         self.turnMainQueue()
 
         XCTAssertEqual(node.revealOffset, closingOffset, accuracy: 0.5)
+        XCTAssertEqual(node.closedCount, 1)
         for _ in 0 ..< 120 {
             node.advanceRevealAnimations(by: 1.0 / 60.0)
         }
         XCTAssertEqual(node.revealOffset, 0.0, accuracy: 0.5)
+    }
+
+    func testClosingRowThatLeavesTheHierarchyForGoodClosesAndTellsTheHost() {
+        let node = self.openRow()
+        node.setRevealOptionsOpened(false, animated: true)
+        node.advanceRevealAnimations(by: 1.0 / 60.0)
+
+        node.revealHierarchyExited()
+        self.turnMainQueue()
+
+        XCTAssertFalse(node.isRevealOptionsActive)
+        XCTAssertEqual(node.revealOffset, 0.0)
+        XCTAssertEqual(node.closedCount, 1)
     }
 
     func testRowThatLeavesTheHierarchyForGoodCloses() {

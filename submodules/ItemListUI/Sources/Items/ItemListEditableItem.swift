@@ -401,9 +401,7 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         if self.motion.state == .filling {
             self.revealOptionsInteractivelyClosed()
         } else if self.isRevealOptionsActive {
-            if self.motion.wantsOpen {
-                self.revealOptionsInteractivelyClosed()
-            }
+            self.revealOptionsInteractivelyClosed()
             // Both happen within one turn of the main queue; a row still out after it closes.
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.isInRevealHierarchy, self.motion.state != .filling else {
