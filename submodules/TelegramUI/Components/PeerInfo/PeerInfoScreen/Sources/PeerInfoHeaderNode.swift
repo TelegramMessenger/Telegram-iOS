@@ -2142,68 +2142,68 @@ final class PeerInfoHeaderNode: ASDisplayNode {
         let apparentHeight = backgroundHeight
         let apparentBackgroundHeight = backgroundHeight
         
-        if !titleSize.width.isZero && !titleSize.height.isZero {
-            let titleScale: CGFloat
-            let subtitleScale: CGFloat
-            var subtitleOffset: CGFloat = 0.0
-            let subtitleBadgeFraction: CGFloat
-            if self.isAvatarExpanded {
-                titleScale = expandedTitleScale
-                subtitleScale = 1.0
-                subtitleBadgeFraction = 1.0
+        // Laid out whatever the title measures: a name of characters that draw nothing measures zero wide, and skipping
+        // this left the status line, its level badge and the title's emoji status at the header's origin (#184).
+        let titleScale: CGFloat
+        let subtitleScale: CGFloat
+        var subtitleOffset: CGFloat = 0.0
+        let subtitleBadgeFraction: CGFloat
+        if self.isAvatarExpanded {
+            titleScale = expandedTitleScale
+            subtitleScale = 1.0
+            subtitleBadgeFraction = 1.0
+        } else {
+            titleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * titleMinScale
+            subtitleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * subtitleMinScale
+            subtitleOffset = titleCollapseFraction * -1.0
+            subtitleBadgeFraction = (1.0 - titleCollapseFraction)
+        }
+        
+        let rawTitleFrame = titleFrame.offsetBy(dx: self.isAvatarExpanded ? titleExpandedHorizontalOffset : titleHorizontalOffset * titleScale, dy: 0.0)
+        self.titleNodeRawContainer.frame = rawTitleFrame
+        transition.updateFrame(node: self.titleNode, frame: CGRect(origin: CGPoint(), size: CGSize()))
+        let rawSubtitleFrame = subtitleFrame
+        self.subtitleNodeRawContainer.frame = rawSubtitleFrame
+        let rawUsernameFrame = usernameFrame
+        self.usernameNodeRawContainer.frame = rawUsernameFrame
+        if self.isAvatarExpanded {
+            transition.updateFrameAdditive(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
+            transition.updateFrameAdditive(node: self.subtitleNodeContainer, frame: CGRect(origin: rawSubtitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
+            transition.updateFrameAdditive(node: self.usernameNodeContainer, frame: CGRect(origin: rawUsernameFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
+        } else {
+            transition.updateFrameAdditiveToCenter(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
+            
+            var subtitleCenter = rawSubtitleFrame.center
+            subtitleCenter.x = rawTitleFrame.center.x + (subtitleCenter.x - rawTitleFrame.center.x) * subtitleScale
+            subtitleCenter.y += subtitleOffset
+            transition.updateFrameAdditiveToCenter(node: self.subtitleNodeContainer, frame: CGRect(origin: subtitleCenter, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
+            
+            var usernameCenter = rawUsernameFrame.center
+            usernameCenter.x = rawTitleFrame.center.x + (usernameCenter.x - rawTitleFrame.center.x) * subtitleScale
+            transition.updateFrameAdditiveToCenter(node: self.usernameNodeContainer, frame: CGRect(origin: usernameCenter, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
+        }
+        transition.updatePosition(node: self.subtitleNode, position: CGPoint(x: 0.0, y: subtitleOffset))
+        transition.updateFrame(node: self.panelSubtitleNode, frame: CGRect(origin: CGPoint(x: 0.0, y: panelSubtitleOffset - 1.0), size: CGSize()))
+        transition.updateFrame(node: self.usernameNode, frame: CGRect(origin: CGPoint(), size: CGSize()))
+        transition.updateSublayerTransformScaleAdditive(node: self.titleNodeContainer, scale: titleScale)
+        transition.updateSublayerTransformScaleAdditive(node: self.subtitleNodeContainer, scale: subtitleScale)
+        transition.updateSublayerTransformScaleAdditive(node: self.usernameNodeContainer, scale: subtitleScale)
+        
+        if let subtitleBadgeView = self.subtitleBadgeView, let subtitleBadgeSize {
+            let subtitleBadgeFrame = CGRect(origin: CGPoint(x: (subtitleSize.width + 8.0) * 0.5, y: floor((-subtitleBadgeSize.height) * 0.5)), size: subtitleBadgeSize)
+            transition.updateFrameAdditive(view: subtitleBadgeView, frame: subtitleBadgeFrame)
+            transition.updateAlpha(layer: subtitleBadgeView.layer, alpha: subtitleBadgeFraction)
+        }
+        
+        if let subtitleRatingView = self.subtitleRating?.view, let subtitleRatingSize {
+            let subtitleBadgeFrame = CGRect(origin: CGPoint(x: (-subtitleSize.width) * 0.5 - subtitleRatingInset, y: floor((-subtitleRatingSize.height) * 0.5)), size: subtitleRatingSize)
+            
+            if subtitleRatingView.frame.isEmpty {
+                subtitleRatingView.frame = subtitleBadgeFrame
+                subtitleRatingView.alpha = subtitleAlpha
             } else {
-                titleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * titleMinScale
-                subtitleScale = (1.0 - titleCollapseFraction) * 1.0 + titleCollapseFraction * subtitleMinScale
-                subtitleOffset = titleCollapseFraction * -1.0
-                subtitleBadgeFraction = (1.0 - titleCollapseFraction)
-            }
-            
-            let rawTitleFrame = titleFrame.offsetBy(dx: self.isAvatarExpanded ? titleExpandedHorizontalOffset : titleHorizontalOffset * titleScale, dy: 0.0)
-            self.titleNodeRawContainer.frame = rawTitleFrame
-            transition.updateFrame(node: self.titleNode, frame: CGRect(origin: CGPoint(), size: CGSize()))
-            let rawSubtitleFrame = subtitleFrame
-            self.subtitleNodeRawContainer.frame = rawSubtitleFrame
-            let rawUsernameFrame = usernameFrame
-            self.usernameNodeRawContainer.frame = rawUsernameFrame
-            if self.isAvatarExpanded {
-                transition.updateFrameAdditive(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
-                transition.updateFrameAdditive(node: self.subtitleNodeContainer, frame: CGRect(origin: rawSubtitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
-                transition.updateFrameAdditive(node: self.usernameNodeContainer, frame: CGRect(origin: rawUsernameFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
-            } else {
-                transition.updateFrameAdditiveToCenter(node: self.titleNodeContainer, frame: CGRect(origin: rawTitleFrame.center, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset + apparentTitleLockOffset))
-                
-                var subtitleCenter = rawSubtitleFrame.center
-                subtitleCenter.x = rawTitleFrame.center.x + (subtitleCenter.x - rawTitleFrame.center.x) * subtitleScale
-                subtitleCenter.y += subtitleOffset
-                transition.updateFrameAdditiveToCenter(node: self.subtitleNodeContainer, frame: CGRect(origin: subtitleCenter, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
-                
-                var usernameCenter = rawUsernameFrame.center
-                usernameCenter.x = rawTitleFrame.center.x + (usernameCenter.x - rawTitleFrame.center.x) * subtitleScale
-                transition.updateFrameAdditiveToCenter(node: self.usernameNodeContainer, frame: CGRect(origin: usernameCenter, size: CGSize()).offsetBy(dx: 0.0, dy: titleOffset))
-            }
-            transition.updatePosition(node: self.subtitleNode, position: CGPoint(x: 0.0, y: subtitleOffset))
-            transition.updateFrame(node: self.panelSubtitleNode, frame: CGRect(origin: CGPoint(x: 0.0, y: panelSubtitleOffset - 1.0), size: CGSize()))
-            transition.updateFrame(node: self.usernameNode, frame: CGRect(origin: CGPoint(), size: CGSize()))
-            transition.updateSublayerTransformScaleAdditive(node: self.titleNodeContainer, scale: titleScale)
-            transition.updateSublayerTransformScaleAdditive(node: self.subtitleNodeContainer, scale: subtitleScale)
-            transition.updateSublayerTransformScaleAdditive(node: self.usernameNodeContainer, scale: subtitleScale)
-            
-            if let subtitleBadgeView = self.subtitleBadgeView, let subtitleBadgeSize {
-                let subtitleBadgeFrame = CGRect(origin: CGPoint(x: (subtitleSize.width + 8.0) * 0.5, y: floor((-subtitleBadgeSize.height) * 0.5)), size: subtitleBadgeSize)
-                transition.updateFrameAdditive(view: subtitleBadgeView, frame: subtitleBadgeFrame)
-                transition.updateAlpha(layer: subtitleBadgeView.layer, alpha: subtitleBadgeFraction)
-            }
-            
-            if let subtitleRatingView = self.subtitleRating?.view, let subtitleRatingSize {
-                let subtitleBadgeFrame = CGRect(origin: CGPoint(x: (-subtitleSize.width) * 0.5 - subtitleRatingInset, y: floor((-subtitleRatingSize.height) * 0.5)), size: subtitleRatingSize)
-                
-                if subtitleRatingView.frame.isEmpty {
-                    subtitleRatingView.frame = subtitleBadgeFrame
-                    subtitleRatingView.alpha = subtitleAlpha
-                } else {
-                    transition.updateFrameAdditive(view: subtitleRatingView, frame: subtitleBadgeFrame)
-                    transition.updateAlpha(layer: subtitleRatingView.layer, alpha: subtitleAlpha)
-                }
+                transition.updateFrameAdditive(view: subtitleRatingView, frame: subtitleBadgeFrame)
+                transition.updateAlpha(layer: subtitleRatingView.layer, alpha: subtitleAlpha)
             }
         }
         
