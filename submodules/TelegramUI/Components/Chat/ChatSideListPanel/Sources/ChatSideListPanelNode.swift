@@ -182,8 +182,12 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     override public func didLoad() {
         super.didLoad()
 
-        let listWindowPresence = ChatSideListWindowPresence(container: self.listContainer.view, content: self.listController.view)
+        let listWindowPresence = ChatSideListWindowPresence(container: self.listContainer.view, content: self.listController.view, didEnterWindow: { [weak self] in
+            // As the navigation container does for a controller it uncovers.
+            self?.listController.displayNode.recursivelyEnsureDisplaySynchronously(true)
+        })
         self.listWindowPresence = listWindowPresence
+        // In the window only if the panel is already out; nothing is moving yet.
         listWindowPresence.willMove(openFraction: self.openFraction)
         listWindowPresence.moveCompleted()
 
@@ -253,6 +257,8 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
             let velocity = recognizer.velocity(in: self.view).x
             let remainsOpen = recognizer.state == .ended ? ChatSideListPanelNode.remainsOpen(fraction: self.openFraction, velocity: velocity) : true
             self.dragEnded?(remainsOpen, velocity)
+            // Dragged all the way closed, the list stayed in the window under the finger; no move may follow now.
+            self.listWindowPresence?.moveCompleted()
         default:
             break
         }
@@ -311,7 +317,14 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(), size: layout.size))
         self.listWindowPresence?.willMove(openFraction: openFraction)
         transition.updateFrame(node: self.listContainer, frame: listFrame, completion: { [weak self] _ in
-            self?.listWindowPresence?.moveCompleted()
+            guard let self else {
+                return
+            }
+            // Not while a drag of the list reaches the closed position: the finger may bring it back out.
+            if let panRecognizer = self.panRecognizer, panRecognizer.state == .began || panRecognizer.state == .changed {
+                return
+            }
+            self.listWindowPresence?.moveCompleted()
         })
         // Beside the chat there is nothing of it to tap; over it, a tap on what shows closes the column.
         let hasStrip = !self.isDocked || self.coversChat

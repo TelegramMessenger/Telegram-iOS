@@ -8,11 +8,15 @@ import UIKit
 final class ChatSideListWindowPresence {
     private let container: UIView
     private let content: UIView
+    private let didEnterWindow: () -> Void
     private var isOpen = false
 
-    init(container: UIView, content: UIView) {
+    /// `didEnterWindow`: the list is back in the window. Its nodes cleared what they had drawn when they left it and
+    /// would draw it again asynchronously, a frame or more into the slide; the owner draws it at once.
+    init(container: UIView, content: UIView, didEnterWindow: @escaping () -> Void) {
         self.container = container
         self.content = content
+        self.didEnterWindow = didEnterWindow
     }
 
     /// Before the container moves to `openFraction`: any of the list out puts it in the window first.
@@ -20,6 +24,7 @@ final class ChatSideListWindowPresence {
         self.isOpen = openFraction > 0.0
         if self.isOpen, self.content.superview !== self.container {
             self.container.addSubview(self.content)
+            self.didEnterWindow()
         }
     }
 
