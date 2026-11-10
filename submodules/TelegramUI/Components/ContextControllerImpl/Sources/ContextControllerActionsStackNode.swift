@@ -8,6 +8,7 @@ import TelegramCore
 import SwiftSignalKit
 import AccountContext
 import ReactionSelectionNode
+import ReactionContextGeometry
 import Markdown
 import EntityKeyboard
 import AnimationCache
@@ -1634,6 +1635,8 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
             self.scrollView.delaysContentTouches = false
             self.scrollView.canCancelContentTouches = true
             self.scrollView.showsHorizontalScrollIndicator = false
+            // Clear of the glass's rounded corners.
+            self.scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: 20.0, left: 0.0, bottom: 20.0, right: 0.0)
             self.scrollView.scrollsToTop = false
             self.scrollView.contentInsetAdjustmentBehavior = .never
             
@@ -1739,15 +1742,21 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
             }
         }
         
-        /// The item scrolls when it is taller than the container (`size`); otherwise it stays at its top.
-        func updateScrolling(size: CGSize, contentHeight: CGFloat, transition: ContainedViewLayoutTransition) {
+        /// With a height limit (`allowsScrolling`), the item scrolls when it is taller than the container (`size`);
+        /// otherwise it stays at its top, as it is clipped while a pop or a bounce shortens the container.
+        func updateScrolling(size: CGSize, contentHeight: CGFloat, allowsScrolling: Bool, transition: ContainedViewLayoutTransition) {
             transition.updateFrame(view: self.scrollView, frame: CGRect(origin: CGPoint(), size: size), beginWithCurrentState: true)
-            let isScrollEnabled = contentHeight > size.height + 0.5
+            let isScrollEnabled = allowsScrolling && contentHeight > size.height + 0.5
             self.scrollView.contentSize = CGSize(width: size.width, height: isScrollEnabled ? contentHeight : size.height)
+            let maxContentOffsetY = isScrollEnabled ? contentHeight - size.height : 0.0
+            if self.scrollView.contentOffset.y > maxContentOffsetY {
+                self.scrollView.contentOffset = CGPoint(x: 0.0, y: maxContentOffsetY)
+            }
             if self.scrollView.isScrollEnabled != isScrollEnabled {
                 self.scrollView.isScrollEnabled = isScrollEnabled
-                if !isScrollEnabled {
-                    self.scrollView.contentOffset = CGPoint()
+                if isScrollEnabled {
+                    // Nothing else shows that the rest is in the menu.
+                    self.scrollView.flashScrollIndicators()
                 }
             }
         }
@@ -1756,7 +1765,8 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
             guard self.scrollView.isScrollEnabled, let node = self.node as? ContextControllerActionsListStackItem.Node, let frame = node.highlightedItemFrame else {
                 return
             }
-            self.scrollView.scrollRectToVisible(node.view.convert(frame, to: self.scrollView), animated: true)
+            // With the list's padding, so the first and last items scroll to the ends.
+            self.scrollView.scrollRectToVisible(node.view.convert(frame.insetBy(dx: 0.0, dy: -10.0), to: self.scrollView), animated: true)
         }
         
         func updateDimNode(presentationData: PresentationData, size: CGSize, transitionFraction: CGFloat, transition: ContainedViewLayoutTransition) {
@@ -1806,6 +1816,7 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
     private var dismissingItemContainers: [(container: ItemContainer, isPopped: Bool)] = []
     
     private var selectionPanGesture: ItemSelectionRecognizer?
+    private var isPanSelectionRequested: Bool = false
     private var isTopItemScrollable: Bool = false
     
     /// The tallest the menu may be, or nil for no limit. An item taller than this (a tip below it taking its share)
@@ -2087,7 +2098,6 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
             let additionalBottomInset: CGFloat
             
             if itemContainer.node.wantsFullWidth {
-                itemContainerConstrainedSize = CGSize(width: constrainedSize.width, height: itemConstrainedHeight)
                 standardMaxWidth = 240.0
                 standardMinWidth = standardMaxWidth
                 
@@ -2097,6 +2107,9 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
                 } else {
                     additionalBottomInset = 0.0
                 }
+                // Its tip goes below the glass too: an item that fits itself to its height gets what the limit leaves.
+                let fittedHeight = contextMenuStackItemVisibleHeight(contentHeight: itemConstrainedHeight, maxHeight: self.maxHeight, tipExtent: tip.flatMap { tipSpacing + $0.tipHeight } ?? 0.0)
+                itemContainerConstrainedSize = CGSize(width: constrainedSize.width, height: fittedHeight)
             } else {
                 itemContainerConstrainedSize = CGSize(width: constrainedSize.width, height: itemConstrainedHeight)
                 standardMinWidth = self.minimumListWidth ?? 220.0
@@ -2120,16 +2133,8 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
             }
             
             var visibleSize = itemSize.size
-            var apparentHeight = itemSize.apparentHeight
-            if let maxHeight = self.maxHeight {
-                var visibleHeight = maxHeight
-                if !itemContainer.node.wantsFullWidth, let tip {
-                    visibleHeight -= tipSpacing + tip.tipHeight
-                }
-                visibleHeight = max(14.0 * 2.0, visibleHeight)
-                visibleSize.height = min(visibleSize.height, visibleHeight)
-                apparentHeight = min(apparentHeight, visibleHeight)
-            }
+            visibleSize.height = contextMenuStackItemVisibleHeight(contentHeight: itemSize.size.height, maxHeight: self.maxHeight, tipExtent: tip.flatMap { tipSpacing + $0.tipHeight } ?? 0.0)
+            let apparentHeight = min(itemSize.apparentHeight, visibleSize.height)
             
             if i == self.itemContainers.count - 1 {
                 topItemSize = visibleSize
@@ -2190,7 +2195,7 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
             let itemFrame = CGRect(origin: CGPoint(x: xOffset, y: 0.0), size: CGSize(width: itemLayouts[i].size.width, height: navigationContainerFrame.height))
             
             itemLayouts[i].itemTransition.updateFrame(node: self.itemContainers[i], frame: itemFrame, beginWithCurrentState: true)
-            self.itemContainers[i].updateScrolling(size: itemFrame.size, contentHeight: itemLayouts[i].contentHeight, transition: itemLayouts[i].itemTransition)
+            self.itemContainers[i].updateScrolling(size: itemFrame.size, contentHeight: itemLayouts[i].contentHeight, allowsScrolling: self.maxHeight != nil, transition: itemLayouts[i].itemTransition)
             if itemLayouts[i].animateAppearingContainer {
                 transition.animatePositionAdditive(node: self.itemContainers[i], offset: CGPoint(x: itemFrame.width, y: 0.0))
             }
@@ -2251,9 +2256,7 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
         
         // A press and drag across the items would fight the scrolling.
         self.isTopItemScrollable = self.itemContainers.last?.scrollView.isScrollEnabled ?? false
-        if self.isTopItemScrollable {
-            self.selectionPanGesture?.isEnabled = false
-        }
+        self.selectionPanGesture?.isEnabled = self.isPanSelectionRequested && !self.isTopItemScrollable
         
         return CGSize(width: topItemWidth, height: topItemSize.height)
     }
@@ -2283,6 +2286,7 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
     }
     
     public func updatePanSelection(isEnabled: Bool) {
+        self.isPanSelectionRequested = isEnabled
         if let selectionPanGesture = self.selectionPanGesture {
             selectionPanGesture.isEnabled = isEnabled && !self.isTopItemScrollable
         }

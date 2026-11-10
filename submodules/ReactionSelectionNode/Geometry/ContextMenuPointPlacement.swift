@@ -32,3 +32,13 @@ public func contextMenuPointLayout(pointY: CGFloat, menuX: CGFloat, menuSize: CG
     let x = max(minX, min(maxX - menuSize.width, menuX))
     return (anchorY, CGRect(origin: CGPoint(x: x, y: anchorY + 1.0 + spacing), size: CGSize(width: menuSize.width, height: menuHeight)))
 }
+
+/// How tall an actions stack's item shows when the stack may be no taller than `maxHeight` (nil: no limit): its content
+/// height, or what the limit leaves after the tip below it (`tipExtent`, the tip and its spacing; 0 without one), the
+/// rest scrolling inside.
+public func contextMenuStackItemVisibleHeight(contentHeight: CGFloat, maxHeight: CGFloat?, tipExtent: CGFloat) -> CGFloat {
+    guard let maxHeight else {
+        return contentHeight
+    }
+    return min(contentHeight, max(0.0, maxHeight - tipExtent))
+}

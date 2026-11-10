@@ -198,4 +198,25 @@ final class ContextMenuPointPlacementTests: XCTestCase {
         }
         XCTAssertTrue(failures.isEmpty, "\(failures.count) failures, e.g. \(failures.prefix(4))")
     }
+
+    // MARK: - The actions stack's part: an item no taller than the menu's room
+
+    // A menu given a height limit shows its item at full height when it fits, and otherwise as tall as the limit leaves
+    // after its tip (outside the glass, below it, for list and full-width items alike); the rest scrolls inside.
+    func testTheStackKeepsAnItemAndItsTipInsideTheLimit() {
+        XCTAssertEqual(contextMenuStackItemVisibleHeight(contentHeight: 300.0, maxHeight: nil, tipExtent: 60.0), 300.0)
+        XCTAssertEqual(contextMenuStackItemVisibleHeight(contentHeight: 300.0, maxHeight: 400.0, tipExtent: 60.0), 300.0)
+        XCTAssertEqual(contextMenuStackItemVisibleHeight(contentHeight: 300.0, maxHeight: 340.0, tipExtent: 60.0), 280.0)
+        XCTAssertEqual(contextMenuStackItemVisibleHeight(contentHeight: 300.0, maxHeight: 250.0, tipExtent: 0.0), 250.0)
+        XCTAssertEqual(contextMenuStackItemVisibleHeight(contentHeight: 300.0, maxHeight: 40.0, tipExtent: 60.0), 0.0)
+        for maxHeight in stride(from: CGFloat(0.0), through: CGFloat(600.0), by: 7.0) {
+            for contentHeight in stride(from: CGFloat(0.0), through: CGFloat(900.0), by: 11.0) {
+                for tipExtent in [CGFloat(0.0), CGFloat(52.0), CGFloat(80.0)] where tipExtent <= maxHeight {
+                    let visibleHeight = contextMenuStackItemVisibleHeight(contentHeight: contentHeight, maxHeight: maxHeight, tipExtent: tipExtent)
+                    XCTAssertLessThanOrEqual(visibleHeight + tipExtent, maxHeight)
+                    XCTAssertLessThanOrEqual(visibleHeight, contentHeight)
+                }
+            }
+        }
+    }
 }
