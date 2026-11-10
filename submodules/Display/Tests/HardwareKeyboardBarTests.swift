@@ -93,7 +93,7 @@ final class HardwareKeyboardBarTests: XCTestCase {
         XCTAssertEqual(line, "UIKeyboardWillChangeFrameNotification frame=(0.0, 834.0, 1210.0, 68.5) screen=(1210.0, 834.0) window=(1210.0, 834.0) bottom=offscreen width=full bar=true inputHeight=0.0")
     }
 
-    func test_tablet_barShownThenHiddenWithZeroHeightFrame_resetsTheInputHeight() {
+    func test_tablet_barHiddenWithZeroHeightFrame_isNotIgnoredAndNotTheBar() {
         // #219: iPadOS shows the bar from a zero-height frame at the bottom edge and hides it to that frame again
         // (begin {0, 1180, 820, 0}, end {0, 1111.5, 820, 68.5} on an iPad Air 11", iOS 27 simulator). The hiding frame
         // is empty, and Window1 dropped every empty frame on an iPad, so the bar's height stayed the input height: the
@@ -115,8 +115,8 @@ final class HardwareKeyboardBarTests: XCTestCase {
     }
 
     func test_tablet_zeroFrame_isStillIgnored() {
-        // An iPad posts CGRect.zero, which says nothing about where the keyboard is (an undocked keyboard; the begin
-        // frame of a software keyboard's show): it is ignored as before.
+        // CGRect.zero and other empty frames off the bottom edge say nothing about where the keyboard is (probably an
+        // undocked keyboard): they are ignored as before.
         let screenBounds = CGRect(x: 0.0, y: 0.0, width: 820.0, height: 1180.0)
         XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(), screenBounds: screenBounds))
         XCTAssertTrue(tabletIgnoresEmptyKeyboardFrame(CGRect(x: 0.0, y: 500.0, width: 820.0, height: 0.0), screenBounds: screenBounds))

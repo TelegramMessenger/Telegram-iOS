@@ -232,11 +232,10 @@ func hardwareKeyboardBarLiftsInput(keyboardFrame: CGRect, screenBounds: CGRect) 
 }
 
 // Whether Window1 ignores an empty keyboard frame on a regular-width iPad. It ignores CGRect.zero and the like, which say
-// nothing about where the keyboard is (iPad posts CGRect.zero, e.g. as the begin frame of a software keyboard's show).
-// A zero-height frame at or below the bottom of the screen is the hidden keyboard: the hardware-keyboard bar shows from it
-// and hides to it ({0, 1180, 820, 0} on an iPad Air 11", iOS 27 simulator). Ignored too, as it was (#219), the bar's
-// height stayed the input height after the bar was gone, leaving the chat's input panel and the chat list's tab bar
-// above an empty strip.
+// nothing about where the keyboard is (probably posted for an undocked keyboard). A zero-height frame at or below the
+// bottom of the screen is the hidden keyboard: the hardware-keyboard bar shows from it and hides to it ({0, 1180, 820, 0}
+// on an iPad Air 11", iOS 27 simulator). Ignoring it as well (until #219) kept the bar's height as the input height after
+// the bar was gone, leaving the chat's input panel and the chat list's tab bar above an empty strip.
 func tabletIgnoresEmptyKeyboardFrame(_ keyboardFrame: CGRect, screenBounds: CGRect) -> Bool {
     if !keyboardFrame.isEmpty {
         return false
@@ -918,10 +917,16 @@ public class Window1 {
                 return
             }
             let keyboardFrameEnd = (notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? CGRect()
-            let resetsBar = self.hardwareKeyboardBarInputHeight.keyboardWillHide() && self.windowLayout.inputHeight != nil
+            let resetsBar = self.hardwareKeyboardBarInputHeight.keyboardWillHide() && (self.updatingLayout?.layout ?? self.windowLayout).inputHeight != nil
             keyboardFrameLog("\(notification.name.rawValue) frame=\(keyboardFrameLogDescription(keyboardFrameEnd)) resetsBar=\(resetsBar)")
             if resetsBar {
-                let duration: Double = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0.0
+                var duration: Double = (notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0.0
+                if duration > Double.ulpOfOne {
+                    if #available(iOS 26.0, *) {
+                    } else {
+                        duration = 0.5
+                    }
+                }
                 let curve: UInt = (notification.userInfo?[UIResponder.keyboardAnimationCurveUserInfoKey] as? NSNumber)?.uintValue ?? 7
                 self.updateLayout { $0.update(inputHeight: nil, transition: .animated(duration: duration, curve: curve == 7 ? .spring : .easeInOut), overrideTransition: false) }
             }
