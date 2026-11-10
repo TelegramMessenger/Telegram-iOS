@@ -879,7 +879,8 @@ final class RustNetworkSession: NetworkEngineSession, RustEngineEventHandler {
         }
         var info = self.responseInfo(event)
         info.transmissions = rustEngineCompletedTransmissions(flags: event.flags, earlier: pending.earlierTransmissions)
-        info.sentAfterDependency = rustEngineCompletedChained(flags: event.flags)
+        info.answeredMessageId = event.integer1
+        info.chainedToMessageId = rustEngineCompletedChainedTo(flags: event.flags, messageId: event.integer2)
         let data = event.payload ?? Data()
         if let result = pending.request.parse(data) {
             rustEngineLog("\(self.logPrefix) completed #\(event.requestId)")

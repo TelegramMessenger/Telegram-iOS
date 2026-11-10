@@ -678,9 +678,10 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   answers fewer than 50 (46 on K1), so the hole below the page lies inside the chat list screen's 50-entry window, and
   a window at the top of the list shows its chats above its highest hole (`EngineChatList`,
   `ChatListShortFirstPageTests`; before, such a window showed only the archive row until the next page filled that
-  hole, a second round trip). The batch is used only when the state and both pages each went out under one message id
-  and both pages carried the chain
-  (`NetworkFirstLaunchBatch.answered`); otherwise (`.repeatNeeded`), and on getState's or the root page's error, the
+  hole, a second round trip). The batch is used only when each page's answer came from a send whose `invokeAfterMsg`
+  named the getState send whose answer is the state (E-1; a whole batch sent again after a transport restart, each page
+  chained to the state's new send, is used), however often each went out (`NetworkFirstLaunchBatch.answered`);
+  otherwise (`.repeatNeeded`, logged with each answer's send and chain), and on getState's or the root page's error, the
   core gets a transient failure and sends the whole batch again after the backoff. The archive's error is an empty
   archive page. The host builds the page from the two answers (`fetchedFirstLaunchPage`: the root's pinned chats are
   its dialogs flagged pinned, in the answer's order, no getPinnedDialogs; every chat of the archive's page is the
@@ -697,8 +698,9 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   the commit. The extension never sends the batch (no stored state ends its poll) and never runs this reset. The
   `differenceTooLong` reset, the other way round, writes nothing into a record without an inner state
   (`requiresInnerState`): a page without a state is no store to continue from. `LeanSyncCoreHostTests`:
-  `testAFirstLaunchSendsOneBatch`, `testPinsComeFromTheRootAnswer`, `testAResentStateIsNotWritten`,
-  `testAnUnchainedPageIsNotWritten`, `testAnArchiveErrorWritesAnEmptyArchivePage`, `testAForumTopicIsAFollowUp`,
+  `testAFirstLaunchSendsOneBatch`, `testPinsComeFromTheRootAnswer`, `testAPageChainedToAnEarlierSendOfTheStateIsNotWritten`,
+  `testABatchSentAgainWholeIsWritten`, `testAnUnchainedPageIsNotWritten`, `testAnArchiveErrorWritesAnEmptyArchivePage`,
+  `testAForumTopicIsAFollowUp`,
   `testAStaleBatchIsSentAgain`. On the truth timeline a fresh login's page is stored after one round trip (`pageRT` 1, after
   the batch's three requests; M8a's was 2: getState, then the reset's requests), which `testCatchUpTimeline` checks on the
   core path. The proofs: `first_page_one_round_trip`, `batch_answer_commits` (`SyncCore/CLAUDE.md`).

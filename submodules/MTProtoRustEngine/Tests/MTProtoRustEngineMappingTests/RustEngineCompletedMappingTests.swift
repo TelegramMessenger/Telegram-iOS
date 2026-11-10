@@ -1,7 +1,7 @@
 import XCTest
 import MTProtoRustEngineMapping
 
-/// M8b's E-1: what `MTEventKindCompleted`'s flags say about how the request went out.
+/// E-1: what `MTEventKindCompleted`'s flags and integers say about how the request went out.
 final class RustEngineCompletedMappingTests: XCTestCase {
     func testCompletedFlagsMapToResponseInfo() {
         XCTAssertEqual(rustEngineCompletedSentAgainFlag, 1)
@@ -11,9 +11,13 @@ final class RustEngineCompletedMappingTests: XCTestCase {
         XCTAssertEqual(rustEngineCompletedTransmissions(flags: 2, earlier: 0), 1)
         XCTAssertEqual(rustEngineCompletedTransmissions(flags: 0, earlier: 1), 2, "the host sent it to the engine again")
         XCTAssertEqual(rustEngineCompletedTransmissions(flags: 1, earlier: 2), 4)
-        XCTAssertFalse(rustEngineCompletedChained(flags: 0))
-        XCTAssertFalse(rustEngineCompletedChained(flags: 1))
-        XCTAssertTrue(rustEngineCompletedChained(flags: 2))
-        XCTAssertTrue(rustEngineCompletedChained(flags: 3))
+    }
+
+    /// `integer2` is the msg_id the answered send's invokeAfterMsg named, taken only with `MTCompletedChained`.
+    func testTheChainTargetIsTakenOnlyWhenChained() {
+        XCTAssertEqual(rustEngineCompletedChainedTo(flags: 0, messageId: 0), 0)
+        XCTAssertEqual(rustEngineCompletedChainedTo(flags: 2, messageId: 7_000_000_004), 7_000_000_004)
+        XCTAssertEqual(rustEngineCompletedChainedTo(flags: 3, messageId: 7_000_000_004), 7_000_000_004)
+        XCTAssertEqual(rustEngineCompletedChainedTo(flags: 1, messageId: 7_000_000_004), 0, "a target without the chained bit")
     }
 }
