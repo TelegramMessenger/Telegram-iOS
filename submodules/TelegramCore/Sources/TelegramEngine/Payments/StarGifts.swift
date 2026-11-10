@@ -415,6 +415,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             case peerColor
             case hostPeerId
             case minOfferStars
+            case minOfferNanotons
             case craftChancePermille
         }
         
@@ -807,9 +808,10 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
         public let peerColor: PeerCollectibleColor?
         public let hostPeerId: EnginePeer.Id?
         public let minOfferStars: Int64?
+        public let minOfferNanotons: Int64?
         public let craftChancePermille: Int32?
         
-        public init(id: Int64, giftId: Int64, title: String, number: Int32, slug: String, owner: Owner?, attributes: [Attribute], availability: Availability, giftAddress: String?, resellAmounts: [CurrencyAmount]?, resellForTonOnly: Bool, releasedBy: EnginePeer.Id?, valueAmount: Int64?, valueCurrency: String?, valueUsdAmount: Int64?, flags: Flags, themePeerId: EnginePeer.Id?, peerColor: PeerCollectibleColor?, hostPeerId: EnginePeer.Id?, minOfferStars: Int64?, craftChancePermille: Int32?) {
+        public init(id: Int64, giftId: Int64, title: String, number: Int32, slug: String, owner: Owner?, attributes: [Attribute], availability: Availability, giftAddress: String?, resellAmounts: [CurrencyAmount]?, resellForTonOnly: Bool, releasedBy: EnginePeer.Id?, valueAmount: Int64?, valueCurrency: String?, valueUsdAmount: Int64?, flags: Flags, themePeerId: EnginePeer.Id?, peerColor: PeerCollectibleColor?, hostPeerId: EnginePeer.Id?, minOfferStars: Int64?, minOfferNanotons: Int64? = nil, craftChancePermille: Int32?) {
             self.id = id
             self.giftId = giftId
             self.title = title
@@ -830,6 +832,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.peerColor = peerColor
             self.hostPeerId = hostPeerId
             self.minOfferStars = minOfferStars
+            self.minOfferNanotons = minOfferNanotons
             self.craftChancePermille = craftChancePermille
         }
         
@@ -869,6 +872,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.peerColor = try container.decodeIfPresent(PeerCollectibleColor.self, forKey: .peerColor)
             self.hostPeerId = try container.decodeIfPresent(Int64.self, forKey: .hostPeerId).flatMap { EnginePeer.Id($0) }
             self.minOfferStars = try container.decodeIfPresent(Int64.self, forKey: .minOfferStars)
+            self.minOfferNanotons = try container.decodeIfPresent(Int64.self, forKey: .minOfferNanotons)
             self.craftChancePermille = try container.decodeIfPresent(Int32.self, forKey: .craftChancePermille)
         }
         
@@ -907,6 +911,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.peerColor = decoder.decodeCodable(PeerCollectibleColor.self, forKey: CodingKeys.peerColor.rawValue)
             self.hostPeerId = decoder.decodeOptionalInt64ForKey(CodingKeys.hostPeerId.rawValue).flatMap { EnginePeer.Id($0) }
             self.minOfferStars = decoder.decodeOptionalInt64ForKey(CodingKeys.minOfferStars.rawValue)
+            self.minOfferNanotons = decoder.decodeOptionalInt64ForKey(CodingKeys.minOfferNanotons.rawValue)
             self.craftChancePermille = decoder.decodeOptionalInt32ForKey(CodingKeys.craftChancePermille.rawValue)
         }
         
@@ -941,6 +946,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             try container.encodeIfPresent(self.peerColor, forKey: .peerColor)
             try container.encodeIfPresent(self.hostPeerId?.toInt64(), forKey: .hostPeerId)
             try container.encodeIfPresent(self.minOfferStars, forKey: .minOfferStars)
+            try container.encodeIfPresent(self.minOfferNanotons, forKey: .minOfferNanotons)
             try container.encodeIfPresent(self.craftChancePermille, forKey: .craftChancePermille)
         }
         
@@ -1011,6 +1017,11 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             } else {
                 encoder.encodeNil(forKey: CodingKeys.minOfferStars.rawValue)
             }
+            if let minOfferNanotons = self.minOfferNanotons {
+                encoder.encodeInt64(minOfferNanotons, forKey: CodingKeys.minOfferNanotons.rawValue)
+            } else {
+                encoder.encodeNil(forKey: CodingKeys.minOfferNanotons.rawValue)
+            }
             if let craftChancePermille = self.craftChancePermille {
                 encoder.encodeInt32(craftChancePermille, forKey: CodingKeys.craftChancePermille.rawValue)
             } else {
@@ -1040,6 +1051,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 peerColor: self.peerColor,
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
+                minOfferNanotons: self.minOfferNanotons,
                 craftChancePermille: self.craftChancePermille
             )
         }
@@ -1066,6 +1078,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 peerColor: self.peerColor,
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
+                minOfferNanotons: self.minOfferNanotons,
                 craftChancePermille: self.craftChancePermille
             )
         }
@@ -1092,6 +1105,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 peerColor: self.peerColor,
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
+                minOfferNanotons: self.minOfferNanotons,
                 craftChancePermille: self.craftChancePermille
             )
         }
@@ -1118,6 +1132,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 peerColor: self.peerColor,
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
+                minOfferNanotons: self.minOfferNanotons,
                 craftChancePermille: self.craftChancePermille
             )
         }
@@ -1340,6 +1355,7 @@ extension StarGift {
                 peerColor: peerCollectibleColor,
                 hostPeerId: hostPeerId?.peerId,
                 minOfferStars: minOfferStars.flatMap { Int64($0) },
+                minOfferNanotons: starGiftUniqueData.offerMinAmount,
                 craftChancePermille: craftChancePermille
             ))
         }
