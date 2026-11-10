@@ -2133,6 +2133,27 @@ namespace litehtml
 
     std::string litehtml::html_tag::get_list_marker_text(int index)
     {
+        // Telegram (VENDOR.md edit 201): a counter style's range (css-counter-styles): roman numerals cover 1 to 3999,
+        // the alphabetic styles 1 and up; outside it the marker is decimal. Roman numerals repeated "m" per thousand, so
+        // start=2000000000 was a marker of two million letters, measured and drawn on every layout.
+        switch(m_css.get_list_style_type())
+        {
+        case litehtml::list_style_type_lower_roman:
+        case litehtml::list_style_type_upper_roman:
+            if(index < 1 || index > 3999)
+                return std::to_string(index);
+            break;
+        case litehtml::list_style_type_lower_latin:
+        case litehtml::list_style_type_lower_alpha:
+        case litehtml::list_style_type_lower_greek:
+        case litehtml::list_style_type_upper_alpha:
+        case litehtml::list_style_type_upper_latin:
+            if(index < 1)
+                return std::to_string(index);
+            break;
+        default:
+            break;
+        }
         switch(m_css.get_list_style_type())
         {
         case litehtml::list_style_type_decimal:

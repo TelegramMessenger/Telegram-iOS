@@ -7020,6 +7020,12 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         return result
     }
     
+    /// The press on the record button did not become a recording (a system prompt took its touch): the button goes
+    /// back to idle, so that the next press records.
+    public func cancelMediaRecordingButtonInteraction() {
+        self.mediaActionButtons.micButton.cancelInteraction()
+    }
+    
     public func frameForAccessoryButton(_ item: ChatTextInputAccessoryItem) -> CGRect? {
         for (buttonItem, buttonNode) in self.accessoryItemButtons {
             if buttonItem == item {

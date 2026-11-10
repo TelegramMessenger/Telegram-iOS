@@ -5720,6 +5720,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         let sideInsets = peerInfoSideInsets(layout: layout)
         let headerInset = sideInsets.base
         
+        let _ = self.updateNavigationButtonSets(layout: layout)
         let headerHeight = self.headerNode.update(width: layout.size.width, containerHeight: layout.size.height, containerInset: headerInset, sideInsets: sideInsets, statusBarHeight: layout.navigationBarStatusBarHeight ?? 0.0, navigationHeight: navigationHeight, presentedInFormSheet: layout.presentedInFormSheet, isMediaOnly: self.isMediaOnly, contentOffset: self.isMediaOnly ? 212.0 : self.scrollNode.view.contentOffset.y, paneContainerY: self.paneContainerNode.frame.minY, presentationData: self.presentationData, peer: self.data?.savedMessagesPeer ?? self.data?.peer, cachedData: self.data?.cachedData, threadData: self.data?.threadData, peerNotificationSettings: self.data?.peerNotificationSettings, threadNotificationSettings: self.data?.threadNotificationSettings, globalNotificationSettings: self.data?.globalNotificationSettings, statusData: self.data?.status, panelStatusData: self.customStatusData, isSecretChat: self.peerId.namespace == Namespaces.Peer.SecretChat, isContact: self.data?.isContact ?? false, isSettings: self.isSettings, state: self.state, profileGiftsContext: self.data?.profileGiftsContext, screenData: self.data, isSearching: self.searchDisplayController != nil, metrics: layout.metrics, deviceMetrics: layout.deviceMetrics, transition: transition, additive: additive, animateHeader: transition.isAnimated)
         
         let headerFrame = CGRect(origin: CGPoint(x: 0.0, y: contentHeight), size: CGSize(width: layout.size.width, height: layout.size.height))
@@ -6134,6 +6135,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 
         if let (layout, navigationHeight) = self.validLayout {
             let navigationHeight = self.updateNavigationHeight(width: layout.size.width - layout.safeInsets.left - layout.safeInsets.right, defaultHeight: navigationHeight, insets: UIEdgeInsets(), transition: transition)
+            let _ = self.updateNavigationButtonSets(layout: layout)
             
             if !additive {
                 let sideInsets = peerInfoSideInsets(layout: layout)
@@ -6184,29 +6186,37 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             transition.updateFrame(node: self.headerNode.searchBarContainer, frame: CGRect(origin: CGPoint(x: layout.safeInsets.left, y: searchBarContainerY), size: CGSize(width: navigationButtonsWidth, height: navigationBarHeight)))
             transition.updateFrame(node: self.headerNode.searchContainer, frame: CGRect(origin: CGPoint(), size: layout.size))
 
-            var navigationFlags = PeerInfoNavigationFlags()
-            navigationFlags.isEditing = self.state.isEditing
-            navigationFlags.isSettings = self.isSettings
-            navigationFlags.isMyProfile = self.isMyProfile
-            navigationFlags.canEdit = peerInfoCanEdit(peer: self.data?.peer, chatLocation: self.chatLocation, threadData: self.data?.threadData, cachedData: self.data?.cachedData, isContact: self.data?.isContact)
-            if let data = self.data, !data.isPremiumRequiredForStoryPosting || data.accountIsPremium, case let .channel(channel) = data.peer, channel.hasPermission(.postStories) {
-                navigationFlags.channelCanPostStories = true
-            }
-            navigationFlags.paneKey = self.paneContainerNode.currentPaneKey
-            navigationFlags.isSelectingOrReordering = self.state.selectedMessageIds != nil || self.state.selectedStoryIds != nil || self.state.paneIsReordering
-            navigationFlags.hasSavedMessageTags = self.data?.hasSavedMessageTags ?? false
-            if let data = self.data, data.hasBotPreviewItems, case let .user(user) = data.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
-                navigationFlags.canEditBotPreviews = true
-            }
-            navigationFlags.isOwnStories = self.data?.peer?.id == self.context.account.peerId
-            let navigationSets = peerInfoNavigationButtonSets(navigationFlags)
             let showsPaneSet = self.paneSetLatch.update(fraction: effectiveAreaExpansionFraction)
-
-            // iPhone Duo: the bar's column takes the icons; the header's title clears what stays in the row.
-            let iconsInSideColumn = !layout.presentedInFormSheet && sideColumnRegion(layout: layout, minY: (layout.navigationBarStatusBarHeight ?? 0.0) + 8.0, reservedBelow: (self.controller?.parent as? TabBarController)?.verticalTabBarFrame(for: layout)) != nil
-            self.headerNode.navigationRowRightButtonCount = peerInfoNavigationRowButtonCount(navigationSets.normal.right + navigationSets.expanded.right, iconsInSideColumn: iconsInSideColumn)
+            // Again: the pane container's update above may have switched the current pane.
+            let navigationSets = self.updateNavigationButtonSets(layout: layout)
             self.applyNavigationButtons(showsPaneSet ? navigationSets.expanded : navigationSets.normal)
         }
+    }
+
+    /// The bar's button sets for the current state. The header's title clears their right buttons, so this runs before
+    /// the header lays out: set after it, the title's first pass took the previous count.
+    private func updateNavigationButtonSets(layout: ContainerViewLayout) -> (normal: PeerInfoNavigationButtonSet, expanded: PeerInfoNavigationButtonSet) {
+        var navigationFlags = PeerInfoNavigationFlags()
+        navigationFlags.isEditing = self.state.isEditing
+        navigationFlags.isSettings = self.isSettings
+        navigationFlags.isMyProfile = self.isMyProfile
+        navigationFlags.canEdit = peerInfoCanEdit(peer: self.data?.peer, chatLocation: self.chatLocation, threadData: self.data?.threadData, cachedData: self.data?.cachedData, isContact: self.data?.isContact)
+        if let data = self.data, !data.isPremiumRequiredForStoryPosting || data.accountIsPremium, case let .channel(channel) = data.peer, channel.hasPermission(.postStories) {
+            navigationFlags.channelCanPostStories = true
+        }
+        navigationFlags.paneKey = self.paneContainerNode.currentPaneKey
+        navigationFlags.isSelectingOrReordering = self.state.selectedMessageIds != nil || self.state.selectedStoryIds != nil || self.state.paneIsReordering
+        navigationFlags.hasSavedMessageTags = self.data?.hasSavedMessageTags ?? false
+        if let data = self.data, data.hasBotPreviewItems, case let .user(user) = data.peer, let botInfo = user.botInfo, botInfo.flags.contains(.canEdit) {
+            navigationFlags.canEditBotPreviews = true
+        }
+        navigationFlags.isOwnStories = self.data?.peer?.id == self.context.account.peerId
+        let navigationSets = peerInfoNavigationButtonSets(navigationFlags)
+
+        // iPhone Duo: the bar's column takes the icons; the header's title clears what stays in the row.
+        let iconsInSideColumn = !layout.presentedInFormSheet && sideColumnRegion(layout: layout, minY: (layout.navigationBarStatusBarHeight ?? 0.0) + 8.0, reservedBelow: (self.controller?.parent as? TabBarController)?.verticalTabBarFrame(for: layout)) != nil
+        self.headerNode.navigationRowRightButtonCount = peerInfoNavigationTitleRowButtonCount(navigationSets, iconsInSideColumn: iconsInSideColumn)
+        return navigationSets
     }
     
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

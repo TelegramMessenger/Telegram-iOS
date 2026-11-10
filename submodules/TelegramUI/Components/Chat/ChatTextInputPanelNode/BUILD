@@ -104,6 +104,7 @@ swift_library(
         "//submodules/TelegramPresentationData",
         "//submodules/Display",
         "//submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode",
+        "//submodules/LegacyComponents",
     ],
 )
 

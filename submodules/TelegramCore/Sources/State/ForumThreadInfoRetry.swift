@@ -45,17 +45,23 @@ private func updatePendingForumThreadInfos(transaction: Transaction, _ f: ([Pend
 func addPendingForumThreadInfos(postbox: Postbox, peerId: PeerId, threadIds: [Int64]) -> Signal<Void, NoError> {
     return postbox.transaction { transaction -> Void in
         Logger.shared.log("State", "forum thread infos \(threadIds) of \(peerId): the request failed, asked again in the background")
-        updatePendingForumThreadInfos(transaction: transaction, { current in
-            var result = current
-            for threadId in threadIds {
-                let item = PendingForumThreadInfos.Item(PeerAndBoundThreadId(peerId: peerId, threadId: threadId))
-                if !result.contains(item) {
-                    result.append(item)
-                }
-            }
-            return result
-        })
+        addPendingForumThreadInfos(transaction: transaction, peerId: peerId, threadIds: threadIds)
     }
+}
+
+/// The same inside a transaction: the first launch's write registers the topics its page did not resolve with the
+/// write (M8b).
+func addPendingForumThreadInfos(transaction: Transaction, peerId: PeerId, threadIds: [Int64]) {
+    updatePendingForumThreadInfos(transaction: transaction, { current in
+        var result = current
+        for threadId in threadIds {
+            let item = PendingForumThreadInfos.Item(PeerAndBoundThreadId(peerId: peerId, threadId: threadId))
+            if !result.contains(item) {
+                result.append(item)
+            }
+        }
+        return result
+    })
 }
 
 /// The wait before the pending infos are asked again after the `failures`-th failure in a row: 200 ms per failure, at

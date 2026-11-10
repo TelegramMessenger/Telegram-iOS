@@ -4352,6 +4352,9 @@ namespace litehtml
     pixel_t document::render(pixel_t max_width, render_type rt)
     {
         invalidate_paint();
+        // Telegram (VENDOR.md edit 202): each layout has the whole budget.
+        m_layouts_fresh      = 0;
+        m_layout_over_budget = false;
         pixel_t ret = 0_px;
         if(m_root && m_root_render)
         {

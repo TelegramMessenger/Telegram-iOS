@@ -1298,6 +1298,40 @@ swift_library(
         "//submodules/PasscodeCore",
         "//submodules/OpenSSLEncryptionProvider:OpenSSLEncryptionProvider",
         "//Telegram:GeneratedSources",
+        "//submodules/AvatarPlaceholderColors",
+    ],
+)
+
+swift_library(
+    name = "WidgetExtensionTestsLib",
+    testonly = True,
+    srcs = glob([
+        "WidgetKitWidgetTests/**/*.swift",
+    ]),
+    deps = [
+        ":WidgetExtensionLib",
+        "//submodules/TelegramCore:TelegramCore",
+        "//submodules/WidgetItems:WidgetItems",
+        "//submodules/AvatarPlaceholderColors",
+        "//submodules/AvatarPlaceholderColors:AvatarPlaceholderColorsTestSupport",
+    ],
+)
+
+ios_test_runner(
+    name = "WidgetExtensionTestRunner",
+    device_type = "iPhone 17",
+    os_version = "26.5",
+)
+
+ios_unit_test(
+    name = "WidgetExtensionTests",
+    minimum_os_version = minimum_os_version,
+    runner = ":WidgetExtensionTestRunner",
+    deps = [
+        ":WidgetExtensionTestsLib",
+    ],
+    visibility = [
+        "//visibility:public",
     ],
 )
 
@@ -1439,6 +1473,7 @@ swift_library(
         "//submodules/PasscodeCore",
         "//Telegram:GeneratedSources",
         "//submodules/WidgetItems:WidgetItems",
+        "//submodules/AvatarPlaceholderColors",
     ],
 )
 
@@ -1453,6 +1488,8 @@ swift_library(
         "//submodules/Postbox:Postbox",
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
+        "//submodules/AvatarPlaceholderColors",
+        "//submodules/AvatarPlaceholderColors:AvatarPlaceholderColorsTestSupport",
     ],
 )
 

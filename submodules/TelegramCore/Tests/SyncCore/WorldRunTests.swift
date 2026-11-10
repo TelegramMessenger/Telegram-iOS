@@ -7,10 +7,10 @@ import XCTest
 /// account and each channel (`agreesB`, `channelsAgreeB`), and the stored pts has not gone down; the quiesced world is
 /// synced, within `World.fullBound` quiescent steps.
 final class WorldRunTests: XCTestCase {
-    static let oneChat = SyncModelShape(users: [201], basicGroups: [], broadcastChannels: [], megagroups: [], groupMembers: [], forums: [], savedMessages: false, readStates: false, outbox: false)
-    static let account = SyncModelShape(users: [201, 202], basicGroups: [801], broadcastChannels: [], megagroups: [], groupMembers: [201, 202], forums: [], savedMessages: false, readStates: false, outbox: false)
+    static let oneChat = SyncModelShape(users: [201], basicGroups: [], broadcastChannels: [], megagroups: [], groupMembers: [], forums: [], savedMessages: false, readStates: false, outbox: false, pinned: [], archived: [])
+    static let account = SyncModelShape(users: [201, 202], basicGroups: [801], broadcastChannels: [], megagroups: [], groupMembers: [201, 202], forums: [], savedMessages: false, readStates: false, outbox: false, pinned: [], archived: [])
     /// `Shape.small`: a broadcast channel and a megagroup beside the account's chats.
-    static let channels = SyncModelShape(users: [201, 202, 203], basicGroups: [801], broadcastChannels: [301], megagroups: [302], groupMembers: [201, 202, 203], forums: [], savedMessages: false, readStates: false, outbox: false)
+    static let channels = SyncModelShape(users: [201, 202, 203], basicGroups: [801], broadcastChannels: [301], megagroups: [302], groupMembers: [201, 202, 203], forums: [], savedMessages: false, readStates: false, outbox: false, pinned: [], archived: [])
     static let standard = SyncModelLimits(differenceSlice: 20, channelDifferenceTooLong: 60, channelTooLongMessages: 20)
     static let small = SyncModelLimits(differenceSlice: 2, channelDifferenceTooLong: 5, channelTooLongMessages: 2)
     static let steps: UInt64 = 300

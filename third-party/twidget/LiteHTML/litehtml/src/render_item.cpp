@@ -174,6 +174,13 @@ litehtml::rendered_width litehtml::render_item::render(pixel_t x, pixel_t y,
             doc->note_layout_check_mismatch();
         return fresh;
     }
+    // Telegram (VENDOR.md edit 202): past the layout budget a box is not laid out, and keeps no layout to reuse.
+    if(doc && !doc->charge_layout())
+    {
+        m_last_layout.valid = false;
+        m_layout_dirty      = true;
+        return {};
+    }
     if(cacheable && doc)
         doc->note_layout_miss();
 
@@ -201,6 +208,13 @@ litehtml::rendered_width litehtml::render_item::render(pixel_t x, pixel_t y,
         fmt_ctx->pop_position(x + content_left, y + content_top);
     }
     m_layout_dirty = false;
+    // Telegram (VENDOR.md edit 202): a box finished past the budget laid its children out with nothing: nothing is kept.
+    if(doc && doc->layout_over_budget())
+    {
+        m_layout_dirty      = true;
+        m_last_layout.valid = false;
+        return ret;
+    }
     if(cacheable && doc)
     {
         m_layout_epoch = doc->layout_epoch();
@@ -245,7 +259,7 @@ litehtml::rendered_width litehtml::render_item::measure(pixel_t x, pixel_t y,
     rendered_width ret = render(x, y, containing_block_size, fmt_ctx, second_pass);
     if(measured_height)
         *measured_height = height();
-    if(cacheable)
+    if(cacheable && !(doc && doc->layout_over_budget())) // Telegram (VENDOR.md edit 202): nothing past the budget is kept
     {
         m_measured[m_measured_next] = {containing_block_size, ret, second_pass, true, height()};
         m_measured_next ^= 1;

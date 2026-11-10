@@ -624,6 +624,10 @@ final class TruthTimelineTests: XCTestCase {
             if fresh.page == nil {
                 problems.append("seed \(seed) freshLogin: the server's top 20 was not stored")
             }
+            // M8b: the first launch's batch is one round trip, and its commit writes the page with no request of its own.
+            if StateSyncFixture.useLeanSyncCore, let page = fresh.page, page.rt != 1 {
+                problems.append("seed \(seed) freshLogin: the top was stored after \(page.rt) round trips, not the batch's one")
+            }
             if StateSyncFixture.useLeanSyncCore && fresh.backgroundBeforePage > 0 && fresh.capped == 0 {
                 problems.append("seed \(seed) freshLogin: \(fresh.backgroundBeforePage) background requests before the top was stored")
             }
