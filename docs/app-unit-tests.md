@@ -122,6 +122,12 @@ chat's presentation context carries its history list's side insets (the safe ins
 context's left inset widens the toast's margin less the Duo's side strip; with equal side insets the metrics are the
 previous ones.
 
+`//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests` covers
+`itemFrameAdvance`, how the emoji and sticker keyboard's renderer moves an animation on per tick of its fixed 60 Hz (30
+Hz in Low Power Mode or on two cores) timer: it plays at the item's own frame rate, also when a frame's end falls
+between ticks (a 24 fps video sticker, 2.5 ticks a frame, played 1.67x as fast when the tick was compared with the time
+left of a frame instead of with its duration).
+
 `//submodules/ShareItems:ShareItemsTests` covers `shareItemGroupingKeys`, which items the share extension sends as
 albums: several photos and videos, several music files or several other files get one key per 10, in order; a GIF
 (converted to an animated mp4, so checked before videos), sticker, round video, voice message, location or text item is

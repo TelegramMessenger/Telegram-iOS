@@ -101,6 +101,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramUI/Components/VideoMessageCameraScreen:VideoMessageCameraScreenTests`,
 `//submodules/TelegramUI/Components/EntityKeyboard:EntityKeyboardTests`,
 `//submodules/TelegramUI/Components/MediaGrid:MediaGridAccessibilityTests`,
+`//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests`,
 `//submodules/TelegramPresentationData:TelegramPresentationDataTests`,
 `//submodules/TranslateUI:TranslateUITests`,
 `//submodules/TelegramUI/Components/ShareScreen:ShareScreenTests`,
