@@ -1783,6 +1783,24 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             ))
         }
         
+        // A forum's side list: its top topic icons as tags, right under the search field, in and out of the search.
+        var searchAccessory: AnyComponent<Empty>?
+        defer {
+            (self.searchDisplayController?.contentNode as? ChatListSearchContainerNode)?.additionalTopInset = searchAccessory == nil ? 0.0 : ChatListTopicIconTagsComponent.slotHeight
+        }
+        if let controller = self.controller, controller.isSideList, case .forum = controller.location, !controller.sideListTopicIconFileIds.isEmpty, self.isSearchDisplayControllerActive?.isExternal != true {
+            searchAccessory = AnyComponent(ChatListTopicIconTagsComponent(
+                context: self.context,
+                theme: self.presentationData.theme,
+                fileIds: controller.sideListTopicIconFileIds,
+                selectedFileId: self.isSearchDisplayControllerActive != nil ? controller.sideListSelectedTopicIconFileId : nil,
+                sideInset: 0.0,
+                action: { [weak controller] fileId in
+                    controller?.sideListTopicIconTagTapped(fileId)
+                }
+            ))
+        }
+
         var effectiveStorySubscriptions: EngineStorySubscriptions?
         if let controller = self.controller, case .forum = controller.location {
             effectiveStorySubscriptions = nil
@@ -1829,6 +1847,8 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 tabsNodeIsSearch: false,
                 accessoryPanelContainer: self.controller?.accessoryPanelContainer,
                 accessoryPanelContainerHeight: self.controller?.accessoryPanelContainerHeight ?? 0.0,
+                searchAccessory: searchAccessory,
+                searchAccessoryHeight: searchAccessory == nil ? 0.0 : ChatListTopicIconTagsComponent.slotHeight,
                 // The chat side list's header fades into the list's own background, whatever row is first (a pinned
                 // row's tint would colour the header).
                 edgeEffectColor: (self.controller?.isSideList ?? false) ? self.presentationData.theme.chatList.backgroundColor : nil,
@@ -2177,7 +2197,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
     }
     
     @MainActor
-    func activateSearch(placeholderNode: SearchBarPlaceholderNode?, displaySearchFilters: Bool, hasDownloads: Bool, initialFilter: ChatListSearchFilter, navigationController: NavigationController?, searchBarIsExternal: Bool) async -> ((Bool) -> Void)? {
+    func activateSearch(placeholderNode: SearchBarPlaceholderNode?, displaySearchFilters: Bool, forumPeer: EnginePeer? = nil, hasDownloads: Bool, initialFilter: ChatListSearchFilter, navigationController: NavigationController?, searchBarIsExternal: Bool) async -> ((Bool) -> Void)? {
         guard let (containerLayout, _, _, cleanNavigationBarHeight, _) = self.containerLayout, self.searchDisplayController == nil else {
             return nil
         }
@@ -2211,7 +2231,7 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
         }
         
-        let contentNode = ChatListSearchContainerNode(context: self.context, animationCache: self.animationCache, animationRenderer: self.animationRenderer, filter: filter, requestPeerType: nil, location: effectiveLocation, folder: folder, displaySearchFilters: displaySearchFilters, displayTopicIconTags: self.controller?.isSideList == true, hasDownloads: hasDownloads, initialFilter: initialFilter, openPeer: { [weak self] peer, _, threadId, dismissSearch in
+        let contentNode = ChatListSearchContainerNode(context: self.context, animationCache: self.animationCache, animationRenderer: self.animationRenderer, filter: filter, requestPeerType: nil, location: effectiveLocation, folder: folder, displaySearchFilters: displaySearchFilters, initialTopicIconFileId: self.controller?.sideListSelectedTopicIconFileId, forumPeer: forumPeer, hasDownloads: hasDownloads, initialFilter: initialFilter, openPeer: { [weak self] peer, _, threadId, dismissSearch in
             self?.requestOpenPeerFromSearch?(peer, threadId, dismissSearch)
         }, openDisabledPeer: { _, _, _ in
         }, openRecentPeerOptions: { [weak self] peer in
@@ -2231,6 +2251,10 @@ final class ChatListControllerNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }, navigationController: navigationController, parentController: { [weak self] in
             return self?.controller
         })
+        if let controller = self.controller, controller.isSideList, case .forum = controller.location, !controller.sideListTopicIconFileIds.isEmpty, placeholderNode != nil {
+            // The tags stay under the field in the header; the first layout already makes room for them.
+            contentNode.additionalTopInset = ChatListTopicIconTagsComponent.slotHeight
+        }
         contentNode.dismissSearch = { [weak self] in
             self?.dismissSearch?()
         }

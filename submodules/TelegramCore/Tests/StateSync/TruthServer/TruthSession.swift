@@ -923,7 +923,7 @@ private func withTruthTopicListSteps(_ steps: [TruthStep], seed: UInt64, shape: 
     func draw(_ count: Int) -> Int {
         return Int(random.next() % UInt64(count))
     }
-    let failing = (forums.isEmpty ? [] : ["messages.getForumTopicsLegacy", "messages.getForumTopicsByID"]) + (shape.savedMessages ? ["messages.getSavedDialogs"] : [])
+    let failing = (forums.isEmpty ? [] : ["messages.getForumTopics", "messages.getForumTopicsByID"]) + (shape.savedMessages ? ["messages.getSavedDialogs"] : [])
     var held = false
     var result: [TruthStep] = []
     for step in steps {
@@ -1323,7 +1323,7 @@ final class TruthSessionDriver {
     static let requestNames: [String] = [
         "updates.getState", "updates.getDifference", "updates.getChannelDifference", "messages.getHistory",
         "messages.getMessages", "channels.getMessages", "messages.getDialogs", "messages.getPinnedDialogs",
-        "messages.getPeerDialogs", "messages.getReplies", "messages.search", "messages.getForumTopicsLegacy",
+        "messages.getPeerDialogs", "messages.getReplies", "messages.search", "messages.getForumTopics",
         "messages.getForumTopicsByID", "messages.getSavedDialogs", "messages.getSavedDialogsByID", "messages.readHistory",
         "channels.readHistory", "messages.markDialogUnread", "messages.readDiscussion", "messages.reorderPinnedDialogs",
         "folders.editPeerFolders", "messages.saveDraft", "messages.deleteMessages", "channels.deleteMessages",

@@ -132,9 +132,6 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     private let edgeEffectView: EdgeEffectView
     
     private let filterContainerNode: ChatListSearchFiltersContainerNode
-    /// A forum side list's topic icon tags, under the search field (`displayTopicIconTags`).
-    private var topicIconTagsNode: ChatListSearchTopicIconTagsNode?
-    private var topicIconsDisposable: Disposable?
     private let paneContainerNode: ChatListSearchPaneContainerNode
     private var selectionPanelNode: ChatListSearchMessageSelectionPanelNode?
     
@@ -143,6 +140,10 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     
     private let activeActionDisposable = MetaDisposable()
         
+    /// Room under the search field for a row the host keeps there (a forum side list's topic icon tags, in its header):
+    /// the search controller lays the content out under the field alone.
+    public var additionalTopInset: CGFloat = 0.0
+
     private var searchQueryValue: String?
     private let searchQuery = Promise<String?>(nil)
     private var searchOptionsValue: ChatListSearchOptions?
@@ -186,7 +187,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     private var recentAppsDisposable: Disposable?
     private var refreshedGlobalPostSearchStateDisposable: Disposable?
     
-    public init(context: AccountContext, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, filter: ChatListNodePeersFilter, requestPeerType: [ReplyMarkupButtonRequestPeerType]?, excludedPeerIds: Set<EnginePeer.Id> = [], location: ChatListControllerLocation, communityId: EnginePeer.Id? = nil, folder: (Int32, String)?, displaySearchFilters: Bool, displayTopicIconTags: Bool = false, hasDownloads: Bool, initialFilter: ChatListSearchFilter = .chats, openPeer originalOpenPeer: @escaping (EnginePeer, EnginePeer?, Int64?, Bool) -> Void, openDisabledPeer: @escaping (EnginePeer, Int64?, ChatListDisabledPeerReason) -> Void, openRecentPeerOptions: @escaping (EnginePeer) -> Void, openMessage originalOpenMessage: @escaping (EnginePeer, Int64?, EngineMessage.Id, Bool) -> Void, addContact: ((String) -> Void)?, peerContextAction: ((EnginePeer, ChatListSearchContextActionSource, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?, present: @escaping (ViewController, Any?) -> Void, presentInGlobalOverlay: @escaping (ViewController, Any?) -> Void, navigationController: NavigationController?, parentController: @escaping () -> ViewController?) {
+    public init(context: AccountContext, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, filter: ChatListNodePeersFilter, requestPeerType: [ReplyMarkupButtonRequestPeerType]?, excludedPeerIds: Set<EnginePeer.Id> = [], location: ChatListControllerLocation, communityId: EnginePeer.Id? = nil, folder: (Int32, String)?, displaySearchFilters: Bool, initialTopicIconFileId: Int64? = nil, forumPeer: EnginePeer? = nil, hasDownloads: Bool, initialFilter: ChatListSearchFilter = .chats, openPeer originalOpenPeer: @escaping (EnginePeer, EnginePeer?, Int64?, Bool) -> Void, openDisabledPeer: @escaping (EnginePeer, Int64?, ChatListDisabledPeerReason) -> Void, openRecentPeerOptions: @escaping (EnginePeer) -> Void, openMessage originalOpenMessage: @escaping (EnginePeer, Int64?, EngineMessage.Id, Bool) -> Void, addContact: ((String) -> Void)?, peerContextAction: ((EnginePeer, ChatListSearchContextActionSource, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?, present: @escaping (ViewController, Any?) -> Void, presentInGlobalOverlay: @escaping (ViewController, Any?) -> Void, navigationController: NavigationController?, parentController: @escaping () -> ViewController?) {
         var initialFilter = initialFilter
         if case .chats = initialFilter, case .forum = location {
             initialFilter = .topics
@@ -233,38 +234,12 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         
         self.addSubnode(self.paneContainerNode)
 
-        if displayTopicIconTags, case let .forum(peerId) = location {
-            let topicIconTagsNode = ChatListSearchTopicIconTagsNode(context: context)
-            topicIconTagsNode.selectionUpdated = { [weak self] fileId in
-                guard let self else {
-                    return
-                }
-                self.updateSearchOptions(self.currentSearchOptions.withUpdatedTopicIconFileId(fileId))
-            }
-            self.topicIconTagsNode = topicIconTagsNode
-            self.addSubnode(topicIconTagsNode)
+        self.forumPeer = forumPeer
 
-            // The first page without a query, filter or offset is the one that carries the forum's top icons.
-            self.topicIconsDisposable = (context.engine.messages.requestForumTopics(peerId: peerId, limit: 20)
-            |> map { page -> [Int64] in
-                return page.topIconEmojiIds ?? []
-            }
-            |> `catch` { _ -> Signal<[Int64], NoError> in
-                return .single([])
-            }
-            |> deliverOnMainQueue).startStrict(next: { [weak self] fileIds in
-                guard let self, let topicIconTagsNode = self.topicIconTagsNode else {
-                    return
-                }
-                let hadTags = !topicIconTagsNode.fileIds.isEmpty
-                topicIconTagsNode.setFileIds(fileIds)
-                if hadTags != !fileIds.isEmpty, let (layout, navigationBarHeight) = self.validLayout {
-                    self.containerLayoutUpdated(layout, navigationBarHeight: navigationBarHeight, transition: .animated(duration: 0.3, curve: .spring))
-                    if !hadTags {
-                        topicIconTagsNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                    }
-                }
-            })
+        if let initialTopicIconFileId, case .forum = location {
+            // Opened from a topic icon tag (the side list's header): the topics with that icon, before any query.
+            self.searchOptionsValue = self.currentSearchOptions.withUpdatedTopicIconFileId(initialTopicIconFileId)
+            self.searchOptions.set(.single(self.searchOptionsValue))
         }
 
         let interaction = ChatListSearchInteraction(openPeer: { peer, chatPeer, threadId, value in
@@ -609,11 +584,15 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             }
         }).strict()
         
-        if case let .forum(peerId) = location {
+        if case let .forum(peerId) = location, forumPeer == nil {
             let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
             |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
-                self?.forumPeer = peer
-                self?.updateSearchOptions(nil)
+                guard let self else {
+                    return
+                }
+                self.forumPeer = peer
+                // Only the forum's token is new: a topic icon the search opened with stays selected.
+                self.updateSearchOptions(self.searchOptionsValue)
             })
         }
         
@@ -632,7 +611,6 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         self.sharedOpenStoryDisposable.dispose()
         self.recentAppsDisposable?.dispose()
         self.refreshedGlobalPostSearchStateDisposable?.dispose()
-        self.topicIconsDisposable?.dispose()
         
         self.copyProtectionTooltipController?.dismiss()
     }
@@ -667,6 +645,11 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         }
     }
     
+    /// The side list's topic icon tag selection (its tags are in the list's header): the topics with that icon, or all.
+    public func setTopicIconFileId(_ fileId: Int64?) {
+        self.updateSearchOptions(self.currentSearchOptions.withUpdatedTopicIconFileId(fileId))
+    }
+
     private var currentSearchOptions: ChatListSearchOptions {
         return self.searchOptionsValue ?? ChatListSearchOptions(peer: nil, date: nil, folder: nil)
     }
@@ -897,16 +880,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         let isFirstTime = self.validLayout == nil
         self.validLayout = (layout, navigationBarHeight)
         
-        var topInset = navigationBarHeight
-        if let topicIconTagsNode = self.topicIconTagsNode {
-            // Under the search field; the results start below it.
-            let tagsHeight: CGFloat = topicIconTagsNode.fileIds.isEmpty ? 0.0 : ChatListSearchTopicIconTagsNode.height
-            let tagsFrame = CGRect(origin: CGPoint(x: 0.0, y: topInset), size: CGSize(width: layout.size.width, height: ChatListSearchTopicIconTagsNode.height))
-            transition.updateFrame(node: topicIconTagsNode, frame: tagsFrame)
-            topicIconTagsNode.update(size: tagsFrame.size, sideInset: layout.safeInsets.left, theme: self.presentationData.theme)
-            topicIconTagsNode.isHidden = tagsHeight.isZero
-            topInset += tagsHeight
-        }
+        let topInset = navigationBarHeight + self.additionalTopInset
         
         transition.updateFrame(node: self.filterContainerNode, frame: self.filterContainerFrame(layout: layout))
         self.updateFilterContainerNode(layout: layout, transition: transition)

@@ -44,8 +44,8 @@ enum TruthRequest: Equatable {
     case getPinnedDialogs(folderId: Int32)
     /// `inputDialogPeerFolder` entries are left out: the truth server keeps no folders.
     case getPeerDialogs(peers: [TruthPeer])
-    /// A forum's topic-list page (M5c), without a query; `getForumTopics` with a query is not one the truth server
-    /// answers.
+    /// A forum's topic-list page (M5c), without a query or filter; `getForumTopics` with one is not one the truth
+    /// server answers.
     case getForumTopics(peer: TruthPeer, offsetDate: Int32, offsetId: Int32, offsetTopic: Int32, limit: Int32)
     case getForumTopicsByID(peer: TruthPeer, topics: [Int32])
     /// The saved dialogs' page (M5c): the account's without `parentPeer`, a monoforum's with it.
@@ -122,7 +122,7 @@ private enum TruthTL {
     static let getDialogs = Int32(bitPattern: 0xa0f4cb4f)
     static let getPinnedDialogs = Int32(bitPattern: 0xd6b94df2)
     static let getPeerDialogs = Int32(bitPattern: 0xe470bcfd)
-    static let getForumTopics = Int32(bitPattern: 0x3ba47bff)
+    static let getForumTopics = Int32(bitPattern: 0xc68c219a)
     static let getForumTopicsByID = Int32(bitPattern: 0xaf0a4a08)
     static let getSavedDialogs = Int32(bitPattern: 0x1e91fc99)
     static let getSavedDialogsByID = Int32(bitPattern: 0x6f6f9c96)
@@ -461,8 +461,8 @@ private func decodeTruthRequestOrThrow(_ payload: Data) throws -> TruthRequest? 
         guard let peer = try reader.inputPeer() else {
             throw TruthDecodeError(what: "getForumTopics of inputPeerEmpty")
         }
-        if flags & (1 << 0) != 0 {
-            // A search of the topics: not one the truth server answers.
+        if flags & ((1 << 0) | (1 << 1) | (1 << 2)) != 0 {
+            // A search or an icon / closed filter of the topics: not one the truth server answers.
             return nil
         }
         let offsetDate = try reader.int32("offset_date")

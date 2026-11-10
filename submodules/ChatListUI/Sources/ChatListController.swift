@@ -152,6 +152,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     public var interceptPeerSelection: ((EnginePeer.Id, Int64?, EngineMessage.Id?) -> Bool)?
     /// Hosted by the chat side list: compact inline rows, an "All Messages" row, a rounded highlight.
     public let isSideList: Bool
+    /// A forum's side list: its most used topic icons (layer 234's `top_icons`), shown as tags under the header's
+    /// search; empty while unknown or when the forum has none.
+    private(set) var sideListTopicIconFileIds: [Int64] = []
+    /// The selected tag, while the search is open: the search shows the topics with that icon.
+    private(set) var sideListSelectedTopicIconFileId: Int64?
+    private var sideListTopicIconsDisposable: Disposable?
+
     /// True once the list's rows are laid out: the chat side list slides in only then. Loads the controller's node.
     public var listContentsReady: Signal<Bool, NoError> {
         return self.chatListDisplayNode.mainContainerNode.currentItemNode.contentsReady
@@ -349,6 +356,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         super.init(context: context, navigationBarPresentationData: nil)
         
         self.accessoryPanelContainer = ASDisplayNode()
+        self.updateSideListTopicIcons()
         
         self.tabBarItemContextActionType = .always
         self.automaticallyControlPresentationContextLayout = false
@@ -869,6 +877,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     
     deinit {
         self.openMessageFromSearchDisposable.dispose()
+        self.sideListTopicIconsDisposable?.dispose()
         self.badgeDisposable?.dispose()
         self.badgeIconDisposable?.dispose()
         self.passcodeLockTooltipDisposable.dispose()
@@ -2482,6 +2491,9 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     
     override public func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // The server's top icons follow the forum's topics (cached there for up to five minutes): fetched again on
+        // every open of the side list.
+        self.updateSideListTopicIcons()
                 
         if self.powerSavingMonitoringDisposable == nil {
             self.powerSavingMonitoringDisposable = (self.context.sharedContext.automaticMediaDownloadSettings
@@ -4811,6 +4823,44 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
     
     public private(set) var isSearchActive: Bool = false
+
+    private func updateSideListTopicIcons() {
+        guard self.isSideList, case let .forum(peerId) = self.location else {
+            return
+        }
+        self.sideListTopicIconsDisposable?.dispose()
+        // The first page without a query, filter or offset is the one that carries the forum's top icons.
+        self.sideListTopicIconsDisposable = (self.context.engine.messages.requestForumTopics(peerId: peerId, limit: 20)
+        |> map { page -> [Int64] in
+            return page.topIconEmojiIds ?? []
+        }
+        |> `catch` { _ -> Signal<[Int64], NoError> in
+            return .single([])
+        }
+        |> deliverOnMainQueue).startStrict(next: { [weak self] fileIds in
+            guard let self, self.sideListTopicIconFileIds != fileIds else {
+                return
+            }
+            self.sideListTopicIconFileIds = fileIds
+            self.requestLayout(transition: .animated(duration: 0.3, curve: .spring))
+        })
+    }
+
+    /// A tag under the side list's search field. Closed, the search opens filtered by its icon, without the keyboard; open,
+    /// the tap selects the icon, or shows all topics again if it was selected.
+    func sideListTopicIconTagTapped(_ fileId: Int64) {
+        if let searchContentNode = self.chatListDisplayNode.searchDisplayController?.contentNode as? ChatListSearchContainerNode {
+            self.sideListSelectedTopicIconFileId = self.sideListSelectedTopicIconFileId == fileId ? nil : fileId
+            searchContentNode.setTopicIconFileId(self.sideListSelectedTopicIconFileId)
+            self.requestLayout(transition: .immediate)
+            return
+        }
+        if self.isSearchActive {
+            return
+        }
+        self.sideListSelectedTopicIconFileId = fileId
+        self.activateSearch(filter: .topics, query: nil)
+    }
     
     public func activateSearch(filter: ChatListSearchFilter, query: String? = nil) {
         var searchContentNode: NavigationBarSearchContentNode?
@@ -4859,11 +4909,20 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 do {
                     // The chat side list searches one chat: no global tabs.
                     let displaySearchFilters = !self.isSideList
+                    // A forum's search shows the forum as a token in its field: known now, it is there as the field
+                    // appears, rather than popping in once the search has looked it up.
+                    var forumPeer: EnginePeer?
+                    if case let .forum(peerId) = self.location {
+                        forumPeer = await self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)).get()
+                    }
+                    // Opened from a topic icon tag, the search shows its topics rather than ask for a query (the
+                    // search's node takes the pending tag as it is made).
+                    let focusesInput = filter != .downloads && self.sideListSelectedTopicIconFileId == nil
                     
-                    if let filterContainerNodeAndActivate = await self.chatListDisplayNode.activateSearch(placeholderNode: searchContentNode?.placeholderNode, displaySearchFilters: displaySearchFilters, hasDownloads: self.hasDownloads, initialFilter: filter, navigationController: self.navigationController as? NavigationController, searchBarIsExternal: false) {
+                    if let filterContainerNodeAndActivate = await self.chatListDisplayNode.activateSearch(placeholderNode: searchContentNode?.placeholderNode, displaySearchFilters: displaySearchFilters, forumPeer: forumPeer, hasDownloads: self.hasDownloads, initialFilter: filter, navigationController: self.navigationController as? NavigationController, searchBarIsExternal: false) {
                         let activate = filterContainerNodeAndActivate
                         
-                        activate(filter != .downloads)
+                        activate(focusesInput)
                         
                         if let searchContentNode = self.chatListDisplayNode.searchDisplayController?.contentNode as? ChatListSearchContainerNode {
                             searchContentNode.search(filter: filter, query: query)
@@ -4901,6 +4960,8 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
             return
         }
         self.previousSearchToggleTimestamp = currentTimestamp
+        // The tags show no selection out of the search.
+        self.sideListSelectedTopicIconFileId = nil
         
         var completion: (() -> Void)?
         

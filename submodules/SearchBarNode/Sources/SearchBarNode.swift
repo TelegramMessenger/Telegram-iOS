@@ -507,8 +507,8 @@ private class SearchBarTextField: UITextField, UIScrollViewDelegate {
             } else if self.tokensWidth != previousTokensWidth {
                 scrollView.contentOffset = CGPoint(x: -leftOffset, y: 0.0)
             }
-            self.updateTokenContainerPosition(transition: transition)
         }
+        self.updateTokenContainerPosition(transition: transition)
     }
     
     fileprivate var tokensWidth: CGFloat = 0.0
@@ -618,6 +618,10 @@ private class SearchBarTextField: UITextField, UIScrollViewDelegate {
     private func updateTokenContainerPosition(transition: ContainedViewLayoutTransition = .immediate) {
         if let scrollView = self.scrollView {
             transition.updateFrame(node: self.tokenContainerNode, frame: CGRect(origin: CGPoint(x: -scrollView.contentOffset.x - scrollView.contentInset.left, y: 0.0), size: self.tokenContainerNode.frame.size))
+        } else if !self.tokens.isEmpty {
+            // Not editing (a search opened without the keyboard): no field editor scrolls the tokens back by the
+            // 8pt they start left of the container, so the first one was clipped by the field's edge.
+            transition.updateFrame(node: self.tokenContainerNode, frame: CGRect(origin: CGPoint(x: 8.0, y: 0.0), size: self.tokenContainerNode.frame.size))
         }
     }
         
@@ -915,6 +919,9 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
     private let cancelButton: HighlightableButtonNode
     
     private var takenSearchPlaceholderContentView: SearchBarPlaceholderContentView?
+    /// When the field's move in from its placeholder (`animateIn`) ends: a relayout before then follows that motion,
+    /// rather than snap the placeholder's text to its place while its icon is still on the way.
+    private var animateInEndTimestamp: Double?
     
     public var placeholderString: NSAttributedString? {
         get {
@@ -930,10 +937,24 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         get {
             return self.textField.tokens
         } set {
+            let previous = self.textField.tokens
+            if previous.count == newValue.count && zip(previous, newValue).allSatisfy({ $0.id == $1.id && $0.title == $1.title && $0.permanent == $1.permanent && $0.peer?.0.id == $1.peer?.0.id }) {
+                // The same tokens again (a search re-applies its options): nothing moves.
+                return
+            }
             self.textField.tokens = newValue
             self.updateIsEmpty(animated: true)
             if let (boundingSize, leftInset, rightInset) = self.validLayout {
-                self.updateLayout(boundingSize: boundingSize, leftInset: leftInset, rightInset: rightInset, transition: .immediate)
+                var transition: ContainedViewLayoutTransition = .immediate
+                if let animateInEndTimestamp = self.animateInEndTimestamp {
+                    let remaining = animateInEndTimestamp - CACurrentMediaTime()
+                    if remaining > 0.0 {
+                        transition = .animated(duration: remaining, curve: .spring)
+                    } else {
+                        self.animateInEndTimestamp = nil
+                    }
+                }
+                self.updateLayout(boundingSize: boundingSize, leftInset: leftInset, rightInset: rightInset, transition: transition)
             }
         }
     }
@@ -1320,6 +1341,7 @@ public class SearchBarNode: ASDisplayNode, UITextFieldDelegate {
         let sourceFrame = node.view.convert(node.bounds, to: self.view)
         let targetFrame = CGRect(origin: CGPoint(x: leftInset + 16.0, y: 0.0), size: CGSize(width: max(0.0, boundingSize.width - 16.0 * 2.0 - leftInset - rightInset), height: 44.0))
         let transition: ContainedViewLayoutTransition = .animated(duration: duration, curve: timingFunction == kCAMediaTimingFunctionSpring ? .spring : .easeInOut)
+        self.animateInEndTimestamp = CACurrentMediaTime() + duration
         takenSearchPlaceholderContentView.frame = sourceFrame
         let backgroundView = node.backgroundView
         let sourceBackgroundFrame = backgroundView.convert(backgroundView.bounds, to: self.view)

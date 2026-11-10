@@ -7,7 +7,7 @@ import TelegramApi
 
 private let getSavedDialogs = "messages.getSavedDialogs"
 private let getSavedDialogsByID = "messages.getSavedDialogsByID"
-private let getForumTopics = "messages.getForumTopicsLegacy"
+private let getForumTopics = "messages.getForumTopics"
 
 /// The core path's topic lists (M5c): the holes the views show go to the topic lists' machine
 /// (`AccountStateManager.showTopicListHoles`, which `managedForumTopicListHoles` calls on the core path), which fills them

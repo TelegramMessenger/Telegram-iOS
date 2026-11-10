@@ -649,7 +649,7 @@ final class TruthSessionTests: XCTestCase {
         driver.run([.createTopic(.channel(305)), .saveMessage, .deliverPushes, .openTopicList(.channel(305)), .openTopicList(.selfUser)])
         driver.converge()
         XCTAssertEqual(driver.compare(), [])
-        XCTAssertTrue(driver.server.requestNames.contains("messages.getForumTopicsLegacy"), "\(driver.server.requestNames)")
+        XCTAssertTrue(driver.server.requestNames.contains("messages.getForumTopics"), "\(driver.server.requestNames)")
         XCTAssertTrue(driver.server.requestNames.contains("messages.getSavedDialogs"), "\(driver.server.requestNames)")
         let forum = TruthPeer.channel(305).peerId
         let topic = try XCTUnwrap(world.rankedTopics(.channel(305)).first)

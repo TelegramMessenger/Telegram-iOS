@@ -77,16 +77,7 @@ final class ForumTopicsPageTests: XCTestCase {
         XCTAssertNil(forumTopicsPage(result: parsed, accountPeerId: self.accountPeerId, peerId: self.peerId, offset: offset).nextOffset)
     }
 
-    func testTopIconsAndLegacyResponseCompatibility() throws {
-        let legacyRequest = Api.functions.messages.getForumTopicsLegacy(flags: 0, peer: .inputPeerSelf, q: nil, offsetDate: 0, offsetId: 0, offsetTopic: 0, limit: 20)
-        XCTAssertEqual(BufferReader(legacyRequest.1).readInt32(), Int32(bitPattern: 0x3ba47bff))
-        let legacy = Api.messages.ForumTopics.forumTopicsLegacy(.init(flags: 0, count: 2, topics: [], messages: [], chats: [], users: [], pts: 1))
-        let legacyBytes = Buffer()
-        Api.serializeObject(legacy, buffer: legacyBytes, boxed: true)
-        XCTAssertEqual(BufferReader(legacyBytes).readInt32(), Int32(bitPattern: 0x367617d3))
-        let legacyResult = try XCTUnwrap(legacyRequest.2.parse(legacyBytes))
-        XCTAssertNil(legacyResult.payload.topIcons)
-
+    func testTopIcons() throws {
         let newRequest = forumTopicsPageRequest(peer: .inputPeerSelf, query: nil, iconEmojiId: nil, isClosed: nil, offset: nil, limit: 20)
         let iconLists: [[Int64]] = [[], [999, 777]]
         for icons in iconLists {
@@ -105,7 +96,6 @@ final class ForumTopicsPageTests: XCTestCase {
 
             let parsed = try XCTUnwrap(newRequest.2.parse(bytes))
             XCTAssertEqual(parsed.payload.topIcons, icons)
-            XCTAssertNotNil(legacyRequest.2.parse(bytes))
             let result = forumTopicsPage(result: parsed, accountPeerId: self.accountPeerId, peerId: self.peerId, offset: nil)
             XCTAssertEqual(result.totalCount, 2)
             XCTAssertEqual(result.topIconEmojiIds, icons)

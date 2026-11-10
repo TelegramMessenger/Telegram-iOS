@@ -443,7 +443,7 @@ func truthAnswer(_ request: TruthRequest, world: TruthWorld, limits: TruthLimits
                 entries.append(.forumTopicDeleted(.init(id: topic)))
             }
         }
-        return Api.messages.ForumTopics.forumTopicsLegacy(.init(flags: 0, count: Int32(entries.count), topics: entries, messages: tops, chats: TruthApi.chats(world), users: TruthApi.users(world), pts: truthForumPts(peer, world: world)))
+        return Api.messages.ForumTopics.forumTopics(.init(flags: 0, topIcons: nil, count: Int32(entries.count), topics: entries, messages: tops, chats: TruthApi.chats(world), users: TruthApi.users(world), pts: truthForumPts(peer, world: world)))
     case let .getSavedDialogs(parentPeer, offsetDate, offsetId, _, limit):
         // The account's saved messages', or a monoforum's (`parentPeer`, decision 8; any other parent is refused by
         // `truthError`): the monoforum's as `monoForumDialog`.
@@ -657,7 +657,7 @@ private func truthForumTopics(_ peer: TruthPeer, offsetDate: Int32, offsetId: In
     if case let .channel(forumId) = peer {
         topics = page.map { TruthApi.forumTopic(forumId, $0.topic, top: $0.top, world: world) }
     }
-    return .forumTopicsLegacy(.init(flags: 0, count: Int32(ordered.count), topics: topics, messages: page.map { TruthApi.message($0.top) }, chats: TruthApi.chats(world), users: TruthApi.users(world), pts: truthForumPts(peer, world: world)))
+    return .forumTopics(.init(flags: 0, topIcons: nil, count: Int32(ordered.count), topics: topics, messages: page.map { TruthApi.message($0.top) }, chats: TruthApi.chats(world), users: TruthApi.users(world), pts: truthForumPts(peer, world: world)))
 }
 
 /// `getHistory`: the chat's messages inside `minId < id < maxId` (a 0 bound is no bound), newest first; the window

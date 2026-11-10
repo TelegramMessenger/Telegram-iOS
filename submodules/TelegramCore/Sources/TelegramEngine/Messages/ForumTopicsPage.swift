@@ -42,8 +42,6 @@ extension Api.messages.ForumTopics {
         switch self {
         case let .forumTopics(data):
             return (data.flags, data.count, data.topics, data.messages, data.chats, data.users, data.pts, data.topIcons)
-        case let .forumTopicsLegacy(data):
-            return (data.flags, data.count, data.topics, data.messages, data.chats, data.users, data.pts, nil)
         }
     }
 }

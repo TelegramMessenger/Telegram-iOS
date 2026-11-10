@@ -1471,7 +1471,7 @@ public struct ChatListSearchOptions {
     let peer: (EnginePeer.Id, Bool, String)?
     let date: (Int32?, Int32, String)?
     let folder: (Int32, String)?
-    /// A forum's topic icon (`ChatListSearchTopicIconTagsNode`): only the topics with it, with or without a query.
+    /// A forum's topic icon (`ChatListTopicIconTagsComponent`): only the topics with it, with or without a query.
     let topicIconFileId: Int64?
 
     init(peer: (EnginePeer.Id, Bool, String)?, date: (Int32?, Int32, String)?, folder: (Int32, String)?, topicIconFileId: Int64? = nil) {
@@ -2987,10 +2987,8 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
             let foundThreads: Signal<[EngineChatList.Item], NoError>
             if case let .forum(peerId) = location, (key == .topics || key == .chats), let topicIconFileId = options?.topicIconFileId {
                 // The server filters by icon (layer 234), with the query if there is one; the local list would only
-                // show the topics loaded so far.
-                let localItems: [EngineChatList.Item] = []
-                foundThreads = .single(localItems)
-                |> then(context.engine.messages.searchForumTopics(peerId: peerId, query: cleanFinalQuery.isEmpty ? nil : cleanFinalQuery, iconEmojiId: topicIconFileId))
+                // show the topics loaded so far. No empty first value: it would flash "no results" until the answer.
+                foundThreads = context.engine.messages.searchForumTopics(peerId: peerId, query: cleanFinalQuery.isEmpty ? nil : cleanFinalQuery, iconEmojiId: topicIconFileId)
             } else if case let .forum(peerId) = location, (key == .topics || key == .chats) {
                 foundThreads = chatListViewForLocation(chatListLocation: location, location: .initial(count: 1000, filter: nil), account: context.account, shouldLoadCanMessagePeer: true)
                 |> map { view -> [EngineChatList.Item] in
