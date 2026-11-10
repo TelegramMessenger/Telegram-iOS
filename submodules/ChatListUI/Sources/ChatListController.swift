@@ -5569,6 +5569,17 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     }
     
     func deletePeerChat(peerId: PeerId, joined: Bool) {
+        switch chatListRowDeletion(location: self.location, accountPeerId: self.context.account.peerId) {
+        case .peerChat:
+            break
+        case .savedMessagesSubChat:
+            self.deleteSubChat(parentPeerId: self.context.account.peerId, peerId: peerId, isSavedMessages: true)
+            return
+        case let .monoforumSubChat(monoforumPeerId):
+            self.deleteSubChat(parentPeerId: monoforumPeerId, peerId: peerId, isSavedMessages: false)
+            return
+        }
+
         let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.RenderedPeer(id: peerId))
         |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
             guard let strongSelf = self, let peer = peer, let chatPeer = peer.peers[peer.peerId], let mainPeer = peer.chatOrMonoforumMainPeer else {
@@ -5904,6 +5915,92 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         self.present(alertScreen, in: .window(.root))
     }
     
+    /// Deletes a row of a sub-chat list: `peerId` is the sub-chat's peer, a sub-chat of `parentPeerId`.
+    private func deleteSubChat(parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, isSavedMessages: Bool) {
+        let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+        |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
+            guard let self, let peer else {
+                return
+            }
+            self.view.window?.endEditing(true)
+
+            let actions: [AlertScreen.Action] = [
+                AlertScreen.Action(title: self.presentationData.strings.Common_Delete, type: .destructive, action: { [weak self] in
+                    self?.scheduleSubChatRemoval(parentPeerId: parentPeerId, peerId: peerId, isSavedMessages: isSavedMessages)
+                }),
+                AlertScreen.Action(title: self.presentationData.strings.Common_Cancel)
+            ]
+            self.present(deleteChatPeerAlertScreen(context: self.context, peer: peer, chatPeer: peer, action: isSavedMessages ? .deleteSavedPeer : .delete, actions: actions), in: .window(.root))
+        })
+    }
+
+    private func scheduleSubChatRemoval(parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, isSavedMessages: Bool) {
+        self.forEachController({ controller in
+            if let controller = controller as? UndoOverlayController {
+                controller.dismissWithCommitActionAndReplacementAnimation()
+            }
+            return true
+        })
+
+        let itemId = ChatListNodeState.ItemId(peerId: peerId, threadId: nil)
+        self.chatListDisplayNode.effectiveContainerNode.currentItemNode.setCurrentRemovingItemId(itemId)
+        self.chatListDisplayNode.effectiveContainerNode.updateState({ state in
+            var state = state
+            state.pendingRemovalItemIds.insert(itemId)
+            return state
+        })
+        self.chatListDisplayNode.effectiveContainerNode.currentItemNode.setCurrentRemovingItemId(nil)
+
+        let statusText = isSavedMessages ? self.presentationData.strings.SavedMessages_SubChatDeleted : self.presentationData.strings.Undo_ChatDeleted
+
+        self.present(UndoOverlayController(presentationData: self.context.sharedContext.currentPresentationData.with { $0 }, content: .removedChat(context: self.context, title: NSAttributedString(string: statusText), text: nil), elevatedLayout: false, animateInAsReplacement: true, action: { [weak self] value in
+            guard let self else {
+                return false
+            }
+            if value == .commit {
+                self.chatListDisplayNode.effectiveContainerNode.currentItemNode.setCurrentRemovingItemId(itemId)
+
+                let removal: Signal<Never, NoError>
+                if isSavedMessages {
+                    // As the Saved Messages pane of the profile deletes a sub-chat (`PeerInfoChatListPaneNode`).
+                    removal = self.context.engine.messages.clearHistoryInteractively(peerId: parentPeerId, threadId: peerId.toInt64(), type: .forLocalPeer)
+                    |> ignoreValues
+                } else {
+                    // As the chat deletes a channel's direct messages with a user (`openDeleteMonoforumPeer`).
+                    removal = self.context.engine.peers.removeForumChannelThread(id: parentPeerId, threadId: peerId.toInt64())
+                }
+                let _ = removal.startStandalone(completed: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.chatListDisplayNode.effectiveContainerNode.updateState({ state in
+                        var state = state
+                        state.pendingRemovalItemIds.remove(itemId)
+                        return state
+                    })
+                    self.chatListDisplayNode.effectiveContainerNode.currentItemNode.setCurrentRemovingItemId(nil)
+                })
+
+                self.chatListDisplayNode.effectiveContainerNode.updateState({ state in
+                    var state = state
+                    state.selectedPeerIds.remove(peerId)
+                    return state
+                })
+                return true
+            } else if value == .undo {
+                self.chatListDisplayNode.effectiveContainerNode.currentItemNode.setCurrentRemovingItemId(itemId)
+                self.chatListDisplayNode.effectiveContainerNode.updateState({ state in
+                    var state = state
+                    state.pendingRemovalItemIds.remove(itemId)
+                    return state
+                })
+                self.chatListDisplayNode.effectiveContainerNode.currentItemNode.setCurrentRemovingItemId(nil)
+                return true
+            }
+            return false
+        }), in: .current)
+    }
+
     func selectPeerThread(peerId: EnginePeer.Id, threadId: Int64) {
         self.chatListDisplayNode.effectiveContainerNode.updateState({ state in
             var state = state
