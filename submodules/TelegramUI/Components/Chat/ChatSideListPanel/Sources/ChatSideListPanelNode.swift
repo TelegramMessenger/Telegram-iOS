@@ -56,6 +56,15 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     private var newTopicButton: SolidRoundedButtonNode?
 
     public private(set) var openFraction: CGFloat = 0.0
+    /// The owner moves the panel under a finger (the drag from the chat's right edge), which may bring it back out
+    /// from the closed position: the list stays in the window until the owner clears this as the drag ends.
+    public var isMovedByOwnerDrag = false {
+        didSet {
+            if oldValue, !self.isMovedByOwnerDrag {
+                self.listWindowPresence?.moveCompleted()
+            }
+        }
+    }
     public private(set) var isDocked = false
     /// Docked over the chat rather than beside it (`narrowsChat`).
     public private(set) var coversChat = false
@@ -320,7 +329,10 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
             guard let self else {
                 return
             }
-            // Not while a drag of the list reaches the closed position: the finger may bring it back out.
+            // Not while a drag reaches the closed position: the finger may bring the list back out.
+            if self.isMovedByOwnerDrag {
+                return
+            }
             if let panRecognizer = self.panRecognizer, panRecognizer.state == .began || panRecognizer.state == .changed {
                 return
             }
