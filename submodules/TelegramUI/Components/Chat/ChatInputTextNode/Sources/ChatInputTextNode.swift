@@ -1631,80 +1631,7 @@ public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate,
     }
     
     override public func caretRect(for position: UITextPosition) -> CGRect {
-        let rect = super.caretRect(for: position)
-        let offset = self.offset(from: self.beginningOfDocument, to: position)
-        if let collapsedQuoteRect = self.caretRectBesideCollapsedQuote(at: offset, proposedRect: rect) {
-            return collapsedQuoteRect
-        }
-        if let blockLineRect = self.caretRectWithoutParagraphSpacing(at: offset, proposedRect: rect) {
-            return blockLineRect
-        }
-        return rect
-    }
-    
-    /// The layout manager's delegate puts 8pt of paragraph spacing above a block quote's or code block's first
-    /// line and below its last (`paragraphSpacingBeforeGlyphAt` / `AfterGlyphAt`). TextKit 1 makes that spacing
-    /// part of the line fragment, and UIKit's caret spans the whole fragment, so a caret on such a line was the
-    /// spacing taller than on the block's other lines. This drops the spacing from the caret: the line's used
-    /// rect is the fragment without it.
-    private func caretRectWithoutParagraphSpacing(at offset: Int, proposedRect: CGRect) -> CGRect? {
-        let textStorage = self.textStorage
-        let layoutManager = self.layoutManager
-        for characterIndex in [offset, offset - 1] {
-            guard characterIndex >= 0 && characterIndex < textStorage.length else {
-                continue
-            }
-            let glyphIndex = layoutManager.glyphIndexForCharacter(at: characterIndex)
-            let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil).offsetBy(dx: 0.0, dy: self.textContainerInset.top)
-            // The caret is on the line of one of its neighbours; the other may be on the previous or next line.
-            guard lineRect.minY <= proposedRect.midY && proposedRect.midY <= lineRect.maxY else {
-                continue
-            }
-            let usedRect = layoutManager.lineFragmentUsedRect(forGlyphAt: glyphIndex, effectiveRange: nil).offsetBy(dx: 0.0, dy: self.textContainerInset.top)
-            let scale = self.traitCollection.displayScale > 0.0 ? self.traitCollection.displayScale : 1.0
-            let spacingAbove = max(0.0, ((usedRect.minY - lineRect.minY) * scale).rounded() / scale)
-            let spacingBelow = max(0.0, ((lineRect.maxY - usedRect.maxY) * scale).rounded() / scale)
-            if spacingAbove == 0.0 && spacingBelow == 0.0 {
-                return nil
-            }
-            let height = proposedRect.height - spacingAbove - spacingBelow
-            guard height >= 1.0 else {
-                return nil
-            }
-            return CGRect(x: proposedRect.minX, y: proposedRect.minY + spacingAbove, width: proposedRect.width, height: height)
-        }
-        return nil
-    }
-    
-    /// A collapsed quote is one attachment character as tall as its whole preview, standing on the baseline,
-    /// and UIKit gives a caret beside it the height of that line. This is the caret of a line of plain text in
-    /// the same font (its ascender to its descender) at the bottom of the quote's line, which ends at the
-    /// baseline when the attachment is taller than the font: UIKit draws a plain line's caret from the line's
-    /// top, rounded, minus 1 to its bottom, rounded up, plus 1 (measured).
-    private func caretRectBesideCollapsedQuote(at offset: Int, proposedRect: CGRect) -> CGRect? {
-        let textStorage = self.textStorage
-        let layoutManager = self.layoutManager
-        for characterIndex in [offset - 1, offset] {
-            guard characterIndex >= 0 && characterIndex < textStorage.length else {
-                continue
-            }
-            guard textStorage.attribute(.attachment, at: characterIndex, effectiveRange: nil) is ChatInputTextCollapsedQuoteAttachment else {
-                continue
-            }
-            let glyphIndex = layoutManager.glyphIndexForCharacter(at: characterIndex)
-            let lineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphIndex, effectiveRange: nil).offsetBy(dx: 0.0, dy: self.textContainerInset.top)
-            // A caret UIKit put on another line (the one after the quote) is already a plain one.
-            guard lineRect.minY <= proposedRect.midY && proposedRect.midY <= lineRect.maxY else {
-                continue
-            }
-            let font = (textStorage.attribute(.font, at: characterIndex, effectiveRange: nil) as? UIFont) ?? (self.typingAttributes[.font] as? UIFont) ?? UIFont.systemFont(ofSize: 17.0)
-            let baseline = lineRect.minY + layoutManager.location(forGlyphAt: glyphIndex).y
-            let lineBottom = min(baseline - font.descender, lineRect.maxY)
-            let minY = (lineBottom - (font.ascender - font.descender)).rounded() - 1.0
-            let maxY = ceil(lineBottom) + 1.0
-            return CGRect(x: proposedRect.minX, y: minY, width: proposedRect.width, height: maxY - minY)
-        }
-        return nil
+        return super.caretRect(for: position)
     }
     
     override public func selectionRects(for range: UITextRange) -> [UITextSelectionRect] {
@@ -1725,18 +1652,16 @@ public final class ChatInputTextView: ChatInputTextViewImpl, UITextViewDelegate,
     }
 }
 
-// An empty image only where there is no app bundle to load from (a unit test process), so a test can lay out
-// a quote; the app's bundle always has these.
 private let quoteIcon: UIImage = {
-    return UIImage(bundleImageName: "Chat/Message/ReplyQuoteIcon")?.precomposed().withRenderingMode(.alwaysTemplate) ?? UIImage()
+    return UIImage(bundleImageName: "Chat/Message/ReplyQuoteIcon")!.precomposed().withRenderingMode(.alwaysTemplate)
 }()
 
 private let quoteCollapseImage: UIImage = {
-    return UIImage(bundleImageName: "Media Gallery/Minimize")?.precomposed().withRenderingMode(.alwaysTemplate) ?? UIImage()
+    return UIImage(bundleImageName: "Media Gallery/Minimize")!.precomposed().withRenderingMode(.alwaysTemplate)
 }()
 
 private let quoteExpandImage: UIImage = {
-    return UIImage(bundleImageName: "Media Gallery/Fullscreen")?.precomposed().withRenderingMode(.alwaysTemplate) ?? UIImage()
+    return UIImage(bundleImageName: "Media Gallery/Fullscreen")!.precomposed().withRenderingMode(.alwaysTemplate)
 }()
 
 private final class QuoteBackgroundView: UIView {
