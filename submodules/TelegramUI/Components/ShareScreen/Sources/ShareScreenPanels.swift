@@ -294,6 +294,8 @@ final class BottomPanelComponent: Component {
                     alwaysDarkWhenHasText: false,
                     useGrayBackground: false,
                     displayGiftSendButton: component.inlineSendButton,
+                    // Sending is the Send button's (and ⌘Return's); the keyboard's Return types a new line.
+                    returnKeyInsertsNewline: true,
                     resetInputContents: nil,
                     nextInputMode: { [weak self] _ in return self?.isEmoji == true ? .text : .emoji },
                     areVoiceMessagesAvailable: false,
