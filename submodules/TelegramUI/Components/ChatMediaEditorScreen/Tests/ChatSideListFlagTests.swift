@@ -172,6 +172,28 @@ final class ChatSideListFlagTests: XCTestCase {
         XCTAssertFalse(chatSideListLeavesThreadOnRemoval(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: threadId, removedParentPeerId: self.accountPeerId, removedThreadId: threadId))
     }
 
+    // Undoing it returns there, unless the chat has moved on to another thread.
+    func testUndoingTheRemovalOfTheLeftThreadReturnsToIt() {
+        let threadId = self.otherUserPeerId.toInt64()
+        XCTAssertTrue(chatSideListReturnsToThreadOnUndo(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: nil, leftThreadId: threadId, undoneParentPeerId: self.channelPeerId, undoneThreadId: threadId))
+    }
+
+    func testUndoingAfterMovingOnStays() {
+        let threadId = self.otherUserPeerId.toInt64()
+        XCTAssertFalse(chatSideListReturnsToThreadOnUndo(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: self.botPeerId.toInt64(), leftThreadId: threadId, undoneParentPeerId: self.channelPeerId, undoneThreadId: threadId))
+    }
+
+    func testUndoingARemovalThatLeftNothingStays() {
+        let threadId = self.otherUserPeerId.toInt64()
+        XCTAssertFalse(chatSideListReturnsToThreadOnUndo(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: nil, leftThreadId: nil, undoneParentPeerId: self.channelPeerId, undoneThreadId: threadId))
+        XCTAssertFalse(chatSideListReturnsToThreadOnUndo(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: nil, leftThreadId: self.botPeerId.toInt64(), undoneParentPeerId: self.channelPeerId, undoneThreadId: threadId))
+    }
+
+    func testUndoingInAnotherParentStays() {
+        let threadId = self.otherUserPeerId.toInt64()
+        XCTAssertFalse(chatSideListReturnsToThreadOnUndo(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: nil, leftThreadId: threadId, undoneParentPeerId: self.accountPeerId, undoneThreadId: threadId))
+    }
+
     func testForumLocationIsUnchanged() {
         let value = chatSideListResolvedSelection(location: .forum(peerId: self.botPeerId), peerId: self.botPeerId, threadId: 3, isListRow: true)
         XCTAssertEqual(value.peerId, self.botPeerId)

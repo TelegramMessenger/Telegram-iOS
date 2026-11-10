@@ -167,14 +167,11 @@ extension ChatControllerImpl {
                 }
             }
             listController.subChatRemovalUndone = { [weak self] parentPeerId, threadId in
-                guard let self, parentPeerId == kind.parentPeerId, threadLeftForRemoval == threadId else {
+                guard let self, chatSideListReturnsToThreadOnUndo(kind: kind, currentThreadId: self.chatLocation.threadId, leftThreadId: threadLeftForRemoval, undoneParentPeerId: parentPeerId, undoneThreadId: threadId) else {
                     return
                 }
                 threadLeftForRemoval = nil
-                // Unless the chat has moved on since.
-                if self.chatLocation.threadId == nil {
-                    self.updateChatLocationThread(threadId: threadId)
-                }
+                self.updateChatLocationThread(threadId: threadId)
             }
             panel.newTopic = { [weak self] in
                 guard let self else {
