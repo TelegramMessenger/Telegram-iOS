@@ -17,17 +17,20 @@ final class ItemListRevealRemovalTests: XCTestCase {
     }
 
     private let size = CGSize(width: 390.0, height: 76.0)
+    private let read = ItemListRevealOption(key: 0, title: "Read", icon: .none, color: .gray, iconColor: .white, textColor: .white)
+    private let pin = ItemListRevealOption(key: 1, title: "Pin", icon: .none, color: .green, iconColor: .white, textColor: .white)
 
-    private func openRow() -> RowNode {
+    // An open row whose left options are Read (the primary, the one a fill expands) and Pin, after `delivered` was
+    // chosen; the row stays open after it, as Read's does in a chat list.
+    private func openRow(delivered: ItemListRevealOption? = nil) -> RowNode {
         let node = RowNode(layerBacked: false, rotated: false, seeThrough: false)
         let _ = node.view
         node.revealHierarchyEntered()
-        let read = ItemListRevealOption(key: 0, title: "Read", icon: .none, color: .gray, iconColor: .white, textColor: .white)
-        let pin = ItemListRevealOption(key: 1, title: "Pin", icon: .none, color: .green, iconColor: .white, textColor: .white)
-        node.setRevealOptions((left: [read, pin], right: []), enableAnimations: false)
+        node.setRevealOptions((left: [self.read, self.pin], right: []), enableAnimations: false)
         node.updateLayout(size: self.size, leftInset: 0.0, rightInset: 0.0)
         node.updateRevealOffsetInternal(offset: 120.0, transition: .immediate)
         node.advanceRevealAnimations(by: 0.0)
+        node.deliverRevealOption(delivered ?? self.read, animated: true)
         XCTAssertTrue(node.isRevealOptionsActive)
         XCTAssertEqual(node.revealOffset, 120.0, accuracy: 0.5)
         return node
@@ -84,6 +87,40 @@ final class ItemListRevealRemovalTests: XCTestCase {
             other.advanceRevealAnimations(by: 1.0 / 60.0)
         }
         XCTAssertGreaterThan(other.revealOffset, self.size.width)
+    }
+
+    // Only the option the fill shows may sweep the row out: another one (Mute, with Archive or Delete as the primary)
+    // would read as that action. Such a row stays open while the host fades it.
+    func testRowRemovedAfterAnotherOptionDoesNotFill() {
+        let node = self.openRow(delivered: self.pin)
+
+        node.revealHierarchyExited()
+        XCTAssertFalse(node.animateRevealOptionsOutForRemoval())
+        node.revealHierarchyEntered()
+        self.turnMainQueue()
+
+        XCTAssertTrue(node.isRevealOptionsActive)
+        XCTAssertEqual(node.revealOffset, 120.0, accuracy: 0.5)
+    }
+
+    // A row closing when the list removes it keeps closing instead of snapping shut.
+    func testRowClosingWhenRemovedKeepsClosing() {
+        let node = self.openRow()
+        node.setRevealOptionsOpened(false, animated: true)
+        node.advanceRevealAnimations(by: 1.0 / 60.0)
+        let closingOffset = node.revealOffset
+        XCTAssertGreaterThan(closingOffset, 1.0)
+
+        node.revealHierarchyExited()
+        XCTAssertFalse(node.animateRevealOptionsOutForRemoval())
+        node.revealHierarchyEntered()
+        self.turnMainQueue()
+
+        XCTAssertEqual(node.revealOffset, closingOffset, accuracy: 0.5)
+        for _ in 0 ..< 120 {
+            node.advanceRevealAnimations(by: 1.0 / 60.0)
+        }
+        XCTAssertEqual(node.revealOffset, 0.0, accuracy: 0.5)
     }
 
     func testRowThatLeavesTheHierarchyForGoodCloses() {

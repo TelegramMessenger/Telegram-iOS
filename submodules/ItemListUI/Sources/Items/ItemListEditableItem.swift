@@ -76,6 +76,7 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
     private var suppressGestureEvents = false
     private var deliveringAction = false
     private var holdsRevealOptionsUntilClosed = false
+    private var deliveredRevealOptionKey: Int32?
     private var lastSurfaceProgress: CGFloat = 0
     public private(set) var revealOffset: CGFloat = 0.0
     public private(set) var isRevealOptionsActive: Bool = false
@@ -393,14 +394,17 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
 
     func revealHierarchyExited() {
         self.isInRevealHierarchy = false
-        // The list reinserts a row it is removing, which must not cut the row's fill short, nor close an open row before
-        // it leaves (`animateRevealOptionsOutForRemoval`). The host still hears of the close now: the row may be gone
-        // before its animation ends, and undoing its removal would bring it back open.
+        // ListView takes a row it is removing out of the hierarchy and puts it back at once to animate the removal
+        // (`.Remove`, then `.InsertDisappearingPlaceholder`), which must not cut the row's fill short, nor snap an open or
+        // closing row shut before it leaves (`animateRevealOptionsOutForRemoval`). The host still hears of the close
+        // now: the row may be gone before its animation ends, and undoing its removal would bring it back open.
         if self.motion.state == .filling {
             self.revealOptionsInteractivelyClosed()
-        } else if self.isRevealOptionsActive && self.motion.wantsOpen {
-            self.revealOptionsInteractivelyClosed()
-            // The list puts the row back within the same turn of the main queue; one that is still out then closes.
+        } else if self.isRevealOptionsActive {
+            if self.motion.wantsOpen {
+                self.revealOptionsInteractivelyClosed()
+            }
+            // Both happen within one turn of the main queue; a row still out after it closes.
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.isInRevealHierarchy, self.motion.state != .filling else {
                     return
@@ -412,12 +416,16 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         }
     }
 
-    /// For the host's `animateRemoved`: a row the list removes while its options are open (the action took it out of the
-    /// list, as Read does in a folder of unread chats) leaves sideways, as a fill does, instead of closing first. False,
-    /// doing nothing, for a row that is not open, and with Reduce Motion, where a fill would turn the row into the option
-    /// at once: the host's own removal (a fade) suits that better.
+    /// For the host's `animateRemoved`: a row the list removes while its options are open, because the option that a fill
+    /// expands took it out of the list (Read in a folder of unread chats), leaves sideways as a fill does instead of
+    /// closing first. False, doing nothing, otherwise: for a row that is not open, one removed after another option (Mute
+    /// in a folder without muted chats: the fill would show Archive or Delete) or for no option of its own, and with
+    /// Reduce Motion, where a fill would turn the row into the option at once. The host's own removal (a fade) suits those.
     public func animateRevealOptionsOutForRemoval() -> Bool {
         guard !UIAccessibility.isReduceMotionEnabled, self.motion.state != .filling, self.isRevealOptionsActive, self.motion.wantsOpen, self.activeRevealNode != nil else {
+            return false
+        }
+        guard let deliveredKey = self.deliveredRevealOptionKey, let primary = self.revealDirection > 0 ? self.activeOptions.first : self.activeOptions.last, self.revealOptionAnimationKey(primary.key) == self.revealOptionAnimationKey(deliveredKey) else {
             return false
         }
         self.animateRevealOptionsFill()
@@ -539,6 +547,7 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         switch state {
         case .began:
             self.cancelRevealContextGestures(in: self.view)
+            self.deliveredRevealOptionKey = nil
             self.advanceRevealAnimation()
             let atClosedPosition = abs(self.motion.body.value) < 0.1 && abs(self.motion.body.velocity) < 5
             if !self.isRevealOptionsActive || atClosedPosition {
@@ -597,8 +606,9 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         }
     }
 
-    private func deliverRevealOption(_ option: ItemListRevealOption, animated: Bool) {
+    func deliverRevealOption(_ option: ItemListRevealOption, animated: Bool) {
         guard !self.deliveringAction, self.motion.state != .filling else { return }
+        self.deliveredRevealOptionKey = option.key
         self.deliveringAction = true
         self.revealOptionSelected(option, animated: animated)
         self.deliveringAction = false
@@ -683,6 +693,7 @@ open class ItemListRevealOptionsItemNode: ListViewItemNode, ASGestureRecognizerD
         }
         if self.motion.state == .closed {
             self.holdsRevealOptionsUntilClosed = false
+            self.deliveredRevealOptionKey = nil
             self.leftRevealNode?.removeFromSupernode()
             self.rightRevealNode?.removeFromSupernode()
             self.leftRevealNode = nil
