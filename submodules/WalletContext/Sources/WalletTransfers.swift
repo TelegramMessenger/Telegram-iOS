@@ -102,6 +102,7 @@ struct WalletTransferSubmissionRecord: Codable, Equatable, Sendable {
     let recipient: String
     let normalBodyHash: String?
     let gaslessBodyHash: String?
+    var gaslessRecipient: String? = nil
     var resolution: Resolution
 
     var minimumSeqno: UInt64 {
@@ -310,7 +311,7 @@ struct WalletTransferData: Sendable {
         self.gasless = includeInternalBoc ? try Self.decodeBoc(prepared.internalBoc) : nil
     }
 
-    func streamingData(operationId: String, logger: WalletLogger) -> WalletContext.PendingTransfer.StreamingData {
+    func streamingData(operationId: String, gaslessRecipient: String? = nil, logger: WalletLogger) -> WalletContext.PendingTransfer.StreamingData {
         func bodyHash(_ data: Data, kind: WalletBocMessageKind) -> String? {
             do {
                 return try walletBocBodyHash(data, kind: kind)
@@ -322,7 +323,8 @@ struct WalletTransferData: Sendable {
         }
         return WalletContext.PendingTransfer.StreamingData(
             normalBodyHash: bodyHash(self.normal, kind: .external),
-            gaslessBodyHash: self.gasless.flatMap { bodyHash($0, kind: .internalMessage) }
+            gaslessBodyHash: self.gasless.flatMap { bodyHash($0, kind: .internalMessage) },
+            gaslessRecipient: gaslessRecipient
         )
     }
 
@@ -375,7 +377,7 @@ struct WalletTransferResolution {
 func walletTransferResolutionCandidate(_ pending: WalletContext.PendingTransfer, transactions: [WalletContext.Transaction], history: [WalletContext.Transaction] = []) -> WalletContext.Transaction? {
     var matches = transactions.filter {
         $0.direction == .outgoing
-            && $0.peer.address.map { walletEngineAddressesEqual($0, pending.recipient) } == true
+            && $0.peer.address.map { walletEngineAddressesEqual($0, pending.submittedRecipient) } == true
     }
     if matches.isEmpty {
         matches = transactions.filter { walletGiftPurchaseConfirmation($0, pending: pending) }
@@ -577,13 +579,15 @@ extension WalletContextImpl {
         minimumSeqno: UInt32?,
         pendingRegistration: WalletContext.PendingTransferRegistration? = nil,
         registrationSession: PasscodeSession? = nil,
-        allowsGasless: Bool = true
+        allowsGasless: Bool = true,
+        gaslessMessage: SendMessage? = nil
     ) async throws -> WalletAPISubmission {
         let startedAt = ProcessInfo.processInfo.systemUptime
         do {
             let preparedData = try await self.runtime.prepareTransfer(
                 operationId: prepared.id,
-                intent: intent
+                intent: intent,
+                gaslessMessage: gaslessMessage
             )
             try Task.checkCancellation()
             guard !self.isShutdown, self.activationGeneration == generation,
@@ -602,15 +606,17 @@ extension WalletContextImpl {
             }
             let data = try WalletTransferData(
                 prepared: preparedData.data,
-                includeInternalBoc: allowsGasless
+                includeInternalBoc: gaslessMessage != nil || (allowsGasless
                     && prepared.amount >= self.transferGaslessMinAmount
-                    && !WalletContext.isSelfTransfer(recipient: prepared.recipient, walletAddress: walletAddress)
+                    && !WalletContext.isSelfTransfer(recipient: prepared.recipient, walletAddress: walletAddress))
             )
             var persistedPending = pending
             if pendingRegistration != nil {
                 persistedPending.uiExpiresAt = walletPendingTransferUIExpirationTimestamp(from: self.transferSubmissionClock.now())
             }
-            persistedPending.streamingData = data.streamingData(operationId: pending.id, logger: self.logger)
+            persistedPending.streamingData = data.streamingData(
+                operationId: pending.id, gaslessRecipient: gaslessMessage?.destination, logger: self.logger
+            )
             let previous = self.transferSubmissions.current(recordId: preparedData.recordId, walletAddress: walletAddress)
             guard preparedData.data.seqno >= (minimumSeqno ?? 0),
                   previous == nil || (previous!.resolution != .pending && UInt64(preparedData.data.seqno) >= previous!.minimumSeqno) else {
@@ -627,7 +633,8 @@ extension WalletContextImpl {
                 operationId: pending.id, recordId: preparedData.recordId, walletAddress: walletAddress,
                 seqno: preparedData.data.seqno, validUntil: preparedData.data.validUntil,
                 recipient: pending.recipient, normalBodyHash: persistedPending.streamingData?.normalBodyHash,
-                gaslessBodyHash: persistedPending.streamingData?.gaslessBodyHash, resolution: .pending
+                gaslessBodyHash: persistedPending.streamingData?.gaslessBodyHash,
+                gaslessRecipient: persistedPending.streamingData?.gaslessRecipient, resolution: .pending
             )
             try await self.storage.saveTransferSubmission(record)
             self.transferSubmissions.register(record)
@@ -951,7 +958,7 @@ extension WalletContextImpl {
                       let transaction = walletTransferResolutionCandidate(pending, transactions: applicableTransactions, history: self.currentState.transactions.items) else { continue }
                 let sameRecipient = self.walletTransferResolutions.values.filter {
                     $0.expiresAt > currentWalletTimestamp() && $0.pending.sentTransfer?.msgHash == hash
-                        && walletEngineAddressesEqual($0.pending.recipient, pending.recipient)
+                        && walletEngineAddressesEqual($0.pending.submittedRecipient, pending.submittedRecipient)
                 }
                 guard sameRecipient.count == 1 else { continue }
                 if try await self.applyWalletTransferResolution(operationId: id, transaction: transaction, generation: generation) {

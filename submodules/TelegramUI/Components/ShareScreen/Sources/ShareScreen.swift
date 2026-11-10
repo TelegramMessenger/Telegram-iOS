@@ -1100,8 +1100,9 @@ private final class ShareScreenComponent: Component {
                     self.pendingSearchExitExpansion = nil
                     view.setExpansionFraction(expansion, transition: transition)
                 } else if model.isSearching && inputHeightChanged, let previousContentOffset {
-                    // Keyboard changes alter the sheet's collapsed inset. Keep
-                    // the list at the same offset relative to the expanded sheet.
+                    // Locked expanded, the sheet keeps its inset through keyboard
+                    // changes (#210); where it did not, keep the list at the same
+                    // offset relative to the expanded sheet.
                     view.setContentScrollOffset(max(0.0, previousContentOffset), transition: transition)
                 }
             }

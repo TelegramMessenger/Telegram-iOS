@@ -777,7 +777,7 @@ actor WalletEngineRuntime {
         }
     }
 
-    func prepareTransfer(operationId: String, intent: SendIntent) async throws -> (recordId: String, data: WalletEngineFFI.PreparedTransfer) {
+    func prepareTransfer(operationId: String, intent: SendIntent, gaslessMessage: SendMessage? = nil) async throws -> (recordId: String, data: WalletEngineFFI.PreparedTransfer) {
         try await self.withFfi(priority: .userInitiated) {
             try await self.ensureApiTransferAllowsSigning()
             try await self.ensureKeyRotationAllowsSigning()
@@ -786,7 +786,8 @@ actor WalletEngineRuntime {
             }
             let data = try await self.requireClient().prepareTransfer(request: PrepareTransferRequest(
                 operationId: operationId,
-                intent: intent
+                intent: intent,
+                gaslessMessages: gaslessMessage.map { [$0] }
             ))
             return (config.recordId, data)
         }
