@@ -109,6 +109,7 @@ public struct WalletTransaction: Equatable, Sendable {
     public let peer: WalletTransactionPeer
     public let comment: String?
     public let commentEncrypted: Bool
+    public let suspectedSpam: Bool
     public let txHash: String?
     public let nft: WalletNftItem?
     public let onchainGiftAction: WalletOnchainGiftAction?
@@ -125,6 +126,7 @@ public struct WalletTransaction: Equatable, Sendable {
         peer: WalletTransactionPeer,
         comment: String?,
         commentEncrypted: Bool = false,
+        suspectedSpam: Bool = false,
         txHash: String?,
         nft: WalletNftItem? = nil,
         onchainGiftAction: WalletOnchainGiftAction? = nil
@@ -140,6 +142,7 @@ public struct WalletTransaction: Equatable, Sendable {
         self.peer = peer
         self.comment = comment
         self.commentEncrypted = commentEncrypted
+        self.suspectedSpam = suspectedSpam
         self.txHash = txHash
         self.nft = nft
         self.onchainGiftAction = onchainGiftAction
@@ -393,6 +396,7 @@ extension WalletTransaction {
                 peer: WalletTransactionPeer(apiPeer: walletTransaction.peer, transaction: transaction),
                 comment: walletTransaction.comment,
                 commentEncrypted: (walletTransaction.flags & (1 << 6)) != 0,
+                suspectedSpam: (walletTransaction.flags & (1 << 8)) != 0,
                 txHash: walletTransaction.txHash,
                 nft: walletTransaction.nft.map(WalletNftItem.init(apiItem:)),
                 onchainGiftAction: WalletOnchainGiftAction(apiPeer: walletTransaction.peer)
