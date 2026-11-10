@@ -75,6 +75,10 @@ swift_library(
         ":ShareScreen",
         "//submodules/TelegramCore",
         "//submodules/SSignalKit/SwiftSignalKit",
+        "//submodules/Display",
+        "//submodules/ComponentFlow",
+        "//submodules/TelegramPresentationData",
+        "//submodules/Components/ResizableSheetComponent",
     ],
 )
 
