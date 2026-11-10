@@ -27,3 +27,44 @@ func chatListRowDeletion(location: ChatListControllerLocation, accountPeerId: En
         }
     }
 }
+
+/// An action a row of a sub-chat list offers, on a swipe or in its long-press menu.
+enum ChatListSubChatAction: Equatable {
+    case pin
+    case unpin
+    case markAsRead
+    case markAsUnread
+    case delete
+}
+
+/// The actions a row of a sub-chat list offers: a swipe to the left reveals `trailingSwipe`, one to the right
+/// `leadingSwipe`, a long press opens `menu`.
+struct ChatListSubChatActions: Equatable {
+    var trailingSwipe: [ChatListSubChatAction]
+    var leadingSwipe: [ChatListSubChatAction]
+    var menu: [ChatListSubChatAction]
+}
+
+/// What a row of a sub-chat list offers, or nil outside one. Only what the server keeps for the sub-chat, as Telegram
+/// Desktop's sublist menus: a saved sub-chat is pinned (`toggleSavedDialogPin`) and deleted; a channel's direct
+/// messages with a user are marked read or unread (`markDialogUnread(parent_peer:)`) and deleted, and have no pin and
+/// no notification settings of their own. The side list's "All Messages" row stands for the parent chat: none.
+func chatListSubChatActions(deletion: ChatListRowDeletion, isAllThreadsRow: Bool, isPinned: Bool, isUnread: Bool) -> ChatListSubChatActions? {
+    let none = ChatListSubChatActions(trailingSwipe: [], leadingSwipe: [], menu: [])
+    switch deletion {
+    case .peerChat:
+        return nil
+    case .savedMessagesSubChat:
+        if isAllThreadsRow {
+            return none
+        }
+        let pin: ChatListSubChatAction = isPinned ? .unpin : .pin
+        return ChatListSubChatActions(trailingSwipe: [pin, .delete], leadingSwipe: [], menu: [pin, .delete])
+    case .monoforumSubChat:
+        if isAllThreadsRow {
+            return none
+        }
+        let read: ChatListSubChatAction = isUnread ? .markAsRead : .markAsUnread
+        return ChatListSubChatActions(trailingSwipe: [.delete], leadingSwipe: [read], menu: [read, .delete])
+    }
+}
