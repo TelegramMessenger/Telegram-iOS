@@ -5,9 +5,9 @@ import MtProtoKit
 import TelegramApi
 @testable import TelegramCore
 
-/// The first launch's batch (`Network.requestFirstLaunchBatch`, M8b's E-1): `updates.getState`, then the root list's
-/// and the archive's top pages ordered after it, answered only when each went out once and both pages were chained to
-/// the state; otherwise the batch asks to be sent again. The account's folders (`messages.getDialogFilters`, the
+/// The first launch's batch (`Network.requestFirstLaunchBatch`, E-1): `updates.getState`, then the root list's and the
+/// archive's top pages ordered after it, answered only when each page's answer came from a send chained to the getState
+/// send whose answer is the state, however often each went out; otherwise the batch asks to be sent again. The account's folders (`messages.getDialogFilters`, the
 /// owner: "First load the folder tabs in that batch") go out in the same turn, unchained: they carry no pts, so neither
 /// their resend nor their error asks for a repeat (an error leaves them to the folders' sync).
 final class FirstLaunchBatchTests: StateSyncTestCase {
@@ -84,22 +84,49 @@ final class FirstLaunchBatchTests: StateSyncTestCase {
         XCTAssertNotNil(folders)
     }
 
-    func testAResentStateAsksForARepeat() {
+    /// K1 with MtProtoKit: a transport restart sent all three again under new message ids, each page chained to the
+    /// state's new send. The server ran each page after the state that answered.
+    func testABatchSentAgainWholeIsUsed() {
         self.scriptBatch()
         self.server.answerAsResent(Name.getState)
-        guard case .repeatNeeded = self.runBatch() else {
-            XCTFail("a state that went out twice was taken")
+        self.server.answerAsResent(Name.getDialogs)
+        self.server.answerAsResent(Name.getDialogs)
+        guard case .answered = self.runBatch() else {
+            XCTFail("a batch whose pages are chained to the state that answered asked for a repeat")
             return
         }
+    }
+
+    func testAResentPageChainedToTheStateThatAnsweredIsUsed() {
+        self.scriptBatch()
+        self.server.answerAsResent(Name.getDialogs)
+        guard case .answered = self.runBatch() else {
+            XCTFail("a page that went out twice, chained to the state that answered, asked for a repeat")
+            return
+        }
+    }
+
+    /// The state went out again after the root page's send: the page ran after the state's first send, and the state
+    /// that answered may be later.
+    func testAPageChainedToAnEarlierSendOfTheStateAsksForARepeat() {
+        self.scriptBatch()
+        self.server.answerAsResent(Name.getState)
+        self.server.answerChainedToEarlierSend(Name.getDialogs)
+        guard case let .repeatNeeded(reason) = self.runBatch() else {
+            XCTFail("a page chained to an earlier send of the state was taken")
+            return
+        }
+        XCTAssertEqual(reason, "the state answered under 1008 (2 sends); the root's page under 1016 (1 send) chained to 1000; the archive's page under 1032 (1 send) chained to 1008")
     }
 
     func testAnUnchainedPageAsksForARepeat() {
         self.scriptBatch()
         self.server.answerUnchained(Name.getDialogs)
-        guard case .repeatNeeded = self.runBatch() else {
+        guard case let .repeatNeeded(reason) = self.runBatch() else {
             XCTFail("a page sent without invokeAfterMsg was taken")
             return
         }
+        XCTAssertEqual(reason, "the state answered under 1000 (1 send); the root's page under 1016 (1 send) unchained; the archive's page under 1032 (1 send) chained to 1000")
     }
 
     func testAPageErrorIsThatPagesResult() {

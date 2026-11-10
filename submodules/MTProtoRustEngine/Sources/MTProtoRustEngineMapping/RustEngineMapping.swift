@@ -737,7 +737,8 @@ public func rustEngineReleasedMayHaveRun(flags: UInt32) -> Bool {
 }
 
 /// `MTEventKindCompleted`: the bits of `MTEvent.flags` saying the request went out under more than one msg_id
-/// (`MTCompletedSentAgain`) and that the answered message carried `invokeAfterMsg` (`MTCompletedChained`).
+/// (`MTCompletedSentAgain`) and that the answered message carried `invokeAfterMsg` (`MTCompletedChained`); its
+/// `integer1` is the answered send's msg_id, `integer2` the msg_id that send's `invokeAfterMsg` named.
 public let rustEngineCompletedSentAgainFlag: UInt32 = 1 << 0
 public let rustEngineCompletedChainedFlag: UInt32 = 1 << 1
 
@@ -747,8 +748,10 @@ public func rustEngineCompletedTransmissions(flags: UInt32, earlier: Int) -> Int
     return earlier + ((flags & rustEngineCompletedSentAgainFlag) != 0 ? 2 : 1)
 }
 
-public func rustEngineCompletedChained(flags: UInt32) -> Bool {
-    return (flags & rustEngineCompletedChainedFlag) != 0
+/// The msg_id the answered send's `invokeAfterMsg` named (`NetworkEngineResponseInfo.chainedToMessageId`): the
+/// event's `integer2`, taken only with `MTCompletedChained`; 0 for none.
+public func rustEngineCompletedChainedTo(flags: UInt32, messageId: Int64) -> Int64 {
+    return (flags & rustEngineCompletedChainedFlag) != 0 ? messageId : 0
 }
 
 /// The session has a connection the server answered on (connected and past the connection's context

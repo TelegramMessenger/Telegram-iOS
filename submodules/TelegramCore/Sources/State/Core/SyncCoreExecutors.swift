@@ -130,7 +130,7 @@ extension AccountStateManager.Impl {
     /// (`Network.requestFirstLaunchBatch`). The pinned
     /// lists' write mark and the answers' age clock are read before it goes out, as the account reset reads them; the
     /// page is held by the batch's token (`SyncCoreHost.firstLaunchPages`) for its commit, and the core gets the state.
-    /// An answer that may have been computed out of order (`.repeatNeeded`), getState's error and the root page's are a
+    /// A page that may have been computed before the state (`.repeatNeeded`), getState's error and the root page's are a
     /// transient failure: the core sends the whole batch again after its backoff. The archive's error is an empty
     /// archive page (an account without an archive).
     private func syncCoreSendFirstLaunchBatch(_ host: SyncCoreHost, token: SyncCoreToken, rootLimit: UInt64, archiveLimit: UInt64) {
@@ -193,8 +193,8 @@ extension AccountStateManager.Impl {
                     }
                     Logger.shared.log("State", "SyncCoreHost: the first launch's batch answered: \(chats.chatPeerIds.count) root dialogs (\(chats.pinnedItemIds?.count ?? 0) pinned), \(chats.peerGroupIds.count) archived, \(firstLaunchFolders.map { "\($0.filters.count) folders" } ?? "no folders (an error)")")
                     host.feed(.answered(token: token, answer: answer))
-                case .repeatNeeded:
-                    Logger.shared.log("State", "SyncCoreHost: the first launch's batch went out again or unchained; nothing of it is used, sent again")
+                case let .repeatNeeded(reason):
+                    Logger.shared.log("State", "SyncCoreHost: the first launch's batch has a page not chained to the state that answered (\(reason)); nothing of it is used, sent again")
                     host.feed(.answered(token: token, answer: .failed(error: .transient)))
                 }
             }

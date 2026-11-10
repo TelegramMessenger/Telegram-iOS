@@ -1496,10 +1496,10 @@ public final class Network: NSObject {
     /// (`messages.getDialogs` from the top, pinned chats included), each page sent with `invokeAfterMsg` to the
     /// state, so the server computes both pages after the state, and the account's folders (`messages.getDialogFilters`,
     /// the owner: "First load the folder tabs in that batch"), unchained. Waits for all four answers. `.answered` only
-    /// when the state and both pages each went out under one message id and both pages carried the chain; otherwise
-    /// `.repeatNeeded`, and nothing of the batch may be used. The folders carry no pts: how often they went out does not
-    /// matter, and their error is no folders. getState's error fails the signal; a page's error answer is that page's
-    /// result.
+    /// when each page's answer came from a send chained to the getState send whose answer is the state (E-1), however
+    /// often each went out; otherwise `.repeatNeeded`, and nothing of the batch may be used. The folders carry no pts:
+    /// how often they went out does not matter, and their error is no folders. getState's error fails the signal; a
+    /// page's error answer is that page's result.
     func requestFirstLaunchBatch(rootLimit: Int32, archiveLimit: Int32) -> Signal<NetworkFirstLaunchBatch, MTRpcError> {
         let requestService = self.requestService
         let requestGate = self.requestGate
@@ -1565,12 +1565,13 @@ func networkRequestErrorPolicy(automaticFloodWait: Bool, onFloodWaitError: ((Str
 
 /// What the first launch's batch answered (`Network.requestFirstLaunchBatch`).
 enum NetworkFirstLaunchBatch {
-    /// The state and both pages each went out under one message id and both pages carried `invokeAfterMsg` to the
-    /// state: the server ran each once, the pages after the state. A page's error answer is that page's result;
-    /// `folders` is nil when the folders' request answered an error.
+    /// Each page's answer came from a send whose `invokeAfterMsg` named the getState send whose answer is `state`: the
+    /// server computed both pages after that state. A page's error answer is that page's result; `folders` is nil when
+    /// the folders' request answered an error.
     case answered(state: Api.updates.State, root: NetworkFirstLaunchPage, archive: NetworkFirstLaunchPage, folders: Api.messages.DialogFilters?)
-    /// A request may have run more than once, or a page before the state: the batch is sent again whole.
-    case repeatNeeded
+    /// A page's answer may have been computed before the state (it went out unchained, or chained to another getState
+    /// send than the one that answered): the batch is sent again whole. `reason` names each answer's send for the log.
+    case repeatNeeded(reason: String)
 }
 
 /// One page of the batch: its dialogs, or the error the server answered it with (`MTRpcError` is not an `Error`).
@@ -1699,22 +1700,22 @@ private final class FirstLaunchBatchCollector {
     }
 }
 
-/// S-1 holds only when the server ran the state and each page once, and both pages after the state. The folders
-/// carry no pts: they are taken however often they went out, and their error is no folders.
+/// E-1: a page is used only when its answer came from a send whose `invokeAfterMsg` named the getState send whose
+/// answer is the state. With S-1 the server computed it after that state, however often either went out: getState and
+/// getDialogs only read, so the executions whose answers are not used change nothing. The folders carry no pts: they
+/// are taken however often they went out, and their error is no folders.
 private func firstLaunchBatchResult(state: (Api.updates.State, NetworkEngineResponseInfo), root: FirstLaunchBatchAnswer<Api.messages.Dialogs>, archive: FirstLaunchBatchAnswer<Api.messages.Dialogs>, folders: FirstLaunchBatchAnswer<Api.messages.DialogFilters>) -> NetworkFirstLaunchBatch {
-    if state.1.transmissions != 1 {
-        return .repeatNeeded
-    }
+    let stateMessageId = state.1.answeredMessageId
     func page(_ answer: FirstLaunchBatchAnswer<Api.messages.Dialogs>) -> NetworkFirstLaunchPage? {
         switch answer {
         case let .value(dialogs, info):
-            return info.transmissions == 1 && info.sentAfterDependency ? .dialogs(dialogs) : nil
+            return stateMessageId != 0 && info.chainedToMessageId == stateMessageId ? .dialogs(dialogs) : nil
         case let .error(error):
             return .error(error)
         }
     }
     guard let rootPage = page(root), let archivePage = page(archive) else {
-        return .repeatNeeded
+        return .repeatNeeded(reason: firstLaunchBatchSends(state: state.1, root: root, archive: archive))
     }
     let folderList: Api.messages.DialogFilters?
     switch folders {
@@ -1724,6 +1725,23 @@ private func firstLaunchBatchResult(state: (Api.updates.State, NetworkEngineResp
         folderList = nil
     }
     return .answered(state: state.0, root: rootPage, archive: archivePage, folders: folderList)
+}
+
+/// For the log: the send each answer came from, and the getState send each page was chained to.
+private func firstLaunchBatchSends(state: NetworkEngineResponseInfo, root: FirstLaunchBatchAnswer<Api.messages.Dialogs>, archive: FirstLaunchBatchAnswer<Api.messages.Dialogs>) -> String {
+    func sends(_ count: Int) -> String {
+        return count == 1 ? "1 send" : "\(count) sends"
+    }
+    func page(_ name: String, _ answer: FirstLaunchBatchAnswer<Api.messages.Dialogs>) -> String {
+        switch answer {
+        case let .value(_, info):
+            let chain = info.chainedToMessageId == 0 ? "unchained" : "chained to \(info.chainedToMessageId)"
+            return "the \(name)'s page under \(info.answeredMessageId) (\(sends(info.transmissions))) \(chain)"
+        case let .error(error):
+            return "the \(name)'s page an error (\(error.errorCode) \(error.errorDescription ?? ""))"
+        }
+    }
+    return "the state answered under \(state.answeredMessageId) (\(sends(state.transmissions))); \(page("root", root)); \(page("archive", archive))"
 }
 
 private func networkRequestDependency(tag: NetworkRequestDependencyTag?) -> ((WrappedRequestMetadata) -> Bool)? {

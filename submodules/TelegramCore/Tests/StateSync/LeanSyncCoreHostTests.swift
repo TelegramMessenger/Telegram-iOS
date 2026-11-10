@@ -702,17 +702,34 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertFalse(self.server.requestNames.contains(Name.getPinnedDialogs))
     }
 
-    /// M8b, Review Focus 2: the batch's getState went out under a second message id (the server may have run it after the
-    /// pages): nothing of that batch is written, and the batch goes again after the backoff.
-    func testAResentStateIsNotWritten() {
+    /// M8b, Review Focus 2: the batch's getState went out again after the root page's send, which names its first send
+    /// (the server may have run the state that answered after the page): nothing of that batch is written, and the batch
+    /// goes again after the backoff.
+    func testAPageChainedToAnEarlierSendOfTheStateIsNotWritten() {
         self.fixture.seedAccount(state: nil)
         self.server.answerAsResent(Name.getState)
+        self.server.answerChainedToEarlierSend(Name.getDialogs)
         self.scriptBatch(pts: 300, root: StateSyncApi.dialogs())
         self.scriptBatch(pts: 310, root: StateSyncApi.dialogs())
         self.runFirstLaunch()
 
         XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getState }.count, 2, "log: \(self.server.requestNames)")
         XCTAssertEqual(self.fixture.accountState()?.state?.pts, 310)
+    }
+
+    /// A transport restart sent the whole batch again, each page chained to the state's new send (K1 with MtProtoKit):
+    /// the batch is written, without a second one.
+    func testABatchSentAgainWholeIsWritten() {
+        self.fixture.seedAccount(state: nil)
+        self.server.answerAsResent(Name.getState)
+        self.server.answerAsResent(Name.getDialogs)
+        self.server.answerAsResent(Name.getDialogs)
+        self.scriptBatch(pts: 300, root: StateSyncApi.dialogs())
+        self.scriptBatch(pts: 310, root: StateSyncApi.dialogs())
+        self.runFirstLaunch()
+
+        XCTAssertEqual(self.server.requestNames.filter { $0 == Name.getState }.count, 1, "log: \(self.server.requestNames)")
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 300)
     }
 
     /// M8b, Review Focus 1: a page sent without `invokeAfterMsg` (its getState held back) may have been computed before
