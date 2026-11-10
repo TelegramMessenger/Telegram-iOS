@@ -1432,8 +1432,14 @@ public final class WallpaperBackgroundNodeImpl: ASDisplayNode, WallpaperBackgrou
                         guard let strongSelf = self else {
                             return
                         }
-                        strongSelf.contentNode.contents = image?.0?.cgImage
-                        if let image = image?.0 {
+                        guard let image else {
+                            // A blurred image still being generated: the previous wallpaper stays until it is, rather
+                            // than a blank background.
+                            strongSelf._isReady.set(true)
+                            return
+                        }
+                        strongSelf.contentNode.contents = image.0?.cgImage
+                        if let image = image.0 {
                             strongSelf.blurredBackgroundContents = generateBlurredContents(image: image, dimColor: wallpaperDimColor)
                             strongSelf.updateContentStats(WallpaperContentStats(isDark: calculateWallpaperBrightness(from: image) <= 0.55, isSaturated: calculateWallpaperSaturation(from: image) > 0.35))
                         } else {
