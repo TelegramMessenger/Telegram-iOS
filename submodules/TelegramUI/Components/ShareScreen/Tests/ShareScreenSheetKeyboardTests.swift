@@ -8,7 +8,8 @@ import ResizableSheetComponent
 // Search locks the share sheet expanded (`locksExpansion`). A keyboard that comes or goes then must not move the
 // sheet's content: moving it took two animations meant to cancel (the content's position from its model value, the
 // scroll offset from a presentation value read earlier in a slow main-thread turn), and on a lagging device they
-// did not, so the list dropped and slid back with the keyboard (#210).
+// did not, so the list dropped and slid back with the keyboard (#210). ResizableSheetComponent has no test target of
+// its own, and the share sheet is the only screen that locks the expansion.
 final class ShareScreenSheetKeyboardTests: XCTestCase {
     private struct TestEnvironment: Equatable, Sendable {}
 
@@ -45,7 +46,7 @@ final class ShareScreenSheetKeyboardTests: XCTestCase {
     private typealias Sheet = ResizableSheetComponent<TestEnvironment>
 
     private let screenSize = CGSize(width: 402.0, height: 874.0)
-    private let statusBarHeight: CGFloat = 54.0
+    private var statusBarHeight: CGFloat = 54.0
     private let theme = makeDefaultPresentationTheme(reference: .dayClassic, serviceBackgroundColor: nil)
     private let probe = Probe()
     private let animateOut = ActionSlot<Action<()>>()
@@ -124,6 +125,19 @@ final class ShareScreenSheetKeyboardTests: XCTestCase {
         XCTAssertEqual(self.contentMinY, expandedMinY, accuracy: 0.01)
         XCTAssertEqual(self.sheetView.contentScrollOffset, 0.0, accuracy: 0.01)
         self.assertNoMoveAnimations()
+    }
+
+    func testStatusBarChangeKeepsSearchListScrolledToTop() {
+        self.update(inputHeight: 0.0, locksExpansion: true)
+        self.sheetView.setExpansionFraction(1.0, transition: .immediate)
+        self.update(inputHeight: 328.0, locksExpansion: true)
+        let expandedMinY = self.contentMinY
+
+        self.statusBarHeight = 74.0
+        self.update(inputHeight: 328.0, locksExpansion: true)
+
+        XCTAssertEqual(self.sheetView.contentScrollOffset, 0.0, accuracy: 0.01)
+        XCTAssertEqual(self.contentMinY, expandedMinY + 20.0, accuracy: 0.01)
     }
 
     func testUnlockedSheetStillRisesWithKeyboard() {

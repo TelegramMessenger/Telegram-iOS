@@ -636,7 +636,9 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
                 self.dismissStartTranslation = nil
             case .changed:
                 let trackedScrollViewIsAtTop = self.trackedScrollView.map { $0.contentOffset.y <= self.trackedScrollViewTopOffset($0) + 0.5 } ?? true
-                let shouldStartDismiss = self.scrollView.contentOffset.y <= 0.0 && trackedScrollViewIsAtTop && translation.y > 0.0
+                // Locked expanded, the sheet rests at its top inset rather than at zero.
+                let restingOffset = self.lockedTopInset ?? 0.0
+                let shouldStartDismiss = self.scrollView.contentOffset.y <= restingOffset && trackedScrollViewIsAtTop && translation.y > 0.0
                 if shouldStartDismiss {
                     if !self.isDismissingInteractively {
                         self.isDismissingInteractively = true
@@ -646,7 +648,7 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
 
                     let start = self.dismissStartTranslation ?? translation.y
                     let dismissOffset = max(0.0, translation.y - start)
-                    self.scrollView.contentOffset = .zero
+                    self.scrollView.contentOffset = CGPoint(x: 0.0, y: restingOffset)
                     self.updateDismissTranslation(dismissOffset)
                 } else if self.isDismissingInteractively {
                     let start = self.dismissStartTranslation ?? translation.y
@@ -1301,7 +1303,9 @@ public final class ResizableSheetComponent<ChildEnvironmentType: Sendable & Equa
             // content and the scroll offset by the same amount, in two animations that cancel only if they start
             // together: the scroll offset's starts from a presentation value, which a slow main thread reads stale,
             // and the content dropped and slid back with the keyboard (#210).
-            if component.locksExpansion, !resetScrolling, let lockedTopInset = self.lockedTopInset, let previousItemLayout = self.itemLayout, previousItemLayout.containerSize == layoutSize, previousItemLayout.containerInset == containerInset {
+            // The held inset only offsets the content and the scroll origin together, so a new status bar height
+            // still moves the content with the container; a new width resets the scrolling and the inset with it.
+            if component.locksExpansion, !resetScrolling, let lockedTopInset = self.lockedTopInset {
                 topInset = lockedTopInset
             }
             
