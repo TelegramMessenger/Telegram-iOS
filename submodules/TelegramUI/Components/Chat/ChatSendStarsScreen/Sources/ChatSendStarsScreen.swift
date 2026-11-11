@@ -1300,11 +1300,14 @@ private final class ChatSendStarsScreenComponent: Component {
             
             for peer in peers {
                 let peerLabel: String
-                if peer.id == component.context.account.peerId {
+                switch chatSendStarsSendAsPeerKind(peer, accountPeerId: component.context.account.peerId) {
+                case .personal:
                     peerLabel = environment.strings.AffiliateProgram_PeerTypeSelf
-                } else if case .channel = peer {
+                case .channel:
                     peerLabel = environment.strings.Channel_Status
-                } else {
+                case .group:
+                    peerLabel = environment.strings.Group_Status
+                case .bot:
                     peerLabel = environment.strings.Bot_GenericBotStatus
                 }
                 let isSelected = peer.id == self.currentMyPeer?.id
