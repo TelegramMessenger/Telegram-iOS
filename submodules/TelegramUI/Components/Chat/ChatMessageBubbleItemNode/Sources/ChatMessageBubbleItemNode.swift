@@ -7555,7 +7555,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                         if strongSelf.backgroundNode.supernode != nil, let backgroundView = strongSelf.backgroundNode.view.snapshotContentTree(unhide: true) {
                             let backgroundContainer = UIView()
                             
-                            let backdropView = strongSelf.backgroundWallpaperNode.view.snapshotContentTree(unhide: true, keepPortals: true)
+                            // Drawn, not copied: a copy of the backdrop's layers shows nothing of a bubble the wallpaper
+                            // paints (`drawBackdrop`), so the media would land without its rim and the rim pop on when
+                            // the bubble is shown again.
+                            let backdropView = strongSelf.makeBackdropSnapshotView() ?? strongSelf.backgroundWallpaperNode.view.snapshotContentTree(unhide: true, keepPortals: true)
                             if let backdropView = backdropView {
                                 let backdropFrame = strongSelf.backgroundWallpaperNode.layer.convert(strongSelf.backgroundWallpaperNode.bounds, to: strongSelf.backgroundNode.layer)
                                 backdropView.frame = backdropFrame
@@ -7630,16 +7633,8 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             }
         }
         
-        if self.backgroundNode.isHidden != hasHiddenBackground {
-            self.backgroundNode.isHidden = hasHiddenBackground
-            self.backgroundWallpaperNode.isHidden = hasHiddenBackground
-            if !hasHiddenBackground {
-                // The media returning from the gallery lands without the bubble's rim around it (media sits inside the
-                // bubble by `image.bubbleInsets`); popping the rim in on one frame reads as a border flashing.
-                self.backgroundNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-                self.backgroundWallpaperNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
-            }
-        }
+        self.backgroundNode.isHidden = hasHiddenBackground
+        self.backgroundWallpaperNode.isHidden = hasHiddenBackground
     }
     
     override public func updateAutomaticMediaDownloadSettings() {
@@ -8777,51 +8772,11 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 continue
             }
             if subview === self.backgroundWallpaperNode.view {
-                var targetPortalView: UIView?
-                for backgroundSubview0 in subview.subviews {
-                    for backgroundSubview1 in backgroundSubview0.subviews {
-                        if isViewPortalView(backgroundSubview1) {
-                            targetPortalView = backgroundSubview1
-                            break
-                        }
-                    }
-                }
-                
-                if let targetPortalView, let sourceView = getPortalViewSourceView(targetPortalView) {
-                    context.saveGState()
-                    context.translateBy(x: subview.frame.minX, y: subview.frame.minY)
-                    
-                    if let mask = subview.mask {
-                        let maskImage = generateImage(subview.bounds.size, rotatedContext: { size, context in
-                            context.clear(CGRect(origin: CGPoint(), size: size))
-                            UIGraphicsPushContext(context)
-                            mask.drawHierarchy(in: mask.frame, afterScreenUpdates: false)
-                            UIGraphicsPopContext()
-                        })
-                        if let cgImage = maskImage?.cgImage {
-                            // The context is already at the backdrop's origin, so flip around its own centre:
-                            // pivoting on `frame` moved the clip down by twice the backdrop's offset in its
-                            // container, leaving a gradient bubble's snapshot all but empty.
-                            context.translateBy(x: subview.bounds.midX, y: subview.bounds.midY)
-                            context.scaleBy(x: 1.0, y: -1.0)
-                            context.translateBy(x: -subview.bounds.midX, y: -subview.bounds.midY)
-                            
-                            context.clip(to: subview.bounds, mask: cgImage)
-                            
-                            context.translateBy(x: subview.bounds.midX, y: subview.bounds.midY)
-                            context.scaleBy(x: 1.0, y: -1.0)
-                            context.translateBy(x: -subview.bounds.midX, y: -subview.bounds.midY)
-                        }
-                    }
-                    
-                    let sourceLocalFrame = sourceView.convert(sourceView.bounds, to: subview)
-                    for sourceSubview in sourceView.subviews {
-                        sourceSubview.drawHierarchy(in: CGRect(origin: sourceLocalFrame.origin, size: sourceSubview.bounds.size), afterScreenUpdates: false)
-                    }
-                    
-                    context.resetClip()
-                    context.restoreGState()
-                } else {
+                context.saveGState()
+                context.translateBy(x: subview.frame.minX, y: subview.frame.minY)
+                let drawn = self.drawBackdrop(in: context, maskFromLayerTree: false)
+                context.restoreGState()
+                if !drawn {
                     subview.drawHierarchy(in: subview.frame, afterScreenUpdates: false)
                 }
             } else {
@@ -8837,6 +8792,87 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
         }
         
         return (image, self.backgroundNode.frame)
+    }
+    
+    /// Draws the wallpaper backdrop (`backgroundWallpaperNode`) with its origin at the context's: the wallpaper's bubble
+    /// background that its portal mirrors, clipped to the bubble's mask. False when it mirrors nothing.
+    ///
+    /// A copy of the backdrop's layers (`snapshotContentTree`) shows none of it: the portal shows another view's content,
+    /// and the bubble's shape is a subview of the mask (`BubbleBackdropMaskView`), which a copied mask leaves out.
+    /// `maskFromLayerTree` renders the mask from its layers rather than from the screen, for a hidden backdrop (the media's
+    /// gallery transition), which the screen does not show; it leaves out a torn bubble's bands (a filter makes them holes),
+    /// which a bubble holding media alone never has.
+    private func drawBackdrop(in context: CGContext, maskFromLayerTree: Bool) -> Bool {
+        let backdropView = self.backgroundWallpaperNode.view
+        var targetPortalView: UIView?
+        for backgroundSubview0 in backdropView.subviews {
+            for backgroundSubview1 in backgroundSubview0.subviews {
+                if isViewPortalView(backgroundSubview1) {
+                    targetPortalView = backgroundSubview1
+                    break
+                }
+            }
+        }
+        guard let targetPortalView, let sourceView = getPortalViewSourceView(targetPortalView) else {
+            return false
+        }
+        
+        context.saveGState()
+        
+        if let mask = backdropView.mask {
+            let maskImage = generateImage(backdropView.bounds.size, rotatedContext: { size, context in
+                context.clear(CGRect(origin: CGPoint(), size: size))
+                if maskFromLayerTree {
+                    context.translateBy(x: mask.frame.minX, y: mask.frame.minY)
+                    mask.layer.render(in: context)
+                } else {
+                    UIGraphicsPushContext(context)
+                    mask.drawHierarchy(in: mask.frame, afterScreenUpdates: false)
+                    UIGraphicsPopContext()
+                }
+            })
+            if let cgImage = maskImage?.cgImage {
+                // The context is already at the backdrop's origin, so flip around its own centre: pivoting on `frame`
+                // moved the clip down by twice the backdrop's offset in its container, leaving a gradient bubble's
+                // snapshot all but empty.
+                context.translateBy(x: backdropView.bounds.midX, y: backdropView.bounds.midY)
+                context.scaleBy(x: 1.0, y: -1.0)
+                context.translateBy(x: -backdropView.bounds.midX, y: -backdropView.bounds.midY)
+                
+                context.clip(to: backdropView.bounds, mask: cgImage)
+                
+                context.translateBy(x: backdropView.bounds.midX, y: backdropView.bounds.midY)
+                context.scaleBy(x: 1.0, y: -1.0)
+                context.translateBy(x: -backdropView.bounds.midX, y: -backdropView.bounds.midY)
+            }
+        }
+        
+        let sourceLocalFrame = sourceView.convert(sourceView.bounds, to: backdropView)
+        for sourceSubview in sourceView.subviews {
+            sourceSubview.drawHierarchy(in: CGRect(origin: sourceLocalFrame.origin, size: sourceSubview.bounds.size), afterScreenUpdates: false)
+        }
+        
+        context.resetClip()
+        context.restoreGState()
+        return true
+    }
+    
+    /// The backdrop as `drawBackdrop` draws it, in a view of its size; nil when it mirrors nothing.
+    private func makeBackdropSnapshotView() -> UIView? {
+        let size = self.backgroundWallpaperNode.view.bounds.size
+        if size.width <= 0.0 || size.height <= 0.0 {
+            return nil
+        }
+        UIGraphicsBeginImageContextWithOptions(size, false, 0.0)
+        defer {
+            UIGraphicsEndImageContext()
+        }
+        guard let context = UIGraphicsGetCurrentContext(), self.drawBackdrop(in: context, maskFromLayerTree: true), let image = UIGraphicsGetImageFromCurrentImageContext() else {
+            return nil
+        }
+        let view = UIImageView(image: image)
+        view.frame = CGRect(origin: CGPoint(), size: size)
+        return view
     }
     
     public func isServiceLikeMessage() -> Bool {
