@@ -66,8 +66,8 @@ final class DialogDraftFixesTests: StateSyncTestCase {
 
         XCTAssertEqual(self.draftText(peer), "local draft")
         let stored = self.fixture.transaction { transaction in
-            transaction.getPreferencesEntry(key: PreferencesKeys.chatAIComposeStyle(peer))?.get(TelegramChatAIComposeStylePreference.self)?.style
+            transaction.getPreferencesEntry(key: PreferencesKeys.aiComposeChatStyle(peerId: peer))?.get(AiComposeChatStyle.self)
         }
-        XCTAssertEqual(stored ?? nil, TelegramChatAIComposeStyle(tone: .standard("formal"), language: "es", emojify: true))
+        XCTAssertEqual(stored ?? nil, AiComposeChatStyle(tone: .standard("formal"), toLanguage: "es", emojify: true))
     }
 }

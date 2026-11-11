@@ -894,16 +894,14 @@ public extension TelegramEngine {
             }
         }
         
-        public func chatAIComposeStyle(peerId: PeerId) -> Signal<TelegramChatAIComposeStylePreference?, NoError> {
-            return _internal_chatAIComposeStyle(account: self.account, peerId: peerId)
-        }
-
-        public func setChatAIComposeStyle(peerId: PeerId, style: TelegramChatAIComposeStyle?) -> Signal<Never, TelegramAIComposeMessageError> {
-            return _internal_setChatAIComposeStyle(account: self.account, peerId: peerId, style: style)
-        }
-
         public func composeMessageWithAI(text: String, entities: [MessageTextEntity], proofread: Bool = false, translateToLang: String? = nil, changeStyle: TelegramComposeAIMessageMode.CloudStyle.Reference? = nil, emojify: Bool = false) -> Signal<(String, [MessageTextEntity]), TranslationError> {
             return _internal_composeMessageWithAI(account: self.account, text: text, entities: entities, proofread: proofread, translateToLang: translateToLang, changeStyle: changeStyle, emojify: emojify)
+        }
+
+        /// Saves the chat's AI composer style on the server ("Always use in this chat"; nil resets it). Read it with
+        /// `TelegramEngine.EngineData.Item.Peer.AiComposeStyle`.
+        public func setAiComposeChatStyle(peerId: EnginePeer.Id, style: AiComposeChatStyle?) -> Signal<Never, SetAiComposeChatStyleError> {
+            return _internal_setAiComposeChatStyle(account: self.account, peerId: peerId, style: style)
         }
 
         public func composeRichMessageWithAI(instantPage: InstantPage?, proofread: Bool = false, translateToLang: String? = nil, changeStyle: TelegramComposeAIMessageMode.CloudStyle.Reference? = nil, customPrompt: String? = nil, emojify: Bool = false) -> Signal<InstantPage, TranslationError> {

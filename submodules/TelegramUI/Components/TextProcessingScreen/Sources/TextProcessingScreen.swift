@@ -277,8 +277,16 @@ final class TextProcessingContentComponent: Component {
             }
         }
         
-        /// The editor's parameters as they are now: the current tab with its language, style and emoji choice.
+        /// The editor's parameters as they are now: the current tab with its language, style and emoji choice. Nil where
+        /// the chat cannot keep them (`chatStyle`: Fix, a prompt style, or nothing that changes the text).
         private func currentAlwaysUseSettings() -> TextProcessingAlwaysUseSettings? {
+            guard let settings = self.currentEditorSettings(), settings.chatStyle != nil else {
+                return nil
+            }
+            return settings
+        }
+        
+        private func currentEditorSettings() -> TextProcessingAlwaysUseSettings? {
             guard let component = self.component else {
                 return nil
             }
@@ -364,12 +372,7 @@ final class TextProcessingContentComponent: Component {
             guard let component = self.component, let peerId = component.alwaysUsePeerId else {
                 return
             }
-            let _ = component.context.engine.preferences.update(id: ApplicationSpecificPreferencesKeys.textProcessingAlwaysUse(peerId: peerId), { _ in
-                guard let settings else {
-                    return nil
-                }
-                return EnginePreferencesEntry(settings)
-            }).startStandalone()
+            let _ = component.context.engine.messages.setAiComposeChatStyle(peerId: peerId, style: settings?.chatStyle).startStandalone()
         }
         
         /// While the switch is on, the chat follows the editor: a new tab, language, style or emoji choice is saved.
@@ -1339,7 +1342,8 @@ final class TextProcessingContentComponent: Component {
                 }
             }
             
-            if case .edit = component.mode, component.alwaysUsePeerId != nil {
+            // The switch is there only where the chat can keep the editor's parameters (not on Fix, nor with a prompt).
+            if case .edit = component.mode, component.alwaysUsePeerId != nil, self.currentAlwaysUseSettings() != nil {
                 contentHeight += 24.0
                 var alwaysUseTitleItems: [AnyComponentWithIdentity<Empty>] = [
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
@@ -1401,8 +1405,11 @@ final class TextProcessingContentComponent: Component {
                         self.addSubview(alwaysUseSectionView)
                     }
                     transition.setFrame(view: alwaysUseSectionView, frame: alwaysUseSectionFrame)
+                    transition.setAlpha(view: alwaysUseSectionView, alpha: 1.0)
                 }
                 contentHeight += alwaysUseSectionSize.height
+            } else if let alwaysUseSectionView = self.alwaysUseSection.view {
+                transition.setAlpha(view: alwaysUseSectionView, alpha: 0.0)
             }
             
             var actionsSectionItems: [AnyComponentWithIdentity<Empty>] = []
@@ -2600,8 +2607,8 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
             ).get()?.get(EditState.self)
             if sendContextActions != nil {
                 initialAlwaysUse = await context.engine.data.get(
-                    TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.textProcessingAlwaysUse(peerId: saveRestoreStateId))
-                ).get()?.get(TextProcessingAlwaysUseSettings.self)
+                    TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: saveRestoreStateId)
+                ).get().flatMap(TextProcessingAlwaysUseSettings.init(chatStyle:))
             }
         }
         

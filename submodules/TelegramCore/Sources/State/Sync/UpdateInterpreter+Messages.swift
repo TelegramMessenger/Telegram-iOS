@@ -251,8 +251,10 @@ extension UpdateInterpreter {
         case let .draftMessageEmpty(draftMessageEmptyData):
             date = draftMessageEmptyData.date
         }
+        // The chat's AI composer style rides on its own draft, not a thread's (`aicompose.setChatStyle` takes the chat).
         if threadId == nil {
-            updatedState.addOperation(.UpdateChatAIComposeStyle(peer.peerId, draft))
+            updatedState.addUpdateAiComposeChatStyle(peerId: peer.peerId, style: _internal_aiComposeChatStyle(apiDraft: draft))
+            // A style-only update (an empty draft with no date) changes the style, not the draft.
             if case let .draftMessageEmpty(empty) = draft, empty.date == nil, empty.aiStyle != nil {
                 return
             }

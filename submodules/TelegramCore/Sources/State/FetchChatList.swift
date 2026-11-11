@@ -140,9 +140,9 @@ private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMe
                         peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
                 }
 
-                if let draft = dialogData.draft {
-                    inputStates.append((peerId, draft))
-                }
+                // Every dialog, for the chat's AI composer style (`ai_style`, layer 234): a dialog without a draft has
+                // no style, so it goes in as an empty draft. Only a non-empty draft is written as a draft.
+                inputStates.append((peerId, dialogData.draft ?? .draftMessageEmpty(Api.DraftMessage.Cons_draftMessageEmpty(flags: 0, date: nil, aiStyle: nil))))
 
                 if readStates[peerId] == nil {
                     readStates[peerId] = [:]

@@ -984,12 +984,11 @@ func resolveMissingPeerChatInfos(accountPeerId: PeerId, network: Network, state:
 
                                 // The dialog's draft, non-empty, applied by the replay when newer than the local one (finding
                                 // A; owner, 2026-11-05: "Apply it (Recommended)").
-                                if let apiDraft = dialogData.draft {
-                                    updatedState.addOperation(.UpdateChatAIComposeStyle(peerId, apiDraft))
-                                }
                                 if let apiDraft = dialogData.draft, case .draftMessage = apiDraft, let parsed = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: apiDraft) {
                                     updatedState.addUpdateChatInputState(peerId: peerId, threadId: nil, state: parsed, date: parsed.timestamp)
                                 }
+                                // The chat's AI composer style, which the dialog's draft carries whatever the draft is.
+                                updatedState.addUpdateAiComposeChatStyle(peerId: peerId, style: _internal_aiComposeChatStyle(apiDraft: dialogData.draft))
                                 
                                 if topMessage != 0 {
                                     topMessageIds.insert(MessageId(peerId: peerId, namespace: Namespaces.Message.Cloud, id: topMessage))
