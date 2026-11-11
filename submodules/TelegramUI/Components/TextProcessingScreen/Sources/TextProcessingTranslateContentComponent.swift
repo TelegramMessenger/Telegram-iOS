@@ -366,7 +366,7 @@ final class TextProcessingTranslateContentComponent: Component {
                 case let .plain(text, _):
                     plainText = text
                 case let .rich(instantPage):
-                    plainText = instantPage.plainText
+                    plainText = instantPageTranslationText(instantPage)
                 }
 
                 languageRecognizer.processString(plainText)
