@@ -51,7 +51,7 @@ func isUnsupportedContent(_ content: MessageContent) -> Bool {
 /// and could not keep the media from being viewed again and again, so it leaves the media unopened
 /// for the phone.
 ///
-/// `hasSelfDestructType` is `Message.selfDestructType != nil`. A photo, video or round video also
+/// `hasSelfDestructType` is `Message.selfDestructType != nil`. A photo, video, round video or GIF also
 /// says so itself (`isSecret`), which is all a reply's inline content from another chat carries.
 /// Text under a timer stays readable, as in the phone's chat; expired media has nothing to show.
 func isPhoneOnlyContent(_ content: MessageContent, hasSelfDestructType: Bool) -> Bool {
@@ -59,6 +59,7 @@ func isPhoneOnlyContent(_ content: MessageContent, hasSelfDestructType: Bool) ->
     case .messagePhoto(let m) where m.isSecret:     return true
     case .messageVideo(let m) where m.isSecret:     return true
     case .messageVideoNote(let m) where m.isSecret: return true
+    case .messageAnimation(let m) where m.isSecret: return true
     case .messageText, .messageExpiredPhoto, .messageExpiredVideo,
          .messageExpiredVideoNote, .messageExpiredVoiceNote:
         return false

@@ -26,7 +26,8 @@ struct MessageBubbleView: View {
                         isOutgoing: bubble.isOutgoing,
                         replyHeader: bubble.replyHeader,
                         text: label,
-                        detail: "Can only be opened on your phone"
+                        // The sender cannot open their own view-once media anywhere.
+                        detail: bubble.isOutgoing ? nil : "Can only be opened on your phone"
                     )
                 } else if let sticker = bubble.sticker {
                     StickerBubbleView(

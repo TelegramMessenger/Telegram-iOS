@@ -21,6 +21,15 @@ final class SelfDestructingMediaTests: XCTestCase {
         XCTAssertTrue(CachedMessage(message(content: photo(isSecret: true))).isPhoneOnly)
         XCTAssertTrue(CachedMessage(message(content: video(isSecret: true))).isPhoneOnly)
         XCTAssertTrue(CachedMessage(message(content: videoNote(isSecret: true))).isPhoneOnly)
+        XCTAssertTrue(CachedMessage(message(content: animation(isSecret: true))).isPhoneOnly)
+        XCTAssertFalse(CachedMessage(message(content: animation(isSecret: false))).isPhoneOnly)
+    }
+
+    /// Any other media under a timer (a secret chat's document, say) is phone-only too.
+    func testOtherMediaUnderATimerIsPhoneOnly() {
+        XCTAssertTrue(CachedMessage(message(content: document, selfDestruct: timer)).isPhoneOnly)
+        XCTAssertFalse(CachedMessage(message(content: document)).isPhoneOnly)
+        assertPhoneOnly(bubble(message(content: document, selfDestruct: timer)), label: "Disappearing message")
     }
 
     func testOrdinaryMediaTimedTextAndExpiredMediaAreNotPhoneOnly() {
@@ -80,6 +89,15 @@ final class SelfDestructingMediaTests: XCTestCase {
     func testReplyToInChatPhoneOnlyMediaShowsOnlyTheLabel() throws {
         let source = CachedMessage(message(id: 5, content: photo(isSecret: true), selfDestruct: viewOnce))
         let header = try XCTUnwrap(bubble(message(id: 10, content: text, replyTo: replyTo(chatId: 777)), extra: [source])?.replyHeader)
+        XCTAssertEqual(header.snippet, "Disappearing photo")
+        XCTAssertNil(header.minithumbnail)
+    }
+
+    func testReplyQuotingPhoneOnlyMediaDropsTheQuote() throws {
+        let source = CachedMessage(message(id: 5, content: photo(isSecret: true), selfDestruct: viewOnce))
+        let quote = #"{"@type":"textQuote","is_manual":true,"position":0,"text":\#(caption)}"#
+        let reply = message(id: 10, content: text, replyTo: replyTo(chatId: 777, quote: quote))
+        let header = try XCTUnwrap(bubble(reply, extra: [source])?.replyHeader)
         XCTAssertEqual(header.snippet, "Disappearing photo")
         XCTAssertNil(header.minithumbnail)
     }
@@ -217,12 +235,20 @@ final class SelfDestructingMediaTests: XCTestCase {
         #"{"@type":"messageVideoNote","is_secret":\#(isSecret),"is_viewed":false,"video_note":{"@type":"videoNote","duration":5,"length":240,"minithumbnail":\#(minithumbnail),"speech_recognition_result":null,"thumbnail":null,"waveform":"","video":\#(file(3))}}"#
     }
 
+    private func animation(isSecret: Bool) -> String {
+        #"{"@type":"messageAnimation","caption":\#(caption),"has_spoiler":false,"is_secret":\#(isSecret),"show_caption_above_media":false,"animation":{"@type":"animation","duration":3,"file_name":"a.mp4","has_stickers":false,"width":320,"height":240,"mime_type":"video/mp4","minithumbnail":\#(minithumbnail),"thumbnail":null,"animation":\#(file(5))}}"#
+    }
+
+    private var document: String {
+        #"{"@type":"messageDocument","caption":\#(caption),"document":{"@type":"document","file_name":"a.pdf","mime_type":"application/pdf","minithumbnail":null,"thumbnail":null,"document":\#(file(6))}}"#
+    }
+
     private var voiceNote: String {
         #"{"@type":"messageVoiceNote","caption":\#(caption),"is_listened":false,"voice_note":{"@type":"voiceNote","duration":3,"mime_type":"audio/ogg","speech_recognition_result":null,"waveform":"","voice":\#(file(4))}}"#
     }
 
-    private func replyTo(chatId: Int64, content: String = "null") -> String {
-        #"{"@type":"messageReplyToMessage","chat_id":\#(chatId),"message_id":5,"quote":null,"checklist_task_id":0,"poll_option_id":"","origin":null,"origin_send_date":0,"content":\#(content)}"#
+    private func replyTo(chatId: Int64, content: String = "null", quote: String = "null") -> String {
+        #"{"@type":"messageReplyToMessage","chat_id":\#(chatId),"message_id":5,"quote":\#(quote),"checklist_task_id":0,"poll_option_id":"","origin":null,"origin_send_date":0,"content":\#(content)}"#
     }
 
     private let permissions = #"{"@type":"chatPermissions","can_send_basic_messages":true,"can_send_audios":true,"can_send_documents":true,"can_send_photos":true,"can_send_videos":true,"can_send_video_notes":true,"can_send_voice_notes":true,"can_send_polls":true,"can_send_other_messages":true,"can_add_link_previews":true,"can_react_to_messages":true,"can_edit_tag":false,"can_change_info":false,"can_invite_users":false,"can_pin_messages":false,"can_create_topics":false}"#
