@@ -1713,6 +1713,11 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 if item.message.containsSecretMedia {
                     enableQuote = false
                 }
+                // A quote is a reply, and a reply to an EphemeralLocal message goes to its bot, which is unknown when
+                // it is not stored.
+                if item.message.id.namespace == Namespaces.Message.EphemeralLocal, ephemeralReplyBotPeerId(item.message, accountPeerId: item.context.account.peerId) == nil {
+                    enableQuote = false
+                }
                 if item.associatedData.translateToLanguage != nil {
                     enableQuote = false
                 }

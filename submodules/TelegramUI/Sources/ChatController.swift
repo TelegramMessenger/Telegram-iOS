@@ -3949,6 +3949,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 if !message.flags.contains(.Incoming) {
                     return .none
                 }
+                // A reply to an EphemeralLocal message goes to its bot, which is unknown when it is not stored.
+                if message.id.namespace == Namespaces.Message.EphemeralLocal, let strongSelf = self, ephemeralReplyBotPeerId(message, accountPeerId: strongSelf.context.account.peerId) == nil {
+                    return .none
+                }
             } else {
                 if message.adAttribute != nil {
                     return .none
