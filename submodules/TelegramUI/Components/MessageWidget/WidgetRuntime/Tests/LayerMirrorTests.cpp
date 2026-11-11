@@ -1998,6 +1998,35 @@ WR_TEST(testCountedPrintsMatchTheOracles) {
     }
 }
 
+// Twidget edit 120: a ::before or ::after that comes or goes moves its owner's children's places (litehtml counts it for
+// :first-child and :last-child), so they are matched again: a class bringing a ::before beside p:first-child, taking it
+// away, bringing an ::after beside p:last-child; a block ::before on <body>, made by the author pass, which the UA
+// layer's `body>:first-child{margin-top:0}` (the master pass) does not count, as a build's master pass had not made it,
+// a paragraph prepended beside it (edit 42's re-match), and the ::before going; then in one flush the ::before coming
+// and the first paragraph's class (matched twice in one epoch: a memo replay). Every oracle, a rebuild's dumps.
+WR_TEST(testGeneratedContentMovingPositionsMatchesTheOracles) {
+    RenderEnv env("<!doctype html><style>.w > div.k::before{content:'x'} .w > div > p:first-child{color:#c00}"
+                  " .w > div.e::after{content:'y'} .w > div > p:last-child{color:#00c}"
+                  " body.t::before{content:'top';display:block} .x{color:#c00}</style>"
+                  "<body><p id=f>first</p><div class=w><div id=a><p>a1</p><p>a2</p></div>"
+                  "<div id=b><p>b1</p><p>b2</p></div></div></body>");
+    for (const char* script :
+         {"document.getElementById('b').className = 'k'", "document.getElementById('b').className = ''",
+          "document.getElementById('b').className = 'e'", "document.body.className = 't'",
+          "const p = document.createElement('p'); p.textContent = 'zero'; document.body.prepend(p)",
+          "document.body.className = ''",
+          "document.body.className = 't'; document.body.firstElementChild.className = 'x'"}) {
+        CHECK(matchesTheOracles(env, script));
+        auto [layout, input, tree] = wr_test::rebuildDump(env);
+        const bool rebuilt = env.render().layoutDump() == layout && env.render().renderInput() == input &&
+                             env.render().layerTree()->dump() == tree;
+        if (!rebuilt) {
+            std::printf("  not a rebuild's after: %s\n", script);
+        }
+        CHECK(rebuilt);
+    }
+}
+
 // Twidget edit 115: a ::before's content grown through attr() at the text-piece cap, the element's rules unchanged: the
 // commit replays the style pass, so the flush is a rebuild's, its counts and limits too.
 WR_TEST(testContentGrownAtTheTextCapIsARebuilds) {
@@ -2336,6 +2365,74 @@ WR_TEST(testAnAnchorAUseDrawsMatchesTheOracles) {
         CHECK(matchesTheOracles(env, script));
         CHECK(equalsARebuild(env, script));
     }
+}
+
+namespace {
+const char* const kSvgNs = "'http://www.w3.org/2000/svg'";
+
+void svgOutsideRun(const char* html, const std::vector<std::string>& scripts) {
+    RenderEnv env(html);
+    for (const std::string& script : scripts) {
+        const bool oracles = matchesTheOracles(env, script);
+        const bool rebuilt = equalsARebuild(env, script.c_str());
+        if (!oracles || !rebuilt) {
+            std::printf("  oracles %d, rebuild %d after: %s\n", int(oracles), int(rebuilt), script.c_str());
+        }
+        CHECK(oracles);
+        CHECK(rebuilt);
+    }
+}
+} // namespace
+
+// SVG content a <use> draws from outside any <svg>, made by createElementNS under HTML parents: a circle in an <a id>, a
+// <symbol id> holding a circle in a <div>; restyled by its style, a class, its holder's colour or opacity. The mirror
+// captures every <svg> again when the restyled element, an ancestor or an element below it is drawn by id
+// (litehtml::document::drawn_by_id), as for an <svg> at, in or above it. Every oracle, and equal to a rebuild.
+WR_TEST(testSvgContentOutsideAnSvgMatchesTheOracles) {
+    svgOutsideRun("<!doctype html><style>.b{fill:blue}</style><body><svg width=40 height=10><use href='#dot' x=10 /></svg>"
+                  "<p>visible</p><a id=dot></a></body>",
+                  {std::string("const c = document.createElementNS(") + kSvgNs + ", 'circle'); c.id = 'cc';"
+                       " c.setAttribute('cx', '5'); c.setAttribute('cy', '5'); c.setAttribute('r', '4');"
+                       " c.setAttribute('fill', 'red'); document.getElementById('dot').appendChild(c)",
+                   "document.getElementById('cc').style.fill = 'green'",
+                   "document.getElementById('cc').setAttribute('class', 'b')",
+                   "document.getElementById('dot').style.opacity = '0.5'"});
+    svgOutsideRun("<!doctype html><style>.b{fill:blue}</style><body><svg width=40 height=10><use href='#s' width=10 height=10 />"
+                  "</svg><p>visible</p><div id=d></div></body>",
+                  {std::string("const s = document.createElementNS(") + kSvgNs + ", 'symbol'); s.id = 's';"
+                       " s.setAttribute('viewBox', '0 0 10 10'); const c = document.createElementNS(" + kSvgNs +
+                       ", 'circle'); c.setAttribute('cx', '5'); c.setAttribute('cy', '5'); c.setAttribute('r', '4');"
+                       " c.setAttribute('fill', 'red'); s.appendChild(c); document.getElementById('d').appendChild(s)",
+                   "document.querySelector('#s circle').style.fill = 'green'",
+                   "document.querySelector('#s circle').setAttribute('class', 'b')",
+                   "document.getElementById('d').style.color = '#0c0'"});
+    // A <text id> there, restyled. (Its text changed is not captured again yet: the mirror's text path asks no <svg>.)
+    svgOutsideRun("<!doctype html><body><svg width=60 height=12><use href='#t' /></svg><p>visible</p><div id=d></div></body>",
+                  {std::string("const t = document.createElementNS(") + kSvgNs + ", 'text'); t.id = 't';"
+                       " t.setAttribute('x', '0'); t.setAttribute('y', '10'); t.textContent = 'hi';"
+                       " document.getElementById('d').appendChild(t)",
+                   "document.getElementById('t').style.fill = 'blue'"});
+}
+
+// The cost side: a restyle of an HTML element bearing an id (a <span>, which no <use> draws) captures no <svg> again, so
+// it publishes as many Content ops as the same restyle of an id-less span.
+WR_TEST(testAnIdBearingSpanCapturesNoSvgAgain) {
+    const auto contents = [](const char* attribute) {
+        RenderEnv env(std::string("<!doctype html><body><svg width=20 height=10><circle cx=5 cy=5 r=4 fill=red /></svg>"
+                                  "<p><span ") + attribute + ">x</span></p></body>");
+        edit(env, "document.querySelector('span').style.color = '#0c0'");
+        size_t n = 0;
+        for (const LayerOp& op : env.render().layerOps()) {
+            n += op.kind == LayerOp::Content;
+        }
+        return n;
+    };
+    const size_t withId = contents("id=k");
+    const size_t withClass = contents("class=k");
+    if (withId != withClass) {
+        std::printf("  Content ops: %zu with an id, %zu with a class\n", withId, withClass);
+    }
+    CHECK_EQ(withId, withClass);
 }
 
 // Twidget edit 117: changes in a hidden panel, in a document with an <svg>: an id given to, renamed on, given again to

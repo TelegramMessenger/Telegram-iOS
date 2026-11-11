@@ -34,6 +34,10 @@ final class NewsAddedFeedBinding {
     let feed: AddedFeedContext
     private(set) var state: AddedFeedContext.State?
     private var messages: [EngineMessage.Id: EngineMessage] = [:]
+    /// The loaded messages are the window's own (`newsWindowIsResolved`): a window first arrives with the previous one's.
+    private var isWindowResolved = false
+    /// The last rows handed out were the skeleton: a window whose messages are still loading keeps what the list shows.
+    private var lastRowsWereLoading = false
     /// The read mark when the current window opened: the list opens there, and it stays put while reading.
     private var readMarkPosition: EngineFeedPosition?
     private var appliedGeneration = -1
@@ -50,6 +54,15 @@ final class NewsAddedFeedBinding {
     /// The last reveal: its posts and time, until `NewsFreshBlock.lifetime` later.
     private var freshReveal: (keys: Set<AnyHashable>, time: Double)?
     var onPullRefreshEnded: ((NewsRefreshOutcome) -> Void)?
+
+    /// What the list starts with is known: the stored window is read and, when it has posts, so are their messages. Its
+    /// posts, or the skeleton when nothing is stored.
+    var hasDecidedFirstContent: Bool {
+        guard let state = self.state, state.didLoadSnapshot else {
+            return false
+        }
+        return state.entries.isEmpty || self.isWindowResolved
+    }
 
     /// `windowReplaced` is true when the window was replaced wholesale and the list must be repositioned.
     var updated: ((_ windowReplaced: Bool) -> Void)?
@@ -71,6 +84,7 @@ final class NewsAddedFeedBinding {
             }
             self.state = state
             self.messages = loaded.messages
+            self.isWindowResolved = newsWindowIsResolved(entries: state.entries, loadedIds: loaded.ids)
             if var pull = self.pullRefresh {
                 let ended = pull.request.observe(isLoadingNewer: state.isLoadingNewer, isLoadingInitial: state.isLoadingInitial)
                 self.pullRefresh = pull
@@ -179,10 +193,18 @@ final class NewsAddedFeedBinding {
     }
 
     func rows(environment: NewsFeedItemEnvironment) -> Rows {
+        let rows = self.makeRows(environment: environment)
+        self.lastRowsWereLoading = rows.isLoading
+        return rows
+    }
+
+    private func makeRows(environment: NewsFeedItemEnvironment) -> Rows {
         let presentationData = environment.presentationData
         let theme = presentationData.theme
-        guard let state = self.state else {
-            return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: true)
+        // Nothing at all, not even the skeleton, until the stored window is read: stored posts appear without an
+        // animation (the skeleton's fade and the rows' cascade are for a load from the network).
+        guard let state = self.state, state.didLoadSnapshot else {
+            return Rows(items: [], positions: [:], firstUnreadItemIndex: nil)
         }
         if self.isReloading {
             return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: true)
@@ -192,6 +214,12 @@ final class NewsAddedFeedBinding {
             return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: true)
         }
         let entries = newsResolvedEntries(state.entries, availableMessageIds: Set(self.messages.keys)).filter { !self.heldBack.contains(newsPostIdentity($0)) }
+        if entries.isEmpty, !state.entries.isEmpty, !self.isWindowResolved {
+            // The window's messages are still loading: the list keeps what it shows. Blank before the stored window,
+            // whose posts then appear still; the skeleton during a load from the network, which they then cascade out
+            // of. Falling through would show the skeleton (the first load is still under way) over stored posts.
+            return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: self.lastRowsWereLoading)
+        }
         if entries.isEmpty {
             if state.isLoadingInitial {
                 return Rows(items: [], positions: [:], firstUnreadItemIndex: nil, isLoading: true)

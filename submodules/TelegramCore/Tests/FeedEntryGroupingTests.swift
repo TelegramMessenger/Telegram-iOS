@@ -149,6 +149,11 @@ final class FeedEntryGroupingTests: XCTestCase {
         XCTAssertEqual(forYouBatchLimit(for: forYouItems(from: [.message(self.message(self.channelA, 1, date: 1))])), 40)
     }
 
+    // A refresh (a pull, the open's, Reload Feed) asks for as many as a first load; load-more stays at 40.
+    func testAForYouRefreshAsksForAHundred() {
+        XCTAssertEqual(forYouRefreshBatchLimit, 100)
+    }
+
     // An Added feed that loaded empty used to stay empty: the newer probe needs a top entry to page from.
     func testRevalidatingAnEmptyAddedFeedReloadsIt() {
         XCTAssertEqual(addedFeedRevalidation(hasEntries: false, isLoadingInitial: false, hasNewer: false), .reloadInitial)

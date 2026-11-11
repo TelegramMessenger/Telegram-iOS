@@ -135,8 +135,13 @@ final class NewsFeedSupportTests: XCTestCase {
 
     // MARK: For you list status
 
+    // Cached posts must appear without the placeholders' fade and the rows' cascade: nothing shows until they are read.
+    func testForYouShowsNothingUntilTheCachedFeedIsRead() {
+        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: false, isLoadingMore: false, isExhausted: false, hasError: false), .awaitingSnapshot)
+        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: false, isLoadingMore: true, isExhausted: false, hasError: false), .awaitingSnapshot)
+    }
+
     func testForYouLoadingShowsPlaceholders() {
-        XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: false, isLoadingMore: false, isExhausted: false, hasError: false), .placeholders)
         XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: true, isLoadingMore: true, isExhausted: false, hasError: false), .placeholders)
         XCTAssertEqual(newsForYouListStatus(hasPosts: false, didLoadSnapshot: true, isLoadingMore: false, isExhausted: false, hasError: true), .error)
     }

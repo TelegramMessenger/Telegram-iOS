@@ -207,6 +207,50 @@ that; they stay as cheap guards. A post arriving live while Added rests at its t
 consistent: Added's live updates keep the visible content in place (`.preserveVisibleContent` never pins the loaded
 top), so the post goes in above the first row, under the header, and the search folds with the list.
 
+## For you refreshes on opening, as Added; a cached feed opens still (2026-11-11)
+
+Opening the feed refreshes For you where Added revalidates: `didAppear`, the app coming to the foreground with News on
+screen, and selecting the For you tab (`NewsForYouFeedBinding.refreshOnOpen`). **The batch is handled as Added's newer
+posts are**: it goes into the rows above what is on screen, which stays put (that one pass takes
+`.preserveVisibleContent`, `updated(insertsAbove:)`; For you's default `.automatic` keeps a list resting at its top
+there, which would scroll the new posts in), and For you's own pill, on a page overlay of its own
+(`forYouOverlayView`, laid out with the page as Added's is), reads "↑ New posts", with no count (unlike Added's "↑ N
+new"). It shows while any of the batch's posts are above the first row on screen and not scrolled to
+(`NewsForYouNewPosts`): For you has no read state, so "seen"
+follows Added's reading, a post whole on screen and every new post below it, and a seen post is never counted again.
+Its tap scrolls to the top, as the For you tab's re-tap does; nothing is revealed, marked fresh or slid in (that is the
+pull's). As with Added's live posts, a batch landing while the list rests at its top goes in under the header and the
+search folds with the list.
+
+Unlike Added's revalidation a refresh is not idempotent: every one takes a batch the server never hands out again
+(100 posts, `forYouRefreshBatchLimit`, for a pull and Reload Feed too; load-more takes 40), puts it above the rows and
+pushes as much off the bottom of the stored top 300 (`forYouSnapshotLimit`). So **an open
+refreshes only the first time after launch, or ten minutes after the feed's last refresh** (`NewsForYouOpenRefresh
+.interval`; `lastRefreshTime`, wall clock so time asleep counts, set by an open's, a pull's or a reload's refresh and by
+the feed's first load). `newsForYouOpenRefresh` (NewsFeedSupport, tested) also waits for the cached feed (`.wait`: the
+first open usually comes before it, and the context drops a `refresh()` before its snapshot), leaves a feed without
+posts to its own first load (`.firstLoad`: a refresh would race it, and without the server's feed it would turn the
+error row into the empty one) and needs the feed's one refresh free (none in flight, no reload, no pull). Posts still
+under the pill do not hold a refresh back: the next batch joins them. An open's refresh in flight becomes a pull's or a
+reload's (the context runs one refresh at a time); both clear the pill's posts (they show the feed from its top).
+The start runs on a later turn (`DispatchQueue.main`): the context lives on the main queue and pushes its state
+synchronously, which must not happen mid-layout or inside the binding's own state observer. The context drops a `loadMore()` while it refreshes, and an open's refresh runs while the list is read, so
+the node asks the bottom edge again when a refresh ends (`forYouWasRefreshing`): a list resting at its bottom would
+otherwise sit there with nothing loading.
+
+**A cached feed opens without an animation.** Neither list shows its skeleton before its stored posts are read (For
+you's `didLoadSnapshot`, `NewsForYouListStatus.awaitingSnapshot`; Added's `AddedFeedContext.State.didLoadSnapshot`,
+set by the server source once its cache entry is read, with or without a window, and by the device-built source with
+its first window, which is all on the device): the list is blank for that read, and the stored posts then appear as
+they are. The skeleton's fade and the rows' cascade (`setShowsSkeleton`, which cascades only rows that replace a
+skeleton) are left to loads from the network: an empty cache, Reload Feed, Added's jump to the newest. For you's
+observer takes no state before its messages are loaded; Added's does, so a window whose messages are still loading
+keeps what the list shows (`lastRowsWereLoading`): falling through, a stored window would show the skeleton (its first
+load is still under way) and cascade. **`NewsScreen.ready` waits for that first content** of the page News opens on
+(`hasDecidedFirstContent`, latched in `NewsScreenNode.updateReady` after a list pass), as Contacts and Calls wait for
+theirs: the tab bar holds a tap on the News tab until it is ready, so a cached feed is there in News's first frame
+rather than after a blank one. Capped at 0.5 s (`timeout`): the tab bar's own wait has no limit.
+
 ## The tab without the server's feed (2026-10-23)
 
 `isNewsFeedEnabled` (the tab, Add to News) is `dev || news_feed_enabled` while the feed API is compiled in (its
@@ -226,7 +270,7 @@ a reorder of the chat list adds and drops channels, it never reopens the others.
 the newest of the oldest posts loaded from each channel that has older ones left: below it a busier channel's posts
 are not loaded yet, and a quieter one's listed there would be out of order (Load older would insert rows above
 them, already counted read). Load older widens that window by 100 and, when the merged posts run short, asks every
-channel for 10 more, up to 60; nothing is ever "newer" than the live window, so the New posts pill never shows; the
+channel for 10 more, up to 60; nothing is ever "newer" than the live window, so Added's New posts pill never shows; the
 read mark is kept under its own cache key (`localChannelsFeedFilterId = -1`) and never sent to the server. The screen
 opens on Added in that case; For you stays the server's and shows its error row for accounts without the feed. The UI
 is the same in both modes: `NewsAddedFeedBinding` chooses the source, nothing else changes.

@@ -31,6 +31,13 @@ public final class NewsScreen: ViewController {
     private var presentationData: PresentationData
     private var presentationDataDisposable: Disposable?
 
+    private let _ready = Promise<Bool>()
+    /// The page News opens on has what it starts with (`NewsScreenNode.ready`): a tab switch waits for it, so a cached
+    /// feed is there in News's first frame instead of a frame or two after a blank list.
+    override public var ready: Promise<Bool> {
+        return self._ready
+    }
+
     /// News draws its own header (no Display bar); its top row takes part in navigation transitions as a bar.
     override public var navigationBarTransitionSource: NavigationBarTransitionSource? {
         guard self.isNodeLoaded else {
@@ -108,7 +115,12 @@ public final class NewsScreen: ViewController {
         self.newsNode.openPostMenu = { [weak self] contentView, gesture, menu in
             self?.openPostMenu(contentView: contentView, gesture: gesture, menu: menu)
         }
-        // `ViewController.ready` already starts as true; the screen shows placeholders until data arrives.
+        // Capped: the tab bar waits on `ready` with no limit of its own, and a cache read queued behind a long database
+        // write must not hold the tap.
+        self._ready.set(self.newsNode.ready
+        |> filter { $0 }
+        |> take(1)
+        |> timeout(0.5, queue: .mainQueue(), alternate: .single(true)))
         self.displayNodeDidLoad()
     }
 

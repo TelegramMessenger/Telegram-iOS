@@ -52,6 +52,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     /// and never overlaps it, so it is drawn over the edge effect rather than through it.
     private let addedOverlayView = NewsPageOverlayView()
     private let pill = ComponentView<Empty>()
+    /// For you's page layer, as Added's: its New posts pill counts the posts an open's refresh put above the screen.
+    private let forYouOverlayView = NewsPageOverlayView()
+    private let forYouPill = ComponentView<Empty>()
     private let edgeEffectView = EdgeEffectView()
 
     private let forYou: NewsForYouFeedBinding
@@ -69,6 +72,8 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     private var addedUserScrolledSinceReposition = false
     private var previousForYouCount = 0
     private var previousAddedCount = 0
+    /// For you's refresh was running at its last update: a load-more waits for it (`ForYouFeedContext`).
+    private var forYouWasRefreshing = false
 
     private var selectedSegment = 0
     /// The tab a tap selected while its shutter runs: the tabs show it at once, the pages swap under the shutter.
@@ -93,6 +98,13 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
     /// An `open_media` timed by the media viewer: its token, and whether the viewer has shown the media yet.
     private var mediaViewerEvent: (token: Int, sawViewer: Bool)?
     private let mediaViewerDisposable = MetaDisposable()
+    /// The page News opens on has shown what it starts with: its stored posts, or the skeleton when nothing is stored
+    /// (`NewsScreen.ready`). Latched: later passes never take it back.
+    private let readyValue = ValuePromise<Bool>(false, ignoreRepeated: true)
+    private var isReady = false
+    var ready: Signal<Bool, NoError> {
+        return self.readyValue.get()
+    }
 
     /// Compact rows or expanded posts: the "…" menu's choice, kept across launches (`NewsFeedSettings`).
     private(set) var displayMode: NewsFeedDisplayMode = .compact
@@ -168,8 +180,10 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.forYouList.isHidden = self.selectedSegment != 0
         self.addedList.isHidden = self.selectedSegment != 1
         self.addedOverlayView.isHidden = self.addedList.isHidden
+        self.forYouOverlayView.isHidden = self.forYouList.isHidden
         self.view.addSubview(self.edgeEffectView)
         self.view.addSubview(self.headerView)
+        self.headerView.addPageOverlay(self.forYouOverlayView)
         self.headerView.addPageOverlay(self.addedOverlayView)
         self.headerView.activateSearch = { [weak self] in
             self?.requestActivateSearch?()
@@ -194,6 +208,20 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         self.forYouList.readMetrics = self.makeReadMetrics(list: self.forYouList)
         self.bindScrolling(of: self.forYouList)
+        self.forYouList.onVisibleRowsChanged = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.trackForYouNewPosts()
+            self.updateForYouPill(transition: .immediate)
+        }
+        self.forYouList.onProgrammaticScroll = { [weak self] in
+            guard let self else {
+                return
+            }
+            self.trackForYouNewPosts(settled: true)
+            self.updateForYouPill(transition: .immediate, settled: true)
+        }
         self.bindAddedList(self.addedList)
 
         self.refreshController.selectedPage = { [weak self] in
@@ -204,7 +232,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         self.refreshController.onBegin = { [weak self] page in
             if page == 0 {
+                // A pull begins at the top: nothing is left above for the pill.
                 self?.forYou.beginPullRefresh()
+                self?.updateForYouPill(transition: .immediate)
             } else {
                 self?.added.beginPullRefresh()
             }
@@ -228,8 +258,20 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             self?.refreshController.fetchEnded(outcome)
         }
 
-        self.forYou.updated = { [weak self] in
-            self?.updateForYouList(transition: .immediate)
+        self.forYou.updated = { [weak self] insertsAbove in
+            guard let self else {
+                return
+            }
+            // An open's batch goes in above what is on screen, which stays put, as Added's newer posts do; the default
+            // anchor keeps a list resting at its top there, which would scroll the new posts in.
+            self.updateForYouList(transition: .immediate, anchorMode: insertsAbove ? .preserveVisibleContent : .automatic)
+            // The feed drops a load-more while it refreshes, and an open's refresh runs while the list is read: a bottom
+            // edge reached meanwhile is asked again once it ends (a held batch adds no rows, so nothing else would).
+            let isRefreshing = self.forYou.state?.isRefreshing ?? false
+            if self.forYouWasRefreshing && !isRefreshing {
+                self.recheckForYouBottomEdge()
+            }
+            self.forYouWasRefreshing = isRefreshing
         }
         self.added.updated = { [weak self] windowReplaced in
             guard let self else {
@@ -272,6 +314,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 // Only while News is on screen; didAppear revalidates when the user comes back to it.
                 if self.isScreenVisible {
                     self.added.feed.revalidate()
+                    self.forYou.refreshOnOpen()
                     self.userIsBack()
                 }
             }
@@ -749,6 +792,8 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.isScreenVisible = true
         self.refreshController.isScreenVisible = true
         self.added.feed.revalidate()
+        // For you fetches a new batch, put above the rows under its New posts pill.
+        self.forYou.refreshOnOpen()
         self.updateReadMetricsState()
         self.userIsBack()
     }
@@ -848,8 +893,12 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         // moves the header to its fold at once, leaving the animated layout nothing to animate.
         if index == 1 {
             self.added.feed.revalidate()
+        } else {
+            self.forYou.refreshOnOpen()
         }
         self.trackAddedReading()
+        self.trackForYouNewPosts()
+        self.updateForYouPill(transition: .immediate)
         self.updateReadMetricsState()
     }
 
@@ -860,7 +909,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             return
         }
         let isPaging = self.isPagerDragging || self.pagerFraction != 0.0
-        let pages: [[UIView]] = [[self.forYouList], [self.addedList, self.addedOverlayView]]
+        let pages: [[UIView]] = [[self.forYouList, self.forYouOverlayView], [self.addedList, self.addedOverlayView]]
         for (index, views) in pages.enumerated() {
             let frame = CGRect(origin: CGPoint(x: (CGFloat(index - self.selectedSegment) + self.pagerFraction) * layout.size.width, y: 0.0), size: layout.size)
             for view in views {
@@ -1210,6 +1259,22 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.forYouHasPosts = forYouRows.hasPosts
         self.forYouList.update(size: layout.size, insets: self.listInsets, items: forYouRows.items, scrollTo: nil, anchorMode: anchorMode, animatesInsertions: animatesInsertions, transition: transition)
         self.recheckForYouEdgeIfGrown(count: forYouRows.items.count)
+        self.trackForYouNewPosts()
+        self.updateForYouPill(transition: .immediate)
+        self.updateReady()
+    }
+
+    /// After a list pass: the rows the page starts with are in the list, not only known.
+    private func updateReady() {
+        guard !self.isReady else {
+            return
+        }
+        let isDecided = self.selectedSegment == 0 ? self.forYou.hasDecidedFirstContent : self.added.hasDecidedFirstContent
+        guard isDecided else {
+            return
+        }
+        self.isReady = true
+        self.readyValue.set(true)
     }
 
     private func updateAddedList(transition: CoreListTransition, anchorMode: CoreListAnchorMode = .preserveVisibleContent, animatesInsertions: Bool = true) {
@@ -1270,6 +1335,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.recheckAddedEdgesIfGrown(count: self.addedRows.items.count)
         self.updatePill(transition: .immediate)
         self.trackAddedReading()
+        self.updateReady()
     }
 
     /// The jump's slide, on the spring a scroll to top runs (CoreList and ComponentFlow emit the same one at 0.5 s), so
@@ -1322,6 +1388,11 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         guard grew else {
             return
         }
+        self.recheckForYouBottomEdge()
+    }
+
+    /// On the next turn: CoreList reports the edge at the end of a pass.
+    private func recheckForYouBottomEdge() {
         DispatchQueue.main.async { [weak self] in
             guard let self else {
                 return
@@ -1368,8 +1439,9 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
     }
 
+    /// Added's New posts pill.
     private func updatePill(transition: ComponentTransition, settled: Bool = false) {
-        guard let (layout, _) = self.validLayout else {
+        guard self.validLayout != nil else {
             return
         }
         var title: String?
@@ -1391,27 +1463,62 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
                 }
             }
         }
+        self.placePill(self.pill, in: self.addedOverlayView, title: title, action: { [weak self] in
+            self?.goToTopOfAdded()
+        }, transition: transition)
+    }
+
+    /// The New posts pill's posts on screen and below it are seen (`NewsForYouNewPosts`), as `trackAddedReading`
+    /// reads Added's: only while For you is on screen.
+    private func trackForYouNewPosts(settled: Bool = false) {
+        guard self.isScreenVisible, self.selectedSegment == 0, !self.isSearchActive, !self.forYou.newPosts.unseen.isEmpty else {
+            return
+        }
+        self.forYou.noteVisibleRows(identities: self.forYouList.items.map(\.identity), rows: self.forYouList.visibleRowFrames(settled: settled), viewport: self.forYouList.viewport)
+    }
+
+    /// For you's New posts pill: shown while posts an open's refresh put above the screen are not scrolled to. It reads
+    /// "↑ New posts", without Added's count. Its tap scrolls to the top.
+    private func updateForYouPill(transition: ComponentTransition, settled: Bool = false) {
+        guard self.validLayout != nil else {
+            return
+        }
+        var title: String?
+        if !self.isSearchActive, !self.forYou.newPosts.unseen.isEmpty {
+            let count = self.forYou.newPosts.countAbove(identities: self.forYouList.items.map(\.identity), rows: self.forYouList.visibleRowFrames(settled: settled), viewport: self.forYouList.viewport)
+            if count > 0 {
+                title = "↑ " + self.presentationData.strings.News_NewPostsPill
+            }
+        }
+        self.placePill(self.forYouPill, in: self.forYouOverlayView, title: title, action: { [weak self] in
+            self?.forYouList.scrollToTop()
+        }, transition: transition)
+    }
+
+    /// A page's pill, centred 8 pt under the header's edge, or hidden without a title.
+    private func placePill(_ pill: ComponentView<Empty>, in overlayView: UIView, title: String?, action: @escaping () -> Void, transition: ComponentTransition) {
+        guard let (layout, _) = self.validLayout else {
+            return
+        }
         guard let title else {
-            if let view = self.pill.view {
+            if let view = pill.view {
                 transition.setAlpha(view: view, alpha: 0.0)
                 view.isUserInteractionEnabled = false
             }
             return
         }
-        let size = self.pill.update(
+        let size = pill.update(
             transition: transition,
-            component: AnyComponent(NewsNewPostsPillComponent(theme: self.presentationData.theme, title: title, action: { [weak self] in
-                self?.pillTapped()
-            })),
+            component: AnyComponent(NewsNewPostsPillComponent(theme: self.presentationData.theme, title: title, action: action)),
             environment: {},
             containerSize: CGSize(width: layout.size.width - 32.0, height: 36.0)
         )
-        if let view = self.pill.view {
+        if let view = pill.view {
             if view.superview == nil {
                 // Moved like the header's tabs, with an additive position.
                 view.layer.anchorPoint = CGPoint()
                 // The page's origin is the screen's top, so the header-relative position holds.
-                self.addedOverlayView.addSubview(view)
+                overlayView.addSubview(view)
             }
             view.isUserInteractionEnabled = true
             transition.setAlpha(view: view, alpha: 1.0)
@@ -1426,18 +1533,16 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         return self.headerView.currentBottom + 8.0
     }
 
-    /// Moves the pill with the header's tabs, on the same transition.
+    /// Moves the pills with the header's tabs, on the same transition.
     private func updatePillPosition(transition: ComponentTransition) {
-        guard let view = self.pill.view, view.superview != nil else {
-            return
+        for pill in [self.pill, self.forYouPill] {
+            guard let view = pill.view, view.superview != nil else {
+                continue
+            }
+            var frame = view.frame
+            frame.origin.y = self.pillOriginY()
+            transition.setFrameWithAdditivePosition(view: view, frame: frame)
         }
-        var frame = view.frame
-        frame.origin.y = self.pillOriginY()
-        transition.setFrameWithAdditivePosition(view: view, frame: frame)
-    }
-
-    private func pillTapped() {
-        self.goToTopOfAdded()
     }
 
     // MARK: Header
@@ -1619,6 +1724,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             }
         }, placeholder: placeholderNode)
         self.updatePill(transition: .immediate)
+        self.updateForYouPill(transition: .immediate)
     }
 
     func deactivateSearch(placeholderNode: SearchBarPlaceholderNode?, animated: Bool) {
@@ -1630,6 +1736,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         }
         self.searchContentNode = nil
         self.updatePill(transition: .immediate)
+        self.updateForYouPill(transition: .immediate)
         self.updateReadMetricsState()
     }
 }
