@@ -36,18 +36,21 @@ struct VideoNoteBubbleView: View {
             }
             ZStack {
                 imageView
+                    // Round thumbnails ship with a light background in the square's corners;
+                    // overscan a little so the circle clip never shows that rim.
+                    .scaleEffect(1.04)
                     .frame(width: diameter, height: diameter)
                     .clipShape(Circle())
                 playOverlay
             }
             .overlay(alignment: .bottom) {
                 Text(formatDuration(note.duration))
-                    .font(.system(size: 9))
+                    .font(.caption2.weight(.medium))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(Capsule().fill(.black.opacity(0.5)))
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .glassEffect(in: Capsule())
+                    .padding(.bottom, 8)
             }
             .contentShape(Circle())
             .onTapGesture { onTap() }
@@ -74,10 +77,14 @@ struct VideoNoteBubbleView: View {
     }
 
     private var playOverlay: some View {
-        Image(systemName: "play.circle.fill")
-            .font(.system(size: 32))
+        // Glass disc with a white triangle, nudged a point right so its visual mass sits
+        // in the disc's centre.
+        Image(systemName: "play.fill")
+            .font(.system(size: 16, weight: .bold))
             .foregroundStyle(.white)
-            .shadow(radius: 2)
+            .offset(x: 1)
+            .frame(width: 40, height: 40)
+            .glassEffect(in: Circle())
     }
 }
 

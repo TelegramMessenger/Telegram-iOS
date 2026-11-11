@@ -20,18 +20,18 @@ struct DocumentBubbleView: View {
                 iconSquare
                 VStack(alignment: .leading, spacing: 1) {
                     Text(document.fileName)
-                        .font(.caption).bold()
+                        .font(.footnote.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Text(formatFileSize(document.sizeBytes))
-                        .font(.system(size: 9))
+                        .font(.caption2)
                         .foregroundStyle(style.secondary)
                 }
                 Spacer(minLength: 0)
             }
             if !document.caption.isEmpty {
                 Text(document.caption)
-                    .font(.caption)
+                    .font(BubbleShape.textFont)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

@@ -1,7 +1,5 @@
 import SwiftUI
-#if DEBUG
 import TDShim
-#endif
 
 struct ChatRowView: View {
     let row: ChatRow
@@ -9,58 +7,92 @@ struct ChatRowView: View {
     var onCancelDownload: (Int) -> Void = { _ in }
 
     var body: some View {
+        // Two lines, like Messages/WhatsApp on the watch: name with the timestamp in the
+        // trailing corner, then the preview with the unread badge (or the outgoing-unread
+        // dot) trailing. A small avatar sits centred against both lines.
         HStack(alignment: .center, spacing: 8) {
             AvatarView(
                 avatar: row.avatar,
                 onRequestDownload: onRequestDownload,
-                onCancelDownload: onCancelDownload
+                onCancelDownload: onCancelDownload,
+                size: 28
             )
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(row.title)
-                        .font(.headline)
+                        .font(.system(size: 16, weight: .semibold))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .truncationMode(.tail)
                     if row.isMuted {
                         Image(systemName: "bell.slash.fill")
-                            .font(.caption2)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    Spacer(minLength: 4)
+                    if let date = row.lastMessageDate {
+                        Text(chatListCornerTimestamp(date, now: Date()))
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .layoutPriority(1)
                     }
                 }
-                if !row.preview.isEmpty {
-                    Text(row.preview)
-                        .font(.caption2)
+                HStack(alignment: .center, spacing: 6) {
+                    previewText
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                }
-                if let date = row.lastMessageDate {
-                    HStack(spacing: 4) {
-                        Text(chatListTimestamp(date, now: Date()))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                        if row.isUnreadOutgoing {
-                            Circle()
-                                .fill(Color.accentColor)
-                                .frame(width: 7, height: 7)
-                                .accessibilityIdentifier("chatRow.\(row.id).unreadOutgoing")
-                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if row.unreadCount > 0 {
+                        unreadBadge
+                    } else if row.isUnreadOutgoing {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 6, height: 6)
+                            .accessibilityIdentifier("chatRow.\(row.id).unreadOutgoing")
                     }
                 }
+                .frame(minHeight: 17)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-
-            if row.unreadCount > 0 {
-                Text("\(row.unreadCount)")
-                    .font(.caption2)
-                    .padding(.horizontal, 5)
-                    .frame(minWidth: 20, minHeight: 20)
-                    .background(Capsule().fill(row.isMuted ? Color.gray : Color.accentColor))
-                    .foregroundStyle(.white)
-            }
         }
         .accessibilityIdentifier("chatRow.\(row.id)")
+    }
+
+    /// Preview line; a local draft gets Telegram's red "Draft:" prefix, and in groups the
+    /// sender prefix ("Jennie: …", "You: …") reads in white, as in the watch design. An
+    /// empty preview still renders (as a blank line) so every row keeps the same height.
+    private var previewText: Text {
+        let draftPrefix = "Draft: "
+        if row.preview.hasPrefix(draftPrefix) {
+            return Text("Draft: ").foregroundStyle(.red) + Text(row.preview.dropFirst(draftPrefix.count))
+        }
+        if isGroup, let range = row.preview.range(of: ": ") {
+            let name = row.preview[row.preview.startIndex..<range.upperBound]
+            return Text(String(name)).foregroundStyle(.primary) + Text(row.preview[range.upperBound...])
+        }
+        return Text(row.preview.isEmpty ? " " : row.preview)
+    }
+
+    /// Basic groups and non-channel supergroups — the chats whose previews carry a sender prefix.
+    private var isGroup: Bool {
+        switch row.chatType {
+        case .chatTypeBasicGroup: return true
+        case .chatTypeSupergroup(let s): return !s.isChannel
+        default: return false
+        }
+    }
+
+    private var unreadBadge: some View {
+        Text(row.unreadCount > 999 ? "999+" : "\(row.unreadCount)")
+            .font(.system(size: 11, weight: .semibold))
+            .monospacedDigit()
+            .padding(.horizontal, 5)
+            .frame(minWidth: 17, minHeight: 17)
+            .background(Capsule().fill(row.isMuted ? Color.white.opacity(0.22) : Color.accentColor))
+            .foregroundStyle(.white)
     }
 }
 

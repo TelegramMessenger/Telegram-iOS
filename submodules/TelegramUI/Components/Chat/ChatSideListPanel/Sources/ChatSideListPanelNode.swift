@@ -56,6 +56,15 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     private var newTopicButton: SolidRoundedButtonNode?
 
     public private(set) var openFraction: CGFloat = 0.0
+    /// The owner moves the panel under a finger (the drag from the chat's right edge), which may bring it back out
+    /// from the closed position: the list stays in the window until the owner clears this as the drag ends.
+    public var isMovedByOwnerDrag = false {
+        didSet {
+            if oldValue, !self.isMovedByOwnerDrag {
+                self.listWindowPresence?.moveCompleted()
+            }
+        }
+    }
     public private(set) var isDocked = false
     /// Docked over the chat rather than beside it (`narrowsChat`).
     public private(set) var coversChat = false
@@ -65,6 +74,7 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     private var validListLayout: ContainerViewLayout?
     private var panStartFraction: CGFloat = 0.0
     private var panRecognizer: UIPanGestureRecognizer?
+    private var listWindowPresence: ChatSideListWindowPresence?
 
     private let closeAccessibilityLabel: String
     public var requestClose: (() -> Void)?
@@ -181,7 +191,14 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
     override public func didLoad() {
         super.didLoad()
 
-        self.listContainer.view.addSubview(self.listController.view)
+        let listWindowPresence = ChatSideListWindowPresence(container: self.listContainer.view, content: self.listController.view, didEnterWindow: { [weak self] in
+            // As the navigation container does for a controller it uncovers.
+            self?.listController.displayNode.recursivelyEnsureDisplaySynchronously(true)
+        })
+        self.listWindowPresence = listWindowPresence
+        // In the window only if the panel is already out; nothing is moving yet.
+        listWindowPresence.willMove(openFraction: self.openFraction)
+        listWindowPresence.moveCompleted()
 
         // A layer that renders nothing gets no real touches; transparent contents make the strip tappable.
         self.stripNode.view.layer.contents = generateImage(CGSize(width: 1.0, height: 1.0), opaque: false, rotatedContext: { size, context in
@@ -249,6 +266,8 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
             let velocity = recognizer.velocity(in: self.view).x
             let remainsOpen = recognizer.state == .ended ? ChatSideListPanelNode.remainsOpen(fraction: self.openFraction, velocity: velocity) : true
             self.dragEnded?(remainsOpen, velocity)
+            // Dragged all the way closed, the list stayed in the window under the finger; no move may follow now.
+            self.listWindowPresence?.moveCompleted()
         default:
             break
         }
@@ -305,7 +324,20 @@ public final class ChatSideListPanelNode: ASDisplayNode, ASGestureRecognizerDele
         let offset = self.isDocked ? openFraction * listLayout.size.width : openFraction * (layout.size.width - ChatSideListPanelNode.stripWidth)
         let listFrame = CGRect(origin: CGPoint(x: layout.size.width - offset, y: 0.0), size: listLayout.size)
         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(), size: layout.size))
-        transition.updateFrame(node: self.listContainer, frame: listFrame)
+        self.listWindowPresence?.willMove(openFraction: openFraction)
+        transition.updateFrame(node: self.listContainer, frame: listFrame, completion: { [weak self] _ in
+            guard let self else {
+                return
+            }
+            // Not while a drag reaches the closed position: the finger may bring the list back out.
+            if self.isMovedByOwnerDrag {
+                return
+            }
+            if let panRecognizer = self.panRecognizer, panRecognizer.state == .began || panRecognizer.state == .changed {
+                return
+            }
+            self.listWindowPresence?.moveCompleted()
+        })
         // Beside the chat there is nothing of it to tap; over it, a tap on what shows closes the column.
         let hasStrip = !self.isDocked || self.coversChat
         self.stripNode.isHidden = !hasStrip

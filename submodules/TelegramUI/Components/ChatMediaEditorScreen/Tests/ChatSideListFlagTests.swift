@@ -154,6 +154,46 @@ final class ChatSideListFlagTests: XCTestCase {
         XCTAssertEqual(value.threadId, 9)
     }
 
+    // Deleting a sub-chat from the side list leaves it if the chat beside the list is in it, as the chat's own delete
+    // does (issue #215).
+    func testRemovingTheOpenSubChatLeavesIt() {
+        let threadId = self.otherUserPeerId.toInt64()
+        XCTAssertTrue(chatSideListLeavesThreadOnRemoval(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: threadId, removedParentPeerId: self.channelPeerId, removedThreadId: threadId))
+        XCTAssertTrue(chatSideListLeavesThreadOnRemoval(kind: .savedMessages(peerId: self.accountPeerId), currentThreadId: threadId, removedParentPeerId: self.accountPeerId, removedThreadId: threadId))
+    }
+
+    func testRemovingAnotherSubChatStays() {
+        XCTAssertFalse(chatSideListLeavesThreadOnRemoval(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: self.otherUserPeerId.toInt64(), removedParentPeerId: self.channelPeerId, removedThreadId: self.botPeerId.toInt64()))
+        XCTAssertFalse(chatSideListLeavesThreadOnRemoval(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: nil, removedParentPeerId: self.channelPeerId, removedThreadId: self.otherUserPeerId.toInt64()))
+    }
+
+    func testRemovingASubChatOfAnotherParentStays() {
+        let threadId = self.otherUserPeerId.toInt64()
+        XCTAssertFalse(chatSideListLeavesThreadOnRemoval(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: threadId, removedParentPeerId: self.accountPeerId, removedThreadId: threadId))
+    }
+
+    // Undoing it returns there, unless the chat has moved on to another thread.
+    func testUndoingTheRemovalOfTheLeftThreadReturnsToIt() {
+        let threadId = self.otherUserPeerId.toInt64()
+        XCTAssertTrue(chatSideListReturnsToThreadOnUndo(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: nil, leftThreadId: threadId, undoneParentPeerId: self.channelPeerId, undoneThreadId: threadId))
+    }
+
+    func testUndoingAfterMovingOnStays() {
+        let threadId = self.otherUserPeerId.toInt64()
+        XCTAssertFalse(chatSideListReturnsToThreadOnUndo(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: self.botPeerId.toInt64(), leftThreadId: threadId, undoneParentPeerId: self.channelPeerId, undoneThreadId: threadId))
+    }
+
+    func testUndoingARemovalThatLeftNothingStays() {
+        let threadId = self.otherUserPeerId.toInt64()
+        XCTAssertFalse(chatSideListReturnsToThreadOnUndo(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: nil, leftThreadId: nil, undoneParentPeerId: self.channelPeerId, undoneThreadId: threadId))
+        XCTAssertFalse(chatSideListReturnsToThreadOnUndo(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: nil, leftThreadId: self.botPeerId.toInt64(), undoneParentPeerId: self.channelPeerId, undoneThreadId: threadId))
+    }
+
+    func testUndoingInAnotherParentStays() {
+        let threadId = self.otherUserPeerId.toInt64()
+        XCTAssertFalse(chatSideListReturnsToThreadOnUndo(kind: .monoforum(peerId: self.channelPeerId), currentThreadId: nil, leftThreadId: threadId, undoneParentPeerId: self.accountPeerId, undoneThreadId: threadId))
+    }
+
     func testForumLocationIsUnchanged() {
         let value = chatSideListResolvedSelection(location: .forum(peerId: self.botPeerId), peerId: self.botPeerId, threadId: 3, isListRow: true)
         XCTAssertEqual(value.peerId, self.botPeerId)

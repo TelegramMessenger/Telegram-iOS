@@ -62,7 +62,7 @@ struct PhotoBubbleView: View {
                 .onTapGesture { if photo.localPath != nil { onTap(photo) } }
             if !caption.isEmpty {
                 Text(caption)
-                    .font(.caption)
+                    .font(BubbleShape.textFont)
                     .foregroundStyle(style.content)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)

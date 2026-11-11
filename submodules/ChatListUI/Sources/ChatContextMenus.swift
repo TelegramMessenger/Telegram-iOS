@@ -1043,6 +1043,53 @@ public func savedMessagesPeerMenuItems(context: AccountContext, threadId: Int64,
     }
 }
 
+/// The long-press menu of a row of a sub-chat list (`chatListSubChatActions`): every item acts on `parentPeerId`'s
+/// thread with `peerId`, never on `peerId`'s own chat.
+func chatListSubChatMenuItems(context: AccountContext, parentPeerId: EnginePeer.Id, peerId: EnginePeer.Id, actions: [ChatListSubChatAction], chatListController: ChatListControllerImpl) -> [ContextMenuItem] {
+    let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings
+    let threadId = peerId.toInt64()
+
+    return actions.map { action -> ContextMenuItem in
+        switch action {
+        case .pin, .unpin:
+            let isPinned = action == .unpin
+            return .action(ContextMenuActionItem(text: isPinned ? strings.ChatList_Context_Unpin : strings.ChatList_Context_Pin, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: isPinned ? "Chat/Context Menu/Unpin": "Chat/Context Menu/Pin"), color: theme.contextMenu.primaryColor) }, action: { [weak chatListController] _, f in
+                f(.default)
+
+                let _ = (context.engine.peers.toggleForumChannelTopicPinned(id: parentPeerId, threadId: threadId)
+                |> deliverOnMainQueue).startStandalone(error: { error in
+                    switch error {
+                    case let .limitReached(count):
+                        var replaceImpl: ((ViewController) -> Void)?
+                        let controller = PremiumLimitScreen(context: context, subject: .pinnedSavedPeers, count: Int32(count), action: {
+                            let controller = PremiumIntroScreen(context: context, source: .pinnedChats)
+                            replaceImpl?(controller)
+                            return true
+                        })
+                        replaceImpl = { [weak controller] c in
+                            controller?.replace(with: c)
+                        }
+                        chatListController?.push(controller)
+                    default:
+                        break
+                    }
+                })
+            }))
+        case .markAsRead, .markAsUnread:
+            let markAsUnread = action == .markAsUnread
+            return .action(ContextMenuActionItem(text: markAsUnread ? strings.ChatList_Context_MarkAsUnread : strings.ChatList_Context_MarkAsRead, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: markAsUnread ? "Chat/Context Menu/MarkAsUnread" : "Chat/Context Menu/MarkAsRead"), color: theme.contextMenu.primaryColor) }, action: { _, f in
+                let _ = context.engine.messages.togglePeerUnreadMarkInteractively(peerId: parentPeerId, threadId: threadId, setToValue: markAsUnread).startStandalone()
+                f(.default)
+            }))
+        case .delete:
+            return .action(ContextMenuActionItem(text: strings.ChatList_Context_Delete, textColor: .destructive, icon: { theme in generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Delete"), color: theme.contextMenu.destructiveColor) }, action: { [weak chatListController] _, f in
+                f(.default)
+                chatListController?.deletePeerChat(peerId: peerId, joined: false)
+            }))
+        }
+    }
+}
+
 private func openCustomMute(context: AccountContext, peerId: EnginePeer.Id, threadId: Int64, baseController: ViewController) {
     let controller = ChatTimerScreen(context: context, updatedPresentationData: nil, style: .default, mode: .mute, currentTime: nil, completion: { [weak baseController] value in
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }

@@ -7,10 +7,12 @@ struct ServiceMessageView: View {
         HStack {
             Spacer()
             Text(line.text)
-                .font(.caption2)
-                .italic()
-                .foregroundStyle(.secondary)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(Color.white.opacity(0.85))
                 .multilineTextAlignment(.center)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .glassEffect(in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             Spacer()
         }
         .padding(.vertical, 2)

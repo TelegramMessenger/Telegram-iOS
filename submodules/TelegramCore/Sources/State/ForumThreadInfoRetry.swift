@@ -160,19 +160,17 @@ private func retryForumThreadInfos(accountPeerId: PeerId, postbox: Postbox, netw
 /// Asks again, with the account's backoff, for the infos of every pending thread, until none is left; new ones start a
 /// new round. Runs while the account does (`managedServiceViews`).
 func managedForumThreadInfoRetries(accountPeerId: PeerId, postbox: Postbox, network: Network) -> Signal<Void, NoError> {
-    func attempt(_ items: [PendingForumThreadInfos.Item], failures: Int) -> Signal<Void, NoError> {
+    func attempt(_ items: [PendingForumThreadInfos.Item]) -> Signal<Void, NoError> {
         return retryForumThreadInfos(accountPeerId: accountPeerId, postbox: postbox, network: network, items: items)
-        |> mapToSignal { allAnswered -> Signal<Void, NoError> in
+        |> castError(Void.self)
+        |> mapToSignal { allAnswered -> Signal<Void, Void> in
             if allAnswered {
                 return .complete()
             }
             // The answered ones left the pending set, which starts a new round; the rest waits out the backoff.
-            return Signal<Void, NoError>.single(Void())
-            |> delay(forumThreadInfoRetryDelay(failures: failures + 1), queue: Queue.concurrentDefaultQueue())
-            |> mapToSignal { _ -> Signal<Void, NoError> in
-                return attempt(items, failures: failures + 1)
-            }
+            return .fail(Void())
         }
+        |> retry(forumThreadInfoRetryDelay(failures: 1), maxDelay: forumThreadInfoRetryDelay(failures: Int.max), onQueue: Queue.concurrentDefaultQueue())
     }
     return postbox.preferencesView(keys: [PreferencesKeys.pendingForumThreadInfos])
     |> map { view -> [PendingForumThreadInfos.Item] in
@@ -183,6 +181,6 @@ func managedForumThreadInfoRetries(accountPeerId: PeerId, postbox: Postbox, netw
         if items.isEmpty {
             return .complete()
         }
-        return attempt(items, failures: 0)
+        return attempt(items)
     }
 }

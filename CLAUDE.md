@@ -86,7 +86,8 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//Telegram:WidgetExtensionTests`,
 `//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests`,
 `//submodules/PeerAvatarGalleryUI:PeerAvatarGalleryUITests`, `//submodules/MediaPlayer:UniversalMediaPlayerTests`,
-`//submodules/UndoUI:UndoUITests`, `//submodules/ShareItems:ShareItemsTests`,
+`//submodules/UndoUI:UndoUITests`, `//submodules/SearchBarNode:SearchBarNodeTests`,
+`//submodules/ShareItems:ShareItemsTests`,
 `//submodules/ContactsPeerItem:ContactsPeerItemTests`,
 `//submodules/PeerInfoUI:PeerInfoUITests`,
 `//submodules/TelegramUI/Components/ChatControllerInteraction:ChatControllerInteractionTests`,
@@ -110,6 +111,7 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramUI/Components/ShareScreen:ShareScreenTests`,
 `//submodules/TelegramUI/Components/Chat/ChatCompanion:ChatCompanionTests`,
 `//submodules/TelegramUI/Components/GlassBackgroundComponent:GlassBackgroundComponentTests`,
+`//submodules/TelegramUI/Components/Chat/ChatSideListPanel:ChatSideListPanelTests`,
 `//submodules/MtProtoKit:MtProtoKitTests` (also `swift test` in `submodules/MtProtoKit` on macOS), and the targets the
 subsystem guides name. `PresentationStrings` cannot be built in a test process (it asserts without the app bundle's
 `PresentationStrings.data`), so keep a decision under test strings-free. The RichTextEditor SwiftPM package keeps its

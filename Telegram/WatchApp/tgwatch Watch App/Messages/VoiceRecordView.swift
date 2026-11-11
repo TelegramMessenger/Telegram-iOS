@@ -70,14 +70,16 @@ struct VoiceRecordView: View {
         switch recorder.state {
         case .recording(let elapsed, _):
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { recorder.discard(); dismiss() }
+                Button { recorder.discard(); dismiss() } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("Cancel")
             }
             ToolbarItem(placement: .confirmationAction) {
                 Text(formatDuration(Int(elapsed))).font(.caption).monospacedDigit()
             }
         case .review(let draft):
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { playback.tearDown(); recorder.discard(); dismiss() }
+                Button { playback.tearDown(); recorder.discard(); dismiss() } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("Cancel")
             }
             ToolbarItem(placement: .confirmationAction) {
                 if isSending { ProgressView() } else { Button("Send") { send(draft) } }
@@ -98,10 +100,15 @@ struct VoiceRecordView: View {
 
     private var idle: some View {
         Button { levels = []; Task { await recorder.start() } } label: {
-            VStack(spacing: 8) {
-                Image(systemName: "mic.circle.fill").font(.system(size: 48))
-                Text("Tap to record").font(.caption).foregroundStyle(.secondary)
+            VStack(spacing: 12) {
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 30, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 72, height: 72)
+                    .background(Circle().fill(Color.accentColor))
+                Text("Tap to record").font(.footnote).foregroundStyle(Color.white.opacity(0.6))
             }
+            .padding(.top, 8)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("recordStart")

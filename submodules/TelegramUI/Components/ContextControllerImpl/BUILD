@@ -26,6 +26,7 @@ swift_library(
         "//submodules/Markdown",
         "//submodules/TelegramUI/Components/MultiAnimationRenderer",
         "//submodules/ReactionSelectionNode",
+        "//submodules/ReactionSelectionNode:ReactionContextGeometry",
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/TelegramCore",
         "//submodules/TelegramPresentationData",

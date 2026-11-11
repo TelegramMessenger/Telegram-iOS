@@ -1386,7 +1386,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
                         unreadAbove += 1
                     }
                     if unreadAbove > 0 {
-                        title = "↑ " + self.presentationData.strings.News_NewPostsCount("\(unreadAbove)").string
+                        title = "↑ " + self.presentationData.strings.News_NewPostsCount(Int32(clamping: unreadAbove))
                     }
                 }
             }

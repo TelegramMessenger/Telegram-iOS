@@ -144,6 +144,20 @@ chat's presentation context carries its history list's side insets (the safe ins
 context's left inset widens the toast's margin less the Duo's side strip; with equal side insets the metrics are the
 previous ones.
 
+`//submodules/SearchBarNode:SearchBarNodeTests` covers `SearchBarTokenFieldLayout`, where a search field's tokens (a
+forum's avatar, a filter) stand against its field editor. UIKit keeps an empty field's caret 8 pt clear of the editor's
+left content inset (the tokens' width), so the editor rests at `-(inset + 8)` and the tokens are laid out 8 pt left of
+their container to start at the clipping edge there; every offset the field sets itself is that rest or steps towards
+it, since at `-inset` the first token is cut by 8 pt and UIKit leaves it so while the field holds text. A field without
+tokens keeps its zero offset.
+
+`//submodules/TelegramUI/Components/Chat/ChatSideListPanel:ChatSideListPanelTests` covers
+`ChatSideListWindowPresence`, which keeps the chat side list's view out of the window while the list is closed. The
+panel is made, closed, as soon as a chat with a side list appears, and lays the list out past the chat's right edge; in
+the window there its rows count as visible to it, so their animated emoji kept playing all the time the chat was open.
+The list joins the window before it moves on screen and leaves once a close has finished sliding (a layout pass at the
+closed position completes at once while the slide still runs). The panel itself needs `PresentationStrings`.
+
 `//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests` covers
 `itemFrameAdvance`, how the emoji and sticker keyboard's renderer moves an animation on per tick of its fixed 60 Hz (30
 Hz in Low Power Mode or on two cores) timer: it plays at the item's own frame rate, also when a frame's end falls

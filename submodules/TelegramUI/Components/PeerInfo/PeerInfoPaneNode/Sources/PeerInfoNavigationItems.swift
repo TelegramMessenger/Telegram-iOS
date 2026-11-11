@@ -54,6 +54,11 @@ public final class PeerInfoNavigationItems {
         return self.appliedSet?.right.first(where: peerInfoNavigationKeyUsesSlot)
     }
 
+    /// Whether the slot is the applied set's rightmost button, the place a search bar's close (X) takes.
+    public var appliedSlotIsRightmost: Bool {
+        return self.appliedSet?.right.last.flatMap(peerInfoNavigationKeyUsesSlot) ?? false
+    }
+
     public func existingItem(for key: PeerInfoHeaderNavigationButtonKey) -> UIBarButtonItem? {
         return self.items[peerInfoNavigationKeyUsesSlot(key) ? .moreSearchSort : key]
     }

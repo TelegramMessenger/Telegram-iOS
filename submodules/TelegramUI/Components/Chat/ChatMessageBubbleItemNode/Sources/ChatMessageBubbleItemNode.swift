@@ -7630,8 +7630,16 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
             }
         }
         
-        self.backgroundNode.isHidden = hasHiddenBackground
-        self.backgroundWallpaperNode.isHidden = hasHiddenBackground
+        if self.backgroundNode.isHidden != hasHiddenBackground {
+            self.backgroundNode.isHidden = hasHiddenBackground
+            self.backgroundWallpaperNode.isHidden = hasHiddenBackground
+            if !hasHiddenBackground {
+                // The media returning from the gallery lands without the bubble's rim around it (media sits inside the
+                // bubble by `image.bubbleInsets`); popping the rim in on one frame reads as a border flashing.
+                self.backgroundNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+                self.backgroundWallpaperNode.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+            }
+        }
     }
     
     override public func updateAutomaticMediaDownloadSettings() {
