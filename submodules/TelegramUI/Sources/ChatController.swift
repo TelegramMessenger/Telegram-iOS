@@ -1636,7 +1636,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     if let contextController = self.currentContextController {
                         contextController.view.addSubview(view)
                     } else {
-                        self.chatDisplayNode.historyNode.view.superview?.insertSubview(view, aboveSubview: self.chatDisplayNode.historyNode.view)
+                        addChatHistoryTransitionSurfaceView(view, historyView: self.chatDisplayNode.historyNode.view)
                     }
                 },
                 openUrl: { [weak self] url in
