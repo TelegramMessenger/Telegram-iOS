@@ -314,6 +314,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public var updateHeight: (Bool) -> Void = { _ in }
     public var toggleExpandMediaInput: (() -> Void)?
     public var switchToTextInputIfNeeded: (() -> Void)?
+    /// A tap on the panel's empty area, on none of its controls, dismisses input as a tap on the chat history does.
+    public var dismissInput: (() -> Void)?
+    private var emptyAreaTapRecognizer: UITapGestureRecognizer?
     /// Parses pasted plain text as markdown into a `ChatInputContent`, or nil when the text should paste
     /// as-is. Injected by the panel's owner (only the monolith can reach the BrowserUI-backed parser).
     /// Takes the context explicitly so the panel does not have to capture it.
@@ -1224,6 +1227,30 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     override public func didLoad() {
         super.didLoad()
+        
+        let emptyAreaTapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.emptyAreaTap(_:)))
+        emptyAreaTapRecognizer.delegate = self
+        self.emptyAreaTapRecognizer = emptyAreaTapRecognizer
+        self.view.addGestureRecognizer(emptyAreaTapRecognizer)
+    }
+    
+    @objc private func emptyAreaTap(_ recognizer: UITapGestureRecognizer) {
+        if case .ended = recognizer.state {
+            self.dismissInput?()
+        }
+    }
+    
+    /// The visible subviews (the controls, the input field among them), in the panel's coordinates.
+    private func emptyAreaTapControlFrames() -> [CGRect] {
+        var frames: [CGRect] = []
+        let container = self.glassBackgroundContainer.contentView
+        for subview in container.subviews where !subview.isHidden && subview.alpha > 0.0 {
+            frames.append(container.convert(subview.frame, to: self.view))
+        }
+        for subview in self.view.subviews where subview !== self.glassBackgroundContainer && !subview.isHidden && subview.alpha > 0.0 {
+            frames.append(subview.frame)
+        }
+        return frames
     }
     
     private func updateTextInputTapRecognizer() {
@@ -7199,5 +7226,19 @@ private final class AgentChipMenuReferenceSource: ContextReferenceContentSource 
             actionsPosition: .top,
             morphedActionsAlignment: .leading
         )
+    }
+}
+
+extension ChatTextInputPanelNode: UIGestureRecognizerDelegate {
+    // Only a touch that reached the panel's own view, past every control: one on a control, which the recognizer on
+    // this ancestor would see too, must not be cancelled by it.
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === self.emptyAreaTapRecognizer else {
+            return true
+        }
+        guard self.dismissInput != nil, touch.view === self.view else {
+            return false
+        }
+        return textInputPanelTapDismissesInput(location: touch.location(in: self.view), controlFrames: self.emptyAreaTapControlFrames(), isRecordingMedia: self.presentationInterfaceState?.inputTextPanelState.mediaRecordingState != nil)
     }
 }
