@@ -312,7 +312,7 @@ extension ChatControllerImpl {
         switch recognizer.state {
         case .began:
             self.chatDisplayNode.dismissInput()
-            self.ensureSideListPanel()
+            self.ensureSideListPanel()?.isMovedByOwnerDrag = true
         case .changed:
             guard self.sideListPanel != nil else {
                 return
@@ -320,8 +320,12 @@ extension ChatControllerImpl {
             let translation = -recognizer.translation(in: self.chatDisplayNode.view).x
             self.setSideListOpenFraction(ChatSideListPanelNode.rubberBandedFraction(translation / self.sideListTravel), transition: .immediate)
         case .ended, .cancelled:
-            guard self.sideListPanel != nil else {
+            guard let panel = self.sideListPanel else {
                 return
+            }
+            // After the move below has started, so a list sliding back to closed leaves the window once it is off screen.
+            defer {
+                panel.isMovedByOwnerDrag = false
             }
             let velocity = recognizer.velocity(in: self.chatDisplayNode.view).x
             let isOpen = recognizer.state == .ended && ChatSideListPanelNode.remainsOpen(fraction: self.sideListOpenFraction, velocity: velocity)
