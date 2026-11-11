@@ -2134,7 +2134,9 @@ public final class ContextControllerActionsStackNodeImpl: ASDisplayNode, Context
             
             var visibleSize = itemSize.size
             visibleSize.height = contextMenuStackItemVisibleHeight(contentHeight: itemSize.size.height, maxHeight: self.maxHeight, tipExtent: tip.flatMap { tipSpacing + $0.tipHeight } ?? 0.0)
-            let apparentHeight = min(itemSize.apparentHeight, visibleSize.height)
+            // An item's apparent height can exceed its size (the reactions list stretches its glass while pulled past its
+            // top): only a menu's height limit caps it.
+            let apparentHeight = self.maxHeight == nil ? itemSize.apparentHeight : min(itemSize.apparentHeight, visibleSize.height)
             
             if i == self.itemContainers.count - 1 {
                 topItemSize = visibleSize
