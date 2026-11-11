@@ -7,7 +7,7 @@ import UIKit
 /// its header, so the name is truncated to what the rest of the line leaves of the content's maximum width. Truncated
 /// to the maximum alone, a long name beside a boost badge widened the bubble past the room it keeps for the share
 /// button, which then stood partly off the screen.
-public struct ChatMessageAuthorNameLine: Equatable {
+public struct ChatMessageAuthorNameLine {
     /// Before the name.
     public var leadingWidth: CGFloat
     /// After the name, the gap after it included.
