@@ -4,7 +4,7 @@ import CoreGraphics
 /// The geometry of a text area's title row and copy button (`TextProcessingTextAreaComponent`). The title row holds the
 /// title with its disclosure arrow on the leading side and, in translate and restyle, the Emojify toggle on the trailing
 /// side; the copy button sits at the bottom trailing corner of the text, below that row.
-struct TextProcessingTextAreaLayout {
+enum TextProcessingTextAreaLayout {
     /// The gap between the title and its disclosure arrow.
     static let titleArrowSpacing: CGFloat = 2.0
     /// The disclosure arrow's largest width.
@@ -27,6 +27,11 @@ struct TextProcessingTextAreaLayout {
             width -= emojifyWidth + titleToEmojifySpacing
         }
         return max(0.0, width)
+    }
+
+    /// The copy button's top: it is anchored to the bottom edge of the text's container.
+    static func copyButtonMinY(textContainerMaxY: CGFloat, copyButtonHeight: CGFloat) -> CGFloat {
+        return textContainerMaxY - copyButtonHeight - copyButtonBottomInset
     }
 
     /// The height of the text's container, which ends the area: the text's, unless that is too short to keep the copy

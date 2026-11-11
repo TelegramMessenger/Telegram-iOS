@@ -4,14 +4,16 @@ import XCTest
 final class TextProcessingTextAreaLayoutTests: XCTestCase {
     private let rowWidth: CGFloat = 338.0
     private let emojifyWidth: CGFloat = 73.0
-    // The title and the Emojify toggle are 16pt tall (13pt semibold, a 16pt check); one line of the 17pt text is 21pt.
+    // As measured on the simulator: the title and the Emojify toggle are 16pt tall (13pt semibold, a 16pt check), one
+    // line of the 17pt text is 23pt. The floor for a 24pt button is 19pt, so one line clears it by only 4pt: a larger
+    // `copyButtonMinimumSpacingBelowTitleRow` would make every one-line result taller.
     private let titleRowHeight: CGFloat = 16.0
-    private let oneLineTextHeight: CGFloat = 21.0
+    private let oneLineTextHeight: CGFloat = 23.0
     private let copyButtonHeight: CGFloat = 24.0
 
     /// The copy button's top, relative to the title row's top, for a text container of `textContainerHeight`.
     private func copyButtonMinY(textContainerHeight: CGFloat) -> CGFloat {
-        return TextProcessingTextAreaLayout.titleRowAdvance + textContainerHeight - self.copyButtonHeight - TextProcessingTextAreaLayout.copyButtonBottomInset
+        return TextProcessingTextAreaLayout.copyButtonMinY(textContainerMaxY: TextProcessingTextAreaLayout.titleRowAdvance + textContainerHeight, copyButtonHeight: self.copyButtonHeight)
     }
 
     private func textContainerHeight(textHeight: CGFloat) -> CGFloat {

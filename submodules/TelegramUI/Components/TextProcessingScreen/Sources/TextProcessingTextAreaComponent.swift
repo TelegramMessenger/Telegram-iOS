@@ -681,7 +681,7 @@ final class TextProcessingTextAreaComponent: Component {
                     containerSize: CGSize(width: 200.0, height: 100.0)
                 )
                 textContainerFrame.size.height = TextProcessingTextAreaLayout.textContainerHeight(textHeight: textContainerFrame.height, copyButtonHeight: copyButtonSize.height, titleRowHeight: titleRowHeight)
-                let copyButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - sideInset - copyButtonSize.width, y: textContainerFrame.maxY - copyButtonSize.height - TextProcessingTextAreaLayout.copyButtonBottomInset), size: copyButtonSize)
+                let copyButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - sideInset - copyButtonSize.width, y: TextProcessingTextAreaLayout.copyButtonMinY(textContainerMaxY: textContainerFrame.maxY, copyButtonHeight: copyButtonSize.height)), size: copyButtonSize)
                 if let copyButtonView = self.copyButton.view {
                     if copyButtonView.superview == nil {
                         copyButtonView.layer.anchorPoint = CGPoint(x: 1.0, y: 0.0)
