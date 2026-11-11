@@ -250,6 +250,10 @@ func forYouBatchLimit(for items: [EngineForYouItem]) -> Int32 {
     return forYouPostCount(items) == 0 ? 100 : 40
 }
 
+/// The `feed.getForYou` limit for a `refresh()` (a pull to refresh, the refresh on opening News, Reload Feed): as many
+/// as a first load, whatever the feed holds. Load-more keeps `forYouBatchLimit`.
+let forYouRefreshBatchLimit: Int32 = 100
+
 /// What is persisted: the top `maxItems` items, so a relaunch shows the same posts.
 func forYouSnapshotItems(_ list: [EngineForYouItem], maxItems: Int) -> [EngineForYouItem] {
     return Array(list.prefix(maxItems))
