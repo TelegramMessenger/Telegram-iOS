@@ -937,7 +937,6 @@ public let defaultContactLabel: String = "_$!<Mobile>!$_"
 public enum CreateGroupMode {
     case generic
     case supergroup
-    case locatedGroup(latitude: Double, longitude: Double, address: String?)
     case requestPeer(ReplyMarkupButtonRequestPeerType.Group)
 }
 

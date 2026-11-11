@@ -29,6 +29,7 @@ import ComponentDisplayAdapters
 import EdgeEffect
 import UndoUI
 import GlassBackgroundComponent
+import ButtonComponent
 
 final class PeerSelectionControllerNode: ASDisplayNode {
     private let context: AccountContext
@@ -62,7 +63,8 @@ final class PeerSelectionControllerNode: ASDisplayNode {
     private var emptyAnimationSize = CGSize()
     private let emptyTitleNode: ImmediateTextNode
     private let emptyTextNode: ImmediateTextNode
-    private let emptyButtonNode: SolidRoundedButtonNode
+    private let emptyButton = ComponentView<Empty>()
+    private let emptyButtonAction: (() -> Void)?
 
     private let bottomEdgeEffectView: EdgeEffectView?
     private let segmentedControl: ComponentView<Empty>?
@@ -197,11 +199,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
         self.emptyAnimationNode.isHidden = true
         self.emptyAnimationSize = CGSize(width: 120.0, height: 120.0)
 
-        self.emptyButtonNode = SolidRoundedButtonNode(theme: SolidRoundedButtonTheme(theme: self.presentationData.theme), cornerRadius: 11.0, isShimmering: true)
-        self.emptyButtonNode.isHidden = true
-        self.emptyButtonNode.pressed = {
-            createNewGroup?()
-        }
+        self.emptyButtonAction = createNewGroup
 
         if hasChatListSelector && hasContactSelector {
             self.bottomEdgeEffectView = EdgeEffectView()
@@ -403,7 +401,6 @@ final class PeerSelectionControllerNode: ASDisplayNode {
             self.addSubnode(self.emptyAnimationNode)
             self.addSubnode(self.emptyTitleNode)
             self.addSubnode(self.emptyTextNode)
-            self.addSubnode(self.emptyButtonNode)
         }
 
         if !hasChatListSelector && hasContactSelector {
@@ -1325,7 +1322,7 @@ final class PeerSelectionControllerNode: ASDisplayNode {
                 let emptyAnimationSpacing: CGFloat = 12.0
                 let emptyTextSpacing: CGFloat = 17.0
                 var emptyButtonSpacing: CGFloat = 15.0
-                var emptyButtonHeight: CGFloat = 50.0
+                var emptyButtonHeight: CGFloat = 52.0
                 if emptyButtonText.isEmpty {
                     emptyButtonSpacing = 0.0
                     emptyButtonHeight = 0.0
@@ -1335,13 +1332,45 @@ final class PeerSelectionControllerNode: ASDisplayNode {
 
                 if !emptyButtonText.isEmpty {
                     let buttonPadding: CGFloat = 30.0
-                    self.emptyButtonNode.title = emptyButtonText
-                    self.emptyButtonNode.isHidden = false
                     let emptyButtonWidth = layout.size.width - insets.left - insets.right - buttonPadding * 2.0
-                    let _ = self.emptyButtonNode.updateLayout(width: emptyButtonWidth, transition: transition)
-                    transition.updateFrame(node: self.emptyButtonNode, frame: CGRect(origin: CGPoint(x: emptyBandMinX + floorToScreenPixels((emptyBandWidth - emptyButtonWidth) / 2.0), y: emptyAnimationY + emptyAnimationHeight + emptyAnimationSpacing + emptyTitleSize.height + emptyTextSpacing + emptyTextSize.height + emptyButtonSpacing), size: CGSize(width: emptyButtonWidth, height: emptyButtonHeight)))
+                    let theme = self.presentationData.theme
+                    let _ = self.emptyButton.update(
+                        transition: ComponentTransition(transition),
+                        component: AnyComponent(
+                            ButtonComponent(
+                                background: ButtonComponent.Background(
+                                    style: .glass,
+                                    color: theme.list.itemCheckColors.fillColor,
+                                    foreground: theme.list.itemCheckColors.foregroundColor,
+                                    pressedColor: theme.list.itemCheckColors.fillColor.withMultipliedAlpha(0.9)
+                                ),
+                                content: AnyComponentWithIdentity(
+                                    id: AnyHashable(0),
+                                    component: AnyComponent(ButtonTextContentComponent(
+                                        text: emptyButtonText,
+                                        badge: 0,
+                                        textColor: theme.list.itemCheckColors.foregroundColor,
+                                        badgeBackground: theme.list.itemCheckColors.foregroundColor,
+                                        badgeForeground: theme.list.itemCheckColors.fillColor
+                                    ))
+                                ),
+                                action: { [weak self] in
+                                    self?.emptyButtonAction?()
+                                }
+                            )
+                        ),
+                        environment: {},
+                        containerSize: CGSize(width: emptyButtonWidth, height: emptyButtonHeight)
+                    )
+                    if let emptyButtonView = self.emptyButton.view {
+                        if emptyButtonView.superview == nil {
+                            self.view.insertSubview(emptyButtonView, aboveSubview: self.emptyTextNode.view)
+                        }
+                        emptyButtonView.isHidden = false
+                        transition.updateFrame(view: emptyButtonView, frame: CGRect(origin: CGPoint(x: emptyBandMinX + floorToScreenPixels((emptyBandWidth - emptyButtonWidth) / 2.0), y: emptyAnimationY + emptyAnimationHeight + emptyAnimationSpacing + emptyTitleSize.height + emptyTextSpacing + emptyTextSize.height + emptyButtonSpacing), size: CGSize(width: emptyButtonWidth, height: emptyButtonHeight)))
+                    }
                 } else {
-                    self.emptyButtonNode.isHidden = true
+                    self.emptyButton.view?.isHidden = true
                 }
 
                 let textTransition = ContainedViewLayoutTransition.immediate

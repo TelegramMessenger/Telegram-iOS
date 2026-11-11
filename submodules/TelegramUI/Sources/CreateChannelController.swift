@@ -489,7 +489,7 @@ public func createChannelController(context: AccountContext, mode: CreateChannel
                     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                     let text: String?
                     switch error {
-                        case .generic, .tooMuchLocationBasedGroups:
+                        case .generic:
                             text = presentationData.strings.Login_UnknownError
                         case .tooMuchJoined:
                             pushControllerImpl?(oldChannelsController(context: context, intent: .create))

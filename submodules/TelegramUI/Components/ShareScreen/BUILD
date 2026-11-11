@@ -41,6 +41,7 @@ swift_library(
         "//submodules/TelegramUI/Components/EntityKeyboard",
         "//submodules/TelegramUI/Components/Stories/PeerListItemComponent",
         "//submodules/TelegramUI/Components/Chat/ChatMessagePaymentAlertController",
+        "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/Components/SheetComponent",
         "//submodules/UndoUI",
         "//submodules/TextFormat",
