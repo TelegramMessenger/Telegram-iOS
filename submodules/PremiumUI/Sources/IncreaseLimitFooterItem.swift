@@ -110,7 +110,7 @@ final class IncreaseLimitFooterItemNode: ItemListControllerFooterItemNode {
         if self.item.colorful {
             contentItems.append(AnyComponentWithIdentity(id: "icon", component: AnyComponent(BundleIconComponent(
                 name: "Premium/X2",
-                tintColor: nil
+                tintColor: textColor
             ))))
         }
         

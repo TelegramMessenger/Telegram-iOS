@@ -6655,9 +6655,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         agentToolbarView.isUserInteractionEnabled = alpha > 0.0
         // Without a provider the chip adds a key; without a model yet (the settings still loading) there is no chip.
         let isKeyMissing = self.isAgentKeyMissing
-        let modelTitle = isKeyMissing ? interfaceState.strings.Agent_AddYourKey : self.agentModelTitle
+        let modelTitle = isKeyMissing ? interfaceState.strings.Agent_ConnectModel : self.agentModelTitle
         let effortTitle = !isKeyMissing && self.agentEffortSupported ? AgentComposerEffort(self.agentEffort, strings: interfaceState.strings).title : ""
-        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: modelTitle ?? "", effortTitle: effortTitle, isMax: !isKeyMissing && self.isAgentEffortMax, isChipAction: isKeyMissing, isChipHidden: isCollapsed || modelTitle == nil, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
+        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: modelTitle ?? "", effortTitle: effortTitle, isMax: !isKeyMissing && self.isAgentEffortMax, isChipHidden: isCollapsed || modelTitle == nil, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
     }
     
     /// Picks a model: the chip is laid out at it before the menu starts closing (the closing morph shrinks back into

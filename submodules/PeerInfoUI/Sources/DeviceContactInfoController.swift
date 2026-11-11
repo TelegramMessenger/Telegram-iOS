@@ -1037,9 +1037,12 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
                     presentControllerImpl?(controller, ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
                 }
             case .createContact:
-                pushControllerImpl?(deviceContactInfoController(context: context, environment: environment, subject: .create(peer: subject.peer, contactData: subject.contactData, isSharing: false, shareViaException: false, completion: { peer, stableId, contactData in
+                guard let accountContext = (context as? ShareControllerAppAccountContext)?.context else {
+                    return
+                }
+                pushControllerImpl?(accountContext.sharedContext.makeNewContactScreen(context: accountContext, peer: subject.peer, firstName: subject.contactData.basicData.firstName, lastName: subject.contactData.basicData.lastName, phoneNumber: subject.contactData.basicData.phoneNumbers.first?.value, shareViaException: false, contactData: subject.contactData, completion: { _, _, _ in
                     dismissImpl?(false)
-                }), completed: nil, cancelled: nil))
+                }))
             case .addToExisting:
                 addToExistingImpl?()
             case .sendMessage:
@@ -1439,8 +1442,8 @@ private func addContactToExisting(context: AccountContext, parentController: Vie
             let _ = (dataSignal
             |> deliverOnMainQueue).start(next: { peer, stableId in
                 guard let stableId = stableId else {
-                    parentController.present(deviceContactInfoController(context: ShareControllerAppAccountContext(context: context), environment: ShareControllerAppEnvironment(sharedContext: context.sharedContext), subject: .create(peer: peer, contactData: contactData, isSharing: false, shareViaException: false, completion: { peer, stableId, contactData in
-                    }), completed: nil, cancelled: nil), in: .window(.root))
+                    parentController.present(context.sharedContext.makeNewContactScreen(context: context, peer: peer, firstName: contactData.basicData.firstName, lastName: contactData.basicData.lastName, phoneNumber: contactData.basicData.phoneNumbers.first?.value, shareViaException: false, contactData: contactData, completion: { _, _, _ in
+                    }), in: .window(.root))
                     return
                 }
                 if let contactDataManager = context.sharedContext.contactDataManager {
@@ -1473,34 +1476,6 @@ private func addContactToExisting(context: AccountContext, parentController: Vie
             })
         }
     })
-}
-
-func addContactOptionsController(context: AccountContext, peer: EnginePeer?, contactData: DeviceContactExtendedData) -> ActionSheetController {
-    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-    let controller = ActionSheetController(presentationData: presentationData)
-    let dismissAction: () -> Void = { [weak controller] in
-        controller?.dismissAnimated()
-    }
-    
-    controller.setItemGroups([
-        ActionSheetItemGroup(items: [
-            ActionSheetButtonItem(title: presentationData.strings.Profile_CreateNewContact, action: { [weak controller] in
-                controller?.present(context.sharedContext.makeDeviceContactInfoController(context: ShareControllerAppAccountContext(context: context), environment: ShareControllerAppEnvironment(sharedContext: context.sharedContext), subject: .create(peer: peer, contactData: contactData, isSharing: peer != nil, shareViaException: false, completion: { _, _, _ in
-                }), completed: nil, cancelled: nil), in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
-                dismissAction()
-            }),
-            ActionSheetButtonItem(title: presentationData.strings.Profile_AddToExisting, action: { [weak controller] in
-                guard let controller = controller else {
-                    return
-                }
-                addContactToExisting(context: context, parentController: controller, contactData: contactData, completion: { peer, contactId, contactData in
-                })
-                dismissAction()
-            })
-        ]),
-        ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-    ])
-    return controller
 }
 
 public func pushContactContextOptionsController(context: AccountContext, contextController: ContextControllerProtocol, presentationData: PresentationData, peer: EnginePeer?, contactData: DeviceContactExtendedData, parentController: ViewController, push: @escaping (ViewController) -> Void) {

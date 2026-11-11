@@ -131,7 +131,7 @@ final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     private var unlockText: ComponentView<Empty>?
     private var unlockButton: ComponentView<Empty>?
     
-    private var currentParams: (size: CGSize, sideInset: CGFloat, bottomInset: CGFloat, isScrollingLockedAtTop: Bool, presentationData: PresentationData)?
+    private var currentParams: (size: CGSize, sideInset: CGFloat, bottomInset: CGFloat, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, presentationData: PresentationData)?
     
     private let presentationDataPromise = Promise<PresentationData>()
     
@@ -223,7 +223,8 @@ final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPaneNode {
     
     func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition) {
         let isFirstLayout = self.currentParams == nil
-        self.currentParams = (size, sideInset, bottomInset, isScrollingLockedAtTop, presentationData)
+        let previousVisibleHeight = self.currentParams?.visibleHeight
+        self.currentParams = (size, sideInset, bottomInset, visibleHeight, isScrollingLockedAtTop, presentationData)
         self.presentationDataPromise.set(.single(presentationData))
         
         transition.updateFrame(node: self.listNode, frame: CGRect(origin: CGPoint(), size: size))
@@ -244,6 +245,9 @@ final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPaneNode {
         
         if isFirstLayout, let (recommendedPeers, isPremium) = self.currentState {
             self.updateState(recommendedPeers: recommendedPeers, isPremium: isPremium, presentationData: presentationData)
+        } else if !isFirstLayout {
+            // The unlock panel keeps to the bottom of the screen, which moves within the pane as the profile scrolls.
+            self.layoutUnlockPanel(transition: previousVisibleHeight == visibleHeight ? transition : .immediate)
         }
     }
     
@@ -366,10 +370,8 @@ final class PeerInfoRecommendedPeersPaneNode: ASDisplayNode, PeerInfoPaneNode {
                 return nil
             })
             
-            var scrollOffset: CGFloat = 0.0
-            if case let .known(offset) = self.listNode.visibleBottomContentOffset() {
-                scrollOffset = min(0.0, offset + bottomInset + 80.0)
-            }
+            // Pinned to the bottom of the screen (the pane may extend below it), not to the end of a short list.
+            let scrollOffset: CGFloat = min(0.0, max(0.0, currentParams.visibleHeight) - size.height)
             
             let unlockSize = unlockText.update(
                 transition: .immediate,

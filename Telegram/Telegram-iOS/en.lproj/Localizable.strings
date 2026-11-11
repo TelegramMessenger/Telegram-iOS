@@ -17407,7 +17407,7 @@ Error: %8$@";
 "Agent.Effort.Ultra" = "Ultra";
 "Agent.Models.Search" = "Search Models";
 "Agent.Models.NotFound" = "No models found";
-"Agent.AddYourKey" = "Add API Key";
+"Agent.ConnectModel" = "Connect Model";
 
 "Chat.SideList.Open" = "Show Chat List";
 "Chat.SideList.Close" = "Hide Chat List";

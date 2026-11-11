@@ -46,6 +46,8 @@ import LanguageSelectionScreen
 import PromptUI
 import BottomButtonPanelComponent
 import BundleIconComponent
+import EdgeEffect
+import GlassControls
 
 private let mediaBadgeBackgroundColor = UIColor(white: 0.0, alpha: 0.6)
 private let mediaBadgeTextColor = UIColor.white
@@ -5715,126 +5717,106 @@ private final class BottomActionsPanelComponent: Component {
     }
     
     public final class View: UIView {
-        private let backgroundView: BlurredBackgroundView
-        private let separatorLayer: SimpleLayer
-        
-        private var itemViews: [AnyHashable: ComponentView<Empty>] = [:]
+        private let edgeEffectView: EdgeEffectView
+        private let panel = ComponentView<Empty>()
         
         private var component: BottomActionsPanelComponent?
         
         public override init(frame: CGRect) {
-            self.backgroundView = BlurredBackgroundView(color: nil, enableBlur: true)
-            self.backgroundView.isUserInteractionEnabled = false
-            
-            self.separatorLayer = SimpleLayer()
+            self.edgeEffectView = EdgeEffectView()
+            self.edgeEffectView.isUserInteractionEnabled = false
             
             super.init(frame: frame)
             
-            self.addSubview(self.backgroundView)
-            self.layer.addSublayer(self.separatorLayer)
+            self.addSubview(self.edgeEffectView)
         }
         
         required public init?(coder: NSCoder) {
             fatalError("init(coder:) has not been implemented")
         }
         
+        override public func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+            guard let result = super.hitTest(point, with: event) else {
+                return nil
+            }
+            if result === self {
+                return nil
+            }
+            return result
+        }
+        
         func update(component: BottomActionsPanelComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
-            let themeUpdated = self.component?.theme !== component.theme
-            
             self.component = component
             
-            if themeUpdated {
-                self.backgroundView.updateColor(color: component.theme.rootController.navigationBar.blurredBackgroundColor, transition: .immediate)
-                self.separatorLayer.backgroundColor = component.theme.rootController.navigationBar.separatorColor.cgColor
-            }
+            // Laid out as the chat list's selection toolbar: glass capsules 44pt high, 20pt from the sides, over a
+            // bottom edge effect instead of a panel.
+            let panelHeight: CGFloat = 44.0
+            let topInset: CGFloat = 8.0
+            let bottomInset: CGFloat = max(component.insets.bottom, 8.0)
+            let sideInset: CGFloat = component.insets.left + 20.0
+            let size = CGSize(width: availableSize.width, height: topInset + panelHeight + bottomInset)
             
-            let itemHeight: CGFloat = 54.0
-            let size = CGSize(width: availableSize.width, height: itemHeight + component.insets.bottom)
+            let edgeEffectHeight: CGFloat = size.height + 16.0
+            let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: size.height - edgeEffectHeight), size: CGSize(width: size.width, height: edgeEffectHeight))
+            transition.setFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
+            self.edgeEffectView.update(content: component.theme.list.plainBackgroundColor, blur: true, alpha: 1.0, rect: edgeEffectFrame, edge: .bottom, edgeSize: edgeEffectFrame.height, transition: transition)
             
-            transition.setFrame(view: self.backgroundView, frame: CGRect(origin: CGPoint(), size: size))
-            self.backgroundView.update(size: size, transition: transition.containedViewLayoutTransition)
-            transition.setFrame(layer: self.separatorLayer, frame: CGRect(origin: CGPoint(x: 0.0, y: -UIScreenPixel), size: CGSize(width: size.width, height: UIScreenPixel)))
-            
-            let sideInset = component.insets.left + 12.0
-            
-            var validIds: [AnyHashable] = []
-            var itemsAndSizes: [(CGSize, ComponentView<Empty>)] = []
-            for item in component.items {
-                validIds.append(item.id)
-                
-                let itemColor: UIColor
-                if item.isEnabled {
-                    switch item.color {
-                    case .accent:
-                        itemColor = component.theme.list.itemAccentColor
-                    case .destructive:
-                        itemColor = component.theme.list.itemDestructiveColor
-                    }
-                } else {
-                    itemColor = component.theme.list.itemDisabledTextColor
+            func makeItem(_ item: Item) -> GlassControlPanelComponent.Item {
+                let foregroundColor: UIColor?
+                switch item.color {
+                case .accent:
+                    foregroundColor = nil
+                case .destructive:
+                    foregroundColor = item.isEnabled ? component.theme.list.itemDestructiveColor : nil
                 }
-                
-                let itemView: ComponentView<Empty>
-                if let current = self.itemViews[item.id] {
-                    itemView = current
-                } else {
-                    itemView = ComponentView()
-                    self.itemViews[item.id] = itemView
-                }
-                let itemSize = itemView.update(
-                    transition: .immediate,
-                    component: AnyComponent(PlainButtonComponent(
-                        content: AnyComponent(Text(text: item.title, font: Font.regular(17.0), color: itemColor)),
-                        effectAlignment: .center,
-                        minSize: CGSize(width: 16.0, height: itemHeight),
-                        contentInsets: UIEdgeInsets(top: 0.0, left: 8.0, bottom: 0.0, right: 8.0),
-                        action: {
+                return GlassControlPanelComponent.Item(
+                    items: [GlassControlGroupComponent.Item(
+                        id: item.id,
+                        content: .text(item.title),
+                        foregroundColor: foregroundColor,
+                        action: item.isEnabled ? {
                             item.action()
-                        },
-                        isEnabled: item.isEnabled,
-                        animateAlpha: true,
-                        animateScale: false,
-                        animateContents: false
-                    )),
-                    environment: {},
-                    containerSize: CGSize(width: availableSize.width, height: itemHeight)
+                        } : nil
+                    )],
+                    background: .panel
                 )
-                itemsAndSizes.append((itemSize, itemView))
-            }
-            var removedIds: [AnyHashable] = []
-            for (id, itemView) in self.itemViews {
-                if !validIds.contains(id) {
-                    removedIds.append(id)
-                    itemView.view?.removeFromSuperview()
-                }
-            }
-            for id in removedIds {
-                self.itemViews.removeValue(forKey: id)
             }
             
-            for i in 0 ..< itemsAndSizes.count {
-                let (itemSize, itemView) = itemsAndSizes[i]
-                
-                let itemCenterX: CGFloat = CGFloat(i) * (floor((availableSize.width - sideInset * 2.0) / CGFloat(itemsAndSizes.count - 1)))
-                let itemX: CGFloat
-                if itemsAndSizes.count == 1 {
-                    itemX = floor((availableSize.width - itemSize.width) * 0.5)
-                } else if i == 0 {
-                    itemX = sideInset
-                } else if i == itemsAndSizes.count - 1 {
-                    itemX = availableSize.width - sideInset - itemSize.width
-                } else {
-                    itemX = sideInset + floor(itemCenterX - itemSize.width * 0.5)
+            var leftItem: GlassControlPanelComponent.Item?
+            var centralItem: GlassControlPanelComponent.Item?
+            var rightItem: GlassControlPanelComponent.Item?
+            switch component.items.count {
+            case 0:
+                break
+            case 1:
+                centralItem = makeItem(component.items[0])
+            case 2:
+                leftItem = makeItem(component.items[0])
+                rightItem = makeItem(component.items[1])
+            default:
+                leftItem = makeItem(component.items[0])
+                centralItem = makeItem(component.items[1])
+                rightItem = makeItem(component.items[component.items.count - 1])
+            }
+            
+            let panelFrame = CGRect(origin: CGPoint(x: sideInset, y: topInset), size: CGSize(width: availableSize.width - sideInset - component.insets.right - 20.0, height: panelHeight))
+            let _ = self.panel.update(
+                transition: transition,
+                component: AnyComponent(GlassControlPanelComponent(
+                    theme: component.theme,
+                    leftItem: leftItem,
+                    centralItem: centralItem,
+                    rightItem: rightItem,
+                    centerAlignmentIfPossible: true
+                )),
+                environment: {},
+                containerSize: panelFrame.size
+            )
+            if let panelView = self.panel.view {
+                if panelView.superview == nil {
+                    self.addSubview(panelView)
                 }
-                
-                let itemFrame = CGRect(origin: CGPoint(x: itemX, y: 0.0), size: itemSize)
-                
-                if let itemComponenView = itemView.view {
-                    if itemComponenView.superview == nil {
-                        self.addSubview(itemComponenView)
-                    }
-                    itemComponenView.frame = itemFrame
-                }
+                transition.setFrame(view: panelView, frame: panelFrame)
             }
             
             return size
