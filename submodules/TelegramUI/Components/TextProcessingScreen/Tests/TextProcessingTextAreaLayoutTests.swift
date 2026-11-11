@@ -4,7 +4,19 @@ import XCTest
 final class TextProcessingTextAreaLayoutTests: XCTestCase {
     private let rowWidth: CGFloat = 338.0
     private let emojifyWidth: CGFloat = 73.0
+    // The title and the Emojify toggle are 16pt tall (13pt semibold, a 16pt check); one line of the 17pt text is 21pt.
+    private let titleRowHeight: CGFloat = 16.0
+    private let oneLineTextHeight: CGFloat = 21.0
     private let copyButtonHeight: CGFloat = 24.0
+
+    /// The copy button's top, relative to the title row's top, for a text container of `textContainerHeight`.
+    private func copyButtonMinY(textContainerHeight: CGFloat) -> CGFloat {
+        return TextProcessingTextAreaLayout.titleRowAdvance + textContainerHeight - self.copyButtonHeight - TextProcessingTextAreaLayout.copyButtonBottomInset
+    }
+
+    private func textContainerHeight(textHeight: CGFloat) -> CGFloat {
+        return TextProcessingTextAreaLayout.textContainerHeight(textHeight: textHeight, copyButtonHeight: self.copyButtonHeight, titleRowHeight: self.titleRowHeight)
+    }
 
     func testTitleLeavesRoomForTheEmojifyToggle() {
         let titleWidth = TextProcessingTextAreaLayout.titleWidth(rowWidth: self.rowWidth, emojifyWidth: self.emojifyWidth)
@@ -22,22 +34,22 @@ final class TextProcessingTextAreaLayoutTests: XCTestCase {
     }
 
     func testCopyButtonStaysBelowTheTitleRowForAnEmptyText() {
-        // An empty result measures 0: the button, anchored to the text's bottom, would rise into the title row.
-        let height = TextProcessingTextAreaLayout.textContainerHeight(textHeight: 0.0, copyButtonHeight: self.copyButtonHeight)
-        let copyButtonMinY = height - self.copyButtonHeight - TextProcessingTextAreaLayout.copyButtonBottomInset
-        XCTAssertGreaterThanOrEqual(copyButtonMinY, 0.0)
+        // An empty result measures 0: the button, anchored to the text's bottom, would rise over the Emojify toggle.
+        let minY = self.copyButtonMinY(textContainerHeight: self.textContainerHeight(textHeight: 0.0))
+        XCTAssertEqual(minY, self.titleRowHeight + TextProcessingTextAreaLayout.copyButtonMinimumSpacingBelowTitleRow)
     }
 
-    func testCopyButtonStaysBelowTheTitleRowForATextShorterThanTheButton() {
-        let height = TextProcessingTextAreaLayout.textContainerHeight(textHeight: 12.0, copyButtonHeight: self.copyButtonHeight)
-        XCTAssertEqual(height, self.copyButtonHeight + TextProcessingTextAreaLayout.copyButtonBottomInset)
+    func testOneLineTextKeepsItsHeight() {
+        // One line already keeps the button below the row: its layout must not change.
+        XCTAssertEqual(self.textContainerHeight(textHeight: self.oneLineTextHeight), self.oneLineTextHeight)
+        XCTAssertGreaterThan(self.copyButtonMinY(textContainerHeight: self.oneLineTextHeight), self.titleRowHeight)
     }
 
     func testTextTallerThanTheCopyButtonKeepsItsHeight() {
-        XCTAssertEqual(TextProcessingTextAreaLayout.textContainerHeight(textHeight: 66.0, copyButtonHeight: self.copyButtonHeight), 66.0)
+        XCTAssertEqual(self.textContainerHeight(textHeight: 66.0), 66.0)
     }
 
     func testTextWithoutCopyButtonKeepsItsHeight() {
-        XCTAssertEqual(TextProcessingTextAreaLayout.textContainerHeight(textHeight: 0.0, copyButtonHeight: nil), 0.0)
+        XCTAssertEqual(TextProcessingTextAreaLayout.textContainerHeight(textHeight: 0.0, copyButtonHeight: nil, titleRowHeight: self.titleRowHeight), 0.0)
     }
 }
