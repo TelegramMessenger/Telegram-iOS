@@ -1404,8 +1404,8 @@ account's backoff, 200 ms per failure in a row, at most 5 s (`readStateRetryDela
 newer operation waiting as pending (M6's R-4: it ran again at once, a tight loop of two requests while the server
 stayed behind). A chat whose stored peer cannot be named (`apiInputPeer` nil: a `userEmpty` user, a channel without an
 access hash) fails before any request, so the backoff alone paces it, and its operation runs again at the next retry
-after the peer can be named; App Store 13.2.1, which predates the backoff, spun on such a chat at over a core (issue
-#217). On the core path the read state's machine runs these operations (M6a, "The core path" below).
+after the peer can be named. On the core path the read state's machine runs these operations (M6a, "The core path"
+below).
 
 - **Push** sends `messages.readHistory` or `channels.readHistory`, then `messages.markDialogUnread` for a chat marked
   unread. A transient error is asked again with the account's backoff (200 ms per failure, at most 5 s:
