@@ -1423,7 +1423,9 @@ extension StoreMessage {
                     attributes.append(ReactionsMessageAttribute(apiReactions: reactions))
                 }
                 
-                if let replies = replies {
+                // A scheduled or quick-reply message has no replies; the server has sent a group's scheduled message
+                // with a large count, which the bubble showed beside the time.
+                if let replies = replies, !Namespaces.Message.allNonRegular.contains(namespace) {
                     let recentRepliersPeerIds: [PeerId]?
                     switch replies {
                     case let .messageReplies(messageRepliesData):
