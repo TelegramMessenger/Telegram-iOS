@@ -16696,6 +16696,8 @@ Error: %8$@";
 "RichText.RemoveFormattingText" = "This message includes rich formatting, which requires Telegram Premium.";
 "RichText.SubscribeToPremium" = "Subscribe to Premium";
 "RichText.SendWithoutFormatting" = "Send Without Formatting";
+"RichText.CaptionRemoveFormattingText" = "Media captions can't contain buttons, headings, lists, tables or other rich formatting. The caption will be saved as text without them.";
+"RichText.SaveWithoutFormatting" = "Save Without Formatting";
 "RichText.LinkTitle" = "Link";
 "RichText.LinkText" = "Set a URL for the selected text";
 "RichText.LinkSet" = "Set";
