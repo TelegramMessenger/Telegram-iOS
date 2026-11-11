@@ -1793,8 +1793,11 @@ Each: the rule; why; where enforced; what pins it.
     move pts back or skip updates; this decides races between polls of one channel. The asynchronous reset is the one
     unverified replay (C1). A refused replay of a pushed batch or of the app's getDifference is followed by a
     getDifference; a refused replay of a view poll, of the extension's channel poll or of the extension's getDifference
-    is followed by nothing (the view poll's next cycle polls again). Pinned: `ReplayRejectionTests`,
-    `testAVerifiedReplayOfAStaleStateIsRefusedAndTheChannelResetPolicyReplaysIt`.
+    is followed by nothing (the view poll's next cycle polls again). An update that no getDifference returns must
+    name only the peers its replay cannot do without: an ephemeral message (no pts) requires only its chat, since its
+    sender often comes in an `updateShort` without users, and a refused replay would lose it for good. Pinned:
+    `ReplayRejectionTests`, `testAVerifiedReplayOfAStaleStateIsRefusedAndTheChannelResetPolicyReplaysIt`,
+    `EphemeralUnknownSenderTests`.
 18. **State writes follow every content operation** (`applyStateAdvance` after `applyContentOperations`, last value per
     kind and channel); `finalize()`'s writes come after both. Content operations read stored state that must not have
     moved yet. Pinned: `testStateOperationsNeitherEndABatchNorReachTheContent`,

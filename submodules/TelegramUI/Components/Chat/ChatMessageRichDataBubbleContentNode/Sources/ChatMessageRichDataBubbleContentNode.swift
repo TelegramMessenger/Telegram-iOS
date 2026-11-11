@@ -2592,6 +2592,9 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
         if messageItem.message.containsSecretMedia {
             enableQuote = false
         }
+        if messageItem.message.id.namespace == Namespaces.Message.EphemeralLocal, ephemeralReplyBotPeerId(messageItem.message, accountPeerId: messageItem.context.account.peerId) == nil {
+            enableQuote = false
+        }
         self.selectionEnablesQuote = enableQuote
         textSelectionNode.enableQuote = enableQuote
         textSelectionNode.enableTranslate = enableOtherActions

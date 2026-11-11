@@ -519,15 +519,16 @@ private func ephemeralReplyTargetBotPeerId(transaction: Transaction, accountPeer
     return ephemeralReplyBotPeerId(replyMessage, accountPeerId: accountPeerId)
 }
 
-/// Whether `message`, which was not routed as an ephemeral message, replies to an `EphemeralLocal` message: its bot is
-/// unknown (`ephemeralReplyBotPeerId`), so it has nowhere to go, and it is not sent. Not sent rather than sent without
-/// the reply: the user wrote it as an ephemeral reply, visible to the bot only, and without the reply it would be a
-/// normal message, visible to everyone in the chat. The UI does not offer such a reply; this is the send path's guard.
-func isUnroutableEphemeralReply(_ message: EnqueueMessage) -> Bool {
+/// The `EphemeralLocal` message that `message`, which was not routed as an ephemeral message, replies to: no bot could
+/// be resolved for it (`ephemeralReplyBotPeerId`: the bot is not stored, or the message is gone), so the reply has
+/// nowhere to go and is not sent. Not sent rather than sent without the reply: the user wrote it as an ephemeral reply,
+/// visible to the bot only, and without the reply it would be a normal message, visible to everyone in the chat. The UI
+/// does not offer such a reply; this is the send path's guard.
+func unroutableEphemeralReplyTarget(_ message: EnqueueMessage) -> MessageId? {
     if case let .message(_, _, _, _, _, replyToMessageId, _, _, _, _) = message, let replyToMessageId, replyToMessageId.messageId.namespace == Namespaces.Message.EphemeralLocal {
-        return true
+        return replyToMessageId.messageId
     }
-    return false
+    return nil
 }
 
 private func ephemeralBotPeerIdForEnqueuedMessage(transaction: Transaction, accountPeerId: PeerId, message: EnqueueMessage) -> PeerId? {
@@ -779,8 +780,8 @@ public func enqueueMessages(account: Account, peerId: PeerId, messages: [Enqueue
                         resultIds[i] = messageId
                         ephemeralMessageIds.append(messageId)
                     }
-                } else if isUnroutableEphemeralReply(message) {
-                    Logger.shared.log("EnqueueMessage", "not sending a reply to an ephemeral message whose bot is unknown")
+                } else if let replyTargetId = unroutableEphemeralReplyTarget(message) {
+                    Logger.shared.log("EnqueueMessage", "not sending a reply to ephemeral message \(replyTargetId): no bot to send it to")
                 } else {
                     normalMessages.append((transformedMedia, message))
                     normalMessageIndices.append(i)

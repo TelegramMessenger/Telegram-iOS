@@ -4,9 +4,9 @@ import Postbox
 
 /// A reply to an `EphemeralLocal` message is an ephemeral message to that message's bot (`ephemeralReplyBotPeerId`).
 /// An ephemeral message from a bot the account never opened is stored without its author
-/// (TelegramMessenger/Telegram-iOS#2415): the UI does not offer a reply to it (Reply, swipe to reply, Quote), and the
-/// send path does not send one (`isUnroutableEphemeralReply`): sent as a normal message, a reply the user wrote for the
-/// bot alone would be visible to everyone in the chat.
+/// (TelegramMessenger/Telegram-iOS#2415): the UI does not offer a reply to it (Reply, swipe to reply, Quote, the
+/// keyboard shortcuts), and the send path does not send one (`unroutableEphemeralReplyTarget`): sent as a normal
+/// message, a reply the user wrote for the bot alone would be visible to everyone in the chat.
 final class EphemeralReplyBotPeerIdTests: XCTestCase {
     private let accountPeerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(1000))
     private let botPeerId = PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(9120))
@@ -43,11 +43,12 @@ final class EphemeralReplyBotPeerIdTests: XCTestCase {
     }
 
     func testAReplyToAnEphemeralLocalMessageIsNotSentAsANormalMessage() {
-        XCTAssertTrue(isUnroutableEphemeralReply(self.enqueuedMessage(replyTo: MessageId(peerId: self.chatPeerId, namespace: Namespaces.Message.EphemeralLocal, id: 1))))
+        let target = MessageId(peerId: self.chatPeerId, namespace: Namespaces.Message.EphemeralLocal, id: 1)
+        XCTAssertEqual(unroutableEphemeralReplyTarget(self.enqueuedMessage(replyTo: target)), target)
     }
 
     func testOtherMessagesAreSent() {
-        XCTAssertFalse(isUnroutableEphemeralReply(self.enqueuedMessage(replyTo: nil)))
-        XCTAssertFalse(isUnroutableEphemeralReply(self.enqueuedMessage(replyTo: MessageId(peerId: self.chatPeerId, namespace: Namespaces.Message.Cloud, id: 1))))
+        XCTAssertNil(unroutableEphemeralReplyTarget(self.enqueuedMessage(replyTo: nil)))
+        XCTAssertNil(unroutableEphemeralReplyTarget(self.enqueuedMessage(replyTo: MessageId(peerId: self.chatPeerId, namespace: Namespaces.Message.Cloud, id: 1))))
     }
 }
