@@ -227,13 +227,71 @@ final class TextProcessingTextAreaComponent: Component {
                 titleString.append(NSAttributedString(string: component.titleFormat, font: Font.semibold(13.0), textColor: component.theme.list.itemSecondaryTextColor))
             }
             
+            var emojifyWidth: CGFloat?
+            if let emojifyValue = component.emojify {
+                let emojify: ComponentView<Empty>
+                var emojifyTransition = transition
+                if let current = self.emojify {
+                    emojify = current
+                } else {
+                    emojify = ComponentView()
+                    self.emojify = emojify
+                    emojifyTransition = emojifyTransition.withAnimation(.none)
+                }
+                let checkTheme = CheckComponent.Theme(
+                    backgroundColor: component.theme.list.itemCheckColors.fillColor,
+                    strokeColor: component.theme.list.itemCheckColors.foregroundColor,
+                    borderColor: component.theme.list.itemCheckColors.strokeColor,
+                    overlayBorder: false,
+                    hasInset: false,
+                    hasShadow: false
+                )
+                let emojifySize = emojify.update(
+                    transition: emojifyTransition,
+                    component: AnyComponent(PlainButtonComponent(
+                        content: AnyComponent(HStack([
+                            AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(CheckComponent(
+                                theme: checkTheme,
+                                size: CGSize(width: 16.0, height: 16.0),
+                                selected: emojifyValue.value
+                            ))),
+                            AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
+                                text: .plain(NSAttributedString(string: component.strings.TextProcessing_Emojify, font: Font.semibold(13.0), textColor: component.theme.list.itemSecondaryTextColor))
+                            )))
+                        ], spacing: 7.0)),
+                        effectAlignment: .center,
+                        action: {
+                            emojifyValue.toggle()
+                        },
+                        animateAlpha: false,
+                        animateScale: false
+                    )),
+                    environment: {
+                    },
+                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 1000.0)
+                )
+                emojifyWidth = emojifySize.width
+                let emojifyFrame = CGRect(origin: CGPoint(x: availableSize.width - sideInset - emojifySize.width, y: contentHeight), size: emojifySize)
+                if let emojifyView = emojify.view {
+                    if emojifyView.superview == nil {
+                        self.addSubview(emojifyView)
+                    }
+                    emojifyTransition.setFrame(view: emojifyView, frame: emojifyFrame)
+                }
+            } else {
+                if let emojify = self.emojify {
+                    self.emojify = nil
+                    emojify.view?.removeFromSuperview()
+                }
+            }
+            
             let titleSize = self.title.update(
                 transition: .immediate,
                 component: AnyComponent(MultilineTextComponent(
                     text: .plain(titleString)
                 )),
                 environment: {},
-                containerSize: CGSize(width: availableSize.width - sideInset * 2.0 - 10.0, height: 100.0)
+                containerSize: CGSize(width: TextProcessingTextAreaLayout.titleWidth(rowWidth: availableSize.width - sideInset * 2.0, emojifyWidth: emojifyWidth), height: 100.0)
             )
             
             let titleFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: titleSize)
@@ -282,62 +340,6 @@ final class TextProcessingTextAreaComponent: Component {
                 if let titleArrow = self.titleArrow {
                     self.titleArrow = nil
                     titleArrow.view?.removeFromSuperview()
-                }
-            }
-            
-            if let emojifyValue = component.emojify {
-                let emojify: ComponentView<Empty>
-                var emojifyTransition = transition
-                if let current = self.emojify {
-                    emojify = current
-                } else {
-                    emojify = ComponentView()
-                    self.emojify = emojify
-                    emojifyTransition = emojifyTransition.withAnimation(.none)
-                }
-                let checkTheme = CheckComponent.Theme(
-                    backgroundColor: component.theme.list.itemCheckColors.fillColor,
-                    strokeColor: component.theme.list.itemCheckColors.foregroundColor,
-                    borderColor: component.theme.list.itemCheckColors.strokeColor,
-                    overlayBorder: false,
-                    hasInset: false,
-                    hasShadow: false
-                )
-                let emojifySize = emojify.update(
-                    transition: emojifyTransition,
-                    component: AnyComponent(PlainButtonComponent(
-                        content: AnyComponent(HStack([
-                            AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(CheckComponent(
-                                theme: checkTheme,
-                                size: CGSize(width: 16.0, height: 16.0),
-                                selected: emojifyValue.value
-                            ))),
-                            AnyComponentWithIdentity(id: AnyHashable(1), component: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(string: component.strings.TextProcessing_Emojify, font: Font.semibold(13.0), textColor: component.theme.list.itemSecondaryTextColor))
-                            )))
-                        ], spacing: 7.0)),
-                        effectAlignment: .center,
-                        action: {
-                            emojifyValue.toggle()
-                        },
-                        animateAlpha: false,
-                        animateScale: false
-                    )),
-                    environment: {
-                    },
-                    containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 1000.0)
-                )
-                let emojifyFrame = CGRect(origin: CGPoint(x: availableSize.width - sideInset - emojifySize.width, y: contentHeight), size: emojifySize)
-                if let emojifyView = emojify.view {
-                    if emojifyView.superview == nil {
-                        self.addSubview(emojifyView)
-                    }
-                    emojifyTransition.setFrame(view: emojifyView, frame: emojifyFrame)
-                }
-            } else {
-                if let emojify = self.emojify {
-                    self.emojify = nil
-                    emojify.view?.removeFromSuperview()
                 }
             }
             
@@ -675,7 +677,8 @@ final class TextProcessingTextAreaComponent: Component {
                     environment: {},
                     containerSize: CGSize(width: 200.0, height: 100.0)
                 )
-                let copyButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - sideInset - copyButtonSize.width, y: textContainerFrame.maxY - copyButtonSize.height - 2.0), size: copyButtonSize)
+                textContainerFrame.size.height = TextProcessingTextAreaLayout.textContainerHeight(textHeight: textContainerFrame.height, copyButtonHeight: copyButtonSize.height)
+                let copyButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - sideInset - copyButtonSize.width, y: textContainerFrame.maxY - copyButtonSize.height - TextProcessingTextAreaLayout.copyButtonBottomInset), size: copyButtonSize)
                 if let copyButtonView = self.copyButton.view {
                     if copyButtonView.superview == nil {
                         copyButtonView.layer.anchorPoint = CGPoint(x: 1.0, y: 0.0)

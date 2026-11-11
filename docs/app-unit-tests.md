@@ -78,6 +78,12 @@ so this is lazy). A topic already in the target language is shown untranslated, 
 never disappears; "Do not translate" in one topic keeps the others translating, while in a chat without topics it turns
 the chat's translation off as it always did.
 
+`//submodules/TelegramUI/Components/TextProcessingScreen:TextProcessingScreenTests` covers the title row of the AI
+Translation / restyle sheet's text areas (`TextProcessingTextAreaLayout`): the title (with its language disclosure
+arrow) is truncated before it reaches the Emojify toggle on the row's trailing side, and the text's container is never
+shorter than the copy button, which is anchored to the text's bottom edge, so an empty result keeps the button on its
+own line below the toggle instead of on top of it.
+
 `//submodules/TelegramUI/Components/ChatTitleView:ChatTitleViewTests` covers `chatTitleLeadingIconsLayout`, the
 placement of the icons before a chat header's title: a secret chat's lock next to the name, and a third-party
 verification icon to the left of the lock, never on top of it.
