@@ -387,7 +387,7 @@ func apiMessagePeerIds(_ message: Api.Message) -> [PeerId] {
 func apiEphemeralMessagePeerIds(_ message: Api.EphemeralMessage) -> [PeerId] {
     // Only the chat is required. Ephemeral messages are not returned by getDifference,
     // so a missing sender (e.g. a bot the user never opened, sent via updateShort without
-    // users) must not fail state verification, or the message is lost.
+    // users) must not fail state verification (ReplayRejection.verify, "missing peers"), or the message is lost.
     if let peerId = message.peerId {
         return [peerId]
     }
