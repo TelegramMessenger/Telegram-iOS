@@ -7,8 +7,9 @@ import CoreGraphics
 /// UIKit scrolls the field editor so that the caret keeps `caretMargin` clear of that inset (its
 /// `scrollSelectionToVisible`): an unscrolled field rests at `-(contentInset.left + caretMargin)`, not at
 /// `-contentInset.left`. The tokens start `caretMargin` left of their container, so that in that rest the first one
-/// starts at the clipping edge. Every offset the field sets itself must be that rest too: at `-contentInset.left` the
-/// first token is cut by `caretMargin`, and while the field has text whose caret is visible UIKit leaves it there.
+/// starts at the clipping edge. Every offset the field sets itself must be that rest or step towards it: at
+/// `-contentInset.left` the first token is cut by `caretMargin`, and while the field has text whose caret is visible
+/// UIKit leaves it there. Without tokens (no inset) the rest is 0.
 enum SearchBarTokenFieldLayout {
     static let caretMargin: CGFloat = 8.0
 
