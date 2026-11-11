@@ -459,7 +459,7 @@ private class SearchBarTextField: UITextField, UIScrollViewDelegate {
         longTitlesWidth += resolvedSideInset
         
         if !tokenSizes.isEmpty {
-            leftOffset -= 8.0
+            leftOffset += SearchBarTokenFieldLayout.firstTokenX
         }
         
         let verticalOffset: CGFloat = 0.0
@@ -505,7 +505,7 @@ private class SearchBarTextField: UITextField, UIScrollViewDelegate {
             if leftOffset.isZero {
                 scrollView.contentOffset = CGPoint()
             } else if self.tokensWidth != previousTokensWidth {
-                scrollView.contentOffset = CGPoint(x: -leftOffset, y: 0.0)
+                scrollView.contentOffset = CGPoint(x: SearchBarTokenFieldLayout.restingContentOffsetX(contentInsetLeft: leftOffset), y: 0.0)
             }
         }
         self.updateTokenContainerPosition(transition: transition)
@@ -617,11 +617,11 @@ private class SearchBarTextField: UITextField, UIScrollViewDelegate {
     
     private func updateTokenContainerPosition(transition: ContainedViewLayoutTransition = .immediate) {
         if let scrollView = self.scrollView {
-            transition.updateFrame(node: self.tokenContainerNode, frame: CGRect(origin: CGPoint(x: -scrollView.contentOffset.x - scrollView.contentInset.left, y: 0.0), size: self.tokenContainerNode.frame.size))
+            transition.updateFrame(node: self.tokenContainerNode, frame: CGRect(origin: CGPoint(x: SearchBarTokenFieldLayout.tokenContainerX(contentOffsetX: scrollView.contentOffset.x, contentInsetLeft: scrollView.contentInset.left), y: 0.0), size: self.tokenContainerNode.frame.size))
         } else if !self.tokens.isEmpty {
             // Not editing (a search opened without the keyboard): no field editor scrolls the tokens back by the
             // 8pt they start left of the container, so the first one was clipped by the field's edge.
-            transition.updateFrame(node: self.tokenContainerNode, frame: CGRect(origin: CGPoint(x: 8.0, y: 0.0), size: self.tokenContainerNode.frame.size))
+            transition.updateFrame(node: self.tokenContainerNode, frame: CGRect(origin: CGPoint(x: SearchBarTokenFieldLayout.notEditingTokenContainerX, y: 0.0), size: self.tokenContainerNode.frame.size))
         }
     }
         
@@ -657,7 +657,7 @@ private class SearchBarTextField: UITextField, UIScrollViewDelegate {
             rect.size.width -= prefixOffset
         }
         if !self.tokensWidth.isZero && self.scrollView?.superview == nil {
-            var offset = self.tokensWidth
+            var offset = SearchBarTokenFieldLayout.notEditingTextOffset(tokensWidth: self.tokensWidth)
             if let scrollView = self.scrollView {
                 offset = scrollView.contentOffset.x * -1.0
             }
@@ -732,8 +732,8 @@ private class SearchBarTextField: UITextField, UIScrollViewDelegate {
             super.deleteBackward()
             
             if let scrollView = self.scrollView {
-                if scrollView.contentSize.width <= scrollView.frame.width && scrollView.contentOffset.x > -scrollView.contentInset.left {
-                    scrollView.contentOffset = CGPoint(x: max(scrollView.contentOffset.x - 5.0, -scrollView.contentInset.left), y: 0.0)
+                if scrollView.contentSize.width <= scrollView.frame.width, let contentOffsetX = SearchBarTokenFieldLayout.contentOffsetXAfterDeletion(contentOffsetX: scrollView.contentOffset.x, contentInsetLeft: scrollView.contentInset.left) {
+                    scrollView.contentOffset = CGPoint(x: contentOffsetX, y: 0.0)
                     self.updateTokenContainerPosition()
                 }
             }

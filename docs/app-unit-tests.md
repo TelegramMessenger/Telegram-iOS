@@ -144,6 +144,12 @@ chat's presentation context carries its history list's side insets (the safe ins
 context's left inset widens the toast's margin less the Duo's side strip; with equal side insets the metrics are the
 previous ones.
 
+`//submodules/SearchBarNode:SearchBarNodeTests` covers `SearchBarTokenFieldLayout`, where a search field's tokens (a
+forum's avatar, a filter) stand against its field editor. UIKit keeps an empty field's caret 8 pt clear of the editor's
+left content inset (the tokens' width), so the editor rests at `-(inset + 8)` and the tokens are laid out 8 pt left of
+their container to start at the clipping edge there; every offset the field sets itself is that rest, since at
+`-inset` the first token is cut by 8 pt and UIKit leaves it so while the field holds text.
+
 `//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests` covers
 `itemFrameAdvance`, how the emoji and sticker keyboard's renderer moves an animation on per tick of its fixed 60 Hz (30
 Hz in Low Power Mode or on two cores) timer: it plays at the item's own frame rate, also when a frame's end falls
