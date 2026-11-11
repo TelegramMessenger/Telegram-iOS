@@ -304,7 +304,9 @@ public func entityPreservingFallbackAttributedString(
 /// author a quote followed by the author's line, a quote nested in a quote part of the outer one, a formula
 /// its source and a media block its caption. Buttons are removed: a pill's label is not document text and
 /// has no entity form, and a line that held only buttons leaves no empty line behind. The result is
-/// entity-expressible (`chatComposerEditRoute`).
+/// entity-expressible (`chatComposerEditRoute`). `entityPreservingFallbackAttributedString` above, the premium
+/// "Send Without Formatting", is the older flattener of the same content and keeps less: no empty lines, no list
+/// markers.
 public func chatInputContentForMediaCaption(_ content: ChatInputContent) -> ChatInputContent {
     var orderedCounters: [Int32: Int] = [:]
 

@@ -128,6 +128,64 @@ final class MediaCaptionEditRouteTests: XCTestCase {
         XCTAssertEqual(sent.entities, [MessageTextEntity(range: 0 ..< 7, type: .BlockQuote(isCollapsed: false))])
     }
 
+    /// "Save Without Formatting" saves the flattened caption by editing again, so the flattened caption must be
+    /// entity-expressible whatever it was made of, or the alert would come back on every tap. Every block kind,
+    /// nested where a quote or a detail block can hold it, and none of its text lost.
+    func test_everyBlockKind_flattensToEntityExpressibleText() {
+        func run(_ text: String) -> ChatInputRun {
+            return ChatInputRun(text: text)
+        }
+        func para(_ text: String, style: ChatInputParagraphStyle = .body, list: ChatInputListMembership? = nil) -> ChatInputBlock {
+            return .paragraph(ChatInputParagraph(style: style, list: list, runs: [run(text)]))
+        }
+        let formula = ChatInputBlock.paragraph(ChatInputParagraph(runs: [ChatInputRun(text: "e=mc^2", attributes: ChatInputInlineAttributes(formula: "e=mc^2"))]))
+        let table = ChatInputBlock.table(ChatInputTable(rows: [ChatInputTableRow(cells: [ChatInputTableCell(runs: [run("cellA")]), ChatInputTableCell(runs: [run("cellB")])])]))
+        let authoredQuote = ChatInputBlock.blockQuote(ChatInputBlockQuote(content: ChatInputContent(blocks: [para("quoted")]), collapsed: false, author: [run("quoteAuthor")]))
+        let pullQuote = ChatInputBlock.pullQuote(ChatInputPullQuote(runs: [run("pulled")], author: [run("pullAuthor")]))
+        let content = ChatInputContent(blocks: [
+            para("title", style: .heading2),
+            para("one", list: ChatInputListMembership(marker: .ordered, level: 0)),
+            para("two", list: ChatInputListMembership(marker: .ordered, level: 0)),
+            para("between"),
+            para("three", list: ChatInputListMembership(marker: .ordered, level: 0)),
+            para("nested", list: ChatInputListMembership(marker: .checklist, level: 1, checked: true)),
+            .code(ChatInputCode(language: "swift", runs: [run("let x = 1")])),
+            pullQuote,
+            authoredQuote,
+            .blockQuote(ChatInputBlockQuote(content: ChatInputContent(blocks: [
+                para("collapsedLine"),
+                .blockQuote(ChatInputBlockQuote(content: ChatInputContent(blocks: [para("innerQuoted")]), collapsed: false)),
+                .code(ChatInputCode(runs: [run("quotedCode")])),
+                pullQuote,
+                table,
+                formula,
+                para("quotedHeading", style: .heading1),
+            ]), collapsed: true)),
+            .details(ChatInputDetails(content: ChatInputContent(blocks: [
+                .code(ChatInputCode(runs: [run("detailCode")])),
+                authoredQuote,
+            ]), title: [run("detailTitle")])),
+            .media(ChatInputMedia(items: [], caption: [run("mediaCaption")])),
+            table,
+            formula,
+            self.buttonParagraph("Test"),
+            .buttonRow(ChatInputButtonRow(buttons: [self.button("Row")])),
+        ])
+        XCTAssertEqual(chatComposerEditRoute(content: content, isMediaCaption: true), .captionNeedsFormattingRemoved)
+
+        let flattened = chatInputContentForMediaCaption(content)
+        XCTAssertTrue(flattened.isEntityExpressible())
+        XCTAssertEqual(chatComposerEditRoute(content: flattened, isMediaCaption: true), .textEntities)
+        XCTAssertTrue(chatInputContent(from: attributedString(from: flattened)).isEntityExpressible())
+
+        let text = self.sentCaption(content).text
+        for fragment in ["title", "1. one", "2. two", "between", "1. three", "\t\u{2611} nested", "let x = 1", "pulled", "pullAuthor", "quoted", "quoteAuthor", "collapsedLine", "innerQuoted", "quotedCode", "cellA\tcellB", "e=mc^2", "quotedHeading", "detailTitle", "detailCode", "mediaCaption"] {
+            XCTAssertTrue(text.contains(fragment), "\(fragment) is missing from \(text)")
+        }
+        XCTAssertFalse(text.contains("\u{FFFC}"))
+        XCTAssertFalse(text.contains("Row"))
+    }
+
     /// Put back into the composer, the caption is entity-expressible, so the edit then takes the text route
     /// instead of asking again.
     func test_captionWithoutRichFormatting_isEntityExpressible() {
