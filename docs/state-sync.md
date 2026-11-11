@@ -1969,9 +1969,10 @@ Left for the optimization task; each checked in the current code except where ma
   interpretation runs (inside `network.currentGlobalTime`; MtProtoKit not checked here); **G8**
   `activeChannelsFromDifference`; **G9** the force unwrap in `initialStateWithPeerIds`.
 - **#217** a chat whose stored peer cannot be named retries its read-state operation every 5 s for as long as the
-  process runs (three Postbox read transactions a round, a timer per such chat; `failures` restarts at each launch),
-  although a `userEmpty` user never gains an access hash: `SynchronizePeerReadStatesContextImpl`, and the core path's
-  `.transient` from its executors. Waiting for the peer's record to change instead would keep it from giving up.
+  process runs (three Postbox read transactions a round on the old path, one on the core path; a timer per such chat;
+  `failures` restarts at each launch), although a `userEmpty` user never gains an access hash:
+  `SynchronizePeerReadStatesContextImpl`, and the core path's `.transient` from its executors. Waiting for the peer's
+  record to change instead would keep it from giving up.
 - **R3** `applyResetIncomingReadState` compares with stored pts that `applyStateAdvance` has not moved yet; **R4**
   scheduled and quick-reply adds re-add the whole batch per unstored message; **R5** `applyAddMessages` counts an
   incoming message equal to a forum topic's `maxKnownMessageId` as unread in that topic; **R7** the previous-state hole
