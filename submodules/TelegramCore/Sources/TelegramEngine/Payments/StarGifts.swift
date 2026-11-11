@@ -1355,7 +1355,8 @@ extension StarGift {
                 peerColor: peerCollectibleColor,
                 hostPeerId: hostPeerId?.peerId,
                 minOfferStars: minOfferStars.flatMap { Int64($0) },
-                minOfferNanotons: starGiftUniqueData.offerMinAmount,
+                // Temporarily nil: starGiftUnique#85f0a9cd has no offer_min_amount (nor onchain_sale, flag 17).
+                minOfferNanotons: nil,
                 craftChancePermille: craftChancePermille
             ))
         }
