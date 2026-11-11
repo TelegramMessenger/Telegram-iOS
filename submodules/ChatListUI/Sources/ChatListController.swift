@@ -1404,7 +1404,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
     
     private func showUnreadContextMenuItem(id: ChatListFilterTabEntryId) -> ContextMenuItem {
         return .action(ContextMenuActionItem(text: self.presentationData.strings.ChatList_ContextShowUnread, icon: { theme in
-            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsUnread"), color: theme.contextMenu.primaryColor)
+            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ShowUnread"), color: theme.contextMenu.primaryColor)
         }, action: { [weak self] c, _ in
             c?.dismiss(completion: {
                 self?.setIsUnreadOnly(true, switchingTo: id)
