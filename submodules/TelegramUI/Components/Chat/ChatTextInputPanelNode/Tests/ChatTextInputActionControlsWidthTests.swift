@@ -31,4 +31,17 @@ final class ChatTextInputActionControlsWidthTests: XCTestCase {
         XCTAssertEqual(chatTextInputActionControlsWidth(isAgentLayout: true, agentTextRightReserve: 52.0, sendButtonShown: true, sendButtonWidth: self.paidSendWidth), 52.0)
         XCTAssertEqual(chatTextInputActionControlsWidth(isAgentLayout: true, agentTextRightReserve: 52.0, sendButtonShown: false, sendButtonWidth: self.paidSendWidth), 52.0)
     }
+
+    // A recorded voice or video draft's preview ends 8 pt short of the send button inside the field, whose width in a
+    // paid chat is the price's.
+    func testDraftPreviewBesideAPlainSendButtonIsUnchanged() {
+        XCTAssertEqual(chatTextInputMediaPreviewWidth(fieldWidth: 300.0, sendButtonWidth: self.plainSendWidth), 246.0)
+    }
+
+    func testDraftPreviewKeepsClearOfAPaidSendButton() {
+        let fieldWidth: CGFloat = 300.0
+        let previewWidth = chatTextInputMediaPreviewWidth(fieldWidth: fieldWidth, sendButtonWidth: self.paidSendWidth)
+        XCTAssertEqual(previewWidth, 180.0)
+        XCTAssertEqual(fieldWidth - self.paidSendWidth - previewWidth, 8.0)
+    }
 }
