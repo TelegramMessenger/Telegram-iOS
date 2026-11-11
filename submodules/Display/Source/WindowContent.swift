@@ -258,6 +258,10 @@ struct HardwareKeyboardBarInputHeight {
         self.isTaken = isHardwareKeyboardBar && inputHeight > 0.0
     }
 
+    mutating func reset() {
+        self.isTaken = false
+    }
+
     // Whether the input height is reset.
     mutating func keyboardWillHide(keyboardFrame: CGRect, screenBounds: CGRect) -> Bool {
         if !keyboardFrame.isEmpty && !isHiddenKeyboardFrame(keyboardFrame, screenBounds: screenBounds) {
@@ -279,6 +283,18 @@ func hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: Bool, inputH
     return isHardwareKeyboardBar && inputHeight > 0.0
 }
 
+// Whether the window's input height is a hardware-keyboard bar's that nothing can be showing any more (#219). The bar
+// (and a short input accessory) is drawn only while a text input in the window is first responder, and its hide does not
+// always reach the window as a keyboard notification: Ric's iPad kept the bar's 68.5pt after login, the authorization
+// code field gone, and after the field the bar was shown for lost the focus, which left the chat list's tab bar raised.
+// A software keyboard is never this short (337pt on an iPad Air 11"), and is left to its notifications.
+func tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: DeviceType, inputHeight: CGFloat?, hasFirstResponder: Bool) -> Bool {
+    guard case .tablet = deviceType, let inputHeight, inputHeight > 0.0, inputHeight < 100.0 else {
+        return false
+    }
+    return !hasFirstResponder
+}
+
 private var keyboardFrameLogger: ((() -> String) -> Void)?
 
 // The keyboard frames Window1 receives, for the app's log (Logger, written only while logging is enabled).
@@ -286,7 +302,8 @@ public func setKeyboardFrameLogger(_ f: @escaping (() -> String) -> Void) {
     keyboardFrameLogger = f
 }
 
-private func keyboardFrameLog(_ what: @escaping @autoclosure () -> String) {
+// Also the input height a navigation container's screens and the tab bar take (`NavigationContainer`, `TabBarUI`).
+public func keyboardFrameLog(_ what: @escaping @autoclosure () -> String) {
     keyboardFrameLogger?(what)
 }
 
@@ -492,6 +509,8 @@ public class Window1 {
     private var keyboardRotationChangeObserver: AnyObject?
     private var keyboardFrameChangeObserver: AnyObject?
     private var keyboardWillHideObserver: AnyObject?
+    private var textFieldDidEndEditingObserver: AnyObject?
+    private var textViewDidEndEditingObserver: AnyObject?
     private var keyboardTypeChangeObserver: AnyObject?
     private var voiceOverStatusObserver: AnyObject?
     
@@ -936,6 +955,16 @@ public class Window1 {
                 }
             }
         })
+        // A text input that ends editing takes the bar with it; checked once the focus has settled, so that a field taking
+        // over from another keeps the bar's height.
+        let endEditing: (Notification) -> Void = { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.resetStaleHardwareKeyboardBar(reason: "endEditing", transition: .animated(duration: 0.4, curve: .spring))
+            }
+        }
+        self.textFieldDidEndEditingObserver = NotificationCenter.default.addObserver(forName: UITextField.textDidEndEditingNotification, object: nil, queue: nil, using: endEditing)
+        self.textViewDidEndEditingObserver = NotificationCenter.default.addObserver(forName: UITextView.textDidEndEditingNotification, object: nil, queue: nil, using: endEditing)
+        
         self.keyboardWillHideObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: nil, using: { [weak self] notification in
             guard let self else {
                 return
@@ -1032,6 +1061,12 @@ public class Window1 {
         }
         if let keyboardWillHideObserver = self.keyboardWillHideObserver {
             NotificationCenter.default.removeObserver(keyboardWillHideObserver)
+        }
+        if let textFieldDidEndEditingObserver = self.textFieldDidEndEditingObserver {
+            NotificationCenter.default.removeObserver(textFieldDidEndEditingObserver)
+        }
+        if let textViewDidEndEditingObserver = self.textViewDidEndEditingObserver {
+            NotificationCenter.default.removeObserver(textViewDidEndEditingObserver)
         }
         if let keyboardTypeChangeObserver = self.keyboardTypeChangeObserver {
             NotificationCenter.default.removeObserver(keyboardTypeChangeObserver)
@@ -1268,6 +1303,12 @@ public class Window1 {
                 rootController.view.removeFromSuperview()
             }
             self._rootController = value
+            // The screens replaced may have held the text input the bar was shown for (the authorization code field
+            // after login): the new ones start without its height, also if its end is only known after this turn.
+            self.resetStaleHardwareKeyboardBar(reason: "rootController", transition: .immediate)
+            DispatchQueue.main.async { [weak self] in
+                self?.resetStaleHardwareKeyboardBar(reason: "rootController", transition: .immediate)
+            }
             
             if let rootController = self._rootController {
                 if let rootController = rootController as? NavigationController {
@@ -1560,6 +1601,24 @@ public class Window1 {
     }
     
     private var isFirstLayout = true
+    
+    // Whether a view in the window is first responder.
+    private func windowHasFirstResponder() -> Bool {
+        let rootView: UIView = self.hostView.eventView.window ?? self.hostView.eventView
+        return getFirstResponderAndAccessoryHeight(rootView).0 != nil
+    }
+    
+    // Takes away an input height that is a hardware-keyboard bar no text input can be showing
+    // (`tabletInputHeightIsStaleHardwareKeyboardBar`), for every screen at once.
+    private func resetStaleHardwareKeyboardBar(reason: String, transition: ContainedViewLayoutTransition) {
+        let inputHeight = (self.updatingLayout?.layout ?? self.windowLayout).inputHeight
+        guard let inputHeight, tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: self.deviceMetrics.type, inputHeight: inputHeight, hasFirstResponder: self.windowHasFirstResponder()) else {
+            return
+        }
+        keyboardFrameLog("\(reason) resets stale bar inputHeight=\(inputHeight)")
+        self.hardwareKeyboardBarInputHeight.reset()
+        self.updateLayout { $0.update(inputHeight: nil, transition: transition, overrideTransition: false) }
+    }
     
     // Passes the window's layout down again with the next commit, also when it is unchanged.
     private func reapplyContainerLayout(transition: ContainedViewLayoutTransition) {

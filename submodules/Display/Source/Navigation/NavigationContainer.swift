@@ -1048,6 +1048,9 @@ public final class NavigationContainer: ASDisplayNode, ASGestureRecognizerDelega
             self.syncKeyboard(leftEdge: childFrame.minX, transition: transition)
         }
         if child.layout != updatedLayout {
+            if child.layout.inputHeight != updatedLayout.inputHeight {
+                keyboardFrameLog("NavigationContainer \(type(of: child.value)) width=\(updatedLayout.size.width) inputHeight=\(String(describing: updatedLayout.inputHeight)) of \(String(describing: layout.inputHeight))")
+            }
             child.layout = updatedLayout
             child.value.containerLayoutUpdated(updatedLayout, transition: transition)
         }

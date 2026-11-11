@@ -183,4 +183,23 @@ final class HardwareKeyboardBarTests: XCTestCase {
         XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: false, inputHeight: 44.0))
         XCTAssertFalse(hardwareKeyboardBarReappliesInputHeight(isHardwareKeyboardBar: true, inputHeight: 0.0))
     }
+
+    func test_tablet_barHeightLeftAfterLogin_isStale() {
+        // #219 after login: the code field's bar set 68.5pt, the authorization screen went away with no keyboard
+        // notification the window took, and the main screens started with the bar's inset. Nothing in the window is
+        // first responder any more, so no bar can be shown.
+        XCTAssertTrue(tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: .tablet, inputHeight: 68.5, hasFirstResponder: false))
+        XCTAssertTrue(tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: .tablet, inputHeight: 44.0, hasFirstResponder: false))
+    }
+
+    func test_tablet_barHeightWithAFirstResponder_isNotStale() {
+        XCTAssertFalse(tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: .tablet, inputHeight: 68.5, hasFirstResponder: true))
+    }
+
+    func test_softwareKeyboardOrNoHeightOrPhone_isNotStale() {
+        XCTAssertFalse(tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: .tablet, inputHeight: 337.0, hasFirstResponder: false))
+        XCTAssertFalse(tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: .tablet, inputHeight: nil, hasFirstResponder: false))
+        XCTAssertFalse(tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: .tablet, inputHeight: 0.0, hasFirstResponder: false))
+        XCTAssertFalse(tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: .phone, inputHeight: 68.5, hasFirstResponder: false))
+    }
 }
