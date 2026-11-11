@@ -52,7 +52,8 @@ func isUnsupportedContent(_ content: MessageContent) -> Bool {
 /// for the phone.
 ///
 /// `hasSelfDestructType` is `Message.selfDestructType != nil`. A photo, video, round video or GIF also
-/// says so itself (`isSecret`), which is all a reply's inline content from another chat carries.
+/// says so itself (`isSecret`), checked as well for content that comes without its message (a reply's
+/// inline content from another chat, although TDLib builds that with `isSecret` false today).
 /// Text under a timer stays readable, as in the phone's chat; expired media has nothing to show.
 func isPhoneOnlyContent(_ content: MessageContent, hasSelfDestructType: Bool) -> Bool {
     switch content {

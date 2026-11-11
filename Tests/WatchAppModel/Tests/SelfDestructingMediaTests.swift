@@ -108,6 +108,7 @@ final class SelfDestructingMediaTests: XCTestCase {
         XCTAssertEqual(header.snippet, "Disappearing voice message")
     }
 
+    /// TDLib builds a reply's inline content with `isSecret` false today; this pins the guard should that change.
     func testReplyToSecretMediaInAnotherChatShowsOnlyTheLabel() throws {
         let header = try XCTUnwrap(replyPreview(
             decode(MessageReplyTo.self, replyTo(chatId: 999, content: photo(isSecret: true))),

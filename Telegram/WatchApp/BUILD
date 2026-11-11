@@ -18,7 +18,8 @@ filegroup(
     visibility = ["//Telegram:__pkg__"],
 )
 
-# Host (macOS) tests of the watch app's message model: //Tests/WatchAppModel:WatchAppModelTests.
+# Host (macOS) tests of the watch app's message model: //Tests/WatchAppModel:WatchAppModelTests. `allow_empty` keeps a
+# file renamed by a sync from failing this package (and so :sources) to load; the test then fails to compile instead.
 # TDShim's generated TDLib models (no TDLibFramework: only the JSON types and `TdQuery`) ...
 filegroup(
     name = "TDShimModelSources",
@@ -26,7 +27,7 @@ filegroup(
         "Packages/TDShim/Sources/TDShim/Generated/Models/*.swift",
         "Packages/TDShim/Sources/TDShim/Generated/Supporting/*.swift",
         "Packages/TDShim/Sources/TDShim/Generated/API/TdClient.swift",
-    ]),
+    ], allow_empty = True),
     visibility = ["//Tests/WatchAppModel:__pkg__"],
 )
 
@@ -53,6 +54,6 @@ filegroup(
         "tgwatch Watch App/Messages/VoiceNoteVisual.swift",
         "tgwatch Watch App/Stickers/StickerRow.swift",
         "tgwatch Watch App/Stickers/StickerVisual.swift",
-    ]),
+    ], allow_empty = True),
     visibility = ["//Tests/WatchAppModel:__pkg__"],
 )
