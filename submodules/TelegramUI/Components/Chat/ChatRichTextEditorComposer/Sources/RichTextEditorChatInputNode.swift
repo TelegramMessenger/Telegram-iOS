@@ -361,6 +361,8 @@ public final class RichTextEditorChatInputNode: ASDisplayNode, ChatRichTextInput
         }
         self.editorView.onResignedFirstResponder = { [weak self] in
             self?.storedDelegate?.chatInputTextNodeDidFinishEditing()
+            // Neither editor is a UITextView: the window learns of the end of editing from this (#219).
+            NotificationCenter.default.post(name: windowTextInputDidEndEditingNotification, object: nil)
         }
 
         // Custom-emoji rendering. The editor hosts each inline emoji via this provider, asking by the
