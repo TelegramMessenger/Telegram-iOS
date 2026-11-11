@@ -170,14 +170,17 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   into its own style, which the match makes again), a change inside an `<svg>` changes none (the svg is one leaf item
   whose painter reads what it holds: its shapes' attributes and style, structure and text there, and the svg's own
   attributes unless they change its box keep the tree, the svg told to draw again; an `<a>` or a `::before` there still
-  replaces: edit 94), any other patch that gives up a render item replaces the render subtree of its nearest boundary in
-  place and keeps the rest (edit 74), and the mirror re-places what a link or a replacement brings: the old items' nodes
-  go, and a walk that captures only the new subtree (and the runs of the inline contexts it paints in) builds its nodes,
-  inserted by the placement rule. A change of paint order or visibility anywhere but a plain in-flow block (a group that
-  starts or ends on a box holding contexts, an inline element, a float or a positioned box; a box shown under a restyled
-  one; the document element's) is re-placed the same way, but a node the walk builds for a render item the re-placement
-  keeps (the same item, alive) takes the id of the node that stood for it (its Box, its own Context, whose kind changes
-  with its group, an inline context's runs by index) and gets Move, Frame, Clip, Content or Group for what changed
+  replaces: edit 94; SVG content a `<use>` or a `url(#…)` draws by id from outside any `<svg>`, restyled, has the mirror
+  capture every `<svg>` again, as a change inside one does: the restyled element, an ancestor or an element below it
+  SVG-named and bearing an id, `litehtml::document::drawn_by_id`; its text changed is not captured again yet), any other
+  patch that gives up a render item replaces the render subtree of its nearest boundary in place and keeps the rest
+  (edit 74), and the mirror re-places what a link or a replacement brings: the old items' nodes go, and a walk that
+  captures only the new subtree (and the runs of the inline contexts it paints in) builds its nodes, inserted by the
+  placement rule. A change of paint order or visibility anywhere but a plain in-flow block (a group that starts or ends
+  on a box holding contexts, an inline element, a float or a positioned box; a box shown under a restyled one; the
+  document element's) is re-placed the same way, but a node the walk builds for a render item the re-placement keeps
+  (the same item, alive) takes the id of the node that stood for it (its Box, its own Context, whose kind changes with
+  its group, an inline context's runs by index) and gets Move, Frame, Clip, Content or Group for what changed
   (`LayerMirror::Update::replace`, `keepAt`): only what starts or stops painting is inserted or removed, and a line's
   runs split around an inline group or joined again. The root's replacement (an edit of the document element, a media
   query or the viewport) is re-placed as a link is, the root Context keeping its id. A text replacement's new pieces
@@ -1493,34 +1496,35 @@ animation frame published twice). A predicate's refusal is named by its reason (
 84), and counters run again in a build's order at the commit (edit 78), where a counted element's `::before` and
 `::after` are compared with those its render tree holds once the run has printed them (edit 118).
 
-Churn (2026-11-04; the layers a flush re-creates though their element did not change, `Tests/LayerChurn.h`, a
+Churn (2026-11-11; the layers a flush re-creates though their element did not change, `Tests/LayerChurn.h`, a
 `::before`'s, an `::after`'s or a form control part's layers counted with their element, on the corpus run above):
-1,313,058 flushes removed 19,208 layers, 332 of them re-created as churn (87 elements). By the fork's reason for
-replacing render subtrees, the layers of an element the runtime built again apart (none now): `text: pieces not
-placeable` 77, `element: a` 76 (an anchor's patch: `apply_matching`'s memo path drops `:link`); the rest under 30 each;
-none at all (the mirror's own re-placements) 0. A kept node's own change beside structure is set in place (an element's
-attributes, an animation frame's included, and a Text's pieces); a block-level child of a block formatting context links
-and unlinks alone (twidget edit 89), and so does one whose box a restyle changes (edit 92; floated or positioned too,
-edit 101; in an inline context or an inline too, edit 116), a child of an inline context or of an inline (edit 95) and a
-floated or positioned child (edit 96); a child moved within its parent keeps its element and render items (edit 110); a
-table's row inserted into or removed from a row group (edit 100), and a row group or caption into or from a table (edit
-113); a block context's other children beside an unchanged run of table parts outside a table, its anonymous table kept
-(edit 112); a flex container's child (edit 102); a block container whose formatting context flips gets a new item
-holding its children's (edit 106); a restyle that changes no box keeps every item (edit 93), and so do an attribute's
-change that only selectors read (edits 103, 107), a box property restyled to the same box (edit 108), a table's own
-restyle (edit 111), a block context's run that changes (edit 109) and a corner radius's (edit 104), the element's
-`::before` and `::after` with it when they print and match as they did (edit 98) or made again and linked alone when
-they do not (edit 114; a counted element's once the counter run has printed them: edit 118), and under a theme or a
-custom property changed on its declarer what an element reads through `var()` keeps it only where a kept restyle would
-(edits 99, 105); a change inside an `<svg>` changes none but an `<a>`'s, or a `::before`'s that comes, goes or prints
-otherwise, there (edits 94, 98); a restyle, text or structure change inside a `display: none` subtree that no id reaches
-replaces nothing (edits 97, 117); and the mirror's own re-placement keeps the layers of the items it keeps
-(`LayerMirror::Update::keepAt`). The corpus's churn through the steps, each against the run just before it with the same
-runtime: 358,320 before edit 93 → 211,753 (2,509 flushes less; 13 more, +47: the mirror re-placing, a flush later, a
-paint group a replacement used to make with its subtree) → 171,200 after edit 94 (`element: svg` and the SVG attributes
-gone) → 81,770 after the mirror kept its kept items' layers (the none bucket's 77,506) → 62,276 after edit 95 (`in an
-inline context`, nearly all 09-me-bare's `textContent` on blocks of inline content) → 34,911 after edit 96
-(10-ana-bare's confetti of absolutely positioned bits) → 17,404 after edit 97 (−17,507: `text: pieces not placeable`
+78,257 flushes removed 18,996 layers, 319 of them re-created as churn (75 elements). By the fork's reason for replacing
+render subtrees, the layers of an element the runtime built again apart (none now): `text: pieces not placeable` 77,
+`element: a` 76 (an anchor's patch: `apply_matching`'s memo path drops `:link`), `attribute: disabled` 33; the rest
+under 25 each; none at all (the mirror's own re-placements) 0. A kept node's own change beside structure is set in place
+(an element's attributes, an animation frame's included, and a Text's pieces); a block-level child of a block formatting
+context links and unlinks alone (twidget edit 89), and so does one whose box a restyle changes (edit 92; floated or
+positioned too, edit 101; in an inline context or an inline too, edit 116), a child of an inline context or of an inline
+(edit 95) and a floated or positioned child (edit 96); a child moved within its parent keeps its element and render
+items (edit 110); a table's row inserted into or removed from a row group (edit 100), and a row group or caption into or
+from a table (edit 113); a block context's other children beside an unchanged run of table parts outside a table, its
+anonymous table kept (edit 112); a flex container's child (edit 102); a block container whose formatting context flips
+gets a new item holding its children's (edit 106); a restyle that changes no box keeps every item (edit 93), and so do
+an attribute's change that only selectors read (edits 103, 107), a box property restyled to the same box (edit 108), a
+table's own restyle (edit 111), a block context's run that changes (edit 109) and a corner radius's (edit 104), the
+element's `::before` and `::after` with it when they print and match as they did (edit 98) or made again and linked
+alone when they do not (edit 114; a counted element's once the counter run has printed them: edit 118; one that comes or
+goes has its owner's other children matched again for their places, as each sheet's pass of a build counts it: edit
+120), and under a theme or a custom property changed on its declarer what an element reads through `var()` keeps it only
+where a kept restyle would (edits 99, 105); a change inside an `<svg>` changes none but an `<a>`'s, or a `::before`'s
+that comes, goes or prints otherwise, there (edits 94, 98); a restyle, text or structure change inside a `display: none`
+subtree that no id reaches replaces nothing (edits 97, 117); and the mirror's own re-placement keeps the layers of the
+items it keeps (`LayerMirror::Update::keepAt`). The corpus's churn through the steps, each against the run just before
+it with the same runtime: 358,320 before edit 93 → 211,753 (2,509 flushes less; 13 more, +47: the mirror re-placing, a
+flush later, a paint group a replacement used to make with its subtree) → 171,200 after edit 94 (`element: svg` and the
+SVG attributes gone) → 81,770 after the mirror kept its kept items' layers (the none bucket's 77,506) → 62,276 after
+edit 95 (`in an inline context`, nearly all 09-me-bare's `textContent` on blocks of inline content) → 34,911 after edit
+96 (10-ana-bare's confetti of absolutely positioned bits) → 17,404 after edit 97 (−17,507: `text: pieces not placeable`
 15,368, nearly all 06-shop-bare's, 07-zoe-bare's and 03-bot-bare's counters in hidden panels, and `renders nothing`
 2,038) → 12,417 after edit 98 (`pseudo-element children` 5,227 → 125, nearly all 06-music-player's spinning disc, whose
 `::after` reads a `var()`; unchanged by edit 99) → 6,489 after edit 100 (−5,928, `renders nothing` 5,892 of it: nearly
@@ -1542,9 +1546,13 @@ grid`) → 555 after edit 116 (02-guide's 36, 07-weekly's 12 and 11-nora-bare's 
 inline contexts and inlines, linked alone) → 344 after edit 117 (restyles and id-less SVG content under hidden
 ancestors: 02-ana-bare's 61, 01-order-status's 52, 01-bot-bare's 38, 05-recipe's 22, 16-fuzz's 14, 06-music-player's 12,
 04-shop-bare's 8, 01-guide-bare's 3, bot-demos/01-order's 1) → 332 after edit 118 (02-weekly-bare's 12: a hovered
-story's counter `::before`, its print compared once the counter run has printed it), none more since edit 94. A flush's
-churn goes under its commit's reason (its first seed's, those a link took left out), so what a flush still re-creates
-moves to its next reason when the first goes. The most churned documents: `attacks/activation-animation-events.html` 74,
+story's counter `::before`, its print compared once the counter run has printed it) → 338 on master's corpus
+(widget-sandbox v0.6.1's launch limits stop runaway animations, 78,256 flushes instead of 1,313,058;
+bot-demos/07-wallet's `attribute: disabled` 6 new) → 338 after edit 120 and after edits 124 and 125 (owners matched
+again for their `::before` and `::after`, no flush churning more) → 319 after edits 126 and 127 (03-kai-bare's 16 under
+`rule: align-items` and 06-music-player's 3 under `rule: color-scheme`), none more since edit 94. A flush's churn goes
+under its commit's reason (its first seed's, those a link took left out), so what a flush still re-creates moves to its
+next reason when the first goes. The most churned documents: `attacks/activation-animation-events.html` 74,
 `showcase/commerce/04-flash-sale.html` 56, `generated/with-profile/18-create-a-currency-converter-for-usd-eur.html` 25
 (`htmlbubbles-ported/06-trip-lisbon/02-ana-bare.html` 61 and `showcase/commerce/01-order-status.html` 56 before edit
 117; `htmlbubbles-ported/05-long-reads/02-weekly-bare.html` 124 before edit 114 and 12 before edit 118;
@@ -1554,19 +1562,20 @@ before edit 106; `htmlbubbles-ported/08-analytics/06-dana-bare.html` 262 before 
 `htmlbubbles-ported/03-stress-test/12-fuzz.html` 1,529 before edit 103;
 `htmlbubbles-ported/08-analytics/10-bot-bare.html` 883 before edit 101;
 `htmlbubbles-ported/09-code-review/02-leo-bare.html` 135,662 before edit 93 and 5,656 before edit 100;
-`showcase/life/06-music-player.html` 4,422 before edit 98, 3 now). The randomized oracles, each with a "text styles"
-group (a text-style edit kind of its own, `IncrementalEdits.cpp`): `testRandomEditsMatchARebuild` 28,394 of 48,484
-removed (125,494 before edit 93, 103,715 before edit 94, 99,170 before the mirror kept its layers, 97,647 before edit
-95, 89,955 before edit 96, 89,946 before edit 97, 54,347 before edit 98, 54,037 before edit 100, 53,717 before edit 101,
-53,700 before edit 102, 53,678 before edit 103, 52,792 before edit 105, 52,415 before edit 106, 51,355 before edit 107,
-51,270 before edit 108, 48,302 before edit 109, 42,537 before edit 110, 42,507 before edit 111, 41,996 before edit 112,
-39,664 before edit 113, 37,359 before edit 114, 36,320 before edit 116, 36,053 before edit 117, 28,403 before edit 118;
-`structure: the document element replaced` 6,788, the document's own head or body inserted, removed or swapped;
-`property: display` 591, `rule: display` 1,295 (3,570 and 5,521 before edit 117, which drops the seeds under a hidden
-ancestor that no id reaches; 6,490 and 2,960 before edit 116, whose links free a flush of its first seed, so that its
-churn goes under its next reason; `rule: display` 6,400 before edit 108; `attribute: hidden` 6,108 before edit 107),
-`structure: remove: inline content` gone (4,168 before edit 109), the tables' (`a table part outside a table`, `in a
-table`, `a row group holding what is not a row`) 7,242 (7,199 before edit 117, whose drops move some flushes' churn to
+`showcase/life/06-music-player.html` 4,422 before edit 98, 3 before edits 126 and 127). The randomized oracles, each
+with a "text styles" group (a text-style edit kind of its own, `IncrementalEdits.cpp`): `testRandomEditsMatchARebuild`
+28,394 of 48,484 removed (125,494 before edit 93, 103,715 before edit 94, 99,170 before the mirror kept its layers,
+97,647 before edit 95, 89,955 before edit 96, 89,946 before edit 97, 54,347 before edit 98, 54,037 before edit 100,
+53,717 before edit 101, 53,700 before edit 102, 53,678 before edit 103, 52,792 before edit 105, 52,415 before edit 106,
+51,355 before edit 107, 51,270 before edit 108, 48,302 before edit 109, 42,537 before edit 110, 42,507 before edit 111,
+41,996 before edit 112, 39,664 before edit 113, 37,359 before edit 114, 36,320 before edit 116, 36,053 before edit 117,
+28,403 before edit 118; `structure: the document element replaced` 6,788, the document's own head or body inserted,
+removed or swapped; `property: display` 591, `rule: display` 1,295 (3,570 and 5,521 before edit 117, which drops the
+seeds under a hidden ancestor that no id reaches; 6,490 and 2,960 before edit 116, whose links free a flush of its first
+seed, so that its churn goes under its next reason; `rule: display` 6,400 before edit 108; `attribute: hidden` 6,108
+before edit 107), `structure: remove: inline content` gone (4,168 before edit 109), the tables' (`a table part outside a
+table`, `in a table`, `a row group holding what is not a row`) 7,242 (one flush's 12 moves between it and `structure:
+remove: several render items` as its first seed changes; 7,199 before edit 117, whose drops move some flushes' churn to
 them; 7,072 before edit 116, by its relabelling; `element: table` 1,005 → 0 at edit 111, the restyles that still churn
 now under their own reasons; `a table part outside a table` 4,965 → 3,115 at edit 112, the rest a run that changes or
 one in an inline context, 3,480 since some flushes' first reason moved there; `in a table` 3,332 → 587 at edit 113),

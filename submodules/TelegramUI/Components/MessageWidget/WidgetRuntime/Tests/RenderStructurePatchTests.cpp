@@ -477,6 +477,30 @@ WR_TEST(testOnlyTheEstimateRefusedTheseAndTheyPatch) {
     expectMatchesRebuild(env, "a tap under .w:hover p");
 }
 
+// twidget edit 125: a hover's reach compares each candidate's ::before and ::after with it, so a press under a rule
+// reaching an ::after from its owner or its owner's child (.o:hover > *, p:hover + *) matches the owner again. The press
+// patches and equals a rebuild.
+WR_TEST(testAHoverReachesGeneratedContent) {
+    const char* const sheets[] = {
+        ".o{height:100px} .o::after{content:'a'} .o:hover > *{color:#00c}",
+        ".o::after{content:'a'} p{height:100px} p:hover + *{color:#00c}",
+    };
+    for (const char* sheet : sheets) {
+        RenderEnv env(std::string("<!doctype html><style>") + sheet +
+                      "</style><body><div class=o><p>x</p></div></body>");
+        const uint64_t builds = env.render().buildCount();
+        const uint64_t patched = env.render().patchCount();
+        wr::HostState::of(env.ctx()).pointer(env.ctx(), wr::PointerPhase::Down, 20, 50, 1, true);
+        env.env().drain();
+        if (env.render().buildCount() != builds) {
+            std::printf("  the press rebuilt (%s)\n", env.render().lastPatchRefusal());
+        }
+        CHECK_EQ(env.render().buildCount(), builds);
+        CHECK(env.render().patchCount() > patched);
+        expectMatchesRebuild(env, std::string("a press under ") + sheet);
+    }
+}
+
 WR_TEST(testRandomEditsMatchARebuild) {
     // The drops at the old caps, which compat keeps (widget-sandbox v0.3.0): under strict these fillers stop the widget.
     wr_test::ScopedLimits compat(wr::Limits::compat());
@@ -2518,4 +2542,105 @@ WR_TEST(testMovesThatReorderSheetsAndDefinitionsPatch) {
                       "<svg width=40 height=20><rect width=40 height=20 fill='url(#g)'/></svg></body>");
         patches(env, "document.getElementById('h').appendChild(document.getElementById('s1'))");
     }
+}
+
+// twidget edit 123: the commit styles an inserted subtree first; a ::before that comes later in the commit (a parent
+// no longer :empty, a sibling rule's reach) moves the fresh children, whose subtrees are then matched again with their
+// final places. Each flush patches and equals a rebuild.
+WR_TEST(testAFreshSubtreeMovedInTheCommitMatchesARebuild) {
+    const struct {
+        const char* sheet;
+        const char* body;
+        const char* script;
+    } cases[] = {
+        {".o:not(:empty)::before{content:'-'} .o > p:first-child > span{color:#c00}", "<div class=o id=o></div>",
+         "const p = document.createElement('p'); p.innerHTML = '<span>s</span>'; document.getElementById('o').append(p)"},
+        {".o:not(:empty)::before{content:'-'} .o > div:first-child::before{content:'*'}"
+         " .o > div > p:first-child > span{color:#c00}",
+         "<div class=o id=o></div>", "document.getElementById('o').innerHTML = '<div><p><span>s</span></p></div>'"},
+        {".a + .o::before{content:'-'} .o > p:first-child > span{color:#c00}", "<div>x</div><div class=o id=o></div>",
+         "const a = document.createElement('div'); a.className = 'a'; a.textContent = 'a';"
+         " document.getElementById('o').before(a);"
+         " const p = document.createElement('p'); p.innerHTML = '<span>s</span>'; document.getElementById('o').append(p)"},
+        // A kept child between the moved owner and the fresh subtree.
+        {".a + .o::before{content:'-'} .o > .k:first-child > p > span{color:#c00}",
+         "<div>x</div><div class=o id=o><div class=k id=k></div></div>",
+         "const a = document.createElement('div'); a.className = 'a'; a.textContent = 'a';"
+         " document.getElementById('o').before(a);"
+         " const p = document.createElement('p'); p.innerHTML = '<span>s</span>'; document.getElementById('k').append(p)"},
+        {".w > .o:first-child::before{content:'-'} .o > .k:first-child > p > span{color:#c00}",
+         "<div class=w id=w><div class=o id=o><div class=k id=k></div></div></div>",
+         "const i = document.createElement('i'); i.textContent = 'i'; document.getElementById('w').prepend(i);"
+         " const p = document.createElement('p'); p.innerHTML = '<span>s</span>'; document.getElementById('k').append(p)"},
+    };
+    for (const auto& k : cases) {
+        RenderEnv env(std::string("<!doctype html><style>") + k.sheet + "</style><body>" + k.body + "</body>");
+        patches(env, k.script);
+        CHECK(wr_test::countsMatchAFreshBuild(env, k.script));
+    }
+}
+
+// twidget edit 124: a ::before's or an ::after's own match (div > :first-child, p + *) is made only when its owner is
+// matched; a child appended, removed or moved under the owner, or a sibling no longer :empty before the ::after, matches
+// the owner again. Each flush patches and equals a rebuild.
+WR_TEST(testAnOwnersGeneratedContentFollowsItsChildren) {
+    const struct {
+        const char* sheet;
+        const char* body;
+        const char* script;
+    } cases[] = {
+        {".o::after{content:'a'} div > :first-child{color:#c00}", "<div class=o id=o></div>",
+         "const p = document.createElement('p'); p.textContent = 'p'; document.getElementById('o').append(p)"},
+        {".o::before{content:'b'} div > :last-child{color:#c00}", "<div class=o id=o><p id=x>x</p></div>",
+         "document.getElementById('x').remove()"},
+        // A move within the parent (twidget edit 110).
+        {".o::after{content:'a'} div > p + *{color:#c00}", "<div class=o id=o><p id=p>p</p><span>s</span></div>",
+         "document.getElementById('o').append(document.getElementById('p'))"},
+        {".w::after{content:'a'} .o:not(:empty) + *{color:#00c}", "<div class=w><div class=o id=o></div></div>",
+         "const p = document.createElement('p'); p.textContent = 'p'; document.getElementById('o').append(p)"},
+        // A sibling combinator inside :is() in the subject.
+        {".o::after{content:'a'} div > :is(span + *){color:#c00}", "<div class=o id=o><span>s</span></div>",
+         "const p = document.createElement('p'); p.textContent = 'p'; document.getElementById('o').append(p)"},
+        // The owner edit 88's walk takes, its ::after unchanged, still walked whole when its parent's children change.
+        {".w::after{content:'a'} .o:empty{padding:1px} .q + *{color:#00c} div > div:first-child span{color:#c00}",
+         "<div id=g><div class=w><p><span>s</span></p><div class=o id=o></div></div><div>b</div></div>",
+         "const p = document.createElement('p'); p.textContent = 'p'; document.getElementById('o').append(p);"
+         " const i = document.createElement('i'); i.textContent = 'i'; document.getElementById('g').prepend(i)"},
+    };
+    for (const auto& k : cases) {
+        RenderEnv env(std::string("<!doctype html><style>") + k.sheet + "</style><body>" + k.body + "</body>");
+        patches(env, k.script);
+        CHECK(wr_test::countsMatchAFreshBuild(env, k.script));
+    }
+}
+
+// twidget edit 127: a subtree inserted in the flush is styled by the commit after the attribute reach and a press's flip;
+// a reach over it matched it unstyled, before its root's ::before, against a rule positional in its subject. Each flush
+// patches and equals a rebuild.
+WR_TEST(testAFreshSubtreeUnderAReachMatchesARebuild) {
+    const char* const script = "const d = document.createElement('div'); d.className = 'v'; d.innerHTML = '<span>s</span><p>p</p>';"
+                               " const w = document.getElementById('w'); w.prepend(d); w.className = 'w on'";
+    for (const char* sheet : {".v::before{content:'v'} .w.on > div > :first-child{color:#0c0}",
+                              ".w{--c:none} .w.on{--c:'v'} .v::before{content:var(--c)} .w.on > div > :first-child{color:#0c0}"}) {
+        RenderEnv env(std::string("<!doctype html><style>") + sheet +
+                      "</style><body><div class=w id=w><div>o</div></div></body>");
+        patches(env, script);
+        CHECK(wr_test::countsMatchAFreshBuild(env, sheet));
+    }
+    // A press whose listener inserts, under .w:hover.
+    RenderEnv env("<!doctype html><style>body{margin:0} .w{height:100px} .v::before{content:'v'}"
+                  " .w:hover > div > :first-child{color:#0c0}</style><body><div class=w id=w><div>o</div></div>"
+                  "<script>document.getElementById('w').addEventListener('pointerdown', () => {"
+                  " const d = document.createElement('div'); d.className = 'v'; d.innerHTML = '<span>s</span><p>p</p>';"
+                  " document.getElementById('w').prepend(d); });</script></body>");
+    const uint64_t builds = env.render().buildCount();
+    const uint64_t patched = env.render().patchCount();
+    wr::HostState::of(env.ctx()).pointer(env.ctx(), wr::PointerPhase::Down, 20, 50, 1, true);
+    env.env().drain();
+    if (env.render().buildCount() != builds) {
+        std::printf("  the press rebuilt (%s)\n", env.render().lastPatchRefusal());
+    }
+    CHECK_EQ(env.render().buildCount(), builds);
+    CHECK(env.render().patchCount() > patched);
+    expectMatchesRebuild(env, "a press inserting under .w:hover");
 }
