@@ -5,6 +5,29 @@ import SwiftUI
 /// empty-body race; see CLAUDE.md SwiftUI gotchas). `dismiss` here is the
 /// sheet's own dismiss, so each screen's `onComplete` collapses the whole sheet
 /// after a successful send.
+/// One attachment row: a white outline glyph from the design (template PDF in the
+/// asset catalog) and the title.
+private struct AttachmentRowLabel: View {
+    let title: String
+    let image: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(image)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 26, height: 26)
+                .foregroundStyle(.white)
+            Text(title)
+                .font(.body)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+    }
+}
+
 struct AttachmentSheet: View {
     let stickerPickerStore: StickerPickerStore?
     /// Sends a sticker; returns true on success.
@@ -29,7 +52,7 @@ struct AttachmentSheet: View {
                             onComplete: { dismiss() }
                         )
                     } label: {
-                        Label("Sticker", systemImage: "face.smiling")
+                        AttachmentRowLabel(title: "Sticker", image: "AttachSticker")
                     }
                     .accessibilityIdentifier("attachSticker")
                 }
@@ -41,21 +64,22 @@ struct AttachmentSheet: View {
                         onComplete: { dismiss() }
                     )
                 } label: {
-                    Label("Voice Message", systemImage: "mic.fill")
+                    AttachmentRowLabel(title: "Voice Message", image: "AttachMicrophone")
                 }
                 .accessibilityIdentifier("attachVoice")
 
                 NavigationLink {
                     LocationSendView(onSend: onSendLocation, onComplete: { dismiss() })
                 } label: {
-                    Label("Location", systemImage: "mappin.and.ellipse")
+                    AttachmentRowLabel(title: "Location", image: "AttachLocation")
                 }
                 .accessibilityIdentifier("attachLocation")
             }
             .navigationTitle("Attach")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("Cancel")
                 }
             }
         }

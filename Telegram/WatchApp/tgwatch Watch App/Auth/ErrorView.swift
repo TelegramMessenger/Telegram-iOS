@@ -5,11 +5,22 @@ struct ErrorView: View {
     let message: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .center, spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 32))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(
+                    .white,
+                    LinearGradient(
+                        colors: [Color(red: 1.0, green: 0.72, blue: 0.30), Color(red: 1.0, green: 0.52, blue: 0.10)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                )
+                .padding(.bottom, 2)
             Text("Something went wrong")
                 .font(.headline)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 8)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
             if client.useTestDc {
                 Text("TEST")
                     .font(.caption2.weight(.semibold))
@@ -22,6 +33,7 @@ struct ErrorView: View {
             Text(message)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
         }
         .padding()
         .accountSwitcherSheet(presentation: .sheet, logoutAffordance: .suppressed)

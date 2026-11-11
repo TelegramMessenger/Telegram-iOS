@@ -33,3 +33,18 @@ private func formatted(_ date: Date, calendar: Calendar, _ configure: (DateForma
     configure(f)
     return f.string(from: date)
 }
+
+/// Compact relative age for the chat-list row corner, WhatsApp-style, so a long name keeps
+/// its width: "now", "12m", "3h", "2d", "3w", then a short month/day for anything older.
+/// Pure: the caller passes `now`.
+func chatListCornerTimestamp(_ unixSeconds: Int, now: Date, calendar: Calendar = .current) -> String {
+    let date = Date(timeIntervalSince1970: TimeInterval(unixSeconds))
+    let seconds = max(0, Int(now.timeIntervalSince(date)))
+    if seconds < 60 { return "now" }
+    if seconds < 3600 { return "\(seconds / 60)m" }
+    if seconds < 86400 { return "\(seconds / 3600)h" }
+    let days = seconds / 86400
+    if days < 7 { return "\(days)d" }
+    if days < 28 { return "\(days / 7)w" }
+    return formatted(date, calendar: calendar) { $0.setLocalizedDateFormatFromTemplate("MMMd") }
+}

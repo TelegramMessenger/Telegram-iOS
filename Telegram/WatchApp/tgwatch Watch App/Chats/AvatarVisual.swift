@@ -26,7 +26,8 @@ struct AvatarVisual: Equatable, Hashable {
 
 /// Telegram-ish 7-color palette. Single source of truth for both the projection
 /// (modulo) and `AvatarView` (index → color). Index safety in `AvatarView` relies
-/// on `avatarColorIndex` using this same `count`.
+/// on `avatarColorIndex` using this same `count`. Used for sender names and reply
+/// authors; avatar discs use the matching `avatarGradients` entry.
 let avatarPalette: [Color] = [
     Color(red: 0.90, green: 0.34, blue: 0.34), // red
     Color(red: 0.94, green: 0.61, blue: 0.20), // orange
@@ -36,6 +37,25 @@ let avatarPalette: [Color] = [
     Color(red: 0.36, green: 0.56, blue: 0.90), // blue
     Color(red: 0.90, green: 0.46, blue: 0.62), // pink
 ]
+
+/// Top → bottom gradient stops for initials avatars, the same seven slots as
+/// `avatarPalette` and the same hues Telegram iOS paints its avatar discs with.
+let avatarGradients: [(top: Color, bottom: Color)] = [
+    (Color(red: 1.00, green: 0.53, blue: 0.37), Color(red: 1.00, green: 0.32, blue: 0.42)), // red
+    (Color(red: 1.00, green: 0.80, blue: 0.42), Color(red: 1.00, green: 0.66, blue: 0.36)), // orange
+    (Color(red: 0.51, green: 0.69, blue: 1.00), Color(red: 0.40, green: 0.37, blue: 1.00)), // purple
+    (Color(red: 0.63, green: 0.87, blue: 0.49), Color(red: 0.33, green: 0.80, blue: 0.41)), // green
+    (Color(red: 0.33, green: 0.93, blue: 0.84), Color(red: 0.16, green: 0.79, blue: 0.72)), // cyan
+    (Color(red: 0.45, green: 0.84, blue: 0.99), Color(red: 0.16, green: 0.62, blue: 0.95)), // blue
+    (Color(red: 0.88, green: 0.64, blue: 0.95), Color(red: 0.84, green: 0.41, blue: 0.93)), // pink
+]
+
+/// The Saved Messages disc, as Telegram iOS draws it: #2a9ef1 at the top fading to
+/// #72d5fd at the bottom, under a white bookmark.
+let savedMessagesGradient: (top: Color, bottom: Color) = (
+    Color(red: 0.16, green: 0.62, blue: 0.95),
+    Color(red: 0.45, green: 0.84, blue: 0.99)
+)
 
 /// First extended-grapheme cluster of up to the first two whitespace-separated
 /// words, uppercased. Empty/whitespace-only title → "".

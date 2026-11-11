@@ -3,14 +3,14 @@ import SwiftUI
 struct UnreadDividerView: View {
     var body: some View {
         HStack(spacing: 0) {
-            Rectangle().fill(Color.gray.opacity(0.35)).frame(height: 0.5)
+            Rectangle().fill(Color.white.opacity(0.25)).frame(height: 0.5)
             Text("Unread")
-                .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.gray.opacity(0.18)))
-            Rectangle().fill(Color.gray.opacity(0.35)).frame(height: 0.5)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.85))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .glassEffect(in: Capsule())
+            Rectangle().fill(Color.white.opacity(0.25)).frame(height: 0.5)
         }
         .padding(.vertical, 4)
         .accessibilityIdentifier("unreadDivider")

@@ -50,25 +50,25 @@ struct AudioBubbleView: View {
                 artSquare
                 VStack(alignment: .leading, spacing: 1) {
                     Text(audio.title)
-                        .font(.caption).bold()
+                        .font(.footnote.weight(.semibold))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     if !audio.performer.isEmpty {
                         Text(audio.performer)
-                            .font(.system(size: 9))
+                            .font(.caption2)
                             .foregroundStyle(style.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
                     }
                     Text(durationText)
-                        .font(.system(size: 9))
+                        .font(.caption2)
                         .foregroundStyle(style.secondary)
                 }
                 Spacer(minLength: 0)
             }
             if !caption.isEmpty {
                 Text(caption)
-                    .font(.caption)
+                    .font(BubbleShape.textFont)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
