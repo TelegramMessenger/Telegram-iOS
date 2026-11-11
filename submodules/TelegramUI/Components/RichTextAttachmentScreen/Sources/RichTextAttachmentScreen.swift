@@ -1886,6 +1886,10 @@ final class RichTextAttachmentScreenComponent: Component {
                         controller.requestAttachmentMenuExpansion()
                     }
                 }
+                // Neither editor is a UITextView: the window learns of the end of editing from this (#219).
+                editor.onResignedFirstResponder = {
+                    NotificationCenter.default.post(name: windowTextInputDidEndEditingNotification, object: nil)
+                }
 
                 // The editor no longer drives its own layout/keyboard insets; it just tells us when anything
                 // changes so we re-run this update (which calls editor.update(size:insets:)). The isUpdating

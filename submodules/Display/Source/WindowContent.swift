@@ -1619,7 +1619,7 @@ public class Window1 {
         if let window = self.hostView.eventView.window {
             rootViews.append(window)
             if let sceneWindows = window.windowScene?.windows {
-                rootViews.append(contentsOf: sceneWindows.filter { $0 !== window })
+                rootViews.append(contentsOf: sceneWindows.filter { $0 !== window && !$0.isHidden })
             }
         } else {
             rootViews.append(self.hostView.eventView)
@@ -1634,7 +1634,7 @@ public class Window1 {
     // (`tabletInputHeightIsStaleHardwareKeyboardBar`), for every screen at once.
     private func resetStaleHardwareKeyboardBar(reason: String, transition: ContainedViewLayoutTransition) {
         let inputHeight = (self.updatingLayout?.layout ?? self.windowLayout).inputHeight
-        // The view-tree walk only once the height can be the bar's.
+        // The height alone first (no first responder assumed), the view-tree walk only once it can be the bar's.
         guard let inputHeight, tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: self.deviceMetrics.type, inputHeight: inputHeight, hasFirstResponder: false), !self.windowHasFirstResponder() else {
             return
         }
