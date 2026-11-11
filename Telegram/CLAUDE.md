@@ -75,6 +75,15 @@ equal the host's (from `versions.json['app']` + `--define=buildNumber`); the hos
 app, so the worker must sign it; the watch bundle id `ph.telegra.Telegraph.watchkitapp` must track the host
 `telegram_bundle_id`.
 
+**Self-destructing media is phone-only on the watch.** View-once and timer media (`Message.selfDestructType`, or a
+photo / video / round video's `isSecret`) renders as a "can only be opened on your phone" placeholder in the chat, the
+chat list and reply headers, with no visual, caption, thumbnail or download (`isPhoneOnlyContent` in
+`Messages/MessageFormatters.swift`). The watch never opens message content (`openMessageContent`), which is what starts
+the self-destruct, so anything it showed could be viewed again and again (bugs.telegram.org/c/65890). Host tests:
+`./build-input/bazel-9.2.0-darwin-arm64 test //Tests/WatchAppModel:WatchAppModelTests`, which compile the snapshot's
+message-model files (filegroups in `Telegram/WatchApp/BUILD`) against TDShim's generated models on macOS; the snapshot
+carries no test target of its own. A file those filegroups name that a sync moves or renames fails that test's build.
+
 **Status:** verified only with **development** signing on `debug_arm64`. Open before App Store shipping: secure timestamp
 (drop `codesign --timestamp=none`), distribution profile (`get-task-allow=false`), `release_arm64` +
 `altool --validate-app`, and a committed `Package.resolved` for hermetic remote-SwiftPM resolution.

@@ -58,6 +58,10 @@ struct MessageBubble: Equatable, Hashable {
     /// True for content with no dedicated bubble — renders the "Unsupported message"
     /// placeholder. Set from `isUnsupportedContent(msg.content)` in `messageRows`.
     var isUnsupported: Bool = false
+    /// Placeholder label (`phoneOnlyLabel`) for self-destructing media, which renders as a
+    /// "can only be opened on your phone" bubble with no media, caption or download; nil otherwise.
+    /// Set from `CachedMessage.isPhoneOnly` in `messageRows`.
+    var phoneOnlyLabel: String? = nil
 
     /// The delivery-status indicator to render for this bubble. Outgoing only;
     /// `isUnreadOutgoing` already encodes "sent, unread, not Saved Messages".
@@ -159,6 +163,38 @@ func messageRows(
             continue
         }
         let sender = senderLabel(for: msg, chatType: chatType, userNames: userNames)
+        let replyHeader = replyPreview(
+            msg.replyTo,
+            inChatId: chatId,
+            isOutgoing: msg.isOutgoing,
+            cache: cacheById,
+            userNames: userNames
+        )
+        let isUnreadOutgoing = !isSavedMessages && msg.isOutgoing && msg.sendingState == .sent && msg.id > lastReadOutboxMessageId
+        if msg.isPhoneOnly {
+            // No visual, so no media view, viewer or download ever gets this message's files.
+            rows.append(.bubble(.init(
+                messageId: msg.id,
+                isOutgoing: msg.isOutgoing,
+                senderName: sender?.name,
+                body: "",
+                photo: nil,
+                video: nil,
+                videoNote: nil,
+                voiceNote: nil,
+                audio: nil,
+                document: nil,
+                sticker: nil,
+                location: nil,
+                poll: nil,
+                sendingState: msg.sendingState,
+                replyHeader: replyHeader,
+                senderColorIndex: sender?.colorIndex,
+                isUnreadOutgoing: isUnreadOutgoing,
+                phoneOnlyLabel: phoneOnlyLabel(msg.content)
+            )))
+            continue
+        }
         rows.append(.bubble(.init(
             messageId: msg.id,
             isOutgoing: msg.isOutgoing,
@@ -179,15 +215,9 @@ func messageRows(
             ),
             poll: pollVisual(for: msg.content),
             sendingState: msg.sendingState,
-            replyHeader: replyPreview(
-                msg.replyTo,
-                inChatId: chatId,
-                isOutgoing: msg.isOutgoing,
-                cache: cacheById,
-                userNames: userNames
-            ),
+            replyHeader: replyHeader,
             senderColorIndex: sender?.colorIndex,
-            isUnreadOutgoing: !isSavedMessages && msg.isOutgoing && msg.sendingState == .sent && msg.id > lastReadOutboxMessageId,
+            isUnreadOutgoing: isUnreadOutgoing,
             isUnsupported: isUnsupportedContent(msg.content)
         )))
     }
