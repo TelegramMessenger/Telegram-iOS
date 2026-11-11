@@ -295,6 +295,10 @@ func tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: DeviceType, inputHe
     return !hasFirstResponder
 }
 
+// Posted by a text input that is not a UITextField or UITextView (the native chat composers) when it ends editing, as
+// those post their own `textDidEndEditingNotification`: Window1 then checks for a stale hardware-keyboard bar inset.
+public let windowTextInputDidEndEditingNotification = Notification.Name("Display.WindowTextInputDidEndEditing")
+
 private var keyboardFrameLogger: ((() -> String) -> Void)?
 
 // The keyboard frames Window1 receives, for the app's log (Logger, written only while logging is enabled).
@@ -511,6 +515,7 @@ public class Window1 {
     private var keyboardWillHideObserver: AnyObject?
     private var textFieldDidEndEditingObserver: AnyObject?
     private var textViewDidEndEditingObserver: AnyObject?
+    private var textInputDidEndEditingObserver: AnyObject?
     private var keyboardTypeChangeObserver: AnyObject?
     private var voiceOverStatusObserver: AnyObject?
     
@@ -956,14 +961,15 @@ public class Window1 {
             }
         })
         // A text input that ends editing takes the bar with it; checked once the focus has settled, so that a field taking
-        // over from another keeps the bar's height.
+        // over from another, also a moment later, keeps the bar's height.
         let endEditing: (Notification) -> Void = { [weak self] _ in
-            DispatchQueue.main.async {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                 self?.resetStaleHardwareKeyboardBar(reason: "endEditing", transition: .animated(duration: 0.4, curve: .spring))
             }
         }
         self.textFieldDidEndEditingObserver = NotificationCenter.default.addObserver(forName: UITextField.textDidEndEditingNotification, object: nil, queue: nil, using: endEditing)
         self.textViewDidEndEditingObserver = NotificationCenter.default.addObserver(forName: UITextView.textDidEndEditingNotification, object: nil, queue: nil, using: endEditing)
+        self.textInputDidEndEditingObserver = NotificationCenter.default.addObserver(forName: windowTextInputDidEndEditingNotification, object: nil, queue: nil, using: endEditing)
         
         self.keyboardWillHideObserver = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillHideNotification, object: nil, queue: nil, using: { [weak self] notification in
             guard let self else {
@@ -1067,6 +1073,9 @@ public class Window1 {
         }
         if let textViewDidEndEditingObserver = self.textViewDidEndEditingObserver {
             NotificationCenter.default.removeObserver(textViewDidEndEditingObserver)
+        }
+        if let textInputDidEndEditingObserver = self.textInputDidEndEditingObserver {
+            NotificationCenter.default.removeObserver(textInputDidEndEditingObserver)
         }
         if let keyboardTypeChangeObserver = self.keyboardTypeChangeObserver {
             NotificationCenter.default.removeObserver(keyboardTypeChangeObserver)
@@ -1303,8 +1312,9 @@ public class Window1 {
                 rootController.view.removeFromSuperview()
             }
             self._rootController = value
-            // The screens replaced may have held the text input the bar was shown for (the authorization code field
-            // after login): the new ones start without its height, also if its end is only known after this turn.
+            // The screens replaced may have held the text input the bar was shown for: the new ones start without its
+            // height. (After login the authorization screens stay presented over the new root for a moment, their code
+            // field still first responder; its end of editing clears the height then.)
             self.resetStaleHardwareKeyboardBar(reason: "rootController", transition: .immediate)
             DispatchQueue.main.async { [weak self] in
                 self?.resetStaleHardwareKeyboardBar(reason: "rootController", transition: .immediate)
@@ -1602,17 +1612,30 @@ public class Window1 {
     
     private var isFirstLayout = true
     
-    // Whether a view in the window is first responder.
+    // Whether a view in any of the app's windows is first responder: the window's, its scene's other windows, and the
+    // keyboard's window, where global overlays move while a keyboard is up.
     private func windowHasFirstResponder() -> Bool {
-        let rootView: UIView = self.hostView.eventView.window ?? self.hostView.eventView
-        return getFirstResponderAndAccessoryHeight(rootView).0 != nil
+        var rootViews: [UIView] = []
+        if let window = self.hostView.eventView.window {
+            rootViews.append(window)
+            if let sceneWindows = window.windowScene?.windows {
+                rootViews.append(contentsOf: sceneWindows.filter { $0 !== window })
+            }
+        } else {
+            rootViews.append(self.hostView.eventView)
+        }
+        if let keyboardWindow = self.statusBarHost?.keyboardWindow, !rootViews.contains(where: { $0 === keyboardWindow }) {
+            rootViews.append(keyboardWindow)
+        }
+        return rootViews.contains(where: { getFirstResponderAndAccessoryHeight($0).0 != nil })
     }
     
     // Takes away an input height that is a hardware-keyboard bar no text input can be showing
     // (`tabletInputHeightIsStaleHardwareKeyboardBar`), for every screen at once.
     private func resetStaleHardwareKeyboardBar(reason: String, transition: ContainedViewLayoutTransition) {
         let inputHeight = (self.updatingLayout?.layout ?? self.windowLayout).inputHeight
-        guard let inputHeight, tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: self.deviceMetrics.type, inputHeight: inputHeight, hasFirstResponder: self.windowHasFirstResponder()) else {
+        // The view-tree walk only once the height can be the bar's.
+        guard let inputHeight, tabletInputHeightIsStaleHardwareKeyboardBar(deviceType: self.deviceMetrics.type, inputHeight: inputHeight, hasFirstResponder: false), !self.windowHasFirstResponder() else {
             return
         }
         keyboardFrameLog("\(reason) resets stale bar inputHeight=\(inputHeight)")

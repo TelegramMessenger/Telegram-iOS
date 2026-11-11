@@ -195,7 +195,7 @@ final class TabBarControllerNode: ASDisplayNode {
         if let layoutResult = self.layoutResult, layoutResult.params == params {
             return layoutResult.bottomInset
         } else {
-            if self.layoutResult?.params.layout.inputHeight != params.layout.inputHeight {
+            if case .tablet = params.layout.deviceMetrics.type, self.layoutResult?.params.layout.inputHeight != params.layout.inputHeight {
                 keyboardFrameLog("TabBar inputHeight=\(String(describing: params.layout.inputHeight)) width=\(params.layout.size.width)")
             }
             let bottomInset = self.updateImpl(params: params, transition: transition)
