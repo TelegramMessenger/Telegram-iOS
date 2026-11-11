@@ -3,8 +3,8 @@ import CoreGraphics
 @testable import SearchBarNode
 
 final class SearchBarTokenFieldLayoutTests: XCTestCase {
-    // `layoutTokens` gives the field editor a left content inset of the tokens' width plus 2: 26 for one avatar token
-    // (24 pt), as in a forum's search.
+    // The field editor's left content inset is the tokens' width as `layoutTokens` measures it: 26 for one 24 pt avatar
+    // token, as in a forum's search.
     private let insets: [CGFloat] = [26.0, 56.0, 130.0]
 
     private func firstTokenMinX(contentOffsetX: CGFloat, contentInsetLeft: CGFloat) -> CGFloat {
@@ -53,6 +53,17 @@ final class SearchBarTokenFieldLayoutTests: XCTestCase {
             XCTAssertEqual(offset, resting, "inset \(inset)")
             XCTAssertEqual(self.firstTokenMinX(contentOffsetX: offset, contentInsetLeft: inset), 0.0, "inset \(inset)")
         }
+    }
+
+    // A field without tokens keeps the zero offset it always had: deleting moves its text no further right.
+    func testDeletingWithoutTokensReturnsToZero() {
+        XCTAssertEqual(SearchBarTokenFieldLayout.restingContentOffsetX(contentInsetLeft: 0.0), 0.0)
+        XCTAssertNil(SearchBarTokenFieldLayout.contentOffsetXAfterDeletion(contentOffsetX: 0.0, contentInsetLeft: 0.0))
+        var offset: CGFloat = 12.0
+        while let next = SearchBarTokenFieldLayout.contentOffsetXAfterDeletion(contentOffsetX: offset, contentInsetLeft: 0.0) {
+            offset = next
+        }
+        XCTAssertEqual(offset, 0.0)
     }
 
     func testDeletingAtRestLeavesTheOffset() {

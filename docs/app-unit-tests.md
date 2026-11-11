@@ -147,8 +147,9 @@ previous ones.
 `//submodules/SearchBarNode:SearchBarNodeTests` covers `SearchBarTokenFieldLayout`, where a search field's tokens (a
 forum's avatar, a filter) stand against its field editor. UIKit keeps an empty field's caret 8 pt clear of the editor's
 left content inset (the tokens' width), so the editor rests at `-(inset + 8)` and the tokens are laid out 8 pt left of
-their container to start at the clipping edge there; every offset the field sets itself is that rest, since at
-`-inset` the first token is cut by 8 pt and UIKit leaves it so while the field holds text.
+their container to start at the clipping edge there; every offset the field sets itself is that rest or steps towards
+it, since at `-inset` the first token is cut by 8 pt and UIKit leaves it so while the field holds text. A field without
+tokens keeps its zero offset.
 
 `//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests` covers
 `itemFrameAdvance`, how the emoji and sticker keyboard's renderer moves an animation on per tick of its fixed 60 Hz (30

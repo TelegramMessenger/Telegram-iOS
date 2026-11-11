@@ -15,8 +15,12 @@ enum SearchBarTokenFieldLayout {
     /// The first token's x in the tokens' container.
     static let firstTokenX: CGFloat = -caretMargin
 
-    /// The field editor's content offset for a text that is not scrolled.
+    /// The field editor's content offset for a text that is not scrolled. Without tokens (no inset) the field keeps
+    /// the zero offset it has always set (`layoutTokens` writes it), there being no token to clear.
     static func restingContentOffsetX(contentInsetLeft: CGFloat) -> CGFloat {
+        if contentInsetLeft.isZero {
+            return 0.0
+        }
         return -(contentInsetLeft + caretMargin)
     }
 
