@@ -930,7 +930,9 @@ public extension TelegramEngine {
             return _internal_translateTexts(network: self.account.network, texts: texts, toLang: toLang, tone: tone)
         }
 
-        public func translateRichMessage(messageId: EngineMessage.Id, toLang: String, tone: TranslationTone = .neutral) -> Signal<InstantPage?, TranslationError> {
+        /// `storeTranslation: false` leaves the message as it is: a translation shown on its own (the translation
+        /// sheet) must not replace the one the chat's automatic translation keeps on the message.
+        public func translateRichMessage(messageId: EngineMessage.Id, toLang: String, tone: TranslationTone = .neutral, storeTranslation: Bool = true) -> Signal<InstantPage?, TranslationError> {
             let account = self.account
             return account.postbox.transaction { transaction -> Api.InputPeer? in
                 return transaction.getPeer(messageId.peerId).flatMap(apiInputPeer)
@@ -940,7 +942,7 @@ public extension TelegramEngine {
                 guard let inputPeer else {
                     return .fail(.generic)
                 }
-                return _internal_translateRichMessages(account: account, inputPeer: inputPeer, messageIds: [messageId], toLang: toLang, tone: tone)
+                return _internal_translateRichMessages(account: account, inputPeer: inputPeer, messageIds: [messageId], toLang: toLang, tone: tone, storeTranslation: storeTranslation)
                 |> map { pages in
                     return pages[messageId]
                 }

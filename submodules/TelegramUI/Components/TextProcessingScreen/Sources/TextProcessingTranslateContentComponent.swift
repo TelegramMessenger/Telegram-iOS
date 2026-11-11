@@ -54,7 +54,7 @@ func localizedLanguageName(strings: PresentationStrings, language: String, kind:
 
 final class TextProcessingTranslateContentComponent: Component {
     enum Mode: Equatable {
-        case translate(ignoredLanguages: [String])
+        case translate(ignoredLanguages: [String], richMessageId: EngineMessage.Id?)
         case stylize(isComposeWithAI: Bool)
         case fix
         case preview(from: ComposedRichMessage?, to: ComposedRichMessage?, authorPeer: EnginePeer?, userCount: Int, isRequesting: Bool)
@@ -267,8 +267,36 @@ final class TextProcessingTranslateContentComponent: Component {
                 let mappedMode: TelegramComposeAIMessageMode?
                 
                 switch component.mode {
-                case .translate:
-                    mappedMode = .translate(toLanguage: result.language, emojify: component.externalState.emojify, style: component.externalState.style)
+                case let .translate(_, richMessageId):
+                    if let richMessageId, !component.externalState.emojify, component.externalState.style == .neutral {
+                        // A received rich message is translated by id, which takes an article of any length and keeps
+                        // its formatting; the result is not stored on the message, which keeps the chat's own translation.
+                        mappedMode = nil
+                        component.externalState.isProcessing = true
+                        self.processDisposable = (component.context.engine.messages.translateRichMessage(messageId: richMessageId, toLang: result.language, storeTranslation: false)
+                        |> deliverOnMainQueue).startStrict(next: { [weak self] instantPage in
+                            guard let self, let component = self.component else {
+                                return
+                            }
+                            component.externalState.isProcessing = false
+                            if let instantPage {
+                                component.externalState.result = (result.language, .rich(instantPage: instantPage), [])
+                            }
+                            if !self.isUpdating {
+                                self.state?.updated(transition: .spring(duration: 0.4))
+                            }
+                        }, error: { [weak self] _ in
+                            guard let self, let component = self.component else {
+                                return
+                            }
+                            component.externalState.isProcessing = false
+                            if !self.isUpdating {
+                                self.state?.updated(transition: .spring(duration: 0.4))
+                            }
+                        })
+                    } else {
+                        mappedMode = .translate(toLanguage: result.language, emojify: component.externalState.emojify, style: component.externalState.style)
+                    }
                 case .stylize:
                     if case let .stylize(isComposeWithAI) = component.mode, isComposeWithAI {
                         if let appliedPrompt = component.appliedPrompt, !appliedPrompt.isEmpty {
@@ -386,7 +414,7 @@ final class TextProcessingTranslateContentComponent: Component {
             
             if component.externalState.result == nil {
                 switch component.mode {
-                case let .translate(ignoredLanguages):
+                case let .translate(ignoredLanguages, _):
                     var baseLang = component.strings.baseLanguageCode
                     let rawSuffix = "-raw"
                     if baseLang.hasSuffix(rawSuffix) {

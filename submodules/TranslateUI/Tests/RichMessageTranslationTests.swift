@@ -105,6 +105,24 @@ final class RichMessageTranslationTests: XCTestCase {
         XCTAssertFalse(result.canTranslate)
     }
 
+    func testATextlessRichMessageTranslatesItsPage() {
+        let page = self.page([.paragraph(.plain(self.spanish))])
+        XCTAssertEqual(richMessageTranslationPage(messageText: "", richText: RichTextMessageAttribute(instantPage: page, fullInstantPage: nil)), page)
+    }
+    
+    func testAPartialRichMessageTranslatesItsFullPageOnceFetched() {
+        let partial = InstantPage(blocks: [.paragraph(.plain("Opening"))], media: [:], isComplete: false, rtl: false, url: "", views: nil)
+        let full = self.page([.paragraph(.plain("Opening")), .paragraph(.plain("The rest"))])
+        XCTAssertEqual(richMessageTranslationPage(messageText: "", richText: RichTextMessageAttribute(instantPage: partial, fullInstantPage: full)), full)
+        XCTAssertEqual(richMessageTranslationPage(messageText: "", richText: RichTextMessageAttribute(instantPage: partial, fullInstantPage: nil)), partial)
+    }
+    
+    func testAMessageWithTextTranslatesItsText() {
+        let page = self.page([.paragraph(.plain(self.spanish))])
+        XCTAssertNil(richMessageTranslationPage(messageText: "Hola", richText: RichTextMessageAttribute(instantPage: page, fullInstantPage: nil)))
+        XCTAssertNil(richMessageTranslationPage(messageText: "", richText: nil))
+    }
+    
     func testTopicalChannelsOnlyOfferUkrainianAndRussianWhenTheButtonIsUnavailable() {
         let russian = self.page([.paragraph(.plain("Сегодня правительство объявило о новых мерах по улучшению образования."))])
         let spanish = self.page([.paragraph(.plain(self.spanish))])

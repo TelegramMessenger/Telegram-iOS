@@ -234,8 +234,8 @@ public var engineExperimentalInternalTranslationService: ExperimentalInternalTra
 
 /// Translates rich messages (those carrying a `RichTextMessageAttribute`) by id via
 /// `messages.translateRichMessage`, stores each result as a `TranslationMessageAttribute` with the
-/// translated `InstantPage`, and returns the pages keyed by message id.
-func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer, messageIds: [EngineMessage.Id], toLang: String, tone: TranslationTone = .neutral) -> Signal<[EngineMessage.Id: InstantPage], TranslationError> {
+/// translated `InstantPage` (unless `storeTranslation` is false), and returns the pages keyed by message id.
+func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer, messageIds: [EngineMessage.Id], toLang: String, tone: TranslationTone = .neutral, storeTranslation: Bool = true) -> Signal<[EngineMessage.Id: InstantPage], TranslationError> {
     var flags: Int32 = 0
     flags |= (1 << 0)
     if tone != .neutral {
@@ -264,6 +264,9 @@ func _internal_translateRichMessages(account: Account, inputPeer: Api.InputPeer,
             for (i, richMessage) in data.result.enumerated() where i < messageIds.count {
                 pages[messageIds[i]] = RichTextMessageAttribute(apiRichMessage: richMessage).instantPage
             }
+        }
+        if !storeTranslation {
+            return .single(pages)
         }
         return account.postbox.transaction { transaction -> [EngineMessage.Id: InstantPage] in
             for (messageId, page) in pages {

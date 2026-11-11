@@ -5988,8 +5988,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }, queue: .mainQueue())
             self.richTextCheckboxDebounceTimers[messageId] = timer
             timer.start()
-        }, translateRichMessage: { [weak self] instantPage, canCopy in
-            self?.openTranslateScreen(inputText: .rich(instantPage: instantPage), canCopy: canCopy)
+        }, translateRichMessage: { [weak self] messageId, instantPage, canCopy in
+            self?.openTranslateScreen(inputText: .rich(instantPage: instantPage), canCopy: canCopy, richMessageId: messageId)
         }, openStarsPurchase: { [weak self] amount in
             self?.interfaceInteraction?.openStarsPurchase(amount)
         }, openRankInfo: { [weak self] peer, role, rank in

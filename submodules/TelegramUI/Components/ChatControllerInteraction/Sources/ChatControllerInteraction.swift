@@ -330,9 +330,9 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public let canEditMessageRichText: (EngineRawMessage) -> Bool
     /// Toggle a rich-message checklist checkbox at `path` to `value` and persist via an edit.
     public let toggleMessageRichTextCheckbox: (EngineMessage.Id, [Int], Bool) -> Void
-    /// Opens the translation sheet for a rich message's page (the context menu's Translate), keeping its formatting.
-    /// The `Bool` is whether the result may be copied.
-    public let translateRichMessage: (InstantPage, Bool) -> Void
+    /// Opens the translation sheet for a rich message's page (the context menu's Translate), keeping its formatting; a
+    /// partial page is completed first. The `Bool` is whether the result may be copied.
+    public let translateRichMessage: (EngineMessage.Id, InstantPage, Bool) -> Void
     public let cancelInteractiveKeyboardGestures: () -> Void
     public let dismissTextInput: () -> Void
     public let scrollToMessageId: (EngineMessage.Index, CGFloat) -> Void
@@ -534,7 +534,7 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         displayTodoToggleUnavailable: @escaping (EngineMessage.Id) -> Void,
         canEditMessageRichText: @escaping (EngineRawMessage) -> Bool = { _ in false },
         toggleMessageRichTextCheckbox: @escaping (EngineMessage.Id, [Int], Bool) -> Void = { _, _, _ in },
-        translateRichMessage: @escaping (InstantPage, Bool) -> Void = { _, _ in },
+        translateRichMessage: @escaping (EngineMessage.Id, InstantPage, Bool) -> Void = { _, _, _ in },
         openStarsPurchase: @escaping (Int64?) -> Void,
         openRankInfo: @escaping (EnginePeer, ChatRankInfoScreenRole, String) -> Void,
         openSetPeerAvatar: @escaping () -> Void,

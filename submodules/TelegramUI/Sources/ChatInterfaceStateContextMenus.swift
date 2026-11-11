@@ -1337,14 +1337,11 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         let message = messages[0]
         var richMessageMarkdown: String?
         var richMessageInstantPage: InstantPage?
-        // The page as sent, not the chat's automatic translation that the bubble may be showing: what Translate translates.
-        var richMessageOriginalInstantPage: InstantPage?
         var activeTranslateToLang: String?
         if let translationState = chatPresentationInterfaceState.translationState, translationState.isEnabled {
             activeTranslateToLang = translationState.toLang
         }
         if let richTextAttribute = message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute {
-            richMessageOriginalInstantPage = richTextAttribute.instantPage
             let instantPage: InstantPage
             if let activeTranslateToLang, let translation = message.attributes.first(where: { ($0 as? TranslationMessageAttribute)?.toLang == activeTranslateToLang }) as? TranslationMessageAttribute, let translatedInstantPage = translation.instantPage {
                 instantPage = translatedInstantPage
@@ -1481,13 +1478,13 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     showTranslateIfTopical = true
                 }
                 
-                // A rich message is sent with `text: ""`: its language is detected from its page, and Translate opens the
-                // sheet with the page itself so the translation keeps its formatting.
+                // A rich message is sent with `text: ""`: its language is detected from its page as sent (not the chat's
+                // automatic translation the bubble may show), and Translate opens the sheet with the page itself so the
+                // translation keeps its formatting.
                 var translationText = messageText
-                var richTranslationPage: InstantPage?
-                if messageText.isEmpty, let richMessageOriginalInstantPage {
-                    translationText = instantPageTranslationText(richMessageOriginalInstantPage)
-                    richTranslationPage = richMessageOriginalInstantPage
+                let richTranslationPage = richMessageTranslationPage(messageText: messageText, richText: message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute)
+                if let richTranslationPage {
+                    translationText = instantPageTranslationText(richTranslationPage)
                 }
                 
                 var (canTranslate, _) = canTranslateText(context: context, text: translationText, showTranslate: translationSettings.showTranslate, showTranslateIfTopical: showTranslateIfTopical, ignoredLanguages: translationSettings.ignoredLanguages)
@@ -1499,7 +1496,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                     }, action: { _, f in
                         if let richTranslationPage {
-                            controllerInteraction.translateRichMessage(richTranslationPage, !isCopyProtected)
+                            controllerInteraction.translateRichMessage(message.id, richTranslationPage, !isCopyProtected)
                             f(.default)
                             return
                         }

@@ -247,9 +247,18 @@ func translationAvailability(text: String, showTranslate: Bool, showTranslateIfT
     }
 }
 
+/// The page a message's Translate translates: a rich message's (sent with `text: ""`) as sent, its full page once
+/// fetched (a long one arrives as its opening part until Show more), or nil for a message translated as its text.
+public func richMessageTranslationPage(messageText: String, richText: RichTextMessageAttribute?) -> InstantPage? {
+    guard messageText.isEmpty, let richText else {
+        return nil
+    }
+    return richText.fullInstantPage ?? richText.instantPage
+}
+
 /// The readable text of a rich message's page, one block per line in reading order: what `canTranslateText` and the
-/// translation sheet detect a rich message's language from. `InstantPage.plainText` (the old-client fallback) keeps
-/// only paragraphs, code and quotes, so a page of headings and lists would read as empty.
+/// translation sheet detect a rich message's language from. `InstantPage.plainText` (the text fallback of a draft
+/// carried as a page) keeps only paragraphs, code and quotes, so a page of headings and lists would read as empty.
 public func instantPageTranslationText(_ instantPage: InstantPage) -> String {
     var pieces: [String] = []
     collectInstantPageTranslationText(instantPage.blocks, into: &pieces)
