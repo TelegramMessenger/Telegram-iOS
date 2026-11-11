@@ -2,7 +2,7 @@ import XCTest
 @testable import ChatTextInputPanelNode
 
 /// The field's text keeps clear of the send button inside the field by that button's own width (#223: in a chat that
-/// charges Stars per message the button shows the price, "★ 11250", and the text was inset by the 40 pt of the mic
+/// charges Stars per message the button shows the price, "★ 11250", and the text was inset by the width of the mic
 /// button outside the field, so typed text and the caret ran under the price).
 final class ChatTextInputActionControlsWidthTests: XCTestCase {
     // The plain send button's laid-out width (40 pt capsule + 3 pt on each side), and a "★ 11250" one.
