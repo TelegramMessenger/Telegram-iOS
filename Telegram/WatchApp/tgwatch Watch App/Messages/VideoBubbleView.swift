@@ -62,7 +62,7 @@ struct VideoBubbleView: View {
                 .onTapGesture { onTap() }
             if !caption.isEmpty {
                 Text(caption)
-                    .font(.caption)
+                    .font(BubbleShape.textFont)
                     .foregroundStyle(style.content)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
@@ -80,12 +80,12 @@ struct VideoBubbleView: View {
                 .clipShape(RoundedRectangle(cornerRadius: clipImage ? BubbleShape.cornerRadius : 0))
                 .overlay(alignment: .topTrailing) {
                     Text(formatDuration(video.duration))
-                        .font(.system(size: 9))
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(.black.opacity(0.5)))
-                        .padding(4)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .glassEffect(in: Capsule())
+                        .padding(6)
                 }
             playOverlay
         }
@@ -103,10 +103,14 @@ struct VideoBubbleView: View {
     }
 
     private var playOverlay: some View {
-        Image(systemName: "play.circle.fill")
-            .font(.system(size: 32))
+        // Glass disc with a white triangle, nudged a point right so its visual mass sits
+        // in the disc's centre.
+        Image(systemName: "play.fill")
+            .font(.system(size: 16, weight: .bold))
             .foregroundStyle(.white)
-            .shadow(radius: 2)
+            .offset(x: 1)
+            .frame(width: 40, height: 40)
+            .glassEffect(in: Circle())
     }
 
     /// Aspect-fits the chosen preview pixel size into a `maxWidthPt × maxHeightPt`

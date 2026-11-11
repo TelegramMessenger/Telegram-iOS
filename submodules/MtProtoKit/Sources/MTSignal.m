@@ -155,6 +155,26 @@
     return self;
 }
 
+- (MTSubscriber *)currentSubscriber
+{
+    os_unfair_lock_lock(&_lock);
+    MTSubscriber *subscriber = _subscriber;
+    os_unfair_lock_unlock(&_lock);
+    return subscriber;
+}
+
+- (void)releaseSubscriber
+{
+    os_unfair_lock_lock(&_lock);
+    MTSubscriber *subscriber = _subscriber;
+    _subscriber = nil;
+    os_unfair_lock_unlock(&_lock);
+    
+    if (subscriber != nil) {
+        subscriber = nil;
+    }
+}
+
 - (void)beginWithDisposable:(id<MTDisposable>)disposable
 {
     _disposable = disposable;
@@ -184,7 +204,7 @@
                 #if DEBUG
                 assert(strongSelf->_subscriber != nil);
                 #endif
-                [strongSelf->_subscriber putNext:next];
+                [[strongSelf currentSubscriber] putNext:next];
             }
         } error:^(id error)
         {
@@ -193,7 +213,7 @@
                 #if DEBUG
                 assert(strongSelf->_subscriber != nil);
                 #endif
-                [strongSelf->_subscriber putError:error];
+                [[strongSelf currentSubscriber] putError:error];
             }
         } completed:^
         {
@@ -231,8 +251,8 @@
     os_unfair_lock_unlock(&_lock);
     
     if (terminated) {
-        [_subscriber putCompletion];
-        _subscriber = nil;
+        [[self currentSubscriber] putCompletion];
+        [self releaseSubscriber];
     } else if (nextSignal != nil) {
         __weak MTSignalQueueState *weakSelf = self;
         id<MTDisposable> disposable = [nextSignal startWithNext:^(id next)
@@ -242,7 +262,7 @@
                 #if DEBUG
                 assert(strongSelf->_subscriber != nil);
                 #endif
-                [strongSelf->_subscriber putNext:next];
+                [[strongSelf currentSubscriber] putNext:next];
             }
         } error:^(id error)
         {
@@ -251,7 +271,7 @@
                 #if DEBUG
                 assert(strongSelf->_subscriber != nil);
                 #endif
-                [strongSelf->_subscriber putError:error];
+                [[strongSelf currentSubscriber] putError:error];
             }
         } completed:^
         {
@@ -274,7 +294,7 @@
     os_unfair_lock_unlock(&_lock);
     
     if (!executingSignal) {
-        [_subscriber putCompletion];
+        [[self currentSubscriber] putCompletion];
     }
 }
 
@@ -282,7 +302,7 @@
 {
     [_currentDisposable dispose];
     [_disposable dispose];
-    _subscriber = nil;
+    [self releaseSubscriber];
 }
 
 @end

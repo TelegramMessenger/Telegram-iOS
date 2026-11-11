@@ -52,7 +52,8 @@ struct PollVoteView: View {
                     Button("Done") { dismiss() }.buttonStyle(.bordered)
                 }
             }
-            .padding()
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
         }
     }
 
@@ -61,13 +62,21 @@ struct PollVoteView: View {
         Button {
             handleTap(option)
         } label: {
-            HStack(spacing: 6) {
+            // Own chrome so the inset is the same on every side (the bordered style keeps
+            // its own, uneven, content padding).
+            HStack(spacing: 10) {
                 glyph(option)
+                    .font(.system(size: 20))
+                    .frame(width: 22, height: 22)
                 Text(option.text).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
+            .padding(15)
+            .frame(maxWidth: .infinity)
+            .background(Capsule().fill(Color.white.opacity(0.14)))
+            .contentShape(Capsule())
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.plain)
         .disabled(submitting || revealed)
     }
 

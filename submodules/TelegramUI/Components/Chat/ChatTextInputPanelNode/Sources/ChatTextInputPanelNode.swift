@@ -314,6 +314,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     public var updateHeight: (Bool) -> Void = { _ in }
     public var toggleExpandMediaInput: (() -> Void)?
     public var switchToTextInputIfNeeded: (() -> Void)?
+    /// A tap on the panel's empty area, on none of its controls, dismisses input as a tap on the chat history does.
+    public var dismissInput: (() -> Void)?
+    private var emptyAreaTapRecognizer: UITapGestureRecognizer?
     /// Parses pasted plain text as markdown into a `ChatInputContent`, or nil when the text should paste
     /// as-is. Injected by the panel's owner (only the monolith can reach the BrowserUI-backed parser).
     /// Takes the context explicitly so the panel does not have to capture it.
@@ -1224,6 +1227,30 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
     
     override public func didLoad() {
         super.didLoad()
+        
+        let emptyAreaTapRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.emptyAreaTap(_:)))
+        emptyAreaTapRecognizer.delegate = self
+        self.emptyAreaTapRecognizer = emptyAreaTapRecognizer
+        self.view.addGestureRecognizer(emptyAreaTapRecognizer)
+    }
+    
+    @objc private func emptyAreaTap(_ recognizer: UITapGestureRecognizer) {
+        if case .ended = recognizer.state {
+            self.dismissInput?()
+        }
+    }
+    
+    /// The visible subviews (the controls, the input field among them), in the panel's coordinates.
+    private func emptyAreaTapControlFrames() -> [CGRect] {
+        var frames: [CGRect] = []
+        let container = self.glassBackgroundContainer.contentView
+        for subview in container.subviews where !subview.isHidden && subview.alpha > 0.0 {
+            frames.append(container.convert(subview.frame, to: self.view))
+        }
+        for subview in self.view.subviews where subview !== self.glassBackgroundContainer && !subview.isHidden && subview.alpha > 0.0 {
+            frames.append(subview.frame)
+        }
+        return frames
     }
     
     private func updateTextInputTapRecognizer() {
@@ -2940,11 +2967,6 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             }
         }
         
-        var effectiveActionButtonsSize = starReactionButtonSize ?? mediaActionButtonsSize
-        if let liveMicrophoneButtonSize {
-            effectiveActionButtonsSize.width += 6.0 + liveMicrophoneButtonSize.width
-        }
-        
         let baseWidth = width - leftInset - leftMenuInset - rightInset - rightSlowModeInset
         let (accessoryButtonsWidth, textFieldHeight, isTextFieldOverflow) = self.calculateTextFieldMetrics(width: baseWidth, sendActionControlsWidth: sendActionButtonsSize.width, maxHeight: maxHeight, metrics: metrics, bottomInset: bottomInset, interfaceState: interfaceState)
         var panelHeight = self.panelHeight(textFieldHeight: textFieldHeight, metrics: metrics, bottomInset: bottomInset)
@@ -3376,7 +3398,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             // empty the send button is hidden (scaled to ~0), so reserving its width over-insets the field;
             // the right inset then only needs to clear the in-field accessory buttons.
             let sendButtonShown = inputHasText || hasMediaDraft || hasForward || isEditingMedia
-            textInputViewRealInsets = calculateTextFieldRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: isAgentLayout ? 0.0 : accessoryButtonsWidth, actionControlsWidth: isAgentLayout ? self.agentTextRightReserve : (sendButtonShown ? effectiveActionButtonsSize.width : 0.0))
+            let actionControlsWidth = chatTextInputActionControlsWidth(isAgentLayout: isAgentLayout, agentTextRightReserve: self.agentTextRightReserve, sendButtonShown: sendButtonShown, sendButtonWidth: sendActionButtonsSize.width)
+            textInputViewRealInsets = calculateTextFieldRealInsets(presentationInterfaceState: presentationInterfaceState, accessoryButtonsWidth: isAgentLayout ? 0.0 : accessoryButtonsWidth, actionControlsWidth: actionControlsWidth)
             if !sendButtonShown && !isAgentLayout {
                 // Empty state: the accessory-button clearance alone still over-insets slightly; trim 10pt more.
                 textInputViewRealInsets.right = max(0.0, textInputViewRealInsets.right - 10.0)
@@ -3454,7 +3477,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
         
         if let _ = interfaceState.interfaceState.mediaDraftState {
-            let mediaPreviewPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: contentHeight), size: CGSize(width: textInputWidth - effectiveActionButtonsSize.width - 8.0, height: 40.0))
+            let mediaPreviewPanelFrame = CGRect(origin: CGPoint(x: 0.0, y: contentHeight), size: CGSize(width: chatTextInputMediaPreviewWidth(fieldWidth: textInputWidth, sendButtonWidth: sendActionButtonsSize.width), height: 40.0))
             var mediaPreviewPanelTransition = transition
             
             let mediaPreviewPanelNode: ChatRecordingPreviewInputPanelNodeImpl
@@ -7198,5 +7221,19 @@ private final class AgentChipMenuReferenceSource: ContextReferenceContentSource 
             actionsPosition: .top,
             morphedActionsAlignment: .leading
         )
+    }
+}
+
+extension ChatTextInputPanelNode: UIGestureRecognizerDelegate {
+    // Only a touch that reached the panel's own view, past every control: one on a control, which the recognizer on
+    // this ancestor would see too, must not be cancelled by it.
+    public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer === self.emptyAreaTapRecognizer else {
+            return true
+        }
+        guard self.dismissInput != nil, touch.view === self.view else {
+            return false
+        }
+        return textInputPanelTapDismissesInput(location: touch.location(in: self.view), controlFrames: self.emptyAreaTapControlFrames(), isRecordingMedia: self.presentationInterfaceState?.inputTextPanelState.mediaRecordingState != nil)
     }
 }

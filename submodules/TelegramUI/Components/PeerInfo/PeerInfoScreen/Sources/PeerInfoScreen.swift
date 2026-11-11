@@ -5142,10 +5142,13 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         
         self.controller?.navigationBar?.setRowHiddenByScreen(true, transition: .animated(duration: 0.3, curve: .easeInOut))
         
+        // A glass search bar, with its own glass close (X) at the row's right end.
+        var searchHasGlassClose = false
         if self.isSettings {
             self.setupFaqIfNeeded()
             
             if let settings = self.data?.globalSettings {
+                searchHasGlassClose = true
                 self.searchDisplayController = SearchDisplayController(
                     presentationData: self.presentationData,
                     mode: .navigation,
@@ -5227,6 +5230,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 )
             }
         } else if let currentPaneKey = self.paneContainerNode.currentPaneKey, case .members = currentPaneKey {
+            searchHasGlassClose = true
             self.searchDisplayController = SearchDisplayController(presentationData: self.presentationData, mode: .navigation, placeholder: self.presentationData.strings.Common_Search, hasBackground: true, hasSeparator: true, contentNode: ChannelMembersSearchContainerNode(context: self.context, forceTheme: nil, peerId: self.peerId, mode: .searchMembers, filters: [], searchContext: self.groupMembersSearchContext, openPeer: { [weak self] peer, participant in
                 self?.openPeer(peerId: peer.id, navigation: .info(nil))
             }, updateActivity: { _ in
@@ -5330,9 +5334,16 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             
             // Search the chat the panes list, not the profile's own chat.
             let sharedMediaChatLocation = self.sharedMediaChatLocation
+            searchHasGlassClose = true
             self.searchDisplayController = SearchDisplayController(presentationData: self.presentationData, mode: .navigation, placeholder: self.presentationData.strings.Common_Search, hasBackground: false, contentNode: ChatHistorySearchContainerNode(context: self.context, peerId: sharedMediaChatLocation.peerId, threadId: sharedMediaChatLocation.chatLocation.threadId, tagMask: tagMask, interfaceInteraction: self.chatInterfaceInteraction), cancel: { [weak self] in
                 self?.deactivateSearch()
             }, fieldStyle: .glass)
+        }
+        
+        // The close comes in where the slot's search fades out with the row: the two swap icons one at a time.
+        if searchHasGlassClose, self.navigationItems.appliedSlotIsRightmost, let searchDisplayController = self.searchDisplayController {
+            searchDisplayController.closeReplacesScreenButton = true
+            self.navigationIconButton.setIconHiddenBySearch(true, animated: true)
         }
         
         self.searchDisplayController?.containerLayoutUpdated(layout, navigationBarHeight: navigationBarHeight, transition: .immediate)
@@ -5360,6 +5371,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         }
         self.searchDisplayController = nil
         searchDisplayController.deactivate(placeholder: nil)
+        self.navigationIconButton.setIconHiddenBySearch(false, animated: true)
         
         controller.dismissAllTooltips()
         

@@ -1270,6 +1270,10 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             strongSelf.inputPanelContainerNode.toggleIfEnabled()
         }
         
+        self.textInputPanelNode?.dismissInput = { [weak self] in
+            self?.dismissInput()
+        }
+        
         self.textInputPanelNode?.switchToTextInputIfNeeded = { [weak self] in
             guard let strongSelf = self, let interfaceInteraction = strongSelf.interfaceInteraction else {
                 return

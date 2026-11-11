@@ -89,6 +89,8 @@ struct ChatListView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    // Tighter platter than the List default; mirrors the watch design's cell.
+                    .listRowInsets(EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 10))
                     .onAppear { store.ensureChatsLoaded(near: idx) }
                 }
             }
@@ -137,7 +139,10 @@ struct ChatListView: View {
     }
 
     private func switchTo(pill: FolderPill, proxy: ScrollViewProxy) {
-        store.setCurrentFolder(pill.chatList)
+        // Animate the row set so a folder change reads as a transition, not a snap.
+        withAnimation(.easeInOut(duration: 0.3)) {
+            store.setCurrentFolder(pill.chatList)
+        }
         // Reset outer vertical scroll to the top. The pill bar row keeps its SwiftUI
         // identity (single List across all states + stable `.id("folderPillBarRow")`),
         // so the inner horizontal ScrollView's offset survives the folder switch.
