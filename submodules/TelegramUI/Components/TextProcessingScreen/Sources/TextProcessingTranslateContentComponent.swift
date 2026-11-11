@@ -268,12 +268,20 @@ final class TextProcessingTranslateContentComponent: Component {
                 
                 switch component.mode {
                 case let .translate(_, richMessageId):
+                    // A received rich message is translated by id, which takes an article of any length and keeps its
+                    // formatting; the result is not stored on the message, which keeps the chat's own translation. Emojify
+                    // and styles exist only in AI compose, which takes the page itself and refuses a long one.
                     if let richMessageId, !component.externalState.emojify, component.externalState.style == .neutral {
-                        // A received rich message is translated by id, which takes an article of any length and keeps
-                        // its formatting; the result is not stored on the message, which keeps the chat's own translation.
                         mappedMode = nil
                         component.externalState.isProcessing = true
+                        // A long article can time out on the server (`TRANSLATION_TIMEOUT`) and succeed when asked again.
                         self.processDisposable = (component.context.engine.messages.translateRichMessage(messageId: richMessageId, toLang: result.language, storeTranslation: false)
+                        |> retry(retryOnError: { error in
+                            if case .generic = error {
+                                return true
+                            }
+                            return false
+                        }, delayIncrement: 1.0, maxDelay: 1.0, maxRetries: 2, onQueue: .mainQueue())
                         |> deliverOnMainQueue).startStrict(next: { [weak self] instantPage in
                             guard let self, let component = self.component else {
                                 return

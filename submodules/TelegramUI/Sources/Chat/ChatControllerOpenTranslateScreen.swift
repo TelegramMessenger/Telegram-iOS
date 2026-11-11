@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import Display
+import SwiftSignalKit
 import TelegramCore
 import AccountContext
 import TelegramUIPreferences
@@ -28,7 +29,11 @@ extension ChatControllerImpl {
                 
                 var inputText = inputText
                 if case let .rich(instantPage) = inputText, !instantPage.isComplete, let richMessageId {
-                    if let fullInstantPage = await context.engine.messages.requestFullRichText(id: richMessageId).get()?.fullInstantPage {
+                    // Nothing shows while this runs, so it is bounded: past it the sheet opens with the partial page,
+                    // which translating by id still translates whole.
+                    let fullRichText = context.engine.messages.requestFullRichText(id: richMessageId)
+                    |> timeout(2.0, queue: .mainQueue(), alternate: .single(nil))
+                    if let fullInstantPage = await fullRichText.get()?.fullInstantPage {
                         inputText = .rich(instantPage: fullInstantPage)
                     }
                 }
