@@ -1748,7 +1748,14 @@ public final class ChatListNode: ListViewImpl {
                 return
             }
             self?.setCurrentRemovingItemId(ChatListNodeState.ItemId(peerId: peerId, threadId: nil))
-            let _ = (context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: nil)
+            let signal: Signal<Never, NoError>
+            if case let .savedMessagesChats(parentPeerId) = location {
+                // A row here is the parent's sub-chat with the peer, not the peer's own chat.
+                signal = context.engine.messages.togglePeerUnreadMarkInteractively(peerId: parentPeerId, threadId: peerId.toInt64(), setToValue: nil)
+            } else {
+                signal = context.engine.messages.togglePeersUnreadMarkInteractively(peerIds: [peerId], setToValue: nil)
+            }
+            let _ = (signal
             |> deliverOnMainQueue).startStandalone(completed: {
                 self?.updateState { state in
                     var state = state
