@@ -257,13 +257,14 @@ final class ReadStateFixesTests: StateSyncTestCase {
         XCTAssertNotNil(self.slot(self.user))
         self.server.always("messages.readHistory", { _ in self.readHistoryAnswer() })
 
+        let requestsBefore = self.server.requestNames
         let cpuBefore = processCPUTime()
         let manager = managedSynchronizePeerReadStates(network: self.network, postbox: self.fixture.postbox, stateManager: self.stateManager).start()
         Thread.sleep(forTimeInterval: 1.5)
         let cpu = processCPUTime() - cpuBefore
 
         XCTAssertLessThan(cpu, 0.5, "the operation ran again without backing off: \(cpu) s of CPU in 1.5 s")
-        XCTAssertEqual(self.count("messages.readHistory"), 0)
+        XCTAssertEqual(self.server.requestNames, requestsBefore, "a request went out for a peer that cannot be named")
         XCTAssertNotNil(self.slot(self.user), "the operation was dropped while the peer could not be named")
 
         self.fixture.seedPeers([StateSyncFixture.makeUser(id: self.user, accessHash: 1, firstName: "U\(self.userId)")])
