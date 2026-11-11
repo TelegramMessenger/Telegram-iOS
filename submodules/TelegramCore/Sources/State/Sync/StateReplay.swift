@@ -507,6 +507,8 @@ final class ReplayContext {
                     self.applyUpdateRecentGifs()
                 case let .UpdateChatInputState(peerId, threadId, inputState, date):
                     self.applyUpdateChatInputState(peerId, threadId, inputState, date: date)
+                case let .UpdateChatAIComposeStyle(peerId, draft):
+                    _internal_storeChatAIComposeStyle(transaction: transaction, peerId: peerId, draft: draft)
                 case let .UpdateCall(call):
                     self.applyUpdateCall(call)
                 case let .AddCallSignalingData(callId, data):

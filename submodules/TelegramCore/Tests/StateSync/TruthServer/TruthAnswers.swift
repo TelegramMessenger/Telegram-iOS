@@ -788,7 +788,7 @@ private func truthSideUpdates(_ events: [(date: Int32, event: TruthEvent)], worl
 
 /// A draft as the server sends it (M6b, decision 9): empty, cleared, or the text, dated `date`.
 func truthDraft(_ text: String, date: Int32) -> Api.DraftMessage {
-    return text.isEmpty ? .draftMessageEmpty(.init(flags: 1 << 0, date: date)) : .draftMessage(.init(flags: 0, replyTo: nil, message: text, entities: nil, media: nil, date: date, effect: nil, suggestedPost: nil, richMessage: nil))
+    return text.isEmpty ? .draftMessageEmpty(.init(flags: 1 << 0, date: date, aiStyle: nil)) : .draftMessage(.init(flags: 0, replyTo: nil, message: text, entities: nil, media: nil, date: date, effect: nil, suggestedPost: nil, richMessage: nil, aiStyle: nil))
 }
 
 /// `getChannelDifference`: empty at the channel's pts; `channelDifferenceTooLong` more than

@@ -2739,6 +2739,8 @@ private final class WalletTransactionContentComponent: Component {
                         subtitleText = environment.strings.Wallet_Transaction_CollectiblePutOnSale
                     case .delist:
                         subtitleText = environment.strings.Wallet_Transaction_CollectibleRemovedFromSale
+                    case .offer:
+                        break
                     }
                 } else if isOwnProfileGiftTransfer {
                     subtitleText = displayedDirection == .incoming ? environment.strings.Wallet_Transaction_MovedFromProfile : environment.strings.Wallet_Transaction_MovedToProfile

@@ -140,7 +140,7 @@ private func parseDialogs(accountPeerId: PeerId, apiDialogs: [Api.Dialog], apiMe
                         peerId = PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value(channelId))
                 }
 
-                if let draft = dialogData.draft, case .draftMessage = draft {
+                if let draft = dialogData.draft {
                     inputStates.append((peerId, draft))
                 }
 

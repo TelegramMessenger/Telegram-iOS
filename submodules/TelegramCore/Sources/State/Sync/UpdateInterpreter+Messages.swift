@@ -251,6 +251,12 @@ extension UpdateInterpreter {
         case let .draftMessageEmpty(draftMessageEmptyData):
             date = draftMessageEmptyData.date
         }
+        if threadId == nil {
+            updatedState.addOperation(.UpdateChatAIComposeStyle(peer.peerId, draft))
+            if case let .draftMessageEmpty(empty) = draft, empty.date == nil, empty.aiStyle != nil {
+                return
+            }
+        }
         updatedState.addUpdateChatInputState(peerId: peer.peerId, threadId: threadId, state: inputState, date: date)
     }
     

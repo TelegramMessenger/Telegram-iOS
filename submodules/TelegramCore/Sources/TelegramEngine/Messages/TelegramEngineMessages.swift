@@ -894,6 +894,14 @@ public extension TelegramEngine {
             }
         }
         
+        public func chatAIComposeStyle(peerId: PeerId) -> Signal<TelegramChatAIComposeStylePreference?, NoError> {
+            return _internal_chatAIComposeStyle(account: self.account, peerId: peerId)
+        }
+
+        public func setChatAIComposeStyle(peerId: PeerId, style: TelegramChatAIComposeStyle?) -> Signal<Never, TelegramAIComposeMessageError> {
+            return _internal_setChatAIComposeStyle(account: self.account, peerId: peerId, style: style)
+        }
+
         public func composeMessageWithAI(text: String, entities: [MessageTextEntity], proofread: Bool = false, translateToLang: String? = nil, changeStyle: TelegramComposeAIMessageMode.CloudStyle.Reference? = nil, emojify: Bool = false) -> Signal<(String, [MessageTextEntity]), TranslationError> {
             return _internal_composeMessageWithAI(account: self.account, text: text, entities: entities, proofread: proofread, translateToLang: translateToLang, changeStyle: changeStyle, emojify: emojify)
         }

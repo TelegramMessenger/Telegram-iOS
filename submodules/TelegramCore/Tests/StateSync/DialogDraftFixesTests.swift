@@ -30,7 +30,7 @@ final class DialogDraftFixesTests: StateSyncTestCase {
             chats: [StateSyncApi.broadcastChannel(id: 302, title: "C302")],
             state: StateSyncApi.state(pts: 100, qts: 5, date: self.baseDate + 1, seq: 10)
         )))
-        let draft: Api.DraftMessage = .draftMessage(.init(flags: 0, replyTo: nil, message: "made elsewhere", entities: nil, media: nil, date: self.baseDate + 5, effect: nil, suggestedPost: nil, richMessage: nil))
+        let draft: Api.DraftMessage = .draftMessage(.init(flags: 0, replyTo: nil, message: "made elsewhere", entities: nil, media: nil, date: self.baseDate + 5, effect: nil, suggestedPost: nil, richMessage: nil, aiStyle: nil))
         let dialog: Api.Dialog = .dialog(.init(flags: 1 << 0, peer: StateSyncApi.peerChannel(302), topMessage: 15, readInboxMaxId: 15, readOutboxMaxId: 15, unreadCount: 0, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, notifySettings: StateSyncApi.emptyNotifySettings(), pts: 60, draft: draft, folderId: nil, ttlPeriod: nil))
         self.server.on(Name.getPeerDialogs, .result(StateSyncApi.peerDialogs(
             dialogs: [dialog],
@@ -46,5 +46,28 @@ final class DialogDraftFixesTests: StateSyncTestCase {
         }
         self.drainOperationQueue()
         XCTAssertEqual(self.draftText(channel), "made elsewhere")
+    }
+
+    func testStyleOnlyDraftUpdatePreservesUnsentText() {
+        let peer = self.seedUserChat(500)
+        let date = self.baseDate + 15
+        self.fixture.transaction { transaction in
+            let local = SynchronizeableChatInputState(replySubject: nil, text: "local draft", entities: [], timestamp: date, textSelection: nil, messageEffectId: nil, suggestedPost: nil)
+            _internal_updateChatInputState(transaction: transaction, peerId: peer, threadId: nil, inputState: local)
+        }
+        self.launchIdle()
+
+        let tone = Api.InputAiComposeTone.inputAiComposeToneDefault(.init(tone: "formal"))
+        let style = Api.InputAiComposeStyle.inputAiComposeStyle(.init(flags: 7, tone: tone, toLang: "es"))
+        let draft = Api.DraftMessage.draftMessageEmpty(.init(flags: 2, date: nil, aiStyle: style))
+        let update = Api.Update.updateDraftMessage(.init(flags: 0, peer: .peerUser(.init(userId: 500)), topMsgId: nil, savedPeerId: nil, draft: draft))
+        self.server.push(StateSyncApi.updates([update], users: [StateSyncApi.user(id: 500, firstName: "U500")], date: date, seq: 0))
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.draftText(peer), "local draft")
+        let stored = self.fixture.transaction { transaction in
+            transaction.getPreferencesEntry(key: PreferencesKeys.chatAIComposeStyle(peer))?.get(TelegramChatAIComposeStylePreference.self)?.style
+        }
+        XCTAssertEqual(stored ?? nil, TelegramChatAIComposeStyle(tone: .standard("formal"), language: "es", emojify: true))
     }
 }

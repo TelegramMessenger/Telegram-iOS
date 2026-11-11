@@ -5057,7 +5057,7 @@ func truthPush(_ entry: TruthLogEntry, world: TruthWorld) -> Api.Updates {
     case let .pinnedOrder(order):
         return StateSyncApi.updates([.updatePinnedDialogs(.init(flags: 1 << 0, folderId: nil, order: order.map { .dialogPeer(.init(peer: TruthApi.peer($0))) }))], users: TruthApi.users(world), chats: TruthApi.chats(world), date: world.date, seq: truthSideSeq(world))
     case let .draft(chat, text):
-        let draft: Api.DraftMessage = text.isEmpty ? .draftMessageEmpty(.init(flags: 1 << 0, date: world.date)) : .draftMessage(.init(flags: 0, replyTo: nil, message: text, entities: nil, media: nil, date: world.date, effect: nil, suggestedPost: nil, richMessage: nil))
+        let draft: Api.DraftMessage = text.isEmpty ? .draftMessageEmpty(.init(flags: 1 << 0, date: world.date, aiStyle: nil)) : .draftMessage(.init(flags: 0, replyTo: nil, message: text, entities: nil, media: nil, date: world.date, effect: nil, suggestedPost: nil, richMessage: nil, aiStyle: nil))
         return StateSyncApi.updates([.updateDraftMessage(.init(flags: 0, peer: TruthApi.peer(chat), topMsgId: nil, savedPeerId: nil, draft: draft))], users: TruthApi.users(world), chats: TruthApi.chats(world), date: world.date, seq: truthSideSeq(world))
     case let .chatFolders(push):
         // Chat folders (decision 4): `updateDialogFilter` (no filter: deleted), `updateDialogFilterOrder`,

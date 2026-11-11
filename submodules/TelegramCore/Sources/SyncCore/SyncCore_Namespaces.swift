@@ -358,6 +358,7 @@ private enum PreferencesKeyValues: Int32 {
     case pendingForumThreadInfos = 53
     case pendingThreadReads = 54
     case pendingSyncReferences = 55
+    case chatAIComposeStyle = 56
 }
 
 public func applicationSpecificPreferencesKey(_ value: Int32) -> ValueBoxKey {
@@ -373,6 +374,13 @@ public func applicationSpecificSharedDataKey(_ value: Int32) -> ValueBoxKey {
 }
 
 public struct PreferencesKeys {
+    static func chatAIComposeStyle(_ peerId: PeerId) -> ValueBoxKey {
+        let key = ValueBoxKey(length: 12)
+        key.setInt32(0, value: PreferencesKeyValues.chatAIComposeStyle.rawValue)
+        key.setInt64(4, value: peerId.toInt64())
+        return key
+    }
+
     public static let globalNotifications: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: PreferencesKeyValues.globalNotifications.rawValue)

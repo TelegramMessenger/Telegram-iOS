@@ -98,6 +98,9 @@ func _internal_applyFetchedChatInputStates(transaction: Transaction, accountPeer
 /// guard: only a non-empty draft, written only when the chat (or thread) has no local draft or this one is strictly newer
 /// than it, a local clear's time included (`localDraftTimestamp`, finding C').
 func _internal_applyFetchedDialogDraft(transaction: Transaction, accountPeerId: PeerId, peerId: PeerId, threadId: Int64?, draft apiDraft: Api.DraftMessage?) {
+    if let apiDraft, threadId == nil {
+        _internal_storeChatAIComposeStyle(transaction: transaction, peerId: peerId, draft: apiDraft)
+    }
     guard let apiDraft, case .draftMessage = apiDraft, let parsed = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: apiDraft) else {
         return
     }

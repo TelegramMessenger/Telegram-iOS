@@ -538,11 +538,13 @@ public enum TelegramComposeAIMessageMode {
         public enum Id: Hashable {
             case standard(String)
             case custom(Int64)
+            case slug(String)
         }
         
         public enum Reference: Hashable {
             case standard(String)
             case custom(id: Int64, accessHash: Int64)
+            case slug(String)
             
             public var id: Id {
                 switch self {
@@ -550,6 +552,8 @@ public enum TelegramComposeAIMessageMode {
                     return .standard(type)
                 case let .custom(id, _):
                     return .custom(id)
+                case let .slug(slug):
+                    return .slug(slug)
                 }
             }
         }
@@ -844,6 +848,153 @@ extension TelegramComposeAIMessageMode.CloudStyle.Reference {
             return .inputAiComposeToneDefault(Api.InputAiComposeTone.Cons_inputAiComposeToneDefault(tone: type))
         case let .custom(id, accessHash):
             return .inputAiComposeToneID(Api.InputAiComposeTone.Cons_inputAiComposeToneID(id: id, accessHash: accessHash))
+        case let .slug(slug):
+            return .inputAiComposeToneSlug(.init(slug: slug))
+        }
+    }
+}
+
+public struct TelegramChatAIComposeStyle: Codable, Equatable {
+    public let tone: TelegramComposeAIMessageMode.CloudStyle.Reference?
+    public let language: String?
+    public let emojify: Bool
+
+    public init(tone: TelegramComposeAIMessageMode.CloudStyle.Reference?, language: String?, emojify: Bool) {
+        self.tone = tone
+        self.language = language
+        self.emojify = emojify
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case toneKind
+        case toneName
+        case toneId
+        case toneAccessHash
+        case language
+        case emojify
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        switch try container.decodeIfPresent(Int32.self, forKey: .toneKind) {
+        case 0:
+            self.tone = .standard(try container.decode(String.self, forKey: .toneName))
+        case 1:
+            self.tone = .custom(id: try container.decode(Int64.self, forKey: .toneId),
+                                accessHash: try container.decode(Int64.self, forKey: .toneAccessHash))
+        case 2:
+            self.tone = .slug(try container.decode(String.self, forKey: .toneName))
+        default:
+            self.tone = nil
+        }
+        self.language = try container.decodeIfPresent(String.self, forKey: .language)
+        self.emojify = try container.decode(Bool.self, forKey: .emojify)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self.tone {
+        case let .standard(name):
+            try container.encode(Int32(0), forKey: .toneKind)
+            try container.encode(name, forKey: .toneName)
+        case let .custom(id, accessHash):
+            try container.encode(Int32(1), forKey: .toneKind)
+            try container.encode(id, forKey: .toneId)
+            try container.encode(accessHash, forKey: .toneAccessHash)
+        case let .slug(slug):
+            try container.encode(Int32(2), forKey: .toneKind)
+            try container.encode(slug, forKey: .toneName)
+        case nil:
+            break
+        }
+        try container.encodeIfPresent(self.language, forKey: .language)
+        try container.encode(self.emojify, forKey: .emojify)
+    }
+
+    fileprivate init?(_ style: Api.InputAiComposeStyle?) {
+        guard case let .inputAiComposeStyle(style)? = style else { return nil }
+        let tone: TelegramComposeAIMessageMode.CloudStyle.Reference?
+        switch style.tone {
+        case let .inputAiComposeToneDefault(value):
+            tone = .standard(value.tone)
+        case let .inputAiComposeToneID(value):
+            tone = .custom(id: value.id, accessHash: value.accessHash)
+        case let .inputAiComposeToneSlug(value):
+            tone = .slug(value.slug)
+        case .inputAiComposeToneSingleUse, nil:
+            tone = nil
+        }
+        let emojify = (style.flags & (1 << 2)) != 0
+        guard tone != nil || style.toLang != nil || emojify else { return nil }
+        self.init(tone: tone, language: style.toLang, emojify: emojify)
+    }
+
+    fileprivate var apiStyle: Api.InputAiComposeStyle {
+        var flags: Int32 = 0
+        if tone != nil { flags |= 1 << 0 }
+        if language != nil { flags |= 1 << 1 }
+        if emojify { flags |= 1 << 2 }
+        return .inputAiComposeStyle(.init(flags: flags, tone: tone?.apiInputStyle, toLang: language))
+    }
+}
+
+public struct TelegramChatAIComposeStylePreference: Codable, Equatable {
+    public let style: TelegramChatAIComposeStyle?
+}
+
+func _internal_storeChatAIComposeStyle(transaction: Transaction, peerId: PeerId, draft: Api.DraftMessage) {
+    let style: Api.InputAiComposeStyle?
+    switch draft {
+    case let .draftMessage(value):
+        style = value.aiStyle
+    case let .draftMessageEmpty(value):
+        style = value.aiStyle
+    }
+    let parsed = TelegramChatAIComposeStyle(style)
+    if parsed != nil || transaction.getPreferencesEntry(key: PreferencesKeys.chatAIComposeStyle(peerId)) != nil {
+        _internal_storeChatAIComposeStyle(transaction: transaction, peerId: peerId, style: parsed)
+    }
+}
+
+private func _internal_storeChatAIComposeStyle(transaction: Transaction, peerId: PeerId, style: TelegramChatAIComposeStyle?) {
+    let key = PreferencesKeys.chatAIComposeStyle(peerId)
+    transaction.updatePreferencesEntry(key: key) { _ in
+        PreferencesEntry(TelegramChatAIComposeStylePreference(style: style))
+    }
+}
+
+func _internal_chatAIComposeStyle(account: Account, peerId: PeerId) -> Signal<TelegramChatAIComposeStylePreference?, NoError> {
+    let key = PreferencesKeys.chatAIComposeStyle(peerId)
+    return account.postbox.preferencesView(keys: [key])
+    |> map { $0.values[key]?.get(TelegramChatAIComposeStylePreference.self) }
+    |> distinctUntilChanged
+}
+
+private struct ChatAIComposeStyleRequestTag: NetworkRequestDependencyTag {
+    let peerId: PeerId
+
+    func shouldDependOn(other: NetworkRequestDependencyTag) -> Bool {
+        return (other as? Self)?.peerId == self.peerId
+    }
+}
+
+func _internal_setChatAIComposeStyle(account: Account, peerId: PeerId, style: TelegramChatAIComposeStyle?) -> Signal<Never, TelegramAIComposeMessageError> {
+    return account.postbox.transaction { transaction -> Api.InputPeer? in
+        return transaction.getPeer(peerId).flatMap { apiInputPeerOrSelf($0, accountPeerId: account.peerId) }
+    }
+    |> castError(TelegramAIComposeMessageError.self)
+    |> mapToSignal { peer -> Signal<Never, TelegramAIComposeMessageError> in
+        guard let peer else { return .fail(.generic) }
+        return account.network.request(Api.functions.aicompose.setChatStyle(flags: style == nil ? 0 : 1, peer: peer, style: style?.apiStyle),
+                                       tag: ChatAIComposeStyleRequestTag(peerId: peerId), automaticFloodWait: false)
+        |> mapError { _ in .generic }
+        |> mapToSignal { response -> Signal<Never, TelegramAIComposeMessageError> in
+            guard case .boolTrue = response else { return .fail(.generic) }
+            return account.postbox.transaction { transaction in
+                _internal_storeChatAIComposeStyle(transaction: transaction, peerId: peerId, style: style)
+            }
+            |> castError(TelegramAIComposeMessageError.self)
+            |> ignoreValues
         }
     }
 }
