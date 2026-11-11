@@ -239,6 +239,45 @@ final class ReadStateFixesTests: StateSyncTestCase {
         XCTAssertLessThanOrEqual(rounds, 6, "the operation ran again without backing off: \(rounds) rounds in 1.5 s")
     }
 
+    /// R-4, issue #217: an operation for a stored peer that cannot be named (`apiInputPeer` is nil: a user stored
+    /// without an access hash) fails before any request, so the manager's backoff is all that paces it. In 13.2.1 it ran
+    /// again at once: a profile of the App Store build had four threads spinning through `loadedPeerWithId`, the
+    /// failure and the restart, about 120% CPU with no request in flight. It backs off instead, and is still pushed once
+    /// the peer can be named (it does not give up).
+    func testAnOperationForAPeerThatCannotBeNamedBacksOffAndIsPushedOnceItCanBe() {
+        self.launchIdle()
+        self.fixture.seedPeers([StateSyncFixture.makeUser(id: self.user, accessHash: nil, firstName: "U\(self.userId)")])
+        self.fixture.seedChat(peerId: self.user)
+        for id: Int32 in [1, 2] {
+            self.fixture.storeMessage(peerId: self.user, id: id, timestamp: self.baseDate + id, authorId: self.user, text: "in \(id)")
+        }
+        self.fixture.removeAllHoles(peerId: self.user)
+        self.fixture.seedReadState(peerId: self.user, maxIncomingReadId: 0, maxOutgoingReadId: 0, maxKnownId: 2, count: 2)
+        self.readLocally(2)
+        XCTAssertNotNil(self.slot(self.user))
+        self.server.always("messages.readHistory", { _ in self.readHistoryAnswer() })
+
+        let cpuBefore = processCPUTime()
+        let manager = managedSynchronizePeerReadStates(network: self.network, postbox: self.fixture.postbox, stateManager: self.stateManager).start()
+        Thread.sleep(forTimeInterval: 1.5)
+        let cpu = processCPUTime() - cpuBefore
+
+        XCTAssertLessThan(cpu, 0.5, "the operation ran again without backing off: \(cpu) s of CPU in 1.5 s")
+        XCTAssertEqual(self.count("messages.readHistory"), 0)
+        XCTAssertNotNil(self.slot(self.user), "the operation was dropped while the peer could not be named")
+
+        self.fixture.seedPeers([StateSyncFixture.makeUser(id: self.user, accessHash: 1, firstName: "U\(self.userId)")])
+        let user = self.user
+        let confirmed = self.fixture.wait(self.fixture.postbox.synchronizePeerReadStatesView()
+        |> filter { $0.operations[user] == nil }
+        |> map { _ in true }
+        |> take(1), timeout: 8.0)
+        manager.dispose()
+
+        XCTAssertEqual(confirmed, true, "the operation was not run again once the peer could be named")
+        XCTAssertEqual(self.count("messages.readHistory"), 1, "\(self.server.requestNames)")
+    }
+
     // MARK: - R-5: validation backs off, ends on a definite answer, ends for a missing peer
 
     /// R-5: a validation whose `getHistory` fails with a transient error asks it again with the backoff and applies the
@@ -519,4 +558,11 @@ final class ReadStateFixesTests: StateSyncTestCase {
 
         XCTAssertEqual(self.storedInbox(self.user), 3, "the validation's newer mark never reached the store: requests \(self.server.requestNames)")
     }
+}
+
+/// The process's CPU time so far, user and system, in seconds.
+private func processCPUTime() -> Double {
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000.0
 }
