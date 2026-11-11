@@ -350,11 +350,17 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
             baseLang = String(baseLang.dropLast(rawSuffix.count))
         }
 
+        let translationSettings: Signal<TranslationSettings, NoError> = context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings])
+        |> map { sharedData -> TranslationSettings in
+            return sharedData.entries[ApplicationSpecificSharedDataKeys.translationSettings]?.get(TranslationSettings.self) ?? TranslationSettings.defaultSettings
+        }
+        // Only what is read below: the Translation sheet stores its language here while a chat is on screen.
+        |> distinctUntilChanged(isEqual: { lhs, rhs in
+            return lhs.translateChats == rhs.translateChats && lhs.ignoredLanguages == rhs.ignoredLanguages
+        })
+
         return combineLatest(
-            context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings])
-            |> map { sharedData -> TranslationSettings in
-                return sharedData.entries[ApplicationSpecificSharedDataKeys.translationSettings]?.get(TranslationSettings.self) ?? TranslationSettings.defaultSettings
-            },
+            translationSettings,
             context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId))
         )
         |> mapToSignal { settings, autoTranslateEnabled in

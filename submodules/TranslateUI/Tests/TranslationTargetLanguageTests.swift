@@ -1,4 +1,5 @@
 import XCTest
+import TelegramCore
 import TelegramUIPreferences
 @testable import TranslateUI
 
@@ -40,19 +41,40 @@ final class TranslationTargetLanguageTests: XCTestCase {
 
     func testTranslationSettingsKeepTheTargetLanguage() throws {
         let settings = TranslationSettings.defaultSettings.withUpdatedTranslateToLanguage("ru")
-        let decoded = try JSONDecoder().decode(TranslationSettings.self, from: JSONEncoder().encode(settings))
+        let decoded = try XCTUnwrap(SharedPreferencesEntry(settings)?.get(TranslationSettings.self))
         XCTAssertEqual(decoded.translateToLanguage, "ru")
         XCTAssertEqual(decoded, settings)
         XCTAssertNotEqual(decoded, TranslationSettings.defaultSettings)
     }
 
-    func testTranslationSettingsWithoutATargetLanguageEncodeAsBefore() throws {
-        let data = try JSONEncoder().encode(TranslationSettings.defaultSettings)
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(Set(object.keys), ["showTranslate", "translateChats"])
-
-        let stored = try JSONDecoder().decode(TranslationSettings.self, from: Data(#"{"showTranslate":true,"translateChats":false}"#.utf8))
-        XCTAssertNil(stored.translateToLanguage)
-        XCTAssertTrue(stored.showTranslate)
+    /// `TranslationSettings` as builds before `translateToLanguage` encoded it.
+    private struct SettingsBeforeTargetLanguage: Codable {
+        var showTranslate: Bool
+        var translateChats: Bool
+        var ignoredLanguages: [String]?
+    }
+    
+    func testStoredSettingsHoldNoTargetLanguageUntilOneIsPicked() throws {
+        // The entry also holds a hash of the encoded type's name, so its bytes are compared by the key alone.
+        let key = Data("translateToLanguage".utf8)
+        let settings = TranslationSettings.defaultSettings.withUpdatedShowTranslate(true).withUpdatedIgnoredLanguages(["de"])
+        XCTAssertNil(try XCTUnwrap(SharedPreferencesEntry(settings)).data.range(of: key))
+        XCTAssertNotNil(try XCTUnwrap(SharedPreferencesEntry(settings.withUpdatedTranslateToLanguage("ru"))).data.range(of: key))
+    }
+    
+    func testSettingsStoredByOlderBuildsHaveNoTargetLanguage() throws {
+        let older = SettingsBeforeTargetLanguage(showTranslate: true, translateChats: true, ignoredLanguages: ["de"])
+        let read = try XCTUnwrap(SharedPreferencesEntry(older)?.get(TranslationSettings.self))
+        XCTAssertNil(read.translateToLanguage)
+        XCTAssertEqual(read, TranslationSettings.defaultSettings.withUpdatedShowTranslate(true).withUpdatedIgnoredLanguages(["de"]))
+    }
+    
+    func testOlderBuildsReadStoredSettingsWithATargetLanguage() throws {
+        let entry = try XCTUnwrap(SharedPreferencesEntry(TranslationSettings.defaultSettings.withUpdatedIgnoredLanguages(["de"]).withUpdatedTranslateToLanguage("ru")))
+        XCTAssertEqual(entry.get(TranslationSettings.self)?.translateToLanguage, "ru")
+        
+        let older = try XCTUnwrap(entry.get(SettingsBeforeTargetLanguage.self))
+        XCTAssertEqual(older.ignoredLanguages, ["de"])
+        XCTAssertTrue(older.translateChats)
     }
 }
