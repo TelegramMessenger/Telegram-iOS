@@ -37,6 +37,8 @@ private final class AccountPeerContextItemNode: ASDisplayNode, ContextMenuCustom
     private let actionSelected: (ContextMenuActionResult) -> Void
     
     private let buttonNode: HighlightTrackingButtonNode
+    private let textClippingNode: ASDisplayNode
+    private let textFadeMaskLayer: SimpleGradientLayer
     private let textNode: ImmediateTextNode
     private let avatarNode: AvatarNode
     private let emojiStatusView: ComponentView<Empty>
@@ -57,6 +59,13 @@ private final class AccountPeerContextItemNode: ASDisplayNode, ContextMenuCustom
         self.textNode.attributedText = NSAttributedString(string: peerTitle, font: textFont, textColor: presentationData.theme.contextMenu.primaryColor)
         self.textNode.maximumNumberOfLines = 1
         
+        self.textClippingNode = ASDisplayNode()
+        self.textClippingNode.isUserInteractionEnabled = false
+        self.textClippingNode.clipsToBounds = true
+        
+        self.textFadeMaskLayer = SimpleGradientLayer()
+        self.textFadeMaskLayer.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
+        
         self.avatarNode = AvatarNode(font: avatarPlaceholderFont(size: 14.0))
         
         self.emojiStatusView = ComponentView<Empty>()
@@ -67,7 +76,8 @@ private final class AccountPeerContextItemNode: ASDisplayNode, ContextMenuCustom
         
         super.init()
         
-        self.addSubnode(self.textNode)
+        self.textClippingNode.addSubnode(self.textNode)
+        self.addSubnode(self.textClippingNode)
         self.addSubnode(self.avatarNode)
         self.addSubnode(self.buttonNode)
         
@@ -105,16 +115,17 @@ private final class AccountPeerContextItemNode: ASDisplayNode, ContextMenuCustom
         if iconContent != nil {
             rightTextInset += 32.0
         }
-    
-        let textSize = self.textNode.updateLayout(CGSize(width: constrainedWidth - sideInset - rightTextInset, height: .greatestFiniteMagnitude))
         
-        return (CGSize(width: textSize.width + sideInset + rightTextInset, height: verticalInset * 2.0 + textSize.height), { size, transition in
-            let verticalOrigin = floor((size.height - textSize.height) / 2.0)
-            let textFrame = CGRect(origin: CGPoint(x: iconSideInset + 40.0, y: verticalOrigin), size: textSize)
-            transition.updateFrameAdditive(node: self.textNode, frame: textFrame)
-            
+        // A name that does not fit is not truncated: it is laid out in full and fades out (AccountPeerContextItemTitleLayout).
+        let textLayout = self.textNode.updateLayoutFullInfo(CGSize(width: 10000.0, height: .greatestFiniteMagnitude))
+        let textSize = textLayout.size
+        let textIsRTL = textLayout.trailingLineIsRTL
+        let textWidth = min(textSize.width, constrainedWidth - sideInset - rightTextInset)
+        
+        return (CGSize(width: textWidth + sideInset + rightTextInset, height: verticalInset * 2.0 + textSize.height), { size, transition in
+            var emojiStatusSize: CGSize?
             if let iconContent {
-                let emojiStatusSize = self.emojiStatusView.update(
+                emojiStatusSize = self.emojiStatusView.update(
                     transition: .immediate,
                     component: AnyComponent(EmojiStatusComponent(
                         context: self.item.context,
@@ -127,11 +138,39 @@ private final class AccountPeerContextItemNode: ASDisplayNode, ContextMenuCustom
                     environment: {},
                     containerSize: CGSize(width: 24.0, height: 24.0)
                 )
+            }
+            
+            let verticalOrigin = floor((size.height - textSize.height) / 2.0)
+            let titleLayout = AccountPeerContextItemTitleLayout(
+                textOrigin: CGPoint(x: iconSideInset + 40.0, y: verticalOrigin),
+                availableWidth: size.width - sideInset - rightTextInset,
+                textSize: textSize,
+                isRTL: textIsRTL,
+                badgeSize: emojiStatusSize
+            )
+            transition.updateFrameAdditive(node: self.textClippingNode, frame: titleLayout.clipFrame)
+            transition.updateFrameAdditive(node: self.textNode, frame: titleLayout.textFrame)
+            
+            if let fade = titleLayout.fade {
+                let clipBounds = CGRect(origin: CGPoint(), size: titleLayout.clipFrame.size)
+                self.textFadeMaskLayer.startPoint = CGPoint(x: fade.startX / clipBounds.width, y: 0.5)
+                self.textFadeMaskLayer.endPoint = CGPoint(x: fade.endX / clipBounds.width, y: 0.5)
+                if self.textClippingNode.layer.mask !== self.textFadeMaskLayer {
+                    self.textFadeMaskLayer.frame = clipBounds
+                    self.textClippingNode.layer.mask = self.textFadeMaskLayer
+                } else {
+                    transition.updateFrame(layer: self.textFadeMaskLayer, frame: clipBounds)
+                }
+            } else if self.textClippingNode.layer.mask != nil {
+                self.textClippingNode.layer.mask = nil
+            }
+            
+            if let badgeFrame = titleLayout.badgeFrame {
                 if let view = self.emojiStatusView.view {
                     if view.superview == nil {
                         self.view.addSubview(view)
                     }
-                    transition.updateFrame(view: view, frame: CGRect(origin: CGPoint(x: textFrame.maxX + 2.0, y: textFrame.minY + floor((textFrame.height - emojiStatusSize.height) / 2.0)), size: emojiStatusSize))
+                    transition.updateFrame(view: view, frame: badgeFrame)
                 }
             }
             
