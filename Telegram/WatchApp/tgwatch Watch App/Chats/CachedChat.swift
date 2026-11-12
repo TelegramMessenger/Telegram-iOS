@@ -55,6 +55,14 @@ struct CachedMessage: Equatable {
     let content: MessageContent
     let sendingState: SendingState
     let replyTo: MessageReplyTo?
+    /// `Message.selfDestructType != nil`: view-once, or self-destructing under a timer once opened.
+    /// Read through `isPhoneOnly`. No default, so that every construction says whether it is.
+    let hasSelfDestructType: Bool
+
+    /// Self-destructing media, which the watch shows only as a placeholder (`isPhoneOnlyContent`).
+    var isPhoneOnly: Bool {
+        isPhoneOnlyContent(content, hasSelfDestructType: hasSelfDestructType)
+    }
 }
 
 extension CachedChat {
@@ -94,5 +102,6 @@ extension CachedMessage {
         self.content = message.content
         self.sendingState = SendingState(tdLibState: message.sendingState)
         self.replyTo = message.replyTo
+        self.hasSelfDestructType = message.selfDestructType != nil
     }
 }
