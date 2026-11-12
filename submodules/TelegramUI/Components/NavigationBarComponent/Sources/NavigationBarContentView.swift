@@ -145,8 +145,9 @@ final class NavigationBarContentView: UIView {
         return extracted
     }
 
-    /// The in-bar slide, as the content being covered: its buttons fade and blur, its title slides out left.
-    func updateTransitionAsPrevious(width: CGFloat, fraction: CGFloat, transition: ComponentTransition, completion: @escaping () -> Void) {
+    /// The in-bar slide, as the content being covered: its buttons fade and blur, its title drifts left as it fades
+    /// (`secondarySlideTitleDrift`).
+    func updateTransitionAsPrevious(fraction: CGFloat, transition: ComponentTransition, completion: @escaping () -> Void) {
         let alphaTransition: ComponentTransition = transition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.3)
         alphaTransition.setAlpha(view: self.leftButtonsContainer, alpha: pow(1.0 - fraction, 2.0))
         alphaTransition.setBlur(layer: self.leftButtonsContainer.layer, radius: fraction * 10.0)
@@ -166,17 +167,19 @@ final class NavigationBarContentView: UIView {
             })
         }
 
-        let totalOffset = -width * fraction
-
-        transition.setBounds(view: self.titleOffsetContainer, bounds: CGRect(origin: CGPoint(x: totalOffset * fraction, y: 0.0), size: self.titleOffsetContainer.bounds.size))
+        // A bounds origin moves the content the other way: right by this, the title drifts left.
+        let drift = NavigationBarComponent.secondarySlideTitleDrift(width: self.bounds.width)
+        transition.setBounds(view: self.titleOffsetContainer, bounds: CGRect(origin: CGPoint(x: drift * fraction, y: 0.0), size: self.titleOffsetContainer.bounds.size))
         transition.setAlpha(view: self.titleOffsetContainer, alpha: pow(1.0 - fraction, 2.0))
     }
 
-    /// The in-bar slide, as the content sliding in: its title comes in from the right, its buttons fade in.
+    /// The in-bar slide, as the content sliding in: its title fades in at its place, as a push's new title does (moving,
+    /// it crossed the buttons on the right), its buttons fade in. `completion` follows the title's fade.
     func updateTransitionAsNext(fraction: CGFloat, transition: ComponentTransition, completion: @escaping () -> Void) {
         let alphaTransition: ComponentTransition = transition.animation.isImmediate ? .immediate : .easeInOut(duration: 0.3)
 
-        transition.setBounds(view: self.titleOffsetContainer, bounds: CGRect(origin: CGPoint(x: -(1.0 - fraction) * self.bounds.width, y: 0.0), size: self.titleOffsetContainer.bounds.size), completion: { _ in
+        transition.setBounds(view: self.titleOffsetContainer, bounds: CGRect(origin: CGPoint(), size: self.titleOffsetContainer.bounds.size))
+        transition.setAlpha(view: self.titleOffsetContainer, alpha: pow(fraction, 2.0), completion: { _ in
             completion()
         })
         for container in self.rightPillContainers {

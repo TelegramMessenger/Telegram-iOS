@@ -739,11 +739,11 @@ public final class NavigationBarComponent: Component {
 
                 if let primaryContentView = self.primaryContentView {
                     if let previousComponent, previousComponent.secondaryContent == nil {
-                        primaryContentView.updateTransitionAsPrevious(width: availableSize.width, fraction: 0.0, transition: .immediate, completion: {})
+                        primaryContentView.updateTransitionAsPrevious(fraction: 0.0, transition: .immediate, completion: {})
                         secondaryContentView.updateTransitionAsNext(fraction: 0.0, transition: .immediate, completion: {})
                     }
 
-                    primaryContentView.updateTransitionAsPrevious(width: availableSize.width, fraction: component.secondaryTransition, transition: transition, completion: {})
+                    primaryContentView.updateTransitionAsPrevious(fraction: component.secondaryTransition, transition: transition, completion: {})
                     secondaryContentView.updateTransitionAsNext(fraction: component.secondaryTransition, transition: transition, completion: {})
                 }
             } else if let secondaryContentView = self.secondaryContentView {
@@ -751,7 +751,7 @@ public final class NavigationBarComponent: Component {
                 removedSecondaryContentView = secondaryContentView
 
                 if let primaryContentView = self.primaryContentView {
-                    primaryContentView.updateTransitionAsPrevious(width: availableSize.width, fraction: 0.0, transition: transition, completion: {})
+                    primaryContentView.updateTransitionAsPrevious(fraction: 0.0, transition: transition, completion: {})
                     secondaryContentView.updateTransitionAsNext(fraction: 0.0, transition: transition, completion: { [weak secondaryContentView] in
                         secondaryContentView?.leftButtonsContainer.removeFromSuperview()
                         for container in secondaryContentView?.rightPillContainers ?? [] {
