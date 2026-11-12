@@ -98,7 +98,7 @@ struct ScrollFrameIntervals: CustomStringConvertible {
     }
 
     /// How long one main-thread apply of a list transaction took (`ListView.replayOperations`): rows inserted, laid out
-    /// and removed as the scroll moves them in and out.
+    /// and removed as the scroll moves them in and out, and any data update applied during the scroll.
     mutating func addApply(_ value: Double) {
         self.apply = ScrollFrameIntervals.adding(value, threshold: ScrollFrameIntervals.slowWork, to: self.apply)
     }
@@ -212,7 +212,7 @@ private(set) var frameRateRunningTimers = FrameRateTimers()
 
 /// Notes a frame-rate range an animation or link asks for, while a chat-list scroll is being logged.
 public func frameRateLogRangeRequest(source: String, minimum: Float, maximum: Float, preferred: Float?) {
-    if frameRateScrollRangeRequests != nil && Thread.isMainThread {
+    if Thread.isMainThread && frameRateScrollRangeRequests != nil {
         frameRateScrollRangeRequests?.note(source: source, minimum: minimum, maximum: maximum, preferred: preferred)
     }
 }
