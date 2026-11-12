@@ -108,6 +108,10 @@ TelegramCore around it. Four rules keep the critical path at one `messages.getHi
   reply targets, custom emoji files and stories follow, and the follow-up rewrites the messages
   that waited for them from their current rows, so a view (which watches its own chat only) re-renders them. Forums and
   monoforums store first too when their topics are known (below).
+- **A community's history fill sends nothing.** A community (`TelegramCommunity`, in the channel namespace) has no
+  history of its own and the server answers any history request for one with 400 COMMUNITY_ID_INVALID, so
+  `historyFillRequest` answers its fill empty on both paths and the hole closes; the chat list's preload of a collapsed
+  community would otherwise ask again forever.
 - **The around fill learns the top from the server.** `offset_id_offset` is the 1-based position of the anchor from
   the newest message and the server does not fill downward, so the hole closes to the top exactly when the newer ids
   returned number one less than it (`aroundHoleFillRange`, `AroundHoleFillRangeTests`). `inexact` vetoes it; the bottom

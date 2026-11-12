@@ -1364,6 +1364,12 @@ func historyFillRequest(accountPeerId: PeerId, source: FetchMessageHistoryHoleSo
             return nil
         }
     }
+    if peer is TelegramCommunity {
+        // A community has no history of its own (its dialog, `dialogCommunity`, has no top message; its linked peers
+        // carry theirs) and the server answers any history request for one with 400 COMMUNITY_ID_INVALID: the fill is
+        // answered here, empty, so its hole closes as an empty history's does instead of being asked again.
+        return HistoryFillRequestBuild(request: .single(.messages(.init(messages: [], topics: [], chats: [], users: []))), implicitelyFillHole: implicitelyFillHole, minMaxRange: minMaxRange)
+    }
     return HistoryFillRequestBuild(request: request, implicitelyFillHole: implicitelyFillHole, minMaxRange: minMaxRange)
 }
 
