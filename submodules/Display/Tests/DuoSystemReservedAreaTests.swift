@@ -129,7 +129,7 @@ final class DuoSystemReservedAreaTests: XCTestCase {
         XCTAssertEqual(area.corners, ContainerViewLayoutCorners.none)
     }
 
-    func test_windowNotFillingAScreen_noCorners() {
+    func test_windowNotFillingAScreen_noSideInset_noCorners() {
         let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 475.0, height: 669.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(), systemOcclusions: [
             CGRect(x: 391.0, y: 0.0, width: 84.0, height: 120.0)
         ])
@@ -140,6 +140,7 @@ final class DuoSystemReservedAreaTests: XCTestCase {
     // Split View on the inner screen in landscape (#245): a pane that reaches the right edge has the status block in
     // its top-right corner and the system widens it into the pane's right inset, as on the full screen.
 
+    // 84x126 is not a measurement: a block other than the table's 120 shows that the system's wins.
     func test_splitViewPane_besideTheBlock_systemBlock() {
         let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 468.0, height: 669.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), systemOcclusions: [
             CGRect(x: 468.0 - 84.0, y: 0.0, width: 84.0, height: 126.0)
@@ -174,6 +175,13 @@ final class DuoSystemReservedAreaTests: XCTestCase {
         ])
         XCTAssertEqual(area.corners, self.corners(topLeft: CGSize(width: 84.0, height: 82.0)))
         XCTAssertEqual(area.safeInsets, UIEdgeInsets(top: 0.0, left: 84.0, bottom: 0.0, right: 0.0))
+    }
+
+    func test_splitViewPane_systemBlockInTheBottomCorner() {
+        let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 400.0, height: 466.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), systemOcclusions: [
+            CGRect(x: 400.0 - 84.0, y: 466.0 - 82.0, width: 84.0, height: 82.0)
+        ])
+        XCTAssertEqual(area.corners, self.corners(bottomRight: CGSize(width: 84.0, height: 82.0)))
     }
 
     func test_splitViewPane_awayFromTheBlock_noCorners() {
