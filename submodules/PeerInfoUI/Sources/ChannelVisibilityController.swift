@@ -19,6 +19,7 @@ import ItemListPeerActionItem
 import AccountContext
 import InviteLinksUI
 import ContextUI
+import AlertComponent
 import UndoUI
 import QrCodeUI
 import PremiumUI
@@ -1673,16 +1674,11 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
                     isGroup = true
                 }
                 
-                let controller = ActionSheetController(presentationData: presentationData)
-                let dismissAction: () -> Void = { [weak controller] in
-                    controller?.dismissAnimated()
-                }
-                controller.setItemGroups([
-                    ActionSheetItemGroup(items: [
-                        ActionSheetTextItem(title: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text),
-                        ActionSheetButtonItem(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, color: .destructive, action: {
-                            dismissAction()
-                            
+                let alertController = AlertScreen(
+                    text: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text,
+                    actions: [
+                        AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                        AlertScreen.Action(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, type: .defaultDestructive, action: {
                             let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.ExportedInvitation(id: peerId))
                             |> deliverOnMainQueue).start(next: { exportedInvitation in
                                 if let link = exportedInvitation?.link {
@@ -1705,10 +1701,10 @@ public func channelVisibilityController(context: AccountContext, updatedPresenta
                                 }
                             })
                         })
-                    ]),
-                    ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                ])
-                presentControllerImpl?(controller, ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                    ],
+                    updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                )
+                presentControllerImpl?(alertController, nil)
             })
         })))
 

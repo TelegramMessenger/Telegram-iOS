@@ -39,6 +39,7 @@ import SectionTitleContextItem
 import EdgeEffect
 import ComponentFlow
 import ComponentDisplayAdapters
+import AlertComponent
 
 private enum ChatListTokenId: Int32 {
     case archive
@@ -1479,8 +1480,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                 self.activeActionDisposable.set((self.context.sharedContext.chatAvailableMessageActions(engine: self.context.engine, accountPeerId: self.context.account.peerId, messageIds: messageIds, messages: messages, peers: peers)
                 |> deliverOnMainQueue).startStrict(next: { [weak self] actions in
                     if let strongSelf = self, !actions.options.isEmpty {
-                        let actionSheet = ActionSheetController(presentationData: strongSelf.presentationData)
-                        var items: [ActionSheetItem] = []
+                        var alertActions: [AlertScreen.Action] = []
                         let personalPeerName: String? = nil
                         
                         if actions.options.contains(.deleteGlobally) {
@@ -1490,8 +1490,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                             } else {
                                 globalTitle = strongSelf.presentationData.strings.Conversation_DeleteMessagesForEveryone
                             }
-                            items.append(ActionSheetButtonItem(title: globalTitle, color: .destructive, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
+                            alertActions.append(AlertScreen.Action(title: globalTitle, type: .destructive, action: {
                                 if let strongSelf = self {
                                     let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: Array(messageIds), type: .forEveryone).startStandalone()
                                     
@@ -1506,8 +1505,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                         }
                         if actions.options.contains(.deleteLocally) {
                             let localOptionText = strongSelf.presentationData.strings.Conversation_DeleteMessagesForMe
-                            items.append(ActionSheetButtonItem(title: localOptionText, color: .destructive, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
+                            alertActions.append(AlertScreen.Action(title: localOptionText, type: .destructive, action: {
                                 if let strongSelf = self {
                                     let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: Array(messageIds), type: .forLocalPeer).startStandalone()
                                     
@@ -1520,13 +1518,16 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
                                 }
                             }))
                         }
-                        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                            ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                            })
-                        ])])
+                        alertActions.append(AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel, type: .generic))
+                        let alertController = AlertScreen(
+                            configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                            title: strongSelf.presentationData.strings.Chat_AdminActionSheet_DeleteTitle(Int32(messageIds.count)),
+                            text: "",
+                            actions: alertActions,
+                            updatedPresentationData: (initial: strongSelf.presentationData, signal: .single(strongSelf.presentationData))
+                        )
                         strongSelf.view.endEditing(true)
-                        strongSelf.present?(actionSheet, nil)
+                        strongSelf.present?(alertController, nil)
                     }
                 }))
             }

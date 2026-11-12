@@ -83,8 +83,8 @@ func infoItems(
     let noteContextAction: (ASDisplayNode, ContextGesture?, CGPoint?) -> Void = { node, gesture, _ in
         interaction.openNoteContextMenu(node, gesture)
     }
-    let bioLinkAction: (TextLinkItemActionType, TextLinkItem, ASDisplayNode, CGRect?, Promise<Bool>?) -> Void = { action, item, _, _, _ in
-        interaction.performBioLinkAction(action, item)
+    let bioLinkAction: (TextLinkItemActionType, TextLinkItem, ASDisplayNode, CGRect?, Promise<Bool>?) -> Void = { action, item, node, rect, _ in
+        interaction.performBioLinkAction(action, item, node, rect)
     }
     let workingHoursContextAction: (ASDisplayNode, ContextGesture?, CGPoint?) -> Void = { node, gesture, _ in
         interaction.openWorkingHoursContextMenu(node, gesture)

@@ -105,7 +105,7 @@ extension HarnessSharedAccountContext {
     public func setAccountUserInterfaceInUse(_ id: AccountRecordId) -> Disposable {
         fatalError("harness: SharedAccountContext.setAccountUserInterfaceInUse is not provided")
     }
-    public func handleTextLinkAction(context: AccountContext, peerId: EnginePeer.Id?, navigateDisposable: MetaDisposable, controller: ViewController, action: TextLinkItemActionType, itemLink: TextLinkItem) {
+    public func handleTextLinkAction(context: AccountContext, peerId: EnginePeer.Id?, navigateDisposable: MetaDisposable, controller: ViewController, action: TextLinkItemActionType, itemLink: TextLinkItem, sourceView: UIView?, sourceRect: CGRect?) {
         fatalError("harness: SharedAccountContext.handleTextLinkAction is not provided")
     }
     public func openSearch(filter: ChatListSearchFilter, query: String?) {
@@ -422,6 +422,9 @@ extension HarnessSharedAccountContext {
     }
     public func makeStickerMediaPickerScreen(context: AccountContext, getSourceRect: @escaping () -> CGRect?, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> ViewController {
         fatalError("harness: SharedAccountContext.makeStickerMediaPickerScreen is not provided")
+    }
+    public func makeEmojiClearGroupContextController(presentationData: PresentationData, title: String, sourceView: UIView, sourceRect: CGRect, action: @escaping () -> Void) -> ViewController {
+        fatalError("harness: SharedAccountContext.makeEmojiClearGroupContextController is not provided")
     }
     public func makeAvatarMediaPickerScreen(context: AccountContext, peerType: PeerType, getSourceRect: @escaping () -> CGRect?, canDelete: Bool, performDelete: @escaping () -> Void, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> (ViewController?, Any?) {
         fatalError("harness: SharedAccountContext.makeAvatarMediaPickerScreen is not provided")

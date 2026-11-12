@@ -48,6 +48,7 @@ import BottomButtonPanelComponent
 import BundleIconComponent
 import EdgeEffect
 import GlassControls
+import AlertComponent
 
 private let mediaBadgeBackgroundColor = UIColor(white: 0.0, alpha: 0.6)
 private let mediaBadgeTextColor = UIColor.white
@@ -3640,19 +3641,15 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
     private func presentDeleteConfirmation(ids: Set<Int32>) {
         if case let .peer(peerId, _, _) = self.scope {
             let presentationData = self.presentationData
-            let controller = ActionSheetController(presentationData: presentationData)
-            let dismissAction: () -> Void = { [weak controller] in
-                controller?.dismissAnimated()
-            }
             
             let title: String = presentationData.strings.StoryList_DeleteConfirmation_Title(Int32(ids.count))
             
-            controller.setItemGroups([
-                ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: title),
-                    ActionSheetButtonItem(title: presentationData.strings.StoryList_DeleteConfirmation_Action, color: .destructive, action: { [weak self] in
-                        dismissAction()
-                        
+            let controller = AlertScreen(
+                title: title,
+                text: "",
+                actions: [
+                    .init(title: presentationData.strings.Common_Cancel),
+                    .init(title: presentationData.strings.StoryList_DeleteConfirmation_Action, type: .defaultDestructive, action: { [weak self] in
                         guard let self else {
                             return
                         }
@@ -3663,16 +3660,12 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                         
                         let _ = self.context.engine.messages.deleteStories(peerId: peerId, ids: Array(ids)).startStandalone()
                     })
-                ]),
-                ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-            ])
-            self.parentController?.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                ],
+                updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+            )
+            self.parentController?.present(controller, in: .window(.root), with: nil)
         } else if case let .botPreview(peerId) = self.scope {
             let presentationData = self.presentationData
-            let controller = ActionSheetController(presentationData: presentationData)
-            let dismissAction: () -> Void = { [weak controller] in
-                controller?.dismissAnimated()
-            }
             
             var mappedMedia: [EngineRawMedia] = []
             if let items = self.items {
@@ -3693,12 +3686,12 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
             
             let title: String = presentationData.strings.BotPreviews_SheetDeleteTitle(Int32(mappedMedia.count))
             
-            controller.setItemGroups([
-                ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: title),
-                    ActionSheetButtonItem(title: presentationData.strings.Common_Delete, color: .destructive, action: { [weak self] in
-                        dismissAction()
-                        
+            let controller = AlertScreen(
+                title: title,
+                text: "",
+                actions: [
+                    .init(title: presentationData.strings.Common_Cancel),
+                    .init(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: { [weak self] in
                         guard let self else {
                             return
                         }
@@ -3712,10 +3705,10 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                         
                         let _ = self.context.engine.messages.deleteBotPreviews(peerId: peerId, language: listSource.language, media: mappedMedia).startStandalone()
                     })
-                ]),
-                ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-            ])
-            self.parentController?.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                ],
+                updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+            )
+            self.parentController?.present(controller, in: .window(.root), with: nil)
         }
     }
     
@@ -5178,19 +5171,15 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
         }
         
         let presentationData = self.presentationData
-        let controller = ActionSheetController(presentationData: presentationData)
-        let dismissAction: () -> Void = { [weak controller] in
-            controller?.dismissAnimated()
-        }
         
         let title: String = presentationData.strings.Stories_DeleteAlbum_Confirmation(folder.title).string
         
-        controller.setItemGroups([
-            ActionSheetItemGroup(items: [
-                ActionSheetTextItem(title: title),
-                ActionSheetButtonItem(title: presentationData.strings.Common_Delete, color: .destructive, action: { [weak self] in
-                    dismissAction()
-                    
+        let controller = AlertScreen(
+            title: title,
+            text: "",
+            actions: [
+                .init(title: presentationData.strings.Common_Cancel),
+                .init(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: { [weak self] in
                     guard let self else {
                         return
                     }
@@ -5209,10 +5198,10 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                         self.update(size: size, topInset: topInset, sideInset: sideInset, bottomInset: bottomInset, deviceMetrics: deviceMetrics, visibleHeight: visibleHeight, isScrollingLockedAtTop: isScrollingLockedAtTop, expandProgress: expandProgress, navigationHeight: navigationHeight, presentationData: presentationData, synchronous: false, transition: .immediate)
                     }
                 })
-            ]),
-            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-        ])
-        self.parentController?.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+            ],
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
+        self.parentController?.present(controller, in: .window(.root), with: nil)
     }
     
     public func presentUnableToAddMorePreviewsAlert() {

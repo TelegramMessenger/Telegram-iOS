@@ -11343,21 +11343,17 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         if let requestChatTitle = self.presentationInterfaceState.contactStatus?.peerStatusSettings?.requestChatTitle, let requestDate = self.presentationInterfaceState.contactStatus?.peerStatusSettings?.requestChatDate {
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             
-            let controller = ActionSheetController(presentationData: presentationData)
-            var items: [ActionSheetItem] = []
-            
             let text = presentationData.strings.Conversation_InviteRequestInfo(requestChatTitle, stringForDate(timestamp: requestDate, strings: presentationData.strings))
             
-            items.append(ActionSheetTextItem(title: text.string))
-            items.append(ActionSheetButtonItem(title: self.presentationData.strings.Conversation_InviteRequestInfoConfirm, color: .accent, action: { [weak self, weak controller] in
-                controller?.dismissAnimated()
-                self?.interfaceInteraction?.dismissReportPeer()
-            }))
-            controller.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak controller] in
-                    controller?.dismissAnimated()
-                })
-            ])])
+            let controller = AlertScreen(
+                context: self.context,
+                text: text.string,
+                actions: [
+                    AlertScreen.Action(title: self.presentationData.strings.Conversation_InviteRequestInfoConfirm, type: .default, action: { [weak self] in
+                        self?.interfaceInteraction?.dismissReportPeer()
+                    })
+                ]
+            )
             self.chatDisplayNode.dismissInput()
             self.present(controller, in: .window(.root))
         }

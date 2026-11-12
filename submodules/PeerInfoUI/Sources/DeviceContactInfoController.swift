@@ -25,6 +25,7 @@ import UndoUI
 import GalleryUI
 import PeerAvatarGalleryUI
 import ContextUI
+import AlertComponent
 
 private enum DeviceContactInfoAction {
     case sendMessage
@@ -83,6 +84,7 @@ private enum DeviceContactInfoEntryTag: Equatable, ItemListItemTag {
     case birthday
     case editingPhone(Int64)
     case note
+    case invite
     
     func isEqual(to other: ItemListItemTag) -> Bool {
         return self == (other as? DeviceContactInfoEntryTag)
@@ -425,7 +427,7 @@ private enum DeviceContactInfoEntry: ItemListNodeEntry {
             case let .invite(_, _, title):
                 return ItemListActionItem(presentationData: presentationData, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: arguments.isPlain ? .plain : .blocks, action: {
                     arguments.performAction(.invite)
-                })
+                }, tag: DeviceContactInfoEntryTag.invite)
             case let .createContact(_, _, title):
                 return ItemListActionItem(presentationData: presentationData, title: title, kind: .generic, alignment: .natural, sectionId: self.section, style: arguments.isPlain ? .plain : .blocks, action: {
                     arguments.performAction(.createContact)
@@ -886,6 +888,8 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
     actionsDisposable.add(addContactDisposable)
     
     var displayCopyContextMenuImpl: ((DeviceContactInfoEntryTag, String) -> Void)?
+    var presentInGlobalOverlayImpl: ((ViewController) -> Void)?
+    var findItemNodeImpl: (((ListViewItemNode) -> Bool) -> ListViewItemNode?)?
     
     let presentationData = environment.presentationData
     let callImpl: (String) -> Void = { number in
@@ -909,24 +913,54 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
         let _ = (user
         |> deliverOnMainQueue).start(next: { user in
             if let user = user, let phone = user.phone, formatPhoneNumber(phone) == formatPhoneNumber(number) {
-                let controller = ActionSheetController(presentationData: presentationData)
-                let dismissAction: () -> Void = { [weak controller] in
-                    controller?.dismissAnimated()
+                let telegramCall: () -> Void = {
+                    context.requestCall(peerId: user.id, isVideo: false, completion: {})
                 }
-                controller.setItemGroups([
-                    ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.UserInfo_TelegramCall, action: {
-                            dismissAction()
-                            context.requestCall(peerId: user.id, isVideo: false, completion: {})
-                        }),
-                        ActionSheetButtonItem(title: presentationData.strings.UserInfo_PhoneCall, action: {
-                            dismissAction()
-                            context.sharedContext.applicationBindings.openUrl("tel:\(formatPhoneNumber(number).replacingOccurrences(of: " ", with: ""))")
-                        }),
-                    ]),
-                    ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                ])
-                presentControllerImpl?(controller, ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                let phoneCall: () -> Void = {
+                    context.sharedContext.applicationBindings.openUrl("tel:\(formatPhoneNumber(number).replacingOccurrences(of: " ", with: ""))")
+                }
+                
+                let sourceNode = findItemNodeImpl?({ itemNode in
+                    if let itemNode = itemNode as? ItemListTextWithLabelItemNode, let itemTag = itemNode.tag as? DeviceContactInfoEntryTag, case .info = itemTag, itemNode.item?.text == number {
+                        return true
+                    }
+                    return false
+                })
+                guard let sourceNode else {
+                    let alertController = AlertScreen(
+                        configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                        text: formatPhoneNumber(number),
+                        actions: [
+                            AlertScreen.Action(title: presentationData.strings.UserInfo_TelegramCall, type: .default, action: telegramCall),
+                            AlertScreen.Action(title: presentationData.strings.UserInfo_PhoneCall, type: .default, action: phoneCall),
+                            AlertScreen.Action(title: presentationData.strings.Common_Cancel)
+                        ],
+                        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                    )
+                    presentControllerImpl?(alertController, nil)
+                    return
+                }
+                
+                var items: [ContextMenuItem] = []
+                items.append(.action(ContextMenuActionItem(text: presentationData.strings.UserInfo_TelegramCall, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Call"), color: theme.contextMenu.primaryColor)
+                }, action: { _, f in
+                    f(.default)
+                    telegramCall()
+                })))
+                items.append(.action(ContextMenuActionItem(text: presentationData.strings.UserInfo_PhoneCall, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/PhoneCall"), color: theme.contextMenu.primaryColor)
+                }, action: { _, f in
+                    f(.default)
+                    phoneCall()
+                })))
+                let contextController = makeContextController(
+                    presentationData: presentationData,
+                    source: .reference(DeviceContactInfoContextReferenceContentSource(sourceView: sourceNode.view)),
+                    items: .single(ContextController.Items(content: .list(items))),
+                    gesture: nil
+                )
+                presentInGlobalOverlayImpl?(contextController)
             } else {
                 context.sharedContext.applicationBindings.openUrl("tel:\(formatPhoneNumber(number).replacingOccurrences(of: " ", with: ""))")
             }
@@ -1018,23 +1052,46 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
                 if subject.contactData.basicData.phoneNumbers.count == 1 {
                     inviteAction(subject.contactData.basicData.phoneNumbers[0].value)
                 } else {
-                    let controller = ActionSheetController(presentationData: presentationData)
-                    let dismissAction: () -> Void = { [weak controller] in
-                        controller?.dismissAnimated()
+                    let sourceNode = findItemNodeImpl?({ itemNode in
+                        if let itemNode = itemNode as? ItemListItemNode, let itemTag = itemNode.tag as? DeviceContactInfoEntryTag, itemTag == .invite {
+                            return true
+                        }
+                        return false
+                    })
+                    if let sourceNode {
+                        var items: [ContextMenuItem] = []
+                        for phoneNumber in subject.contactData.basicData.phoneNumbers {
+                            items.append(.action(ContextMenuActionItem(text: formatPhoneNumber(phoneNumber.value), icon: { theme in
+                                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/PhoneCall"), color: theme.contextMenu.primaryColor)
+                            }, action: { _, f in
+                                f(.default)
+                                inviteAction(phoneNumber.value)
+                            })))
+                        }
+                        let contextController = makeContextController(
+                            presentationData: presentationData,
+                            source: .reference(DeviceContactInfoContextReferenceContentSource(sourceView: sourceNode.view)),
+                            items: .single(ContextController.Items(content: .list(items))),
+                            gesture: nil
+                        )
+                        presentInGlobalOverlayImpl?(contextController)
+                    } else {
+                        var actions: [AlertScreen.Action] = []
+                        for phoneNumber in subject.contactData.basicData.phoneNumbers {
+                            actions.append(AlertScreen.Action(id: phoneNumber.value, title: formatPhoneNumber(phoneNumber.value), type: .default, action: {
+                                inviteAction(phoneNumber.value)
+                            }))
+                        }
+                        actions.append(AlertScreen.Action(title: presentationData.strings.Common_Cancel))
+                        let alertController = AlertScreen(
+                            configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                            title: presentationData.strings.Contacts_InviteToTelegram,
+                            text: "",
+                            actions: actions,
+                            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                        )
+                        presentControllerImpl?(alertController, nil)
                     }
-                    var items: [ActionSheetItem] = []
-                    for phoneNumber in subject.contactData.basicData.phoneNumbers {
-                        items.append(ActionSheetButtonItem(title: formatPhoneNumber(phoneNumber.value), action: {
-                            dismissAction()
-                            inviteAction(phoneNumber.value)
-                        }))
-                    }
-                    
-                    controller.setItemGroups([
-                        ActionSheetItemGroup(items: items),
-                        ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                    ])
-                    presentControllerImpl?(controller, ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
                 }
             case .createContact:
                 guard let accountContext = (context as? ShareControllerAppAccountContext)?.context else {
@@ -1315,6 +1372,23 @@ public func deviceContactInfoController(context: ShareControllerAccountContext, 
     presentControllerImpl = { [weak controller] value, presentationArguments in
         controller?.present(value, in: .window(.root), with: presentationArguments)
     }
+    presentInGlobalOverlayImpl = { [weak controller] value in
+        controller?.presentInGlobalOverlay(value)
+    }
+    findItemNodeImpl = { [weak controller] predicate in
+        guard let controller else {
+            return nil
+        }
+        var resultItemNode: ListViewItemNode?
+        let _ = controller.frameForItemNode({ itemNode in
+            if predicate(itemNode) {
+                resultItemNode = itemNode
+                return true
+            }
+            return false
+        })
+        return resultItemNode
+    }
     dismissImpl = { [weak controller] animated in
         guard let controller = controller else {
             return
@@ -1519,4 +1593,16 @@ public func pushContactContextOptionsController(context: AccountContext, context
         }))
     )
     contextController.pushItems(items: .single(ContextController.Items(content: .list(items))))
+}
+
+private final class DeviceContactInfoContextReferenceContentSource: ContextReferenceContentSource {
+    private let sourceView: UIView
+    
+    init(sourceView: UIView) {
+        self.sourceView = sourceView
+    }
+    
+    func transitionInfo() -> ContextControllerReferenceViewInfo? {
+        return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
+    }
 }

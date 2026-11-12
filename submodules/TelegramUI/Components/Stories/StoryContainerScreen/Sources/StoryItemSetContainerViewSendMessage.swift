@@ -3525,22 +3525,19 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
         }))
     }
 
-    func presentTextEntityActions(view: StoryItemSetContainerComponent.View, action: StoryContentCaptionComponent.Action, openUrl: @escaping (String, Bool) -> Void) {
-        guard let component = view.component else {
+    func presentTextEntityActions(view: StoryItemSetContainerComponent.View, action: StoryContentCaptionComponent.Action, sourceView: UIView, sourceLocation: CGPoint, openUrl: @escaping (String, Bool) -> Void) {
+        guard let component = view.component, let controller = component.controller() else {
             return
         }
 
-        let actionSheet = ActionSheetController(theme: ActionSheetControllerTheme(presentationTheme: component.theme, fontSize: .regular), allowInputInset: false)
-
         var canOpenIn = false
 
-        let title: String
         let value: String
         var openAction: String? = component.strings.Conversation_LinkDialogOpen
+        var openIcon = "Chat/Context Menu/Browser"
         var copyAction = component.strings.Conversation_ContextMenuCopy
         switch action {
         case let .url(url, _):
-            title = displayUrlRevealingLoginPart(url) ?? url
             value = url
             canOpenIn = availableOpenInOptions(context: component.context, item: .url(url: url)).count > 1
             if canOpenIn {
@@ -3548,28 +3545,28 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
             }
             copyAction = component.strings.Conversation_ContextMenuCopyLink
         case let .hashtag(_, hashtag):
-            title = hashtag
             value = hashtag
+            openIcon = "Chat/Context Menu/Search"
         case let .bankCard(bankCard):
-            title = bankCard
             value = bankCard
             openAction = nil
         case let .peerMention(_, mention):
-            title = mention
             value = mention
+            openIcon = "Chat/Context Menu/User"
         case let .textMention(mention):
-            title = mention
             value = mention
+            openIcon = "Chat/Context Menu/User"
         case .customEmoji:
             return
         }
 
-        var items: [ActionSheetItem] = []
-        items.append(ActionSheetTextItem(title: title))
+        var items: [ContextMenuItem] = []
 
         if let openAction {
-            items.append(ActionSheetButtonItem(title: openAction, color: .accent, action: { [weak self, weak view, weak actionSheet] in
-                actionSheet?.dismissAnimated()
+            items.append(.action(ContextMenuActionItem(text: openAction, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: openIcon), color: theme.contextMenu.primaryColor)
+            }, action: { [weak self, weak view] _, f in
+                f(.default)
                 if let self, let view {
                     switch action {
                     case let .url(url, concealed):
@@ -3594,27 +3591,40 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                         return
                     }
                 }
-            }))
+            })))
         }
 
-        items.append(ActionSheetButtonItem(title: copyAction, color: .accent, action: { [weak actionSheet] in
-            actionSheet?.dismissAnimated()
+        items.append(.action(ContextMenuActionItem(text: copyAction, icon: { theme in
+            return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+        }, action: { _, f in
+            f(.default)
             UIPasteboard.general.string = value
-        }))
+        })))
 
         if case let .url(url, _) = action, let link = URL(string: url) {
-            items.append(ActionSheetButtonItem(title: component.strings.Conversation_AddToReadingList, color: .accent, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
+            items.append(.action(ContextMenuActionItem(text: component.strings.Conversation_AddToReadingList, icon: { theme in
+                return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadingList"), color: theme.contextMenu.primaryColor)
+            }, action: { _, f in
+                f(.default)
                 let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
-            }))
+            })))
         }
 
-        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-            ActionSheetButtonItem(title: component.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-            })
-        ])])
-        actionSheet.dismissed = { [weak self, weak view] _ in
+        final class TextEntityLocationContentSource: ContextLocationContentSource {
+            let location: CGPoint
+
+            init(location: CGPoint) {
+                self.location = location
+            }
+
+            func transitionInfo() -> ContextControllerLocationViewInfo? {
+                return ContextControllerLocationViewInfo(location: self.location, contentAreaInScreenSpace: mainWindowScreenBounds)
+            }
+        }
+
+        let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }.withUpdated(theme: component.theme)
+        let contextController = makeContextController(presentationData: presentationData, source: .location(TextEntityLocationContentSource(location: sourceView.convert(sourceLocation, to: nil))), items: .single(ContextController.Items(content: .list(items))), gesture: nil)
+        contextController.dismissed = { [weak self, weak view] in
             guard let self, let view else {
                 return
             }
@@ -3622,9 +3632,9 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
             view.updateIsProgressPaused()
         }
 
-        component.controller()?.present(actionSheet, in: .window(.root))
+        controller.presentInGlobalOverlay(contextController)
 
-        self.actionSheet = actionSheet
+        self.actionSheet = contextController
         view.updateIsProgressPaused()
     }
 

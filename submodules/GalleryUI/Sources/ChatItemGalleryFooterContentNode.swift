@@ -210,6 +210,9 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
     
     var performAction: ((GalleryControllerInteractionTapAction) -> Void)?
     var openActionOptions: ((GalleryControllerInteractionTapAction, EngineRawMessage) -> Void)?
+    /// The long-pressed caption entity's centre, in window coordinates, set just before `openActionOptions`;
+    /// `GalleryController` takes it (once) to anchor the entity's menu.
+    var pendingActionOptionsLocation: CGPoint?
     
     private var isAd: Bool {
         if self.currentMessage?.adAttribute != nil {
@@ -473,6 +476,7 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         }
         self.textNode.longTapAttributeAction = { [weak self] attributes, index in
             if let strongSelf = self, let action = strongSelf.actionForAttributes(attributes, index), let message = strongSelf.currentMessage {
+                strongSelf.pendingActionOptionsLocation = strongSelf.actionOptionsLocation(attributes: attributes, index: index)
                 strongSelf.openActionOptions?(action, message)
             } else {
                 
@@ -808,6 +812,27 @@ final class ChatItemGalleryFooterContentNode: GalleryFooterContentNode, ASScroll
         }
         
         return result
+    }
+    
+    private func actionOptionsLocation(attributes: [NSAttributedString.Key: Any], index: Int) -> CGPoint {
+        let names = [
+            TelegramTextAttributes.URL,
+            TelegramTextAttributes.PeerMention,
+            TelegramTextAttributes.PeerTextMention,
+            TelegramTextAttributes.BotCommand,
+            TelegramTextAttributes.Hashtag,
+            TelegramTextAttributes.Timecode
+        ]
+        for name in names where attributes[NSAttributedString.Key(rawValue: name)] != nil {
+            if let rects = self.textNode.attributeRects(name: name, at: index), var rect = rects.first {
+                for other in rects.dropFirst() {
+                    rect = rect.union(other)
+                }
+                return self.textNode.view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+            }
+        }
+        let bounds = self.textNode.bounds
+        return self.textNode.view.convert(CGPoint(x: bounds.midX, y: bounds.midY), to: nil)
     }
     
     private func actionForAttributes(_ attributes: [NSAttributedString.Key: Any], _ index: Int) -> GalleryControllerInteractionTapAction? {

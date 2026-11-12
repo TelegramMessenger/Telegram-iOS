@@ -1836,31 +1836,22 @@ public final class ReactionContextNode: ASDisplayNode, ASScrollViewDelegate {
                     }
                 })
             },
-            clearGroup: { [weak self] groupId, _, _ in
+            clearGroup: { [weak self] groupId, sourceView, sourceRect in
                 guard let strongSelf = self else {
                     return
                 }
                 if groupId == AnyHashable("popular") {
                     let presentationData = strongSelf.presentationData
-                    let actionSheet = ActionSheetController(theme: ActionSheetControllerTheme(presentationTheme: presentationData.theme, fontSize: presentationData.listsFontSize))
-                    var items: [ActionSheetItem] = []
                     let context = strongSelf.context
-                    items.append(ActionSheetTextItem(title: presentationData.strings.Chat_ClearReactionsAlertText, parseMarkdown: true))
-                    items.append(ActionSheetButtonItem(title: presentationData.strings.Chat_ClearReactionsAlertAction, color: .destructive, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
+                    let contextController = context.sharedContext.makeEmojiClearGroupContextController(presentationData: presentationData, title: presentationData.strings.Chat_ClearReactionsAlertAction, sourceView: sourceView, sourceRect: sourceRect, action: {
                         guard let strongSelf = self else {
                             return
                         }
                         
                         strongSelf.scheduledEmojiContentAnimationHint = EmojiPagerContentComponent.ContentAnimation(type: .groupRemoved(id: "popular"))
                         let _ = strongSelf.context.engine.stickers.clearRecentlyUsedReactions().start()
-                    }))
-                    actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
-                    context.sharedContext.mainWindow?.presentInGlobalOverlay(actionSheet)
+                    })
+                    context.sharedContext.mainWindow?.presentInGlobalOverlay(contextController)
                 }
             },
             editAction: { _ in },

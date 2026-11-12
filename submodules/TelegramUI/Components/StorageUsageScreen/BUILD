@@ -34,6 +34,7 @@ swift_library(
         "//submodules/CheckNode",
         "//submodules/Markdown",
         "//submodules/ContextUI",
+        "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/AnimatedAvatarSetNode",
         "//submodules/AvatarNode",
         "//submodules/PhotoResources",

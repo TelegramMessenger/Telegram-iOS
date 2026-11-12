@@ -65,7 +65,7 @@ final class StoryContentCaptionComponent: Component {
     let entities: [MessageTextEntity]
     let entityFiles: [EngineMedia.Id: TelegramMediaFile]
     let action: (Action) -> Void
-    let longTapAction: (Action) -> Void
+    let longTapAction: (Action, UIView, CGPoint) -> Void
     let textSelectionAction: (NSAttributedString, TextSelectionAction) -> Void
     let controller: () -> ViewController?
     let openStory: (EnginePeer, EngineStoryItem?) -> Void
@@ -84,7 +84,7 @@ final class StoryContentCaptionComponent: Component {
         entities: [MessageTextEntity],
         entityFiles: [EngineMedia.Id: TelegramMediaFile],
         action: @escaping (Action) -> Void,
-        longTapAction: @escaping (Action) -> Void,
+        longTapAction: @escaping (Action, UIView, CGPoint) -> Void,
         textSelectionAction: @escaping (NSAttributedString, TextSelectionAction) -> Void,
         controller: @escaping () -> ViewController?,
         openStory: @escaping (EnginePeer, EngineStoryItem?) -> Void,
@@ -502,7 +502,7 @@ final class StoryContentCaptionComponent: Component {
                                 case .tap:
                                     component.action(action)
                                 case .longTap:
-                                    component.longTapAction(action)
+                                    component.longTapAction(action, recognizer.view ?? self, location)
                                 default:
                                     return
                                 }
