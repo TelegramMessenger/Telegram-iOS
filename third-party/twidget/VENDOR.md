@@ -3444,8 +3444,8 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
      `testAnSvgRestyleBesideARemovalReadsNoRemovedItem`, which fails under ASan without `LayerMirror::Update::svgsAgain`
      skipping a re-placement's old items; the runtime record's "Tests" has the command.
 
-Edits 200 to 203 answer widget-sandbox v0.6.3's `corpus/attacks/render-*` pages, markup alone that exhausted a renderer
-(numbered from 200, apart from the fine-grained patches' edits).
+Edits 200 to 205 answer widget-sandbox's `corpus/attacks/render-*` pages, markup alone that exhausted or crashed a
+renderer: v0.6.3's (200 to 203) and v0.6.4's (204, 205; numbered from 200, apart from the fine-grained patches' edits).
 
 200. **A repeating gradient that cannot be drawn is its average colour** (`background.cpp` `prepare_color_points`,
      `average_color`, `kMaxRepeatedColorPoints`). A repeat whose period is zero or not finite, or whose repeats would make
@@ -3482,6 +3482,19 @@ Edits 200 to 203 answer widget-sandbox v0.6.3's `corpus/attacks/render-*` pages,
      `#unset` (margin 0), a reader of an invalid property taking its fallback, and no style-budget hit; the doubling
      chains of `testVarSplicesAreBudgeted` and WidgetRuntime's `testDeclarationAmplificationIsMeasured` are now invalid
      at `--a1` and reach no budget.
+204. **SVG path data ends at its first error** (`el_svg.cpp`, the path parser's `parse`), as twidget upstream's
+     `3e25003` and `7249ce7` do, in SVG 2's words ("Error handling in path data"): data that does not start with a
+     moveto draws nothing, and closepath, which takes no arguments, never repeats as the implicit command, so a number
+     after `z` is an error and the path ends there with what came before it; a `z` followed by a command starts the
+     next subpath. Before, `M0 0z4` read the `4` as one more `z`, which consumed nothing: a close per turn, forever,
+     until the host ran out of memory (upstream measured 17 GB in 20 s; `Z0` did the same). `fork_test.cpp` checks
+     widget-sandbox v0.6.4's `render-svg-path-closepath` paths (`MZ`, `MLZ`, `MLZMLZ`), two paths without a moveto that
+     draw nothing, and a relative moveto's implicit lines.
+205. **`font-weight: bolder` and `lighter` on the root resolve against the initial 400** (`css_properties.cpp`
+     `compute_font`), as browsers take them (CSS Fonts 4) and as twidget upstream's `7249ce7` does: they read the
+     parent's weight, and the root has no parent, a null dereference (widget-sandbox v0.6.4's
+     `render-root-font-weight-bolder`; the fork test crashes without the edit). `fork_test.cpp` checks the page's
+     weights (root and `#b` 700, `#n` 400) and `lighter` on the root (100).
 
 ## The iOS font resolver
 

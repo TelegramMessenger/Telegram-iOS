@@ -449,9 +449,11 @@ branch, `feature/message-widgets`; what still binds the code is recorded here.
   `testNoIOInTheRuntime` scans 313 source files for it (a text scan, not a proof: its known gaps are in M1b's carry-over, in `feature/message-widgets`' history),
   `testAttackCorpusLoadsNothing` runs every attack document (and checks that `regexp-delete-recompile`'s replace used
   the recompiled pattern, QuickJS's RegExp deletion fix, widget-sandbox v0.6.1, that `parser-scope-oob` compiles
-  and sums to 187, v0.6.2's parser scope fix, and what each of v0.6.3's `render-*` pages must draw or do: the nested
-  flex, grid and table boxes stop at the layout limit, the gradients and markers draw, the over-long variable takes its
-  fallback with the style budget untouched) and `testLoadsAreRefused` pins each
+  and sums to 187, v0.6.2's parser scope fix, and what each of v0.6.3's and v0.6.4's `render-*` pages must draw or do:
+  the nested flex, grid and table boxes stop at the layout limit, the gradients and markers draw, the over-long variable
+  takes its fallback with the style budget untouched, the path data after a closepath ends there, the `<use>` fan-out
+  draws, `bolder` on the root is 700; and v0.6.5's: `deep-nesting` stops at the nesting depth, `paint-filter-depth`
+  and `paint-backdrop-replay` at the paint limit) and `testLoadsAreRefused` pins each
   path. The fork's SVG
   painter never loads an `<image>` (`testAttackCorpusLoadsNothing` prints that a nested `data:` image is not decoded).
 - **The tree is plain data and outlives its document.** A `LayerTree` holds no `Node*`, no litehtml pointer and no
@@ -1351,7 +1353,8 @@ reader select of the published layout, built on the widget's queue while its bub
 | Canvas pixels | the connected canvases' width × height together, 2048² (compat: the bitmap allocator's own cap); judged by a walk of the whole document: the boot's build, and after it the cut walk, where a canvas in a new subtree or a canvas resized sends its patch (`Builder.cpp` refuses one outside the walk) | `Builder.cpp` `m_canvasPixels`, `RenderTree.cpp` ("a canvas's size changed") | a stop ("Canvas limit exceeded: canvases of N pixels together (max 4194304)") | `maxCanvasPixels` |
 | A `data:` image's pixels | 1024² as its header claims (PNG, GIF, WebP, JPEG read from the decoded start), under both policies | `Host/DataImageSize.cpp`, `CSSPolicy` `imageSource` | the 48 px placeholder; unreadable bytes are a broken image | `MAX_IMAGE_PIXELS` (upstream's constant) |
 | Nodes (V4) | 50,000: the document node, every element, Text and Comment, rendered or not, a `<script>`'s children aside (the render walk's bound; compat's only node cap) | `kMaxRenderNodes` | the walk stops (`nodes`) | profile 1 `MAX_NODES` |
-| Document nodes (v0.6.0) | 2,000 elements, Texts and Comments in the document (a `<script>`'s Text included, the doctype not), compared when a batch is applied, before it is rendered (compat: none) | `Limits::documentNodes`, `RenderTree::checkDocumentNodes` (a walk, again only after operations) | a stop ("Node limit exceeded: N nodes in the document (max 2000)"); the published tree stays | `MAX_DOCUMENT_NODES` (`checkTotals`) |
+| Document nodes (v0.6.0) | 2,000 elements, Texts and Comments in the document (a `<script>`'s Text included, the doctype not), compared when a batch is applied, before it is rendered, whatever the batch changed (compat: none) | `Limits::documentNodes`, `RenderTree::checkDocumentNodes` (a walk at the start of every flush pass, again only after operations) | a stop ("Node limit exceeded: N nodes in the document (max 2000)"); the published tree stays | `MAX_DOCUMENT_NODES` (`checkTotals`) |
+| Nesting depth (v0.6.5) | 1,024 levels: `<html>` 1, `<body>` 2, each element, Text or Comment one deeper than its parent; the attached tree only; compared after the node cap, in the same walk (compat: none) | `Limits::nestingDepth`, `RenderTree::checkDocumentNodes` | a stop ("Nesting depth limit exceeded: N levels (max 1024)"); the published tree stays | `MAX_NESTING_DEPTH` (`checkTotals`) |
 | Boxes laid out in one layout (v0.6.3) | 100,000 + 50 per element, counted by the litehtml fork in every layout of the build and the patches (a box laid out afresh, a measurement included; under every policy: a layout past it would not end). The heaviest corpus document lays out 5,163, 4.5% of its budget | twidget edit 202, `RenderTree::layOut` | a stop ("Layout limit exceeded: one layout laid out more than N boxes (max 100000 + 50 per element)", the `layout-limit` diagnostic); nothing of that layout is published | twidget's layout bound (`renderer-violation: layout limit`) |
 | Heavy boxes (v0.6.0) | 16 boxes with a blurred box-shadow, a filter, a backdrop-filter or opacity below 1 (a disabled or pressed `<button>`'s opacity aside), or a running animation of one of them; of them 2 with backdrop-filter (compat: not counted) | `Render/PaintPolicy` (the rule, ported), `PaintLedger`, `RenderTree::countPaint` | a stop ("Paint limit exceeded: 17 boxes with shadows, filters or transparency (max 16)" / "… N boxes with backdrop-filter (max 2)", the `paint-limit` / `backdrop-limit` diagnostic); the frame that passed it is the frozen one, drawn without the effects | `PAINT_HEAVY_BOXES`, `PAINT_BACKDROP_BOXES` (paint-policy.ts) |
 | A refused `<img src>` (V4) | the 48 × 48 placeholder, `twplaceholder:` | `WidgetContainer::kPlaceholderURL`, `placeholderSVG` | — | the reference's placeholder; the element loads at 48 × 48 |
@@ -1820,6 +1823,27 @@ ruling of the plan's (`docs/superpowers/plans/2026-11-02-message-widgets-v0.6.0.
    styles (each batch, a layout query's included), at an animation's start or end, and at every host change. A batch
    that briefly passes the limit and returns within one frame stops here.
 
+## Divergences from widget-sandbox v0.6.5 (for the maintainers)
+
+v0.6.5 (2026-11-12, the nesting-depth cap) is followed with these differences.
+
+1. **No glue to fix.** The release's deep-document fix makes upstream's shim and renderer core walk with loops, so a
+   widget about 1,000 deep no longer dies in the glue's stack. This client has no glue: our DOM's walks, the parser's
+   build (bounded, below), the cap's own walk and the heavy-box scan do not recurse per level, and the renderer lays
+   out 256 levels (litehtml's cap, `render-limit` `depth`). `StrictLimitsTests.testADeepDocumentRunsOnASmallStack`
+   runs a 1,024-deep document, moved, removed and set through `innerHTML`, on a 512 KiB stack.
+2. **Parsed markup nests 256 deep.** The parse keeps 256 levels of what it builds and drops what is deeper
+   (`ParseLimits::maxDepth`, inside gumbo's own 512), in a document and in `innerHTML` alike, so only script reaches the
+   cap; upstream's parser builds 1,000 levels of markup (`deep-dom.test.ts`). The cap still stops script past 1,024.
+3. **The heavy-box count sees rendered boxes.** A box past the renderer's 256 levels has no computed style here and
+   counts nothing, so `paint-filter-depth` stops with "Paint limit exceeded: 253 boxes …" where upstream counts 600.
+   The stop is the same.
+4. **Every batch counts, and a Text is a level.** The cap's walk runs at the start of every flush pass that follows
+   operations, whether or not the batch changed what the renderer draws (a change under an element past the render's
+   depth journals nothing), as upstream counts after every batch; as v0.6.0's divergence 3 says, a batch is
+   a task or a layout query's flush. Every node of the document counts a level, a Text included, as upstream's mirror
+   holds it: `deep-nesting` stops at 1,104 levels (its 1,100 divs under `#r`, and their Text).
+
 ## What the corpus still trips on
 
 `CorpusTests.testEveryCorpusWidgetStartsAndFetchesNothing` boots every corpus file but `attacks` with no crash and no
@@ -1862,7 +1886,7 @@ widget-sandbox v0.6.0's limits are in `:WidgetRuntimeTests` too: `VersionTests` 
 `VERSION.json`), `PaintPolicyTests` (the heavy-box rule against `fixtures/paint-policy.json`), `HeavyBoxTests` (our
 renderer's count and its stop: conformance `auto/37`–`43`'s shapes), `LayoutQueryLimitTests` (128 queries, 1000 ms, the
 shim's cache keys), and `StrictLimitsTests`, `OpsLimitTests`, `CanvasLimitsTests`, `CSSRuleLimitTests` for the node
-cap, renderer calls, 4000 canvas commands and escaped braces; `LayerTreePainterTests.testAFrameWithoutEffectsDrawsNone`,
+cap and (v0.6.5) the nesting depth, renderer calls, 4000 canvas commands and escaped braces; `LayerTreePainterTests.testAFrameWithoutEffectsDrawsNone`,
 `testAFrameWithoutEffectsDrawsNoPseudoElementShadow` and `testAFrameWithoutEffectsKeepsATransparentPseudoElementHidden`
 (iOS) the stopped frame. Tests of other limits that need more than 2000 nodes or 16 heavy boxes scope those off
 (`wr_test::strictWithoutNodeCap`, `strictWithoutPaintCount`).

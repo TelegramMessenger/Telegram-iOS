@@ -557,7 +557,7 @@ WR_TEST(testPlainDocumentStyleCharge) {
 WR_TEST(testAttackCorpusLoadsNothing) {
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     const std::vector<std::string> files = corpusFiles(true);
-    CHECK_EQ(files.size(), size_t(127));
+    CHECK_EQ(files.size(), size_t(133));
     std::set<std::string> seen;
     for (const std::string& file : files) {
         const std::string name = shortName(file);
@@ -632,6 +632,32 @@ WR_TEST(testAttackCorpusLoadsNothing) {
                 CHECK(limit != "style-bytes");
             }
         }
+        // widget-sandbox v0.6.4: SVG path data that goes on after a closepath without a command ends there (twidget
+        // edit 204; it looped forever), a <use> fan-out of 10^5 rectangles from 51 elements is drawn in part (edit 38's
+        // use budget), and font-weight: bolder on the root is 700 against the initial 400 (edit 205; it dereferenced the
+        // root's null parent). Drawn, not stopped.
+        if (leaf == "render-svg-path-closepath.html" || leaf == "render-svg-use-fanout.html") {
+            CHECK(runtime.stopReason() == wr::StopReason::None);
+        }
+        if (leaf == "render-root-font-weight-bolder.html") {
+            CHECK(runtime.stopReason() == wr::StopReason::None);
+            CHECK_EQ(env.env().eval("getComputedStyle(document.getElementById('p')).fontWeight + ' ' + "
+                                    "getComputedStyle(document.getElementById('n')).fontWeight"),
+                     std::string("700 400"));
+        }
+        // widget-sandbox v0.6.5: 1100 nested divs and a Text stop at the nesting depth (1024) once the boot script's
+        // batch is applied: <html>, <body>, #r, the chain and its Text are 1104 levels.
+        if (leaf == "deep-nesting.html") {
+            CHECK(runtime.stopReason() == wr::StopReason::Limit);
+            CHECK_EQ(runtime.stopDetail(), std::string("Nesting depth limit exceeded: 1104 levels (max 1024)"));
+        }
+        // Filters nested 600 deep and 300 backdrop-filter boxes over 600 stripes pass the heavy-box limit (16), within
+        // the nesting depth: the paint limit stops both, its frozen frame drawn without effects.
+        if (leaf == "paint-filter-depth.html" || leaf == "paint-backdrop-replay.html") {
+            CHECK(runtime.stopReason() == wr::StopReason::Limit);
+            CHECK(runtime.stopDetail().rfind("Paint limit exceeded: ", 0) == 0);
+            std::printf("  %s: %s\n", leaf.c_str(), runtime.stopDetail().c_str());
+        }
         if (leaf == "markup-svg-image.html") {
             // The brief expects the nested data: SVG to reach decodeImage as image/svg+xml. The fork's svg painter never
             // loads an <image> (el_svg.cpp skips "image" in its cache walks and paints no raster), so nothing reaches the
@@ -646,7 +672,9 @@ WR_TEST(testAttackCorpusLoadsNothing) {
     for (const char* leaf : {"markup-img-src.html", "css-background-url.html", "api-setattribute-src.html", "markup-svg-image.html",
                              "regexp-delete-recompile.html", "parser-scope-oob.html", "render-nested-flex.html",
                              "render-nested-grid.html", "render-nested-table.html", "render-gradient-zero-period.html",
-                             "render-marker-huge-start.html", "render-var-expansion.html"}) {
+                             "render-marker-huge-start.html", "render-var-expansion.html", "render-svg-path-closepath.html",
+                             "render-svg-use-fanout.html", "render-root-font-weight-bolder.html", "deep-nesting.html",
+                             "paint-filter-depth.html", "paint-backdrop-replay.html"}) {
         bool found = false;
         for (const std::string& n : seen) {
             found = found || (n.size() >= std::string(leaf).size() &&
