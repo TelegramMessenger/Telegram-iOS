@@ -916,21 +916,20 @@ func replyThreadCloseFilledHoles(transaction: Transaction, peerId: PeerId, threa
 
 /// `getDiscussionMessage` on the core path (M5b, T-4): a transient error is asked again after a backoff (1 s, doubling, at
 /// most 60 s), for as long as it lasts; a definite one ends the open (nil).
-func replyThreadCoreDiscussionMessage(network: Network, inputPeer: Api.InputPeer, messageId: MessageId, attempt: Int = 0) -> Signal<Api.messages.DiscussionMessage?, NoError> {
-    return network.request(Api.functions.messages.getDiscussionMessage(peer: inputPeer, msgId: messageId.id))
-    |> map(Optional.init)
-    |> `catch` { error -> Signal<Api.messages.DiscussionMessage?, NoError> in
+func replyThreadCoreDiscussionMessage(network: Network, inputPeer: Api.InputPeer, messageId: MessageId) -> Signal<Api.messages.DiscussionMessage?, NoError> {
+    return retryingOnError(network.request(Api.functions.messages.getDiscussionMessage(peer: inputPeer, msgId: messageId.id)), retryDelay: { error, failures in
         if historyFillRequestErrorIsDefinite(error) {
             Logger.shared.log("ReplyThreadOpen", "getDiscussionMessage failed for good: \(error.errorCode) \(error.errorDescription ?? "")")
-            return .single(nil)
+            return nil
         }
-        let wait = min(60.0, pow(2.0, Double(attempt)))
+        let wait = min(60.0, pow(2.0, Double(failures - 1)))
         Logger.shared.log("ReplyThreadOpen", "getDiscussionMessage failed: \(error.errorCode) \(error.errorDescription ?? ""); asked again in \(wait) s")
-        return .single(Void())
-        |> delay(wait, queue: Queue.concurrentDefaultQueue())
-        |> mapToSignal { _ -> Signal<Api.messages.DiscussionMessage?, NoError> in
-            return replyThreadCoreDiscussionMessage(network: network, inputPeer: inputPeer, messageId: messageId, attempt: attempt + 1)
-        }
+        return wait
+    })
+    |> map(Optional.init)
+    |> `catch` { _ -> Signal<Api.messages.DiscussionMessage?, NoError> in
+        // A definite answer, logged above: the open ends.
+        return .single(nil)
     }
 }
 
