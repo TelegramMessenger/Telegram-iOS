@@ -394,9 +394,7 @@ func storeFetchedForumThreads(transaction: Transaction, accountPeerId: PeerId, r
                             transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: peer.peerId.toInt64(), info: entry)
                         }
                         
-                        transaction.replaceMessageTagSummary(peerId: peerId, threadId: peer.peerId.toInt64(), tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: 0, maxId: topMessage)
-                        transaction.replaceMessageTagSummary(peerId: peerId, threadId: peer.peerId.toInt64(), tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: unreadReactionsCount, maxId: topMessage)
-                        transaction.replaceMessageTagSummary(peerId: peerId, threadId: peer.peerId.toInt64(), tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: 0, maxId: topMessage)
+                        writeServerMessageCounters(transaction: transaction, peerId: peerId, threadId: peer.peerId.toInt64(), topMessageId: topMessage, counters: ServerMessageCounters(mentions: 0, reactions: unreadReactionsCount, pollVotes: 0), kind: .page)
                     case .savedDialog:
                         break
                     }
@@ -1032,9 +1030,7 @@ func resolveMissingPeerChatInfos(accountPeerId: PeerId, network: Network, state:
                                 updatedState.updateNotificationSettings(.peer(peerId: peer.peerId, threadId: nil), notificationSettings: notificationSettings)
                                 
                                 updatedState.resetReadState(peer.peerId, namespace: Namespaces.Message.Cloud, maxIncomingReadId: readInboxMaxId, maxOutgoingReadId: readOutboxMaxId, maxKnownId: topMessage, count: unreadCount, markedUnread: nil)
-                                updatedState.resetMessageTagSummary(peer.peerId, tag: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, count: unreadMentionsCount, range: MessageHistoryTagNamespaceCountValidityRange(maxId: topMessage))
-                                updatedState.resetMessageTagSummary(peer.peerId, tag: .unseenReaction, namespace: Namespaces.Message.Cloud, count: unreadReactionsCount, range: MessageHistoryTagNamespaceCountValidityRange(maxId: topMessage))
-                                updatedState.resetMessageTagSummary(peer.peerId, tag: .unseenPollVote, namespace: Namespaces.Message.Cloud, count: unreadPollVoteCount, range: MessageHistoryTagNamespaceCountValidityRange(maxId: topMessage))
+                                updatedState.resetMessageCounters(peer.peerId, threadId: nil, topMessageId: topMessage, counters: ServerMessageCounters(mentions: unreadMentionsCount, reactions: unreadReactionsCount, pollVotes: unreadPollVoteCount), answerMessageIds: [topMessage])
                                 updatedState.peerChatInfos[peer.peerId] = PeerChatInfo(notificationSettings: notificationSettings)
                                 if let pts = pts {
                                     channelStates[peer.peerId] = ChannelState(pts: pts, invalidatedPts: pts, synchronizedUntilMessageId: nil)
@@ -1097,9 +1093,7 @@ func storeFetchedForumTopic(transaction: Transaction, peerId: PeerId, topic: Api
             transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: threadId, info: entry)
         }
         
-        transaction.replaceMessageTagSummary(peerId: peerId, threadId: threadId, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: thread.unreadMentionCount, maxId: thread.topMessageId)
-        transaction.replaceMessageTagSummary(peerId: peerId, threadId: threadId, tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: thread.unreadReactionCount, maxId: thread.topMessageId)
-        transaction.replaceMessageTagSummary(peerId: peerId, threadId: threadId, tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: thread.unreadPollVoteCount, maxId: thread.topMessageId)
+        writeServerMessageCounters(transaction: transaction, peerId: peerId, threadId: threadId, topMessageId: thread.topMessageId, counters: ServerMessageCounters(mentions: thread.unreadMentionCount, reactions: thread.unreadReactionCount, pollVotes: thread.unreadPollVoteCount), kind: .page)
     case .forumTopicDeleted:
         break
     }

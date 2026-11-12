@@ -63,7 +63,7 @@ final class ChatListFilteredViewPinnedReaddTests: XCTestCase {
     private func folderPredicate() -> ChatListFilterPredicate {
         let filter = self.filter
         let pinnedChat = self.pinnedChat
-        return ChatListFilterPredicate(includePeerIds: [], excludePeerIds: [], pinnedPeerIds: [], messageTagSummary: nil, includeAdditionalPeerGroupIds: [], include: { peer, _, _, _, _ in
+        return ChatListFilterPredicate(includePeerIds: [], excludePeerIds: [], pinnedPeerIds: [], messageCounterKind: nil, includeAdditionalPeerGroupIds: [], include: { peer, _, _, _, _ in
             if peer.id == pinnedChat {
                 return filter.includesPinnedChat
             }

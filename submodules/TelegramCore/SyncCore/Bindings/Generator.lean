@@ -75,14 +75,14 @@ inductive Ty where
 (`ChannelGroup`). -/
 def namespacePrefixes : List (Name × String) :=
   [(`SyncCore.Channels, "Channel"), (`SyncCore.ChatList, "ChatList"), (`SyncCore.History, "History"),
-    (`SyncCore.TopicList, "TopicList"), (`SyncCore.ReadState, "ReadState"), (`SyncCore.Outbox, "Outbox"),
+    (`SyncCore.TopicList, "TopicList"), (`SyncCore.ReadState, "ReadState"), (`SyncCore.Counters, "Counters"), (`SyncCore.Outbox, "Outbox"),
     (`SyncCore.Priority, "Priority"), (`SyncCore.Refs, "Refs")]
 
 /-- Types named outright, where the prefix would make a clash: the channel machine's `State` beside `ChannelState`. -/
 def renamedTypes : List (Name × String) :=
   [(`SyncCore.Channels.State, "ChannelMachine"), (`SyncCore.ChatList.State, "ChatListMachine"),
     (`SyncCore.History.State, "HistoryMachine"),
-    (`SyncCore.TopicList.State, "TopicListMachine"), (`SyncCore.ReadState.State, "ReadStateMachine"),
+    (`SyncCore.TopicList.State, "TopicListMachine"), (`SyncCore.ReadState.State, "ReadStateMachine"), (`SyncCore.Counters.State, "CountersMachine"),
     (`SyncCore.Outbox.State, "OutboxMachine"), (`SyncCore.Priority.State, "PriorityMachine"),
     (`SyncCore.Refs.State, "RefsMachine")]
 

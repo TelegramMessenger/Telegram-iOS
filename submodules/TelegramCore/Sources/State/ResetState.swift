@@ -192,9 +192,7 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
                 if let entry = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedThreadData[threadMessageId], server: data.data)) {
                     transaction.setMessageHistoryThreadInfo(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, info: entry)
                 }
-                transaction.replaceMessageTagSummary(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: data.unreadMentionCount, maxId: data.topMessageId)
-                transaction.replaceMessageTagSummary(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: data.unreadReactionCount, maxId: data.topMessageId)
-                transaction.replaceMessageTagSummary(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: data.unreadPollVoteCount, maxId: data.topMessageId)
+                writeServerMessageCounters(transaction: transaction, peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, topMessageId: data.topMessageId, counters: ServerMessageCounters(mentions: data.unreadMentionCount, reactions: data.unreadReactionCount, pollVotes: data.unreadPollVoteCount), kind: .reset)
             }
             
             transaction.updateCurrentPeerNotificationSettings(fetchedChats.notificationSettings)
@@ -333,13 +331,13 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             }
             
             for (peerId, summary) in fetchedChats.mentionTagSummaries {
-                transaction.replaceMessageTagSummary(peerId: peerId, threadId: nil, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: summary.count, maxId: summary.range.maxId)
+                writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .mention, topMessageId: summary.range.maxId, count: summary.count, kind: .reset)
             }
             for (peerId, summary) in fetchedChats.reactionTagSummaries {
-                transaction.replaceMessageTagSummary(peerId: peerId, threadId: nil, tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: summary.count, maxId: summary.range.maxId)
+                writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .reaction, topMessageId: summary.range.maxId, count: summary.count, kind: .reset)
             }
             for (peerId, summary) in fetchedChats.pollVoteTagSummaries {
-                transaction.replaceMessageTagSummary(peerId: peerId, threadId: nil, tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: summary.count, maxId: summary.range.maxId)
+                writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .pollVote, topMessageId: summary.range.maxId, count: summary.count, kind: .reset)
             }
             
             for (groupId, summary) in fetchedChats.folderSummaries {

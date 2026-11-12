@@ -95,7 +95,8 @@ enum AccountStateMutationOperation {
     case EditMessage(MessageId, StoreMessage)
     case UpsertEphemeralReplacement(MessageId, StoreMessage)
     case DeleteEphemeralMessages(PeerId, [Int32])
-    case UpdateMessagePoll(MediaId, Api.Poll?, Api.PollResults)
+    /// The message the update names, with its topic, when it names one (`updateMessagePoll`'s `peer`, `msg_id`).
+    case UpdateMessagePoll(MediaId, Api.Poll?, Api.PollResults, MessageId?, Int64?)
     case UpdateMessageReactions(MessageId, Int64?, Api.MessageReactions, Int32?)
     case UpdateMedia(MediaId, Media?)
     case ReadInbox(MessageId)
@@ -103,7 +104,9 @@ enum AccountStateMutationOperation {
     case ResetReadState(peerId: PeerId, namespace: MessageId.Namespace, maxIncomingReadId: MessageId.Id, maxOutgoingReadId: MessageId.Id, maxKnownId: MessageId.Id, count: Int32, markedUnread: Bool?)
     case ResetIncomingReadState(groupId: PeerGroupId, peerId: PeerId, namespace: MessageId.Namespace, maxIncomingReadId: MessageId.Id, count: Int32, pts: Int32)
     case UpdatePeerChatUnreadMark(PeerId, Int64?, MessageId.Namespace, Bool)
-    case ResetMessageTagSummary(PeerId, MessageTags, MessageId.Namespace, Int32, MessageHistoryTagNamespaceCountValidityRange)
+    /// The unread counters of a chat (or a thread) an answer resets (`writeServerMessageCounters`, `.reset`): its top
+    /// message, its counts and every message of it the answer carried, which the reset learns.
+    case ResetMessageCounters(PeerId, Int64?, MessageId.Id, ServerMessageCounters, [MessageId.Id])
     case UpdateState(AuthorizedAccountState.State)
     case UpdateChannelState(PeerId, Int32)
     case UpdateChannelInvalidationPts(PeerId, Int32)
@@ -441,8 +444,8 @@ struct AccountMutableState {
         self.addOperation(.DeleteEphemeralMessages(peerId, ids))
     }
     
-    mutating func updateMessagePoll(_ id: MediaId, poll: Api.Poll?, results: Api.PollResults) {
-        self.addOperation(.UpdateMessagePoll(id, poll, results))
+    mutating func updateMessagePoll(_ id: MediaId, poll: Api.Poll?, results: Api.PollResults, messageId: MessageId?, threadId: Int64?) {
+        self.addOperation(.UpdateMessagePoll(id, poll, results, messageId, threadId))
     }
     
     mutating func updateMessageReactions(_ messageId: MessageId, threadId: Int64?, reactions: Api.MessageReactions, eventTimestamp: Int32?) {
@@ -501,8 +504,8 @@ struct AccountMutableState {
         self.addOperation(.UpdatePeerChatUnreadMark(peerId, threadId, namespace, value))
     }
     
-    mutating func resetMessageTagSummary(_ peerId: PeerId, tag: MessageTags, namespace: MessageId.Namespace, count: Int32, range: MessageHistoryTagNamespaceCountValidityRange) {
-        self.addOperation(.ResetMessageTagSummary(peerId, tag, namespace, count, range))
+    mutating func resetMessageCounters(_ peerId: PeerId, threadId: Int64?, topMessageId: MessageId.Id, counters: ServerMessageCounters, answerMessageIds: [MessageId.Id]) {
+        self.addOperation(.ResetMessageCounters(peerId, threadId, topMessageId, counters, answerMessageIds))
     }
     
     mutating func updateState(_ state: AuthorizedAccountState.State) {
@@ -943,7 +946,7 @@ struct AccountMutableState {
                         self.readInboxMaxIds[peerId] = MessageId(peerId: peerId, namespace: namespace, id: maxIncomingReadId)
                     }
                 }
-            case .ResetMessageTagSummary:
+            case .ResetMessageCounters:
                 break
         }
         

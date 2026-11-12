@@ -660,8 +660,8 @@ final class OutboxFixesTests: StateSyncTestCase {
     func testMarkAllMentionsReadAskATransientErrorAgain() {
         self.launchWithUserChat()
         let user = self.user
-        self.assertTransientErrorIsAskedAgain("messages.getUnreadMentions", success: .result(Api.messages.Messages.messages(.init(messages: [], topics: [], chats: [], users: []))), enqueue: { transaction in
-            addSynchronizeMarkAllUnseenPersonalMessagesOperation(transaction: transaction, peerId: user, maxId: 1)
+        self.assertTransientErrorIsAskedAgain("messages.readMentions", success: self.affectedHistory(), enqueue: { transaction in
+            addSynchronizeMarkAllUnseenPersonalMessagesOperation(transaction: transaction, peerId: user, maxId: 1, threadId: nil, counterVersion: nil)
         }, startLoop: {
             self.startLoop(managedSynchronizeMarkAllUnseenPersonalMessagesOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager))
         }, isDone: { self.queued(OperationLogTags.SynchronizeMarkAllUnseenPersonalMessages) == 0 })

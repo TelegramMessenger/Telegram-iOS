@@ -104,12 +104,12 @@ final class ForumTopicReadFixesTests: StateSyncTestCase {
         self.seedTopic(12, read: 12, top: 12)
 
         self.fixture.transaction { transaction -> Void in
-            applyLoadMessageHistoryThreadsResults(accountPeerId: StateSyncFixture.accountPeerId, transaction: transaction, results: [self.page(read: 0, unread: 1, top: 12)])
+            applyLoadMessageHistoryThreadsResults(accountPeerId: StateSyncFixture.accountPeerId, transaction: transaction, results: [self.page(read: 0, unread: 1, top: 12)], counterWrite: .page)
         }
         self.assertTopic(12, read: 12, unread: 0, title: "server", "the page lowered the local read")
 
         self.fixture.transaction { transaction -> Void in
-            applyLoadMessageHistoryThreadsResults(accountPeerId: StateSyncFixture.accountPeerId, transaction: transaction, results: [self.page(read: 14, unread: 2, top: 16)])
+            applyLoadMessageHistoryThreadsResults(accountPeerId: StateSyncFixture.accountPeerId, transaction: transaction, results: [self.page(read: 14, unread: 2, top: 16)], counterWrite: .page)
         }
         self.assertTopic(12, read: 14, unread: 2, title: "server", "a page ahead of the local read was not written")
     }

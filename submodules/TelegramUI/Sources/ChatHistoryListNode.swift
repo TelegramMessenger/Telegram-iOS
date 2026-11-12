@@ -3298,11 +3298,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                         
                         var hasUnconsumedMention = false
                         var hasUnconsumedContent = false
-                        if message.tags.contains(.unseenPersonalMessage) {
-                            for attribute in message.attributes {
-                                if let attribute = attribute as? ConsumablePersonalMentionMessageAttribute, !attribute.pending {
-                                    hasUnconsumedMention = true
-                                }
+                        // An unseen mention, as the counter index has it (`messageCounterKinds`).
+                        for attribute in message.attributes {
+                            if let attribute = attribute as? ConsumablePersonalMentionMessageAttribute, !attribute.consumed, !attribute.pending {
+                                hasUnconsumedMention = true
                             }
                         }
                         var contentRequiredValidation = false
@@ -3424,11 +3423,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                             var hasUnconsumedContent = false
                             var hasUnseenReactionsOrPollVotes = false
                             var factCheckRequired = false
-                            if message.tags.contains(.unseenPersonalMessage) {
-                                for attribute in message.attributes {
-                                    if let attribute = attribute as? ConsumablePersonalMentionMessageAttribute, !attribute.pending {
-                                        hasUnconsumedMention = true
-                                    }
+                            // An unseen mention, as the counter index has it (`messageCounterKinds`).
+                            for attribute in message.attributes {
+                                if let attribute = attribute as? ConsumablePersonalMentionMessageAttribute, !attribute.consumed, !attribute.pending {
+                                    hasUnconsumedMention = true
                                 }
                             }
                             for media in message.media {

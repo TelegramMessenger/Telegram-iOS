@@ -604,7 +604,7 @@ func mergedMessageHistoryThreadData(stored: MessageHistoryThreadData?, page: Mes
 /// topics its confirmation found deleted (`removed`) are removed first: their records, and for the account's saved
 /// messages their cloud messages too (a saved dialog is listed while any message of it is stored, its record being
 /// automatic; the server confirmed it has none).
-func applyLoadMessageHistoryThreadsResultMerging(accountPeerId: PeerId, transaction: Transaction, result: LoadMessageHistoryThreadsResult, removed: [Int64], fetchStartedAt: Double) {
+func applyLoadMessageHistoryThreadsResultMerging(accountPeerId: PeerId, transaction: Transaction, result: LoadMessageHistoryThreadsResult, removed: [Int64], fetchStartedAt: Double, counterMark: Int64? = nil) {
     let parsedPeers = AccumulatedPeers(transaction: transaction, chats: result.chats, users: result.users)
     updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
     
@@ -643,9 +643,7 @@ func applyLoadMessageHistoryThreadsResultMerging(accountPeerId: PeerId, transact
         
         transaction.setMessageHistoryThreadInfo(peerId: result.peerId, threadId: item.threadId, info: info)
         
-        transaction.replaceMessageTagSummary(peerId: result.peerId, threadId: item.threadId, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: item.unreadMentionsCount, maxId: item.topMessage)
-        transaction.replaceMessageTagSummary(peerId: result.peerId, threadId: item.threadId, tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: item.unreadReactionsCount, maxId: item.topMessage)
-        transaction.replaceMessageTagSummary(peerId: result.peerId, threadId: item.threadId, tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: item.unreadPollVoteCount, maxId: item.topMessage)
+        writeServerMessageCounters(transaction: transaction, peerId: result.peerId, threadId: item.threadId, topMessageId: item.topMessage, counters: ServerMessageCounters(mentions: item.unreadMentionsCount, reactions: item.unreadReactionsCount, pollVotes: item.unreadPollVoteCount), kind: .page, pageMark: counterMark)
         
         for message in messages {
             if message.id.peerId == result.peerId && message.threadId == item.threadId {
@@ -835,7 +833,7 @@ public func _internal_fillSavedMessageHistory(accountPeerId: PeerId, postbox: Po
             chats: []
         )
         
-        applyLoadMessageHistoryThreadsResults(accountPeerId: accountPeerId, transaction: transaction, results: [result])
+        applyLoadMessageHistoryThreadsResults(accountPeerId: accountPeerId, transaction: transaction, results: [result], counterWrite: .page)
     }
     |> ignoreValues
     
@@ -1377,7 +1375,9 @@ func _internal_requestMessageHistoryThreads(accountPeerId: PeerId, postbox: Post
 
 /// Topic-list pages written (the old path's pages, the channel's topic reset on both paths, the saved-messages rebuild):
 /// each topic's record is the server's, keeping a local read ahead of it (`messageHistoryThreadDataKeepingLocalRead`).
-func applyLoadMessageHistoryThreadsResults(accountPeerId: PeerId, transaction: Transaction, results: [LoadMessageHistoryThreadsResult]) {
+/// `counterWrite`: a topic page's counts are a page's (`ManagedChatListHoles`, Saved Messages' fill), a topic list
+/// fetched again after a forum's too-long answer resets the topics (`StateReplay+Finalize`).
+func applyLoadMessageHistoryThreadsResults(accountPeerId: PeerId, transaction: Transaction, results: [LoadMessageHistoryThreadsResult], counterWrite: ServerCounterWriteKind, counterMark: Int64? = nil) {
     for result in results {
         let parsedPeers = AccumulatedPeers(transaction: transaction, chats: result.chats, users: result.users)
         updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: parsedPeers)
@@ -1397,9 +1397,7 @@ func applyLoadMessageHistoryThreadsResults(accountPeerId: PeerId, transaction: T
             
             transaction.setMessageHistoryThreadInfo(peerId: result.peerId, threadId: item.threadId, info: info)
             
-            transaction.replaceMessageTagSummary(peerId: result.peerId, threadId: item.threadId, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: item.unreadMentionsCount, maxId: item.topMessage)
-            transaction.replaceMessageTagSummary(peerId: result.peerId, threadId: item.threadId, tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: item.unreadReactionsCount, maxId: item.topMessage)
-            transaction.replaceMessageTagSummary(peerId: result.peerId, threadId: item.threadId, tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: item.unreadPollVoteCount, maxId: item.topMessage)
+            writeServerMessageCounters(transaction: transaction, peerId: result.peerId, threadId: item.threadId, topMessageId: item.topMessage, counters: ServerMessageCounters(mentions: item.unreadMentionsCount, reactions: item.unreadReactionsCount, pollVotes: item.unreadPollVoteCount), kind: counterWrite, pageMark: counterMark)
             
             if item.topMessage != 0 {
                 //transaction.removeHole(peerId: result.peerId, threadId: item.threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: item.topMessage ... (Int32.max - 1))

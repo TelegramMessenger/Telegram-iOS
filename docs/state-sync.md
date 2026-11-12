@@ -429,14 +429,14 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   the Lean sync core is on: each registers its own request code (`SyncCoreOutboxRunner`) and feeds its log's entries
   (`syncCoreOutboxLoop`, a window of 100, `AccountStateManager.showOutboxEntries`) instead of running them. The adders
   are unchanged, their in-log coalescing each tag's rule: an entry new in the log is `added` (its slot: the tag and the
-  log's peer, and the thread for drafts and the mark-all reads, A1), a slot whose entries all went other than by the
+  log's peer, and the thread for drafts, A1), a slot whose entries all went other than by the
   host's commits is `removed` (its request cancelled), and a loop that stops (`AccountTaskManager` disposes its tasks
   while the account updates) has its slots `removed`. The machine (the addendum's table as Lean data) runs one request
   per slot, at most three at once, the oldest want first, the pulls and the app log only when nothing else is queued or
-  running; a newer entry of a tag that cancels (pins, installed packs, featured seen, the mark-all reads, drafts, viewed
-  stories, folders) cancels the slot's running request and folds into the new want; pins and drafts wait 2 s, the app
+  running; a newer entry of a tag that cancels (pins, installed packs, featured seen, drafts, viewed stories, folders)
+  cancels the slot's running request and folds into the new want; pins and drafts wait 2 s, the app
   log 30 s, which the host ends at 50 entries or a `.sync` (`flush`). A `send` reads the slot's stored entries in the
-  want's range and hands the runner the newest (drafts, the mark-all reads, viewed stories), the oldest (the three-way
+  want's range and hands the runner the newest (drafts, viewed stories), the oldest (the three-way
   merges, whose base it carries; the pulls; the appending tags' one entry), all of them (consumed contents and featured
   packs seen, merged into one request) or, for grouped peers and the app log, the batch from its entry on, as those
   loops batch. Each request is sent once (`SyncCoreOutboxAttempt`, through the `once:` forms of Part 0's retry helpers
@@ -646,6 +646,30 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   The extension's core resolves inline with the thread-info stage once (`.inlineOnce`: C10 gone on the core path, A7)
   and writes what it leaves to the same entry (A6). The old path is unchanged (`.inline`). `SyncCoreHost.storesFirst`
   (the truth timeline's "before" measure) turns the app's back to resolving first. `LeanSyncCoreRefsTests`.
+- **The unread counters' machine** (unread counters plan 3; `SyncCore/Counters/`, bindings `syncCoreCountersInitial`/
+  `syncCoreCountersStep`, types `SyncCoreCounters…`, the state `CountersMachine`; `Sources/State/Core/
+  SyncCoreCounterExecutors.swift`): the app's only. `SyncCoreHost.showMessageCounters(context:keys:)` feeds every
+  context's keys on screen, joined (`visible`), and each shown key's confirmed bit as a `messageCounterStats` view
+  changes it (`stats`); `fillMessageCounter(key:range:completion:)` feeds a jump (`jump`), its completion run once a
+  fill of the key ends. The fill asks the key's lowest hole as it is at the send, as the old path does, not the jump's
+  range: a reset since the jump can have grown the hole, and a fill of part of it takes the server's count, which a push
+  in flight on an id the index knows then counts again (unread counters plan 4, Task 8). The machine asks keys coming on screen together once none came for 0.3 s (at most 1 s after
+  the first), a shown unconfirmed key again after 1, 2, 4, 8, 16, then 30 s, at most three requests at once (fills, then
+  read-alls, then confirmations, a forum's topics before chats); its requests run the shared executors
+  (`MessageCounterExecutors.swift`) sent once, a transient failure backing off with the account's curve. A commit names
+  the keys to ask again (raced, or left unconfirmed by a pending read) and the ones a definite error ended within the
+  executor's halving (they wait until they leave the screen). Its in-flight requests and timers keep the host
+  unsettled (`checkChannelSettled`); a teardown runs the waiting jumps. The read-alls are its too, not the outbox's
+  (Task 10): the loops' core branch (`managedSynchronizeMarkAllUnseen…Operations`) feeds the read-alls each log holds,
+  one per chat or thread, with the version its read left on the key (`showStoredReadAlls`, `readAll`), and the machine
+  sends a key's once its running one ended (a newer one stored meanwhile goes after it; nothing is cancelled). The
+  request covers the read-all the log holds when it goes out, which the host records for the commit
+  (`requestMessageCounterReadAll`); an answer moves its pts (a channel's to the channel), commits `more` while the
+  server has more to read (`offset` not 0, sent again) and otherwise removes the covered read-all from the log and
+  confirms the key if its version is unchanged, unless a newer read-all of the key is stored, whose own acknowledgement
+  confirms it (this one's touch would move the version that one carries) and which the host feeds again so it is sent
+  in its turn (`endMessageCounterReadAll`, `counterReadAllEnded`). A definite answer removes it unconfirmed.
+  `LeanSyncCoreCountersTests`.
 - **A poll reads before it asks** (decision 4): `readPollInputs` is `MainAppPollRead` in one transaction; its
   invalidated channels are the channel machine's (above). The limit rides in the request, so retries resend it.
 - **The core owns retries** (decision 8): `send` issues getDifference (`requestDifference`, `.mainApp`) or the first
@@ -1225,14 +1249,14 @@ request, no error (`testChannelGapForAChannelWithoutAccessHashAppliesTheBatchWit
 - `channelDifferenceEmpty`: the pts only; the state is still replayed.
 - `channelDifferenceTooLong` with a `.dialog` pts: pts and `invalidatedPts` := the dialog pts; previous-state hole; a
   topic-list reset; the top message at `.UpperHistoryBlock` (advancing `synchronizedUntilMessageId`), the rest at
-  `.Random`; read state and three tag summaries reset; the answer's `topics` refresh the stored topics, as above.
+  `.Random`; read state and unread counter keys reset; the answer's `topics` refresh the stored topics, as above.
   Without a pts: `assertionFailure()` and `.applied` with nothing
   applied (C8). No harness test answers `channelDifferenceTooLong`.
 
 `resetChannels` sends one `messages.getPeerDialogs`; any error gives nil, no retry, two identical catch arms (C6). It
 first adds `.RestoreChatListMinTimestamp` for every channel it was asked to reset, answered or not; the answer
 (`applyPeerDialogs`) refreshes the stored topics with its `topics` (with the chat when the answer has one dialog). Per
-`.dialog`: read state, tag summaries (top message non-zero), channel pts and `invalidatedPts` (the dialog pts),
+`.dialog`: read state, unread counter keys (top message non-zero), channel pts and `invalidatedPts` (the dialog pts),
 notification settings, chat inclusion, autoremove timeout, a topic-list reset (failing locally with no request for a
 channel that is neither forum nor monoforum); top messages at `.UpperHistoryBlock`; previous-state hole and
 `synchronizedUntilMessageId`; then `resolveAssociatedMessages` and `resolveAssociatedStories` (C2, fixed:
@@ -1457,6 +1481,128 @@ below).
   (`markDialogUnread` with a parent peer) is still sent once.
 
 Pinned: `ReadStateFixesTests`.
+
+## Unread counters
+
+The unread mention, reaction and poll-vote counters live in Postbox's own index (`MessageCountersIndex`, its rules in
+`submodules/Postbox/CLAUDE.md`); the design is `docs/superpowers/specs/2026-11-10-unread-counters-design.md`. No message
+tag stands for them (bits 5, 11 and 15 of `MessageTags` are retired; a database from before is converted once at open,
+`MessageCounterConversion.swift`, into the keys the chat or thread keeps). A key is a chat, a thread or none, and a kind. Every cloud chat keeps chat keys, a
+forum topic thread keys of every kind, a monoforum thread reaction keys; secret chats, Saved Messages' threads and
+ordinary reply threads keep none (`serverMessageCounterKinds`, `Sources/State/MessageCounterWrites.swift`). The message
+table moves the keys on every store, update and removal, a message's kinds coming from the seed's `messageCounterKinds`
+(`MessageCounterMembership.swift`: a mention read here and not acknowledged yet is pending, no member). The rest is
+TelegramCore's, the same on both paths:
+
+- **Server counts** (`writeServerMessageCounters`). A reset (the account reset and first launch, a too-long answer, a
+  channel's `getPeerDialogs` reset, a missing chat's resolution, a topic reset, a forum's topic list fetched again after
+  its too-long answer) sets the key to the answer: one hole up to its top message, the count, confirmed, the top an
+  answer id. A page (a dialogs page, chat-folder dialogs, a topic page or fetched topic, a confirmation) confirms an equal
+  key and resets any other. A key with a local read the server has not acknowledged (a pending read of one message, a
+  queued read-all of its kind in the chat) takes neither and is unconfirmed (`messageCounterHasPendingLocalRead`). A
+  chat-list or topic page reads `Transaction.messageCounterChangeMark()` when its request goes out and takes nothing
+  from a key changed since (unconfirmed instead): its count may predate the change. The replayed writers (a too-long
+  answer, a `getPeerDialogs` reset, a missing chat's resolution) queue `.ResetMessageCounters`, which carries every
+  message of the chat the answer held. Postbox lets a reset's answer stored again in its transaction move the
+  membership, not the count.
+- **Updates about messages that are not stored** move by id, in the chat's key and the topic's
+  (`updateUnstoredMessageCounters`): a channel's read of contents clears all three kinds, a reaction update sets the
+  reaction kind, a poll update (which names its message) the vote kind; min reactions and min poll results say nothing.
+  The common box's read of contents names no chat: an id that is not stored is dropped.
+- **A read here not acknowledged keeps its message out** (unread counters plan 5): while a read of a message here is
+  pending (`consumeUnseenPersonalMessage` for mentions, `readReactionOrPollVote` for reactions and votes: Postbox's
+  `SeedConfiguration.messageCounterPendingReads`), a stored copy that counts it (a server copy from before the server
+  had the read: a push's, a history fill's, an edit's) is kept out of the kinds the read covers, by Postbox's message
+  table. A reaction or vote new since the read would be hidden too, so the message's keys of those kinds (its chat's and
+  its thread's) are unconfirmed, asked again once the read is acknowledged, and their version moves (an answer taken
+  before is raced). A reaction or poll update of such a message also keeps the message's own attribute seen
+  (`messageCounterKeptOut`, which unconfirms the same way); a counter fill leaves its id out of the page's members.
+- **Reads here** decide from the messages' attributes: the history's read marking, `markMentionsSeenInteractively`, the
+  reactions' and votes' reads. **Read-all** (`MessageCounterReadAll.swift`) reads the key's known stored members, zeroes
+  the key, unconfirmed, and queues its server read with the key's version when the key counted any, was unconfirmed or
+  had no stats (decided before anything is read); the acknowledgement confirms the key only if its version is
+  unchanged (`confirmMessageCounterReadAll`). Every acknowledgement of a read here (a read-all's, one message's in the
+  pending-read loops: `acknowledgeMessageCounterRead`) moves the keys' versions (`touchMessageCounter`): an answer the
+  server gave before it had the read, written after the acknowledgement ended the pending-read guard, takes nothing and
+  the key is asked again. A read-all's moves the keys its local read moved too: a thread's the chat's key of its kind,
+  a chat's every thread key of its kind (`confirmMessageCounterReadAll`). A chat's read-all zeroes its thread keys too; any thread's unconfirms the
+  chat's. The mentions' read-all is sent as `messages.readMentions` with the topic; a channel's `affectedHistory` pts goes
+  to the channel (`messageCounterReadAllRequest`, `messageCounterReadAllPtsGroup`, both paths). The old path's loops
+  send and acknowledge it themselves, the core path's counters machine (above).
+- **Fills** (`fillMessageCounterHole`, `TelegramEngine/Messages/MessageCounterFill.swift`): one `getUnread*` page of
+  the key's lowest hole from its bottom (its oldest, `add_offset` −limit: the next unseen is the lowest member), stored
+  as a history fill's (`withResolvedAssociatedMessages`: a forum's unknown topics first); its ids are the members over
+  what it covers (the whole hole for a short page, from the hole's bottom up to its highest id of the key for a full
+  one, nothing for a full one with no id of the key); its count confirms only when no hole of the key is left after it
+  (plan 5: with one left, the server's count already counts a push in flight on an id the index knows outside the
+  range, which would count again when applied), else the key keeps its count, which its next confirmation sets (the
+  page's messages stored in its hole unconfirm it when they count); a page that raced a change of the key (a
+  resolve that stores a topic's top message in the hole included) is asked again. Under a read-all queued here the page
+  takes and stores nothing (its messages, unseen as the server had them before it read all, would count again).
+- **The executors** (`State/MessageCounterExecutors.swift`) are a request half and a write half each, shared by both
+  paths: a confirmation of chat keys or of one forum's topic keys (`requestMessageCounterConfirmation`,
+  `writeMessageCounterConfirmation`, which returns the keys to ask again: raced, or left unconfirmed by a pending read)
+  and a fill (`requestMessageCounterFill`, `writeMessageCounterFill`). The old path retries transient errors until a
+  definite answer (`MessageCounterSend.retrying`); the core path sends once (`.once`).
+- **On screen** (`MessageCounterScreens`, between `AccountViewTracker` and `routeVisibleMessageCounters`, both paths): a
+  screen context's keys (`updateVisibleMessageCounters`: the chat list's visible rows, the open chat or forum topic)
+  count while the context is shown (`updateMessageCounterContextShown`: a chat list while its node is in a window, which
+  a pushed screen, another tab or a replacing sheet takes it out of; a chat between viewDidAppear and viewDidDisappear;
+  a context starts shown) and the app is in the foreground (`Account.applicationInForeground`, ignored until it first
+  reports true: extensions never set it). A context away for 1 s leaves; one back sooner asks nothing (a cancelled back
+  swipe). A deallocated screen ends its context (`endMessageCounterContext`). When a getDifference cycle ends
+  (`isUpdating` true→false: a gap, a session reset, an account reset; never on a timer), the contexts on screen since
+  more than 5 s before it began are hidden and shown again, so their keys are asked again on both paths: pushes without
+  a pts lost in the break are repaired, and so are the keys an account reset's page did not list (of contexts on screen
+  since before its cycle; a key another context brought on screen meanwhile stays asked). A context shown during
+  the cycle or just before it (a foreground) was asked after the break already.
+- **The drift log**: a confirmation's answer that contradicts a confirmed key (no read pending) is logged as
+  `MessageCounterDrift` with the answer's pts and the store's (`messageCounterDrift`, read before the answer's top
+  messages are stored): drift the index did not see, unless the answer is ahead of the store (a pts-carrying update
+  still on its way). The truth gate cannot see such drift; the log is how it is measured, and whether a time-to-live or
+  unconfirming on every push without a pts is worth its requests is decided from it.
+- **Confirmation** (the old path's `MessageCounterConfirmations`; the core path's counters machine, "The core path"
+  above), fed by `MessageCounterScreens` (`routeVisibleMessageCounters`); the jump's fill likewise (`_internal_nextUnseenMessage` with the state
+  manager: the machine's `fillMessageCounter` on the core path): a key that comes on screen is asked (`messages.getPeerDialogs` in
+  batches of 100 chats, `messages.getForumTopicsByID` per forum) and written as a page, unless its version moved while
+  the request was in flight. Keys coming on screen are asked together once none has come for 0.3 s (at most 1 s after
+  the first): a fling past a row asks nothing for it. While on screen, a key with stats that is or becomes unconfirmed is asked again after 1, 2,
+  4, 8, 16, then every 30 s; the steps start again once it has stayed confirmed for 30 s. A batch answered with a
+  definite error is asked again in halves down to one chat, whose error ends its keys until they come on screen again. A
+  forum's topics are asked before its chat. A chat or topic the answer does not list has nothing unseen (0, no hole).
+  Monoforum thread keys are not asked.
+- **The UI reads the index**: the chat list's and topic list's badges (`chatListMessageCounterSummaryComponents`, the
+  thread index's `counterKinds`), a folder's unread-or-mention test (`ChatListFilterPredicate.messageCounterKind`, re-checked
+  on a stats change alone), the chat screen's buttons (`_internal_unseenMessageCounterCounts`) and jumps
+  (`_internal_nextUnseenMessage`: the lowest member once no hole lies below it, else a fill first; none for a key that
+  counts nothing), both of the kinds the chat or thread keeps only (an ordinary reply thread shows none). No pending
+  read is subtracted: the key has already let it go.
+- Every request retries transient errors until a definite answer.
+- **What is proved** (the Lean counters world, `Model/CounterWorld.lean`, and its theorems, `Proofs/Counters/`; unread
+  counters plans 3 and 4), in every reachable world: every key's index keeps its invariants
+  (`counters_consistent_always`); while no read-all is stored, every id a key's index knows and that is not exempt
+  (excused, in flight, read locally) is a member exactly when the server counts it (`counters_agree_always`); a
+  confirmed key with nothing exempt and no read-all stored counts exactly the server's ids (`counters_confirmed_exact`);
+  and from every reachable world quiescent steps reach a synced world with nothing of the counters' in flight, where
+  every key on screen is confirmed and, with nothing excused, counts exactly the server's ids
+  (`counters_visible_confirmed`). What they excuse is named in the world's ghost `excused` (Open issues, "two drifts").
+  A `member` push of an id read here and not yet acknowledged is kept out and unconfirms the key, as Swift does; it
+  excuses nothing (the acknowledgement clears the id on the server).
+  An excuse is learned only by a reset, or a fill of its id, whose answer saw the id's latest event; an equal-count
+  confirmation keeps it, so a key whose writes since a lost push were all equal counts stays confirmed but is not
+  claimed exact. Their scope: the keys are independent (Swift's read-all of a chat zeroes its threads' keys and a
+  thread's unconfirms the chat's; the world writes per key), and a repeated read-all at one version is one request. The
+  world's keys have one hole and its fill pages no limit: a page that leaves a hole, which takes no count in Swift, is
+  outside it.
+
+Pinned: `MessageCounterWritesTests`, `MessageCounterEventsTests`, `MessageCounterReadsTests`, `MessageCounterFillTests`,
+`MessageCounterConfirmationTests`, `MessageCounterChatListTests`, `MessageCounterNextUnseenTests`; Postbox's
+`ChatListViewCounterTests`, `MessageCounterConversionTests`. The truth server (`TruthShape.counters`, on in the long
+runs unless `TRUTH_COUNTERS=0`) draws mentions, reactions, poll votes and reads of contents made elsewhere, reads of
+one message and read-alls made here, and jumps to a chat's or topic's next unseen message (`jumpToUnseen`, filled from
+its `getUnread*` pages, plan 3); it answers real counts, confirms every chat's and topic's key at the end and then
+judges them (`counterWrong`, `counterUnconfirmed`), their invariants (`counterInvariant`) and their known members
+outside holes against its unseen messages (`counterMembersWrong`); what that judgment cannot see is under Open issues.
 
 ## Operation logs
 
@@ -2043,6 +2189,46 @@ Left for the optimization task; each checked in the current code except where ma
   inside `Transaction.updatePeerCachedData`'s non-escaping `update`); `addPollCompletion` and `removePollCompletion`
   keep their old names, though they add and remove a barrier's subscribers (`addBarrierSubscriber`,
   `removeBarrierSubscriber`).
+- **Unread counters, the truth server cannot see a count that drifted**: it judges the keys after its final
+  confirmation, which resets every key whose count differs from the server's (its known members gone into one hole), so
+  `counterWrong` catches only the confirmation's own defects and `counterMembersWrong` judges only keys whose count was
+  already right. Judging the keys before that confirmation needs the drift a lost or dropped push explains (a read or
+  reaction update without pts) told apart from the index's own. The Lean counters world (`Model/CounterWorld.lean`,
+  unread counters plan 3) does tell them apart: its ghost `excused` names every id a lost or stale push, a read-all's
+  cleared members or another named drift touched, so a key is judged exact outside those (its seeded sessions in
+  `CounterWorldTests`; proved over every reachable world in `Proofs/Counters/`, "What is proved" under Unread
+  counters). Postbox's
+  `MessageCountersReferenceTests` judge the index's rules that way against a server model. The truth server's judgment
+  is unchanged.
+- **Unread counters, two drifts the counters world names** (`Model/CounterWorld.lean`, each excused there, so its
+  theorems make no claim about them; each is real in Swift on both paths, repaired only by the key's next
+  confirmation while it is on screen):
+  - a write drops a hole while a member the server still counts is inside it, which becomes a known non-member
+    (`uncovered`). Since plan 5 a write drops holes only at count 0 (Postbox's `write`), and a reset only when its own
+    answer's members make up its count (`finishTransaction`): a count equal to known members learned at other times,
+    one of them stale, keeps them, so a jump fills the hole first. What is left is a count already wrong, brought to 0
+    by an excused event;
+  - a known id with a push in flight when an equal count confirmed the key: the answer already reflects the push, which
+    counts again when it is applied (`writePage`).
+- **Unread counters, a copy sent after the server had a read here, stored before its acknowledgement**: a stored copy
+  of a message whose read here is pending is kept out of the kinds the read covers, so one the server sent after it had
+  the read (a reaction new since) is kept out too, until the key's next answer: the key is unconfirmed, so a key on
+  screen is asked again once the read is acknowledged. The counters world acknowledges a read where the server takes it,
+  so it has no such copy.
+- **Unread counters, an account reset leaves the keys of chats its page does not list**: the `differenceTooLong` reset
+  (and the first launch) writes the counts its page's dialogs carry, so a chat beyond the page keeps its keys as they
+  were, confirmed or not, with whatever the gap's skipped updates (a mention, a read, a reaction) changed on the server.
+  Keys on screen through the reset are asked again when its cycle ends, and a key coming on screen is asked, so the
+  drift lasts only while a key is off screen. The counters world writes the listed keys only too (`resetListed`) and
+  names the gap's updates as lost; it does not model the re-ask after a cycle.
+- **Unread counters, a pushed change lost while its key stays on screen**: a push without a pts (a reaction, a vote, a
+  channel's read of contents) lost while the session stays unbroken leaves its key wrong and confirmed until the key
+  next comes on screen or a getDifference cycle ends. A channel's own gap (its channel difference) asks nothing again.
+  Nothing on the client bounds it but a time-to-live on confirmation or unconfirming on every such push, each a request
+  cost; the drift log (`MessageCounterDrift`) decides whether either is worth it.
+- **Unread counters, the UI half of "on screen" is not checked on a device**: a chat list's context follows its node's
+  window (the navigation container and the tab bar remove a covered screen's node; split view keeps the list in the
+  window, as it is on screen), a chat's its viewDidAppear and viewDidDisappear.
 - Fixed: Q1, Q2, Q3, Q4, Q11, Q12, Q13, Q14, Q15, G1, G2, G4, G10, R1, R2, R6, C2, C3, C11.
 
 ## Changing state sync safely
@@ -2150,7 +2336,8 @@ A session (`makeTruthSession(seed:shape:)`, 20 to 60 random steps) mixes:
   runs the pinned chats' and grouped peers' loops as `AccountTaskManager` does and the drafts' and deletions' as
   `Account` does in the main app (on the core path each feeds the outbox machine). Not covered: chat-list filters (their
   own loop with the featured filters, deferred), viewed stories, installed stickers and saved GIFs (the world has none),
-  pinned saved chats (in the world since decision 7, `TRUTH_PINNED_SAVED=1`), consume, the mark-all reads, the app log and the pulls.
+  pinned saved chats (in the world since decision 7, `TRUTH_PINNED_SAVED=1`), consume, the app log and the pulls (the
+  read-alls are the counters machine's, which the counter sessions run).
 
 The app starts as after a fresh login (an archived chat in the archive) and fills its chat list's first hole at each
 launch. A fill on the core path is the hole shown to the chat-list machine (`showChatListHoles`) until the store no longer

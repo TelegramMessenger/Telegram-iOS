@@ -6,7 +6,6 @@ public final class EngineChatList: Equatable {
         case archive
     }
 
-    public typealias MessageTagSummaryInfo = ChatListMessageTagSummaryInfo
     public typealias StoryStats = PeerStoryStats
 
     public enum PinnedItem {
@@ -522,6 +521,10 @@ private func calculateIsPremiumRequiredToMessage(accountPeerId: PeerId?, isPremi
     return cachedIsPremiumRequired
 }
 
+/// What the chat list's rows carry for their badges: the chat's counter keys (`EngineChatList.Item.hasUnseenMentions`,
+/// `hasUnseenReactions`, `hasUnseenPollVotes`).
+let chatListMessageCounterSummaryComponents = ChatListEntrySummaryComponents(counterKinds: [.mention, .reaction, .pollVote])
+
 extension EngineChatList.Item {
     convenience init?(_ entry: ChatListEntry, accountPeerId: PeerId?, isPremium: Bool, displayAsTopicList: Bool) {
         switch entry {
@@ -533,7 +536,7 @@ extension EngineChatList.Item {
             let embeddedState = entryData.embeddedInterfaceState
             let renderedPeer = entryData.renderedPeer
             let presence = entryData.presence
-            let tagSummaryInfo = entryData.summaryInfo
+            let messageCounters = entryData.messageCounters
             let forumTopicData = entryData.forumTopicData
             let topForumTopics = entryData.topForumTopics
             let hasFailed = entryData.hasFailed
@@ -556,29 +559,11 @@ extension EngineChatList.Item {
                 }
             }
             
-            var hasUnseenMentions = false
-            if let info = tagSummaryInfo[ChatListEntryMessageTagSummaryKey(
-                tag: .unseenPersonalMessage,
-                actionType: PendingMessageActionType.consumeUnseenPersonalMessage
-            )] {
-                hasUnseenMentions = (info.tagSummaryCount ?? 0) > (info.actionsSummaryCount ?? 0)
-            }
-            
-            var hasUnseenReactions = false
-            if let info = tagSummaryInfo[ChatListEntryMessageTagSummaryKey(
-                tag: .unseenReaction,
-                actionType: PendingMessageActionType.readReactionOrPollVote
-            )] {
-                hasUnseenReactions = (info.tagSummaryCount ?? 0) != 0
-            }
-            
-            var hasUnseenPollVotes = false
-            if let info = tagSummaryInfo[ChatListEntryMessageTagSummaryKey(
-                tag: .unseenPollVote,
-                actionType: PendingMessageActionType.readReactionOrPollVote
-            )] {
-                hasUnseenPollVotes = (info.tagSummaryCount ?? 0) != 0
-            }
+            // The counter index's keys: a local read has already taken its message out, so nothing pending is
+            // subtracted.
+            let hasUnseenMentions = (messageCounters[.mention]?.count ?? 0) > 0
+            let hasUnseenReactions = (messageCounters[.reaction]?.count ?? 0) > 0
+            let hasUnseenPollVotes = (messageCounters[.pollVote]?.count ?? 0) > 0
             
             var forumTopicDataValue: EngineChatList.ForumTopicData?
             if let forumTopicData {

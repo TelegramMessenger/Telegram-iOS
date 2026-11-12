@@ -1,6 +1,7 @@
 import Bindings.Generator
 import Model.Run
 import Model.ResetWrite
+import Model.CounterIndex
 
 /-! What crosses between Swift and the model server (`Model/`): `TelegramCoreTests` builds worlds, changes them and
 asks them requests (`ServerModelDifferentialTests`), runs the account core's world (`WorldRunTests`), and prints the
@@ -9,8 +10,8 @@ model's reset writes (`ResetWriteDifferentialTests`). Its own prefix, C module a
 namespace Bindings
 
 def modelSpec : BindingSpec := {
-  imports := #[`Model.Run, `Model.ResetWrite]
-  toLean := #[``Model.Peer, ``Model.Shape, ``Model.Limits, ``Model.FolderPeer, ``Model.WireRequest]
+  imports := #[`Model.Run, `Model.ResetWrite, `Model.CounterIndex]
+  toLean := #[``Model.Peer, ``Model.Shape, ``Model.Limits, ``Model.FolderPeer, ``Model.WireRequest, ``Model.IndexOp]
   toSwift := #[``Model.Peer, ``Model.Message, ``Model.LogEvent, ``Model.LogEntry, ``Model.WireMessage,
     ``Model.MessageEntry, ``Model.TopMessage, ``Model.Dialog, ``Model.WireUpdate, ``Model.WireState,
     ``Model.WireAnswer, ``Model.ChannelSummary, ``Model.Summary, ``Model.WorldRunSummary, ``Model.Topic,
@@ -49,7 +50,8 @@ def modelSpec : BindingSpec := {
     { name := ``Model.worldRun },
     { name := ``Model.firstLaunchWrite },
     { name := ``Model.accountResetWrite },
-    { name := ``Model.Server.arrange }
+    { name := ``Model.Server.arrange },
+    { name := ``Model.counterIndexRun }
   ]
   exportModule := `SyncModelExport
   swiftPrefix := "SyncModel"

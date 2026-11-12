@@ -133,7 +133,6 @@ final class MessageHistoryTableFixture {
             messageThreadHoles: { _, _ in nil },
             existingMessageTags: [],
             messageTagsWithSummary: [],
-            messageTagsWithThreadSummary: [],
             existingGlobalMessageTags: [],
             peerNamespacesRequiringMessageTextIndex: [],
             peerSummaryCounterTags: { _, _ in PeerSummaryCounterTags() },
@@ -151,7 +150,32 @@ final class MessageHistoryTableFixture {
             isPeerUpgradeMessage: { $0.text == MessageHistoryTableFixture.peerUpgradeMessageText },
             automaticThreadIndexInfo: { _, _ in nil },
             customTagsFromAttributes: { _ in [] },
-            displaySavedMessagesAsTopicListPreferencesKey: ValueBoxKey(length: 0)
+            displaySavedMessagesAsTopicListPreferencesKey: ValueBoxKey(length: 0),
+            messageCounterKinds: { _, _, media in
+                // A message is a counter member of each kind its `FixtureMedia` labels name.
+                var kinds: MessageCounterKind = []
+                for item in media {
+                    switch (item as? FixtureMedia)?.label {
+                    case "counter:mention":
+                        kinds.insert(.mention)
+                    case "counter:reaction":
+                        kinds.insert(.reaction)
+                    case "counter:pollVote":
+                        kinds.insert(.pollVote)
+                    default:
+                        break
+                    }
+                }
+                return kinds
+            },
+            legacyMessageCounterTags: [.mention: MessageTags(rawValue: 1 << 5), .reaction: MessageTags(rawValue: 1 << 11), .pollVote: MessageTags(rawValue: 1 << 15)],
+            messageCounterKeptKinds: { _, peer, threadId in
+                // Every chat keeps every kind; a thread only in a forum (`FixturePeer.isForum`).
+                if threadId == nil || ((peer as? FixturePeer)?.isForum ?? false) {
+                    return [.mention, .reaction, .pollVote]
+                }
+                return []
+            }
         )
     }
 
@@ -190,8 +214,8 @@ final class MessageHistoryTableFixture {
         return MessageId(peerId: peerId(peer), namespace: messageNamespace, id: id)
     }
 
-    static func storeMessage(id: MessageId, timestamp: Int32, text: String = "", media: [Media] = [], flags: StoreMessageFlags = [], tags: MessageTags = [], globalTags: GlobalMessageTags = []) -> StoreMessage {
-        return StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: timestamp, flags: flags, tags: tags, globalTags: globalTags, localTags: [], forwardInfo: nil, authorId: nil, text: text, attributes: [], media: media)
+    static func storeMessage(id: MessageId, timestamp: Int32, text: String = "", media: [Media] = [], flags: StoreMessageFlags = [], tags: MessageTags = [], globalTags: GlobalMessageTags = [], threadId: Int64? = nil) -> StoreMessage {
+        return StoreMessage(id: id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: threadId, timestamp: timestamp, flags: flags, tags: tags, globalTags: globalTags, localTags: [], forwardInfo: nil, authorId: nil, text: text, attributes: [], media: media)
     }
 
     /// Every by-product an add/update/remove call reports; tests inspect what they need.

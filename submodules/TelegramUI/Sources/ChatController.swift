@@ -427,6 +427,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var chatUnreadCountDisposable: Disposable?
     var buttonUnreadCountDisposable: Disposable?
     var chatUnreadMentionCountDisposable: Disposable?
+    /// This chat's context in the view tracker's on-screen counter keys (its key, or its forum topic's, is confirmed
+    /// while it is open).
+    lazy var messageCounterContext: Int = ObjectIdentifier(self).hashValue
     var peerInputActivitiesDisposable: Disposable?
     
     var peerInputActivitiesPromise = Promise<[(EnginePeer, PeerInputActivity)]>()
@@ -7304,6 +7307,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.chatUnreadCountDisposable?.dispose()
         self.buttonUnreadCountDisposable?.dispose()
         self.chatUnreadMentionCountDisposable?.dispose()
+        self.context.account.viewTracker.endMessageCounterContext(context: self.messageCounterContext)
         self.peerInputActivitiesDisposable?.dispose()
         self.companionEventsDisposable?.dispose()
         self.interactiveEmojiSyncDisposable.dispose()
@@ -8055,6 +8059,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         super.viewDidAppear(animated)
         self.forwardSideListAppearance(.didAppear, animated: animated)
         self.prewarmSideListPanel()
+        // The chat's unread counters are on screen again: asked again if it was away.
+        self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: true)
         
         self.didAppear = true
         
@@ -8504,6 +8510,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         super.viewDidDisappear(animated)
         self.forwardSideListAppearance(.didDisappear, animated: animated)
         self.chatDisplayNode.companionIsVisible = false
+        // Covered by another screen or popped: its unread counters are not on screen.
+        self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: false)
     }
     
     override public func viewWillDisappear(_ animated: Bool) {

@@ -16,6 +16,15 @@ final class TruthRequestTests: XCTestCase {
         XCTAssertEqual(self.decode("updates.getDifference", Api.functions.updates.getDifference(flags: (1 << 0) | (1 << 2), pts: 3, ptsLimit: nil, ptsTotalLimit: 10000, date: 1, qts: 2, qtsLimit: 9)), .getDifference(pts: 3, ptsLimit: nil, ptsTotalLimit: 10000, date: 1, qts: 2))
     }
 
+    /// Unread counters read here (plan 2b): the reads of contents and the read-alls, a topic's with its `top_msg_id`.
+    func testDecodesTheCounterReads() {
+        XCTAssertEqual(self.decode("messages.readMessageContents", Api.functions.messages.readMessageContents(id: [5, 7])), .readMessageContents(ids: [5, 7]))
+        XCTAssertEqual(self.decode("channels.readMessageContents", Api.functions.channels.readMessageContents(channel: .inputChannel(.init(channelId: 300, accessHash: 1)), id: [9])), .channelsReadMessageContents(channelId: 300, ids: [9]))
+        XCTAssertEqual(self.decode("messages.readMentions", Api.functions.messages.readMentions(flags: 1 << 0, peer: .inputPeerChannel(.init(channelId: 305, accessHash: 1)), topMsgId: 3)), .readMentions(peer: .channel(305), topMsgId: 3))
+        XCTAssertEqual(self.decode("messages.readReactions", Api.functions.messages.readReactions(flags: 0, peer: .inputPeerChat(.init(chatId: 801)), topMsgId: nil, savedPeerId: nil)), .readReactions(peer: .chat(801), topMsgId: nil))
+        XCTAssertEqual(self.decode("messages.readPollVotes", Api.functions.messages.readPollVotes(flags: 0, peer: .inputPeerUser(.init(userId: 201, accessHash: 1)), topMsgId: nil)), .readPollVotes(peer: .user(201), topMsgId: nil))
+    }
+
     func testDecodesGetChannelDifference() {
         let request = Api.functions.updates.getChannelDifference(flags: 0, channel: .inputChannel(.init(channelId: 300, accessHash: 1)), filter: .channelMessagesFilterEmpty, pts: 40, limit: 100)
         XCTAssertEqual(self.decode("updates.getChannelDifference", request), .getChannelDifference(channelId: 300, pts: 40, limit: 100))

@@ -1512,6 +1512,42 @@ public final class AccountStateManager {
         }
     }
 
+    /// On the core path, the counter keys on screen in `context` (`AccountViewTracker.updateVisibleMessageCounters`): the
+    /// counters machine asks them as they come on screen and again while they are unconfirmed (unread counters plan 3).
+    func showMessageCounters(context: Int, keys: Set<MessageCounterKey>) {
+        self.impl.with { impl in
+            impl.core?.showMessageCounters(context: context, keys: keys)
+        }
+    }
+
+    /// On the core path, the read-alls of `kind` the log holds now (`managedSynchronizeMarkAllUnseen…Operations`), each
+    /// with the version its read left on the key: the counters machine sends each once the key's running one ended and
+    /// acknowledges it in its commit (unread counters plan 3, Task 10).
+    func showStoredReadAlls(kind: MessageCounterKind, stored: [MessageCounterKey: MessageCounterStoredReadAll]) {
+        self.impl.with { impl in
+            impl.core?.showStoredReadAlls(kind: kind, stored: stored)
+        }
+    }
+
+    /// On the core path, a jump's fill of `key`'s `range` (its lowest hole) through the counters machine: completes once
+    /// a fill of the key ends (immediately without a core).
+    func fillMessageCounter(key: MessageCounterKey, range: ClosedRange<Int32>) -> Signal<Void, NoError> {
+        return Signal { subscriber in
+            self.impl.with { impl in
+                let done = {
+                    subscriber.putNext(Void())
+                    subscriber.putCompletion()
+                }
+                if let core = impl.core {
+                    core.fillMessageCounter(key: key, range: range, completion: done)
+                } else {
+                    done()
+                }
+            }
+            return EmptyDisposable
+        }
+    }
+
     /// On the core path, an operation log's entries as they stand, and the loop's request code (`syncCoreOutboxLoop`):
     /// the outbox's machine runs them, at most three at once (M6b).
     func showOutboxEntries(tag: SyncCoreOutboxTag, entries: [SyncCoreOutboxStoredEntry], flush: Bool, runner: SyncCoreOutboxRunner) {

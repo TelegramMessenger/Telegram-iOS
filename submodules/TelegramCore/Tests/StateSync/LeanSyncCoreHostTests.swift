@@ -848,6 +848,25 @@ final class LeanSyncCoreHostTests: StateSyncTestCase {
         XCTAssertNil(self.fixture.accountState()?.state)
     }
 
+    /// Unread counters plan 3: a counter key shown before the first state is not asked (the counters machine starts with
+    /// the others, at the first state).
+    func testNoCounterIsAskedBeforeTheFirstState() {
+        self.fixture.seedAccount(state: nil)
+        self.scriptFirstLaunch(page: nil)
+        self.makeStateManager()
+        self.fixture.resetStateManager()
+        let user = self.seedUserChat(200)
+        self.stateManager.showMessageCounters(context: 1, keys: [MessageCounterKey(peerId: user, threadId: nil, kind: .mention)])
+        XCTAssertTrue(self.server.waitForRequest(Name.getDialogs))
+        self.managerQueueRoundTrip()
+        Thread.sleep(forTimeInterval: 1.2)
+        self.managerQueueRoundTrip()
+
+        let names = self.server.requestNames
+        XCTAssertFalse(names.contains("messages.getPeerDialogs"), "a counter was asked before the first state: \(names)")
+        XCTAssertNil(self.fixture.accountState()?.state)
+    }
+
     /// M8a: once the first launch's write stores a state the other machines start, and the hole below page one, which
     /// the view now shows, is requested.
     func testTheShownHoleIsFilledOnceTheOthersStart() {

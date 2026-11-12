@@ -1355,6 +1355,8 @@ public final class ChatListNode: ListViewImpl {
     }
     
     private var currentLocation: ChatListNodeLocation?
+    /// This node's context in the view tracker's on-screen counter keys (its visible rows are confirmed).
+    private lazy var messageCounterContext: Int = ObjectIdentifier(self).hashValue
     public private(set) var chatListFilter: ChatListFilter? {
         didSet {
             self.chatListFilterValue.set(.single(self.chatListFilter))
@@ -2813,6 +2815,8 @@ public final class ChatListNode: ListViewImpl {
                 
                 var refreshStoryPeerIds: [EnginePeer.Id] = []
                 var isHiddenItemVisible = false
+                // Each visible row's counters: the chat's, or a topic row's thread's (confirmed while on screen).
+                var messageCounterThreads: [(peerId: EnginePeer.Id, threadId: Int64?)] = []
                 if let range = range.visibleRange {
                     let entryCount = chatListView.filteredEntries.count
                     for i in max(0, range.firstIndex - 1) ..< range.lastIndex {
@@ -2831,7 +2835,13 @@ public final class ChatListNode: ListViewImpl {
                                 if let peer = peerEntry.peer.chatMainPeer, !peerEntry.isContact, case let .user(user) = peer {
                                     refreshStoryPeerIds.append(user.id)
                                 }
-                            
+
+                                var counterThreadId: Int64?
+                                if case let .forum(_, _, threadId, _, _) = peerEntry.index {
+                                    counterThreadId = threadId
+                                }
+                                messageCounterThreads.append((peerEntry.peer.peerId, counterThreadId))
+
                                 break
                             case .GroupReferenceEntry:
                                 isHiddenItemVisible = true
@@ -2850,6 +2860,7 @@ public final class ChatListNode: ListViewImpl {
                 if !refreshStoryPeerIds.isEmpty {
                     strongSelf.context.account.viewTracker.refreshStoryStatsForPeerIds(peerIds: refreshStoryPeerIds)
                 }
+                strongSelf.context.account.viewTracker.updateVisibleMessageCounters(context: strongSelf.messageCounterContext, threads: messageCounterThreads)
             }
         }
         
@@ -3306,7 +3317,20 @@ public final class ChatListNode: ListViewImpl {
         self.view.addGestureRecognizer(selectionRecognizer)
     }
     
+    // The rows' unread counters are on screen while the list is in a window: a screen pushed over it, another tab or a
+    // sheet that replaces it removes it from the hierarchy (asked again when it comes back).
+    override public func didEnterHierarchy() {
+        super.didEnterHierarchy()
+        self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: true)
+    }
+
+    override public func didExitHierarchy() {
+        super.didExitHierarchy()
+        self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: false)
+    }
+
     deinit {
+        self.context.account.viewTracker.endMessageCounterContext(context: self.messageCounterContext)
         self.chatListDisposable.dispose()
         self.activityStatusesDisposable?.dispose()
         self.updatedFilterDisposable.dispose()
@@ -4303,7 +4327,7 @@ private func statusStringForPeerType(accountPeerId: EnginePeer.Id, strings: Pres
         let result = NSMutableAttributedString(string: "")
         for case let .filter(_, title, _, data) in chatListFilters {
             let predicate = chatListFilterPredicate(filter: data, accountPeerId: accountPeerId)
-            if predicate.includes(peer: peer._asPeer(), groupId: .root, isRemovedFromTotalUnreadCount: isMuted, isUnread: isUnread, isContact: isContact, messageTagSummaryResult: hasUnseenMentions) {
+            if predicate.includes(peer: peer._asPeer(), groupId: .root, isRemovedFromTotalUnreadCount: isMuted, isUnread: isUnread, isContact: isContact, messageCounterResult: hasUnseenMentions) {
                 if result.length != 0 {
                     result.append(NSAttributedString(string: ", "))
                 }
@@ -4433,7 +4457,7 @@ func chatListItemTags(location: ChatListControllerLocation, accountPeerId: Engin
     for case let .filter(id, title, _, data) in chatListFilters {
         if data.color != nil {
             let predicate = chatListFilterPredicate(filter: data, accountPeerId: accountPeerId)
-            if predicate.pinnedPeerIds.contains(peer.id) || predicate.includes(peer: peer._asPeer(), groupId: .root, isRemovedFromTotalUnreadCount: isMuted, isUnread: isUnread, isContact: isContact, messageTagSummaryResult: hasUnseenMentions) {
+            if predicate.pinnedPeerIds.contains(peer.id) || predicate.includes(peer: peer._asPeer(), groupId: .root, isRemovedFromTotalUnreadCount: isMuted, isUnread: isUnread, isContact: isContact, messageCounterResult: hasUnseenMentions) {
                 result.append(ChatListItemContent.Tag(
                     id: id,
                     title: title,
