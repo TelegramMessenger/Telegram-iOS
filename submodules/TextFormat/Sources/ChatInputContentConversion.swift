@@ -298,6 +298,121 @@ public func entityPreservingFallbackAttributedString(
     return result
 }
 
+/// `content` reduced to what a media caption can hold, text + message entities, keeping all of its text: a
+/// heading becomes a plain line, a list item a line starting with its marker, a table row a line of
+/// tab-separated cells, a detail block its title's line and then its content, a pull quote or a quote with an
+/// author a quote followed by the author's line, a quote nested in a quote part of the outer one, a formula
+/// its source and a media block its caption. Buttons are removed: a pill's label is not document text and
+/// has no entity form, and a line that held only buttons leaves no empty line behind. The result is
+/// entity-expressible (`chatComposerEditRoute`). `entityPreservingFallbackAttributedString` above, the premium
+/// "Send Without Formatting", is the older flattener of the same content and keeps less: no empty lines, no list
+/// markers.
+public func chatInputContentForMediaCaption(_ content: ChatInputContent) -> ChatInputContent {
+    var orderedCounters: [Int32: Int] = [:]
+
+    func captionRuns(_ runs: [ChatInputRun]) -> [ChatInputRun] {
+        return runs.compactMap { run -> ChatInputRun? in
+            if case .button = run.attributes.entity {
+                return nil
+            }
+            var run = run
+            if let formula = run.attributes.formula {
+                run.text = formula
+                run.attributes.formula = nil
+            }
+            return run
+        }
+    }
+
+    func isEmptyText(_ runs: [ChatInputRun]) -> Bool {
+        return runs.allSatisfy { $0.text.isEmpty }
+    }
+
+    func line(_ runs: [ChatInputRun]) -> ChatInputBlock {
+        return .paragraph(ChatInputParagraph(runs: runs))
+    }
+
+    func flatten(_ content: ChatInputContent, inQuote: Bool) -> [ChatInputBlock] {
+        var blocks: [ChatInputBlock] = []
+
+        func appendLineIfNotEmpty(_ runs: [ChatInputRun]) {
+            let runs = captionRuns(runs)
+            if !isEmptyText(runs) {
+                blocks.append(line(runs))
+            }
+        }
+
+        for block in content.blocks {
+            switch block {
+            case let .paragraph(paragraph):
+                var runs = captionRuns(paragraph.runs)
+                if isEmptyText(runs) && !isEmptyText(paragraph.runs) {
+                    continue
+                }
+                if let list = paragraph.list {
+                    runs.insert(ChatInputRun(text: listMarkerText(for: list, counters: &orderedCounters)), at: 0)
+                } else {
+                    // A non-list paragraph ends any ordered run, as in `attributedString(from:renderListMarkers:)`.
+                    orderedCounters.removeAll()
+                }
+                blocks.append(line(runs))
+            case let .code(code):
+                let runs = captionRuns(code.runs)
+                if isEmptyText(runs) && !isEmptyText(code.runs) {
+                    continue
+                }
+                if inQuote {
+                    blocks.append(line(runs))
+                } else {
+                    blocks.append(.code(ChatInputCode(language: code.language, runs: runs)))
+                }
+            case let .pullQuote(pullQuote):
+                if inQuote {
+                    appendLineIfNotEmpty(pullQuote.runs)
+                } else {
+                    let runs = captionRuns(pullQuote.runs)
+                    if !isEmptyText(runs) {
+                        blocks.append(.blockQuote(ChatInputBlockQuote(content: ChatInputContent(blocks: [line(runs)]), collapsed: false)))
+                    }
+                }
+                appendLineIfNotEmpty(pullQuote.author)
+            case let .blockQuote(blockQuote):
+                let quoted = flatten(blockQuote.content, inQuote: true)
+                if inQuote {
+                    blocks.append(contentsOf: quoted)
+                } else if !quoted.isEmpty {
+                    blocks.append(.blockQuote(ChatInputBlockQuote(content: ChatInputContent(blocks: quoted), collapsed: blockQuote.collapsed)))
+                }
+                appendLineIfNotEmpty(blockQuote.author)
+            case let .details(details):
+                appendLineIfNotEmpty(details.title)
+                blocks.append(contentsOf: flatten(details.content, inQuote: inQuote))
+            case let .media(media):
+                appendLineIfNotEmpty(media.caption)
+            case let .table(table):
+                for row in table.rows {
+                    if row.cells.allSatisfy({ isEmptyText(captionRuns($0.runs)) }) {
+                        continue
+                    }
+                    var runs: [ChatInputRun] = []
+                    for i in 0 ..< row.cells.count {
+                        if i != 0 {
+                            runs.append(ChatInputRun(text: "\t"))
+                        }
+                        runs.append(contentsOf: row.cells[i].runs)
+                    }
+                    appendLineIfNotEmpty(runs)
+                }
+            case .buttonRow:
+                break
+            }
+        }
+        return blocks
+    }
+
+    return ChatInputContent(schemaVersion: content.schemaVersion, blocks: flatten(content, inQuote: false))
+}
+
 /// NSAttributedString → ChatInputContent (two-pass: carve non-paragraph block regions — code, EXPANDED quotes,
 /// collapsed blockQuotes — via `enumerateAttribute`, fill gaps with paragraphs, consuming one separator "\n"
 /// per boundary — mirrors `ComposerDocumentBridge.document(from:)`).

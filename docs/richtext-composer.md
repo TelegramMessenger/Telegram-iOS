@@ -100,6 +100,15 @@ narrows this: with `.quotesRequireRichContent`, any `.blockQuote` is treated as 
 so quote-bearing content routes onto the rich path even though entities could represent it (opted into by the
 send-options preview and the attachment-menu rich-editor send — see §5).
 
+**A media caption is never a rich message.** `messages.sendMedia` has no `rich_message`, and Telegram Android offers
+rich blocks only when editing a message that is already rich. Editing a photo's caption into a rich message, with an
+empty text, left the photo with no caption at all (issue #236). So an edit takes `chatComposerEditRoute`: while a media
+message's caption is edited (`ChatEditInterfaceMessageState.content == .media`) the composer offers no expand button,
+and content only a rich message can carry (a pasted heading or list, an AI result) brings up "Remove Formatting?".
+Its "Save Without Formatting" saves `chatInputContentForMediaCaption(_:)`, which keeps every line of text and drops
+only buttons (`MediaCaptionEditRouteTests`). A text message (no media, or only a link preview) is still edited into
+a rich message.
+
 A **collapsed quote** follows the same rule. One of flat text sends as text + `.BlockQuote(isCollapsed: true)`,
 which keeps the fold at any line count, and collapsing it does not latch the dual-field composer to the native
 editor (`ChatTextInputPanelNode.desiredUseNative` latches on `!isEntityExpressible()`). Loaded back from its

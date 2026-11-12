@@ -4300,7 +4300,7 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             )
         }
         
-        let isExpandInputEnabled = self.enableRichTextInput && self.isAIEnabled
+        let isExpandInputEnabled = self.isExpandInputAvailable(interfaceState)
 
         if isExpandInputEnabled {
             let expandButton: (button: HighlightTrackingButton, icon: UIImageView)
@@ -6465,7 +6465,20 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             // The emoji button and the mic share the text's row.
             return 80.0
         }
-        return (self.enableRichTextInput && self.isAIEnabled) ? 44.0 : 0.0
+        return self.isExpandInputAvailable(self.presentationInterfaceState) ? 44.0 : 0.0
+    }
+
+    /// Whether the field offers the expanded rich editor. Not while a media message's caption is edited: a caption
+    /// is text + entities only, and, as in Telegram Android, the editor of rich blocks is not offered for it
+    /// (issue #236; the edit itself never saves a caption as a rich message, `chatComposerEditRoute`).
+    private func isExpandInputAvailable(_ interfaceState: ChatPresentationInterfaceState?) -> Bool {
+        guard self.enableRichTextInput && self.isAIEnabled else {
+            return false
+        }
+        if case .media = interfaceState?.editMessageState?.content {
+            return false
+        }
+        return true
     }
     
     private func resolveIsAgentCollapsed(_ interfaceState: ChatPresentationInterfaceState) -> Bool {
