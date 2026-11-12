@@ -737,10 +737,10 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         frameRateScrollRangeRequests = nil
         let window = self.view.window
         let frameRateRequest = SharedDisplayLinkDriver.shared.frameRateRequest ?? "nothing yet"
-        let activeLinks = self.decelerationActiveLinks ?? SharedDisplayLinkDriver.shared.activeLinksDescription
+        let activeLinks = self.decelerationActiveLinks.flatMap { "as it decelerated \($0)" } ?? "at the end \(SharedDisplayLinkDriver.shared.activeLinksDescription)"
         self.decelerationActiveLinks = nil
         let timers = frameRateRunningTimers
-        frameRateLog("\(name) scroll: drag \(dragFrameIntervals); deceleration \(decelerationFrameIntervals.flatMap { "\($0)" } ?? "none"); deceleration scroll \(decelerationScrollIntervals.flatMap { "\($0)" } ?? "none"); range requests \(rangeRequests); shared links as it decelerated \(activeLinks); fixed timers \(timers); \(frameRateScreensDescription(window: window)); gate: \(FrameRateGate.current); shared link requests \(frameRateRequest); low power \(ProcessInfo.processInfo.isLowPowerModeEnabled), thermal state \(ProcessInfo.processInfo.thermalState.rawValue)")
+        frameRateLog("\(name) scroll: drag \(dragFrameIntervals); deceleration \(decelerationFrameIntervals.flatMap { "\($0)" } ?? "none"); deceleration scroll \(decelerationScrollIntervals.flatMap { "\($0)" } ?? "none"); range requests \(rangeRequests); shared links \(activeLinks); fixed timers \(timers); \(frameRateScreensDescription(window: window)); gate: \(FrameRateGate.current); shared link requests \(frameRateRequest); low power \(ProcessInfo.processInfo.isLowPowerModeEnabled), thermal state \(ProcessInfo.processInfo.thermalState.rawValue)")
     }
     
     private func setNeedsAnimations() {
@@ -2907,6 +2907,18 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     }
     
     private func replayOperations(animated: Bool, animateAlpha: Bool, animateCrossfade: Bool, animateFullTransition: Bool, customAnimationTransition: ControlledTransition?, synchronous: Bool, synchronousLoads: Bool, animateTopItemVerticalOrigin: Bool, operations: [ListViewStateOperation], requestItemInsertionAnimationsIndices: Set<Int>, scrollToItem originalScrollToItem: ListViewScrollToItem?, additionalScrollDistance: CGFloat, updateSizeAndInsets: ListViewUpdateSizeAndInsets?, stationaryItemIndex: Int?, updateOpaqueState: Any?, forceInvertOffsetDirection: Bool = false, completion: () -> Void) {
+        // A logged scroll times the main-thread apply of its transactions (`FrameRateLog`, #241).
+        let applyStart: Double? = self.dragFrameIntervals != nil ? CACurrentMediaTime() : nil
+        defer {
+            if let applyStart {
+                let apply = CACurrentMediaTime() - applyStart
+                if self.decelerationScrollIntervals != nil {
+                    self.decelerationScrollIntervals?.addApply(apply)
+                } else {
+                    self.dragFrameIntervals?.addApply(apply)
+                }
+            }
+        }
         var scrollToItem: ListViewScrollToItem?
         var isExperimentalSnapToScrollToItem = false
         if let originalScrollToItem = originalScrollToItem {

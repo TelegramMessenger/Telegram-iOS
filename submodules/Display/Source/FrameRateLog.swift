@@ -42,6 +42,7 @@ struct ScrollFrameIntervals: CustomStringConvertible {
     private var callbackLateness: (max: Double, slow: Int)?
     private var callbackLatenessValues: [Double] = []
     private var work: (max: Double, slow: Int)?
+    private var apply: (max: Double, slow: Int)?
     private static let slowWork = 0.004
     private var lastTimestamp: Double?
 
@@ -90,9 +91,16 @@ struct ScrollFrameIntervals: CustomStringConvertible {
         }
     }
 
-    /// How long a scroll update's own work took (`ListView`'s layout of the moved items).
+    /// How long a scroll update's synchronous work took (`ListView.scrollViewDidScroll`). Rows that come into view are
+    /// laid out off the main thread and applied later (`addApply`).
     mutating func addWork(_ value: Double) {
         self.work = ScrollFrameIntervals.adding(value, threshold: ScrollFrameIntervals.slowWork, to: self.work)
+    }
+
+    /// How long one main-thread apply of a list transaction took (`ListView.replayOperations`): rows inserted, laid out
+    /// and removed as the scroll moves them in and out.
+    mutating func addApply(_ value: Double) {
+        self.apply = ScrollFrameIntervals.adding(value, threshold: ScrollFrameIntervals.slowWork, to: self.apply)
     }
 
     private static func adding(_ value: Double, threshold: Double, to current: (max: Double, slow: Int)?) -> (max: Double, slow: Int) {
@@ -109,7 +117,7 @@ struct ScrollFrameIntervals: CustomStringConvertible {
 
     var description: String {
         let nominal = "nominal=\(ScrollFrameIntervals.milliseconds(self.nominalFrameDuration))"
-        let updates = (self.scrollUpdates.flatMap { " scroll updates=\($0)" } ?? "") + ScrollFrameIntervals.durationsDescription("late", threshold: 0.0, self.callbackLateness, values: self.callbackLatenessValues) + ScrollFrameIntervals.durationsDescription("work", threshold: ScrollFrameIntervals.slowWork, self.work)
+        let updates = (self.scrollUpdates.flatMap { " scroll updates=\($0)" } ?? "") + ScrollFrameIntervals.durationsDescription("late", threshold: 0.0, self.callbackLateness, values: self.callbackLatenessValues) + ScrollFrameIntervals.durationsDescription("didScroll work", threshold: ScrollFrameIntervals.slowWork, self.work) + ScrollFrameIntervals.durationsDescription("apply", threshold: ScrollFrameIntervals.slowWork, self.apply)
         if self.count == 0 {
             return "intervals=0 \(nominal)\(updates)"
         }
@@ -204,12 +212,15 @@ private(set) var frameRateRunningTimers = FrameRateTimers()
 
 /// Notes a frame-rate range an animation or link asks for, while a chat-list scroll is being logged.
 public func frameRateLogRangeRequest(source: String, minimum: Float, maximum: Float, preferred: Float?) {
-    if frameRateScrollRangeRequests != nil {
+    if frameRateScrollRangeRequests != nil && Thread.isMainThread {
         frameRateScrollRangeRequests?.note(source: source, minimum: minimum, maximum: maximum, preferred: preferred)
     }
 }
 
 /// Notes a fixed-rate timer starting or stopping, for each logged scroll to name the ones running.
 public func frameRateLogTimer(name: String, isRunning: Bool) {
+    guard Thread.isMainThread else {
+        return
+    }
     frameRateRunningTimers.update(name: name, isRunning: isRunning)
 }

@@ -13,7 +13,10 @@ final class FrameRateActivityTests: XCTestCase {
         summary.addWork(0.002)
         summary.addWork(0.009)
         summary.addWork(0.005)
-        XCTAssertEqual(summary.description, "intervals=0 nominal=8.3ms late median=-1.0ms max=2.0ms >0ms=1 work max=9.0ms >4ms=2")
+        // The main-thread apply of rows laid out off the main thread, which the scroll update itself only queues.
+        summary.addApply(0.012)
+        summary.addApply(0.001)
+        XCTAssertEqual(summary.description, "intervals=0 nominal=8.3ms late median=-1.0ms max=2.0ms >0ms=1 didScroll work max=9.0ms >4ms=2 apply max=12.0ms >4ms=1")
     }
 
     func test_callbacksThatAreAllEarlyNameHowCloseTheyCame() {
