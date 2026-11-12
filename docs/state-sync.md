@@ -1556,14 +1556,20 @@ TelegramCore's, the same on both paths:
   screen context's keys (`updateVisibleMessageCounters`: the chat list's visible rows, the open chat or forum topic)
   count while the context is shown (`updateMessageCounterContextShown`: a chat list while its node is in a window, which
   a pushed screen, another tab or a replacing sheet takes it out of; a chat between viewDidAppear and viewDidDisappear;
-  a context starts shown) and the app is in the foreground (`Account.applicationInForeground`, ignored until it first
-  reports true: extensions never set it). A context away for 1 s leaves; one back sooner asks nothing (a cancelled back
-  swipe). A deallocated screen ends its context (`endMessageCounterContext`). When a getDifference cycle ends
-  (`isUpdating` true→false: a gap, a session reset, an account reset; never on a timer), the contexts on screen since
-  more than 5 s before it began are hidden and shown again, so their keys are asked again on both paths: pushes without
-  a pts lost in the break are repaired, and so are the keys an account reset's page did not list (of contexts on screen
-  since before its cycle; a key another context brought on screen meanwhile stays asked). A context shown during
-  the cycle or just before it (a foreground) was asked after the break already.
+  a context starts hidden, so one that never appears asks nothing) and the app is in the foreground
+  (`Account.applicationInForeground`, ignored until it first reports true: extensions never set it). A context comes on
+  screen once it has stayed 1 s and leaves once it has been away 1.5 s (longer, so a screen replacing another, a pushed
+  chat over its list, routes the keys they share before the other's leave), so a screen back for less (a cancelled back
+  swipe) or away for less asks nothing; keys a shown screen changes (a scroll) go at once. The ask only corrects a count the
+  screen already shows, so its delay is not seen. A deallocated screen ends its context (`endMessageCounterContext`).
+  A show while the connection is down (`Network.connectionStatus` neither online nor updating) is asked when it is back,
+  and counts as asked then. When a getDifference cycle ends (`isUpdating` true→false: a gap, a session reset, an account
+  reset; never on a timer) and a context on screen was asked more than 5 s before it began, every context on screen is
+  hidden and shown again, so every key on screen is asked again on both paths, in one batch: pushes without a pts lost
+  in the break are repaired. When every context on screen came during the cycle or just before it (a foreground, a
+  connection back), it was asked after the break already. A key a confirmation cannot address (a chat with no stored
+  peer, a topic of a peer that is no forum or a monoforum) ends as a definite error's keys do: neither path asks it
+  until it comes on screen again.
 - **The drift log**: a confirmation's answer that contradicts a confirmed key (no read pending) is logged as
   `MessageCounterDrift` with the answer's pts and the store's (`messageCounterDrift`, read before the answer's top
   messages are stored): drift the index did not see, unless the answer is ahead of the store (a pts-carrying update

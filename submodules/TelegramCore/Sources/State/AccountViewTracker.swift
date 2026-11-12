@@ -466,8 +466,10 @@ public final class AccountViewTracker {
         self.messageCounterConfirmations = MessageCounterConfirmations(queue: self.queue, postbox: account.postbox, network: account.network, accountPeerId: account.peerId)
         let confirmations = self.messageCounterConfirmations
         let stateManager = account.stateManager
-        // A screen away for a second is gone; a context asked within 5 s before a cycle began is not asked again at its end.
-        let messageCounterScreens = MessageCounterScreens(queue: self.queue, hideDelay: 1.0, recentlyAsked: 5.0, route: { context, keys in
+        // A screen counts once it stayed a second and is gone once away 1.5 s (longer, so a screen replacing another, a
+        // pushed chat, routes the keys they share before the other's leave); a context asked within 5 s before a cycle
+        // began is not asked again at its end.
+        let messageCounterScreens = MessageCounterScreens(queue: self.queue, hideDelay: 1.5, showDelay: 1.0, recentlyAsked: 5.0, route: { context, keys in
             routeVisibleMessageCounters(stateManager: stateManager, context: context, keys: keys, registry: { context, keys in
                 confirmations.update(context: context, keys: keys)
             })
@@ -494,6 +496,18 @@ public final class AccountViewTracker {
         }))
         self.messageCounterScreensDisposable.add(account.stateManager.isUpdating.start(next: { isUpdating in
             messageCounterScreens.setUpdating(isUpdating)
+        }))
+        self.messageCounterScreensDisposable.add((account.network.connectionStatus
+        |> map { status -> Bool in
+            switch status {
+            case .online, .updating:
+                return true
+            case .connecting, .waitingForNetwork:
+                return false
+            }
+        }
+        |> distinctUntilChanged).start(next: { isOnline in
+            messageCounterScreens.setOnline(isOnline)
         }))
     }
 

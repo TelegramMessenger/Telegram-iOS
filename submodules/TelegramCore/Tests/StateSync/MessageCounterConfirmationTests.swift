@@ -63,6 +63,37 @@ final class MessageCounterConfirmationTests: StateSyncTestCase {
 
     /// A chat key no answer has set comes on screen: one `getPeerDialogs` for its chat, whose count sets it, confirmed,
     /// under one hole up to the dialog's top.
+    /// Batch 6: a chat key the request half cannot address (no stored peer) ends, as a definite error's keys do, so
+    /// neither path asks it again until it comes on screen again (the core path asked it once and never again, the old
+    /// path again on every backoff step).
+    func testAChatKeyItCannotAddressEnds() {
+        let key = MessageCounterKey(peerId: StateSyncFixture.userPeerId(4040), threadId: nil, kind: .mention)
+
+        let result = self.fixture.wait(requestMessageCounterConfirmation(postbox: self.fixture.postbox, network: self.network, keys: [key], mode: .once)) ?? nil
+
+        guard case let .answered(answers, ended)? = result else {
+            XCTFail("no answer")
+            return
+        }
+        XCTAssertTrue(answers.isEmpty)
+        XCTAssertEqual(ended, [key])
+    }
+
+    /// Batch 6: topic keys of a channel that is no forum (a monoforum's are not asked either) end too.
+    func testTopicKeysItCannotAddressEnd() {
+        let channel = self.seedChannel(7070, pts: 50, storedMessageId: nil)
+        let key = MessageCounterKey(peerId: channel, threadId: 3, kind: .mention)
+
+        let result = self.fixture.wait(requestMessageCounterConfirmation(postbox: self.fixture.postbox, network: self.network, keys: [key], mode: .once)) ?? nil
+
+        guard case let .answered(answers, ended)? = result else {
+            XCTFail("no answer")
+            return
+        }
+        XCTAssertTrue(answers.isEmpty)
+        XCTAssertEqual(ended, [key])
+    }
+
     func testAKeyComingOnScreenIsConfirmed() {
         self.launchIdle()
         let user = self.seedUserChat(200)
