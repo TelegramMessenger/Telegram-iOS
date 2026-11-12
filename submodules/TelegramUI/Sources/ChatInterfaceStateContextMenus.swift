@@ -240,14 +240,15 @@ func canReplyInChat(_ chatPresentationInterfaceState: ChatPresentationInterfaceS
     return canReply
 }
 
-private func canReplyToEphemeralMessage(_ message: EngineRawMessage) -> Bool {
+private func canReplyToEphemeralMessage(_ message: EngineRawMessage, accountPeerId: EnginePeer.Id) -> Bool {
     if message.id.namespace != Namespaces.Message.EphemeralLocal {
         return false
     }
     if !message.flags.contains(.Incoming) {
         return false
     }
-    return true
+    // The reply goes to the message's bot, which is unknown when it is not stored.
+    return ephemeralReplyBotPeerId(message, accountPeerId: accountPeerId) != nil
 }
 
 enum ChatMessageContextMenuActionColor {
@@ -759,7 +760,7 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
     let canSelect = !isAction && !hasEphemeralMessages
     
     let message = messages[0]
-    let isNonReplyableEphemeralMessage = Namespaces.Message.allEphemeral.contains(message.id.namespace) && !canReplyToEphemeralMessage(message)
+    let isNonReplyableEphemeralMessage = Namespaces.Message.allEphemeral.contains(message.id.namespace) && !canReplyToEphemeralMessage(message, accountPeerId: context.account.peerId)
     
     if case .peer = chatPresentationInterfaceState.chatLocation, let channel = chatPresentationInterfaceState.renderedPeer?.peer as? TelegramChannel, channel.isForumOrMonoForum {
         if message.threadId == nil {

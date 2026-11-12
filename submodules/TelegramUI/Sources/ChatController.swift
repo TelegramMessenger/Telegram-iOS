@@ -3952,6 +3952,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 if !message.flags.contains(.Incoming) {
                     return .none
                 }
+                // A reply to an EphemeralLocal message goes to its bot, which is unknown when it is not stored.
+                if message.id.namespace == Namespaces.Message.EphemeralLocal, let strongSelf = self, ephemeralReplyBotPeerId(message, accountPeerId: strongSelf.context.account.peerId) == nil {
+                    return .none
+                }
             } else {
                 if message.adAttribute != nil {
                     return .none
@@ -4634,6 +4638,13 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     }
                 }
                 if let messageId = message?.id, let message = self.chatDisplayNode.historyNode.messageInCurrentHistoryView(messageId)?._asMessage() ?? message {
+                    // A quote is a reply, and a reply to an EphemeralLocal message goes to its bot, which is unknown
+                    // when it is not stored. Every bubble that offers Quote comes here.
+                    if message.id.namespace == Namespaces.Message.EphemeralLocal, ephemeralReplyBotPeerId(message, accountPeerId: self.context.account.peerId) == nil {
+                        completion(nil)
+                        return
+                    }
+
                     var quoteData: EngineMessageReplyQuote?
 
                     if message.richText != nil {
