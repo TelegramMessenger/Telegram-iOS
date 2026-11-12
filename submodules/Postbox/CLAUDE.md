@@ -108,11 +108,15 @@ holes (id ranges of unknown membership) and `MessageCounterStats` (count, known 
 - **The views carry the stats** of the kinds they ask for (`ChatListEntrySummaryComponents.counterKinds`): a chat list
   row its chat's keys, a thread index item its thread's (`messageCounters`); a folder's counter test
   (`ChatListFilterPredicate.messageCounterKind`) reads the chat's key and is re-checked on a stats change alone.
-- **The old unseen-tag summaries are converted once** (`MessageCounterConversion.swift`, metadata key 7, in the first
-  transaction at open; no `userVersion` bump, so an older build still opens the database): each summary of the seed's
+- **The old unseen-tag summaries are converted once** (`MessageCounterConversion.swift`, metadata key 7, in the main
+  app's first transaction at open: an extension opening the database first leaves it unconverted and unmarked, so the
+  conversion never runs within an extension's limits; no `userVersion` bump, so an older build still opens the
+  database): each summary of the seed's
   `legacyMessageCounterTags` becomes its key, unconfirmed, unless the key has stats or its chat or thread keeps no key
   of the kind (the seed's `messageCounterKeptKinds`: the old summaries had every thread, an ordinary reply thread keeps
-  none), its hole up to the summary's top or the chat's newest stored message; the tags leave the stored messages, and
+  none), its hole up to the summary's top or the chat's newest stored message, its count the summary's less the reads
+  here still pending on messages that carry its tag (`messageCounterPendingReads`; the old UI subtracted them); the
+  tags leave the stored messages, and
   the summaries, their tag-space holes and invalidations go. The bits stay retired.
 - Tests: `Tests/MessageCountersIndexTests.swift`, `MessageCountersMaintenanceTests.swift`, `ChatListViewCounterTests.swift`,
   `MessageCounterConversionTests.swift`,

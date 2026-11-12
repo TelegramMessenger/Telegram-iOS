@@ -41,6 +41,7 @@ func sendMessageCounterRequest<T>(_ request: Signal<T, MTRpcError>, mode: Messag
                 Logger.shared.log(logTag, "\(describe()): \(error.errorCode) \(error.errorDescription ?? ""), a definite answer")
                 return .single(.definite(error))
             }
+            Logger.shared.log(logTag, "\(describe()): \(error.errorCode) \(error.errorDescription ?? ""), transient (the machine backs off)")
             return .single(.transient(error))
         }
     }

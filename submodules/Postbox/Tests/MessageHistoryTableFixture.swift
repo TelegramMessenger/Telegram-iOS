@@ -175,7 +175,8 @@ final class MessageHistoryTableFixture {
                     return [.mention, .reaction, .pollVote]
                 }
                 return []
-            }
+            },
+            messageCounterPendingReads: [FixturePendingRead.consumeMention: .mention, FixturePendingRead.readReactionOrPollVote: [.reaction, .pollVote]]
         )
     }
 

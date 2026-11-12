@@ -138,6 +138,52 @@ final class MessageCounterConversionTests: XCTestCase {
     }
 
     /// Once marked, the database is not converted again: a summary written after stays a summary.
+    /// Only the main app converts: an extension that opens the database first (the notification extension, for a push
+    /// after the update and before the app runs) leaves the summaries, the keys and the mark to the app, so a large
+    /// account's conversion never runs within an extension's memory and time limits.
+    func testAnotherProcessLeavesTheDatabaseToTheApp() {
+        self.fixture.close()
+        self.fixture = PostboxFixture(name: "MessageCounterConversionTests", isMainProcess: false)
+        self.seedChat()
+        self.seedSummary(self.mentionTag, count: 2, maxId: 10)
+
+        let converted = self.fixture.transaction { transaction in
+            transaction.runLegacyMessageCounterConversion(asIfUnconverted: true)
+        }
+
+        XCTAssertEqual(converted, false, "unmarked, so the app's first open converts")
+        XCTAssertNil(self.stats(self.key(.mention)))
+        XCTAssertEqual(self.summary(self.mentionTag)?.count, 2)
+    }
+
+    /// A mention read here and not acknowledged kept its tag (the old build's local consume left the attribute
+    /// unconsumed, pending), so the summary still counted it and the old UI subtracted the pending reads: it comes off the
+    /// converted count, which otherwise shows one more until the key is confirmed.
+    func testAReadPendingAtTheConversionComesOffTheCount() {
+        self.seedChat(tagsOnFour: self.mentionTag)
+        self.seedSummary(self.mentionTag, count: 3, maxId: 5)
+        self.fixture.transaction { transaction in
+            transaction.setPendingMessageAction(type: FixturePendingRead.consumeMention, id: MessageId(peerId: self.chatId, namespace: self.namespace, id: 4), action: FixturePendingRead())
+        }
+
+        self.convert()
+
+        XCTAssertEqual(self.stats(self.key(.mention))?.count, 2)
+    }
+
+    /// A pending read whose message no longer carries the kind's tag was not in the summary's count: nothing comes off.
+    func testAPendingReadOfAnUntaggedMessageLeavesTheCount() {
+        self.seedChat()
+        self.seedSummary(self.reactionTag, count: 3, maxId: 5)
+        self.fixture.transaction { transaction in
+            transaction.setPendingMessageAction(type: FixturePendingRead.readReactionOrPollVote, id: MessageId(peerId: self.chatId, namespace: self.namespace, id: 4), action: FixturePendingRead())
+        }
+
+        self.convert()
+
+        XCTAssertEqual(self.stats(self.key(.reaction))?.count, 3)
+    }
+
     func testTheConversionRunsOnce() {
         self.seedChat()
         self.convert()

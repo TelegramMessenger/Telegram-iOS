@@ -1486,8 +1486,8 @@ Pinned: `ReadStateFixesTests`.
 
 The unread mention, reaction and poll-vote counters live in Postbox's own index (`MessageCountersIndex`, its rules in
 `submodules/Postbox/CLAUDE.md`); the design is `docs/superpowers/specs/2026-11-10-unread-counters-design.md`. No message
-tag stands for them (bits 5, 11 and 15 of `MessageTags` are retired; a database from before is converted once at open,
-`MessageCounterConversion.swift`, into the keys the chat or thread keeps). A key is a chat, a thread or none, and a kind. Every cloud chat keeps chat keys, a
+tag stands for them (bits 5, 11 and 15 of `MessageTags` are retired; a database from before is converted once at the
+main app's open, never an extension's, `MessageCounterConversion.swift`, into the keys the chat or thread keeps). A key is a chat, a thread or none, and a kind. Every cloud chat keeps chat keys, a
 forum topic thread keys of every kind, a monoforum thread reaction keys; secret chats, Saved Messages' threads and
 ordinary reply threads keep none (`serverMessageCounterKinds`, `Sources/State/MessageCounterWrites.swift`). The message
 table moves the keys on every store, update and removal, a message's kinds coming from the seed's `messageCounterKinds`
@@ -1533,7 +1533,8 @@ TelegramCore's, the same on both paths:
   the key's lowest hole from its bottom (its oldest, `add_offset` −limit: the next unseen is the lowest member), stored
   as a history fill's (`withResolvedAssociatedMessages`: a forum's unknown topics first); its ids are the members over
   what it covers (the whole hole for a short page, from the hole's bottom up to its highest id of the key for a full
-  one, nothing for a full one with no id of the key); its count confirms only when no hole of the key is left after it
+  one, nothing for a full one with no id of the key); its count (`messages.messagesSlice.count`: the chat's or topic's
+  total unread of the kind, whatever the page's bounds) confirms only when no hole of the key is left after it
   (plan 5: with one left, the server's count already counts a push in flight on an id the index knows outside the
   range, which would count again when applied), else the key keeps its count, which its next confirmation sets (the
   page's messages stored in its hole unconfirm it when they count); a page that raced a change of the key (a
@@ -2226,9 +2227,11 @@ Left for the optimization task; each checked in the current code except where ma
   next comes on screen or a getDifference cycle ends. A channel's own gap (its channel difference) asks nothing again.
   Nothing on the client bounds it but a time-to-live on confirmation or unconfirming on every such push, each a request
   cost; the drift log (`MessageCounterDrift`) decides whether either is worth it.
-- **Unread counters, the UI half of "on screen" is not checked on a device**: a chat list's context follows its node's
-  window (the navigation container and the tab bar remove a covered screen's node; split view keeps the list in the
-  window, as it is on screen), a chat's its viewDidAppear and viewDidDisappear.
+- **Unread counters, the UI half of "on screen" is checked on the simulator only**: a chat list's context follows its
+  node's window (the navigation container and the tab bar remove a covered screen's node; split view keeps the list in
+  the window, as it is on screen), a chat's its viewDidAppear and viewDidDisappear. On the simulator a launch asks the
+  list's keys, a pushed chat hides them after 1 s and the pop asks them again, and a background of more than 1 s hides
+  every context and the foreground asks again; not on a device, and not in split view.
 - Fixed: Q1, Q2, Q3, Q4, Q11, Q12, Q13, Q14, Q15, G1, G2, G4, G10, R1, R2, R6, C2, C3, C11.
 
 ## Changing state sync safely

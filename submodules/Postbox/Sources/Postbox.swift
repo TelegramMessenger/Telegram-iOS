@@ -1259,16 +1259,19 @@ public final class Transaction {
     // MARK: - Unread counters (`MessageCountersIndex`)
 
     /// The one-time counter conversion as the first transaction at open runs it (`convertLegacyMessageCountersIfNeeded`);
-    /// `asIfUnconverted` clears the database's mark first, as on one from before counters (tests).
-    func runLegacyMessageCounterConversion(asIfUnconverted: Bool) {
+    /// `asIfUnconverted` clears the database's mark first, as on one from before counters (tests). Whether the database
+    /// is marked converted after it.
+    @discardableResult
+    func runLegacyMessageCounterConversion(asIfUnconverted: Bool) -> Bool {
         assert(!self.disposed)
         guard let postbox = self.postbox else {
-            return
+            return false
         }
         if asIfUnconverted {
             postbox.metadataTable.setMessageCountersConverted(false)
         }
         convertLegacyMessageCountersIfNeeded(postbox: postbox, transaction: self)
+        return postbox.metadataTable.messageCountersConverted()
     }
 
     public func getMessageCounterStats(_ key: MessageCounterKey) -> MessageCounterStats? {
@@ -1928,6 +1931,8 @@ public func openPostbox(basePath: String, seedConfiguration: SeedConfiguration, 
 final class PostboxImpl {
     public let queue: Queue
     public let seedConfiguration: SeedConfiguration
+    /// Opened by the main app, not an extension: only it runs the one-time counter conversion.
+    let isMainProcess: Bool
     private let basePath: String
     let valueBox: SqliteValueBox
     private let tempDir: TempBoxDirectory?
@@ -2230,14 +2235,15 @@ final class PostboxImpl {
         self.currentAfterCommitActions.append(f)
     }
 
-    init(queue: Queue, basePath: String, seedConfiguration: SeedConfiguration, valueBox: SqliteValueBox, timestampForAbsoluteTimeBasedOperations: Int32, isTemporary: Bool, tempDir: TempBoxDirectory?, useCaches: Bool, isInTransaction: Atomic<Bool>) {
+    init(queue: Queue, basePath: String, seedConfiguration: SeedConfiguration, valueBox: SqliteValueBox, timestampForAbsoluteTimeBasedOperations: Int32, isMainProcess: Bool, isTemporary: Bool, tempDir: TempBoxDirectory?, useCaches: Bool, isInTransaction: Atomic<Bool>) {
         assert(queue.isCurrent())
-        
+
         let startTime = CFAbsoluteTimeGetCurrent()
-        
+
         self.queue = queue
         self.basePath = basePath
         self.seedConfiguration = seedConfiguration
+        self.isMainProcess = isMainProcess
         self.tempDir = tempDir
 
         self.valueBox = valueBox
@@ -5151,6 +5157,7 @@ public class Postbox {
                 seedConfiguration: seedConfiguration,
                 valueBox: valueBox,
                 timestampForAbsoluteTimeBasedOperations: timestampForAbsoluteTimeBasedOperations,
+                isMainProcess: isMainProcess,
                 isTemporary: isTemporary,
                 tempDir: tempDir,
                 useCaches: useCaches,
