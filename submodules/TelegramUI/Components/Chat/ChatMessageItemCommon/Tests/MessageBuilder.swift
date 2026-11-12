@@ -132,6 +132,7 @@ func makeForwardInfo(author: Peer?, authorSignature: String?, date: Int32, isImp
 /// behavior, not a builder artifact.
 func makeMessage(
     stableId: UInt32 = 1,
+    namespace: MessageId.Namespace = Namespaces.Message.Cloud,
     peer: Peer,
     author: Peer?,
     timestamp: Int32 = 1000,
@@ -160,7 +161,7 @@ func makeMessage(
     return Message(
         stableId: stableId,
         stableVersion: 0,
-        id: MessageId(peerId: peer.id, namespace: Namespaces.Message.Cloud, id: Int32(stableId)),
+        id: MessageId(peerId: peer.id, namespace: namespace, id: Int32(stableId)),
         globallyUniqueId: nil,
         groupingKey: nil,
         groupInfo: nil,
