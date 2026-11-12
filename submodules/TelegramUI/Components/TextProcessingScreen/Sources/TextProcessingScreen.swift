@@ -54,6 +54,7 @@ final class TextProcessingContentComponent: Component {
     let alwaysUsePeerId: EnginePeer.Id?
     let initialAlwaysUse: TextProcessingAlwaysUseSettings?
     let ignoredTranslationLanguages: [String]
+    let storedTranslationLanguage: String?
     let shouldDisplayStyleNotice: Bool
     let appliedPromptText: String?
     let copyCurrentResult: (() -> Void)?
@@ -76,6 +77,7 @@ final class TextProcessingContentComponent: Component {
         alwaysUsePeerId: EnginePeer.Id?,
         initialAlwaysUse: TextProcessingAlwaysUseSettings?,
         ignoredTranslationLanguages: [String],
+        storedTranslationLanguage: String?,
         shouldDisplayStyleNotice: Bool,
         appliedPromptText: String?,
         copyCurrentResult: (() -> Void)?,
@@ -97,6 +99,7 @@ final class TextProcessingContentComponent: Component {
         self.alwaysUsePeerId = alwaysUsePeerId
         self.initialAlwaysUse = initialAlwaysUse
         self.ignoredTranslationLanguages = ignoredTranslationLanguages
+        self.storedTranslationLanguage = storedTranslationLanguage
         self.shouldDisplayStyleNotice = shouldDisplayStyleNotice
         self.appliedPromptText = appliedPromptText
         self.copyCurrentResult = copyCurrentResult
@@ -991,7 +994,7 @@ final class TextProcessingContentComponent: Component {
                     styles: component.styles,
                     externalState: self.translateState,
                     inputText: component.inputText,
-                    mode: .translate(ignoredLanguages: component.ignoredTranslationLanguages),
+                    mode: .translate(ignoredLanguages: component.ignoredTranslationLanguages, storedLanguage: component.storedTranslationLanguage),
                     appliedPrompt: nil,
                     copyAction: component.copyCurrentResult,
                     displayLanguageSelectionMenu: component.displayLanguageSelectionMenu,
@@ -1544,6 +1547,7 @@ private final class TextProcessingSheetComponent: Component {
     let context: AccountContext
     let mode: TextProcessingScreen.Mode
     let ignoredTranslationLanguages: [String]
+    let storedTranslationLanguage: String?
     let initialStyles: [TextProcessingScreen.Style]
     let inputText: ComposedRichMessage
     let initialEditState: TextProcessingScreen.EditState?
@@ -1557,6 +1561,7 @@ private final class TextProcessingSheetComponent: Component {
         context: AccountContext,
         mode: TextProcessingScreen.Mode,
         ignoredTranslationLanguages: [String],
+        storedTranslationLanguage: String?,
         initialStyles: [TextProcessingScreen.Style],
         inputText: ComposedRichMessage,
         initialEditState: TextProcessingScreen.EditState?,
@@ -1569,6 +1574,7 @@ private final class TextProcessingSheetComponent: Component {
         self.context = context
         self.mode = mode
         self.ignoredTranslationLanguages = ignoredTranslationLanguages
+        self.storedTranslationLanguage = storedTranslationLanguage
         self.initialStyles = initialStyles
         self.inputText = inputText
         self.initialEditState = initialEditState
@@ -1998,6 +2004,7 @@ private final class TextProcessingSheetComponent: Component {
                         }(),
                         initialAlwaysUse: component.initialAlwaysUse,
                         ignoredTranslationLanguages: component.ignoredTranslationLanguages,
+                        storedTranslationLanguage: component.storedTranslationLanguage,
                         shouldDisplayStyleNotice: component.shouldDisplayStyleNotice,
                         appliedPromptText: self.appliedPromptText,
                         copyCurrentResult: component.copyCurrentResult != nil ? {
@@ -2013,7 +2020,21 @@ private final class TextProcessingSheetComponent: Component {
                             guard let self else {
                                 return
                             }
-                            self.languageSelectionMenuData = LanguageSelectionMenuData(sourceView: sourceView, currentLanguage: currentLanguage, currentStyle: currentStyle, displayStyle: displayStyle, completion: completion)
+                            var effectiveCompletion = completion
+                            if let component = self.component, component.mode.remembersTranslationLanguage {
+                                let accountManager = component.context.sharedContext.accountManager
+                                effectiveCompletion = { language, style in
+                                    completion(language, style)
+                                    // A style picked alone completes with the language shown, which may not be one picked.
+                                    if language == currentLanguage {
+                                        return
+                                    }
+                                    let _ = updateTranslationSettingsInteractively(accountManager: accountManager, { settings in
+                                        return settings.withUpdatedTranslateToLanguage(language)
+                                    }).startStandalone()
+                                }
+                            }
+                            self.languageSelectionMenuData = LanguageSelectionMenuData(sourceView: sourceView, currentLanguage: currentLanguage, currentStyle: currentStyle, displayStyle: displayStyle, completion: effectiveCompletion)
                             self.state?.updated(transition: .immediate)
                         },
                         newStyleAdded: { [weak self] style in
@@ -2626,6 +2647,7 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
                 context: context,
                 mode: mode,
                 ignoredTranslationLanguages: translationSettings.ignoredLanguages ?? [],
+                storedTranslationLanguage: mode.remembersTranslationLanguage ? translationSettings.translateToLanguage : nil,
                 initialStyles: styles,
                 inputText: inputText,
                 initialEditState: initialEditState,
@@ -3071,5 +3093,17 @@ private final class IncreaseLimitBadgeComponent: Component {
     
     func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
+    }
+}
+
+private extension TextProcessingScreenMode {
+    /// The read-only Translation sheet (a message, a bio, a caption): it opens with the language last picked in its "To"
+    /// menu (`TranslationSettings.translateToLanguage`) and stores a new pick. Translating text being written (the
+    /// composer's input, the editor's Translate tab) leaves that language alone: it is the reader's, not the recipient's.
+    var remembersTranslationLanguage: Bool {
+        if case let .translate(_, applyResult) = self {
+            return applyResult == nil
+        }
+        return false
     }
 }
