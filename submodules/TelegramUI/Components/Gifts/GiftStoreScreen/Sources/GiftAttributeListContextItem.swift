@@ -215,7 +215,8 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
     private var totalContentHeight: CGFloat = 0
     private var itemFrames: [AnyHashable: CGRect] = [:]
     
-    let needsPadding: Bool = false
+    // The menu's 10pt above the list when it comes first (no search field) and below it as the last item.
+    let needsPadding: Bool = true
     
     init(presentationData: PresentationData, item: GiftAttributeListContextItem, getController: @escaping () -> ContextControllerProtocol?, actionSelected: @escaping (ContextMenuActionResult) -> Void) {
         self.item = item
@@ -302,9 +303,8 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
         var yOffset: CGFloat = 0
         
         let defaultHeight: CGFloat = 42.0
-        // The standard menu's separator row and list padding (ContextControllerActionsStackNode).
+        // The standard menu's separator row (ContextControllerActionsStackNode).
         let separatorHeight: CGFloat = 20.0
-        let bottomInset: CGFloat = 10.0
         if self.searchQuery.isEmpty {
             let selectAllId = AnyHashable("selectAll")
             let height = self.itemHeights[selectAllId] ?? defaultHeight
@@ -334,7 +334,6 @@ private final class GiftAttributeListContextItemNode: ASDisplayNode, ContextMenu
             yOffset += height
         }
         
-        yOffset += bottomInset
         self.totalContentHeight = yOffset
 
         for (itemId, _, frame) in items {
