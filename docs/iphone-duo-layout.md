@@ -27,6 +27,11 @@ constants.
 | FR | folded, landscape-right | 678x466 | 0,84,0,0 | top-left 84x82 (table: 84x84) | left strip x 0..84, y 82..466 |
 | UP | unfolded, portrait | 669x951 | 82,0,0,0 | top-right 134x82 "status island" | no strip |
 | UL | unfolded, landscape | 951x669 | 0,0,0,84 | top-right 84x120 | right strip; width class **regular** although it is a phone |
+| SV | Split View pane beside UL's block | e.g. 468x669 | 0,0,0,84 (the system's) | the system's, else UL's 84x120 | right strip, so the tab bar stays vertical (#245); compact |
+
+A window that does not fill a screen is a Split View pane (`iPhoneDuoPaneReservedArea`): the pane that reaches the
+block's edge gets the system's side inset and block, the other pane neither. Split View cannot be driven on the
+simulator; a temporary override of the window's layout size to a 669pt-tall pane on the cover screen checks it.
 
 - FP has a **side** inset in **portrait**: code that assumes "portrait has no side insets" is the main hazard.
 - `UIScreen.main` is the cover screen even while unfolded; use `mainWindowScreenBounds` / `mainWindowScreen`
