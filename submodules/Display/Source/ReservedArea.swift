@@ -47,9 +47,10 @@ private func matchesSize(_ lhs: CGSize, _ rhs: CGSize) -> Bool {
 ///
 /// The table names the posture: which corner holds the block. Its sizes are what a layout gets only while the system's
 /// own report does not fit that posture (`iPhoneDuoReservedArea`), which happens for up to 0.6s after every rotation
-/// and fold. The screen is identified by the window's own size: only a window that fills a screen gets corners, and
-/// during an unfold the scene still reports the cover screen when `updateSize` runs. Anything else gets `.none`, which
-/// is safe because `safeInsets` already keeps content clear of the status corner along a full edge.
+/// and fold. The screen is identified by the window's own size: the table lists only windows that fill a screen, and
+/// during an unfold the scene still reports the cover screen when `updateSize` runs. Anything else gets `.none` here,
+/// which is safe because `safeInsets` already keeps content clear of the status corner along a full edge; a Split View
+/// pane's block is `iPhoneDuoPaneReservedArea`'s.
 func iPhoneDuoReservedCorners(windowSize: CGSize, orientation: UIInterfaceOrientation) -> ContainerViewLayoutCorners {
     // The size decides portrait vs landscape; the orientation only tells the two landscapes apart.
     // It can be stale (the window layout keeps the orientation of its last size change, and a
@@ -278,7 +279,9 @@ private func iPhoneDuoWindowFillsAScreen(windowSize: CGSize) -> Bool {
 /// one in a corner on the inset's edge, as wide as the inset; otherwise (a report that has not settled, or before
 /// iOS 27.1) a pane as tall as the inner screen in landscape takes that posture's block from the table. A pane with no
 /// side inset (the one away from the block), with a top inset (the inner screen in portrait, whose block is a top
-/// inset with no strip) or with insets on both sides gets no block, and the live insets apply.
+/// inset with no strip) or with insets on both sides gets no block, and the live insets apply. Unlike a full-screen
+/// posture, a pane has no table to stand in for the insets themselves (which pane it is shows only in them), so while
+/// the system's insets lag behind a rotation it can lose its strip until the report is read again after it settles.
 private func iPhoneDuoPaneReservedArea(windowSize: CGSize, systemSafeInsets: UIEdgeInsets, systemOcclusions: [CGRect]) -> (safeInsets: UIEdgeInsets?, corners: ContainerViewLayoutCorners) {
     let tolerance = reservedAreaEdgeTolerance
     let hasLeft = systemSafeInsets.left > tolerance

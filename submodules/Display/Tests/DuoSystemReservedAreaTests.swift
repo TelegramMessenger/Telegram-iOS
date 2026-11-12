@@ -167,6 +167,15 @@ final class DuoSystemReservedAreaTests: XCTestCase {
         XCTAssertEqual(area.corners, self.corners(topRight: CGSize(width: 84.0, height: 120.0)))
     }
 
+    func test_splitViewPane_leftInset_systemBlockInTheLeftCorner() {
+        // No table posture puts a pane's block on the left; the system's report alone places it there.
+        let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 400.0, height: 466.0), orientation: .landscapeRight, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 84.0, bottom: 20.0, right: 0.0), systemOcclusions: [
+            CGRect(x: 0.0, y: 0.0, width: 84.0, height: 82.0)
+        ])
+        XCTAssertEqual(area.corners, self.corners(topLeft: CGSize(width: 84.0, height: 82.0)))
+        XCTAssertEqual(area.safeInsets, UIEdgeInsets(top: 0.0, left: 84.0, bottom: 0.0, right: 0.0))
+    }
+
     func test_splitViewPane_awayFromTheBlock_noCorners() {
         // The left pane: no side inset, so nothing to keep clear of (as `test_windowNotFillingAScreen_noCorners`).
         let area = iPhoneDuoReservedArea(windowSize: CGSize(width: 475.0, height: 669.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 0.0), systemOcclusions: [])
