@@ -17518,3 +17518,15 @@ Error: %8$@";
 "LiveStream.DeleteMessageConfirmation.Title" = "Delete Message?";
 "Story.DeleteConfirmation.Title" = "Delete Story?";
 "BotPreview.DeleteConfirmation.Title" = "Delete Preview?";
+
+"Wallet.TonConnect.Error.Unavailable" = "This TON Connect request is no longer available.";
+"Wallet.TonConnect.Error.InvalidLink" = "This TON Connect link is invalid.";
+"Wallet.TonConnect.Error.ConflictingLink" = "This app is already using a different connection request. Reconnect from the app.";
+"Wallet.TonConnect.Error.InvalidManifest" = "Unable to load a valid manifest for this app.";
+"Wallet.TonConnect.Error.WrongNetwork" = "This app requested a different wallet network.";
+"Wallet.TonConnect.Error.BridgeUnavailable" = "The TON Connect response is waiting for network delivery.";
+"Wallet.TonConnect.Error.OutcomeUnknown" = "This operation may already have been signed or sent. It will not be signed again. Check the wallet history.";
+"Wallet.TonConnect.Error.KeyMismatch" = "This connection belongs to a different wallet key.";
+"Wallet.TonConnect.Error.Expired" = "This TON Connect request has expired.";
+"Wallet.TonConnect.Error.HandledElsewhere" = "This request was handled on another device.";
+"Wallet.TonConnect.Error.InsufficientBalance" = "Not enough funds in the wallet to send this transaction.";
