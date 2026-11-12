@@ -1,12 +1,12 @@
 # Conformance results
 
-Generated 2026-11-09 17:38 UTC by `packages/conformance/tools/report.mjs` (profile 1; ios telegram-native — iOS 26.5, iPhone18,3 simulator @ 7a2ec35; policy strict, features webAnimations).
+Generated 2026-11-12 11:08 UTC by `packages/conformance/tools/report.mjs` (profile 1; ios telegram-native — iOS 26.5, iPhone18,3 simulator @ 1cde006; policy strict, features webAnimations).
 
 Verdict per catalogue ID over the automatic set: ✅ pass, ◐ partly, ❌ fail, ⏳ expected to fail (not implemented yet: D23, the profile in the validator, …), ❗ passes although expected to fail, – not applicable here, · not tested. For **out** features "pass" means *neutralised as the profile says*. The native columns are a plain browser engine without the pipeline: a reference for the tests, not an expectation.
 
 ## Totals
 
-| Renderer | in (201) ✅ / ◐ / ❌ / ⏳ | out (78) neutralised ✅ / not yet ⏳ / ❌ | auto runs loaded | errors |
+| Renderer | in (202) ✅ / ◐ / ❌ / ⏳ | out (78) neutralised ✅ / not yet ⏳ / ❌ | auto runs loaded | errors |
 |---|---|---|---|---|
 | ios telegram-native | 182 / 2 / 0 / 0 | 74 / 0 / 0 | 70 / 70 | 0 |
 
@@ -180,6 +180,7 @@ Verdict per catalogue ID over the automatic set: ✅ pass, ◐ partly, ❌ fail,
 | `limit.text-node` | ✅ | ✅ |
 | `limit.text-budget` | ✅ | ✅ |
 | `limit.nodes` | ✅ | – |
+| `limit.nesting` | · | · |
 | `limit.timers` | ✅ | – |
 | `limit.cpu` | · | · |
 | `limit.memory` | · | · |

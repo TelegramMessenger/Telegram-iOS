@@ -1,5 +1,12 @@
 import Foundation
 
+/// The unread counters' kinds as the world names them (its files keep off Postbox).
+enum TruthCounterKind {
+    case mention
+    case reaction
+    case pollVote
+}
+
 /// One message as the server has it now.
 struct TruthMessage: Equatable {
     let id: Int32
@@ -31,6 +38,18 @@ struct TruthMessage: Equatable {
     /// Stories (decision 5): the story it replies to (`messageReplyStoryHeader`), in a private chat with a story peer, in
     /// a world with stories only (`TruthWorld.storyReply(in:id:)`; owner, 2026-11-05: "Add, judge both (Recommended)").
     var replyStory: TruthStoryKey? = nil
+    /// Unread counters (`TruthShape.counters`): a mention of the account (`mentioned`, flags.4), unseen until a read of
+    /// its contents (`media_unread`, flags.5).
+    var mentioned: Bool = false
+    var mentionUnseen: Bool = false
+    /// Unread counters: one of the account's messages reacted to by a member (one 👍, a recent reaction), unseen until a
+    /// read of its contents (the recent reaction's `unread`).
+    var reactor: Int64? = nil
+    var reactionUnseen: Bool = false
+    /// Unread counters: one of the account's polls (`messageMediaPoll`), with a member's vote unseen until a read of its
+    /// contents (the results' `has_unread_votes`).
+    var poll: Bool = false
+    var pollVotesUnseen: Bool = false
 }
 
 /// A story (decision 5): its owner, a user, and its id.
@@ -107,6 +126,15 @@ enum TruthEvent {
     /// Pinned saved chats (decision 7): the saved chats' pinned order set elsewhere (`updatePinnedSavedDialogs`, the
     /// saved peers' user ids in order), pushed, never logged (pts 0).
     case savedPinnedOrder([Int64])
+    /// Unread counters: a read of contents elsewhere (`ids` seen: their mentions and reactions), in the account's log for a
+    /// private chat or basic group (`updateReadMessagesContents`); a channel's is pushed, never logged (pts 0,
+    /// `updateChannelReadMessagesContents`, with the forum topic it read in).
+    case readContents(chat: TruthPeer, topic: Int32?, ids: [Int32])
+    /// Unread counters: a member's reaction to one of the account's messages, unseen (`updateMessageReactions`, pushed,
+    /// never logged).
+    case reaction(chat: TruthPeer, id: Int32)
+    /// Unread counters: a member's vote on the account's poll, with no pts (`updateMessagePoll`).
+    case pollVote(chat: TruthPeer, id: Int32)
 }
 
 /// The installed sets' kinds (decision 6): stickers, or custom emoji. Masks are never installed.
@@ -244,6 +272,11 @@ struct TruthShape {
     /// pins made elsewhere pushed (`updatePinnedSavedDialogs`). Needs the saved messages (`savedMessages`). A shape
     /// without it is the one it always was.
     var pinnedSaved: Bool = false
+    /// Unread mentions and reactions (the unread counters' plan 2a, `truthCountersOn`): mentions of the account in its
+    /// groups, megagroups and forum topics, reactions to its messages, both seen by reads of contents elsewhere (of some
+    /// ids or all), with the server's counts in dialogs and topics. Never set by the model differential's shapes. A shape
+    /// without it is the one it always was.
+    var counters: Bool = false
 
     /// The six chats of `makeTruthSession`: three private chats, a basic group, a broadcast channel and a megagroup.
     static let small = TruthShape(users: [201, 202, 203], basicGroups: [801], broadcastChannels: [301], megagroups: [302], groupMembers: [201, 202, 203], quietChats: [], quietMessages: 1 ... 3, longChats: [:])
@@ -337,6 +370,13 @@ struct TruthShape {
 
     var folderPinnableChats: [TruthPeer] {
         return self.users.prefix(3).map { TruthPeer.user($0) } + self.basicGroups.prefix(1).map { TruthPeer.chat($0) }
+    }
+
+    /// The shape with unread mentions and reactions. Its chats start as the shape's do, nothing unseen.
+    var withCounters: TruthShape {
+        var shape = self
+        shape.counters = true
+        return shape
     }
 
     /// The shape with read states (M6a). Its chats start as the shape's do, everything read.
@@ -1015,7 +1055,7 @@ final class TruthWorld {
     /// A member's message in the topic (nil: General, made by its first message); nil when the forum has no such topic.
     /// The topic's `maxId` rises to it.
     @discardableResult
-    func receiveInTopic(_ forum: TruthPeer, topic: Int32?, from userId: Int64?) -> TruthLogEntry? {
+    func receiveInTopic(_ forum: TruthPeer, topic: Int32?, from userId: Int64?, mentioned: Bool = false) -> TruthLogEntry? {
         guard self.isForum(forum), case let .channel(forumId) = forum else {
             return nil
         }
@@ -1023,7 +1063,7 @@ final class TruthWorld {
             return nil
         }
         let author = userId ?? self.members(of: forum)[Int(self.date) % self.members(of: forum).count]
-        let entry = self.addMessage(in: forum, fromUserId: author, outgoing: false, text: "in topic", topic: topic)
+        let entry = self.addMessage(in: forum, fromUserId: author, outgoing: false, text: "in topic", topic: topic, mentioned: mentioned)
         if case let .newMessage(message) = entry.event {
             let target = topic ?? 1
             if let index = self.topicsByForum[forumId, default: []].firstIndex(where: { $0.id == target }) {
@@ -1428,7 +1468,7 @@ final class TruthWorld {
         return (self.channelLogs[channelId] ?? []).filter { $0.pts > pts }
     }
 
-    private func addMessage(in chat: TruthPeer, fromUserId: Int64?, outgoing: Bool, text: String, replyToTop: Int32? = nil, pinned: Bool = false, topic: Int32? = nil, createsTopic: Bool = false, savedPeer: Int64? = nil) -> TruthLogEntry {
+    private func addMessage(in chat: TruthPeer, fromUserId: Int64?, outgoing: Bool, text: String, replyToTop: Int32? = nil, pinned: Bool = false, topic: Int32? = nil, createsTopic: Bool = false, savedPeer: Int64? = nil, mentioned: Bool = false, poll: Bool = false) -> TruthLogEntry {
         if !self.holdsClock {
             self.date += 1
         }
@@ -1442,6 +1482,9 @@ final class TruthWorld {
         }
         // A topic's root is a service message, which has no text.
         var message = TruthMessage(id: id, chat: chat, fromUserId: fromUserId, outgoing: outgoing, date: self.date, text: createsTopic ? "" : "\(text) \(chat) \(id)", replyToTop: replyToTop, pinned: pinned, topic: topic, createsTopic: createsTopic, savedPeer: savedPeer)
+        message.mentioned = mentioned
+        message.mentionUnseen = mentioned
+        message.poll = poll
         if !createsTopic {
             message.customEmoji = self.customEmoji(in: chat, id: id)
             message.story = self.storyReference(in: chat, id: id)
@@ -1668,5 +1711,197 @@ struct TruthRandom: RandomNumberGenerator {
         z = (z ^ (z >> 30)) &* 0xbf58476d1ce4e5b9
         z = (z ^ (z >> 27)) &* 0x94d049bb133111eb
         return z ^ (z >> 31)
+    }
+}
+
+// MARK: - Unread counters (plan 2a)
+
+extension TruthWorld {
+    /// A member's mention of the account, unseen: in a basic group or megagroup, or in a forum's topic (`topic`, nil for
+    /// General). Nil in a chat where nobody else writes or with no such topic.
+    @discardableResult
+    func receiveMention(_ chat: TruthPeer, topic: Int32? = nil) -> TruthLogEntry? {
+        guard self.shape.counters, self.allChats.contains(chat) else {
+            return nil
+        }
+        if self.isForum(chat) {
+            return self.receiveInTopic(chat, topic: topic, from: nil, mentioned: true)
+        }
+        switch chat {
+        case .chat, .channel:
+            guard !self.isBroadcast(chat), !self.members(of: chat).isEmpty else {
+                return nil
+            }
+            let author = self.members(of: chat)[Int(self.date) % self.members(of: chat).count]
+            return self.addMessage(in: chat, fromUserId: author, outgoing: false, text: "mention", mentioned: true)
+        default:
+            return nil
+        }
+    }
+
+    /// A member's reaction to the newest of the account's messages in `chat` with no reaction yet, unseen; nil without
+    /// one (a broadcast channel has none: its posts are nobody's).
+    @discardableResult
+    func reactElsewhere(_ chat: TruthPeer) -> TruthLogEntry? {
+        guard self.shape.counters, !self.isBroadcast(chat), let target = self.existing(chat).last(where: { $0.outgoing && $0.reactor == nil && !$0.createsTopic }) else {
+            return nil
+        }
+        let reactor: Int64
+        if case let .user(userId) = chat {
+            reactor = userId
+        } else if let member = self.members(of: chat).first {
+            reactor = member
+        } else {
+            return nil
+        }
+        var message = target
+        message.reactor = reactor
+        message.reactionUnseen = true
+        self.messagesByChat[chat]![target.id] = message
+        return self.noteSide(TruthLogEntry(pts: 0, ptsCount: 0, event: .reaction(chat: chat, id: target.id)))
+    }
+
+    /// A member's vote on the newest of the account's polls in `chat` whose vote is seen, unseen; with no such poll, the
+    /// account's poll, sent from another device (the next vote goes to it). Nil in a broadcast channel (its posts are
+    /// nobody's), a forum, or a group nobody else writes in.
+    @discardableResult
+    func voteElsewhere(_ chat: TruthPeer) -> TruthLogEntry? {
+        guard self.shape.counters, self.allChats.contains(chat), !self.isBroadcast(chat), !self.isForum(chat) else {
+            return nil
+        }
+        switch chat {
+        case .user:
+            break
+        case .chat, .channel:
+            if self.members(of: chat).isEmpty {
+                return nil
+            }
+        default:
+            return nil
+        }
+        guard let target = self.existing(chat).last(where: { $0.outgoing && $0.poll && !$0.pollVotesUnseen }) else {
+            return self.addMessage(in: chat, fromUserId: TruthWorld.accountId, outgoing: true, text: "poll", poll: true)
+        }
+        var message = target
+        message.pollVotesUnseen = true
+        self.messagesByChat[chat]![target.id] = message
+        return self.noteSide(TruthLogEntry(pts: 0, ptsCount: 0, event: .pollVote(chat: chat, id: target.id)))
+    }
+
+    /// A read of `ids`' contents elsewhere (another device of the account opens them): each one's unseen mention,
+    /// reaction and poll vote seen. A private chat's or basic group's is an entry of the account's pts, a channel's one with no pts,
+    /// with the forum topic of the first id. Nil when none of them was unseen.
+    @discardableResult
+    func readContentsElsewhere(_ chat: TruthPeer, ids: [Int32]) -> TruthLogEntry? {
+        var read: [Int32] = []
+        for id in ids.sorted() {
+            guard var message = self.messagesByChat[chat]?[id], message.mentionUnseen || message.reactionUnseen || message.pollVotesUnseen else {
+                continue
+            }
+            message.mentionUnseen = false
+            message.reactionUnseen = false
+            message.pollVotesUnseen = false
+            self.messagesByChat[chat]![id] = message
+            read.append(id)
+        }
+        guard let first = read.first, let message = self.messagesByChat[chat]?[first] else {
+            return nil
+        }
+        if chat.isChannel {
+            let topic: Int32? = self.isForum(chat) ? self.topicId(of: message) : nil
+            return self.noteSide(TruthLogEntry(pts: 0, ptsCount: 0, event: .readContents(chat: chat, topic: topic, ids: read)))
+        }
+        self.pts += 1
+        let entry = TruthLogEntry(pts: self.pts, ptsCount: 1, event: .readContents(chat: chat, topic: nil, ids: read))
+        self.accountLog.append(entry)
+        return entry
+    }
+
+    /// "Read all" elsewhere (another device reads every mention and reaction of the chat, or of one forum topic): the
+    /// server's read of contents of each unseen id, as one update (the owner). Nil with nothing unseen.
+    @discardableResult
+    func readAllContentsElsewhere(_ chat: TruthPeer, topic: Int32? = nil) -> TruthLogEntry? {
+        let messages = topic.map { self.topicMessages(chat, $0) } ?? self.existing(chat)
+        return self.readContentsElsewhere(chat, ids: messages.filter { $0.mentionUnseen || $0.reactionUnseen || $0.pollVotesUnseen }.map { $0.id })
+    }
+
+    /// The app's read of contents of messages of the account's pts (`messages.readMessageContents`: private chats and
+    /// basic groups): each one's unseen mention, reaction and vote seen, one entry of the account's pts per chat that
+    /// read any; the account's pts with no count when none did.
+    func readContentsFromApp(_ ids: [Int32]) -> (pts: Int32, ptsCount: Int32) {
+        var count: Int32 = 0
+        for chat in self.allChats where !chat.isChannel {
+            let chatIds = ids.filter { self.messagesByChat[chat]?[$0] != nil }
+            if !chatIds.isEmpty, self.readContentsElsewhere(chat, ids: chatIds) != nil {
+                count += 1
+            }
+        }
+        return (self.pts, count)
+    }
+
+    /// The app's read of contents of a channel's messages (`channels.readMessageContents`): each one's unseen mention,
+    /// reaction and vote seen, with no pts.
+    func readContentsFromApp(channelId: Int64, _ ids: [Int32]) {
+        let chat = TruthPeer.channel(channelId)
+        for id in ids {
+            guard var message = self.messagesByChat[chat]?[id] else {
+                continue
+            }
+            message.mentionUnseen = false
+            message.reactionUnseen = false
+            message.pollVotesUnseen = false
+            self.messagesByChat[chat]![id] = message
+        }
+    }
+
+    /// The app's read-all of `kind` of a chat or a forum topic (`messages.readMentions`, `readReactions`,
+    /// `readPollVotes`): a channel's sees that kind of its messages with its pts and count 0; a private chat's or basic
+    /// group's is a read of contents of those messages, an entry of the account's pts (all three of theirs seen, as
+    /// the app takes the entry), the pts with no count when nothing was unseen.
+    func readAllFromApp(_ chat: TruthPeer, topic: Int32?, kind: TruthCounterKind) -> (pts: Int32, ptsCount: Int32) {
+        let messages = topic.map { self.topicMessages(chat, $0) } ?? self.existing(chat)
+        let ids = messages.filter { kind == .mention ? $0.mentionUnseen : (kind == .reaction ? $0.reactionUnseen : $0.pollVotesUnseen) }.map { $0.id }
+        if case let .channel(channelId) = chat {
+            for id in ids {
+                guard var message = self.messagesByChat[chat]?[id] else {
+                    continue
+                }
+                if kind == .mention {
+                    message.mentionUnseen = false
+                } else if kind == .reaction {
+                    message.reactionUnseen = false
+                } else {
+                    message.pollVotesUnseen = false
+                }
+                self.messagesByChat[chat]![id] = message
+            }
+            return (self.channelPts[channelId] ?? 0, 0)
+        }
+        if let entry = self.readContentsElsewhere(chat, ids: ids) {
+            return (entry.pts, entry.ptsCount)
+        }
+        return (self.pts, 0)
+    }
+
+    /// What the answers record as told the app (reads, drafts, channel pts), kept around a final confirmation whose
+    /// answers the app writes only the counters of.
+    func toldSnapshot() -> (reads: [TruthPeer: ReadMarks], drafts: [TruthPeer: Int], channelPts: [Int64: Int32]) {
+        return (self.deliveredReads, self.deliveredDraftVersions, self.deliveredChannelPts)
+    }
+
+    func restoreTold(_ told: (reads: [TruthPeer: ReadMarks], drafts: [TruthPeer: Int], channelPts: [Int64: Int32])) {
+        self.deliveredReads = told.reads
+        self.deliveredDraftVersions = told.drafts
+        self.deliveredChannelPts = told.channelPts
+    }
+
+    /// The server's unread counts of a chat (every topic's included) or a forum topic: its messages' unseen mentions,
+    /// reactions and poll votes; 0 in a world without counters.
+    func counterCounts(_ chat: TruthPeer, topic: Int32? = nil) -> (mentions: Int32, reactions: Int32, pollVotes: Int32) {
+        guard self.shape.counters else {
+            return (0, 0, 0)
+        }
+        let messages = topic.map { self.topicMessages(chat, $0) } ?? self.existing(chat)
+        return (Int32(messages.filter { $0.mentionUnseen }.count), Int32(messages.filter { $0.reactionUnseen }.count), Int32(messages.filter { $0.pollVotesUnseen }.count))
     }
 }

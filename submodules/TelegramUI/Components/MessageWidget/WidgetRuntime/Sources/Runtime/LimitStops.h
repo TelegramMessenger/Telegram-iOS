@@ -35,6 +35,12 @@ namespace wr {
                           std::to_string(Runtime::from(ctx).limits().documentNodes) + ")");
 }
 
+/// The document's nodes nested past Limits::nestingDepth (widget-sandbox v0.6.5, validator.ts checkTotals).
+[[noreturn]] inline void stopForNestingDepth(JSContext* ctx, size_t depth) {
+    stopForLimit(ctx, "Nesting depth limit exceeded: " + std::to_string(depth) + " levels (max " +
+                          std::to_string(Runtime::from(ctx).limits().nestingDepth) + ")");
+}
+
 /// One attribute value past Limits::attributeUnits.
 [[noreturn]] inline void stopForAttribute(JSContext* ctx, size_t units) {
     stopForLimit(ctx, "Attribute limit exceeded: a value of " + std::to_string(units) + " characters (max " +

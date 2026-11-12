@@ -623,6 +623,11 @@ void RenderTree::flush(JSContext* ctx) {
     // At most two passes (V5f plan, Task 2): the second publishes what the first's style-change step started or
     // changed. Its declared values cannot change (animated values are never declarations), so it starts nothing.
     for (int pass = 0; pass < 2; pass++) {
+        // Once the batch is applied in the DOM, before any of it is rendered: past the node cap or the nesting depth the
+        // widget stops, and the published state stays. Before the journal is asked: a batch that changed only what no
+        // build renders (under an element nested past the render's depth, or one profile 1 drops) journals nothing, and
+        // upstream counts every batch.
+        this->checkDocumentNodes(ctx);
         // Animated elements whose declarations changed join the journal first (V5e plan, Task 6), so a layout query sees
         // a seek made in the same task.
         if (animation::AnimationState* animations = animation::AnimationState::find(ctx)) {
@@ -1013,9 +1018,6 @@ void RenderTree::publishJournal(JSContext* ctx) {
         this->publishRepaints(ctx);
         return;
     }
-    // Once the batch is applied in the DOM, before any of it is rendered: past the node cap the widget stops, and the
-    // published state stays.
-    this->checkDocumentNodes(ctx);
     // The boot's build; every later flush patches.
     if (!m_journal.built()) {
         this->build(ctx);
@@ -3398,7 +3400,7 @@ void RenderTree::installPatch(MirrorPublish& published) {
 void RenderTree::checkDocumentNodes(JSContext* ctx) {
     Runtime& runtime = Runtime::from(ctx);
     const Limits& limits = runtime.limits();
-    if (!limits.stops || !limits.documentNodes || runtime.totalOps() == m_nodesCountedAtOps) {
+    if (!limits.stops || (!limits.documentNodes && !limits.nestingDepth) || runtime.totalOps() == m_nodesCountedAtOps) {
         return;
     }
     m_nodesCountedAtOps = runtime.totalOps();
@@ -3408,12 +3410,31 @@ void RenderTree::checkDocumentNodes(JSContext* ctx) {
     }
     Document& document = state->document();
     size_t nodes = 0;
-    for (Node* node = document.firstChildNode(); node; node = node->nextInTreeOrder(&document)) {
+    size_t deepest = 0;
+    // Tree order, with the depth of `node` below the document (its children are 1).
+    size_t depth = 1;
+    for (Node* node = document.firstChildNode(); node;) {
         const NodeType type = node->type();
-        nodes += type == NodeType::Element || type == NodeType::Text || type == NodeType::Comment ? 1 : 0;
+        if (type == NodeType::Element || type == NodeType::Text || type == NodeType::Comment) {
+            nodes += 1;
+            deepest = std::max(deepest, depth);
+        }
+        if (Node* child = node->firstChildNode()) {
+            node = child;
+            depth += 1;
+            continue;
+        }
+        while (node != &document && !node->nextSiblingNode()) {
+            node = node->parent();
+            depth -= 1;
+        }
+        node = node == &document ? nullptr : node->nextSiblingNode();
     }
-    if (nodes > limits.documentNodes) {
+    if (limits.documentNodes && nodes > limits.documentNodes) {
         stopForNodes(ctx, nodes);
+    }
+    if (limits.nestingDepth && deepest > limits.nestingDepth) {
+        stopForNestingDepth(ctx, deepest);
     }
 }
 

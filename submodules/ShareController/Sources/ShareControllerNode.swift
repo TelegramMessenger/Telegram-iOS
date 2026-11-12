@@ -2066,9 +2066,7 @@ private func threadList(accountPeerId: EnginePeer.Id, postbox: Postbox, peerId: 
     } else {
         let viewKey: PostboxViewKey = .messageHistoryThreadIndex(
             id: peerId,
-            summaryComponents: ChatListEntrySummaryComponents(
-                components: [:]
-            )
+            summaryComponents: ChatListEntrySummaryComponents()
         )
 
         return postbox.combinedView(keys: [viewKey])

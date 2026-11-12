@@ -346,7 +346,8 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
                         }
                     }
                 } else {
-                    captionPanelView.setTimeout(0, isVideo: self.subject.isVideo, isCaptionAbove: false)
+                    self.isCaptionAbove = controller.initialIsCaptionAbove
+                    captionPanelView.setTimeout(0, isVideo: self.subject.isVideo, isCaptionAbove: self.isCaptionAbove)
                     captionPanelView.setCaption(controller.initialCaption)
                 }
                 captionPanelView.sendPressed = { [weak self] _ in
@@ -1039,6 +1040,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
     let captions: ChatMediaEditorCaptionAdapter?
     let initialTool: ChatMediaEditorInitialTool
     let initialCaption: NSAttributedString
+    let initialIsCaptionAbove: Bool
     let recipientName: String?
     let getCaptionPanelView: () -> TGCaptionPanelView?
     let hasSilentPosting: Bool
@@ -1060,6 +1062,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
         subject: ChatMediaEditorSubject,
         initialTool: ChatMediaEditorInitialTool,
         initialCaption: NSAttributedString,
+        initialIsCaptionAbove: Bool = false,
         recipientName: String?,
         getCaptionPanelView: @escaping () -> TGCaptionPanelView?,
         hasSilentPosting: Bool,
@@ -1079,6 +1082,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
         self.gallery = nil
         self.initialTool = initialTool
         self.initialCaption = initialCaption
+        self.initialIsCaptionAbove = initialIsCaptionAbove
         self.recipientName = recipientName
         self.getCaptionPanelView = getCaptionPanelView
         self.hasSilentPosting = hasSilentPosting
@@ -1119,6 +1123,7 @@ public final class ChatMediaEditorScreen: ViewController, ChatMediaGalleryContro
         self.gallery = gallery
         self.initialTool = .none
         self.initialCaption = NSAttributedString()
+        self.initialIsCaptionAbove = false
         self.recipientName = recipientName
         self.getCaptionPanelView = getCaptionPanelView
         self.hasSilentPosting = hasSilentPosting

@@ -37,6 +37,16 @@ struct GradientContainer : litehtml_test::TestContainer {
     void draw_radial_gradient(litehtml::uint_ptr, const litehtml::background_layer&, const litehtml::background_layer::radial_gradient& g) override { record(g); }
 };
 
+// Records the commands of every path the document draws (M, L, Q, C, Z), one string per path, joined by " | ".
+struct PathOpsContainer : litehtml_test::TestContainer {
+    std::string paths;
+    void draw_path(litehtml::uint_ptr, const litehtml::vector_path& path) override {
+        static const char names[] = {'M', 'L', 'Q', 'C', 'Z'};
+        paths += paths.empty() ? "" : " | ";
+        for (auto op : path.ops) paths += names[op];
+    }
+};
+
 // Records the text of every draw_text call (a list marker's text included).
 struct TextContainer : litehtml_test::TestContainer {
     std::vector<std::string> texts;
@@ -667,6 +677,43 @@ int main() {
                     (unsigned long long)unbudgeted, ms);
     }
 
+    // Edit 204 (widget-sandbox v0.6.4, corpus/attacks/render-svg-path-closepath): closepath takes no arguments, so data
+    // after it that is no command is an error and the path ends there (SVG 2, "Error handling in path data"); a `z`
+    // followed by a command starts the next subpath. Path data that does not start with a moveto draws nothing. `M0 0z4`
+    // repeated the close forever, a close per turn, until the host ran out of memory.
+    {
+        PathOpsContainer p;
+        auto doc = litehtml_test::layout(p, "<body style='margin:0'>"
+            "<svg width='40' height='40'><path d='M0 0z4' stroke='red'/></svg>"
+            "<svg width='40' height='40'><path d='M0 0 L20 20 z 4,4 L 40 0' stroke='red' fill='none'/></svg>"
+            "<svg width='40' height='40'><path d='M0 0 L10 10 z M20 20 L40 40 z' stroke='red' fill='none'/></svg>"
+            "<svg width='40' height='40'><path d='Z0' stroke='red'/><path d='L10 10' stroke='red'/></svg>"
+            "<svg width='40' height='40'><path d='m0 0 10 10 10 0z' stroke='red'/></svg>"
+            "</body>");
+        const auto started = std::chrono::steady_clock::now();
+        doc->draw(0, litehtml::pixel_t(0.0f), litehtml::pixel_t(0.0f), nullptr);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        // A path with no commands draws nothing (the two without a moveto).
+        if (p.paths != "MZ | MLZ | MLZMLZ | MLLZ")
+            std::printf("  paths: %.200s\n", p.paths.c_str());
+        CHECK(p.paths == "MZ | MLZ | MLZMLZ | MLLZ");
+        CHECK(ms < 100.0);
+    }
+
+    // Edit 205 (widget-sandbox v0.6.4, corpus/attacks/render-root-font-weight-bolder): bolder and lighter on the root are
+    // relative to the initial 400 (CSS Fonts 4), as browsers take them: the root has no parent, whose weight they read.
+    {
+        litehtml_test::TestContainer c;
+        auto bolder = litehtml_test::layout(c, "<style>:root{font-weight:bolder} #n{font-weight:400}</style>"
+            "<body><p id=b>drawn bold</p><p id=n>drawn normal</p></body>");
+        auto lighter = litehtml_test::layout(c, "<style>:root{font-weight:lighter}</style><body><p id=l>x</p></body>");
+        const float root = bolder->root()->css().font_weight().val(), b = by_id(bolder, "b")->css().font_weight().val();
+        const float n = by_id(bolder, "n")->css().font_weight().val(), l = by_id(lighter, "l")->css().font_weight().val();
+        if (root != 700.0f || b != 700.0f || n != 400.0f || l != 100.0f)
+            std::printf("  weights: root %g, bold %g, normal %g, lighter %g\n", root, b, n, l);
+        CHECK(root == 700.0f && b == 700.0f && n == 400.0f && l == 100.0f);
+    }
+
     // Edit 203 (widget-sandbox v0.6.3, corpus/attacks/render-var-expansion): a value past 16,384 tokens after var()
     // substitution is invalid at computed-value time (css-variables' long variables), unbuilt: a custom property past it
     // has the guaranteed-invalid value, so a var() reading it takes its fallback, and one with none leaves its
@@ -704,6 +751,47 @@ int main() {
             std::printf("  var: %zu style bytes charged, limited\n", doc->style_bytes_charged());
         CHECK(!doc->style_bytes_limited());
         CHECK(ms < 2000.0);
+    }
+
+    // Edit 129: style::add's process-wide declaration cache (edit 11's key) holds at most
+    // max_declaration_cache_key_bytes of keys, whatever adds to it; a declaration added uncached never enters it and
+    // applies as a cached one does; and an element's animated style (edit 27), a new text every frame, adds uncached.
+    {
+        litehtml::style cached, uncached;
+        cached.add("width: 37px; color: rgba(1, 2, 3, 0.5)", "", nullptr);
+        const size_t before = litehtml::style::declaration_cache_entries();
+        uncached.add("width: 37px; color: rgba(1, 2, 3, 0.5)", "", nullptr, false);
+        for (int i = 0; i < 1000; i++) {
+            litehtml::style s;
+            s.add("background: rgba(255, 255, 255, 0." + std::to_string(i) + ")", "", nullptr, false);
+        }
+        CHECK(litehtml::style::declaration_cache_entries() == before);
+        const litehtml::string_id width = litehtml::_width_, color = litehtml::_color_;
+        CHECK(uncached.get_property(width).get<litehtml::css_length>().val() == 37.0f);
+        CHECK(uncached.get_property(color).get<litehtml::web_color>() == cached.get_property(color).get<litehtml::web_color>());
+
+        size_t peak = 0;
+        for (int i = 0; i < 60000; i++) {
+            litehtml::style s;
+            s.add("margin-left: " + std::to_string(i) + "px; padding-top: " + std::to_string(i) + "px", "", nullptr);
+            peak = std::max(peak, litehtml::style::declaration_cache_key_bytes());
+        }
+        if (peak > litehtml::style::max_declaration_cache_key_bytes)
+            std::printf("  edit 129: the cache held %zu bytes of keys\n", peak);
+        CHECK(peak <= litehtml::style::max_declaration_cache_key_bytes);
+
+        litehtml_test::TestContainer c;
+        auto doc = litehtml_test::layout(c, "<body style='margin:0'><div id=a style='width:10px;height:10px'></div></body>");
+        auto a = by_id(doc, "a");
+        const size_t entries = litehtml::style::declaration_cache_entries();
+        for (int i = 0; i < 200; i++) {
+            const std::string sample = "width: " + std::to_string(20 + i) + ".5px";
+            a->set_attr(litehtml::animated_style_attribute, sample.c_str());
+            a->compute_styles();
+        }
+        CHECK(litehtml::style::declaration_cache_entries() == entries);
+        doc->render(litehtml::pixel_t(300.0f));
+        CHECK(float(a->get_placement().width) == 219.5f);
     }
 
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }

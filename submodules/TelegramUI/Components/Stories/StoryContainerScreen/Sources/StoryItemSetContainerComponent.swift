@@ -45,6 +45,7 @@ import SliderContextItem
 import SaveProgressScreen
 import DirectMediaImageCache
 import PromptUI
+import AlertComponent
 
 public final class StoryAvailableReactions: Equatable {
     let reactionItems: [ReactionItem]
@@ -3760,42 +3761,10 @@ public final class StoryItemSetContainerComponent: Component {
                             expandViewStats: {
                             },
                             deleteAction: { [weak self] in
-                                guard let self, let component = self.component else {
+                                guard let self else {
                                     return
                                 }
-                                
-                                let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
-                                let actionSheet = ActionSheetController(presentationData: presentationData)
-                                
-                                actionSheet.setItemGroups([
-                                    ActionSheetItemGroup(items: [
-                                        ActionSheetButtonItem(title: component.strings.Story_ContextDeleteStory, color: .destructive, action: { [weak self, weak actionSheet] in
-                                            actionSheet?.dismissAnimated()
-                                            
-                                            guard let self, let component = self.component else {
-                                                return
-                                            }
-                                            component.delete()
-                                        })
-                                    ]),
-                                    ActionSheetItemGroup(items: [
-                                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                            actionSheet?.dismissAnimated()
-                                        })
-                                    ])
-                                ])
-                                
-                                actionSheet.dismissed = { [weak self] _ in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.sendMessageContext.actionSheet = nil
-                                    self.updateIsProgressPaused()
-                                }
-                                self.sendMessageContext.actionSheet = actionSheet
-                                self.updateIsProgressPaused()
-                                
-                                component.presentController(actionSheet, nil)
+                                self.performDeleteAction()
                             },
                             moreAction: { [weak self] sourceView, gesture in
                                 guard let self else {
@@ -4768,11 +4737,11 @@ public final class StoryItemSetContainerComponent: Component {
                                 break
                             }
                         },
-                        longTapAction: { [weak self] action in
+                        longTapAction: { [weak self] action, sourceView, sourceLocation in
                             guard let self, let component = self.component else {
                                 return
                             }
-                            self.sendMessageContext.presentTextEntityActions(view: self, action: action, openUrl: { [weak self] url, concealed in
+                            self.sendMessageContext.presentTextEntityActions(view: self, action: action, sourceView: sourceView, sourceLocation: sourceLocation, openUrl: { [weak self] url, concealed in
                                 let _ = component.context.sharedContext.openUserGeneratedUrl(context: component.context, peerId: component.slice.effectivePeer.id, url: url, webpage: nil, concealed: concealed, forceConcealed: false, skipUrlAuth: false, skipConcealedAlert: false, forceDark: false, present: { [weak self] c in
                                     guard let self, let component = self.component, let controller = component.controller() else {
                                         return
@@ -6213,44 +6182,40 @@ public final class StoryItemSetContainerComponent: Component {
             }
             
             let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
-            let actionSheet = ActionSheetController(presentationData: presentationData)
             
-            let deleteTitle: String
+            let alertTitle: String
             if case let .user(user) = component.slice.peer, user.botInfo != nil {
-                deleteTitle = component.strings.BotPreview_ViewContextDelete
+                alertTitle = presentationData.strings.BotPreview_DeleteConfirmation_Title
             } else {
-                deleteTitle = component.strings.Story_ContextDeleteStory
+                alertTitle = presentationData.strings.Story_DeleteConfirmation_Title
             }
             
-            actionSheet.setItemGroups([
-                ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: deleteTitle, color: .destructive, action: { [weak self, weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        
+            let alertController = AlertScreen(
+                title: alertTitle,
+                text: "",
+                actions: [
+                    .init(title: presentationData.strings.Common_Cancel),
+                    .init(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: { [weak self] in
                         guard let self, let component = self.component else {
                             return
                         }
                         component.delete()
                     })
-                ]),
-                ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                    })
-                ])
-            ])
+                ],
+                updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+            )
             
-            actionSheet.dismissed = { [weak self] _ in
+            alertController.dismissed = { [weak self] _ in
                 guard let self else {
                     return
                 }
                 self.sendMessageContext.actionSheet = nil
                 self.updateIsProgressPaused()
             }
-            self.sendMessageContext.actionSheet = actionSheet
+            self.sendMessageContext.actionSheet = alertController
             self.updateIsProgressPaused()
             
-            component.presentController(actionSheet, nil)
+            component.presentController(alertController, nil)
         }
         
         private func performReorderAction() {
@@ -7233,42 +7198,10 @@ public final class StoryItemSetContainerComponent: Component {
                     }, action: { [weak self] _, a in
                         a(.default)
                         
-                        guard let self, let component = self.component else {
+                        guard let self else {
                             return
                         }
-                        
-                        let presentationData = component.context.sharedContext.currentPresentationData.with({ $0 }).withUpdated(theme: component.theme)
-                        let actionSheet = ActionSheetController(presentationData: presentationData)
-                        
-                        actionSheet.setItemGroups([
-                            ActionSheetItemGroup(items: [
-                                ActionSheetButtonItem(title: component.strings.Story_ContextDeleteStory, color: .destructive, action: { [weak self, weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
-                                    
-                                    guard let self, let component = self.component else {
-                                        return
-                                    }
-                                    component.delete()
-                                })
-                            ]),
-                            ActionSheetItemGroup(items: [
-                                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
-                                })
-                            ])
-                        ])
-                        
-                        actionSheet.dismissed = { [weak self] _ in
-                            guard let self else {
-                                return
-                            }
-                            self.sendMessageContext.actionSheet = nil
-                            self.updateIsProgressPaused()
-                        }
-                        self.sendMessageContext.actionSheet = actionSheet
-                        self.updateIsProgressPaused()
-                        
-                        component.presentController(actionSheet, nil)
+                        self.performDeleteAction()
                     })))
                 }
                 

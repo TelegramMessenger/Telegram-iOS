@@ -18,6 +18,25 @@ import Markdown
 import CheckNode
 import BundleIconComponent
 import AnimatedTextComponent
+import LottieBinding
+import GZip
+
+private func renderLastAnimationFrame(path: String, size: CGSize) -> UIImage? {
+    guard var data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+        return nil
+    }
+    if let unpackedData = TGGUnzipData(data, 5 * 1024 * 1024) {
+        data = unpackedData
+    }
+    guard let instance = makeLottieInstance(data: data, fitzModifier: .none, colorReplacements: nil), instance.frameCount > 0 else {
+        return nil
+    }
+    guard let context = DrawingContext(size: size, scale: 1.0, opaque: false, clear: true) else {
+        return nil
+    }
+    instance.renderFrame(with: instance.frameCount - 1, into: context.bytes.assumingMemoryBound(to: UInt8.self), width: Int32(context.scaledSize.width), height: Int32(context.scaledSize.height), bytesPerRow: Int32(context.bytesPerRow))
+    return context.generateImage()
+}
 
 public final class GiftItemComponent: Component {
     public enum Style {
@@ -178,6 +197,7 @@ public final class GiftItemComponent: Component {
     let mode: Mode
     let cornerRadius: CGFloat?
     let allowAnimations: Bool
+    let showsLastAnimationFrame: Bool
     let selectionStyle: SelectionStyle
     let action: (() -> Void)?
     let contextAction: ((UIView, ContextGesture) -> Void)?
@@ -208,6 +228,7 @@ public final class GiftItemComponent: Component {
         mode: Mode = .generic,
         cornerRadius: CGFloat? = nil,
         allowAnimations: Bool = true,
+        showsLastAnimationFrame: Bool = false,
         selectionStyle: SelectionStyle = .inner,
         action: (() -> Void)? = nil,
         contextAction: ((UIView, ContextGesture) -> Void)? = nil
@@ -238,6 +259,7 @@ public final class GiftItemComponent: Component {
         self.cornerRadius = cornerRadius
         self.selectionStyle = selectionStyle
         self.allowAnimations = allowAnimations
+        self.showsLastAnimationFrame = showsLastAnimationFrame
         self.action = action
         self.contextAction = contextAction
     }
@@ -318,6 +340,9 @@ public final class GiftItemComponent: Component {
         if lhs.allowAnimations != rhs.allowAnimations {
             return false
         }
+        if lhs.showsLastAnimationFrame != rhs.showsLastAnimationFrame {
+            return false
+        }
         if lhs.selectionStyle != rhs.selectionStyle {
             return false
         }
@@ -353,11 +378,14 @@ public final class GiftItemComponent: Component {
         private let ribbonText = ComponentView<Empty>()
         
         private var animationLayer: InlineStickerItemLayer?
+        private var lastFrameLayer: SimpleLayer?
+        private let lastFrameDisposable = MetaDisposable()
         private var modelHidden = false
 
         public func setModelHidden(_ hidden: Bool) {
             self.modelHidden = hidden
             self.animationLayer?.isHidden = hidden
+            self.lastFrameLayer?.isHidden = hidden
         }
 
         private func updateBackgroundTrim(isTrimmed: Bool, backgroundSize: CGSize, cornerRadius: CGFloat, inset: CGFloat, animated: Bool) {
@@ -410,6 +438,7 @@ public final class GiftItemComponent: Component {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             self.animationLayer?.transform = transform
+            self.lastFrameLayer?.transform = transform
             CATransaction.commit()
         }
 
@@ -484,6 +513,7 @@ public final class GiftItemComponent: Component {
             self.disposables.dispose()
             self.premiumGiftStickersDisposable.dispose()
             self.premiumGiftFetchDisposable.dispose()
+            self.lastFrameDisposable.dispose()
             self.giftAuctionTimer?.invalidate()
         }
         
@@ -815,14 +845,59 @@ public final class GiftItemComponent: Component {
             
             var animationTransition = transition
             var animateBackgroundChange = false
+            // Premium gift stickers on screens that ask for it show the animation's last frame, never playing it.
+            var showsLastFrame = false
+            if case .premium = component.subject, component.showsLastAnimationFrame, animationFile?.isAnimatedSticker == true {
+                showsLastFrame = true
+            }
             let animationSourceUpdated = previousComponent?.context !== component.context
                 || self.animationFile?.fileId != animationFile?.fileId
                 || self.animationFile?.resource.id != animationFile?.resource.id
+                || (self.lastFrameLayer != nil) != showsLastFrame
             if emoji == nil {
                 self.animationFile = nil
                 self.animationLayer?.removeFromSuperlayer()
                 self.animationLayer = nil
+                self.lastFrameLayer?.removeFromSuperlayer()
+                self.lastFrameLayer = nil
+                self.lastFrameDisposable.set(nil)
+            } else if showsLastFrame, let animationFile {
+                if self.lastFrameLayer == nil || animationSourceUpdated {
+                    animationTransition = .immediate
+                    self.animationFile = animationFile
+                    self.animationLayer?.removeFromSuperlayer()
+                    self.animationLayer = nil
+                    self.lastFrameLayer?.removeFromSuperlayer()
+                    
+                    let lastFrameLayer = SimpleLayer()
+                    lastFrameLayer.contentsGravity = .resizeAspect
+                    self.lastFrameLayer = lastFrameLayer
+                    if let patternView = self.patternView.view {
+                        self.layer.insertSublayer(lastFrameLayer, above: patternView.layer)
+                    } else {
+                        self.layer.insertSublayer(lastFrameLayer, above: self.backgroundLayer)
+                    }
+                    
+                    let renderSize = CGSize(width: iconSize.width * UIScreenScale, height: iconSize.height * UIScreenScale)
+                    self.lastFrameDisposable.set((component.context.engine.resources.data(id: EngineMediaResource.Id(animationFile.resource.id))
+                    |> filter { $0.isComplete }
+                    |> take(1)
+                    |> mapToSignal { data -> Signal<UIImage?, NoError> in
+                        return Signal { subscriber in
+                            subscriber.putNext(renderLastAnimationFrame(path: data.path, size: renderSize))
+                            subscriber.putCompletion()
+                            return EmptyDisposable
+                        }
+                        |> runOn(Queue.concurrentDefaultQueue())
+                    }
+                    |> deliverOnMainQueue).start(next: { [weak lastFrameLayer] image in
+                        lastFrameLayer?.contents = image?.cgImage
+                    }))
+                }
             } else if self.animationLayer == nil || animationSourceUpdated, let emoji {
+                self.lastFrameLayer?.removeFromSuperlayer()
+                self.lastFrameLayer = nil
+                self.lastFrameDisposable.set(nil)
                 animationTransition = .immediate
                 self.animationFile = animationFile
                 var animateAppearance = false
@@ -869,6 +944,11 @@ public final class GiftItemComponent: Component {
                 animationLayer.isHidden = self.modelHidden
                 animationTransition.setPosition(layer: animationLayer, position: CGPoint(x: animationFrame.midX, y: animationFrame.midY))
                 animationTransition.setBounds(layer: animationLayer, bounds: CGRect(origin: .zero, size: animationFrame.size))
+            }
+            if let lastFrameLayer = self.lastFrameLayer {
+                lastFrameLayer.isHidden = self.modelHidden
+                animationTransition.setPosition(layer: lastFrameLayer, position: CGPoint(x: animationFrame.midX, y: animationFrame.midY))
+                animationTransition.setBounds(layer: lastFrameLayer, bounds: CGRect(origin: .zero, size: animationFrame.size))
             }
             
             if let backgroundColor {

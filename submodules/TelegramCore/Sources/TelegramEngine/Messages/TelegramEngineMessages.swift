@@ -469,7 +469,7 @@ public extension TelegramEngine {
         
         public func earliestUnseenPersonalMentionMessage(peerId: PeerId, threadId: Int64?) -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> {
             let account = self.account
-            return _internal_earliestUnseenPersonalMentionMessage(account: self.account, peerId: peerId, threadId: threadId)
+            return _internal_earliestUnseenMessage(account: self.account, key: MessageCounterKey(peerId: peerId, threadId: threadId, kind: .mention))
             |> mapToSignal { result -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> in
                 switch result {
                 case .loading:
@@ -485,7 +485,7 @@ public extension TelegramEngine {
         
         public func earliestUnseenPersonalReactionMessage(peerId: PeerId, threadId: Int64?) -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> {
             let account = self.account
-            return _internal_earliestUnseenPersonalReactionMessage(account: self.account, peerId: peerId, threadId: threadId)
+            return _internal_earliestUnseenMessage(account: self.account, key: MessageCounterKey(peerId: peerId, threadId: threadId, kind: .reaction))
             |> mapToSignal { result -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> in
                 switch result {
                 case .loading:
@@ -501,7 +501,7 @@ public extension TelegramEngine {
         
         public func earliestUnseenPollVoteMessage(peerId: PeerId, threadId: Int64?) -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> {
             let account = self.account
-            return _internal_earliestUnseenPollVoteMessage(account: self.account, peerId: peerId, threadId: threadId)
+            return _internal_earliestUnseenMessage(account: self.account, key: MessageCounterKey(peerId: peerId, threadId: threadId, kind: .pollVote))
             |> mapToSignal { result -> Signal<EarliestUnseenPersonalMentionMessageResult, NoError> in
                 switch result {
                 case .loading:
@@ -691,7 +691,7 @@ public extension TelegramEngine {
         }
 
         public func peerThreads(peerId: EnginePeer.Id, isMonoforum: Bool) -> Signal<([(id: Int64, peer: EnginePeer?, data: MessageHistoryThreadData?)], Bool), NoError> {
-            let key: PostboxViewKey = isMonoforum ? .savedMessagesIndex(peerId: peerId) : .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents(components: [:]))
+            let key: PostboxViewKey = isMonoforum ? .savedMessagesIndex(peerId: peerId) : .messageHistoryThreadIndex(id: peerId, summaryComponents: ChatListEntrySummaryComponents())
             return self.account.postbox.combinedView(keys: [key])
             |> map { views -> ([(id: Int64, peer: EnginePeer?, data: MessageHistoryThreadData?)], Bool) in
                 if let view = views.views[key] as? MessageHistoryThreadIndexView {
@@ -898,6 +898,12 @@ public extension TelegramEngine {
             return _internal_composeMessageWithAI(account: self.account, text: text, entities: entities, proofread: proofread, translateToLang: translateToLang, changeStyle: changeStyle, emojify: emojify)
         }
 
+        /// Saves the chat's AI composer style on the server ("Always use in this chat"; nil resets it). Read it with
+        /// `TelegramEngine.EngineData.Item.Peer.AiComposeStyle`.
+        public func setAiComposeChatStyle(peerId: EnginePeer.Id, style: AiComposeChatStyle?) -> Signal<Never, SetAiComposeChatStyleError> {
+            return _internal_setAiComposeChatStyle(account: self.account, peerId: peerId, style: style)
+        }
+
         public func composeRichMessageWithAI(instantPage: InstantPage?, proofread: Bool = false, translateToLang: String? = nil, changeStyle: TelegramComposeAIMessageMode.CloudStyle.Reference? = nil, customPrompt: String? = nil, emojify: Bool = false) -> Signal<InstantPage, TranslationError> {
             return _internal_composeRichMessageWithAI(account: self.account, instantPage: instantPage, proofread: proofread, translateToLang: translateToLang, changeStyle: changeStyle, customPrompt: customPrompt, emojify: emojify)
         }
@@ -930,7 +936,9 @@ public extension TelegramEngine {
             return _internal_translateTexts(network: self.account.network, texts: texts, toLang: toLang, tone: tone)
         }
 
-        public func translateRichMessage(messageId: EngineMessage.Id, toLang: String, tone: TranslationTone = .neutral) -> Signal<InstantPage?, TranslationError> {
+        /// `storeTranslation: false` leaves the message as it is: a translation shown on its own (the translation
+        /// sheet) must not replace the one the chat's automatic translation keeps on the message.
+        public func translateRichMessage(messageId: EngineMessage.Id, toLang: String, tone: TranslationTone = .neutral, storeTranslation: Bool = true) -> Signal<InstantPage?, TranslationError> {
             let account = self.account
             return account.postbox.transaction { transaction -> Api.InputPeer? in
                 return transaction.getPeer(messageId.peerId).flatMap(apiInputPeer)
@@ -940,7 +948,7 @@ public extension TelegramEngine {
                 guard let inputPeer else {
                     return .fail(.generic)
                 }
-                return _internal_translateRichMessages(account: account, inputPeer: inputPeer, messageIds: [messageId], toLang: toLang, tone: tone)
+                return _internal_translateRichMessages(account: account, inputPeer: inputPeer, messageIds: [messageId], toLang: toLang, tone: tone, storeTranslation: storeTranslation)
                 |> map { pages in
                     return pages[messageId]
                 }

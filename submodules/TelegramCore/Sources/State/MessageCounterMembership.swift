@@ -1,0 +1,43 @@
+import Foundation
+import Postbox
+
+/// The unread counters a message is a member of (Postbox's `MessageCountersIndex`, the seed's `messageCounterKinds`):
+/// - an unseen mention: a personal mention neither consumed nor pending (a local read sets `pending` until the server
+///   confirms, so it stops counting at the read);
+/// - an unseen reaction: a recent reaction to the account's message not seen yet;
+/// - unseen poll votes: the poll's results say so (min results, `nil`, say nothing).
+func messageCounterKinds(id: MessageId, attributes: [MessageAttribute], media: [Media]) -> MessageCounterKind {
+    var kinds: MessageCounterKind = []
+    for attribute in attributes {
+        if let attribute = attribute as? ConsumablePersonalMentionMessageAttribute, !attribute.consumed, !attribute.pending {
+            kinds.insert(.mention)
+        } else if let attribute = attribute as? ReactionsMessageAttribute, attribute.hasUnseen {
+            kinds.insert(.reaction)
+        }
+    }
+    for item in media {
+        if let poll = item as? TelegramMediaPoll, poll.results.hasUnseenVotes == true {
+            kinds.insert(.pollVote)
+        }
+    }
+    return kinds
+}
+
+/// An update's word about a message that is not stored (a stored one moves through its own update): for each of
+/// `kinds`, whether it is a member now, in its chat's key and, with `threadId`, its thread's, where those keep the kind
+/// (`serverMessageCounterKinds`).
+func updateUnstoredMessageCounters(transaction: Transaction, id: MessageId, threadId: Int64?, kinds: [MessageCounterKind], isMember: Bool) {
+    guard id.namespace == Namespaces.Message.Cloud else {
+        return
+    }
+    var scopes: [Int64?] = [nil]
+    if let threadId {
+        scopes.append(threadId)
+    }
+    for scope in scopes {
+        let kept = serverMessageCounterKinds(transaction: transaction, peerId: id.peerId, threadId: scope)
+        for kind in kinds where kept.contains(kind) {
+            transaction.setUnstoredMessageCounterMembership(MessageCounterKey(peerId: id.peerId, threadId: scope, kind: kind), id: id.id, isMember: isMember)
+        }
+    }
+}

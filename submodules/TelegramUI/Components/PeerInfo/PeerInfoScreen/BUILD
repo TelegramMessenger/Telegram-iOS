@@ -75,7 +75,6 @@ swift_library(
         "//submodules/MergeLists",
         "//submodules/TelegramUI/Components/MultiAnimationRenderer",
         "//submodules/TelegramUI/Components/NotificationExceptionsScreen",
-        "//submodules/NotificationMuteSettingsUI",
         "//submodules/TelegramUI/Components/NotificationPeerExceptionController",
         "//submodules/NotificationSoundSelectionUI",
         "//submodules/OpenInExternalAppUI",

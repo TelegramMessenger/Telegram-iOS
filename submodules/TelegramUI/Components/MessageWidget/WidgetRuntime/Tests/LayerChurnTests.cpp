@@ -1442,6 +1442,31 @@ WR_TEST(testACountedStoryKeepsItsMarkersLayers) {
     env.render().setFlushProbeForTesting(nullptr);
 }
 
+// Twidget edit 120: a ::before coming on a div whose first child a positional rule colours, then going: the div's children
+// are matched again in place (paint only), and every layer is kept.
+WR_TEST(testGeneratedContentMovingPositionsKeepsLayers) {
+    RenderEnv env("<!doctype html><style>.w > div.k::before{content:'x'} .w > div > p:first-child{color:#c00}</style>"
+                  "<body id=y><div class=w id=w><div id=a><p id=a1>a1</p><p id=a2>a2</p></div>"
+                  "<div id=b><p id=b1>b1</p><p id=b2>b2</p></div></div></body>");
+    const std::initializer_list<const char*> ids = {"y", "w", "a", "a1", "a2", "b", "b1", "b2"};
+    Measured m;
+    const auto items = itemsOf(env, ids);
+    env.render().setFlushProbeForTesting(&m.probe);
+    for (const char* script : {"document.getElementById('b').className = 'k'", "document.getElementById('b').className = ''"}) {
+        const size_t flushes = m.probe.flushes();
+        run(env, script);
+        env.flush();
+        CHECK_EQ(m.probe.flushes(), flushes + 1);
+        if (m.probe.flushes() == flushes + 1 && m.probe.last().churned != 0) {
+            std::printf("  %s: %zu removed, %zu churned (%s)\n", script, m.probe.last().removed, m.probe.last().churned,
+                        env.render().document()->rebuild_reason().c_str());
+        }
+        CHECK_EQ(m.probe.last().churned, size_t(0));
+        CHECK(itemsOf(env, ids) == items);
+    }
+    env.render().setFlushProbeForTesting(nullptr);
+}
+
 // Twidget edit 116: a child of an inline context or of an inline shown, hidden or swapped keeps every other element's
 // layers: 07-weekly's verse lines (each line's English and CSS spans swapped by a class on the poem), 11-nora's pair of
 // spans swapped inside a <span> by the same class, 02-guide's close chip shown and hidden among inline-block chips.

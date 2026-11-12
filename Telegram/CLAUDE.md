@@ -84,11 +84,7 @@ the self-destruct, so anything it showed could be viewed again and again (bugs.t
 message-model files (filegroups in `Telegram/WatchApp/BUILD`) against TDShim's generated models on macOS; the snapshot
 carries no test target of its own. A file those filegroups name that a sync moves or renames makes that test fail to
 compile (the globs allow empty matches, so the package and the `--embedWatchApp` build still load): update the
-filegroups with the sync.
-
-**This fix is in the snapshot only, not yet in tgwatch** (patched here, as the design facelift `cfabff18d0` was, since
-`~/build/tgwatch` was not on the host). Port it to tgwatch before the next `export-sources.sh` re-sync, which would
-otherwise bring back view-once media on the watch, and run `WatchAppModelTests` after every sync (no CI job does).
+filegroups with the sync, and run the test after every sync (no CI job does).
 
 **Status:** verified only with **development** signing on `debug_arm64`. Open before App Store shipping: secure timestamp
 (drop `codesign --timestamp=none`), distribution profile (`get-task-allow=false`), `release_arm64` +

@@ -1192,207 +1192,7 @@ func historyFillRequest(accountPeerId: PeerId, source: FetchMessageHistoryHoleSo
         }
     case let .tag(tag):
         assert(tag.containsSingleElement)
-        if tag == .unseenPersonalMessage {
-            var offsetId: Int32
-            var addOffset: Int32
-            let selectedLimit = count
-            var maxId: Int32
-            var minId: Int32
-            
-            switch direction {
-            case let .range(start, end):
-                if start.id <= end.id {
-                    offsetId = start.id <= 1 ? 1 : (start.id - 1)
-                    addOffset = Int32(-selectedLimit)
-                    maxId = end.id
-                    minId = start.id - 1
-                    
-                    let rangeStartId = start.id
-                    let rangeEndId = min(end.id, Int32.max - 1)
-                    if rangeStartId <= rangeEndId {
-                        minMaxRange = rangeStartId ... rangeEndId
-                    } else {
-                        minMaxRange = rangeStartId ... rangeStartId
-                        assertionFailure()
-                    }
-                } else {
-                    offsetId = start.id == Int32.max ? start.id : (start.id + 1)
-                    addOffset = 0
-                    maxId = start.id == Int32.max ? start.id : (start.id + 1)
-                    minId = end.id
-                    
-                    let rangeStartId = end.id
-                    let rangeEndId = min(start.id, Int32.max - 1)
-                    if rangeStartId <= rangeEndId {
-                        minMaxRange = rangeStartId ... rangeEndId
-                    } else {
-                        minMaxRange = rangeStartId ... rangeStartId
-                        assertionFailure()
-                    }
-                }
-            case let .aroundId(id):
-                offsetId = id.id
-                addOffset = Int32(-selectedLimit / 2)
-                maxId = Int32.max
-                minId = 1
-                
-                minMaxRange = 1 ... Int32.max - 1
-            }
-            
-            var flags: Int32 = 0
-            var topMsgId: Int32?
-            if let threadId = peerInput.requestThreadId(accountPeerId: accountPeerId, peer: peer) {
-                flags |= (1 << 1)
-                topMsgId = Int32(clamping: threadId)
-            }
-            
-            if let coreBounds {
-                offsetId = coreBounds.offsetId
-                addOffset = coreBounds.addOffset
-                maxId = coreBounds.maxId
-                minId = coreBounds.minId
-            }
-            request = source.request(Api.functions.messages.getUnreadMentions(flags: flags, peer: inputPeer, topMsgId: topMsgId, offsetId: offsetId, addOffset: addOffset, limit: Int32(selectedLimit), maxId: maxId, minId: minId))
-        } else if tag == .unseenReaction {
-            var offsetId: Int32
-            var addOffset: Int32
-            let selectedLimit = count
-            var maxId: Int32
-            var minId: Int32
-            
-            switch direction {
-            case let .range(start, end):
-                if start.id <= end.id {
-                    offsetId = start.id <= 1 ? 1 : (start.id - 1)
-                    addOffset = Int32(-selectedLimit)
-                    maxId = end.id
-                    minId = start.id - 1
-                    
-                    let rangeStartId = start.id
-                    let rangeEndId = min(end.id, Int32.max - 1)
-                    if rangeStartId <= rangeEndId {
-                        minMaxRange = rangeStartId ... rangeEndId
-                    } else {
-                        minMaxRange = rangeStartId ... rangeStartId
-                        assertionFailure()
-                    }
-                } else {
-                    offsetId = start.id == Int32.max ? start.id : (start.id + 1)
-                    addOffset = 0
-                    maxId = start.id == Int32.max ? start.id : (start.id + 1)
-                    minId = end.id
-                    
-                    let rangeStartId = end.id
-                    let rangeEndId = min(start.id, Int32.max - 1)
-                    if rangeStartId <= rangeEndId {
-                        minMaxRange = rangeStartId ... rangeEndId
-                    } else {
-                        minMaxRange = rangeStartId ... rangeStartId
-                        assertionFailure()
-                    }
-                }
-            case let .aroundId(id):
-                offsetId = id.id
-                addOffset = Int32(-selectedLimit / 2)
-                maxId = Int32.max
-                minId = 1
-                
-                minMaxRange = 1 ... Int32.max - 1
-            }
-            
-            var flags: Int32 = 0
-            var topMsgId: Int32?
-            if let threadId = peerInput.requestThreadId(accountPeerId: accountPeerId, peer: peer) {
-                flags |= (1 << 0)
-                topMsgId = Int32(clamping: threadId)
-            }
-            var savedPeerId: Api.InputPeer?
-            if let subPeerId = peerInput.requestSubPeerId(accountPeerId: accountPeerId, peer: peer), let subPeer = subPeer, subPeer.id == subPeerId {
-                flags |= (1 << 1)
-                if let inputPeer = apiInputPeer(subPeer) {
-                    flags |= 1 << 2
-                    savedPeerId = inputPeer
-                }
-            }
-            
-            if let coreBounds {
-                offsetId = coreBounds.offsetId
-                addOffset = coreBounds.addOffset
-                maxId = coreBounds.maxId
-                minId = coreBounds.minId
-            }
-            request = source.request(Api.functions.messages.getUnreadReactions(flags: flags, peer: inputPeer, topMsgId: topMsgId, savedPeerId: savedPeerId, offsetId: offsetId, addOffset: addOffset, limit: Int32(selectedLimit), maxId: maxId, minId: minId))
-        } else if tag == .unseenPollVote {
-            var offsetId: Int32
-            var addOffset: Int32
-            let selectedLimit = count
-            var maxId: Int32
-            var minId: Int32
-            
-            switch direction {
-            case let .range(start, end):
-                if start.id <= end.id {
-                    offsetId = start.id <= 1 ? 1 : (start.id - 1)
-                    addOffset = Int32(-selectedLimit)
-                    maxId = end.id
-                    minId = start.id - 1
-                    
-                    let rangeStartId = start.id
-                    let rangeEndId = min(end.id, Int32.max - 1)
-                    if rangeStartId <= rangeEndId {
-                        minMaxRange = rangeStartId ... rangeEndId
-                    } else {
-                        minMaxRange = rangeStartId ... rangeStartId
-                        assertionFailure()
-                    }
-                } else {
-                    offsetId = start.id == Int32.max ? start.id : (start.id + 1)
-                    addOffset = 0
-                    maxId = start.id == Int32.max ? start.id : (start.id + 1)
-                    minId = end.id
-                    
-                    let rangeStartId = end.id
-                    let rangeEndId = min(start.id, Int32.max - 1)
-                    if rangeStartId <= rangeEndId {
-                        minMaxRange = rangeStartId ... rangeEndId
-                    } else {
-                        minMaxRange = rangeStartId ... rangeStartId
-                        assertionFailure()
-                    }
-                }
-            case let .aroundId(id):
-                offsetId = id.id
-                addOffset = Int32(-selectedLimit / 2)
-                maxId = Int32.max
-                minId = 1
-                
-                minMaxRange = 1 ... Int32.max - 1
-            }
-            
-            var flags: Int32 = 0
-            var topMsgId: Int32?
-            if let threadId = peerInput.requestThreadId(accountPeerId: accountPeerId, peer: peer) {
-                flags |= (1 << 0)
-                topMsgId = Int32(clamping: threadId)
-            }
-            var savedPeerId: Api.InputPeer?
-            if let subPeerId = peerInput.requestSubPeerId(accountPeerId: accountPeerId, peer: peer), let subPeer = subPeer, subPeer.id == subPeerId {
-                flags |= (1 << 1)
-                if let inputPeer = apiInputPeer(subPeer) {
-                    flags |= 1 << 2
-                    savedPeerId = inputPeer
-                }
-            }
-            let _ = savedPeerId
-            
-            if let coreBounds {
-                offsetId = coreBounds.offsetId
-                addOffset = coreBounds.addOffset
-                maxId = coreBounds.maxId
-                minId = coreBounds.minId
-            }
-            request = source.request(Api.functions.messages.getUnreadPollVotes(flags: flags, peer: inputPeer, topMsgId: topMsgId, offsetId: offsetId, addOffset: addOffset, limit: Int32(selectedLimit), maxId: maxId, minId: minId))
-        } else if tag == .liveLocation {
+        if tag == .liveLocation {
             let selectedLimit = count
             
             switch direction {
@@ -1564,6 +1364,12 @@ func historyFillRequest(accountPeerId: PeerId, source: FetchMessageHistoryHoleSo
             return nil
         }
     }
+    if peer is TelegramCommunity {
+        // A community has no history of its own (its dialog, `dialogCommunity`, has no top message; its linked peers
+        // carry theirs) and the server answers any history request for one with 400 COMMUNITY_ID_INVALID: the fill is
+        // answered here, empty, so its hole closes as an empty history's does instead of being asked again.
+        return HistoryFillRequestBuild(request: .single(.messages(.init(messages: [], topics: [], chats: [], users: []))), implicitelyFillHole: implicitelyFillHole, minMaxRange: minMaxRange)
+    }
     return HistoryFillRequestBuild(request: request, implicitelyFillHole: implicitelyFillHole, minMaxRange: minMaxRange)
 }
 
@@ -1708,14 +1514,14 @@ func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId
     // The folder changes noted before the page's request goes out (`chatListFolderChangeMark`): a chat whose folder
     // changes later gets no folder from the page. Likewise the pinned lists' server writes (`pinnedItemsServerWriteMark`;
     // owner, 2026-11-05: "Epoch guard, both (Recommended)").
-    return postbox.transaction { transaction -> (folder: Int64, pinned: Int64) in
-        return (transaction.chatListFolderChangeMark(), transaction.pinnedItemsServerWriteMark())
+    return postbox.transaction { transaction -> (folder: Int64, pinned: Int64, counters: Int64) in
+        return (transaction.chatListFolderChangeMark(), transaction.pinnedItemsServerWriteMark(), transaction.messageCounterChangeMark())
     }
-    |> mapToSignal { marks -> Signal<(fetchedChats: FetchedChatList?, fetchStartedAt: Double, folderChangeMark: Int64, pinnedWriteMark: Int64), NoError> in
+    |> mapToSignal { marks -> Signal<(fetchedChats: FetchedChatList?, fetchStartedAt: Double, folderChangeMark: Int64, pinnedWriteMark: Int64, counterMark: Int64), NoError> in
         let fetchStartedAt = FetchedAnswerAge.now()
         return fetchChatList(accountPeerId: accountPeerId, postbox: postbox, network: network, location: location, upperBound: hole.index, hash: 0, limit: chatListPageLimit(location: location, upperBound: hole.index))
-        |> map { fetchedChats -> (fetchedChats: FetchedChatList?, fetchStartedAt: Double, folderChangeMark: Int64, pinnedWriteMark: Int64) in
-            return (fetchedChats: fetchedChats, fetchStartedAt: fetchStartedAt, folderChangeMark: marks.folder, pinnedWriteMark: marks.pinned)
+        |> map { fetchedChats -> (fetchedChats: FetchedChatList?, fetchStartedAt: Double, folderChangeMark: Int64, pinnedWriteMark: Int64, counterMark: Int64) in
+            return (fetchedChats: fetchedChats, fetchStartedAt: fetchStartedAt, folderChangeMark: marks.folder, pinnedWriteMark: marks.pinned, counterMark: marks.counters)
         }
     }
     |> mapToSignal { answer -> Signal<Never, NoError> in
@@ -1734,7 +1540,7 @@ func fetchChatListHole(postbox: Postbox, network: Network, accountPeerId: PeerId
                 Logger.shared.log("State", "chat list hole fill: the answers are \(Int(FetchedAnswerAge.now() - fetchStartedAt)) s old, older than the record of recent deletions keeps one; writing nothing, fetching the page again")
                 return false
             }
-            writeFetchedChatListPage(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId, hole: hole, fetchedChats: fetchedChats, additionalPeers: additionalPeers, additionalMessages: additionalMessages, fetchStartedAt: fetchStartedAt, folderChangeMark: answer.folderChangeMark, pinnedWriteMark: answer.pinnedWriteMark, writesChannelStates: true)
+            writeFetchedChatListPage(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId, hole: hole, fetchedChats: fetchedChats, additionalPeers: additionalPeers, additionalMessages: additionalMessages, fetchStartedAt: fetchStartedAt, folderChangeMark: answer.folderChangeMark, pinnedWriteMark: answer.pinnedWriteMark, writesChannelStates: true, counterMark: answer.counterMark)
             return true
         })
         |> mapToSignal { written -> Signal<Never, NoError> in
@@ -1772,7 +1578,8 @@ private func queuedGroupedPeersPeerIds(transaction: Transaction) -> Set<PeerId> 
     return result
 }
 
-func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, groupId: PeerGroupId, hole: ChatListHole, fetchedChats: FetchedChatList, additionalPeers: AccumulatedPeers, additionalMessages: [StoreMessage], fetchStartedAt: Double, folderChangeMark: Int64, pinnedWriteMark: Int64?, writesChannelStates: Bool) {
+/// `counterMark`: the counter changes noted before the page's request went out (a key changed since takes nothing).
+func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, groupId: PeerGroupId, hole: ChatListHole, fetchedChats: FetchedChatList, additionalPeers: AccumulatedPeers, additionalMessages: [StoreMessage], fetchStartedAt: Double, folderChangeMark: Int64, pinnedWriteMark: Int64?, writesChannelStates: Bool, counterMark: Int64? = nil) {
     updatePeers(transaction: transaction, accountPeerId: accountPeerId, peers: fetchedChats.peers.union(with: additionalPeers))
     _internal_applyFetchedChatInputStates(transaction: transaction, accountPeerId: accountPeerId, inputStates: fetchedChats.inputStates)
     for (thread, draft) in fetchedChats.threadInputStates {
@@ -1784,9 +1591,7 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
         if let entry = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedMessageHistoryThreadData(transaction: transaction, peerId: threadMessageId.peerId, threadId: threadMessageId.threadId), server: data.data)) {
             transaction.setMessageHistoryThreadInfo(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, info: entry)
         }
-        transaction.replaceMessageTagSummary(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: data.unreadMentionCount, maxId: data.topMessageId)
-        transaction.replaceMessageTagSummary(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: data.unreadReactionCount, maxId: data.topMessageId)
-        transaction.replaceMessageTagSummary(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: data.unreadPollVoteCount, maxId: data.topMessageId)
+        writeServerMessageCounters(transaction: transaction, peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, topMessageId: data.topMessageId, counters: ServerMessageCounters(mentions: data.unreadMentionCount, reactions: data.unreadReactionCount, pollVotes: data.unreadPollVoteCount), kind: .page, pageMark: counterMark)
     }
     
     transaction.updateCurrentPeerNotificationSettings(fetchedChats.notificationSettings)
@@ -1900,13 +1705,13 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
     }
     
     for (peerId, summary) in fetchedChats.mentionTagSummaries {
-        transaction.replaceMessageTagSummary(peerId: peerId, threadId: nil, tagMask: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, customTag: nil, count: summary.count, maxId: summary.range.maxId)
+        writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .mention, topMessageId: summary.range.maxId, count: summary.count, kind: .page, pageMark: counterMark)
     }
     for (peerId, summary) in fetchedChats.reactionTagSummaries {
-        transaction.replaceMessageTagSummary(peerId: peerId, threadId: nil, tagMask: .unseenReaction, namespace: Namespaces.Message.Cloud, customTag: nil, count: summary.count, maxId: summary.range.maxId)
+        writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .reaction, topMessageId: summary.range.maxId, count: summary.count, kind: .page, pageMark: counterMark)
     }
     for (peerId, summary) in fetchedChats.pollVoteTagSummaries {
-        transaction.replaceMessageTagSummary(peerId: peerId, threadId: nil, tagMask: .unseenPollVote, namespace: Namespaces.Message.Cloud, customTag: nil, count: summary.count, maxId: summary.range.maxId)
+        writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .pollVote, topMessageId: summary.range.maxId, count: summary.count, kind: .page, pageMark: counterMark)
     }
     
     for (groupId, summary) in fetchedChats.folderSummaries {

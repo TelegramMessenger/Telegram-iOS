@@ -416,6 +416,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             case hostPeerId
             case minOfferStars
             case minOfferNanotons
+            case resaleFeeBasisPoints
             case craftChancePermille
         }
         
@@ -429,6 +430,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             public static let isThemeAvailable = Flags(rawValue: 1 << 0)
             public static let isBurned = Flags(rawValue: 1 << 1)
             public static let isOnchainSale = Flags(rawValue: 1 << 2)
+            public static let isFixedSale = Flags(rawValue: 1 << 3)
         }
         
         public enum Attribute: Equatable, Codable, PostboxCoding {
@@ -809,9 +811,14 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
         public let hostPeerId: EnginePeer.Id?
         public let minOfferStars: Int64?
         public let minOfferNanotons: Int64?
+        public let resaleFeeBasisPoints: Int32?
+
+        public var isListedOnchain: Bool {
+            return !self.flags.intersection([.isOnchainSale, .isFixedSale]).isEmpty
+        }
         public let craftChancePermille: Int32?
         
-        public init(id: Int64, giftId: Int64, title: String, number: Int32, slug: String, owner: Owner?, attributes: [Attribute], availability: Availability, giftAddress: String?, resellAmounts: [CurrencyAmount]?, resellForTonOnly: Bool, releasedBy: EnginePeer.Id?, valueAmount: Int64?, valueCurrency: String?, valueUsdAmount: Int64?, flags: Flags, themePeerId: EnginePeer.Id?, peerColor: PeerCollectibleColor?, hostPeerId: EnginePeer.Id?, minOfferStars: Int64?, minOfferNanotons: Int64? = nil, craftChancePermille: Int32?) {
+        public init(id: Int64, giftId: Int64, title: String, number: Int32, slug: String, owner: Owner?, attributes: [Attribute], availability: Availability, giftAddress: String?, resellAmounts: [CurrencyAmount]?, resellForTonOnly: Bool, releasedBy: EnginePeer.Id?, valueAmount: Int64?, valueCurrency: String?, valueUsdAmount: Int64?, flags: Flags, themePeerId: EnginePeer.Id?, peerColor: PeerCollectibleColor?, hostPeerId: EnginePeer.Id?, minOfferStars: Int64?, minOfferNanotons: Int64? = nil, craftChancePermille: Int32?, resaleFeeBasisPoints: Int32? = nil) {
             self.id = id
             self.giftId = giftId
             self.title = title
@@ -833,6 +840,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.hostPeerId = hostPeerId
             self.minOfferStars = minOfferStars
             self.minOfferNanotons = minOfferNanotons
+            self.resaleFeeBasisPoints = resaleFeeBasisPoints
             self.craftChancePermille = craftChancePermille
         }
         
@@ -873,6 +881,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.hostPeerId = try container.decodeIfPresent(Int64.self, forKey: .hostPeerId).flatMap { EnginePeer.Id($0) }
             self.minOfferStars = try container.decodeIfPresent(Int64.self, forKey: .minOfferStars)
             self.minOfferNanotons = try container.decodeIfPresent(Int64.self, forKey: .minOfferNanotons)
+            self.resaleFeeBasisPoints = try container.decodeIfPresent(Int32.self, forKey: .resaleFeeBasisPoints)
             self.craftChancePermille = try container.decodeIfPresent(Int32.self, forKey: .craftChancePermille)
         }
         
@@ -912,6 +921,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.hostPeerId = decoder.decodeOptionalInt64ForKey(CodingKeys.hostPeerId.rawValue).flatMap { EnginePeer.Id($0) }
             self.minOfferStars = decoder.decodeOptionalInt64ForKey(CodingKeys.minOfferStars.rawValue)
             self.minOfferNanotons = decoder.decodeOptionalInt64ForKey(CodingKeys.minOfferNanotons.rawValue)
+            self.resaleFeeBasisPoints = decoder.decodeOptionalInt32ForKey(CodingKeys.resaleFeeBasisPoints.rawValue)
             self.craftChancePermille = decoder.decodeOptionalInt32ForKey(CodingKeys.craftChancePermille.rawValue)
         }
         
@@ -947,6 +957,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             try container.encodeIfPresent(self.hostPeerId?.toInt64(), forKey: .hostPeerId)
             try container.encodeIfPresent(self.minOfferStars, forKey: .minOfferStars)
             try container.encodeIfPresent(self.minOfferNanotons, forKey: .minOfferNanotons)
+            try container.encodeIfPresent(self.resaleFeeBasisPoints, forKey: .resaleFeeBasisPoints)
             try container.encodeIfPresent(self.craftChancePermille, forKey: .craftChancePermille)
         }
         
@@ -1017,6 +1028,9 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             } else {
                 encoder.encodeNil(forKey: CodingKeys.minOfferStars.rawValue)
             }
+            if let resaleFeeBasisPoints = self.resaleFeeBasisPoints {
+                encoder.encodeInt32(resaleFeeBasisPoints, forKey: CodingKeys.resaleFeeBasisPoints.rawValue)
+            }
             if let minOfferNanotons = self.minOfferNanotons {
                 encoder.encodeInt64(minOfferNanotons, forKey: CodingKeys.minOfferNanotons.rawValue)
             } else {
@@ -1052,7 +1066,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
-                craftChancePermille: self.craftChancePermille
+                craftChancePermille: self.craftChancePermille,
+                resaleFeeBasisPoints: self.resaleFeeBasisPoints
             )
         }
         
@@ -1079,7 +1094,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
-                craftChancePermille: self.craftChancePermille
+                craftChancePermille: self.craftChancePermille,
+                resaleFeeBasisPoints: self.resaleFeeBasisPoints
             )
         }
         
@@ -1106,7 +1122,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
-                craftChancePermille: self.craftChancePermille
+                craftChancePermille: self.craftChancePermille,
+                resaleFeeBasisPoints: self.resaleFeeBasisPoints
             )
         }
         
@@ -1133,7 +1150,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
-                craftChancePermille: self.craftChancePermille
+                craftChancePermille: self.craftChancePermille,
+                resaleFeeBasisPoints: self.resaleFeeBasisPoints
             )
         }
     }
@@ -1294,6 +1312,62 @@ extension StarGift {
                 upgradeVariantsCount: upgradeVariantsCount,
                 background: background
             ))
+        case let .legacyStarGiftUnique(gift):
+            self.init(apiStarGift: .starGiftUnique(.init(
+                flags: gift.flags & ~((1 << 17) | (1 << 18) | (1 << 19) | (1 << 20)),
+                offerMinAmount: nil,
+                feeBps: nil,
+                id: gift.id,
+                giftId: gift.giftId,
+                title: gift.title,
+                slug: gift.slug,
+                num: gift.num,
+                ownerId: gift.ownerId,
+                ownerName: gift.ownerName,
+                ownerAddress: gift.ownerAddress,
+                attributes: gift.attributes,
+                availabilityIssued: gift.availabilityIssued,
+                availabilityTotal: gift.availabilityTotal,
+                giftAddress: gift.giftAddress,
+                resellAmount: gift.resellAmount,
+                releasedBy: gift.releasedBy,
+                valueAmount: gift.valueAmount,
+                valueCurrency: gift.valueCurrency,
+                valueUsdAmount: gift.valueUsdAmount,
+                themePeer: gift.themePeer,
+                peerColor: gift.peerColor,
+                hostId: gift.hostId,
+                offerMinStars: gift.offerMinStars,
+                craftChancePermille: gift.craftChancePermille
+            )))
+        case let .layer234StarGiftUnique(gift):
+            self.init(apiStarGift: .starGiftUnique(.init(
+                flags: gift.flags & ~((1 << 19) | (1 << 20)),
+                offerMinAmount: gift.offerMinAmount,
+                feeBps: nil,
+                id: gift.id,
+                giftId: gift.giftId,
+                title: gift.title,
+                slug: gift.slug,
+                num: gift.num,
+                ownerId: gift.ownerId,
+                ownerName: gift.ownerName,
+                ownerAddress: gift.ownerAddress,
+                attributes: gift.attributes,
+                availabilityIssued: gift.availabilityIssued,
+                availabilityTotal: gift.availabilityTotal,
+                giftAddress: gift.giftAddress,
+                resellAmount: gift.resellAmount,
+                releasedBy: gift.releasedBy,
+                valueAmount: gift.valueAmount,
+                valueCurrency: gift.valueCurrency,
+                valueUsdAmount: gift.valueUsdAmount,
+                themePeer: gift.themePeer,
+                peerColor: gift.peerColor,
+                hostId: gift.hostId,
+                offerMinStars: gift.offerMinStars,
+                craftChancePermille: gift.craftChancePermille
+            )))
         case let .starGiftUnique(starGiftUniqueData):
             let (apiFlags, id, giftId, title, slug, num, ownerPeerId, ownerName, ownerAddress, attributes, availabilityIssued, availabilityTotal, giftAddress, apiResellAmount, releasedBy, valueAmount, valueCurrency, valueUsdAmount, themePeer, peerColor, hostPeerId, minOfferStars, craftChancePermille) = (starGiftUniqueData.flags, starGiftUniqueData.id, starGiftUniqueData.giftId, starGiftUniqueData.title, starGiftUniqueData.slug, starGiftUniqueData.num, starGiftUniqueData.ownerId, starGiftUniqueData.ownerName, starGiftUniqueData.ownerAddress, starGiftUniqueData.attributes, starGiftUniqueData.availabilityIssued, starGiftUniqueData.availabilityTotal, starGiftUniqueData.giftAddress, starGiftUniqueData.resellAmount, starGiftUniqueData.releasedBy, starGiftUniqueData.valueAmount, starGiftUniqueData.valueCurrency, starGiftUniqueData.valueUsdAmount, starGiftUniqueData.themePeer, starGiftUniqueData.peerColor, starGiftUniqueData.hostId, starGiftUniqueData.offerMinStars, starGiftUniqueData.craftChancePermille)
             let owner: StarGift.UniqueGift.Owner?
@@ -1316,6 +1390,9 @@ extension StarGift {
             }
             if (apiFlags & (1 << 17)) != 0 {
                 flags.insert(.isOnchainSale)
+            }
+            if (apiFlags & (1 << 19)) != 0 {
+                flags.insert(.isFixedSale)
             }
             var peerCollectibleColor: PeerCollectibleColor?
             switch peerColor {
@@ -1356,7 +1433,8 @@ extension StarGift {
                 hostPeerId: hostPeerId?.peerId,
                 minOfferStars: minOfferStars.flatMap { Int64($0) },
                 minOfferNanotons: starGiftUniqueData.offerMinAmount,
-                craftChancePermille: craftChancePermille
+                craftChancePermille: craftChancePermille,
+                resaleFeeBasisPoints: starGiftUniqueData.feeBps
             ))
         }
     }
@@ -4301,7 +4379,7 @@ private final class ResaleGiftsContextImpl {
         self.account = account
         self.giftId = giftId
         self.forCrafting = forCrafting
-        self.currencyFilter = currencyFilter
+        self.currencyFilter = ResaleGiftsContext.CurrencyFilter(rawValue: currencyFilter.requestFlags(forCrafting: forCrafting))
         
         self.loadMore()
     }
@@ -4323,6 +4401,7 @@ private final class ResaleGiftsContextImpl {
         let postbox = self.account.postbox
         let sorting = self.sorting
         let currencyFilter = self.currencyFilter
+        let forCrafting = self.forCrafting
         let filterAttributes = self.filterAttributes
         let currentAttributesHash = self.attributesHash
         
@@ -4335,7 +4414,7 @@ private final class ResaleGiftsContextImpl {
             }
             
             var flags: Int32 = 0
-            if self.forCrafting {
+            if forCrafting {
                 flags |= (1 << 4)
             }
             
@@ -4348,7 +4427,7 @@ private final class ResaleGiftsContextImpl {
                 flags |= (1 << 2)
             }
             
-            flags |= currencyFilter.requestFlags(forCrafting: self.forCrafting)
+            flags |= currencyFilter.requestFlags(forCrafting: forCrafting)
           
             var apiAttributes: [Api.StarGiftAttributeId]?
             if !filterAttributes.isEmpty {
@@ -4419,14 +4498,16 @@ private final class ResaleGiftsContextImpl {
                             guard let mappedGift = StarGift(apiStarGift: gift), case let .unique(uniqueGift) = mappedGift else {
                                 continue
                             }
-                            if uniqueGift.flags.contains(.isOnchainSale) {
-                                guard currencyFilter.contains(.fragment),
+                            if uniqueGift.isListedOnchain {
+                                let source: ResaleGiftsContext.CurrencyFilter = uniqueGift.flags.contains(.isFixedSale) ? .fixedSale : .fragment
+                                guard currencyFilter.contains(source),
                                       uniqueGift.giftAddress != nil, case .address? = uniqueGift.owner,
                                       uniqueGift.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true else {
                                     continue
                                 }
                             } else {
-                                guard uniqueGift.resellAmounts?.first?.amount.value ?? 0 > 0 else {
+                                guard currencyFilter.isEmpty || !currencyFilter.intersection([.stars, .ton]).isEmpty,
+                                      uniqueGift.resellAmounts?.first?.amount.value ?? 0 > 0 else {
                                     continue
                                 }
                             }
@@ -4493,12 +4574,13 @@ private final class ResaleGiftsContextImpl {
     }
     
     func updateCurrencyFilter(_ filter: ResaleGiftsContext.CurrencyFilter) {
-        let supported: ResaleGiftsContext.CurrencyFilter = self.forCrafting ? [.stars, .ton] : [.stars, .ton, .fragment]
-        let filter = filter.intersection(supported)
+        let filter = ResaleGiftsContext.CurrencyFilter(rawValue: filter.requestFlags(forCrafting: self.forCrafting))
         guard self.currencyFilter != filter else {
             return
         }
         self.currencyFilter = filter
+        self.attributesHash = nil
+        self.attributeCount = [:]
         self.gifts = []
         self.count = nil
         self.dataState = .ready(canLoadMore: true, nextOffset: nil)
@@ -4513,7 +4595,7 @@ private final class ResaleGiftsContextImpl {
             }
             return false
         }), case let .unique(uniqueGift) = gift {
-            if uniqueGift.flags.contains(.isOnchainSale) {
+            if uniqueGift.isListedOnchain {
                 return .fail(.generic)
             }
             listingPrice = uniqueGift.resellAmounts?.first(where: { $0.currency == .stars })
@@ -4605,9 +4687,10 @@ public final class ResaleGiftsContext {
         public static let stars = CurrencyFilter(rawValue: 1 << 5)
         public static let ton = CurrencyFilter(rawValue: 1 << 6)
         public static let fragment = CurrencyFilter(rawValue: 1 << 7)
+        public static let fixedSale = CurrencyFilter(rawValue: 1 << 8)
 
         func requestFlags(forCrafting: Bool) -> Int32 {
-            let supported: CurrencyFilter = forCrafting ? [.stars, .ton] : [.stars, .ton, .fragment]
+            let supported: CurrencyFilter = forCrafting ? [.stars, .ton, .fixedSale] : [.stars, .ton, .fragment, .fixedSale]
             return self.intersection(supported).rawValue
         }
     }

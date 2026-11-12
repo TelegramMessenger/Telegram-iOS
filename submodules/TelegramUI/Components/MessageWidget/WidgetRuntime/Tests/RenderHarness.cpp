@@ -170,6 +170,10 @@ std::string totalsMismatch(const wr::RenderTree& flushed, const wr::RenderTree& 
     note("complex", a.textUnits.complex, b.textUnits.complex);
     note("elements", a.elementCount, b.elementCount);
     note("formControls", a.formControlCount, b.formControlCount);
+    // The style budget's charge (twidget edit 21): equal to a fresh build's, so a patch gives back what it no longer holds.
+    if (flushed.document() && fresh.document()) {
+        note("styleBytes", flushed.document()->style_bytes_charged(), fresh.document()->style_bytes_charged());
+    }
     if (a.styleSheets != b.styleSheets) {
         out += "styleSheets ";
     }

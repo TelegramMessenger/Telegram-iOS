@@ -126,6 +126,7 @@ import ChatSendStarsScreen
 import ChatSendAsContextMenu
 import GlobalControlPanelsContext
 import ComponentFlow
+import AlertComponent
 import ComponentDisplayAdapters
 import UIKitRuntimeUtils
 import ChatHistoryListViewBackend
@@ -1834,26 +1835,12 @@ extension ChatControllerImpl {
                     return
                 }
                 
-                let presentationData = strongSelf.presentationData
-                let controller = ActionSheetController(presentationData: presentationData)
-                let dismissAction: () -> Void = { [weak controller] in
-                    controller?.dismissAnimated()
-                }
-                var reportSpam = true
-                var items: [ActionSheetItem] = []
-                items.append(ActionSheetTextItem(title: presentationData.strings.UserInfo_BlockConfirmationTitle(EnginePeer(peer).compactDisplayTitle).string))
-                items.append(contentsOf: [
-                    ActionSheetCheckboxItem(title: presentationData.strings.Conversation_Moderate_Report, label: "", value: reportSpam, action: { [weak controller] checkValue in
-                        reportSpam = checkValue
-                        controller?.updateItem(groupIndex: 0, itemIndex: 1, { item in
-                            if let item = item as? ActionSheetCheckboxItem {
-                                return ActionSheetCheckboxItem(title: item.title, label: item.label, value: !item.value, action: item.action)
-                            }
-                            return item
-                        })
-                    }),
-                    ActionSheetButtonItem(title: presentationData.strings.Replies_BlockAndDeleteRepliesActionTitle, color: .destructive, action: {
-                        dismissAction()
+                strongSelf.presentBlockPeerConfirmation(
+                    peerTitle: EnginePeer(peer).compactDisplayTitle,
+                    displayText: true,
+                    displayDeleteChat: false,
+                    actionTitle: strongSelf.presentationData.strings.Replies_BlockAndDeleteRepliesActionTitle,
+                    action: { reportSpam, _ in
                         guard let strongSelf = self else {
                             return
                         }
@@ -1861,14 +1848,8 @@ extension ChatControllerImpl {
                         let context = strongSelf.context
                         let _ = context.engine.messages.deleteAllMessagesWithForwardAuthor(peerId: message.id.peerId, forwardAuthorId: peer.id, namespace: Namespaces.Message.Cloud).startStandalone()
                         let _ = strongSelf.context.engine.peers.reportRepliesMessage(messageId: message.id, deleteMessage: true, deleteHistory: true, reportSpam: reportSpam).startStandalone()
-                    })
-                ] as [ActionSheetItem])
-                
-                controller.setItemGroups([
-                    ActionSheetItemGroup(items: items),
-                ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                ])
-                strongSelf.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                    }
+                )
             })
         }, deleteMessages: { [weak self] messages, contextController, completion in
             guard let self else {
@@ -3725,49 +3706,47 @@ extension ChatControllerImpl {
                 actionButtonText = strongSelf.presentationData.strings.Conversation_StopQuizConfirmation
             }
             
-            let actionSheet = ActionSheetController(presentationData: strongSelf.presentationData)
-            actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                ActionSheetTextItem(title: actionTitle),
-                ActionSheetButtonItem(title: actionButtonText, color: .destructive, action: { [weak self, weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    let disposables: DisposableDict<EngineMessage.Id>
-                    if let current = strongSelf.selectMessagePollOptionDisposables {
-                        disposables = current
-                    } else {
-                        disposables = DisposableDict()
-                        strongSelf.selectMessagePollOptionDisposables = disposables
-                    }
-                    let controller = OverlayStatusController(theme: strongSelf.presentationData.theme, type: .loading(cancelled: nil))
-                    strongSelf.present(controller, in: .window(.root))
-                    let signal = strongSelf.context.engine.messages.requestClosePoll(messageId: id)
-                    |> afterDisposed { [weak controller] in
-                        Queue.mainQueue().async {
-                            controller?.dismiss()
-                        }
-                    }
-                    disposables.set((signal
-                    |> deliverOnMainQueue).startStrict(error: { _ in
-                    }, completed: {
+            let alertController = AlertScreen(
+                text: actionTitle,
+                actions: [
+                    AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel, type: .generic),
+                    AlertScreen.Action(title: actionButtonText, type: .defaultDestructive, action: { [weak self] in
                         guard let strongSelf = self else {
                             return
                         }
-                        if strongSelf.selectPollOptionFeedback == nil {
-                            strongSelf.selectPollOptionFeedback = HapticFeedback()
+                        let disposables: DisposableDict<EngineMessage.Id>
+                        if let current = strongSelf.selectMessagePollOptionDisposables {
+                            disposables = current
+                        } else {
+                            disposables = DisposableDict()
+                            strongSelf.selectMessagePollOptionDisposables = disposables
                         }
-                        strongSelf.selectPollOptionFeedback?.success()
-                    }), forKey: id)
-                })
-            ]), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])])
+                        let controller = OverlayStatusController(theme: strongSelf.presentationData.theme, type: .loading(cancelled: nil))
+                        strongSelf.present(controller, in: .window(.root))
+                        let signal = strongSelf.context.engine.messages.requestClosePoll(messageId: id)
+                        |> afterDisposed { [weak controller] in
+                            Queue.mainQueue().async {
+                                controller?.dismiss()
+                            }
+                        }
+                        disposables.set((signal
+                        |> deliverOnMainQueue).startStrict(error: { _ in
+                        }, completed: {
+                            guard let strongSelf = self else {
+                                return
+                            }
+                            if strongSelf.selectPollOptionFeedback == nil {
+                                strongSelf.selectPollOptionFeedback = HapticFeedback()
+                            }
+                            strongSelf.selectPollOptionFeedback?.success()
+                        }), forKey: id)
+                    })
+                ],
+                updatedPresentationData: (initial: strongSelf.presentationData, signal: .single(strongSelf.presentationData))
+            )
             
             strongSelf.chatDisplayNode.dismissInput()
-            strongSelf.present(actionSheet, in: .window(.root))
+            strongSelf.present(alertController, in: .window(.root))
         }, updateInputLanguage: { [weak self] f in
             if let strongSelf = self {
                 strongSelf.updateChatPresentationInterfaceState(animated: true, interactive: true, {
@@ -5048,6 +5027,7 @@ extension ChatControllerImpl {
                         })
                     }
                 
+                    self.context.account.viewTracker.updateVisibleMessageCounters(context: self.messageCounterContext, threads: [(peerId, nil)])
                     self.chatUnreadMentionCountDisposable?.dispose()
                     self.chatUnreadMentionCountDisposable = (self.context.account.viewTracker.unseenPersonalMessagesAndReactionCount(peerId: peerId, threadId: nil) |> deliverOnMainQueue).startStrict(next: { [weak self] mentionCount, reactionCount, pollVoteCount in
                         if let strongSelf = self {
@@ -5063,6 +5043,12 @@ extension ChatControllerImpl {
                         }
                     })
                 } else if let peerId = self.chatLocation.peerId, let threadId = self.chatLocation.threadId {
+                    // A forum topic's keys; an ordinary reply thread has none (its counts are 0, no buttons).
+                    if case let .replyThread(replyThreadMessage) = self.chatLocation, replyThreadMessage.isForumPost {
+                        self.context.account.viewTracker.updateVisibleMessageCounters(context: self.messageCounterContext, threads: [(peerId, threadId)])
+                    } else {
+                        self.context.account.viewTracker.updateVisibleMessageCounters(context: self.messageCounterContext, threads: [])
+                    }
                     self.chatUnreadMentionCountDisposable?.dispose()
                     self.chatUnreadMentionCountDisposable = (self.context.account.viewTracker.unseenPersonalMessagesAndReactionCount(peerId: peerId, threadId: threadId) |> deliverOnMainQueue).startStrict(next: { [weak self] mentionCount, reactionCount, pollVoteCount in
                         if let strongSelf = self {

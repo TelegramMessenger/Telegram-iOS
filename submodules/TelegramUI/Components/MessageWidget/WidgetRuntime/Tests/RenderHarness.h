@@ -62,8 +62,8 @@ std::tuple<std::string, std::string, std::string> rebuildDump(RenderEnv& env);
 std::string insertsMismatch(const wr::LayerTree& tree, const std::vector<wr::LayerOp>& ops);
 
 /// The published build's running totals (wr::RenderBuild: boxes, text and render bytes, text units, elements, form
-/// controls, sheets) that differ from `fresh`'s, named; "" when none does. The node count is left out: a patch keeps it
-/// an upper bound (RenderBuild::nodeCount).
+/// controls, sheets) and litehtml's style bytes charged (twidget edit 21) that differ from `fresh`'s, named; "" when none
+/// does. The node count is left out: a patch keeps it an upper bound (RenderBuild::nodeCount).
 std::string totalsMismatch(const wr::RenderTree& flushed, const wr::RenderTree& fresh);
 /// Whether litehtml's counts (text pieces, elements, pseudo-elements), the published limits and the published build's
 /// running totals (totalsMismatch) are a fresh build's of the DOM as it now is (a patch cuts where a build cuts); what

@@ -12,7 +12,9 @@ entry's payload: an entry is its slot and its index in the log, which grows with
 
 namespace SyncCore.Outbox
 
-/-- The operation logs the outbox runs (spec section 6.6; `OperationLogTags`). The last three are pulls. -/
+/-- The operation logs the outbox runs (spec section 6.6; `OperationLogTags`). The last three are pulls. The read-alls'
+logs (`SynchronizeMarkAllUnseen…`) are the counters machine's (`SyncCore.Counters`, unread counters plan 3), acknowledged
+there. -/
 inductive Tag where
   | pinnedChats
   | pinnedSavedChats
@@ -25,9 +27,6 @@ inductive Tag where
   | savedGifs
   | recentStickers
   | consumeContents
-  | markAllMentions
-  | markAllReactions
-  | markAllPollVotes
   | drafts
   | cloudRemove
   | viewedStories
@@ -113,9 +112,6 @@ def Tag.rule : Tag → TagRule
       background := false }
   | .consumeContents => { key := .peer, coalescing := .union, cancelRunning := false, delay := 0,
                           merge := .fireAndForget, background := false }
-  | .markAllMentions | .markAllReactions | .markAllPollVotes =>
-    { key := .thread, coalescing := .keepHighest, cancelRunning := true, delay := 0, merge := .fireAndForget,
-      background := false }
   | .drafts => { key := .thread, coalescing := .replace, cancelRunning := true, delay := 2000, merge := .lastWriter,
                  background := false }
   | .cloudRemove => { key := .peer, coalescing := .append, cancelRunning := false, delay := 0, merge := .apply,

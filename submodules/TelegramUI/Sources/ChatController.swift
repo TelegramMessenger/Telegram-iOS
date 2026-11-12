@@ -427,6 +427,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var chatUnreadCountDisposable: Disposable?
     var buttonUnreadCountDisposable: Disposable?
     var chatUnreadMentionCountDisposable: Disposable?
+    /// This chat's context in the view tracker's on-screen counter keys (its key, or its forum topic's, is confirmed
+    /// while it is open).
+    lazy var messageCounterContext: Int = ObjectIdentifier(self).hashValue
     var peerInputActivitiesDisposable: Disposable?
     
     var peerInputActivitiesPromise = Promise<[(EnginePeer, PeerInputActivity)]>()
@@ -1636,7 +1639,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     if let contextController = self.currentContextController {
                         contextController.view.addSubview(view)
                     } else {
-                        self.chatDisplayNode.historyNode.view.superview?.insertSubview(view, aboveSubview: self.chatDisplayNode.historyNode.view)
+                        addChatHistoryTransitionSurfaceView(view, historyView: self.chatDisplayNode.historyNode.view)
                     }
                 },
                 openUrl: { [weak self] url in
@@ -4614,98 +4617,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     self.currentSpeechHolder = speechHolder
                 }
             case .translate:
-                self.chatDisplayNode.dismissInput()
-                let f: () -> Void = { [weak self] in
-                    Task { @MainActor in
-                        guard let self else {
-                            return
-                        }
-                        
-                        let sharedDataEntries = await self.context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings]).get()
-                        let translationSettings: TranslationSettings
-                        if let value = sharedDataEntries.entries[ApplicationSpecificSharedDataKeys.translationSettings], let parsedValue = value.get(TranslationSettings.self) {
-                            translationSettings = parsedValue
-                        } else {
-                            translationSettings = .defaultSettings
-                        }
-                        
-                        var showTranslateIfTopical = false
-                        if let peer = self.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramChannel, !(peer.addressName ?? "").isEmpty {
-                            showTranslateIfTopical = true
-                        }
-                        
-                        let (_, language) = canTranslateText(context: context, text: text.string, showTranslate: translationSettings.showTranslate, showTranslateIfTopical: showTranslateIfTopical, ignoredLanguages: translationSettings.ignoredLanguages)
-                        
-                        let _ = ApplicationSpecificNotice.incrementTranslationSuggestion(accountManager: context.sharedContext.accountManager, timestamp: Int32(Date().timeIntervalSince1970)).startStandalone()
-                        
-                        let translationConfiguration = TranslationConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 })
-                        var useSystemTranslation = false
-                        switch translationConfiguration.manual {
-                        case .system:
-                            if #available(iOS 18.0, *) {
-                                useSystemTranslation = true
-                            }
-                        default:
-                            break
-                        }
-                        
-                        if useSystemTranslation {
-                            presentTranslateScreen(
-                                context: context,
-                                text: text.string,
-                                entities: entities ?? [],
-                                canCopy: canCopy,
-                                fromLanguage: language,
-                                ignoredLanguages: translationSettings.ignoredLanguages,
-                                translateChat: { [weak self] _, toLang in
-                                    self?.interfaceInteraction?.changeTranslationLanguage(toLang)
-                                    self?.interfaceInteraction?.toggleTranslation(.translated)
-                                },
-                                pushController: { [weak self] c in
-                                    self?.effectiveNavigationController?._keepModalDismissProgress = true
-                                    self?.push(c)
-                                },
-                                presentController: { [weak self] c in
-                                    self?.present(c, in: .window(.root))
-                                },
-                                display: { [weak self] c in
-                                    self?.push(c)
-                                }
-                            )
-                        } else {
-                            self.push(await TextProcessingScreen(
-                                context: self.context,
-                                mode: .translate(fromLanguage: language, applyResult: nil),
-                                inputText: .plain(text: text.string, entities: entities ?? []),
-                                copyResult: canCopy ? { [weak self] text in
-                                    guard let self else {
-                                        return
-                                    }
-                                    storeComposedRichMessageInPasteboard(text)
-
-                                    let infoText = self.presentationData.strings.Conversation_TextCopied
-                                    self.present(UndoOverlayController(presentationData: self.presentationData, content: .copy(text: infoText), elevatedLayout: false, animateInAsReplacement: false, action: { _ in
-                                            return true
-                                    }), in: .current)
-                                } : nil,
-                                translateChat: { [weak self] toLang in
-                                    guard let self else {
-                                        return
-                                    }
-                                    self.interfaceInteraction?.changeTranslationLanguage(toLang)
-                                    self.interfaceInteraction?.toggleTranslation(.translated)
-                                }
-                            ))
-                        }
-                    }
-                }
-                if let currentContextController = self.currentContextController {
-                    currentContextController.dismiss(completion: {
-                        f()
-                    })
-                } else {
-                    f()
-                }
+                self.openTranslateScreen(inputText: .plain(text: text.string, entities: entities ?? []), canCopy: canCopy)
             case let .quote(range):
                 let completion: (ContainedViewLayoutTransition?) -> Void = { [weak self] transition in
                     guard let self else {
@@ -6079,6 +5991,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }, queue: .mainQueue())
             self.richTextCheckboxDebounceTimers[messageId] = timer
             timer.start()
+        }, translateRichMessage: { [weak self] messageId, instantPage, canCopy in
+            self?.openTranslateScreen(inputText: .rich(instantPage: instantPage), canCopy: canCopy, richMessageId: messageId)
         }, openStarsPurchase: { [weak self] amount in
             self?.interfaceInteraction?.openStarsPurchase(amount)
         }, openRankInfo: { [weak self] peer, role, rank in
@@ -7304,6 +7218,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.chatUnreadCountDisposable?.dispose()
         self.buttonUnreadCountDisposable?.dispose()
         self.chatUnreadMentionCountDisposable?.dispose()
+        self.context.account.viewTracker.endMessageCounterContext(context: self.messageCounterContext)
         self.peerInputActivitiesDisposable?.dispose()
         self.companionEventsDisposable?.dispose()
         self.interactiveEmojiSyncDisposable.dispose()
@@ -8055,6 +7970,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         super.viewDidAppear(animated)
         self.forwardSideListAppearance(.didAppear, animated: animated)
         self.prewarmSideListPanel()
+        // The chat's unread counters are on screen again: asked again if it was away.
+        self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: true)
         
         self.didAppear = true
         
@@ -8504,6 +8421,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         super.viewDidDisappear(animated)
         self.forwardSideListAppearance(.didDisappear, animated: animated)
         self.chatDisplayNode.companionIsVisible = false
+        // Covered by another screen or popped: its unread counters are not on screen.
+        self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: false)
     }
     
     override public func viewWillDisappear(_ animated: Bool) {
@@ -10162,13 +10081,22 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let peer = strongSelf.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramUser else {
                 return
             }
+            let strings = strongSelf.presentationData.strings
+            // Until a language pack translates the button's own key, keep the panel's string in that language, not the English fallback.
+            let shareActionTitle: String
+            let shareActionKey = "Conversation.ShareMyPhoneNumberConfirmation.Action"
+            if strings.primaryComponent.dict[shareActionKey] != nil || strings.secondaryComponent?.dict[shareActionKey] != nil {
+                shareActionTitle = strings.Conversation_ShareMyPhoneNumberConfirmation_Action
+            } else {
+                shareActionTitle = strings.Conversation_ShareMyPhoneNumber
+            }
             let alertController = textAlertController(
                 context: strongSelf.context,
                 title: nil,
                 text: strongSelf.presentationData.strings.Conversation_ShareMyPhoneNumberConfirmation(formatPhoneNumber(context: strongSelf.context, number: phoneNumber), EnginePeer(peer).compactDisplayTitle).string,
                 actions: [
                     TextAlertAction(type: .genericAction, title: strongSelf.presentationData.strings.Common_Cancel, action: {}),
-                    TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Conversation_ShareMyPhoneNumber, action: {
+                    TextAlertAction(type: .defaultAction, title: shareActionTitle, action: {
                         guard let strongSelf = self else {
                             return
                         }
@@ -11343,21 +11271,17 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         if let requestChatTitle = self.presentationInterfaceState.contactStatus?.peerStatusSettings?.requestChatTitle, let requestDate = self.presentationInterfaceState.contactStatus?.peerStatusSettings?.requestChatDate {
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             
-            let controller = ActionSheetController(presentationData: presentationData)
-            var items: [ActionSheetItem] = []
-            
             let text = presentationData.strings.Conversation_InviteRequestInfo(requestChatTitle, stringForDate(timestamp: requestDate, strings: presentationData.strings))
             
-            items.append(ActionSheetTextItem(title: text.string))
-            items.append(ActionSheetButtonItem(title: self.presentationData.strings.Conversation_InviteRequestInfoConfirm, color: .accent, action: { [weak self, weak controller] in
-                controller?.dismissAnimated()
-                self?.interfaceInteraction?.dismissReportPeer()
-            }))
-            controller.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak controller] in
-                    controller?.dismissAnimated()
-                })
-            ])])
+            let controller = AlertScreen(
+                context: self.context,
+                text: text.string,
+                actions: [
+                    AlertScreen.Action(title: self.presentationData.strings.Conversation_InviteRequestInfoConfirm, type: .default, action: { [weak self] in
+                        self?.interfaceInteraction?.dismissReportPeer()
+                    })
+                ]
+            )
             self.chatDisplayNode.dismissInput()
             self.present(controller, in: .window(.root))
         }

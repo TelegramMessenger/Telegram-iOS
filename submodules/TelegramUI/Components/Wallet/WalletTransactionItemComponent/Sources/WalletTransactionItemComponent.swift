@@ -740,7 +740,7 @@ public final class WalletTransactionItemComponent: Component {
                 collectibleDirection = .incoming
             case .list:
                 collectibleDirection = .outgoing
-            case nil:
+            case .offer, nil:
                 collectibleDirection = displayedDirection
             }
             var subtitleText: String
@@ -835,7 +835,7 @@ public final class WalletTransactionItemComponent: Component {
                     avatarPeer = .transaction(.outgoing)
                 case .delist:
                     avatarPeer = .transaction(.incoming)
-                case nil:
+                case .offer, nil:
                     break
                 }
             }
@@ -853,6 +853,8 @@ public final class WalletTransactionItemComponent: Component {
                     collectibleActionText = component.strings.Wallet_Transaction_CollectiblePutOnSale
                 case .delist:
                     collectibleActionText = component.strings.Wallet_Transaction_CollectibleRemovedFromSale
+                case .offer:
+                    break
                 }
             } else if transaction.collectible != nil && !isServiceTransaction {
                 let movedWithinProfile: Bool

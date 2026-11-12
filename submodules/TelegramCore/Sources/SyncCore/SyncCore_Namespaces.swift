@@ -193,19 +193,18 @@ public extension MessageTags {
     static let music = MessageTags(rawValue: 1 << 2)
     static let webPage = MessageTags(rawValue: 1 << 3)
     static let voiceOrInstantVideo = MessageTags(rawValue: 1 << 4)
-    static let unseenPersonalMessage = MessageTags(rawValue: 1 << 5)
+    // 1 << 5, 1 << 11 and 1 << 15 are retired: the unseen mention, reaction and poll vote tags, which the counter index
+    // replaced (the seed's `legacyMessageCounterTags` names them for the one-time conversion). Never reuse them.
     static let liveLocation = MessageTags(rawValue: 1 << 6)
     static let gif = MessageTags(rawValue: 1 << 7)
     static let photo = MessageTags(rawValue: 1 << 8)
     static let video = MessageTags(rawValue: 1 << 9)
     static let pinned = MessageTags(rawValue: 1 << 10)
-    static let unseenReaction = MessageTags(rawValue: 1 << 11)
     static let voice = MessageTags(rawValue: 1 << 12)
     static let roundVideo = MessageTags(rawValue: 1 << 13)
     static let polls = MessageTags(rawValue: 1 << 14)
-    static let unseenPollVote = MessageTags(rawValue: 1 << 15)
     
-    static let all: MessageTags = [.photoOrVideo, .file, .music, .webPage, .voiceOrInstantVideo, .unseenPersonalMessage, .liveLocation, .gif, .photo, .video, .pinned, .unseenReaction, .voice, .roundVideo, .polls, .unseenPollVote]
+    static let all: MessageTags = [.photoOrVideo, .file, .music, .webPage, .voiceOrInstantVideo, .liveLocation, .gif, .photo, .video, .pinned, .voice, .roundVideo, .polls]
 }
 
 public extension GlobalMessageTags {
@@ -358,6 +357,8 @@ private enum PreferencesKeyValues: Int32 {
     case pendingForumThreadInfos = 53
     case pendingThreadReads = 54
     case pendingSyncReferences = 55
+    case aiComposeChatStyle = 56
+    case pendingEphemeralSendPeers = 57
 }
 
 public func applicationSpecificPreferencesKey(_ value: Int32) -> ValueBoxKey {
@@ -672,6 +673,20 @@ public struct PreferencesKeys {
         key.setInt32(0, value: PreferencesKeyValues.stateSyncDebugSettings.rawValue)
         return key
     }()
+    /// `PendingEphemeralSendPeers`: chats that may hold an ephemeral message still marked as sending, which the launch
+    /// sweep (`_internal_failStaleEphemeralOutgoingMessages`) reads instead of scanning every chat.
+    public static let pendingEphemeralSendPeers: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.pendingEphemeralSendPeers.rawValue)
+        return key
+    }()
+    /// `AiComposeChatStyle`: a chat's AI composer style, as the server last reported it (layer 234).
+    public static func aiComposeChatStyle(peerId: PeerId) -> ValueBoxKey {
+        let key = ValueBoxKey(length: 4 + 8)
+        key.setInt32(0, value: PreferencesKeyValues.aiComposeChatStyle.rawValue)
+        key.setInt64(4, value: peerId.toInt64())
+        return key
+    }
 }
 
 private enum SharedDataKeyValues: Int32 {

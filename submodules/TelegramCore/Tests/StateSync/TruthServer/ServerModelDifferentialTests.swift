@@ -815,6 +815,9 @@ func modelRequest(_ request: TruthRequest) -> SyncModelWireRequest {
     case .getPinnedSavedDialogs, .toggleSavedDialogPin, .reorderPinnedSavedDialogs:
         // Pinned saved chats: the truth server's (decision 7), left out of the model diff (decision 3) as stories.
         return .other
+    case .readMessageContents, .channelsReadMessageContents, .readMentions, .readReactions, .readPollVotes, .getUnread:
+        // Unread counters read here (plan 2b) and their fills (plan 3): left out of the model diff as the counters are.
+        return .other
     case .other:
         return .other
     }

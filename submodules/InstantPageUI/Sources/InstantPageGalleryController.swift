@@ -12,6 +12,7 @@ import GalleryUI
 import TelegramUniversalVideoContent
 import OpenInExternalAppUI
 import UrlWhitelist
+import ContextUI
 
 public struct InstantPageGalleryEntryLocation: Equatable {
     public let position: Int32
@@ -205,6 +206,7 @@ public class InstantPageGalleryController: ViewController, StandalonePresentable
     private var innerOpenUrl: (InstantPageUrlItem) -> Void
     private var openUrlOptions: (InstantPageUrlItem) -> Void
     private let getPreloadedResource: (String) -> Data?
+    private weak var currentFooterContentNode: GalleryFooterContentNode?
     
     public init(context: AccountContext, userLocation: MediaResourceUserLocation, webPage: TelegramMediaWebpage, message: EngineMessage? = nil, entries: [InstantPageGalleryEntry], centralIndex: Int, fromPlayingVideo: Bool = false, landscape: Bool = false, timecode: Double? = nil, captureProtected: Bool = false, replaceRootController: @escaping (ViewController, Promise<Bool>?) -> Void, baseNavigationController: NavigationController?, getPreloadedResource: @escaping (String) -> Data? = { _ in return nil }) {
         self.context = context
@@ -275,6 +277,7 @@ public class InstantPageGalleryController: ViewController, StandalonePresentable
         }))
         
         self.centralItemAttributesDisposable.add(self.centralItemFooterContentNode.get().start(next: { [weak self] footerContentNode, _ in
+            self?.currentFooterContentNode = footerContentNode
             self?.galleryNode.updatePresentationState({
                 $0.withUpdatedFooterContentNode(footerContentNode)
             }, transition: .immediate)
@@ -296,29 +299,13 @@ public class InstantPageGalleryController: ViewController, StandalonePresentable
                 
                 let canOpenIn = availableOpenInOptions(context: context, item: .url(url: url.url)).count > 1
                 let openText = canOpenIn ? strongSelf.presentationData.strings.Conversation_FileOpenIn : strongSelf.presentationData.strings.Conversation_LinkDialogOpen
-                let actionSheet = ActionSheetController(presentationData: presentationData)
-                actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: displayUrlRevealingLoginPart(url.url) ?? url.url),
-                    ActionSheetButtonItem(title: openText, color: .accent, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        openLinkImpl?(url)
-                    }),
-                    ActionSheetButtonItem(title: strongSelf.presentationData.strings.ShareMenu_CopyShareLink, color: .accent, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        UIPasteboard.general.string = url.url
-                    }),
-                    ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_AddToReadingList, color: .accent, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        if let link = URL(string: url.url) {
-                            let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
-                        }
-                    })
-                    ]), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
-                strongSelf.present(actionSheet, in: .window(.root))
+                let items = instantPageLinkContextMenuItems(presentationData: presentationData, url: url.url, openText: openText, open: {
+                    openLinkImpl?(url)
+                })
+                // The long-pressed link is in the caption, the current item's footer content.
+                let sourceView: UIView = strongSelf.currentFooterContentNode?.view ?? strongSelf.galleryNode.footerNode.view
+                let contextController = makeContextController(presentationData: presentationData, source: .reference(InstantPageLinkContextReferenceContentSource(sourceView: sourceView)), items: .single(ContextController.Items(content: .list(items))), gesture: nil)
+                strongSelf.presentInGlobalOverlay(contextController)
             }
         }
     }

@@ -32,6 +32,9 @@ struct Limits {
     /// Nodes in the document (elements, Texts, Comments; widget-sandbox v0.6.0), compared once a batch is applied. 0:
     /// none (compat: the render walk's 50,000, kMaxRenderNodes).
     size_t documentNodes = 2000;
+    /// How deep the document's nodes nest (widget-sandbox v0.6.5): `<html>` is 1, `<body>` 2, a node nested N deep N;
+    /// compared with the node cap. 0: none (compat: the render walk's own depth bound, 256).
+    size_t nestingDepth = 1024;
     /// widget-sandbox v0.6.0's heavy boxes are counted (16, 2 with backdrop-filter: Render/PaintPolicy.h); compat counts
     /// none.
     bool countsPaint = true;
@@ -56,6 +59,7 @@ struct Limits {
         limits.canvasCommands = 400000;
         limits.canvasPixels = 0;
         limits.documentNodes = 0;
+        limits.nestingDepth = 0;
         limits.countsPaint = false;
         limits.timers = 256;
         limits.renderedAnimations = 1024;

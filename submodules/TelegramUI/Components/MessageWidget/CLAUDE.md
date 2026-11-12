@@ -9,11 +9,12 @@ TL `string`s since the 2026-10-27 schema), `ph` (`public_data_hash`) and `wi` (`
 compressed as the server does, zlib at level 9, through the SDK's `zlib`, never Compression's `COMPRESSION_ZLIB`, which
 is raw deflate);
 `ChatMessageWidgetBubbleContentNode` draws it as a live widget in a bubble of its own, the message's text as its
-caption below. The authority is widget-sandbox, vendored at tag v0.6.3 in `third-party/widget-sandbox` (`corpus/`,
+caption below. The authority is widget-sandbox, vendored at tag v0.6.5 in `third-party/widget-sandbox` (`corpus/`,
 `conformance/`, `stress/`; v0.3.0 brought strict limits, the finger rule, held requests, `openTelegramLink` and the
 stress kit, v0.4.0 the time over the widget, the content safe area, v0.5.0 the wallet, v0.6.0 the launch's limits and
-the heavy-box paint limit, v0.6.1 to v0.6.3 QuickJS's security fixes, which `third-party/quickjs-ng` is merged with, and v0.6.3's renderer
-exhaustion attacks, answered in the litehtml fork's edits 200 to 203); the client's spec is
+the heavy-box paint limit, v0.6.1 to v0.6.4 QuickJS's security fixes, which `third-party/quickjs-ng` is merged with,
+v0.6.3's and v0.6.4's renderer exhaustion attacks, answered in the litehtml fork's edits 200 to 205, and v0.6.5 the
+nesting-depth cap); the client's spec is
 `docs/superpowers/specs/2026-10-19-message-widgets-v0.1.0-client-design.md` (milestones V1–V6; §8, §9 and §10 hold this client's v0.1.1, v0.1.2 and v0.1.3 decisions), and v0.2's (the bot's
 state, the message context, requests) is `docs/superpowers/specs/2026-10-26-message-widgets-v0.2-design.md`. The runtime, `WidgetRuntime`, has its own record:
 [`docs/message-widgets-native-runtime.md`](../../../../docs/message-widgets-native-runtime.md). Code:
@@ -242,9 +243,11 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   attribute or a text changed in a batch 1 however often, a property of an inline style that predates the batch 1 each
   (a new style 1 in all), nothing for a node inserted in the same batch or removed from a tree outside the document (a
   fragment's), a sole text replaced by `textContent` 1, a canvas drawn on 1; a batch is a task, a frame, or what a layout query flushes), 400 CSS
-  rules and 32 `@keyframes`, canvases of 2048² pixels together and (v0.6.0) 2000 nodes in the document (elements,
-  Texts, Comments, counted when a batch is applied: `RenderTree::checkDocumentNodes`) stop the widget
-  (`StopReason::Limit`), its reason upstream's text ("Ops limit exceeded: …", "Node limit exceeded: …"), which
+  rules and 32 `@keyframes`, canvases of 2048² pixels together, (v0.6.0) 2000 nodes in the document (elements,
+  Texts, Comments) and (v0.6.5) 1024 levels of nesting (`<html>` 1, `<body>` 2, each of those nodes a level), both
+  counted in one walk when a batch is applied, whatever it changed, before the journal is asked
+  (`RenderTree::checkDocumentNodes`), stop the widget (`StopReason::Limit`), its reason upstream's text ("Ops limit
+  exceeded: …", "Node limit exceeded: …", "Nesting depth limit exceeded: …"), which
   `WRSession.stopDetail` carries to the badge's dead reason; a stop before the first publish freezes with the badge
   alone, never the pill. A renderer call (`scrollTo`, `scrollBy`, `scroll`, the scroll offsets' setters, pointer
   capture, ResizeObserver's observe and unobserve) is one operation (v0.6.0; nothing scrolls here, the calls change
@@ -277,21 +280,28 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   entry shares it). The run files the maintainers ask for come from devices: no debugger, low power mode off, the device
   cool.
 - **The master sheet ends in the renderer's UA layer** (widget-sandbox `profile.json` `tables.uaStylesheet`, generated
-  into `ProfileTables.inc` with each `:where(X)` written as X and its `@layer tw-ua{…}` kept): root font and colour
-  from the theme and text tokens, the body margin as the padding token, defaults for headings, lists, tables, quotes,
-  `pre`, links (no underline) and `<button>`. Its `user-select: none` on the root makes text unselectable until the
-  widget writes `user-select: text` (D18; profile 1's value sets, `css.values`, hold for every property that has one);
-  such text selects in the lifted bubble ("Text selection" below). The bubble passes text tokens from the chat's message text (`messageWidgetTheme`: Text Size,
-  line height 1.3, the text bubble's insets as padding), so a Text Size change alone is a theme change that lays the
-  widget out again. In the master a `@layer` is an origin above litehtml's own rules whatever their specificity, and
-  `revert` skips it (twidget edit 41), as a browser rolls an author layer back to its UA sheet; author rules win over
-  all of it. Then comes the host sheet, the spec renderer's root CSS (`RenderOptions::hostCSS`, `RenderHost.h`):
-  `html { display: flow-root; position: relative; min-height: 0 } head { display: none } body { display: block }`. The
-  layer puts positional rules (`body>:first-child`, `td:last-child`) and a fractional line height (1.35) into every
-  document; patching stays cheap and exact because a rule positional in its subject alone re-matches only the touched
-  parent's other children (twidget edit 42), and the layer mirror repaints content moved by a fraction of a pixel
-  rather than framing it (`LayerMirror::moved`). Test oracles that build a document beside the env read
-  `env.render().options()` (its root declarations, which the layer's `var()`s need), never the construction's.
+  into `ProfileTables.inc` with each `:where(X)` written as X and its `@layer tw-ua{…}` kept): root font and colour from
+  the theme and text tokens, the body margin as the padding token, defaults for headings, lists, tables, quotes, `pre`,
+  links (no underline) and `<button>`. Its `user-select: none` on the root makes text unselectable until the widget
+  writes `user-select: text` (D18; profile 1's value sets, `css.values`, hold for every property that has one); such
+  text selects in the lifted bubble ("Text selection" below). The bubble passes text tokens from the chat's message text
+  (`messageWidgetTheme`: Text Size, line height 1.3, the text bubble's insets as padding), so a Text Size change alone
+  is a theme change that lays the widget out again. In the master a `@layer` is an origin above litehtml's own rules
+  whatever their specificity, and `revert` skips it (twidget edit 41), as a browser rolls an author layer back to its UA
+  sheet; author rules win over all of it. Then comes the host sheet, the spec renderer's root CSS
+  (`RenderOptions::hostCSS`, `RenderHost.h`): `html { display: flow-root; position: relative; min-height: 0 } head {
+  display: none } body { display: block }`. The layer puts positional rules (`body>:first-child`, `td:last-child`) and a
+  fractional line height (1.35) into every document; patching stays cheap and exact because a rule positional in its
+  subject alone re-matches only the touched parent's other children, or those of an element whose `::before` or
+  `::after` comes or goes, each sheet counting what its pass of a build would (twidget edits 42, 120), and the touched
+  parent itself only when it has a `::before` or `::after` whose place such a rule with a type-less subject reads under
+  a parent of its tag (edit 124: the layer's `body>:first-child` and `body>:last-child` reach only a `<body>` owner); a
+  `::before` or `::after` matched with its owner in place counts the owner's children as a build's pass does (edit 122),
+  a subtree inserted under an element whose generated content comes or goes in the commit is matched again (edit 123),
+  and an attribute's or a pseudo-class's reach compares an element's `::before` and `::after` with it (edit 125); and
+  the layer mirror repaints content moved by a fraction of a pixel rather than framing it (`LayerMirror::moved`). Test
+  oracles that build a document beside the env read `env.render().options()` (its root declarations, which the layer's
+  `var()`s need), never the construction's.
 - **Visible = bubble visible ∧ view in a window ∧ app active.** The list's visibility is geometric (a chat under a
   pushed screen keeps it) and the app stays alive in the background during calls and audio, so the instance also
   follows its view's `didMoveToWindow` and `MessageWidgetApplicationState`, fed by one subscription to
@@ -386,9 +396,10 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   widget's slice (above). `:WidgetRuntimeCorpusIncrementalTests` runs every corpus document and fixture (one build each,
   no inconsistency), and the randomized oracles (`testRandomEditsMatchARebuild`, `testOpsMatchAFreshMirror`) fail on any
   flush that builds or stops the widget. A fork predicate's refusal names its reason (twidget edit 76). A patch equals a
-  fresh build in its style bytes too, and the elements it restyled reach the style-change step (CSS transitions) as a
-  build's elements do. A patch near a cap cuts where a fresh build would: both hand the caps out in one order, counting
-  only what renders (the runtime record's "A patch cuts where a build cuts").
+  fresh build in its style bytes too (what the session removed charges nothing at the commit, twidget edit 121; the
+  runtime oracles' totals, `totalsMismatch`, compare them), and the elements it restyled reach the style-change step
+  (CSS transitions) as a build's elements do. A patch near a cap cuts where a fresh build would: both hand the caps out
+  in one order, counting only what renders (the runtime record's "A patch cuts where a build cuts").
 - **The runtime opens nothing; the app asks Telegram's server for a widget in exactly two ways** (widget-sandbox v0.2;
   the user's decision, `docs/superpowers/specs/2026-10-26-message-widgets-v0.2-design.md` §4.A). Both requests go only
   to Telegram's server, carry only the bot's data and never a URL, and `openLink` always prompts.

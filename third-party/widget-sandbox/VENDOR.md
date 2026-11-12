@@ -1,6 +1,27 @@
-# widget-sandbox v0.6.3 (vendored)
+# widget-sandbox v0.6.5 (vendored)
 
-Taken from `~/build/widget-sandbox` at the tag **`v0.6.3`** (`7a2ec35`, 2026-11-09).
+Taken from widget-sandbox (github.com/TelegramMessenger/widget-sandbox) at the tag **`v0.6.5`** (`1cde006`,
+2026-11-12).
+- **v0.6.5:** a nesting-depth cap. Upstream's validator stops a widget whose document nests more than 1024 deep
+  (`<html>` 1, `<body>` 2, every node a level: "Nesting depth limit exceeded: N levels (max 1024)"), counted after each
+  batch over the attached tree, after the node cap (`limit.nesting`, decision L3, in `profile.json` and the catalogue).
+  Our runtime counts it in the node cap's walk (`Limits::nestingDepth`, `RenderTree::checkDocumentNodes`), which now
+  runs on every flush whose batch made operations, also when the batch changed only what no build renders: under an
+  element nested past the render's depth such a batch journals nothing, and the node cap missed it too. The release's
+  other half, the shim and the renderer core walking deep documents with loops, is upstream's JS glue: our DOM, its
+  walks and the cap's are native and do not recurse per level (`StrictLimitsTests.testADeepDocumentRunsOnASmallStack`).
+  From this tag: `deep-nesting` (1100 nested, stopped by the cap) and two `paint-*` attacks past the engine
+  (`paint-filter-depth`, 600 nested filters; `paint-backdrop-replay`, 300 backdrops over 600 boxes), which the
+  heavy-box limit stops here as upstream's renderer does; and the version stamps.
+- **v0.6.4:** a QuickJS security release, pinned as TelegramMessenger/quickjs `b526a817`, which `third-party/quickjs-ng`
+  is merged at: five memory-safety fixes reachable from widget script (`FinalizationRegistry.unregister`,
+  `Map`/`Set.clear` with an iterator value, a `WeakRef` as a `WeakMap` value of its target, two 16-bit closure counts)
+  and `await using` refused outside async functions. It also brings three `render-*` attacks for the native renderers,
+  two of which ours failed, answered in the litehtml fork (`third-party/twidget/VENDOR.md`): SVG path data that goes
+  on after a closepath without a command ends there (edit 204: `M0 0z4` closed the path forever, until memory ran
+  out), and `font-weight: bolder` or `lighter` on the root resolves against the initial 400 (edit 205: it read the
+  root's null parent, a crash). The third, a `<use>` fan-out of 10^5 rectangles from 51 elements, was already bounded
+  by edit 38's use budget. From this tag: the attacks and the version stamps.
 - **v0.6.3:** a QuickJS hardening release, the label twin of v0.6.2: three parser paths used a failed `new_label()`
   as label -1; pinned as TelegramMessenger/quickjs `b02310a`, which `third-party/quickjs-ng` is merged at. It also
   brings six `render-*` attacks, markup alone that exhausted a renderer, each answered in our litehtml fork
@@ -70,14 +91,17 @@ v0.1.2 and v0.1.3 decisions in its later sections. The v0.2 decisions are in
 
 Files come from the tag, never the working tree, and the old copy is removed first. That way files a tag removed do not
 linger in the bundles: v0.1.1 split `visual/03, 05, 08, 09` into `-a` and `-b`; v0.2.1 split `auto/23-gestures`, and
-replaced `visual/sdk/16-bot-edit` with `16-state-edit`.
+replaced `visual/sdk/16-bot-edit` with `16-state-edit`. `U` is a clone that has the tag: `~/build/widget-sandbox` is
+read-only here and does not fetch, so a newer tag comes from a scratch clone
+(`git clone --bare git@github.com:TelegramMessenger/widget-sandbox.git`).
 
 ```sh
-V=v0.6.3
+V=v0.6.5
+U=~/build/widget-sandbox
 W=third-party/widget-sandbox
 X=$(mktemp -d)
 D=packages/desktop/sandbox
-git -C ~/build/widget-sandbox archive "$V" VERSION.json corpus packages/conformance packages/stress packages/core/profile.json \
+git -C "$U" archive "$V" VERSION.json corpus packages/conformance packages/stress packages/core/profile.json \
   packages/core/tests/fixtures/intl-cases.json packages/core/tests/fixtures/gesture-policy.json \
   packages/core/tests/fixtures/sdk-policy.json packages/core/tests/fixtures/cpu-budget.json \
   packages/core/tests/fixtures/paint-policy.json \
@@ -112,14 +136,16 @@ ratchet: `conformance_report.sh --record` retires checks a tag renamed (`Conform
 
 Taken:
 - `corpus/` (all of it):
-  - `attacks/`: 127 pages and `mem-cap-probe.js`. v0.2.0 added the five `request-*` pages, v0.2.2
+  - `attacks/`: 133 pages and `mem-cap-probe.js`. v0.2.0 added the five `request-*` pages, v0.2.2
     `haptic-timer-buzz`, v0.3.0 five from the tweb audit (`activation-pointer-capture`, `activation-touch-swipe`,
     `css-light-dark-url`, `mem-huge-bitmaps`, `timer-id-reuse`), v0.5.0 three on the wallet (`wallet-no-activation`,
     `wallet-forged-wire`, `wallet-grant-reuse`), v0.6.0 six on the paint limit (`paint-*`, each stopped by it), and
     v0.6.1 `regexp-delete-recompile` (the RegExp deletion fix; `RenderCorpusTests` checks that the replace used the
     recompiled pattern), v0.6.2 `parser-scope-oob` (the parser's scope constructs; `RenderCorpusTests` checks its sum),
-    v0.6.3 six `render-*` (renderer exhaustion by markup alone; `RenderCorpusTests` checks what each must draw or do).
-    TEST FIXTURES ONLY, never in an app bundle.
+    v0.6.3 six `render-*` (renderer exhaustion by markup alone; `RenderCorpusTests` checks what each must draw or do),
+    v0.6.4 three more (`render-svg-path-closepath`, `render-svg-use-fanout`, `render-root-font-weight-bolder`, drawn),
+    v0.6.5 `deep-nesting` (stopped by the nesting depth), `paint-filter-depth` and `paint-backdrop-replay` (stopped by
+    the paint limit). TEST FIXTURES ONLY, never in an app bundle.
   - `bot-demos/` (v0.3.0): an order, a poll, an RSVP, tic-tac-toe, a ticker and a reaction, built as bots build them;
     `auto/28`–`30` reproduce their renderer patterns. v0.6.0's `07-wallet`: the Gram Wallet test on mainnet (its bot is
     not in the repository).
@@ -207,9 +233,9 @@ Taken:
   - The runtime record's Intl section has the details.
 
   ```sh
-  git -C ~/build/widget-sandbox show "$V":packages/ios/Sources/WidgetSandbox/SandboxEngine.swift \
+  git -C "$U" show "$V":packages/ios/Sources/WidgetSandbox/SandboxEngine.swift \
     | awk '/^\/\/ MARK: - Intl delegation/,0' | { printf 'import Foundation\n\n'; cat; } > "$W/ios/IntlBridge.swift"
-  git -C ~/build/widget-sandbox show "$V":packages/ios/Sources/WidgetSandbox/PluralRules.swift > "$W/ios/PluralRules.swift"
+  git -C "$U" show "$V":packages/ios/Sources/WidgetSandbox/PluralRules.swift > "$W/ios/PluralRules.swift"
   ```
 
 - The shared gesture policy, unedited: `gesture/twidget/gesture_policy.h` and `gesture/gesture_policy.cpp` (the C++

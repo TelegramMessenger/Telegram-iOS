@@ -11,6 +11,7 @@ import LegacyComponents
 import ItemListUI
 import PresentationDataUtils
 import AccountContext
+import AlertComponent
 import AlertUI
 import PresentationDataUtils
 import MediaResources
@@ -845,7 +846,7 @@ public func createGroupControllerImpl(context: AccountContext, peerIds: [PeerId]
                     navigationController.setViewControllers(viewControllers, animated: false)
                 }
             }
-            if mainController is ActionSheetController {
+            if mainController is AlertScreen {
                 presentControllerImpl?(mainController, nil)
             } else {
                 mainController.navigationPresentation = .flatModal

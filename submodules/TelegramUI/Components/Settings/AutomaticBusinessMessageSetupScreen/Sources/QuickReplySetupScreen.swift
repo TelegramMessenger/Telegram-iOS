@@ -9,6 +9,7 @@ import TelegramPresentationData
 import TelegramUIPreferences
 import PresentationDataUtils
 import AccountContext
+import AlertComponent
 import ComponentFlow
 import ViewControllerComponent
 import MergeLists
@@ -702,32 +703,27 @@ final class QuickReplySetupScreenComponent: Component {
             }
             
             let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
-            let actionSheet = ActionSheetController(presentationData: presentationData)
-            var items: [ActionSheetItem] = []
-            
-            items.append(ActionSheetButtonItem(title: ids.count == 1 ? presentationData.strings.QuickReply_DeleteConfirmationSingle : presentationData.strings.QuickReply_DeleteConfirmationMultiple, color: .destructive, action: { [weak self, weak actionSheet] in
-                actionSheet?.dismissAnimated()
-                guard let self, let component = self.component else {
-                    return
-                }
-                
-                for id in ids {
-                    self.selectedIds.remove(id)
-                }
-                self.contentListNode?.setPendingRemoveItems(itemIds: ids)
-                component.context.engine.accountData.deleteMessageShortcuts(ids: ids)
-                self.state?.updated(transition: .spring(duration: 0.4))
-            }))
-                
-            actionSheet.setItemGroups([
-                ActionSheetItemGroup(items: items),
-                ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
+            let alertScreen = AlertScreen(
+                context: component.context,
+                title: ids.count == 1 ? presentationData.strings.QuickReply_DeleteAlert_TitleSingle : presentationData.strings.QuickReply_DeleteAlert_TitleMultiple,
+                text: ids.count == 1 ? presentationData.strings.QuickReply_DeleteAlert_TextSingle : presentationData.strings.QuickReply_DeleteAlert_TextMultiple,
+                actions: [
+                    AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                    AlertScreen.Action(title: presentationData.strings.Common_Delete, type: .defaultDestructive, action: { [weak self] in
+                        guard let self, let component = self.component else {
+                            return
+                        }
+                        
+                        for id in ids {
+                            self.selectedIds.remove(id)
+                        }
+                        self.contentListNode?.setPendingRemoveItems(itemIds: ids)
+                        component.context.engine.accountData.deleteMessageShortcuts(ids: ids)
+                        self.state?.updated(transition: .spring(duration: 0.4))
                     })
-                ])
-            ])
-            self.environment?.controller()?.present(actionSheet, in: .window(.root))
+                ]
+            )
+            self.environment?.controller()?.present(alertScreen, in: .window(.root))
         }
         
         private func updateNavigationBar(

@@ -292,16 +292,24 @@ namespace litehtml
     {
         // Telegram (VENDOR.md edit 42): scan_selector, telling a positional pseudo-class in the subject compound (or in a
         // selector list inside it) from one anywhere else: `subject_positions` for the first, `positions` for the second.
+        // Edit 124: `generated_siblings` when a type-less subject compound with no pseudo-element, at the top or in a
+        // selector list inside one (`div > :is(span + *)`), is just right of a sibling combinator: such a rule can match a
+        // ::before or an ::after by its place among its owner's children (`typeless`: the compounds around it can too).
         void scan_positions(const css_selector& selector, bool& attributes, bool& positions, bool& subject_positions,
-                            bool& backward, bool& backward_of, bool subject)
+                            bool& backward, bool& backward_of, bool subject, bool& generated_siblings, bool typeless)
         {
             for(const css_selector* sel = &selector; sel; sel = sel->m_left.get())
             {
                 const bool here = subject && sel == &selector;
+                const bool reads_place = here && typeless && sel->m_right.m_tag == star_id &&
+                                  std::none_of(sel->m_right.m_attrs.begin(), sel->m_right.m_attrs.end(),
+                                               [](const css_attribute_selector& a) { return a.type == select_pseudo_element; });
                 if(sel->m_left && (sel->m_combinator == combinator_adjacent_sibling || sel->m_combinator == combinator_general_sibling))
                 {
                     attributes = true;
                     positions  = true;
+                    if(reads_place)
+                        generated_siblings = true;
                 }
                 for(const auto& attr : sel->m_right.m_attrs)
                 {
@@ -338,7 +346,8 @@ namespace litehtml
                     for(const auto& inner : attr.selector_list)
                     {
                         if(inner)
-                            scan_positions(*inner, attributes, positions, subject_positions, backward, backward_of, here);
+                            scan_positions(*inner, attributes, positions, subject_positions, backward, backward_of, here,
+                                           generated_siblings, reads_place);
                     }
                 }
             }
@@ -2187,6 +2196,13 @@ namespace litehtml
         return any_in_chain(&el, drawn_by_id, memo, m_replacement_steps);
     }
 
+    // Telegram (VENDOR.md edit 121).
+    bool document::in_document(const element& el, std::unordered_map<const element*, bool>& memo) const
+    {
+        const element* root = m_root.get();
+        return any_in_chain(&el, [root](const element& at) { return &at == root; }, memo, m_replacement_steps);
+    }
+
     bool document::hidden_above(const element& el, std::unordered_map<const element*, bool>& memo) const
     {
         const element::ptr parent = el.parent();
@@ -2978,7 +2994,9 @@ namespace litehtml
 #else
                 // Telegram (VENDOR.md edit 42): a rule positional in its subject alone is kept apart.
                 bool subject = false;
-                scan_positions(*sel, attributes, positions, subject, backward, backward_of, true);
+                bool generated = false;
+                scan_positions(*sel, attributes, positions, subject, backward, backward_of, true, generated, true);
+                m_generated_siblings = m_generated_siblings || generated; // Telegram (VENDOR.md edit 124)
                 if(subject)
                 {
                     const bool child = sel->m_left && sel->m_combinator == combinator_child;
@@ -3073,7 +3091,9 @@ namespace litehtml
         children.swap(tag->m_children);
         const css* sheets[3] = {&m_master_css, &m_styles, &m_user_css};
         {
-            // Telegram (VENDOR.md edit 31.5): :empty reads the children set aside, not the empty list matching sees.
+            // Telegram (VENDOR.md edits 31.5, 122): :empty reads the children set aside, not the empty list matching sees,
+            // and so do the positional and sibling predicates for the ::before and ::after the match makes, in the order
+            // they are put back in below.
             struct Aside
             {
                 html_tag& tag;
@@ -3392,6 +3412,7 @@ namespace litehtml
         // when it is matched as its old one and of the same shape (its texts aside), whatever it prints: the run
         // matches the element again in a build's order, and its settle compares the print, keeping the old one or
         // making it again. What comes, goes or is forced is decided here as before (edit 90's reach reads the note).
+        // Telegram (VENDOR.md edit 120): one that comes or goes makes the element a position parent too.
         bool remade = false;
         if(generated && remake_allowed)
         {
@@ -3404,6 +3425,27 @@ namespace litehtml
                 m_patch_generated.insert(m_patch_generated.end(), made.begin(), made.end());
                 m_patch_generated_owners.push_back(el);
                 remade = true;
+                // Telegram (VENDOR.md edit 120): litehtml counts a ::before and an ::after among the element's children
+                // (is_nth_child, is_nth_last_child), so one that came or went moves the other children's places, which a
+                // rule positional in its subject alone reads (edit 42): the element is a position parent. A ::before is
+                // its owner's first child and an ::after its last.
+                unsigned was = 0, is = 0;
+                for(const auto& aside : state.generated_aside)
+                    was |= aside->tag() == __tag_before_ ? 1u : 2u;
+                if(!el->m_children.empty())
+                {
+                    is |= el->m_children.front()->tag() == __tag_before_ ? 1u : 0u;
+                    is |= el->m_children.back()->tag() == __tag_after_ ? 2u : 0u;
+                }
+                if(was != is)
+                {
+                    note_position_parent(el);
+                    // Telegram (VENDOR.md edit 123): after the commit styled the inserted subtrees, the fresh ones
+                    // below the element were matched with its children's old places (match_moved_fresh).
+                    if(m_moved_watch &&
+                       std::find(m_patch_moved_owners.begin(), m_patch_moved_owners.end(), el) == m_patch_moved_owners.end())
+                        m_patch_moved_owners.push_back(el);
+                }
             }
         } else if(generated && !take_back_generated(state))
             return refuse("pseudo-element children");

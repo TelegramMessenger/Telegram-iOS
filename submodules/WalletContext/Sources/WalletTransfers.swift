@@ -580,14 +580,14 @@ extension WalletContextImpl {
         pendingRegistration: WalletContext.PendingTransferRegistration? = nil,
         registrationSession: PasscodeSession? = nil,
         allowsGasless: Bool = true,
-        gaslessMessage: SendMessage? = nil
+        gaslessMessages: [SendMessage]? = nil
     ) async throws -> WalletAPISubmission {
         let startedAt = ProcessInfo.processInfo.systemUptime
         do {
             let preparedData = try await self.runtime.prepareTransfer(
                 operationId: prepared.id,
                 intent: intent,
-                gaslessMessage: gaslessMessage
+                gaslessMessages: gaslessMessages
             )
             try Task.checkCancellation()
             guard !self.isShutdown, self.activationGeneration == generation,
@@ -606,7 +606,7 @@ extension WalletContextImpl {
             }
             let data = try WalletTransferData(
                 prepared: preparedData.data,
-                includeInternalBoc: gaslessMessage != nil || (allowsGasless
+                includeInternalBoc: gaslessMessages != nil || (allowsGasless
                     && prepared.amount >= self.transferGaslessMinAmount
                     && !WalletContext.isSelfTransfer(recipient: prepared.recipient, walletAddress: walletAddress))
             )
@@ -615,7 +615,7 @@ extension WalletContextImpl {
                 persistedPending.uiExpiresAt = walletPendingTransferUIExpirationTimestamp(from: self.transferSubmissionClock.now())
             }
             persistedPending.streamingData = data.streamingData(
-                operationId: pending.id, gaslessRecipient: gaslessMessage?.destination, logger: self.logger
+                operationId: pending.id, gaslessRecipient: gaslessMessages?.first?.destination, logger: self.logger
             )
             let previous = self.transferSubmissions.current(recordId: preparedData.recordId, walletAddress: walletAddress)
             guard preparedData.data.seqno >= (minimumSeqno ?? 0),

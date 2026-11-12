@@ -151,12 +151,6 @@ extension SyncCoreOutboxTag {
             return OperationLogTags.SynchronizeRecentlyUsedStickers
         case .consumeContents:
             return OperationLogTags.SynchronizeConsumeMessageContents
-        case .markAllMentions:
-            return OperationLogTags.SynchronizeMarkAllUnseenPersonalMessages
-        case .markAllReactions:
-            return OperationLogTags.SynchronizeMarkAllUnseenReactions
-        case .markAllPollVotes:
-            return OperationLogTags.SynchronizeMarkAllUnseenPollVotes
         case .drafts:
             return OperationLogTags.SynchronizeChatInputStates
         case .cloudRemove:
@@ -186,7 +180,7 @@ extension SyncCoreOutboxTag {
             return .global
         case .consumeContents, .cloudRemove, .viewedStories, .peerStories:
             return .peer
-        case .markAllMentions, .markAllReactions, .markAllPollVotes, .drafts:
+        case .drafts:
             return .thread
         case .emojiKeywords:
             return .language

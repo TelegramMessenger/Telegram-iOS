@@ -17,12 +17,12 @@ namespace Model.Tests.OutboxWorldTests
 def slot (tag : Outbox.Tag) (key : Outbox.EntryKey) : Outbox.Slot := { tag, key }
 def consume := slot .consumeContents (.peer 1)
 def removes := slot .cloudRemove (.peer 1)
-def reactions (thread : Nat) := slot .markAllReactions (.thread 1 (some thread))
+def viewed (peer : Nat) := slot .viewedStories (.peer peer)
 def pinned := slot .pinnedChats (.folder 0)
 def drafts := slot .drafts (.thread 1 none)
 def stories := slot .peerStories (.peer 1)
 def log := slot .appLog .global
-def slots : List Outbox.Slot := [consume, removes, reactions 7, reactions 8, pinned, drafts, stories, log]
+def slots : List Outbox.Slot := [consume, removes, viewed 7, viewed 8, pinned, drafts, stories, log]
 def start : OutboxWorld := ({} : OutboxWorld).launched
 
 /-- A quiescent choice, the first enabled one in a fixed order (the host's feeds first, then the machine's work). -/
@@ -66,14 +66,14 @@ def between := go sent [.change consume, .answer 0, .deliver 0]
 #guard (go between [.perform 0]).stored == [⟨consume, 1⟩]
 #guard (quiesce 100 between).server == [⟨consume, 0⟩, ⟨consume, 1⟩] && done (quiesce 100 between)
 
--- A superseded request (mark all read) is cancelled; its entry goes with the newer one.
-def marking := go start [.change (reactions 7), .want 0, .perform 0, .change (reactions 7), .want 1]
-#guard marking.effects == [.cancel ⟨0⟩, .send ⟨1⟩ ⟨reactions 7, 0, 1⟩]
+-- A superseded request (viewed stories) is cancelled; its entry goes with the newer one.
+def marking := go start [.change (viewed 7), .want 0, .perform 0, .change (viewed 7), .want 1]
+#guard marking.effects == [.cancel ⟨0⟩, .send ⟨1⟩ ⟨viewed 7, 0, 1⟩]
 #guard (go marking [.perform 0]).requests == []
-#guard (quiesce 100 marking).server == [⟨reactions 7, 0⟩, ⟨reactions 7, 1⟩] && done (quiesce 100 marking)
+#guard (quiesce 100 marking).server == [⟨viewed 7, 0⟩, ⟨viewed 7, 1⟩] && done (quiesce 100 marking)
 -- O-1: another thread's mark-read is its own request, never folded into this one.
-#guard (go start [.change (reactions 7), .change (reactions 8), .want 0, .want 1]).effects ==
-  [.send ⟨0⟩ ⟨reactions 7, 0, 0⟩, .send ⟨1⟩ ⟨reactions 8, 1, 1⟩]
+#guard (go start [.change (viewed 7), .change (viewed 8), .want 0, .want 1]).effects ==
+  [.send ⟨0⟩ ⟨viewed 7, 0, 0⟩, .send ⟨1⟩ ⟨viewed 8, 1, 1⟩]
 
 -- A failing request backs off and is asked again; the change still reaches the server.
 def failed := go sent [.fail 0, .deliver 0]
@@ -84,7 +84,7 @@ def refused := quiesce 100 (go sent [.reject 0])
 #guard refused.stored == [] && refused.rejected == [⟨consume, 0⟩] && refused.server == [] && done refused
 
 -- At most three requests at once across slots.
-def four := go start [.change consume, .change removes, .change (reactions 7), .change (reactions 8),
+def four := go start [.change consume, .change removes, .change (viewed 7), .change (viewed 8),
   .want 0, .want 1, .want 2, .want 3, .perform 0, .perform 0, .perform 0]
 #guard four.requests.length == 3 && four.effects == []
 #guard done (quiesce 200 four)

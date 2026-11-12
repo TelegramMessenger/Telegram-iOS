@@ -173,7 +173,7 @@ private func applyPeerDialogsContent(accountPeerId: PeerId, result: Api.messages
     
     var storeMessages: [StoreMessage] = []
     var readStates: [PeerId: [MessageId.Namespace: PeerReadState]] = [:]
-    var mentionTagSummaries: [PeerId: [(tag: MessageTags, summary: MessageHistoryTagNamespaceSummary)]] = [:]
+    var messageCounters: [PeerId: (top: Int32, counters: ServerMessageCounters)] = [:]
     var channelStates: [PeerId: AccountStateChannelState] = [:]
     var invalidateChannelStates: [PeerId: Int32] = [:]
     var channelSynchronizedUntilMessage: [PeerId: MessageId.Id] = [:]
@@ -238,11 +238,7 @@ private func applyPeerDialogsContent(accountPeerId: PeerId, result: Api.messages
                     readStates[peerId]![Namespaces.Message.Cloud] = .idBased(maxIncomingReadId: apiReadInboxMaxId, maxOutgoingReadId: apiReadOutboxMaxId, maxKnownId: apiTopMessage, count: apiUnreadCount, markedUnread: apiMarkedUnread)
                     
                     if apiTopMessage != 0 {
-                        mentionTagSummaries[peerId] = [
-                            (MessageTags.unseenPersonalMessage, MessageHistoryTagNamespaceSummary(version: 1, count: apiUnreadMentionsCount, range: MessageHistoryTagNamespaceCountValidityRange(maxId: apiTopMessage))),
-                            (MessageTags.unseenReaction, MessageHistoryTagNamespaceSummary(version: 1, count: apiUnreadReactionsCount, range: MessageHistoryTagNamespaceCountValidityRange(maxId: apiTopMessage))),
-                            (MessageTags.unseenPollVote, MessageHistoryTagNamespaceSummary(version: 1, count: apiUnreadPollVoteCount, range: MessageHistoryTagNamespaceCountValidityRange(maxId: apiTopMessage)))
-                        ]
+                        messageCounters[peerId] = (apiTopMessage, ServerMessageCounters(mentions: apiUnreadMentionsCount, reactions: apiUnreadReactionsCount, pollVotes: apiUnreadPollVoteCount))
                     }
                     
                     if let apiChannelPts = apiChannelPts {
@@ -257,6 +253,8 @@ private func applyPeerDialogsContent(accountPeerId: PeerId, result: Api.messages
                     if let apiDraft, case .draftMessage = apiDraft, let parsed = _internal_synchronizeableChatInputState(accountPeerId: accountPeerId, peerId: peerId, apiDraft: apiDraft) {
                         updatedState.addUpdateChatInputState(peerId: peerId, threadId: nil, state: parsed, date: parsed.timestamp)
                     }
+                    // The chat's AI composer style, which the dialog's draft carries whatever the draft is.
+                    updatedState.addUpdateAiComposeChatStyle(peerId: peerId, style: _internal_aiComposeChatStyle(apiDraft: apiDraft))
 
                     updatedState.updatePeerChatInclusion(peerId: peerId, groupId: groupId, changedGroup: false)
                     
@@ -312,10 +310,9 @@ private func applyPeerDialogsContent(accountPeerId: PeerId, result: Api.messages
         }
     }
     
-    for (peerId, tagSummaries) in mentionTagSummaries {
-        for tagSummary in tagSummaries {
-            updatedState.resetMessageTagSummary(peerId, tag: tagSummary.tag, namespace: Namespaces.Message.Cloud, count: tagSummary.summary.count, range: tagSummary.summary.range)
-        }
+    // The counter index: the dialog's three counts, its top message.
+    for (peerId, value) in messageCounters {
+        updatedState.resetMessageCounters(peerId, threadId: nil, topMessageId: value.top, counters: value.counters, answerMessageIds: [value.top])
     }
     
     for (peerId, channelState) in channelStates {
@@ -677,9 +674,8 @@ func applyChannelDifference(accountPeerId: PeerId, postbox: Postbox, network: Ne
             
             updatedState.resetReadState(peer.peerId, namespace: Namespaces.Message.Cloud, maxIncomingReadId: readInboxMaxId, maxOutgoingReadId: readOutboxMaxId, maxKnownId: topMessage, count: unreadCount, markedUnread: nil)
             
-            updatedState.resetMessageTagSummary(peer.peerId, tag: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud, count: unreadMentionsCount, range: MessageHistoryTagNamespaceCountValidityRange(maxId: topMessage))
-            updatedState.resetMessageTagSummary(peer.peerId, tag: .unseenReaction, namespace: Namespaces.Message.Cloud, count: unreadReactionsCount, range: MessageHistoryTagNamespaceCountValidityRange(maxId: topMessage))
-            updatedState.resetMessageTagSummary(peer.peerId, tag: .unseenPollVote, namespace: Namespaces.Message.Cloud, count: unreadPollVoteCount, range: MessageHistoryTagNamespaceCountValidityRange(maxId: topMessage))
+            // The counter index: every message the answer carried is one its counts covered.
+            updatedState.resetMessageCounters(peer.peerId, threadId: nil, topMessageId: topMessage, counters: ServerMessageCounters(mentions: unreadMentionsCount, reactions: unreadReactionsCount, pollVotes: unreadPollVoteCount), answerMessageIds: messages.compactMap { $0.id() }.filter { $0.peerId == peer.peerId }.map { $0.id })
         } else {
             assertionFailure()
         }

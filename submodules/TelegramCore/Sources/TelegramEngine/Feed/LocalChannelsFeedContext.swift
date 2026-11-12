@@ -64,7 +64,7 @@ final class LocalChannelsFeedContextImpl: AddedFeedContextSource {
     init(queue: Queue, account: Account) {
         self.queue = queue
         self.account = account
-        self.state = AddedFeedContext.State(entries: [], hasNewer: false, hasOlder: true, readMaxPosition: nil, newestKnownPosition: nil, isLoadingInitial: true, isLoadingNewer: false, isLoadingOlder: false, hasError: false, windowGeneration: 0, windowAnchor: .readMark, windowReadMarkPosition: nil)
+        self.state = AddedFeedContext.State(entries: [], hasNewer: false, hasOlder: true, readMaxPosition: nil, newestKnownPosition: nil, isLoadingInitial: true, isLoadingNewer: false, isLoadingOlder: false, hasError: false, windowGeneration: 0, windowAnchor: .readMark, windowReadMarkPosition: nil, didLoadSnapshot: false)
         self.pushState()
 
         // The read mark first: the first window opens at it.
@@ -252,6 +252,8 @@ final class LocalChannelsFeedContextImpl: AddedFeedContextSource {
         self.state.hasOlder = !entries.isEmpty && (self.merged.count > entries.count || self.postsPerChannel < localFeedMaxPostsPerChannel)
         self.state.newestKnownPosition = entries.first?.position
         if isFirstWindow {
+            // Built from what the device has: it shows as a cached window does.
+            self.state.didLoadSnapshot = true
             self.state.windowGeneration += 1
             self.state.windowAnchor = .readMark
             self.state.windowReadMarkPosition = self.state.readMaxPosition

@@ -598,23 +598,18 @@ extension VideoChatScreenComponent.View {
                     |> deliverOnMainQueue).start())
                 }
                 
-                let actionSheet = ActionSheetController(presentationData: presentationData)
-                let items: [ActionSheetItem] = [
-                    ActionSheetButtonItem(title: environment.strings.Settings_RemoveConfirmation, color: .destructive, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        proceed()
-                    })
-                ]
-                
-                actionSheet.setItemGroups([
-                    ActionSheetItemGroup(items: items),
-                    ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
+                let alertController = AlertScreen(
+                    title: presentationData.strings.Avatar_RemovePhotoConfirmation_Title,
+                    text: "",
+                    actions: [
+                        .init(title: presentationData.strings.Common_Cancel),
+                        .init(title: environment.strings.Settings_RemoveConfirmation, type: .defaultDestructive, action: {
+                            proceed()
                         })
-                    ])
-                ])
-                environment.controller()?.present(actionSheet, in: .window(.root))
+                    ],
+                    updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                )
+                environment.controller()?.present(alertController, in: .window(.root))
             }
             mixin.didDismiss = { [weak self, weak legacyController] in
                 guard let self else {
@@ -648,23 +643,18 @@ extension VideoChatScreenComponent.View {
             |> deliverOnMainQueue).start())
         }
         
-        let actionSheet = ActionSheetController(presentationData: presentationData)
-        let items: [ActionSheetItem] = [
-            ActionSheetButtonItem(title: environment.strings.Settings_RemoveConfirmation, color: .destructive, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-                proceed()
-            })
-        ]
-        
-        actionSheet.setItemGroups([
-            ActionSheetItemGroup(items: items),
-            ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
+        let alertController = AlertScreen(
+            title: presentationData.strings.Avatar_RemovePhotoConfirmation_Title,
+            text: "",
+            actions: [
+                .init(title: presentationData.strings.Common_Cancel),
+                .init(title: environment.strings.Settings_RemoveConfirmation, type: .defaultDestructive, action: {
+                    proceed()
                 })
-            ])
-        ])
-        environment.controller()?.present(actionSheet, in: .window(.root))
+            ],
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
+        environment.controller()?.present(alertController, in: .window(.root))
     }
     
     private func displayUploadingAvatar(image: UIImage, uploadStatus: Signal<PeerInfoAvatarUploadStatus, NoError>) {

@@ -4866,33 +4866,29 @@ public func avatarMediaPickerController(
             (context.sharedContext.mainWindow?.viewController as? NavigationController)?.topViewController?.present(picker, animated: true, completion: nil)
         }
         let presentationData = avatarPresentationData
-        let controller = ActionSheetController(presentationData: presentationData)
-        let dismissAction: () -> Void = { [weak controller] in
-            controller?.dismissAnimated()
-        }
-        
-        var items: [ActionSheetButtonItem] = [
-            ActionSheetButtonItem(title: presentationData.strings.Settings_SetNewProfilePhotoOrVideo, color: .accent, action: {
-                dismissAction()
+        var actions: [AlertScreen.Action] = [
+            AlertScreen.Action(title: presentationData.strings.Settings_SetNewProfilePhotoOrVideo, type: .default, action: {
                 openMediaPicker()
             })
         ]
         if allowsEmojiAvatar {
-            items.append(ActionSheetButtonItem(title: presentationData.strings.ProfilePhoto_SetEmoji, color: .accent, action: {
-                dismissAction()
+            actions.append(AlertScreen.Action(title: presentationData.strings.ProfilePhoto_SetEmoji, type: .default, action: {
                 completion(nil, nil, CGRect(), nil, false, { _ in return nil }, {})
             }))
         }
         if canDelete {
-            items.append(ActionSheetButtonItem(title: presentationData.strings.MediaPicker_RemovePhoto, color: .destructive, action: {
-                dismissAction()
+            actions.append(AlertScreen.Action(title: presentationData.strings.MediaPicker_RemovePhoto, type: .destructive, action: {
                 performDelete()
             }))
         }
-        controller.setItemGroups([
-            ActionSheetItemGroup(items: items),
-            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-        ])
+        actions.append(AlertScreen.Action(title: presentationData.strings.Common_Cancel))
+        let controller = AlertScreen(
+            configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+            title: presentationData.strings.Privacy_ProfilePhoto,
+            text: "",
+            actions: actions,
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
         return (controller, holder)
     } else {
         let presentationData = avatarPresentationData

@@ -97,6 +97,17 @@ enum TruthRequest: Equatable {
     case getStoriesByID(peer: TruthPeer, ids: [Int32])
     case getPeerStories(peer: TruthPeer)
     case getPeerMaxIDs(peers: [TruthPeer])
+    /// Unread counters read here (plan 2b): `messages.readMessageContents` (ids of the account's pts),
+    /// `channels.readMessageContents`, and the read-alls `messages.readMentions`, `readReactions` (a saved peer is left
+    /// out), `readPollVotes`, of a chat or a forum topic.
+    case readMessageContents(ids: [Int32])
+    case channelsReadMessageContents(channelId: Int64, ids: [Int32])
+    case readMentions(peer: TruthPeer, topMsgId: Int32?)
+    case readReactions(peer: TruthPeer, topMsgId: Int32?)
+    case readPollVotes(peer: TruthPeer, topMsgId: Int32?)
+    /// Unread counters' fills (plan 3): `messages.getUnreadMentions`, `getUnreadReactions` (a saved peer is left out),
+    /// `getUnreadPollVotes`, of a chat or a forum topic, paged as `getHistory`.
+    case getUnread(kind: TruthCounterKind, peer: TruthPeer, topMsgId: Int32?, offsetId: Int32, addOffset: Int32, limit: Int32, maxId: Int32, minId: Int32)
     case other(name: String)
 }
 
@@ -127,6 +138,14 @@ private enum TruthTL {
     static let getSavedDialogs = Int32(bitPattern: 0x1e91fc99)
     static let getSavedDialogsByID = Int32(bitPattern: 0x6f6f9c96)
     static let readHistory = Int32(bitPattern: 0x0e306d3a)
+    static let readMessageContents = Int32(bitPattern: 0x36a73f77)
+    static let channelsReadMessageContents = Int32(bitPattern: 0xeab5dc38)
+    static let readMentions = Int32(bitPattern: 0x36e5bf4d)
+    static let readReactions = Int32(bitPattern: 0x9ec44f93)
+    static let readPollVotes = Int32(bitPattern: 0x1720b4d8)
+    static let getUnreadMentions = Int32(bitPattern: 0xf107e790)
+    static let getUnreadReactions = Int32(bitPattern: 0xbd7f90ac)
+    static let getUnreadPollVotes = Int32(bitPattern: 0x43286cf2)
     static let channelsReadHistory = Int32(bitPattern: 0xcc104937)
     static let markDialogUnread = Int32(bitPattern: 0x8c5006f8)
     static let readDiscussion = Int32(bitPattern: 0xf731a9f4)
@@ -498,6 +517,40 @@ private func decodeTruthRequestOrThrow(_ payload: Data) throws -> TruthRequest? 
     case TruthTL.channelsReadHistory:
         let channelId = try reader.inputChannelId()
         return .channelsReadHistory(channelId: channelId, maxId: try reader.int32("max_id"))
+    case TruthTL.readMessageContents:
+        return .readMessageContents(ids: try reader.vector("id") { try reader.int32("id") })
+    case TruthTL.channelsReadMessageContents:
+        let channelId = try reader.inputChannelId()
+        return .channelsReadMessageContents(channelId: channelId, ids: try reader.vector("id") { try reader.int32("id") })
+    case TruthTL.readMentions, TruthTL.readReactions, TruthTL.readPollVotes:
+        let flags = try reader.int32("flags")
+        guard let peer = try reader.inputPeer() else {
+            throw TruthDecodeError(what: "a read-all of inputPeerEmpty")
+        }
+        let topMsgId: Int32? = try (flags & (1 << 0)) != 0 ? reader.int32("top_msg_id") : nil
+        if constructor == TruthTL.readMentions {
+            return .readMentions(peer: peer, topMsgId: topMsgId)
+        } else if constructor == TruthTL.readReactions {
+            return .readReactions(peer: peer, topMsgId: topMsgId)
+        } else {
+            return .readPollVotes(peer: peer, topMsgId: topMsgId)
+        }
+    case TruthTL.getUnreadMentions, TruthTL.getUnreadReactions, TruthTL.getUnreadPollVotes:
+        let flags = try reader.int32("flags")
+        guard let peer = try reader.inputPeer() else {
+            throw TruthDecodeError(what: "an unread page of inputPeerEmpty")
+        }
+        let topMsgId: Int32? = try (flags & (1 << 0)) != 0 ? reader.int32("top_msg_id") : nil
+        if constructor == TruthTL.getUnreadReactions && (flags & (1 << 1)) != 0 {
+            let _ = try reader.inputPeer()
+        }
+        let offsetId = try reader.int32("offset_id")
+        let addOffset = try reader.int32("add_offset")
+        let limit = try reader.int32("limit")
+        let maxId = try reader.int32("max_id")
+        let minId = try reader.int32("min_id")
+        let kind: TruthCounterKind = constructor == TruthTL.getUnreadMentions ? .mention : (constructor == TruthTL.getUnreadReactions ? .reaction : .pollVote)
+        return .getUnread(kind: kind, peer: peer, topMsgId: topMsgId, offsetId: offsetId, addOffset: addOffset, limit: limit, maxId: maxId, minId: minId)
     case TruthTL.markDialogUnread:
         let flags = try reader.int32("flags")
         let parentPeer: TruthPeer? = try (flags & (1 << 1)) != 0 ? reader.inputPeer() : nil

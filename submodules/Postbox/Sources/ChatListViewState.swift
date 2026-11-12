@@ -90,12 +90,12 @@ private func mappedChatListFilterPredicate(postbox: PostboxImpl, currentTransact
                 let notificationsPeerId = peer.notificationSettingsPeerId ?? peer.id
                 let isContact = postbox.contactsTable.isContact(peerId: notificationsPeerId)
                 let isRemovedFromTotalUnreadCount = resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalNotificationSettings, peer: peer, peerSettings: postbox.peerNotificationSettingsTable.getEffective(notificationsPeerId))
-                let messageTagSummaryResult = resolveChatListMessageTagSummaryResultCalculation(postbox: postbox, peerId: peer.id, threadId: nil, calculation: predicate.messageTagSummary)
+                let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: peer.id, kind: predicate.messageCounterKind)
                 
                 if postbox.isChatHidden(peerId: peer.id) {
                     return false
                 }
-                if predicate.includes(peer: peer, groupId: groupId, isRemovedFromTotalUnreadCount: isRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: isContact, messageTagSummaryResult: messageTagSummaryResult) {
+                if predicate.includes(peer: peer, groupId: groupId, isRemovedFromTotalUnreadCount: isRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: isContact, messageCounterResult: messageCounterResult) {
                     return true
                 } else {
                     return false
@@ -470,7 +470,7 @@ private final class ChatListViewSpaceState {
                                 
                                 let isRemovedFromTotalUnreadCount = resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalNotificationSettingsValue, peer: peer, peerSettings: postbox.peerNotificationSettingsTable.getEffective(notificationsPeerId))
                                 
-                                let messageTagSummaryResult = resolveChatListMessageTagSummaryResultCalculation(postbox: postbox, peerId: peer.id, threadId: nil, calculation: filterPredicate.messageTagSummary)
+                                let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: peer.id, kind: filterPredicate.messageCounterKind)
                                 
                                 var isUnread: Bool
                                 if isThreadBased && !displayAsRegularChat {
@@ -479,7 +479,7 @@ private final class ChatListViewSpaceState {
                                     isUnread = postbox.readStateTable.getCombinedState(index.messageIndex.id.peerId)?.isUnread ?? false
                                 }
                                 
-                                if !filterPredicate.includes(peer: peer, groupId: groupId, isRemovedFromTotalUnreadCount: isRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: notificationsPeerId), messageTagSummaryResult: messageTagSummaryResult) {
+                                if !filterPredicate.includes(peer: peer, groupId: groupId, isRemovedFromTotalUnreadCount: isRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: notificationsPeerId), messageCounterResult: messageCounterResult) {
                                     continue inner
                                 }
                             } else {
@@ -618,9 +618,9 @@ private final class ChatListViewSpaceState {
                     
                     let nowRemovedFromTotalUnreadCount = resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalNotificationSettingsValue, peer: entryPeer, peerSettings: settingsChange?.1 ?? postbox.peerNotificationSettingsTable.getEffective(entryNotificationsPeerId))
                     
-                    let messageTagSummaryResult = resolveChatListMessageTagSummaryResultCalculation(postbox: postbox, peerId: entryPeer.id, threadId: nil, calculation: filterPredicate.messageTagSummary)
+                    let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: entryPeer.id, kind: filterPredicate.messageCounterKind)
                     
-                    let isIncluded = filterPredicate.includes(peer: entryPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: entryNotificationsPeerId), messageTagSummaryResult: messageTagSummaryResult)
+                    let isIncluded = filterPredicate.includes(peer: entryPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: entryNotificationsPeerId), messageCounterResult: messageCounterResult)
                     if !isIncluded {
                         removeEntryIndices.append(entry.entryIndex)
                     }
@@ -671,9 +671,9 @@ private final class ChatListViewSpaceState {
                     
                     let nowRemovedFromTotalUnreadCount = resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalNotificationSettingsValue, peer: mainPeer, peerSettings: transaction.currentUpdatedPeerNotificationSettings[mainPeer.id]?.1 ?? postbox.peerNotificationSettingsTable.getEffective(mainPeer.id))
                     
-                    let messageTagSummaryResult = resolveChatListMessageTagSummaryResultCalculation(postbox: postbox, peerId: peerId, threadId: nil, calculation: filterPredicate.messageTagSummary)
+                    let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: peerId, kind: filterPredicate.messageCounterKind)
                     
-                    let isIncluded = filterPredicate.includes(peer: mainPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: peerId), messageTagSummaryResult: messageTagSummaryResult)
+                    let isIncluded = filterPredicate.includes(peer: mainPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: peerId), messageCounterResult: messageCounterResult)
                     if isIncluded && self.orderedEntries.indicesForPeerId(mainPeer.id) == nil {
                         for peer in peers {
                             // isIncluded was decided for mainPeer, but ChatListFilterPredicate.includes
@@ -805,7 +805,9 @@ private final class ChatListViewSpaceState {
             }
         }
         
-        if !transaction.currentUpdatedMessageTagSummaries.isEmpty || !transaction.currentUpdatedMessageActionsSummaries.isEmpty, !transaction.currentUpdatedCachedPeerData.isEmpty, case let .group(groupId, pinned, maybeFilterPredicate) = self.space, let filterPredicate = maybeFilterPredicate, let filterMessageTagSummary = filterPredicate.messageTagSummary {
+        // A change of the tested key's stats alone re-checks the chat (the tag summary's test required cached data to
+        // change in the same transaction too, a comma read as "and").
+        if !transaction.currentUpdatedMessageCounterStats.isEmpty || !transaction.currentUpdatedCachedPeerData.isEmpty, case let .group(groupId, pinned, maybeFilterPredicate) = self.space, let filterPredicate = maybeFilterPredicate, let filterCounterKind = filterPredicate.messageCounterKind {
             var removeEntryIndices: [MutableChatListEntryIndex] = []
             let _ = self.orderedEntries.mutableScan { entry -> MutableChatListEntry? in
                 let entryPeer: Peer
@@ -829,10 +831,7 @@ private final class ChatListViewSpaceState {
                     return nil
                 }
                 
-                let updatedMessageSummary = transaction.currentUpdatedMessageTagSummaries[MessageHistoryTagsSummaryKey(tag: filterMessageTagSummary.addCount.tag, peerId: entryPeer.id, threadId: nil, namespace: filterMessageTagSummary.addCount.namespace, customTag: nil)]
-                let updatedActionsSummary = transaction.currentUpdatedMessageActionsSummaries[PendingMessageActionsSummaryKey(type: filterMessageTagSummary.subtractCount.type, peerId: entryPeer.id, namespace: filterMessageTagSummary.subtractCount.namespace)]
-                
-                if updatedMessageSummary != nil || updatedActionsSummary != nil {
+                if transaction.currentUpdatedMessageCounterStats.keys.contains(MessageCounterKey(peerId: entryPeer.id, threadId: nil, kind: filterCounterKind)) || transaction.currentUpdatedCachedPeerData[entryPeer.id] != nil {
                     var displayAsRegularChat = false
                     if let cachedPeerData = postbox.cachedPeerDataTable.get(entryPeer.id), postbox.seedConfiguration.decodeDisplayPeerAsRegularChat(cachedPeerData) {
                         displayAsRegularChat = true
@@ -859,9 +858,9 @@ private final class ChatListViewSpaceState {
                     
                     let nowRemovedFromTotalUnreadCount = resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalNotificationSettingsValue, peer: entryPeer, peerSettings: postbox.peerNotificationSettingsTable.getEffective(entryPeer.id))
                     
-                    let messageTagSummaryResult = resolveChatListMessageTagSummaryResultCalculation(postbox: postbox, peerId: entryPeer.id, threadId: nil, calculation: filterPredicate.messageTagSummary)
+                    let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: entryPeer.id, kind: filterPredicate.messageCounterKind)
                     
-                    let isIncluded = filterPredicate.includes(peer: entryPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: entryNotificationsPeerId), messageTagSummaryResult: messageTagSummaryResult)
+                    let isIncluded = filterPredicate.includes(peer: entryPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: entryNotificationsPeerId), messageCounterResult: messageCounterResult)
                     if !isIncluded {
                         removeEntryIndices.append(entry.entryIndex)
                     }
@@ -876,10 +875,7 @@ private final class ChatListViewSpaceState {
                 }
             }
             var changedPeerIds = Set<PeerId>()
-            for key in transaction.currentUpdatedMessageTagSummaries.keys {
-                changedPeerIds.insert(key.peerId)
-            }
-            for key in transaction.currentUpdatedMessageTagSummaries.keys {
+            for key in transaction.currentUpdatedMessageCounterStats.keys where key.threadId == nil && key.kind == filterCounterKind {
                 changedPeerIds.insert(key.peerId)
             }
             for peerId in transaction.currentUpdatedCachedPeerData.keys {
@@ -921,9 +917,9 @@ private final class ChatListViewSpaceState {
                     
                     let nowRemovedFromTotalUnreadCount = resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalNotificationSettingsValue, peer: mainPeer, peerSettings: postbox.peerNotificationSettingsTable.getEffective(mainPeer.id))
                     
-                    let messageTagSummaryResult = resolveChatListMessageTagSummaryResultCalculation(postbox: postbox, peerId: peerId, threadId: nil, calculation: filterPredicate.messageTagSummary)
+                    let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: peerId, kind: filterPredicate.messageCounterKind)
                     
-                    let isIncluded = filterPredicate.includes(peer: mainPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: peerId), messageTagSummaryResult: messageTagSummaryResult)
+                    let isIncluded = filterPredicate.includes(peer: mainPeer, groupId: groupId, isRemovedFromTotalUnreadCount: nowRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: postbox.contactsTable.isContact(peerId: peerId), messageCounterResult: messageCounterResult)
                     if isIncluded && self.orderedEntries.indicesForPeerId(mainPeer.id) == nil {
                         for peer in peers {
                             // isIncluded was decided for mainPeer, but ChatListFilterPredicate.includes
@@ -952,39 +948,20 @@ private final class ChatListViewSpaceState {
             }
         }
         
-        if !transaction.currentUpdatedMessageTagSummaries.isEmpty || !transaction.currentUpdatedMessageActionsSummaries.isEmpty || !transaction.updatedPeerThreadsSummaries.isEmpty || cachedPeerDataUpdated || !transaction.currentStoryTopItemEvents.isEmpty || !transaction.storyPeerStatesEvents.isEmpty || !transaction.currentUpdatedCachedPeerData.isEmpty {
+        if !transaction.currentUpdatedMessageCounterStats.isEmpty || !transaction.updatedPeerThreadsSummaries.isEmpty || cachedPeerDataUpdated || !transaction.currentStoryTopItemEvents.isEmpty || !transaction.storyPeerStatesEvents.isEmpty || !transaction.currentUpdatedCachedPeerData.isEmpty {
             if self.orderedEntries.mutableScan({ entry in
                 switch entry {
                 case let .MessageEntry(entryData):
-                    var updatedChatListMessageTagSummaryInfo: [ChatListEntryMessageTagSummaryKey: ChatListMessageTagSummaryInfo] = entryData.tagSummaryInfo
                     var didUpdateSummaryInfo = false
                     
-                    for (key, component) in self.summaryComponents.components {
-                        var updatedTagSummaryCount: Int32?
-                        if let tagSummary = component.tagSummary {
-                            let key = MessageHistoryTagsSummaryKey(tag: key.tag, peerId: entryData.index.messageIndex.id.peerId, threadId: nil, namespace: tagSummary.namespace, customTag: nil)
-                            if let summary = transaction.currentUpdatedMessageTagSummaries[key] {
-                                updatedTagSummaryCount = summary.count
-                            }
-                        }
-                        
-                        var updatedActionsSummaryCount: Int32?
-                        if let actionsSummary = component.actionsSummary {
-                            let key = PendingMessageActionsSummaryKey(type: key.actionType, peerId: entryData.index.messageIndex.id.peerId, namespace: actionsSummary.namespace)
-                            if let count = transaction.currentUpdatedMessageActionsSummaries[key] {
-                                updatedActionsSummaryCount = count
-                            }
-                        }
-                        
-                        if updatedTagSummaryCount != nil || updatedActionsSummaryCount != nil {
-                            updatedChatListMessageTagSummaryInfo[key] = ChatListMessageTagSummaryInfo(
-                                tagSummaryCount: updatedTagSummaryCount ?? updatedChatListMessageTagSummaryInfo[key]?.tagSummaryCount,
-                                actionsSummaryCount: updatedActionsSummaryCount ?? updatedChatListMessageTagSummaryInfo[key]?.actionsSummaryCount
-                            )
+                    var updatedMessageCounters = entryData.messageCounters
+                    for kind in MessageCounterKind.all where self.summaryComponents.counterKinds.contains(kind) {
+                        if let stats = transaction.currentUpdatedMessageCounterStats[MessageCounterKey(peerId: entryData.index.messageIndex.id.peerId, threadId: nil, kind: kind)] {
+                            updatedMessageCounters[kind] = stats
                             didUpdateSummaryInfo = true
                         }
                     }
-                    
+
                     var displayAsRegularChat = false
                     if let cachedPeerData = postbox.cachedPeerDataTable.get(entryData.index.messageIndex.id.peerId), postbox.seedConfiguration.decodeDisplayPeerAsRegularChat(cachedPeerData) {
                         displayAsRegularChat = true
@@ -1047,7 +1024,7 @@ private final class ChatListViewSpaceState {
                     if didUpdateSummaryInfo {
                         var entryData = entryData
                         entryData.readState = updatedReadState
-                        entryData.tagSummaryInfo = updatedChatListMessageTagSummaryInfo
+                        entryData.messageCounters = updatedMessageCounters
                         entryData.autoremoveTimeout = updatedAutoremoveTimeout
                         entryData.storyStats = storyStats
                         entryData.displayAsRegularChat = displayAsRegularChat
@@ -1660,29 +1637,6 @@ struct ChatListViewState {
                     }
                     let renderedPeer = RenderedPeer(peerId: index.messageIndex.id.peerId, peers: peers, associatedMedia: renderAssociatedMediaForPeers(postbox: postbox, peers: peers))
                     
-                    var tagSummaryInfo: [ChatListEntryMessageTagSummaryKey: ChatListMessageTagSummaryInfo] = [:]
-                    for (key, component) in self.summaryComponents.components {
-                        var tagSummaryCount: Int32?
-                        var actionsSummaryCount: Int32?
-                        
-                        if let tagSummary = component.tagSummary {
-                            let key = MessageHistoryTagsSummaryKey(tag: key.tag, peerId: index.messageIndex.id.peerId, threadId: nil, namespace: tagSummary.namespace, customTag: nil)
-                            if let summary = postbox.messageHistoryTagsSummaryTable.get(key) {
-                                tagSummaryCount = summary.count
-                            }
-                        }
-                        
-                        if let actionsSummary = component.actionsSummary {
-                            let key = PendingMessageActionsSummaryKey(type: key.actionType, peerId: index.messageIndex.id.peerId, namespace: actionsSummary.namespace)
-                            actionsSummaryCount = postbox.pendingMessageActionsMetadataTable.getCount(.peerNamespaceAction(key.peerId, key.namespace, key.type))
-                        }
-                        
-                        tagSummaryInfo[key] = ChatListMessageTagSummaryInfo(
-                            tagSummaryCount: tagSummaryCount,
-                            actionsSummaryCount: actionsSummaryCount
-                        )
-                    }
-                    
                     let notificationSettings = postbox.peerNotificationSettingsTable.getEffective(notificationsPeerId)
                     
                     let isRemovedFromTotalUnreadCount: Bool
@@ -1796,7 +1750,7 @@ struct ChatListViewState {
                         embeddedInterfaceState: postbox.peerChatInterfaceStateTable.get(index.messageIndex.id.peerId),
                         renderedPeer: renderedPeer,
                         presence: presence,
-                        tagSummaryInfo: tagSummaryInfo,
+                        messageCounters: messageCounterStats(postbox: postbox, peerId: index.messageIndex.id.peerId, threadId: nil, kinds: self.summaryComponents.counterKinds),
                         forumTopicData: forumTopicData,
                         topForumTopics: topForumTopics,
                         hasFailedMessages: false,
