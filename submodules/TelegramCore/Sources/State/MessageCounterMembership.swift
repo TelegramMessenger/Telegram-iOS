@@ -23,6 +23,30 @@ func messageCounterKinds(id: MessageId, attributes: [MessageAttribute], media: [
     return kinds
 }
 
+/// A message as a read here of `kinds` leaves it (the seed's `messageCounterKeptOutVersion`, what Postbox stores of a
+/// copy whose kinds a pending read keeps out): an unseen mention consumed pending (what a local read stores until the
+/// server confirms), the reactions all seen, a poll's results without unseen votes.
+func messageCounterKeptOutVersion(kinds: MessageCounterKind, attributes: [MessageAttribute], media: [Media]) -> ([MessageAttribute], [Media]) {
+    var attributes = attributes
+    for i in 0 ..< attributes.count {
+        if kinds.contains(.mention), let attribute = attributes[i] as? ConsumablePersonalMentionMessageAttribute, !attribute.consumed, !attribute.pending {
+            attributes[i] = ConsumablePersonalMentionMessageAttribute(consumed: false, pending: true)
+        } else if kinds.contains(.reaction), let attribute = attributes[i] as? ReactionsMessageAttribute, attribute.hasUnseen {
+            attributes[i] = attribute.withAllSeen()
+        }
+    }
+    var media = media
+    if kinds.contains(.pollVote) {
+        media = media.map { item -> Media in
+            if let poll = item as? TelegramMediaPoll, poll.results.hasUnseenVotes == true {
+                return poll.withoutUnreadResults()
+            }
+            return item
+        }
+    }
+    return (attributes, media)
+}
+
 /// An update's word about a message that is not stored (a stored one moves through its own update): for each of
 /// `kinds`, whether it is a member now, in its chat's key and, with `threadId`, its thread's, where those keep the kind
 /// (`serverMessageCounterKinds`).

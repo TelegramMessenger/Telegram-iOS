@@ -285,7 +285,11 @@ public let telegramPostboxSeedConfiguration: SeedConfiguration = {
             return MessageCounterKind(messageCounterKeptKinds(peerId: peerId, peer: peer, threadId: threadId))
         },
         // A read here the server has not acknowledged: a stored copy that counts its message again is kept out (plan 5).
-        messageCounterPendingReads: [.consumeUnseenPersonalMessage: .mention, .readReactionOrPollVote: [.reaction, .pollVote]]
+        messageCounterPendingReads: [.consumeUnseenPersonalMessage: .mention, .readReactionOrPollVote: [.reaction, .pollVote]],
+        // ... and is stored as the read left the message (batch 5).
+        messageCounterKeptOutVersion: { kinds, attributes, media in
+            return messageCounterKeptOutVersion(kinds: kinds, attributes: attributes, media: media)
+        }
     )
 }()
 

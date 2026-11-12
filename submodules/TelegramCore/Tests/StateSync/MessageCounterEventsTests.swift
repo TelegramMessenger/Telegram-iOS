@@ -252,6 +252,30 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         XCTAssertEqual(self.stats(self.key(channel, .mention)), MessageCounterStats(count: 0, knownMembers: 0, lowest: nil, confirmed: false))
     }
 
+    /// Batch 5: that copy is stored as the read here left the message (`messageCounterKeptOutVersion`): its reactions
+    /// seen, so the UI shows them read and a later rewrite of the message counts nothing again.
+    func testAStoredCopyWithUnseenReactionsWhoseReadIsPendingIsStoredSeen() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let channel = self.seedChannel(self.channelId, pts: 50, storedMessageId: nil)
+        self.storeOwnReacted(channel, 25)
+        self.seedKnownMembers(self.key(channel, .reaction), [])
+        self.fixture.transaction { transaction in
+            transaction.setPendingMessageAction(type: .readReactionOrPollVote, id: self.messageId(channel, 25), action: ReadReactionAction())
+        }
+        self.launchIdle()
+
+        let unseen = ReactionsMessageAttribute(canViewList: true, isTags: false, reactions: [], recentPeers: [ReactionsMessageAttribute.RecentPeer(value: .builtin("👍"), isLarge: false, isUnseen: true, isMy: false, peerId: StateSyncFixture.userPeerId(self.reactorId), timestamp: nil)], topPeers: [])
+        let copy = StoreMessage(id: self.messageId(channel, 25), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: 1, timestamp: self.baseDate, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: StateSyncFixture.accountPeerId, text: "own", attributes: [unseen], media: [])
+        self.fixture.transaction { transaction -> Void in
+            let _ = transaction.addMessages([copy], location: .Random)
+        }
+
+        let stored = self.fixture.transaction { transaction -> Message? in
+            return transaction.getMessage(self.messageId(channel, 25))
+        } ?? nil
+        XCTAssertEqual(stored?.attributes.compactMap({ $0 as? ReactionsMessageAttribute }).first?.hasUnseen, false)
+    }
+
     /// Final review (plan 5), Important 2: Postbox's rule for reactions, without the replay's rewrite: a stored copy (a
     /// history fill's, an edit's) of an own message whose reactions were read here and not acknowledged, carrying them
     /// unseen, is kept out and the key unconfirmed.

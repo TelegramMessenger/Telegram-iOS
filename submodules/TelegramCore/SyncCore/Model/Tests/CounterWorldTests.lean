@@ -338,14 +338,18 @@ def surplusExcusedPaged := go surplusExcused [.page ck]
 #guard (indexOf surplusExcusedPaged ck).confirmed && surplusExcusedPaged.countOkB && holds surplusExcusedPaged
 
 -- What Swift does that the world reaches (plan 4, Task 1). An account reset writes the chat keys its page lists only: a
--- key of a chat it leaves out keeps its index and its excuses.
+-- key of a chat it leaves out keeps what it knows and its excuses, unconfirmed (batch 5: the gap's skipped updates may
+-- have changed it, so the screen asks it).
 def stale : CounterWorld :=
   { start with chats := start.chats.map fun c =>
       if c.key == ck then { c with index := some (knowing [10]) }
       else if c.key == ck2 then { c with index := some (knowing []), excused := [3] } else c }
 def resetListedOnly := stale.resetListed testListed
 #guard (indexOf resetListedOnly ck).count == 2 && (indexOf resetListedOnly ck).confirmed
-#guard (chatOf resetListedOnly ck2).index == (chatOf stale ck2).index && (chatOf resetListedOnly ck2).excused == [3]
+#guard (indexOf stale ck2).confirmed && !(indexOf resetListedOnly ck2).confirmed &&
+  (indexOf resetListedOnly ck2).members == (indexOf stale ck2).members &&
+  (indexOf resetListedOnly ck2).holes == (indexOf stale ck2).holes &&
+  (indexOf resetListedOnly ck2).count == (indexOf stale ck2).count && (chatOf resetListedOnly ck2).excused == [3]
 -- A first launch gives the listed chat keys stats; the others stay without.
 def firstLaunched := ({ start with core := none }.resetListed testListed).launched
 #guard (chatOf firstLaunched ck).index.isSome && (chatOf firstLaunched ck2).index.isNone &&

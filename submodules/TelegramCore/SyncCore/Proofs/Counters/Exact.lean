@@ -2560,7 +2560,30 @@ theorem CountInv.resetKey {w : CounterWorld} (h : CountInv w) (hb : CtBase w) (h
     (resetKey_chats w k) (fun q hq _ => hq) (fun a ha => Or.inl ha) (fun c hc _ => ?_)
   exact rkF_step w.seq (h.count c hc) (h.shape c hc) (hok c hc) (hb.server c hc) (RAVer.at hraV hc) rfl
 
-/-- The account reset's or a first launch's write: each listed chat key reset. -/
+/-- A key unconfirmed (`CounterWorld.unconfirmKey`: the account reset's write of a key it does not list), as
+`changeChat` writes it: the confirmation dropped, more excused only by what the write uncovers. -/
+def ucF (w : CounterWorld) (c : CtChat) : CtChat :=
+  { c.withIndex (·.setConfirmed false) with
+    excused := excuseAll (c.withIndex (·.setConfirmed false)).excused (w.uncovered c (c.withIndex (·.setConfirmed false))) }
+
+theorem unconfirmKey_chats (w : CounterWorld) (k : Key) : (w.unconfirmKey k).chats = (w.update k (ucF w)).chats := rfl
+
+theorem ucF_grow (w : CounterWorld) (c : CtChat) : c.IdxGrow (ucF w c) :=
+  fun i hi => CtChat.IdxGrow.withIndex c (fun i => CounterIndex.ver_setConfirmed i _) i hi
+
+theorem CountInv.unconfirmKey {w : CounterWorld} (h : CountInv w) (hb : CtBase w) (hraV : RAVer w) (hverOk : w.VerOk)
+    (k : Key) : CountInv (w.unconfirmKey k) := by
+  refine CountInv.update (F := ucF w) h (fun c hc => (hb.server c hc).1) hverOk k (fun _ => rfl)
+    (unconfirmKey_chats w k) (fun q hq _ => hq) (fun a ha => Or.inl ha) (fun c hc _ => ?_)
+  have hidx : (ucF w c).index = c.index.map (·.setConfirmed false) := rfl
+  refine ⟨fun j hj hc' _ => ?_, shape_setConfirmed (h.shape c hc) false hidx rfl
+    (excuseAll_nodup (h.shape c hc).exNodup) (fun h => by cases h) (RAVer.at hraV hc), holeStep_setConfirmed false hidx⟩
+  rw [hidx] at hj
+  obtain ⟨i, _, rfl⟩ := Option.map_eq_some_iff.mp hj
+  have hcf : (i.setConfirmed false).confirmed = false := (CounterIndex.write_facts i i.count false false false).2.1
+  rw [hcf] at hc'; cases hc'
+
+/-- The account reset's or a first launch's write: each listed chat key reset, every other unconfirmed. -/
 theorem CountInv.resetListed {w : CounterWorld} (h : CountInv w) (hb : CtBase w) (hok : CtChatsOk w.chats)
     (hraV : RAVer w) (hverOk : w.VerOk) (peers : List PeerId) : CountInv (w.resetListed peers) := by
   unfold CounterWorld.resetListed
@@ -2572,7 +2595,9 @@ theorem CountInv.resetListed {w : CounterWorld} (h : CountInv w) (hb : CtBase w)
       raVer_update hra _ (resetKey_chats acc _) (rkF_readAll acc acc.seq) (rkF_grow acc acc.seq),
       verOk_update hvo _ (rkF_key acc acc.seq) (resetKey_chats acc _) (rkF_grow acc acc.seq)
         (fun a ha => Or.inl ha)⟩
-  · exact ⟨ha, hba, hoka, hra, hvo⟩
+  · exact ⟨ha.unconfirmKey hba hra hvo _, hba.unconfirmKey _, CounterWorld.unconfirmKey_ok hoka _,
+      raVer_update hra _ (unconfirmKey_chats acc _) (fun _ => rfl) (ucF_grow acc),
+      verOk_update (F := ucF acc) hvo _ (fun _ => rfl) (unconfirmKey_chats acc _) (ucF_grow acc) (fun a ha => Or.inl ha)⟩
 
 /-! ### Commits of a fill and a read-all -/
 

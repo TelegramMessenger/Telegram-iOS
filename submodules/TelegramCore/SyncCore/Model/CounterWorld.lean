@@ -418,12 +418,18 @@ def launched (w : CounterWorld) : CounterWorld :=
 def resetKey (w : CounterWorld) (k : Counters.Key) : CounterWorld :=
   w.changeChat k fun c => c.writeAnswer .reset c.server.length c.top (c.server.contains c.top) w.seq
 
+/-- A key's confirmation dropped, its version and what it knows as they are (Swift's `setConfirmed false`). -/
+def unconfirmKey (w : CounterWorld) (k : Counters.Key) : CounterWorld :=
+  w.changeChat k fun c => c.withIndex (·.setConfirmed false)
+
 /-- The account reset's or a first launch's write: the chat keys of the chats its page lists (`peers`), from the
-server's counts. Swift writes the counts the page's dialogs carry; topic keys come from topic pages, and a chat the
-page leaves out keeps what it had. -/
+server's counts; every other key unconfirmed, as the gap's skipped updates may have changed it (Swift's
+`unconfirmMessageCounters(except:)`, so it is asked when it comes on screen). Swift writes the counts the page's
+dialogs carry, its topics' too; the world's page carries no topics, so it unconfirms every topic key. -/
 def resetListed (w : CounterWorld) (peers : List PeerId) : CounterWorld :=
   w.chats.foldl (fun acc c =>
-    if c.key.thread.isNone && (c.chat.map peers.contains).getD false then acc.resetKey c.key else acc) w
+    if c.key.thread.isNone && (c.chat.map peers.contains).getD false then acc.resetKey c.key
+    else acc.unconfirmKey c.key) w
 
 /-- The machine holds the read-all `(k, v)`: wanted or running. -/
 def holdsReadAll (core : Counters.State) (k : Counters.Key) (v : Nat) : Bool :=

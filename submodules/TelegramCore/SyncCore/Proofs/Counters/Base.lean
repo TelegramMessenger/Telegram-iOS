@@ -744,12 +744,18 @@ theorem CtBase.resetKey {w : CounterWorld} (hb : CtBase w) (k : Key) : CtBase (w
   · intro c _ _ hh; exact CtChat.writeAnswer_holesOk hh (Nat.le_refl _) _ _ _ _
   · intro c _ _ hp; exact CtChat.writeAnswer_pendingOk hp _ _ _ _ _
 
+theorem CtBase.unconfirmKey {w : CounterWorld} (hb : CtBase w) (k : Key) : CtBase (w.unconfirmKey k) := by
+  unfold CounterWorld.unconfirmKey
+  refine hb.changeChat k (CtChat.frame_withIndex _) ?_ ?_
+  · intro c _ _ hh; exact CtChat.withIndex_holesOk hh (fun i hi => CounterIndex.setConfirmed_within hi _)
+  · intro c _ _ hp; exact CtChat.withIndex_pendingOk hp (CtChat.setConfirmed_members · _)
+
 theorem CtBase.resetListed {w : CounterWorld} (hb : CtBase w) (peers : List PeerId) : CtBase (w.resetListed peers) := by
   unfold CounterWorld.resetListed
   refine CtBase.foldl _ (fun acc c h => ?_) _ _ hb
   split
   · exact h.resetKey _
-  · exact h
+  · exact h.unconfirmKey _
 
 theorem CtBase.commitConfirm {w : CounterWorld} (hb : CtBase w) (t : Token) (rows : List CtRow)
     (htop : ∀ r ∈ rows, ∀ c ∈ w.chats, c.key = r.key → r.top ≤ c.top) : CtBase (w.commitConfirm t rows) := by

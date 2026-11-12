@@ -299,7 +299,7 @@ final class MessageHistoryTable: Table {
                 case let .InsertMessage(storeMessage):
                     processIndexOperationsCommitAccumulatedRemoveIndices(peerId: peerId, accumulatedRemoveIndices: &accumulatedRemoveIndices, updatedCombinedState: &updatedCombinedState, invalidateReadState: &invalidateReadState, unsentMessageOperations: &unsentMessageOperations, outputOperations: &outputOperations, globalTagsOperations: &globalTagsOperations, pendingActionsOperations: &pendingActionsOperations, updatedMessageActionsSummaries: &updatedMessageActionsSummaries, updatedMessageTagSummaries: &updatedMessageTagSummaries, invalidateMessageTagSummaries: &invalidateMessageTagSummaries, localTagsOperations: &localTagsOperations, timestampBasedMessageAttributesOperations: &timestampBasedMessageAttributesOperations)
                     
-                    let (message, updatedGroupInfos) = self.justInsertMessage(storeMessage, sharedKey: sharedKey, sharedBuffer: sharedBuffer, sharedEncoder: sharedEncoder, localTagsOperations: &localTagsOperations, updateExistingMedia: &updateExistingMedia)
+                    let (message, updatedGroupInfos) = self.justInsertMessage(self.keptOutVersion(storeMessage), sharedKey: sharedKey, sharedBuffer: sharedBuffer, sharedEncoder: sharedEncoder, localTagsOperations: &localTagsOperations, updateExistingMedia: &updateExistingMedia)
                     if !counterKeys.isEmpty {
                         let kinds = self.storedVersionCounterKinds(storeMessage.id, attributes: storeMessage.attributes, media: storeMessage.media, threadId: storeMessage.threadId, keys: counterKeys)
                         if counterReStoredIds.contains(storeMessage.id), let previousThreadId = counterRemovedThreadIds.removeValue(forKey: storeMessage.id) {
@@ -400,7 +400,7 @@ final class MessageHistoryTable: Table {
                     var updatedGroupInfos: [MessageId: MessageGroupInfo] = [:]
                     let counterKinds = counterKeys.isEmpty ? [] : self.storedVersionCounterKinds(storeMessage.id, attributes: storeMessage.attributes, media: storeMessage.media, threadId: storeMessage.threadId, keys: counterKeys)
                     let previousCounterKinds = counterKinds.isEmpty ? [] : (self.getMessage(storeMessage.index).map(self.storedCounterKinds) ?? [])
-                    if let (message, previousTags, previousThreadId) = self.justUpdate(storeMessage.index, message: storeMessage, keepLocalTags: true, sharedKey: sharedKey, sharedBuffer: sharedBuffer, sharedEncoder: sharedEncoder, unsentMessageOperations: &unsentMessageOperations, updatedMessageTagSummaries: &updatedMessageTagSummaries, invalidateMessageTagSummaries: &invalidateMessageTagSummaries, updatedGroupInfos: &updatedGroupInfos, localTagsOperations: &localTagsOperations, timestampBasedMessageAttributesOperations: &timestampBasedMessageAttributesOperations, updatedMedia: &updatedMedia, globalTagsOperations: &globalTagsOperations) {
+                    if let (message, previousTags, previousThreadId) = self.justUpdate(storeMessage.index, message: self.keptOutVersion(storeMessage), keepLocalTags: true, sharedKey: sharedKey, sharedBuffer: sharedBuffer, sharedEncoder: sharedEncoder, unsentMessageOperations: &unsentMessageOperations, updatedMessageTagSummaries: &updatedMessageTagSummaries, invalidateMessageTagSummaries: &invalidateMessageTagSummaries, updatedGroupInfos: &updatedGroupInfos, localTagsOperations: &localTagsOperations, timestampBasedMessageAttributesOperations: &timestampBasedMessageAttributesOperations, updatedMedia: &updatedMedia, globalTagsOperations: &globalTagsOperations) {
                         if !counterKeys.isEmpty {
                             self.counterUpdate(storeMessage.id, kinds: counterKinds, previousKinds: previousCounterKinds, previousThreadId: previousThreadId, threadId: storeMessage.threadId, keys: counterKeys)
                         }
@@ -431,7 +431,7 @@ final class MessageHistoryTable: Table {
                     var updatedGroupInfos: [MessageId: MessageGroupInfo] = [:]
                     let counterKinds = counterKeys.isEmpty ? [] : self.storedVersionCounterKinds(storeMessage.id, attributes: storeMessage.attributes, media: storeMessage.media, threadId: storeMessage.threadId, keys: counterKeys)
                     let previousCounterKinds = counterKinds.isEmpty ? [] : (self.getMessage(index).map(self.storedCounterKinds) ?? [])
-                    if let (message, previousTags, previousThreadId) = self.justUpdate(index, message: storeMessage, keepLocalTags: false, sharedKey: sharedKey, sharedBuffer: sharedBuffer, sharedEncoder: sharedEncoder, unsentMessageOperations: &unsentMessageOperations, updatedMessageTagSummaries: &updatedMessageTagSummaries, invalidateMessageTagSummaries: &invalidateMessageTagSummaries, updatedGroupInfos: &updatedGroupInfos, localTagsOperations: &localTagsOperations, timestampBasedMessageAttributesOperations: &timestampBasedMessageAttributesOperations, updatedMedia: &updatedMedia, globalTagsOperations: &globalTagsOperations) {
+                    if let (message, previousTags, previousThreadId) = self.justUpdate(index, message: self.keptOutVersion(storeMessage), keepLocalTags: false, sharedKey: sharedKey, sharedBuffer: sharedBuffer, sharedEncoder: sharedEncoder, unsentMessageOperations: &unsentMessageOperations, updatedMessageTagSummaries: &updatedMessageTagSummaries, invalidateMessageTagSummaries: &invalidateMessageTagSummaries, updatedGroupInfos: &updatedGroupInfos, localTagsOperations: &localTagsOperations, timestampBasedMessageAttributesOperations: &timestampBasedMessageAttributesOperations, updatedMedia: &updatedMedia, globalTagsOperations: &globalTagsOperations) {
                         if !counterKeys.isEmpty {
                             if index.id != storeMessage.id {
                                 // Another id (`updateMessage`'s merge case, a local message sent): the old id leaves the
@@ -955,6 +955,25 @@ final class MessageHistoryTable: Table {
             }
         }
         return kinds.subtracting(pending)
+    }
+
+    /// A version being stored, as a read here pending for it leaves it: the kinds the read keeps out seen (the seed's
+    /// `messageCounterKeptOutVersion`), so the UI shows it read and a later rewrite of it counts nothing again. Its
+    /// keys are unconfirmed from the version as it came (`storedVersionCounterKinds`): it may carry something new.
+    private func keptOutVersion(_ message: InternalStoreMessage) -> InternalStoreMessage {
+        if message.id.namespace != self.seedConfiguration.messageCounterNamespace {
+            return message
+        }
+        let kinds = self.seedConfiguration.messageCounterKinds(message.id, message.attributes, message.media)
+        if kinds.isEmpty {
+            return message
+        }
+        let keptOut = kinds.intersection(self.pendingReadCounterKinds(message.id))
+        if keptOut.isEmpty {
+            return message
+        }
+        let (attributes, media) = self.seedConfiguration.messageCounterKeptOutVersion(keptOut, message.attributes, message.media)
+        return message.withUpdatedAttributesAndMedia(attributes: attributes, media: media)
     }
 
     /// A message stored (or moved into `threadId`): the chat's keys and, with a thread, that thread's keys.

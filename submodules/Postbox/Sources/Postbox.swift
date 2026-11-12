@@ -1334,6 +1334,13 @@ public final class Transaction {
         self.postbox?.messageCountersIndex.setConfirmed(key, confirmed)
     }
 
+    /// Every confirmed counter key but `keys` unconfirmed (an account reset's: it wrote `keys`, and the updates it
+    /// skipped may have changed the rest).
+    public func unconfirmMessageCounters(except keys: Set<MessageCounterKey>) {
+        assert(!self.disposed)
+        self.postbox?.messageCountersIndex.unconfirmAll(except: keys)
+    }
+
     /// A change of membership of a message that is not stored (an update about it); a stored message changes through
     /// `updateMessage`.
     public func setUnstoredMessageCounterMembership(_ key: MessageCounterKey, id: MessageId.Id, isMember: Bool) {

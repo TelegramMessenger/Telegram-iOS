@@ -848,13 +848,20 @@ theorem raf_resetKey (w : CounterWorld) (k : Key) : RAFrame w (w.resetKey k) := 
   · intro c; exact (keeps_writeAnswer c .reset _ _ _ _).readAll
   · intro c; exact CtChat.IdxGrow.writeAnswer c .reset _ _ _ _
 
+theorem raf_unconfirmKey (w : CounterWorld) (k : Key) : RAFrame w (w.unconfirmKey k) := by
+  unfold CounterWorld.unconfirmKey
+  apply raf_changeChat
+  · intro c; rfl
+  · intro c; rfl
+  · intro c; exact CtChat.IdxGrow.withIndex c (fun i => CounterIndex.ver_setConfirmed i _)
+
 theorem raf_resetListed (w : CounterWorld) (peers : List PeerId) : RAFrame w (w.resetListed peers) := by
   unfold CounterWorld.resetListed
   apply raf_foldl
   intro acc c
   split
   · exact raf_resetKey _ _
-  · exact RAFrame.refl _
+  · exact raf_unconfirmKey _ _
 
 theorem raf_commitConfirm (w : CounterWorld) (t : Token) (rows : List CtRow) : RAFrame w (w.commitConfirm t rows) := by
   unfold CounterWorld.commitConfirm

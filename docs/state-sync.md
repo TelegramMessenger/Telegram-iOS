@@ -1497,7 +1497,9 @@ TelegramCore's, the same on both paths:
 - **Server counts** (`writeServerMessageCounters`). A reset (the account reset and first launch, a too-long answer, a
   channel's `getPeerDialogs` reset, a missing chat's resolution, a topic reset, a forum's topic list fetched again after
   its too-long answer) sets the key to the answer: one hole up to its top message, the count, confirmed, the top an
-  answer id. A page (a dialogs page, chat-folder dialogs, a topic page or fetched topic, a confirmation) confirms an equal
+  answer id. The account reset also unconfirms every key it does not write (a chat beyond its page, a topic its dialogs
+  do not carry: `Transaction.unconfirmMessageCounters(except:)`), as the gap's skipped updates may have changed it; each
+  is asked when it comes on screen. A page (a dialogs page, chat-folder dialogs, a topic page or fetched topic, a confirmation) confirms an equal
   key and resets any other. A key with a local read the server has not acknowledged (a pending read of one message, a
   queued read-all of its kind in the chat) takes neither and is unconfirmed (`messageCounterHasPendingLocalRead`). A
   chat-list or topic page reads `Transaction.messageCounterChangeMark()` when its request goes out and takes nothing
@@ -1517,6 +1519,10 @@ TelegramCore's, the same on both paths:
   its thread's) are unconfirmed, asked again once the read is acknowledged, and their version moves (an answer taken
   before is raced). A reaction or poll update of such a message also keeps the message's own attribute seen
   (`messageCounterKeptOut`, which unconfirms the same way); a counter fill leaves its id out of the page's members.
+  Whatever stores such a copy, it is stored as the read left the message (`messageCounterKeptOutVersion`: the mention
+  consumed pending, the reactions seen, the poll's votes seen). A copy the server sent after it had the read (a
+  reaction new since) cannot be told from one sent before: it is kept out too, and the key, unconfirmed, is asked again
+  whenever it is on screen.
 - **Reads here** decide from the messages' attributes: the history's read marking, `markMentionsSeenInteractively`, the
   reactions' and votes' reads. **Read-all** (`MessageCounterReadAll.swift`) reads the key's known stored members, zeroes
   the key, unconfirmed, and queues its server read with the key's version when the key counted any, was unconfirmed or
@@ -2212,17 +2218,6 @@ Left for the optimization task; each checked in the current code except where ma
     by an excused event;
   - a known id with a push in flight when an equal count confirmed the key: the answer already reflects the push, which
     counts again when it is applied (`writePage`).
-- **Unread counters, a copy sent after the server had a read here, stored before its acknowledgement**: a stored copy
-  of a message whose read here is pending is kept out of the kinds the read covers, so one the server sent after it had
-  the read (a reaction new since) is kept out too, until the key's next answer: the key is unconfirmed, so a key on
-  screen is asked again once the read is acknowledged. The counters world acknowledges a read where the server takes it,
-  so it has no such copy.
-- **Unread counters, an account reset leaves the keys of chats its page does not list**: the `differenceTooLong` reset
-  (and the first launch) writes the counts its page's dialogs carry, so a chat beyond the page keeps its keys as they
-  were, confirmed or not, with whatever the gap's skipped updates (a mention, a read, a reaction) changed on the server.
-  Keys on screen through the reset are asked again when its cycle ends, and a key coming on screen is asked, so the
-  drift lasts only while a key is off screen. The counters world writes the listed keys only too (`resetListed`) and
-  names the gap's updates as lost; it does not model the re-ask after a cycle.
 - **Unread counters, a pushed change lost while its key stays on screen**: a push without a pts (a reaction, a vote, a
   channel's read of contents) lost while the session stays unbroken leaves its key wrong and confirmed until the key
   next comes on screen or a getDifference cycle ends. A channel's own gap (its channel difference) asks nothing again.
