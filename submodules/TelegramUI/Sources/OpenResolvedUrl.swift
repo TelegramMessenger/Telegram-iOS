@@ -923,9 +923,12 @@ func openResolvedUrlImpl(
                         navigationController?.pushViewController(controller)
                     default:
                         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-                        present(textAlertController(context: context, updatedPresentationData: updatedPresentationData, title: presentationData.strings.AccessDenied_Title, text: presentationData.strings.Contacts_AccessDeniedError, actions: [TextAlertAction(type: .genericAction, title: presentationData.strings.Common_NotNow, action: {}), TextAlertAction(type: .defaultAction, title: presentationData.strings.AccessDenied_Settings, action: {
-                            context.sharedContext.applicationBindings.openSettings()
-                        })]), nil)
+                        present(AlertScreen(title: presentationData.strings.AccessDenied_Title, text: presentationData.strings.Contacts_AccessDeniedError, actions: [
+                            AlertScreen.Action(title: presentationData.strings.Common_NotNow),
+                            AlertScreen.Action(title: presentationData.strings.AccessDenied_Settings, type: .default, action: {
+                                context.sharedContext.applicationBindings.openSettings()
+                            })
+                        ], updatedPresentationData: updatedPresentationData ?? (initial: presentationData, signal: context.sharedContext.presentationData)), nil)
                     }
                 })
             } else {

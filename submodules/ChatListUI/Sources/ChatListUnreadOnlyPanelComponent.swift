@@ -83,7 +83,7 @@ final class ChatListUnreadOnlyPanelComponent: Component {
 
             if self.iconTheme !== component.theme {
                 self.iconTheme = component.theme
-                self.iconView.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/MarkAsUnread"), color: component.theme.list.itemPrimaryTextColor)
+                self.iconView.image = generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ShowUnread"), color: component.theme.list.itemPrimaryTextColor)
             }
             self.iconView.frame = CGRect(origin: CGPoint(x: sideInset, y: floor((size.height - iconSize.height) * 0.5)), size: iconSize)
 

@@ -23,6 +23,7 @@ import DeviceLocationManager
 import UrlEscaping
 import ContextUI
 import AlertUI
+import AlertComponent
 import PresentationDataUtils
 import UndoUI
 import TelegramCallsUI
@@ -426,6 +427,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var chatUnreadCountDisposable: Disposable?
     var buttonUnreadCountDisposable: Disposable?
     var chatUnreadMentionCountDisposable: Disposable?
+    /// This chat's context in the view tracker's on-screen counter keys (its key, or its forum topic's, is confirmed
+    /// while it is open).
+    lazy var messageCounterContext: Int = ObjectIdentifier(self).hashValue
     var peerInputActivitiesDisposable: Disposable?
     
     var peerInputActivitiesPromise = Promise<[(EnginePeer, PeerInputActivity)]>()
@@ -1635,7 +1639,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     if let contextController = self.currentContextController {
                         contextController.view.addSubview(view)
                     } else {
-                        self.chatDisplayNode.historyNode.view.superview?.insertSubview(view, aboveSubview: self.chatDisplayNode.historyNode.view)
+                        addChatHistoryTransitionSurfaceView(view, historyView: self.chatDisplayNode.historyNode.view)
                     }
                 },
                 openUrl: { [weak self] url in
@@ -3107,15 +3111,24 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                                     textString = strongSelf.presentationData.strings.Chat_PostSuggestion_Approve_UserConfirmationText
                                 }
                                 
-                                strongSelf.present(SuggestedPostApproveAlert(presentationData: strongSelf.presentationData, title: strongSelf.presentationData.strings.Chat_PostSuggestion_Approve_Title, text: textString, actions: [
-                                    TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Chat_PostSuggestion_Approve_Action, action: { [weak strongSelf] in
+                                let alertController = AlertScreen(context: strongSelf.context, configuration: AlertScreen.Configuration(actionAlignment: .vertical), title: strongSelf.presentationData.strings.Chat_PostSuggestion_Approve_Title, text: textString, actions: [
+                                    AlertScreen.Action(title: strongSelf.presentationData.strings.Chat_PostSuggestion_Approve_Action, type: .default, action: { [weak strongSelf] in
                                         guard let strongSelf else {
                                             return
                                         }
                                         let _ = strongSelf.context.engine.messages.monoforumPerformSuggestedPostAction(id: message.id, action: .approve(timestamp: timestamp)).startStandalone()
                                     }),
-                                    TextAlertAction(type: .genericAction, title: strongSelf.presentationData.strings.Common_Cancel, action: {})
-                                ], actionLayout: .vertical, parseMarkdown: true, toastText: funds?.amount.currency == .stars ? strongSelf.presentationData.strings.Chat_PostSuggestion_StarsDisclaimer : nil), in: .window(.root))
+                                    AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel)
+                                ])
+                                strongSelf.present(alertController, in: .window(.root))
+                                if funds?.amount.currency == .stars {
+                                    // The Stars disclaimer the legacy alert showed as a toast above itself, for as long as the alert is up.
+                                    let toastController = UndoOverlayController(presentationData: strongSelf.presentationData, content: .info(title: nil, text: strongSelf.presentationData.strings.Chat_PostSuggestion_StarsDisclaimer, timeout: nil, customUndoText: nil), position: .top, action: { _ in return true })
+                                    alertController.dismissed = { [weak toastController] _ in
+                                        toastController?.dismiss()
+                                    }
+                                    strongSelf.present(toastController, in: .window(.root))
+                                }
                             }
                         }
                     case 2:
@@ -5150,16 +5163,20 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     return
                 }
                 
-                var attributedTitle: NSAttributedString?
-                let attributedText: NSAttributedString
+                func boldedMarkdown(_ string: String, ranges: [NSRange]) -> String {
+                    let markdownText = NSMutableString(string: string)
+                    for range in ranges.sorted(by: { $0.location > $1.location }) {
+                        markdownText.insert("**", at: range.location + range.length)
+                        markdownText.insert("**", at: range.location)
+                    }
+                    return markdownText as String
+                }
                 
-                let theme = AlertControllerTheme(presentationData: strongSelf.presentationData)
+                let titleString = strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationTitle(peerName, botName).string
+                var textString = ""
+                
                 if case .user = peerType {
-                    attributedTitle = nil
-                    attributedText = NSAttributedString(string: strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationTitle(peerName, botName).string, font: Font.medium(17.0), textColor: theme.primaryColor, paragraphAlignment: .center)
                 } else {
-                    attributedTitle = NSAttributedString(string: strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationTitle(peerName, botName).string, font: Font.semibold(17.0), textColor: theme.primaryColor, paragraphAlignment: .center)
-                    
                     var botAdminRights: TelegramChatAdminRights?
                     switch peerType {
                     case let .group(group):
@@ -5172,37 +5189,23 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     if let botAdminRights {
                         if botAdminRights.rights.isEmpty {
                             let stringWithRanges = strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationInviteAdminText(botName, peerName)
-                            let formattedString = NSMutableAttributedString(string: stringWithRanges.string, font: Font.regular(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0), textColor: theme.primaryColor, paragraphAlignment: .center)
-                            for range in stringWithRanges.ranges.prefix(2) {
-                                formattedString.addAttribute(.font, value: Font.semibold(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0), range: range.range)
-                            }
-                            attributedText = formattedString
+                            textString = boldedMarkdown(stringWithRanges.string, ranges: stringWithRanges.ranges.prefix(2).map { $0.range })
                         } else {
                             let stringWithRanges = strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationInviteWithRightsText(botName, peerName, stringForAdminRights(strings: strongSelf.presentationData.strings, adminRights: botAdminRights, isChannel: isChannel))
-                            let formattedString = NSMutableAttributedString(string: stringWithRanges.string, font: Font.regular(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0), textColor: theme.primaryColor, paragraphAlignment: .center)
-                            for range in stringWithRanges.ranges.prefix(2) {
-                                formattedString.addAttribute(.font, value: Font.semibold(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0), range: range.range)
-                            }
-                            attributedText = formattedString
+                            textString = boldedMarkdown(stringWithRanges.string, ranges: stringWithRanges.ranges.prefix(2).map { $0.range })
                         }
-                    } else {
-                        if case let .group(group) = peerType, group.botParticipant {
-                            let stringWithRanges = strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationInviteText(botName, peerName)
-                            let formattedString = NSMutableAttributedString(string: stringWithRanges.string, font: Font.regular(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0), textColor: theme.primaryColor, paragraphAlignment: .center)
-                            for range in stringWithRanges.ranges.prefix(2) {
-                                formattedString.addAttribute(.font, value: Font.semibold(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0), range: range.range)
-                            }
-                            attributedText = formattedString
-                        } else {
-                            attributedTitle = nil
-                            attributedText = NSAttributedString(string: strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationTitle(peerName, botName).string, font: Font.semibold(strongSelf.presentationData.listsFontSize.baseDisplaySize), textColor: theme.primaryColor, paragraphAlignment: .center)
-                        }
+                    } else if case let .group(group) = peerType, group.botParticipant {
+                        let stringWithRanges = strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationInviteText(botName, peerName)
+                        textString = boldedMarkdown(stringWithRanges.string, ranges: stringWithRanges.ranges.prefix(2).map { $0.range })
                     }
                 }
                 
-                let controller = richTextAlertController(context: context, title: attributedTitle, text: attributedText, actions: [TextAlertAction(type: .genericAction, title: strongSelf.presentationData.strings.Common_Cancel, action: {}), TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationSend, action: {
-                    completion()
-                })])
+                let controller = AlertScreen(context: context, title: titleString, text: textString, actions: [
+                    AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel),
+                    AlertScreen.Action(title: strongSelf.presentationData.strings.RequestPeer_SelectionConfirmationSend, type: .default, action: {
+                        completion()
+                    })
+                ])
                 strongSelf.present(controller, in: .window(.root))
             }
             
@@ -7215,6 +7218,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         self.chatUnreadCountDisposable?.dispose()
         self.buttonUnreadCountDisposable?.dispose()
         self.chatUnreadMentionCountDisposable?.dispose()
+        self.context.account.viewTracker.endMessageCounterContext(context: self.messageCounterContext)
         self.peerInputActivitiesDisposable?.dispose()
         self.companionEventsDisposable?.dispose()
         self.interactiveEmojiSyncDisposable.dispose()
@@ -7966,6 +7970,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         super.viewDidAppear(animated)
         self.forwardSideListAppearance(.didAppear, animated: animated)
         self.prewarmSideListPanel()
+        // The chat's unread counters are on screen again: asked again if it was away.
+        self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: true)
         
         self.didAppear = true
         
@@ -8289,17 +8295,12 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 if values.contains(.convertToGigagroup) && !strongSelf.displayedConvertToGigagroupSuggestion {
                     strongSelf.displayedConvertToGigagroupSuggestion = true
                     
-                    let attributedTitle = NSAttributedString(string: strongSelf.presentationData.strings.BroadcastGroups_LimitAlert_Title, font: Font.semibold(strongSelf.presentationData.listsFontSize.baseDisplaySize), textColor: strongSelf.presentationData.theme.actionSheet.primaryTextColor, paragraphAlignment: .center)
-                    let body = MarkdownAttributeSet(font: Font.regular(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0), textColor: strongSelf.presentationData.theme.actionSheet.primaryTextColor)
-                    let bold = MarkdownAttributeSet(font: Font.semibold(strongSelf.presentationData.listsFontSize.baseDisplaySize * 13.0 / 17.0), textColor: strongSelf.presentationData.theme.actionSheet.primaryTextColor)
-                    
                     let participantsLimit = strongSelf.context.currentLimitsConfiguration.with { $0 }.maxSupergroupMemberCount
                     let text = strongSelf.presentationData.strings.BroadcastGroups_LimitAlert_Text(presentationStringsFormattedNumber(participantsLimit, strongSelf.presentationData.dateTimeFormat.groupingSeparator)).string
-                    let attributedText = parseMarkdownIntoAttributedString(text, attributes: MarkdownAttributes(body: body, bold: bold, link: body, linkAttribute: { _ in return nil }), textAlignment: .center)
                     
-                    let controller = richTextAlertController(context: strongSelf.context, title: attributedTitle, text: attributedText, actions: [TextAlertAction(type: .genericAction, title: strongSelf.presentationData.strings.Common_Cancel, action: {
+                    let controller = AlertScreen(context: strongSelf.context, title: strongSelf.presentationData.strings.BroadcastGroups_LimitAlert_Title, text: text, actions: [AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel, action: {
                         strongSelf.present(UndoOverlayController(presentationData: strongSelf.presentationData, content: .info(title: nil, text: strongSelf.presentationData.strings.BroadcastGroups_LimitAlert_SettingsTip, timeout: nil, customUndoText: nil), elevatedLayout: false, action: { _ in return false }), in: .current)
-                    }), TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.BroadcastGroups_LimitAlert_LearnMore, action: {
+                    }), AlertScreen.Action(title: strongSelf.presentationData.strings.BroadcastGroups_LimitAlert_LearnMore, type: .default, action: {
                         
                         let context = strongSelf.context
                         let presentationData = strongSelf.presentationData
@@ -8420,6 +8421,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         super.viewDidDisappear(animated)
         self.forwardSideListAppearance(.didDisappear, animated: animated)
         self.chatDisplayNode.companionIsVisible = false
+        // Covered by another screen or popped: its unread counters are not on screen.
+        self.context.account.viewTracker.updateMessageCounterContextShown(context: self.messageCounterContext, isShown: false)
     }
     
     override public func viewWillDisappear(_ animated: Bool) {
@@ -10078,13 +10081,22 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let peer = strongSelf.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramUser else {
                 return
             }
+            let strings = strongSelf.presentationData.strings
+            // Until a language pack translates the button's own key, keep the panel's string in that language, not the English fallback.
+            let shareActionTitle: String
+            let shareActionKey = "Conversation.ShareMyPhoneNumberConfirmation.Action"
+            if strings.primaryComponent.dict[shareActionKey] != nil || strings.secondaryComponent?.dict[shareActionKey] != nil {
+                shareActionTitle = strings.Conversation_ShareMyPhoneNumberConfirmation_Action
+            } else {
+                shareActionTitle = strings.Conversation_ShareMyPhoneNumber
+            }
             let alertController = textAlertController(
                 context: strongSelf.context,
                 title: nil,
                 text: strongSelf.presentationData.strings.Conversation_ShareMyPhoneNumberConfirmation(formatPhoneNumber(context: strongSelf.context, number: phoneNumber), EnginePeer(peer).compactDisplayTitle).string,
                 actions: [
                     TextAlertAction(type: .genericAction, title: strongSelf.presentationData.strings.Common_Cancel, action: {}),
-                    TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Conversation_ShareMyPhoneNumber, action: {
+                    TextAlertAction(type: .defaultAction, title: shareActionTitle, action: {
                         guard let strongSelf = self else {
                             return
                         }
@@ -10098,7 +10110,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                             guard let strongSelf = self else {
                                 return
                             }
-                            strongSelf.present(OverlayStatusController(theme: strongSelf.presentationData.theme, type: .genericSuccess(strongSelf.presentationData.strings.Conversation_ShareMyPhoneNumber_StatusSuccess(EnginePeer(peer).compactDisplayTitle).string, true)), in: .window(.root))
+                            strongSelf.present(UndoOverlayController(presentationData: strongSelf.presentationData, content: .actionSucceeded(title: nil, text: strongSelf.presentationData.strings.Conversation_ShareMyPhoneNumber_StatusSuccess(EnginePeer(peer).compactDisplayTitle).string, cancel: nil, destructive: false), elevatedLayout: false, action: { _ in
+                                return true
+                            }), in: .current)
                         })
                     })
                 ]
@@ -11257,21 +11271,17 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         if let requestChatTitle = self.presentationInterfaceState.contactStatus?.peerStatusSettings?.requestChatTitle, let requestDate = self.presentationInterfaceState.contactStatus?.peerStatusSettings?.requestChatDate {
             let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
             
-            let controller = ActionSheetController(presentationData: presentationData)
-            var items: [ActionSheetItem] = []
-            
             let text = presentationData.strings.Conversation_InviteRequestInfo(requestChatTitle, stringForDate(timestamp: requestDate, strings: presentationData.strings))
             
-            items.append(ActionSheetTextItem(title: text.string))
-            items.append(ActionSheetButtonItem(title: self.presentationData.strings.Conversation_InviteRequestInfoConfirm, color: .accent, action: { [weak self, weak controller] in
-                controller?.dismissAnimated()
-                self?.interfaceInteraction?.dismissReportPeer()
-            }))
-            controller.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak controller] in
-                    controller?.dismissAnimated()
-                })
-            ])])
+            let controller = AlertScreen(
+                context: self.context,
+                text: text.string,
+                actions: [
+                    AlertScreen.Action(title: self.presentationData.strings.Conversation_InviteRequestInfoConfirm, type: .default, action: { [weak self] in
+                        self?.interfaceInteraction?.dismissReportPeer()
+                    })
+                ]
+            )
             self.chatDisplayNode.dismissInput()
             self.present(controller, in: .window(.root))
         }

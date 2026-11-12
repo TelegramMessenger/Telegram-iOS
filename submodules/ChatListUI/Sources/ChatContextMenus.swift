@@ -8,6 +8,7 @@ import Display
 import TelegramUIPreferences
 import OverlayStatusController
 import AlertUI
+import AlertComponent
 import PresentationDataUtils
 import UndoUI
 import PremiumUI
@@ -253,7 +254,7 @@ func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoI
                             
                             for case let .filter(_, _, _, data) in filters {
                                 let predicate = chatListFilterPredicate(filter: data, accountPeerId: context.account.peerId)
-                                if predicate.includes(peer: peer._asPeer(), groupId: .root, isRemovedFromTotalUnreadCount: isMuted, isUnread: isUnread, isContact: isContact, messageTagSummaryResult: false) {
+                                if predicate.includes(peer: peer._asPeer(), groupId: .root, isRemovedFromTotalUnreadCount: isMuted, isUnread: isUnread, isContact: isContact, messageCounterResult: false) {
                                     continue
                                 }
                                 
@@ -278,7 +279,7 @@ func chatContextMenuItems(context: AccountContext, peerId: EnginePeer.Id, promoI
                                     for filter in filters {
                                         if case let .filter(_, title, _, data) = filter {
                                             let predicate = chatListFilterPredicate(filter: data, accountPeerId: context.account.peerId)
-                                            if predicate.includes(peer: peer._asPeer(), groupId: .root, isRemovedFromTotalUnreadCount: isMuted, isUnread: isUnread, isContact: isContact, messageTagSummaryResult: false) {
+                                            if predicate.includes(peer: peer._asPeer(), groupId: .root, isRemovedFromTotalUnreadCount: isMuted, isUnread: isUnread, isContact: isContact, messageCounterResult: false) {
                                                 continue
                                             }
                                             
@@ -957,27 +958,20 @@ public func chatForumTopicMenuItems(context: AccountContext, peerId: EnginePeer.
                         if let chatListController = chatListController as? ChatListControllerImpl {
                             chatListController.deletePeerThread(peerId: peerId, threadId: threadId)
                         } else if let chatListController {
-                            let actionSheet = ActionSheetController(presentationData: presentationData)
-                            var items: [ActionSheetItem] = []
-                            
-                            items.append(ActionSheetTextItem(title: presentationData.strings.ChatList_DeleteTopicConfirmationText, parseMarkdown: true))
-                            items.append(ActionSheetButtonItem(title: presentationData.strings.ChatList_DeleteTopicConfirmationAction, color: .destructive, action: { [weak actionSheet] in
-                                actionSheet?.dismissAnimated()
-                                onDeleted?()
-                                let _ = context.engine.peers.removeForumChannelThread(id: peerId, threadId: threadId).startStandalone(completed: {
-                                })
-                            }))
-                            
-                            actionSheet.setItemGroups([
-                                ActionSheetItemGroup(items: items),
-                                ActionSheetItemGroup(items: [
-                                    ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                        actionSheet?.dismissAnimated()
+                            let alertScreen = AlertScreen(
+                                context: context,
+                                text: presentationData.strings.ChatList_DeleteTopicConfirmationText,
+                                actions: [
+                                    AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                                    AlertScreen.Action(title: presentationData.strings.ChatList_DeleteTopicConfirmationAction, type: .defaultDestructive, action: {
+                                        onDeleted?()
+                                        let _ = context.engine.peers.removeForumChannelThread(id: peerId, threadId: threadId).startStandalone(completed: {
+                                        })
                                     })
-                                ])
-                            ])
+                                ]
+                            )
                             chatListController.view.endEditing(true)
-                            chatListController.present(actionSheet, in: .window(.root))
+                            chatListController.present(alertScreen, in: .window(.root))
                         }
                     })
                 })))

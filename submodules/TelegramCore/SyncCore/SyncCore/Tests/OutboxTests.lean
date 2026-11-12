@@ -14,7 +14,7 @@ def entry (k : Slot) (first : Nat) (last : Nat := first) : Entry := { slot := k,
 def consume := slot .consumeContents (.peer 1)
 def consume2 := slot .consumeContents (.peer 2)
 def removes := slot .cloudRemove (.peer 1)
-def reactions (thread : Nat) := slot .markAllReactions (.thread 1 (some thread))
+def viewed (peer : Nat) := slot .viewedStories (.peer peer)
 def pinned := slot .pinnedChats (.folder 0)
 def drafts := slot .drafts (.thread 1 none)
 def stories := slot .peerStories (.peer 1)
@@ -29,7 +29,7 @@ def pinnedRule : TagRule :=
   { key := .folder, coalescing := .replaceKeepBase, cancelRunning := true, delay := 2000, merge := .threeWay,
     background := false }
 #guard Tag.pinnedChats.rule == pinnedRule
-#guard Tag.markAllReactions.rule.key == .thread && Tag.drafts.rule.key == .thread
+#guard Tag.drafts.rule.key == .thread && Tag.viewedStories.rule.key == .peer
 #guard [Tag.appLog, .peerStories, .localization, .emojiKeywords].all (·.rule.background)
 #guard [Tag.cloudRemove, .groupedPeers, .savedStickers].all (!·.rule.coalescing.merges)
 
@@ -48,16 +48,16 @@ def unioned := feed one.state [.added (entry consume 6), .added (entry consume 7
 #guard (feed unioned.state [.answered (t 0) (.ok 90), .committed (t 1)]).effects ==
   #[.commit (t 1) (t 0) (.applied (entry consume 5) 90), .send (t 2) (entry consume 6 7)]
 
--- A tag that cancels a superseded request cancels it and sends the newer with the old range folded in (mark all
--- read: keep the highest).
-def marking := go fresh (.added (entry (reactions 7) 3))
-#guard (go marking.state (.added (entry (reactions 7) 4))).effects ==
-  #[.cancel (t 0), .send (t 1) (entry (reactions 7) 3 4)]
+-- A tag that cancels a superseded request cancels it and sends the newer with the old range folded in (viewed
+-- stories: keep the highest).
+def marking := go fresh (.added (entry (viewed 7) 3))
+#guard (go marking.state (.added (entry (viewed 7) 4))).effects ==
+  #[.cancel (t 0), .send (t 1) (entry (viewed 7) 3 4)]
 -- O-1: another thread's mark-read is a slot of its own, never folded into this one.
-#guard (go marking.state (.added (entry (reactions 8) 4))).effects == #[.send (t 1) (entry (reactions 8) 4)]
+#guard (go marking.state (.added (entry (viewed 8) 4))).effects == #[.send (t 1) (entry (viewed 8) 4)]
 -- A running commit is not cancelled: the newer entry waits for it.
 def markCommitting := go marking.state (.answered (t 0) (.ok 90))
-#guard (go markCommitting.state (.added (entry (reactions 7) 4))).effects == #[]
+#guard (go markCommitting.state (.added (entry (viewed 7) 4))).effects == #[]
 
 -- The installed sets' syncs (the truth server's stickers, core 198 and 13; owner, 2026-11-04: "Don't cancel sent syncs
 -- (Recommended)"): a newer entry does not cancel the running sync, whose calls may be out (an install the server
@@ -88,9 +88,9 @@ def failed := go appended.state (.answered (t 0) (.failed .transient))
   #[.send (t 0) (entry consume 3), .startTimer (t 1) 200, .send (t 2) (entry consume 3), .startTimer (t 3) 400]
 -- A failure frees the slot for another want (D-b).
 #guard (feed fresh [.added (entry consume 1), .added (entry consume2 1), .added (entry removes 1),
-  .added (entry (reactions 7) 1), .answered (t 0) (.failed .transient)]).effects ==
+  .added (entry (viewed 7) 1), .answered (t 0) (.failed .transient)]).effects ==
   #[.send (t 0) (entry consume 1), .send (t 1) (entry consume2 1), .send (t 2) (entry removes 1), .startTimer (t 3) 200,
-    .send (t 4) (entry (reactions 7) 1)]
+    .send (t 4) (entry (viewed 7) 1)]
 -- A definite answer ends the entry, committed as rejected (the host removes it and logs the reason); no backoff.
 def rejected := go one.state (.answered (t 0) (.failed (.definite 400 "MESSAGE_ID_INVALID")))
 #guard rejected.effects == #[.commit (t 1) (t 0) (.rejected (entry consume 5) (.definite 400 "MESSAGE_ID_INVALID"))]
@@ -98,10 +98,10 @@ def rejected := go one.state (.answered (t 0) (.failed (.definite 400 "MESSAGE_I
 
 -- At most three requests at once across slots, the oldest want first.
 def four := feed fresh [.added (entry consume 1), .added (entry consume2 1), .added (entry removes 1),
-  .added (entry (reactions 7) 1)]
+  .added (entry (viewed 7) 1)]
 #guard four.effects == #[.send (t 0) (entry consume 1), .send (t 1) (entry consume2 1), .send (t 2) (entry removes 1)]
 #guard (feed four.state [.answered (t 1) (.ok 90), .committed (t 3)]).effects ==
-  #[.commit (t 3) (t 1) (.applied (entry consume2 1) 90), .send (t 4) (entry (reactions 7) 1)]
+  #[.commit (t 3) (t 1) (.applied (entry consume2 1) 90), .send (t 4) (entry (viewed 7) 1)]
 
 -- A pre-send delay: a new want of pinned chats waits 2 s; changes meanwhile merge, no second timer.
 def pinning := feed fresh [.added (entry pinned 1), .added (entry pinned 2)]

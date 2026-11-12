@@ -8,6 +8,7 @@ import TelegramUIPreferences
 import ItemListUI
 import PresentationDataUtils
 import AccountContext
+import AlertComponent
 import ItemListPeerActionItem
 import ItemListAvatarAndNameInfoItem
 import ItemListPeerItem
@@ -597,11 +598,9 @@ public func saveIncomingMediaController(context: AccountContext, scope: SaveInco
         },
         deleteAllExceptions: {
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-            let actionSheet = ActionSheetController(presentationData: presentationData)
-            actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.Autosave_DeleteAllExceptions, color: .destructive, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    
+            let alertController = AlertScreen(context: context, text: presentationData.strings.Notification_Exceptions_DeleteAllConfirmation, actions: [
+                AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                AlertScreen.Action(title: presentationData.strings.Notification_Exceptions_DeleteAll, type: .defaultDestructive, action: {
                     let _ = updateMediaAutoSaveSettingsInteractively(account: context.account, { settings in
                         var settings = settings
                         
@@ -610,12 +609,8 @@ public func saveIncomingMediaController(context: AccountContext, scope: SaveInco
                         return settings
                     }).start()
                 })
-            ]), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])])
-            presentControllerImpl?(actionSheet)
+            ])
+            presentControllerImpl?(alertController)
         }
     )
     

@@ -16,7 +16,6 @@ import TelegramStringFormatting
 import PhoneNumberFormat
 import AppBundle
 import PresentationDataUtils
-import NotificationMuteSettingsUI
 import NotificationSoundSelectionUI
 import OverlayStatusController
 import PhotoResources
@@ -26,6 +25,7 @@ import PeerInfoUI
 import SearchBarNode
 import SearchUI
 import ContextUI
+import AlertComponent
 import OpenInExternalAppUI
 import SafariServices
 import GalleryUI
@@ -537,9 +537,6 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             openPhone: { [weak self] value, node, gesture, progress in
                 self?.openPhone(value: value, node: node, gesture: gesture, progress: progress)
             },
-            editingOpenNotificationSettings: { [weak self] in
-                self?.editingOpenNotificationSettings()
-            },
             editingOpenSoundSettings: { [weak self] in
                 self?.editingOpenSoundSettings()
             },
@@ -654,8 +651,8 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             openPeerInfoContextMenu: { [weak self] subject, sourceNode, sourceRect in
                 self?.openPeerInfoContextMenu(subject: subject, sourceNode: sourceNode, sourceRect: sourceRect)
             },
-            performBioLinkAction: { [weak self] action, item in
-                self?.performBioLinkAction(action: action, item: item)
+            performBioLinkAction: { [weak self] action, item, sourceNode, sourceRect in
+                self?.performBioLinkAction(action: action, item: item, sourceNode: sourceNode, sourceRect: sourceRect)
             },
             requestLayout: { [weak self] animated in
                 self?.requestLayout(animated: animated)
@@ -1210,7 +1207,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             return nil
         }, presentGlobalOverlayController: { _, _ in }, callPeer: { _, _ in
         }, openConferenceCall: { _ in
-        }, longTap: { [weak self] content, _ in
+        }, longTap: { [weak self] content, params in
             guard let strongSelf = self else {
                 return
             }
@@ -1219,43 +1216,55 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             case let .url(url):
                 let canOpenIn = availableOpenInOptions(context: strongSelf.context, item: .url(url: url)).count > 1
                 let openText = canOpenIn ? strongSelf.presentationData.strings.Conversation_FileOpenIn : strongSelf.presentationData.strings.Conversation_LinkDialogOpen
-                let actionSheet = ActionSheetController(presentationData: strongSelf.presentationData)
-                actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: displayUrlRevealingLoginPart(url) ?? url),
-                    ActionSheetButtonItem(title: openText, color: .accent, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        if let strongSelf = self {
-                            if canOpenIn {
-                                let actionSheet = OpenInOptionsScreen(context: strongSelf.context, updatedPresentationData: strongSelf.controller?.updatedPresentationData, item: .url(url: url), openUrl: { [weak self] url in
-                                    if let strongSelf = self, let navigationController = strongSelf.controller?.navigationController as? NavigationController {
-                                        strongSelf.context.sharedContext.openExternalUrl(context: strongSelf.context, urlContext: .generic, url: url, forceExternal: true, presentationData: strongSelf.presentationData, navigationController: navigationController, dismissInput: {
-                                        })
-                                    }
-                                })
-                                strongSelf.view.endEditing(true)
-                                strongSelf.controller?.push(actionSheet)
-                            } else {
-                                strongSelf.context.sharedContext.openExternalUrl(context: strongSelf.context, urlContext: .generic, url: url, forceExternal: true, presentationData: strongSelf.presentationData, navigationController: strongSelf.controller?.navigationController as? NavigationController, dismissInput: {})
-                            }
+                
+                var items: [ContextMenuItem] = []
+                items.append(.action(ContextMenuActionItem(text: openText, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Browser"), color: theme.contextMenu.primaryColor)
+                }, action: { _, f in
+                    f(.default)
+                    if let strongSelf = self {
+                        if canOpenIn {
+                            let actionSheet = OpenInOptionsScreen(context: strongSelf.context, updatedPresentationData: strongSelf.controller?.updatedPresentationData, item: .url(url: url), openUrl: { [weak self] url in
+                                if let strongSelf = self, let navigationController = strongSelf.controller?.navigationController as? NavigationController {
+                                    strongSelf.context.sharedContext.openExternalUrl(context: strongSelf.context, urlContext: .generic, url: url, forceExternal: true, presentationData: strongSelf.presentationData, navigationController: navigationController, dismissInput: {
+                                    })
+                                }
+                            })
+                            strongSelf.view.endEditing(true)
+                            strongSelf.controller?.push(actionSheet)
+                        } else {
+                            strongSelf.context.sharedContext.openExternalUrl(context: strongSelf.context, urlContext: .generic, url: url, forceExternal: true, presentationData: strongSelf.presentationData, navigationController: strongSelf.controller?.navigationController as? NavigationController, dismissInput: {})
                         }
-                    }),
-                    ActionSheetButtonItem(title: strongSelf.presentationData.strings.ShareMenu_CopyShareLink, color: .accent, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        UIPasteboard.general.string = url
-                    }),
-                    ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_AddToReadingList, color: .accent, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        if let link = URL(string: url) {
-                            let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
-                        }
-                    })
-                ]), ActionSheetItemGroup(items: [
-                    ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                    })
-                ])])
+                    }
+                })))
+                items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.ShareMenu_CopyShareLink, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+                }, action: { _, f in
+                    f(.default)
+                    UIPasteboard.general.string = url
+                })))
+                items.append(.action(ContextMenuActionItem(text: strongSelf.presentationData.strings.Conversation_AddToReadingList, icon: { theme in
+                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadingList"), color: theme.contextMenu.primaryColor)
+                }, action: { _, f in
+                    f(.default)
+                    if let link = URL(string: url) {
+                        let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
+                    }
+                })))
+                
+                let source: ContextContentSource
+                if let contentNode = params?.contentNode {
+                    source = .reference(PeerInfoLinkContextReferenceContentSource(sourceView: contentNode.view))
+                } else if let messageNode = params?.messageNode {
+                    source = .reference(PeerInfoLinkContextReferenceContentSource(sourceView: messageNode.view))
+                } else if let location = strongSelf.linkContextMenuLocation(url: url) {
+                    source = .location(PeerInfoLinkContextLocationContentSource(location: location))
+                } else {
+                    source = .location(PeerInfoLinkContextLocationContentSource(location: strongSelf.view.convert(CGPoint(x: strongSelf.view.bounds.midX, y: strongSelf.view.bounds.midY), to: nil)))
+                }
+                let contextController = makeContextController(presentationData: strongSelf.presentationData, source: source, items: .single(ContextController.Items(content: .list(items))), recognizer: params?.gesture, gesture: nil)
                 strongSelf.view.endEditing(true)
-                strongSelf.controller?.present(actionSheet, in: .window(.root))
+                strongSelf.controller?.presentInGlobalOverlay(contextController)
             default:
                 break
             }
@@ -1676,21 +1685,19 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                     }
                 }
                 if confirm {
-                    let controller = ActionSheetController(presentationData: strongSelf.presentationData)
-                    let dismissAction: () -> Void = { [weak controller] in
-                        controller?.dismissAnimated()
-                    }
-                    
-                    var items: [ActionSheetItem] = []
-                    items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.Settings_CancelUpload, color: .destructive, action: {
-                        dismissAction()
-                        proceed()
-                    }))
-                    controller.setItemGroups([
-                        ActionSheetItemGroup(items: items),
-                        ActionSheetItemGroup(items: [ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                    ])
-                    strongSelf.controller?.present(controller, in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                    let presentationData = strongSelf.presentationData
+                    let controller = AlertScreen(
+                        title: presentationData.strings.Avatar_CancelUploadConfirmation_Title,
+                        text: "",
+                        actions: [
+                            .init(title: presentationData.strings.Common_Cancel),
+                            .init(title: presentationData.strings.Settings_CancelUpload, type: .defaultDestructive, action: {
+                                proceed()
+                            })
+                        ],
+                        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                    )
+                    strongSelf.controller?.present(controller, in: .window(.root), with: nil)
                 } else {
                     proceed()
                 }
@@ -3455,44 +3462,6 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         contextController.pushItems(items: .single(ContextController.Items(content: .list(subItems))))
     }
     
-    private func editingOpenNotificationSettings() {
-        let _ = (combineLatest(
-            self.context.engine.data.get(
-                TelegramEngine.EngineData.Item.Peer.NotificationSettings(id: self.peerId),
-                TelegramEngine.EngineData.Item.NotificationSettings.Global()
-            ),
-            self.context.engine.peers.notificationSoundList()
-        )
-        |> deliverOnMainQueue).startStandalone(next: { [weak self] settings, notificationSoundList in
-            guard let strongSelf = self else {
-                return
-            }
-            
-            let (peerSettings, globalSettings) = settings
-            
-            let muteSettingsController = notificationMuteSettingsController(presentationData: strongSelf.presentationData, notificationSoundList: notificationSoundList, notificationSettings: globalSettings.groupChats._asMessageNotificationSettings(), soundSettings: nil, openSoundSettings: {
-                guard let strongSelf = self else {
-                    return
-                }
-                let soundController = notificationSoundSelectionController(context: strongSelf.context, updatedPresentationData: strongSelf.controller?.updatedPresentationData, isModal: true, currentSound: peerSettings.messageSound._asMessageSound(), defaultSound: globalSettings.groupChats.sound._asMessageSound(), completion: { sound in
-                    guard let strongSelf = self else {
-                        return
-                    }
-                    let _ = strongSelf.context.engine.peers.updatePeerNotificationSoundInteractive(peerId: strongSelf.peerId, threadId: strongSelf.chatLocation.threadId, sound: sound).startStandalone()
-                })
-                soundController.navigationPresentation = .modal
-                strongSelf.controller?.push(soundController)
-            }, updateSettings: { value in
-                guard let strongSelf = self else {
-                    return
-                }
-                let _ = strongSelf.context.engine.peers.updatePeerMuteSetting(peerId: strongSelf.peerId, threadId: strongSelf.chatLocation.threadId, muteInterval: value).startStandalone()
-            })
-            strongSelf.view.endEditing(true)
-            strongSelf.controller?.present(muteSettingsController, in: .window(.root))
-        })
-    }
-    
     private func editingOpenSoundSettings() {
         let _ = (self.context.engine.data.get(
             TelegramEngine.EngineData.Item.Peer.NotificationSettings(id: self.peerId),
@@ -3634,17 +3603,14 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
             } else {
                 if block {
                     let presentationData = strongSelf.presentationData
-                    let actionSheet = ActionSheetController(presentationData: presentationData)
-                    let dismissAction: () -> Void = { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                    }
                     let reportSpam = false
                     let deleteChat = false
-                    actionSheet.setItemGroups([
-                        ActionSheetItemGroup(items: [
-                            ActionSheetTextItem(title: presentationData.strings.UserInfo_BlockConfirmationTitle(peer.compactDisplayTitle).string),
-                            ActionSheetButtonItem(title: presentationData.strings.UserInfo_BlockActionTitle(peer.compactDisplayTitle).string, color: .destructive, action: {
-                                dismissAction()
+                    let alertController = AlertScreen(
+                        title: presentationData.strings.UserInfo_BlockConfirmation(peer.compactDisplayTitle).string,
+                        text: presentationData.strings.UserInfo_BlockConfirmationTitle(peer.compactDisplayTitle).string,
+                        actions: [
+                            .init(title: presentationData.strings.Common_Cancel),
+                            .init(title: presentationData.strings.Conversation_Block, type: .defaultDestructive, action: {
                                 guard let strongSelf = self else {
                                     return
                                 }
@@ -3659,11 +3625,11 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                                 
                                 deleteSendMessageIntents(peerId: strongSelf.peerId)
                             })
-                        ]),
-                        ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                    ])
+                        ],
+                        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                    )
                     strongSelf.view.endEditing(true)
-                    strongSelf.controller?.present(actionSheet, in: .window(.root))
+                    strongSelf.controller?.present(alertController, in: .window(.root))
                 } else {
                     let text: String
                     if block {
@@ -3744,23 +3710,18 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         switch type {
         case let .reaction(sourceMessageId):
             let presentationData = self.presentationData
-            let actionSheet = ActionSheetController(presentationData: presentationData)
-            let dismissAction: () -> Void = { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-            }
-            actionSheet.setItemGroups([
-                ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: presentationData.strings.ReportPeer_ReportReaction_Text),
-                    ActionSheetButtonItem(title: presentationData.strings.ReportPeer_ReportReaction_BanAndReport, color: .destructive, action: { [weak self] in
-                        dismissAction()
+            let alertController = AlertScreen(
+                configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                text: presentationData.strings.ReportPeer_ReportReaction_Text,
+                actions: [
+                    .init(title: presentationData.strings.ReportPeer_ReportReaction_BanAndReport, type: .destructive, action: { [weak self] in
                         guard let self else {
                             return
                         }
                         self.activeActionDisposable.set(self.context.engine.privacy.requestUpdatePeerIsBlocked(peerId: self.peerId, isBlocked: true, sourceMessageId: sourceMessageId).startStrict())
                         self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .emoji(name: "PoliceCar", text: self.presentationData.strings.Report_Succeed), elevatedLayout: false, action: { _ in return false }), in: .current)
                     }),
-                    ActionSheetButtonItem(title: presentationData.strings.ReportPeer_ReportReaction_Report, action: { [weak self] in
-                        dismissAction()
+                    .init(title: presentationData.strings.ReportPeer_ReportReaction_Report, type: .generic, action: { [weak self] in
                         guard let self else {
                             return
                         }
@@ -3771,11 +3732,12 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                             }
                             strongSelf.controller?.present(UndoOverlayController(presentationData: strongSelf.presentationData, content: .emoji(name: "PoliceCar", text: strongSelf.presentationData.strings.Report_Succeed), elevatedLayout: false, action: { _ in return false }), in: .current)
                         })
-                    })
-                ]),
-                ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-            ])
-            self.controller?.present(actionSheet, in: .window(.root))
+                    }),
+                    .init(title: presentationData.strings.Common_Cancel)
+                ],
+                updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+            )
+            self.controller?.present(alertController, in: .window(.root))
         default:
             contextController?.dismiss()
             
@@ -4504,9 +4466,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         }
         
         var location: PeerGeoLocation?
-        if let cachedData = data.cachedData as? CachedChannelData, let locationValue = cachedData.peerGeoLocation {
-            location = locationValue
-        } else if let cachedData = data.cachedData as? CachedUserData, let businessLocation = cachedData.businessLocation, let coordinates = businessLocation.coordinates {
+        if let cachedData = data.cachedData as? CachedUserData, let businessLocation = cachedData.businessLocation, let coordinates = businessLocation.coordinates {
             location = PeerGeoLocation(latitude: coordinates.latitude, longitude: coordinates.longitude, address: businessLocation.address)
         }
         
@@ -4683,11 +4643,48 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
         }
     }
     
-    private func performBioLinkAction(action: TextLinkItemActionType, item: TextLinkItem) {
+    private func performBioLinkAction(action: TextLinkItemActionType, item: TextLinkItem, sourceNode: ASDisplayNode?, sourceRect: CGRect?) {
         guard let data = self.data, let peer = data.peer, let controller = self.controller else {
             return
         }
-        self.context.sharedContext.handleTextLinkAction(context: self.context, peerId: peer.id, navigateDisposable: self.resolveUrlDisposable, controller: controller, action: action, itemLink: item)
+        self.context.sharedContext.handleTextLinkAction(context: self.context, peerId: peer.id, navigateDisposable: self.resolveUrlDisposable, controller: controller, action: action, itemLink: item, sourceView: sourceNode?.view, sourceRect: sourceRect)
+    }
+    
+    /// The long-pressed link's position on screen, found among the visible shared-link rows of the current pane: the
+    /// list rows report a long tap with only the message, so the anchor is looked up by the link itself.
+    fileprivate func linkContextMenuLocation(url: String) -> CGPoint? {
+        guard let paneNode = self.paneContainerNode.currentPane?.node else {
+            return nil
+        }
+        var result: CGPoint?
+        func search(_ node: ASDisplayNode) {
+            if result != nil {
+                return
+            }
+            if let itemNode = node as? ListMessageSnippetItemNode {
+                let linkNode = itemNode.linkNode
+                if let attributedString = linkNode.cachedLayout?.attributedString {
+                    attributedString.enumerateAttribute(NSAttributedString.Key(rawValue: TelegramTextAttributes.URL), in: NSRange(location: 0, length: attributedString.length), options: []) { value, range, stop in
+                        guard let value = value as? String, value == url else {
+                            return
+                        }
+                        if let rects = linkNode.attributeRects(name: TelegramTextAttributes.URL, at: range.location), let firstRect = rects.first {
+                            let rect = rects.dropFirst().reduce(firstRect, { $0.union($1) })
+                            result = linkNode.view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
+                        } else {
+                            result = linkNode.view.convert(CGPoint(x: linkNode.bounds.midX, y: linkNode.bounds.midY), to: nil)
+                        }
+                        stop.pointee = true
+                    }
+                }
+                return
+            }
+            for subnode in node.subnodes ?? [] {
+                search(subnode)
+            }
+        }
+        search(paneNode)
+        return result
     }
     
     private func requestLayout(animated: Bool = false) {
@@ -4709,33 +4706,33 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
                 isGroup = true
             }
             let presentationData = strongSelf.presentationData
-            let actionSheet = ActionSheetController(presentationData: presentationData)
-            let dismissAction: () -> Void = { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-            }
             
+            let alertTitle: String
             let title: String
             let text: String
             if isGroup {
+                alertTitle = strongSelf.presentationData.strings.ChannelInfo_DeleteGroup
                 title = strongSelf.presentationData.strings.PeerInfo_DeleteGroupTitle
                 text = strongSelf.presentationData.strings.PeerInfo_DeleteGroupText(peer.debugDisplayTitle).string
             } else {
+                alertTitle = strongSelf.presentationData.strings.ChannelInfo_DeleteChannel
                 title = strongSelf.presentationData.strings.PeerInfo_DeleteChannelTitle
                 text = strongSelf.presentationData.strings.PeerInfo_DeleteChannelText(peer.debugDisplayTitle).string
             }
             
-            actionSheet.setItemGroups([
-                ActionSheetItemGroup(items: [
-                    ActionSheetTextItem(title: text),
-                    ActionSheetButtonItem(title: title, color: .destructive, action: {
-                        dismissAction()
+            let alertController = AlertScreen(
+                title: alertTitle,
+                text: text,
+                actions: [
+                    .init(title: presentationData.strings.Common_Cancel),
+                    .init(title: title, type: .defaultDestructive, action: {
                         self?.deletePeerChat(peer: peer, globally: true)
-                    }),
-                ]),
-            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-            ])
+                    })
+                ],
+                updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+            )
             strongSelf.view.endEditing(true)
-            strongSelf.controller?.present(actionSheet, in: .window(.root))
+            strongSelf.controller?.present(alertController, in: .window(.root))
         })
     }
     
@@ -7719,6 +7716,30 @@ final class PeerInfoContextReferenceContentSource: ContextReferenceContentSource
     
     func transitionInfo() -> ContextControllerReferenceViewInfo? {
         return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
+    }
+}
+
+private final class PeerInfoLinkContextReferenceContentSource: ContextReferenceContentSource {
+    private let sourceView: UIView
+    
+    init(sourceView: UIView) {
+        self.sourceView = sourceView
+    }
+    
+    func transitionInfo() -> ContextControllerReferenceViewInfo? {
+        return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
+    }
+}
+
+private final class PeerInfoLinkContextLocationContentSource: ContextLocationContentSource {
+    private let location: CGPoint
+    
+    init(location: CGPoint) {
+        self.location = location
+    }
+    
+    func transitionInfo() -> ContextControllerLocationViewInfo? {
+        return ContextControllerLocationViewInfo(location: self.location, contentAreaInScreenSpace: mainWindowScreenBounds)
     }
 }
 

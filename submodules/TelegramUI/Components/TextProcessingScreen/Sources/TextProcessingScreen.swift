@@ -54,6 +54,7 @@ final class TextProcessingContentComponent: Component {
     let alwaysUsePeerId: EnginePeer.Id?
     let initialAlwaysUse: TextProcessingAlwaysUseSettings?
     let ignoredTranslationLanguages: [String]
+    let storedTranslationLanguage: String?
     let translateRichMessageId: EngineMessage.Id?
     let shouldDisplayStyleNotice: Bool
     let appliedPromptText: String?
@@ -77,6 +78,7 @@ final class TextProcessingContentComponent: Component {
         alwaysUsePeerId: EnginePeer.Id?,
         initialAlwaysUse: TextProcessingAlwaysUseSettings?,
         ignoredTranslationLanguages: [String],
+        storedTranslationLanguage: String?,
         translateRichMessageId: EngineMessage.Id?,
         shouldDisplayStyleNotice: Bool,
         appliedPromptText: String?,
@@ -99,6 +101,7 @@ final class TextProcessingContentComponent: Component {
         self.alwaysUsePeerId = alwaysUsePeerId
         self.initialAlwaysUse = initialAlwaysUse
         self.ignoredTranslationLanguages = ignoredTranslationLanguages
+        self.storedTranslationLanguage = storedTranslationLanguage
         self.translateRichMessageId = translateRichMessageId
         self.shouldDisplayStyleNotice = shouldDisplayStyleNotice
         self.appliedPromptText = appliedPromptText
@@ -280,8 +283,16 @@ final class TextProcessingContentComponent: Component {
             }
         }
         
-        /// The editor's parameters as they are now: the current tab with its language, style and emoji choice.
+        /// The editor's parameters as they are now: the current tab with its language, style and emoji choice. Nil where
+        /// the chat cannot keep them (`chatStyle`: Fix, a prompt style, or nothing that changes the text).
         private func currentAlwaysUseSettings() -> TextProcessingAlwaysUseSettings? {
+            guard let settings = self.currentEditorSettings(), settings.chatStyle != nil else {
+                return nil
+            }
+            return settings
+        }
+        
+        private func currentEditorSettings() -> TextProcessingAlwaysUseSettings? {
             guard let component = self.component else {
                 return nil
             }
@@ -367,12 +378,7 @@ final class TextProcessingContentComponent: Component {
             guard let component = self.component, let peerId = component.alwaysUsePeerId else {
                 return
             }
-            let _ = component.context.engine.preferences.update(id: ApplicationSpecificPreferencesKeys.textProcessingAlwaysUse(peerId: peerId), { _ in
-                guard let settings else {
-                    return nil
-                }
-                return EnginePreferencesEntry(settings)
-            }).startStandalone()
+            let _ = component.context.engine.messages.setAiComposeChatStyle(peerId: peerId, style: settings?.chatStyle).startStandalone()
         }
         
         /// While the switch is on, the chat follows the editor: a new tab, language, style or emoji choice is saved.
@@ -991,7 +997,7 @@ final class TextProcessingContentComponent: Component {
                     styles: component.styles,
                     externalState: self.translateState,
                     inputText: component.inputText,
-                    mode: .translate(ignoredLanguages: component.ignoredTranslationLanguages, richMessageId: component.translateRichMessageId),
+                    mode: .translate(ignoredLanguages: component.ignoredTranslationLanguages, storedLanguage: component.storedTranslationLanguage, richMessageId: component.translateRichMessageId),
                     appliedPrompt: nil,
                     copyAction: component.copyCurrentResult,
                     displayLanguageSelectionMenu: component.displayLanguageSelectionMenu,
@@ -1342,7 +1348,8 @@ final class TextProcessingContentComponent: Component {
                 }
             }
             
-            if case .edit = component.mode, component.alwaysUsePeerId != nil {
+            // The switch is there only where the chat can keep the editor's parameters (not on Fix, nor with a prompt).
+            if case .edit = component.mode, component.alwaysUsePeerId != nil, self.currentAlwaysUseSettings() != nil {
                 contentHeight += 24.0
                 var alwaysUseTitleItems: [AnyComponentWithIdentity<Empty>] = [
                     AnyComponentWithIdentity(id: AnyHashable(0), component: AnyComponent(MultilineTextComponent(
@@ -1404,8 +1411,11 @@ final class TextProcessingContentComponent: Component {
                         self.addSubview(alwaysUseSectionView)
                     }
                     transition.setFrame(view: alwaysUseSectionView, frame: alwaysUseSectionFrame)
+                    transition.setAlpha(view: alwaysUseSectionView, alpha: 1.0)
                 }
                 contentHeight += alwaysUseSectionSize.height
+            } else if let alwaysUseSectionView = self.alwaysUseSection.view {
+                transition.setAlpha(view: alwaysUseSectionView, alpha: 0.0)
             }
             
             var actionsSectionItems: [AnyComponentWithIdentity<Empty>] = []
@@ -1540,6 +1550,7 @@ private final class TextProcessingSheetComponent: Component {
     let context: AccountContext
     let mode: TextProcessingScreen.Mode
     let ignoredTranslationLanguages: [String]
+    let storedTranslationLanguage: String?
     let translateRichMessageId: EngineMessage.Id?
     let initialStyles: [TextProcessingScreen.Style]
     let inputText: ComposedRichMessage
@@ -1554,6 +1565,7 @@ private final class TextProcessingSheetComponent: Component {
         context: AccountContext,
         mode: TextProcessingScreen.Mode,
         ignoredTranslationLanguages: [String],
+        storedTranslationLanguage: String?,
         translateRichMessageId: EngineMessage.Id?,
         initialStyles: [TextProcessingScreen.Style],
         inputText: ComposedRichMessage,
@@ -1567,6 +1579,7 @@ private final class TextProcessingSheetComponent: Component {
         self.context = context
         self.mode = mode
         self.ignoredTranslationLanguages = ignoredTranslationLanguages
+        self.storedTranslationLanguage = storedTranslationLanguage
         self.translateRichMessageId = translateRichMessageId
         self.initialStyles = initialStyles
         self.inputText = inputText
@@ -1997,6 +2010,7 @@ private final class TextProcessingSheetComponent: Component {
                         }(),
                         initialAlwaysUse: component.initialAlwaysUse,
                         ignoredTranslationLanguages: component.ignoredTranslationLanguages,
+                        storedTranslationLanguage: component.storedTranslationLanguage,
                         translateRichMessageId: component.translateRichMessageId,
                         shouldDisplayStyleNotice: component.shouldDisplayStyleNotice,
                         appliedPromptText: self.appliedPromptText,
@@ -2013,7 +2027,21 @@ private final class TextProcessingSheetComponent: Component {
                             guard let self else {
                                 return
                             }
-                            self.languageSelectionMenuData = LanguageSelectionMenuData(sourceView: sourceView, currentLanguage: currentLanguage, currentStyle: currentStyle, displayStyle: displayStyle, completion: completion)
+                            var effectiveCompletion = completion
+                            if let component = self.component, component.mode.remembersTranslationLanguage {
+                                let accountManager = component.context.sharedContext.accountManager
+                                effectiveCompletion = { language, style in
+                                    completion(language, style)
+                                    // A style picked alone completes with the language shown, which may not be one picked.
+                                    if language == currentLanguage {
+                                        return
+                                    }
+                                    let _ = updateTranslationSettingsInteractively(accountManager: accountManager, { settings in
+                                        return settings.withUpdatedTranslateToLanguage(language)
+                                    }).startStandalone()
+                                }
+                            }
+                            self.languageSelectionMenuData = LanguageSelectionMenuData(sourceView: sourceView, currentLanguage: currentLanguage, currentStyle: currentStyle, displayStyle: displayStyle, completion: effectiveCompletion)
                             self.state?.updated(transition: .immediate)
                         },
                         newStyleAdded: { [weak self] style in
@@ -2611,8 +2639,8 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
             ).get()?.get(EditState.self)
             if sendContextActions != nil {
                 initialAlwaysUse = await context.engine.data.get(
-                    TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.textProcessingAlwaysUse(peerId: saveRestoreStateId))
-                ).get()?.get(TextProcessingAlwaysUseSettings.self)
+                    TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: saveRestoreStateId)
+                ).get().flatMap(TextProcessingAlwaysUseSettings.init(chatStyle:))
             }
         }
         
@@ -2630,6 +2658,7 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
                 context: context,
                 mode: mode,
                 ignoredTranslationLanguages: translationSettings.ignoredLanguages ?? [],
+                storedTranslationLanguage: mode.remembersTranslationLanguage ? translationSettings.translateToLanguage : nil,
                 translateRichMessageId: translateRichMessageId,
                 initialStyles: styles,
                 inputText: inputText,
@@ -3076,5 +3105,17 @@ private final class IncreaseLimitBadgeComponent: Component {
     
     func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
+    }
+}
+
+private extension TextProcessingScreenMode {
+    /// The read-only Translation sheet (a message, a bio, a caption): it opens with the language last picked in its "To"
+    /// menu (`TranslationSettings.translateToLanguage`) and stores a new pick. Translating text being written (the
+    /// composer's input, the editor's Translate tab) leaves that language alone: it is the reader's, not the recipient's.
+    var remembersTranslationLanguage: Bool {
+        if case let .translate(_, applyResult) = self {
+            return applyResult == nil
+        }
+        return false
     }
 }

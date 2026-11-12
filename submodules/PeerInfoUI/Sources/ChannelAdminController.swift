@@ -1473,36 +1473,35 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
         }
     }, dismissAdmin: {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let actionSheet = ActionSheetController(presentationData: presentationData)
-        var items: [ActionSheetItem] = []
-        items.append(ActionSheetButtonItem(title: presentationData.strings.Channel_Moderator_AccessLevelRevoke, color: .destructive, font: .default, enabled: true, action: { [weak actionSheet] in
-            actionSheet?.dismissAnimated()
-            
-            updateState { current in
-                return current.withUpdatedUpdating(true)
-            }
-            if peerId.namespace == Namespaces.Peer.CloudGroup {
-                updateRightsDisposable.set((context.engine.peers.removeGroupAdmin(peerId: peerId, adminId: adminId)
-                |> deliverOnMainQueue).start(error: { _ in
-                }, completed: {
-                    updated(nil)
-                    dismissImpl?()
-                }))
-            } else {
-                updateRightsDisposable.set((context.peerChannelMemberCategoriesContextsManager.updateMemberAdminRights(engine: context.engine, peerId: peerId, memberId: adminId, adminRights: nil, rank: nil) |> deliverOnMainQueue).start(error: { _ in
+        let alertScreen = AlertScreen(
+            context: context,
+            title: presentationData.strings.Channel_Moderator_DismissAlert_Title,
+            text: presentationData.strings.Channel_Moderator_DismissAlert_Text,
+            actions: [
+                AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                AlertScreen.Action(title: presentationData.strings.Channel_Moderator_DismissAlert_Action, type: .defaultDestructive, action: {
+                    updateState { current in
+                        return current.withUpdatedUpdating(true)
+                    }
+                    if peerId.namespace == Namespaces.Peer.CloudGroup {
+                        updateRightsDisposable.set((context.engine.peers.removeGroupAdmin(peerId: peerId, adminId: adminId)
+                        |> deliverOnMainQueue).start(error: { _ in
+                        }, completed: {
+                            updated(nil)
+                            dismissImpl?()
+                        }))
+                    } else {
+                        updateRightsDisposable.set((context.peerChannelMemberCategoriesContextsManager.updateMemberAdminRights(engine: context.engine, peerId: peerId, memberId: adminId, adminRights: nil, rank: nil) |> deliverOnMainQueue).start(error: { _ in
                     
-                }, completed: {
-                    updated(nil)
-                    dismissImpl?()
-                }))
-            }
-        }))
-        actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-            })
-        ])])
-        presentControllerImpl?(actionSheet, nil)
+                        }, completed: {
+                            updated(nil)
+                            dismissImpl?()
+                        }))
+                    }
+                })
+            ]
+        )
+        presentControllerImpl?(alertScreen, nil)
     }, dismissInput: {
         dismissInputImpl?()
     }, animateError: {

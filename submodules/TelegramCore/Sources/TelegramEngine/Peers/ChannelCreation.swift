@@ -8,7 +8,6 @@ public enum CreateChannelError {
     case generic
     case restricted
     case tooMuchJoined
-    case tooMuchLocationBasedGroups
     case serverProvided(String)
 }
 
@@ -17,7 +16,7 @@ public enum CreateChannelMode {
     case supergroup(isForum: Bool)
 }
 
-private func createChannel(postbox: Postbox, network: Network, stateManager: AccountStateManager, title: String, description: String?, username: String?, mode: CreateChannelMode, location: (latitude: Double, longitude: Double, address: String)? = nil, isForHistoryImport: Bool = false, ttlPeriod: Int32?) -> Signal<PeerId, CreateChannelError> {
+private func createChannel(postbox: Postbox, network: Network, stateManager: AccountStateManager, title: String, description: String?, username: String?, mode: CreateChannelMode, isForHistoryImport: Bool = false, ttlPeriod: Int32?) -> Signal<PeerId, CreateChannelError> {
     return postbox.transaction { transaction -> Signal<PeerId, CreateChannelError> in
         var flags: Int32 = 0
         switch mode {
@@ -33,28 +32,18 @@ private func createChannel(postbox: Postbox, network: Network, stateManager: Acc
             flags |= (1 << 3)
         }
         
-        var geoPoint: Api.InputGeoPoint?
-        var address: String?
-        if let location = location {
-            flags |= (1 << 2)
-            geoPoint = .inputGeoPoint(.init(flags: 0, lat: location.latitude, long: location.longitude, accuracyRadius: nil))
-            address = location.address
-        }
-        
         transaction.clearItemCacheCollection(collectionId: Namespaces.CachedItemCollection.cachedGroupCallDisplayAsPeers)
         
         if ttlPeriod != nil {
             flags |= (1 << 4)
         }
         
-        return network.request(Api.functions.channels.createChannel(flags: flags, title: title, about: description ?? "", geoPoint: geoPoint, address: address, ttlPeriod: ttlPeriod), automaticFloodWait: false)
+        return network.request(Api.functions.channels.createChannel(flags: flags, title: title, about: description ?? "", geoPoint: nil, address: nil, ttlPeriod: ttlPeriod), automaticFloodWait: false)
         |> mapError { error -> CreateChannelError in
             if error.errorCode == 406 {
                 return .serverProvided(error.errorDescription)
             } else if error.errorDescription == "CHANNELS_TOO_MUCH" {
                 return .tooMuchJoined
-            } else if error.errorDescription == "CHANNELS_ADMIN_LOCATED_TOO_MUCH" {
-                return .tooMuchLocationBasedGroups
             } else if error.errorDescription == "USER_RESTRICTED" {
                 return .restricted
             } else {
@@ -98,8 +87,8 @@ func _internal_createChannel(account: Account, title: String, description: Strin
     return createChannel(postbox: account.postbox, network: account.network, stateManager: account.stateManager, title: title, description: description, username: nil, mode: .channel, ttlPeriod: nil)
 }
 
-public func _internal_createSupergroup(postbox: Postbox, network: Network, stateManager: AccountStateManager, title: String, description: String?, username: String?, isForum: Bool, location: (latitude: Double, longitude: Double, address: String)? = nil, isForHistoryImport: Bool = false, ttlPeriod: Int32? = nil) -> Signal<PeerId, CreateChannelError> {
-    return createChannel(postbox: postbox, network: network, stateManager: stateManager, title: title, description: description, username: username, mode: .supergroup(isForum: isForum), location: location, isForHistoryImport: isForHistoryImport, ttlPeriod: ttlPeriod)
+public func _internal_createSupergroup(postbox: Postbox, network: Network, stateManager: AccountStateManager, title: String, description: String?, username: String?, isForum: Bool, isForHistoryImport: Bool = false, ttlPeriod: Int32? = nil) -> Signal<PeerId, CreateChannelError> {
+    return createChannel(postbox: postbox, network: network, stateManager: stateManager, title: title, description: description, username: username, mode: .supergroup(isForum: isForum), isForHistoryImport: isForHistoryImport, ttlPeriod: ttlPeriod)
 }
 
 public enum DeleteChannelError {

@@ -173,6 +173,8 @@ namespace litehtml
             int                   environment = 0;
         };
         std::unordered_map<std::string, cached_declaration>&         declaration_cache = *new std::unordered_map<std::string, cached_declaration>;
+        // Telegram (VENDOR.md edit 129): the bytes of declaration_cache's keys, under declaration_cache_lock.
+        size_t declaration_cache_bytes = 0;
 
         // Telegram (VENDOR.md edit 79): the environment the declaration being parsed read.
         thread_local int g_environment = 0;
@@ -228,7 +230,19 @@ namespace litehtml
         }
     }
 
-    void style::add(const std::string& txt, const std::string& baseurl, document_container* container)
+    size_t style::declaration_cache_entries()
+    {
+        std::lock_guard<std::mutex> guard(declaration_cache_lock);
+        return declaration_cache.size();
+    }
+
+    size_t style::declaration_cache_key_bytes()
+    {
+        std::lock_guard<std::mutex> guard(declaration_cache_lock);
+        return declaration_cache_bytes;
+    }
+
+    void style::add(const std::string& txt, const std::string& baseurl, document_container* container, bool cache)
     {
         std::vector<std::pair<size_t, size_t>> declarations;
         if(!baseurl.empty() || !split_declarations(txt, declarations))
@@ -266,9 +280,14 @@ namespace litehtml
                 key.push_back('x');
                 key += std::to_string(media.height.value());
             }
+            // Telegram (VENDOR.md edit 129): a text the caller says will not come again (an animation's sample) is
+            // parsed uncached, and so is one longer than an eighth of the cache (8 KiB, the strict policy's longest
+            // inline style), which would take most of it on its own.
+            const bool cacheable = cache && key.size() <= max_declaration_cache_key_bytes / 8;
             std::vector<style_op> ops;
             int                   environment = 0;
             bool                  hit = false;
+            if(cacheable)
             {
                 std::lock_guard<std::mutex> guard(declaration_cache_lock);
                 auto                        it = declaration_cache.find(key);
@@ -290,10 +309,21 @@ namespace litehtml
                 recorded_ops = nullptr;
                 suppress_raw = suppressed;
                 environment  = scratch.m_environment;
+            }
+            if(!hit && cacheable)
+            {
                 std::lock_guard<std::mutex> guard(declaration_cache_lock);
-                if(declaration_cache.size() > 50000)
+                // Telegram (VENDOR.md edit 129): the cache starts again when its keys would pass
+                // max_declaration_cache_key_bytes, as upstream's does past 50,000 entries: an entry's parsed ops grow
+                // with its text, and the cache is the process's, counted against no document's limits.
+                if(declaration_cache.size() > 50000 ||
+                   declaration_cache_bytes + key.size() > max_declaration_cache_key_bytes)
+                {
                     declaration_cache.clear();
-                declaration_cache.emplace(key, cached_declaration{ops, environment});
+                    declaration_cache_bytes = 0;
+                }
+                if(declaration_cache.emplace(key, cached_declaration{ops, environment}).second)
+                    declaration_cache_bytes += key.size();
             }
             m_environment |= environment; // Telegram (VENDOR.md edit 79)
             for(const auto& op : ops)

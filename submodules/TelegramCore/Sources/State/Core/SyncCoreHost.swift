@@ -39,6 +39,7 @@ final class SyncCoreHost {
         case outbox(SyncCoreOutboxInput)
         case priority(SyncCorePriorityInput)
         case refs(SyncCoreRefsInput)
+        case counters(SyncCoreCountersInput)
     }
 
     private let queue: Queue
@@ -62,6 +63,21 @@ final class SyncCoreHost {
     private let priority: SyncCorePriorityMachineRef
     /// The reference follow-ups' machine (`SyncCore/Refs/`, M7b): the app's only (the extension resolves inline, A6).
     private let refs: SyncCoreRefsMachineRef
+    /// The unread counters' machine (`SyncCore/Counters/`, unread counters plan 3): the app's only (the extension shows no
+    /// counter, jumps nowhere and reads nothing all).
+    private let counters: SyncCoreCountersMachineRef
+    private var countersInFlight: [UInt64: MetaDisposable] = [:]
+    private var countersTimers: [UInt64: SignalKitTimer] = [:]
+    /// The counter keys on screen by context (`showMessageCounters`), and the confirmed bit last fed for each.
+    private var shownCounterKeys: [Int: Set<MessageCounterKey>] = [:]
+    private var toldCounterStats: [MessageCounterKey: Bool] = [:]
+    private let counterStatsDisposable = MetaDisposable()
+    /// The jumps waiting for their key's fill to end (`fillMessageCounter`).
+    private var counterFillWaiters: [MessageCounterKey: [() -> Void]] = [:]
+    /// The read-alls the logs hold, by key (`showStoredReadAlls`), and the one each running read-all request covers (read
+    /// in the transaction it went out from, for its commit).
+    private var storedReadAlls: [MessageCounterKey: MessageCounterStoredReadAll] = [:]
+    private var counterReadAllsSent: [MessageCounterKey: MessageCounterStoredReadAll] = [:]
     private var refsInFlight: [UInt64: MetaDisposable] = [:]
     private var refsTimers: [UInt64: SignalKitTimer] = [:]
     /// The persisted follow-ups as last read (`pendingSyncReferences`, `pendingForumThreadInfos`), each with its key and
@@ -271,6 +287,7 @@ final class SyncCoreHost {
         self.outbox = syncCoreOutboxInitial()
         self.priority = syncCorePriorityInitial(isExtension: kind == .notificationExtension, capMillis: SyncCoreHost.priorityCapMillis)
         self.refs = syncCoreRefsInitial()
+        self.counters = syncCoreCountersInitial()
         self.recorder = SyncCoreRecorder(policy: policy)
         LeanSyncCore.logStartup()
     }
@@ -1253,6 +1270,137 @@ final class SyncCoreHost {
         self.enqueue(.readState(input))
     }
 
+    /// The same for an effect of the counters machine, by its token.
+    func countersInFlight(_ token: SyncCoreToken) -> MetaDisposable {
+        let disposable = MetaDisposable()
+        self.countersInFlight[token.n] = disposable
+        return disposable
+    }
+
+    func feedCounters(_ input: SyncCoreCountersInput) {
+        assert(self.queue.isCurrent())
+        if self.isTornDown {
+            return
+        }
+        switch input {
+        case let .answered(token, _), let .committed(token, _), let .timerFired(token):
+            self.countersInFlight.removeValue(forKey: token.n)
+        case .visible, .stats, .jump, .readAll:
+            break
+        }
+        self.enqueue(.counters(input))
+    }
+
+    /// The counter keys on screen in `context` (`AccountViewTracker.updateVisibleMessageCounters` on the core path;
+    /// none: the context is gone): the machine takes every context's, joined, and the confirmed bit of each as it
+    /// changes (a `messageCounterStats` view). The app's only.
+    func showMessageCounters(context: Int, keys: Set<MessageCounterKey>) {
+        assert(self.queue.isCurrent())
+        if self.kind != .mainApp || self.isTornDown {
+            return
+        }
+        if keys.isEmpty {
+            self.shownCounterKeys.removeValue(forKey: context)
+        } else {
+            self.shownCounterKeys[context] = keys
+        }
+        var shown = Set<MessageCounterKey>()
+        for (_, keys) in self.shownCounterKeys {
+            shown.formUnion(keys)
+        }
+        self.toldCounterStats = self.toldCounterStats.filter { shown.contains($0.key) }
+        self.feedCounters(.visible(keys: syncCoreCounterKeys(shown)))
+        guard let postbox = self.impl?.postbox, !shown.isEmpty else {
+            self.counterStatsDisposable.set(nil)
+            return
+        }
+        let viewKey = PostboxViewKey.messageCounterStats(keys: shown)
+        self.counterStatsDisposable.set((postbox.combinedView(keys: [viewKey])
+        |> deliverOn(self.queue)).start(next: { [weak self] view in
+            guard let self, let statsView = view.views[viewKey] as? MessageCounterStatsView else {
+                return
+            }
+            for (key, stats) in statsView.stats.sorted(by: { "\($0.key)" < "\($1.key)" }) {
+                if self.toldCounterStats[key] != stats.confirmed {
+                    self.toldCounterStats[key] = stats.confirmed
+                    self.feedCounters(.stats(key: key.syncCoreKey, confirmed: stats.confirmed))
+                }
+            }
+        }))
+    }
+
+    /// A jump's fill of `key`'s `range` (its lowest hole, `_internal_nextUnseenMessage` on the core path): `completion`
+    /// runs once a fill of the key ends (written, or ended by a definite answer; a raced one is sent again first).
+    func fillMessageCounter(key: MessageCounterKey, range: ClosedRange<Int32>, completion: @escaping () -> Void) {
+        assert(self.queue.isCurrent())
+        if self.kind != .mainApp || self.isTornDown {
+            completion()
+            return
+        }
+        self.counterFillWaiters[key, default: []].append(completion)
+        self.feedCounters(.jump(key: key.syncCoreKey, lo: UInt64(max(0, range.lowerBound)), hi: UInt64(max(0, range.upperBound))))
+    }
+
+    /// The read-alls of `counterKind` the log holds now (`SynchronizeMarkAllUnseen…` on the core path; the app only), each
+    /// with the version its read left on the key: a new one is fed (`readAll`), which the machine sends once the key's
+    /// running read-all ended (unread counters plan 3, Task 10).
+    func showStoredReadAlls(kind counterKind: MessageCounterKind, stored: [MessageCounterKey: MessageCounterStoredReadAll]) {
+        assert(self.queue.isCurrent())
+        if self.kind != .mainApp || self.isTornDown {
+            return
+        }
+        let previous = self.storedReadAlls
+        var updated = previous.filter { $0.key.kind != counterKind }
+        var fed: [(MessageCounterKey, MessageCounterStoredReadAll)] = []
+        for key in sortedMessageCounterKeys(stored.keys) {
+            guard let readAll = stored[key] else {
+                continue
+            }
+            updated[key] = readAll
+            if previous[key] != readAll {
+                fed.append((key, readAll))
+            }
+        }
+        self.storedReadAlls = updated
+        for (key, readAll) in fed {
+            self.feedCounters(.readAll(key: key.syncCoreKey, version: readAll.syncCoreVersion))
+        }
+    }
+
+    /// What a read-all request of `key` covers, recorded when it went out (nil: nothing).
+    func recordCounterReadAllSent(_ key: MessageCounterKey, _ stored: MessageCounterStoredReadAll?) {
+        assert(self.queue.isCurrent())
+        self.counterReadAllsSent[key] = stored
+    }
+
+    func takeCounterReadAllSent(_ key: MessageCounterKey) -> MessageCounterStoredReadAll? {
+        assert(self.queue.isCurrent())
+        return self.counterReadAllsSent.removeValue(forKey: key)
+    }
+
+    /// A read-all of `key` ended (its commit removed what its request covered): the log's read-all of the key as that
+    /// commit read it (`remaining`; a read-all stored meanwhile, whatever its version) is fed again, so it is sent in its
+    /// turn, even when the machine took its first feed for the one running then. The log's views come off Postbox's
+    /// serial queue in transaction order, so none newer than that commit has arrived yet.
+    func counterReadAllEnded(_ key: MessageCounterKey, remaining: MessageCounterStoredReadAll?) {
+        assert(self.queue.isCurrent())
+        if self.isTornDown {
+            return
+        }
+        self.storedReadAlls[key] = remaining
+        if let remaining {
+            self.feedCounters(.readAll(key: key.syncCoreKey, version: remaining.syncCoreVersion))
+        }
+    }
+
+    /// A fill of `key` ended: its jumps go on.
+    func counterFillEnded(_ key: MessageCounterKey) {
+        assert(self.queue.isCurrent())
+        for completion in self.counterFillWaiters.removeValue(forKey: key) ?? [] {
+            completion()
+        }
+    }
+
     func feedOutbox(_ input: SyncCoreOutboxInput) {
         assert(self.queue.isCurrent())
         if self.isTornDown {
@@ -1466,8 +1614,8 @@ final class SyncCoreHost {
         if self.channelSettledWaiters.isEmpty || self.isDraining {
             return
         }
-        if self.channelReads == 0 && self.heldChannelEffects.isEmpty && self.channelInFlight.isEmpty && self.chatListInFlight.isEmpty && self.historyInFlight.isEmpty && self.topicListInFlight.isEmpty && self.readStateInFlight.isEmpty && self.refsInFlight.isEmpty && self.inbox.isEmpty {
-            let timersIdle = self.channelTimers.isEmpty && self.chatListTimers.isEmpty && self.topicListTimers.isEmpty && self.readStateTimers.isEmpty && self.refsTimers.isEmpty
+        if self.channelReads == 0 && self.heldChannelEffects.isEmpty && self.channelInFlight.isEmpty && self.chatListInFlight.isEmpty && self.historyInFlight.isEmpty && self.topicListInFlight.isEmpty && self.readStateInFlight.isEmpty && self.refsInFlight.isEmpty && self.countersInFlight.isEmpty && self.inbox.isEmpty {
+            let timersIdle = self.channelTimers.isEmpty && self.chatListTimers.isEmpty && self.topicListTimers.isEmpty && self.readStateTimers.isEmpty && self.refsTimers.isEmpty && self.countersTimers.isEmpty
             var ready: [() -> Void] = []
             self.channelSettledWaiters.removeAll(where: { waiter in
                 if waiter.includingTimers && !timersIdle {
@@ -1607,6 +1755,14 @@ final class SyncCoreHost {
                         break
                     }
                     self.performRefs(effect)
+                }
+            case let .counters(next):
+                let effects = syncCoreCountersStep(self.counters, next)
+                for effect in effects {
+                    if self.isTornDown {
+                        break
+                    }
+                    self.performCounters(effect)
                 }
             case let .priority(next):
                 if case .chainEnded = next {
@@ -1748,6 +1904,28 @@ final class SyncCoreHost {
             timer.start()
         case let .cancel(token):
             self.readStateInFlight.removeValue(forKey: token.n)?.dispose()
+        }
+    }
+
+    private func performCounters(_ effect: SyncCoreCountersEffect) {
+        switch effect {
+        case let .send(token, request):
+            self.impl?.syncCoreCountersSend(self, token: token, request: request)
+        case let .commit(token, plan):
+            self.impl?.syncCoreCountersCommit(self, token: token, plan: plan)
+        case let .startTimer(token, millis):
+            let n = token.n
+            let timer = SignalKitTimer(timeout: Double(millis) / 1000.0, repeat: false, completion: { [weak self] in
+                guard let self else {
+                    return
+                }
+                self.countersTimers.removeValue(forKey: n)
+                self.feedCounters(.timerFired(token: SyncCoreToken(n: n)))
+            }, queue: self.queue)
+            self.countersTimers[n] = timer
+            timer.start()
+        case let .cancel(token):
+            self.countersInFlight.removeValue(forKey: token.n)?.dispose()
         }
     }
 
@@ -2017,6 +2195,26 @@ final class SyncCoreHost {
         self.refsWork.removeAll()
         self.refsGen.removeAll()
         self.withheldRefs.removeAll()
+        for (_, disposable) in self.countersInFlight {
+            disposable.dispose()
+        }
+        self.countersInFlight.removeAll()
+        for (_, timer) in self.countersTimers {
+            timer.invalidate()
+        }
+        self.countersTimers.removeAll()
+        self.counterStatsDisposable.dispose()
+        self.shownCounterKeys.removeAll()
+        self.toldCounterStats.removeAll()
+        self.storedReadAlls.removeAll()
+        self.counterReadAllsSent.removeAll()
+        let counterFillWaiters = self.counterFillWaiters
+        self.counterFillWaiters.removeAll()
+        for (_, completions) in counterFillWaiters {
+            for completion in completions {
+                completion()
+            }
+        }
         self.refsDisposable.dispose()
         self.channelSettledWaiters.removeAll()
         self.foregroundDisposable.dispose()

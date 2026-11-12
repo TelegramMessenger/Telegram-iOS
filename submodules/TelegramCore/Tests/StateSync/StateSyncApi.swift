@@ -71,8 +71,12 @@ enum StateSyncApi {
 
     /// `message#7600b9d3` in a private chat with `peerUserId`. Incoming unless `outgoing`
     /// (`out` flags.1). `from_id` flags.8 when `fromUserId` is set; `reply_to` flags.3.
-    static func privateMessage(id: Int32, peerUserId: Int64, fromUserId: Int64? = nil, date: Int32, text: String = "text", outgoing: Bool = false, replyToMessageId: Int32? = nil, media: Api.MessageMedia? = nil) -> Api.Message {
+    /// `mentioned` sets `mentioned` (flags.4) and `media_unread` (flags.5): an unseen mention of the account.
+    static func privateMessage(id: Int32, peerUserId: Int64, fromUserId: Int64? = nil, date: Int32, text: String = "text", outgoing: Bool = false, replyToMessageId: Int32? = nil, media: Api.MessageMedia? = nil, mentioned: Bool = false) -> Api.Message {
         var flags: Int32 = 0
+        if mentioned {
+            flags |= (1 << 4) | (1 << 5)
+        }
         if media != nil {
             flags |= 1 << 9
         }
@@ -119,8 +123,11 @@ enum StateSyncApi {
 
     /// A broadcast channel post: `post` flags.14, `from_id` flags.8 only when `fromUserId` is set (a signed post),
     /// `reply_to` flags.3.
-    static func channelPost(id: Int32, channelId: Int64, date: Int32, text: String = "post", replyToMessageId: Int32? = nil, fromUserId: Int64? = nil, pinned: Bool = false, editDate: Int32? = nil) -> Api.Message {
+    static func channelPost(id: Int32, channelId: Int64, date: Int32, text: String = "post", replyToMessageId: Int32? = nil, fromUserId: Int64? = nil, pinned: Bool = false, editDate: Int32? = nil, mentioned: Bool = false) -> Api.Message {
         var flags: Int32 = 1 << 14
+        if mentioned {
+            flags |= (1 << 4) | (1 << 5)
+        }
         if editDate != nil {
             flags |= 1 << 15
         }
@@ -311,7 +318,7 @@ enum StateSyncApi {
     }
 
     /// `dialog#fc89f7f3`: `pts` flags.0 (channels only), `pinned` flags.2 when asked.
-    static func dialog(peer: Api.Peer, topMessage: Int32, readInboxMaxId: Int32 = 0, readOutboxMaxId: Int32 = 0, unreadCount: Int32 = 0, pts: Int32? = nil, pinned: Bool = false, folderId: Int32? = nil) -> Api.Dialog {
+    static func dialog(peer: Api.Peer, topMessage: Int32, readInboxMaxId: Int32 = 0, readOutboxMaxId: Int32 = 0, unreadCount: Int32 = 0, pts: Int32? = nil, pinned: Bool = false, folderId: Int32? = nil, unreadMentionsCount: Int32 = 0, unreadReactionsCount: Int32 = 0, unreadPollVotesCount: Int32 = 0) -> Api.Dialog {
         var flags: Int32 = 0
         if pts != nil {
             flags |= 1 << 0
@@ -322,7 +329,7 @@ enum StateSyncApi {
         if folderId != nil {
             flags |= 1 << 4
         }
-        return .dialog(.init(flags: flags, peer: peer, topMessage: topMessage, readInboxMaxId: readInboxMaxId, readOutboxMaxId: readOutboxMaxId, unreadCount: unreadCount, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, notifySettings: self.emptyNotifySettings(), pts: pts, draft: nil, folderId: folderId, ttlPeriod: nil))
+        return .dialog(.init(flags: flags, peer: peer, topMessage: topMessage, readInboxMaxId: readInboxMaxId, readOutboxMaxId: readOutboxMaxId, unreadCount: unreadCount, unreadMentionsCount: unreadMentionsCount, unreadReactionsCount: unreadReactionsCount, unreadPollVotesCount: unreadPollVotesCount, notifySettings: self.emptyNotifySettings(), pts: pts, draft: nil, folderId: folderId, ttlPeriod: nil))
     }
 
     /// Answer to `messages.getPeerDialogs` and `messages.getPinnedDialogs`; `topics` flags.0.
@@ -375,7 +382,7 @@ enum StateSyncApi {
     
     /// `forumTopic#fcdad815` created by `peer` itself, nothing unread, no icon (`icon_emoji_id` flags.0) or draft
     /// (flags.4); `short` flags.5 and `title_missing` flags.7 when asked.
-    static func forumTopic(id: Int32, peer: Api.Peer, title: String, topMessage: Int32, short: Bool = false, titleMissing: Bool = false) -> Api.ForumTopic {
+    static func forumTopic(id: Int32, peer: Api.Peer, title: String, topMessage: Int32, short: Bool = false, titleMissing: Bool = false, unreadMentionsCount: Int32 = 0, unreadReactionsCount: Int32 = 0, unreadPollVotesCount: Int32 = 0) -> Api.ForumTopic {
         var flags: Int32 = 0
         if short {
             flags |= 1 << 5
@@ -383,7 +390,7 @@ enum StateSyncApi {
         if titleMissing {
             flags |= 1 << 7
         }
-        return .forumTopic(.init(flags: flags, id: id, date: 1, peer: peer, title: title, iconColor: 0, iconEmojiId: nil, topMessage: topMessage, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 0, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, fromId: peer, notifySettings: self.emptyNotifySettings(), draft: nil))
+        return .forumTopic(.init(flags: flags, id: id, date: 1, peer: peer, title: title, iconColor: 0, iconEmojiId: nil, topMessage: topMessage, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 0, unreadMentionsCount: unreadMentionsCount, unreadReactionsCount: unreadReactionsCount, unreadPollVotesCount: unreadPollVotesCount, fromId: peer, notifySettings: self.emptyNotifySettings(), draft: nil))
     }
 
     /// Answer to `help.test`.

@@ -660,6 +660,7 @@ private func enqueueEphemeralOutgoingMessage(transaction: Transaction, account: 
     }
     let storeMessage = StoreMessage(id: localId, customStableId: nil, globallyUniqueId: randomId, groupingKey: nil, threadId: threadId, timestamp: timestamp, flags: flags, tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: isWelcomeTemplate ? peerId : account.peerId, text: text, attributes: attributes, media: mediaList)
     let _ = transaction.addMessages([storeMessage], location: .Random)
+    markPendingEphemeralSend(transaction: transaction, peerId: peerId)
 
     return localId
 }

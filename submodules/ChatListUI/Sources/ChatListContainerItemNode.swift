@@ -4,6 +4,7 @@ import AsyncDisplayKit
 import Display
 import ComponentFlow
 import AccountContext
+import AlertComponent
 import TelegramPresentationData
 import SwiftSignalKit
 import AnimationCache
@@ -420,26 +421,20 @@ final class ChatListContainerItemNode: ASDisplayNode {
                             return
                         }
                         
-                        let actionSheet = ActionSheetController(presentationData: self.presentationData)
-                        actionSheet.setItemGroups([
-                            ActionSheetItemGroup(items: [
-                                ActionSheetTextItem(title: self.presentationData.strings.Conversation_ReportSpamGroupConfirmation),
-                                ActionSheetButtonItem(title: self.presentationData.strings.Conversation_ReportSpamAndLeave, color: .destructive, action: { [weak self, weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
-                                    
+                        let alertScreen = AlertScreen(
+                            context: self.context,
+                            text: self.presentationData.strings.Conversation_ReportSpamGroupConfirmation,
+                            actions: [
+                                AlertScreen.Action(title: self.presentationData.strings.Common_Cancel),
+                                AlertScreen.Action(title: self.presentationData.strings.Conversation_ReportSpamAndLeave, type: .defaultDestructive, action: { [weak self] in
                                     if let self {
                                         self.controller?.setInlineChatList(location: nil)
                                         let _ = self.context.engine.peers.removePeerChat(peerId: peerId, reportChatSpam: true).startStandalone()
                                     }
                                 })
-                            ]),
-                            ActionSheetItemGroup(items: [
-                                ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                    actionSheet?.dismissAnimated()
-                                })
-                            ])
-                        ])
-                        self.listNode.present?(actionSheet)
+                            ]
+                        )
+                        self.listNode.present?(alertScreen)
                     },
                     dismissAction: { [weak self] in
                         guard let self, case let .forum(peerId) = self.location else {

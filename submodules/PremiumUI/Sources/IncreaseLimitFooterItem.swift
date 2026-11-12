@@ -2,11 +2,14 @@ import Foundation
 import UIKit
 import AsyncDisplayKit
 import Display
+import ComponentFlow
 import TelegramPresentationData
 import ItemListUI
 import PresentationDataUtils
-import SolidRoundedButtonNode
 import AppBundle
+import ButtonComponent
+import BundleIconComponent
+import EdgeEffect
 
 public final class IncreaseLimitFooterItem: ItemListControllerFooterItem {
     let theme: PresentationTheme
@@ -40,15 +43,14 @@ public final class IncreaseLimitFooterItem: ItemListControllerFooterItem {
 }
 
 final class IncreaseLimitFooterItemNode: ItemListControllerFooterItemNode {
-    private let backgroundNode: NavigationBackgroundNode
-    private let separatorNode: ASDisplayNode
-    private let buttonNode: SolidRoundedButtonNode
+    private let edgeEffectView: EdgeEffectView
+    private let button = ComponentView<Empty>()
     
     private var validLayout: ContainerViewLayout?
+    private var buttonFrame: CGRect?
     
     var item: IncreaseLimitFooterItem {
         didSet {
-            self.updateItem()
             if let layout = self.validLayout {
                 let _ = self.updateLayout(layout: layout, transition: .immediate)
             }
@@ -58,94 +60,122 @@ final class IncreaseLimitFooterItemNode: ItemListControllerFooterItemNode {
     init(item: IncreaseLimitFooterItem) {
         self.item = item
         
-        self.backgroundNode = NavigationBackgroundNode(color: item.theme.rootController.tabBar.backgroundColor)
-        self.separatorNode = ASDisplayNode()
-        
-        self.buttonNode = SolidRoundedButtonNode(theme: SolidRoundedButtonTheme(backgroundColor: .black, foregroundColor: .white), height: 50.0, cornerRadius: 11.0)
-        self.buttonNode.iconPosition = .right
-        self.buttonNode.icon = UIImage(bundleImageName: "Premium/X2")
+        self.edgeEffectView = EdgeEffectView()
+        self.edgeEffectView.isUserInteractionEnabled = false
         
         super.init()
-        
-        self.addSubnode(self.backgroundNode)
-        self.addSubnode(self.separatorNode)
-        self.addSubnode(self.buttonNode)
-        
-        self.updateItem()
     }
     
-    private func updateItem() {
-        self.backgroundNode.updateColor(color: self.item.theme.rootController.tabBar.backgroundColor, transition: .immediate)
-        self.separatorNode.backgroundColor = self.item.theme.rootController.tabBar.separatorColor
+    override func updateBackgroundAlpha(_ alpha: CGFloat, transition: ContainedViewLayoutTransition) {
+        transition.updateAlpha(layer: self.edgeEffectView.layer, alpha: alpha)
+    }
+    
+    override func updateLayout(layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) -> CGFloat {
+        let hadLayout = self.validLayout != nil
+        self.validLayout = layout
+        
+        let theme = self.item.theme
+        
+        let buttonHeight: CGFloat = 52.0
+        let insets = layout.insets(options: [.input])
+        let buttonInsets = ContainerViewLayout.concentricInsets(bottomInset: insets.bottom, innerDiameter: buttonHeight, sideInset: 30.0)
+        let panelHeight: CGFloat = buttonHeight + buttonInsets.bottom
         
         let textColor: UIColor
-        let backgroundColor = self.item.theme.list.itemCheckColors.fillColor
-        let backgroundColors: [UIColor]
-        let icon: UIImage?
+        let backgroundColor: UIColor
+        let gradient: ButtonComponent.Background.Gradient?
+        var contentItems: [AnyComponentWithIdentity<Empty>] = []
         if self.item.colorful {
             textColor = .white
-            backgroundColors = [
+            let gradientColors: [UIColor] = [
                 UIColor(rgb: 0x0077ff),
                 UIColor(rgb: 0x6b93ff),
                 UIColor(rgb: 0x8878ff),
                 UIColor(rgb: 0xe46ace)
             ]
-            icon = UIImage(bundleImageName: "Premium/X2")
+            backgroundColor = gradientColors[0]
+            gradient = ButtonComponent.Background.Gradient(colors: gradientColors)
         } else {
-            textColor = self.item.theme.list.itemCheckColors.foregroundColor
-            backgroundColors = []
-            icon = nil
+            textColor = theme.list.itemCheckColors.foregroundColor
+            backgroundColor = theme.list.itemCheckColors.fillColor
+            gradient = nil
+        }
+        contentItems.append(AnyComponentWithIdentity(id: "title", component: AnyComponent(ButtonTextContentComponent(
+            text: self.item.title,
+            badge: 0,
+            textColor: textColor,
+            badgeBackground: textColor,
+            badgeForeground: backgroundColor
+        ))))
+        if self.item.colorful {
+            contentItems.append(AnyComponentWithIdentity(id: "icon", component: AnyComponent(BundleIconComponent(
+                name: "Premium/X2",
+                tintColor: textColor
+            ))))
         }
         
-        self.buttonNode.updateTheme(SolidRoundedButtonTheme(backgroundColor: backgroundColor, backgroundColors: backgroundColors, foregroundColor: textColor), animated: true)
-        self.buttonNode.title = self.item.title
-        self.buttonNode.icon = icon
-        
-        self.buttonNode.pressed = { [weak self] in
-            self?.item.action()
+        var buttonTransition: ComponentTransition = .easeInOut(duration: 0.2)
+        if !hadLayout {
+            buttonTransition = .immediate
         }
-    }
-    
-    override func updateBackgroundAlpha(_ alpha: CGFloat, transition: ContainedViewLayoutTransition) {
-        transition.updateAlpha(node: self.backgroundNode, alpha: alpha)
-        transition.updateAlpha(node: self.separatorNode, alpha: alpha)
-    }
-    
-    override func updateLayout(layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) -> CGFloat {
-        self.validLayout = layout
-        
-        let buttonInset: CGFloat = 16.0
-        let buttonWidth = layout.size.width - layout.safeInsets.left - layout.safeInsets.right - buttonInset * 2.0
-        let buttonHeight = self.buttonNode.updateLayout(width: buttonWidth, transition: transition)
-        let inset: CGFloat = 9.0
-        
-        let insets = layout.insets(options: [.input])
-        
-        var panelHeight: CGFloat = buttonHeight + inset * 2.0
-        let totalPanelHeight: CGFloat
-        if let inputHeight = layout.inputHeight, inputHeight > 0.0 {
-            totalPanelHeight = panelHeight + insets.bottom
-        } else {
-            panelHeight += insets.bottom
-            totalPanelHeight = panelHeight
+        let buttonSize = self.button.update(
+            transition: buttonTransition,
+            component: AnyComponent(ButtonComponent(
+                background: ButtonComponent.Background(
+                    style: .glass,
+                    color: backgroundColor,
+                    foreground: textColor,
+                    pressedColor: backgroundColor.withMultipliedAlpha(0.9),
+                    gradient: gradient
+                ),
+                content: AnyComponentWithIdentity(
+                    id: AnyHashable("\(self.item.title)-\(self.item.colorful)"),
+                    component: AnyComponent(HStack(contentItems, spacing: 4.0))
+                ),
+                isEnabled: true,
+                action: { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.item.action()
+                }
+            )),
+            environment: {},
+            containerSize: CGSize(width: layout.size.width - layout.safeInsets.left - layout.safeInsets.right - buttonInsets.left - buttonInsets.right, height: buttonHeight)
+        )
+        let buttonFrame = CGRect(origin: CGPoint(x: layout.safeInsets.left + buttonInsets.left, y: layout.size.height - buttonInsets.bottom - buttonSize.height), size: buttonSize)
+        self.buttonFrame = buttonFrame
+        if let buttonView = self.button.view {
+            if buttonView.superview == nil {
+                self.view.addSubview(buttonView)
+            }
+            transition.updateFrame(view: buttonView, frame: buttonFrame)
         }
         
-        let panelFrame = CGRect(origin: CGPoint(x: 0.0, y: layout.size.height - totalPanelHeight), size: CGSize(width: layout.size.width, height: panelHeight))
-        transition.updateFrame(node: self.buttonNode, frame: CGRect(origin: CGPoint(x: layout.safeInsets.left + buttonInset, y: panelFrame.minY + inset), size: CGSize(width: buttonWidth, height: buttonHeight)))
-        
-        transition.updateFrame(node: self.backgroundNode, frame: panelFrame)
-        self.backgroundNode.update(size: panelFrame.size, transition: transition)
-        
-        transition.updateFrame(node: self.separatorNode, frame: CGRect(origin: panelFrame.origin, size: CGSize(width: panelFrame.width, height: UIScreenPixel)))
+        let edgeEffectHeight: CGFloat = buttonHeight + 36.0
+        let edgeEffectFrame = CGRect(origin: CGPoint(x: 0.0, y: buttonFrame.minY - 36.0), size: CGSize(width: layout.size.width, height: layout.size.height - buttonFrame.minY + 36.0))
+        transition.updateFrame(view: self.edgeEffectView, frame: edgeEffectFrame)
+        self.edgeEffectView.update(
+            content: theme.list.blocksBackgroundColor,
+            blur: true,
+            alpha: 1.0,
+            rect: edgeEffectFrame,
+            edge: .bottom,
+            edgeSize: edgeEffectHeight,
+            transition: ComponentTransition(transition)
+        )
+        if self.edgeEffectView.superview == nil {
+            self.view.insertSubview(self.edgeEffectView, at: 0)
+        }
         
         return panelHeight
     }
     
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        if self.backgroundNode.frame.contains(point) {
-            return true
-        } else {
+        guard let validLayout = self.validLayout, let buttonFrame = self.buttonFrame else {
             return false
         }
+        let panelFrame = CGRect(x: 0.0, y: buttonFrame.minY, width: validLayout.size.width, height: validLayout.size.height - buttonFrame.minY)
+        return panelFrame.contains(point)
     }
 }

@@ -39,6 +39,9 @@ import ButtonComponent
 import BundleIconComponent
 import AnimatedTextComponent
 import TextFormat
+import AlertComponent
+import AlertHeaderComponent
+import LottieComponent
 
 private func isIncludedCommunityContainer(_ peer: EnginePeer?, filter: ChatListNodePeersFilter) -> Bool {
     if filter.contains(.includeCommunities), case .community = peer {
@@ -4036,36 +4039,42 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         return
                     }
 
-                    let actionSheet = ActionSheetController(presentationData: strongSelf.presentationData)
-                    var items: [ActionSheetItem] = []
-
-                    items.append(ActionSheetAnimationAndTextItem(title: strongSelf.presentationData.strings.DownloadList_ClearAlertTitle, text: strongSelf.presentationData.strings.DownloadList_ClearAlertText))
-
-                    items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.DownloadList_OptionManageDeviceStorage, color: .accent, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        guard let strongSelf = self else {
-                            return
-                        }
-
-                        strongSelf.context.sharedContext.openStorageUsage(context: strongSelf.context)
-                    }))
-
-                    items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.DownloadList_ClearDownloadList, color: .destructive, action: { [weak actionSheet] in
-                        actionSheet?.dismissAnimated()
-                        guard let strongSelf = self else {
-                            return
-                        }
-
-                        let _ = clearRecentDownloadList(postbox: strongSelf.context.account.postbox).startStandalone()
-                    }))
-
-                    actionSheet.setItemGroups([ActionSheetItemGroup(items: items), ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])])
+                    let context = strongSelf.context
+                    let strings = strongSelf.presentationData.strings
+                    let alertController = AlertScreen(
+                        context: context,
+                        configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                        content: [
+                            AnyComponentWithIdentity(id: "header", component: AnyComponent(AlertHeaderComponent(
+                                component: AnyComponentWithIdentity(id: "animation", component: AnyComponent(LottieComponent(
+                                    content: LottieComponent.AppBundleContent(name: "ClearDownloadList"),
+                                    startingPosition: .begin,
+                                    size: CGSize(width: 140.0, height: 140.0),
+                                    loop: true
+                                ))),
+                                size: CGSize(width: 140.0, height: 140.0)
+                            ))),
+                            AnyComponentWithIdentity(id: "title", component: AnyComponent(AlertTitleComponent(title: strings.DownloadList_ClearAlertTitle))),
+                            AnyComponentWithIdentity(id: "text", component: AnyComponent(AlertTextComponent(content: .plain(strings.DownloadList_ClearAlertText))))
+                        ],
+                        actions: [
+                            .init(title: strings.DownloadList_OptionManageDeviceStorage, type: .default, action: {
+                                guard let strongSelf = self else {
+                                    return
+                                }
+                                strongSelf.context.sharedContext.openStorageUsage(context: strongSelf.context)
+                            }),
+                            .init(title: strings.DownloadList_ClearDownloadList, type: .destructive, action: {
+                                guard let strongSelf = self else {
+                                    return
+                                }
+                                let _ = clearRecentDownloadList(postbox: strongSelf.context.account.postbox).startStandalone()
+                            }),
+                            .init(title: strings.Common_Cancel)
+                        ]
+                    )
                     strongSelf.interaction.dismissInput()
-                    strongSelf.interaction.present(actionSheet, nil)
+                    strongSelf.interaction.present(alertController, nil)
                 }, toggleAllPaused: {
                     guard let strongSelf = self else {
                         return

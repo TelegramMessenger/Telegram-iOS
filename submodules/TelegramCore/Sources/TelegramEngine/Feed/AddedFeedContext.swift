@@ -107,7 +107,7 @@ private final class AddedFeedContextImpl: AddedFeedContextSource {
         self.queue = queue
         self.account = account
         self.filterId = filterId
-        self.state = AddedFeedContext.State(entries: [], hasNewer: false, hasOlder: true, readMaxPosition: nil, newestKnownPosition: nil, isLoadingInitial: true, isLoadingNewer: false, isLoadingOlder: false, hasError: false, windowGeneration: 0, windowAnchor: .readMark, windowReadMarkPosition: nil)
+        self.state = AddedFeedContext.State(entries: [], hasNewer: false, hasOlder: true, readMaxPosition: nil, newestKnownPosition: nil, isLoadingInitial: true, isLoadingNewer: false, isLoadingOlder: false, hasError: false, windowGeneration: 0, windowAnchor: .readMark, windowReadMarkPosition: nil, didLoadSnapshot: false)
         self.pushState()
 
         let cacheEntryId = addedFeedCacheEntryId(filterId: filterId)
@@ -118,6 +118,8 @@ private final class AddedFeedContextImpl: AddedFeedContextSource {
             guard let self else {
                 return
             }
+            // Pushed below with the cached window, or by `loadInitial` without one.
+            self.state.didLoadSnapshot = true
             if let cached, self.state.entries.isEmpty {
                 self.state.entries = cached.entries
                 self.state.readMaxPosition = cached.readMaxPosition
@@ -418,6 +420,10 @@ public final class AddedFeedContext {
         /// The read mark the current window opened with (nil after a jump to the newest): the list opens
         /// there, and it stays put while reading.
         public var windowReadMarkPosition: EngineFeedPosition?
+        /// The window stored on the device has been read, with or without posts (the device-built feed: its first
+        /// window). Until then the screen shows nothing rather than a skeleton, so stored posts appear without an
+        /// animation.
+        public var didLoadSnapshot: Bool
     }
 
     private let queue: Queue = .mainQueue()

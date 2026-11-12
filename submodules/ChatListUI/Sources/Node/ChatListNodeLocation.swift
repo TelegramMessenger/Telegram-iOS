@@ -123,11 +123,12 @@ public func chatListFilterPredicate(filter: ChatListFilterData, accountPeerId: E
         includeAdditionalPeerGroupIds.append(Namespaces.PeerGroup.archive)
     }
     
-    var messageTagSummary: ChatListMessageTagSummaryResultCalculation?
+    // A chat with an unread mention counts as unread, and a muted one as unmuted (the counter index's mention key).
+    var messageCounterKind: MessageCounterKind?
     if filter.excludeRead || filter.excludeMuted {
-        messageTagSummary = ChatListMessageTagSummaryResultCalculation(addCount: ChatListMessageTagSummaryResultComponent(tag: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud), subtractCount: ChatListMessageTagActionsSummaryResultComponent(type: PendingMessageActionType.consumeUnseenPersonalMessage, namespace: Namespaces.Message.Cloud))
+        messageCounterKind = .mention
     }
-    return ChatListFilterPredicate(includePeerIds: includePeers, excludePeerIds: excludePeers, pinnedPeerIds: filter.includePeers.pinnedPeers, messageTagSummary: messageTagSummary, includeAdditionalPeerGroupIds: includeAdditionalPeerGroupIds, include: { peer, isMuted, isUnread, isContact, messageTagSummaryResult in
+    return ChatListFilterPredicate(includePeerIds: includePeers, excludePeerIds: excludePeers, pinnedPeerIds: filter.includePeers.pinnedPeers, messageCounterKind: messageCounterKind, includeAdditionalPeerGroupIds: includeAdditionalPeerGroupIds, include: { peer, isMuted, isUnread, isContact, messageTagSummaryResult in
         // Saved Messages is a contact in a folder's chat types, as in TDLib (`DialogFilter::need_dialog`), whether or
         // not the contact list holds the account itself: it enters and leaves that list with each user object the
         // server sends for the account (`updateContacts`), so going by it made the folder's list change with it.
@@ -201,8 +202,7 @@ public func chatListFilterPredicate(filter: ChatListFilterData, accountPeerId: E
 /// chats bypass its rules (`ChatListFilterPredicate.includes`), so the mode moves them into the `include` closure,
 /// where the unread rule applies to them too. Pinned chats lose their pinned place while the mode is on.
 func chatListUnreadOnlyFilterPredicate(base: ChatListFilterPredicate?) -> ChatListFilterPredicate {
-    let messageTagSummary = ChatListMessageTagSummaryResultCalculation(addCount: ChatListMessageTagSummaryResultComponent(tag: .unseenPersonalMessage, namespace: Namespaces.Message.Cloud), subtractCount: ChatListMessageTagActionsSummaryResultComponent(type: PendingMessageActionType.consumeUnseenPersonalMessage, namespace: Namespaces.Message.Cloud))
-    return ChatListFilterPredicate(includePeerIds: Set(), excludePeerIds: base?.excludePeerIds ?? Set(), pinnedPeerIds: [], messageTagSummary: messageTagSummary, includeAdditionalPeerGroupIds: base?.includeAdditionalPeerGroupIds ?? [], include: { peer, isMuted, isUnread, isContact, messageTagSummaryResult in
+    return ChatListFilterPredicate(includePeerIds: Set(), excludePeerIds: base?.excludePeerIds ?? Set(), pinnedPeerIds: [], messageCounterKind: .mention, includeAdditionalPeerGroupIds: base?.includeAdditionalPeerGroupIds ?? [], include: { peer, isMuted, isUnread, isContact, messageTagSummaryResult in
         if !isUnread && messageTagSummaryResult != true {
             return false
         }
@@ -294,31 +294,7 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
     case let .forum(peerId):
         let viewKey: PostboxViewKey = .messageHistoryThreadIndex(
             id: peerId,
-            summaryComponents: ChatListEntrySummaryComponents(
-                components: [
-                    ChatListEntryMessageTagSummaryKey(
-                        tag: .unseenPersonalMessage,
-                        actionType: PendingMessageActionType.consumeUnseenPersonalMessage
-                    ): ChatListEntrySummaryComponents.Component(
-                        tagSummary: ChatListEntryMessageTagSummaryComponent(namespace: Namespaces.Message.Cloud),
-                        actionsSummary: ChatListEntryPendingMessageActionsSummaryComponent(namespace: Namespaces.Message.Cloud)
-                    ),
-                    ChatListEntryMessageTagSummaryKey(
-                        tag: .unseenReaction,
-                        actionType: PendingMessageActionType.readReactionOrPollVote
-                    ): ChatListEntrySummaryComponents.Component(
-                        tagSummary: ChatListEntryMessageTagSummaryComponent(namespace: Namespaces.Message.Cloud),
-                        actionsSummary: ChatListEntryPendingMessageActionsSummaryComponent(namespace: Namespaces.Message.Cloud)
-                    ),
-                    ChatListEntryMessageTagSummaryKey(
-                        tag: .unseenPollVote,
-                        actionType: PendingMessageActionType.readReactionOrPollVote
-                    ): ChatListEntrySummaryComponents.Component(
-                        tagSummary: ChatListEntryMessageTagSummaryComponent(namespace: Namespaces.Message.Cloud),
-                        actionsSummary: ChatListEntryPendingMessageActionsSummaryComponent(namespace: Namespaces.Message.Cloud)
-                    )
-                ]
-            )
+            summaryComponents: ChatListEntrySummaryComponents(counterKinds: [.mention, .reaction, .pollVote])
         )
         
         let readStateKey: PostboxViewKey = .combinedReadState(peerId: peerId, handleThreads: false)
@@ -367,28 +343,10 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
                     }
                 }
                 
-                if let info = item.tagSummaryInfo[ChatListEntryMessageTagSummaryKey(
-                    tag: .unseenPersonalMessage,
-                    actionType: PendingMessageActionType.consumeUnseenPersonalMessage
-                )] {
-                    hasUnseenMentions = (info.tagSummaryCount ?? 0) > (info.actionsSummaryCount ?? 0)
-                }
-                
-                var hasUnseenReactions = false
-                if let info = item.tagSummaryInfo[ChatListEntryMessageTagSummaryKey(
-                    tag: .unseenReaction,
-                    actionType: PendingMessageActionType.readReactionOrPollVote
-                )] {
-                    hasUnseenReactions = (info.tagSummaryCount ?? 0) != 0
-                }
-                
-                var hasUnseenPollVotes = false
-                if let info = item.tagSummaryInfo[ChatListEntryMessageTagSummaryKey(
-                    tag: .unseenPollVote,
-                    actionType: PendingMessageActionType.readReactionOrPollVote
-                )] {
-                    hasUnseenPollVotes = (info.tagSummaryCount ?? 0) != 0
-                }
+                // The topic's counter keys (a local read has already left them).
+                hasUnseenMentions = (item.messageCounters[.mention]?.count ?? 0) > 0
+                let hasUnseenReactions = (item.messageCounters[.reaction]?.count ?? 0) > 0
+                let hasUnseenPollVotes = (item.messageCounters[.pollVote]?.count ?? 0) > 0
                 
                 let pinnedIndex: EngineChatList.Item.PinnedIndex
                 if let index = item.pinnedIndex {

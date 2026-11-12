@@ -33,8 +33,9 @@ import tempfile
 # instruction), when the read state's machine crossed the bindings (730 KiB with it: 747,648 bytes). 832 KiB from M6b
 # (the same standing instruction), when the outbox's machine crossed the bindings (783 KiB with it: 801,344 bytes).
 # 896 KiB from M7b (owner, 2026-11-03: "Raise to 896 KiB (Recommended)"), when the reference follow-ups' machine crossed
-# the bindings (836 KiB with it: 856,240 bytes).
-SIZE_LIMIT = 896 * 1024
+# the bindings (836 KiB with it: 856,240 bytes). 1024 KiB from unread counters plan 3 (the standing "ignore the size
+# budget"), when the counters machine crossed the bindings (955 KiB with it: 978,368 bytes).
+SIZE_LIMIT = 1024 * 1024
 INIT_LIMIT_NS = 1_000_000
 EXPECTED = {'describe': '1234567/64', 'describeAll': '1,2,3'}
 

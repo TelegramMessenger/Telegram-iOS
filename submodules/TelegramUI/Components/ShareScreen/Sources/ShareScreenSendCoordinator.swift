@@ -8,6 +8,7 @@ import TelegramPresentationData
 import TelegramStringFormatting
 import TextFormat
 import ChatMessagePaymentAlertController
+import AlertComponent
 
 final class ShareScreenSendCoordinator {
     private enum SendError { case unavailable }
@@ -242,7 +243,7 @@ final class ShareScreenSendCoordinator {
         self.isSending = false
         self.updated?()
         let data = self.context.sharedContext.currentPresentationData.with { $0 }
-        self.present?(standardTextAlertController(theme: AlertControllerTheme(presentationData: data), title: peer.compactDisplayTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]))
+        self.present?(AlertScreen(context: self.context, title: peer.compactDisplayTitle, text: text, actions: [.init(title: data.strings.Common_OK, type: .default)]))
     }
 
     private func isRestricted(peer: EnginePeer, caption: NSAttributedString) -> Bool {
@@ -382,7 +383,7 @@ final class ShareScreenSendCoordinator {
             default:
                 text = data.strings.Chat_SendNotAllowedPeerText(peer.compactDisplayTitle).string
             }
-            present(standardTextAlertController(theme: AlertControllerTheme(presentationData: data), title: peer.compactDisplayTitle, text: text, actions: [TextAlertAction(type: .defaultAction, title: data.strings.Common_OK, action: {})]))
+            present(AlertScreen(context: context, title: peer.compactDisplayTitle, text: text, actions: [.init(title: data.strings.Common_OK, type: .default)]))
         })
     }
 }

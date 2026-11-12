@@ -36,6 +36,7 @@ import TextFormat
 import PromptUI
 import CollectionTabItemComponent
 import EdgeEffect
+import AlertComponent
 
 public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollViewDelegate {
     public enum GiftCollection: Equatable {
@@ -276,13 +277,12 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
         guard let params = self.currentParams else {
             return
         }
-        let actionSheet = ActionSheetController(presentationData: params.presentationData)
-        actionSheet.setItemGroups([
-            ActionSheetItemGroup(items: [
-                ActionSheetTextItem(title: params.presentationData.strings.PeerInfo_Gifts_RemoveCollectionConfirmation),
-                ActionSheetButtonItem(title: params.presentationData.strings.PeerInfo_Gifts_RemoveCollectionAction, color: .destructive, action: { [weak self, weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    
+        let presentationData = params.presentationData
+        let alertController = AlertScreen(
+            text: presentationData.strings.PeerInfo_Gifts_RemoveCollectionConfirmation,
+            actions: [
+                .init(title: presentationData.strings.Common_Cancel),
+                .init(title: presentationData.strings.PeerInfo_Gifts_RemoveCollectionAction, type: .defaultDestructive, action: { [weak self] in
                     self?.setCurrentCollection(collection: .all)
                     let _ = self?.profileGiftsCollections.deleteCollection(id: id).start()
                     
@@ -290,14 +290,10 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
                         tabSelectorView.scrollToStart()
                     }
                 })
-            ]),
-            ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: params.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])
-        ])
-        self.parentController?.present(actionSheet, in: .window(.root))
+            ],
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
+        self.parentController?.present(alertController, in: .window(.root))
     }
     
     public func addGiftsToCollection(id: Int32) {

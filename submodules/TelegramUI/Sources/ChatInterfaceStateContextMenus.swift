@@ -1609,7 +1609,8 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
         
         var threadId: Int64?
         var threadMessageCount: Int = 0
-        if case .peer = chatPresentationInterfaceState.chatLocation, let channel = chatPresentationInterfaceState.renderedPeer?.peer as? TelegramChannel, case .group = channel.info {
+        // A non-regular message (scheduled, quick reply, ...) has no thread, whatever reply info it carries.
+        if case .peer = chatPresentationInterfaceState.chatLocation, let channel = chatPresentationInterfaceState.renderedPeer?.peer as? TelegramChannel, case .group = channel.info, !Namespaces.Message.allNonRegular.contains(messages[0].id.namespace) {
             if case let .known(maybeValue) = infoSummaryData.linkedDiscusionPeerId, let _ = maybeValue {
                 if let value = messages[0].threadId {
                     threadId = value

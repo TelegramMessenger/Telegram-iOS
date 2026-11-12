@@ -227,64 +227,8 @@ final class TextProcessingTextAreaComponent: Component {
                 titleString.append(NSAttributedString(string: component.titleFormat, font: Font.semibold(13.0), textColor: component.theme.list.itemSecondaryTextColor))
             }
             
-            let titleSize = self.title.update(
-                transition: .immediate,
-                component: AnyComponent(MultilineTextComponent(
-                    text: .plain(titleString)
-                )),
-                environment: {},
-                containerSize: CGSize(width: availableSize.width - sideInset * 2.0 - 10.0, height: 100.0)
-            )
-            
-            let titleFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: titleSize)
-            
-            transition.setFrame(view: self.titleButton, frame: titleFrame.insetBy(dx: -10.0, dy: -10.0))
-            
-            if let titleView = self.title.view {
-                if titleView.superview == nil {
-                    titleView.layer.anchorPoint = CGPoint()
-                    titleView.isUserInteractionEnabled = false
-                    self.addSubview(titleView)
-                }
-                titleView.bounds = CGRect(origin: CGPoint(), size: titleFrame.size)
-                transition.setPosition(view: titleView, position: titleFrame.origin)
-            }
-            
-            if component.titleAction != nil {
-                let titleArrow: ComponentView<Empty>
-                var titleArrowTransition = transition
-                if let current = self.titleArrow {
-                    titleArrow = current
-                } else {
-                    titleArrowTransition = titleArrowTransition.withAnimation(.none)
-                    titleArrow = ComponentView()
-                    self.titleArrow = titleArrow
-                }
-                let titleArrowSize = titleArrow.update(
-                    transition: titleArrowTransition,
-                    component: AnyComponent(BundleIconComponent(
-                        name: "Item List/ContextDisclosureArrow",
-                        tintColor: component.theme.list.itemAccentColor.withMultipliedAlpha(0.8),
-                        maxSize: CGSize(width: 8.0, height: 11.0)
-                    )),
-                    environment: {},
-                    containerSize: CGSize(width: 100.0, height: 100.0)
-                )
-                let titleArrowFrame = CGRect(origin: CGPoint(x: titleFrame.maxX + 2.0, y: titleFrame.minY + 1.0 + floorToScreenPixels((titleFrame.height - titleArrowSize.height) * 0.5)), size: titleArrowSize)
-                if let titleArrowView = titleArrow.view {
-                    if titleArrowView.superview == nil {
-                        titleArrowView.isUserInteractionEnabled = false
-                        self.addSubview(titleArrowView)
-                    }
-                    transition.setFrame(view: titleArrowView, frame: titleArrowFrame)
-                }
-            } else {
-                if let titleArrow = self.titleArrow {
-                    self.titleArrow = nil
-                    titleArrow.view?.removeFromSuperview()
-                }
-            }
-            
+            var emojifyWidth: CGFloat?
+            var emojifyHeight: CGFloat?
             if let emojifyValue = component.emojify {
                 let emojify: ComponentView<Empty>
                 var emojifyTransition = transition
@@ -327,6 +271,8 @@ final class TextProcessingTextAreaComponent: Component {
                     },
                     containerSize: CGSize(width: availableSize.width - sideInset * 2.0, height: 1000.0)
                 )
+                emojifyWidth = emojifySize.width
+                emojifyHeight = emojifySize.height
                 let emojifyFrame = CGRect(origin: CGPoint(x: availableSize.width - sideInset - emojifySize.width, y: contentHeight), size: emojifySize)
                 if let emojifyView = emojify.view {
                     if emojifyView.superview == nil {
@@ -341,7 +287,66 @@ final class TextProcessingTextAreaComponent: Component {
                 }
             }
             
-            contentHeight += 25.0
+            let titleSize = self.title.update(
+                transition: .immediate,
+                component: AnyComponent(MultilineTextComponent(
+                    text: .plain(titleString)
+                )),
+                environment: {},
+                containerSize: CGSize(width: TextProcessingTextAreaLayout.titleWidth(rowWidth: availableSize.width - sideInset * 2.0, emojifyWidth: emojifyWidth), height: 100.0)
+            )
+            
+            let titleFrame = CGRect(origin: CGPoint(x: sideInset, y: contentHeight), size: titleSize)
+            let titleRowHeight = max(titleSize.height, emojifyHeight ?? 0.0)
+            
+            transition.setFrame(view: self.titleButton, frame: titleFrame.insetBy(dx: -10.0, dy: -10.0))
+            
+            if let titleView = self.title.view {
+                if titleView.superview == nil {
+                    titleView.layer.anchorPoint = CGPoint()
+                    titleView.isUserInteractionEnabled = false
+                    self.addSubview(titleView)
+                }
+                titleView.bounds = CGRect(origin: CGPoint(), size: titleFrame.size)
+                transition.setPosition(view: titleView, position: titleFrame.origin)
+            }
+            
+            if component.titleAction != nil {
+                let titleArrow: ComponentView<Empty>
+                var titleArrowTransition = transition
+                if let current = self.titleArrow {
+                    titleArrow = current
+                } else {
+                    titleArrowTransition = titleArrowTransition.withAnimation(.none)
+                    titleArrow = ComponentView()
+                    self.titleArrow = titleArrow
+                }
+                let titleArrowSize = titleArrow.update(
+                    transition: titleArrowTransition,
+                    component: AnyComponent(BundleIconComponent(
+                        name: "Item List/ContextDisclosureArrow",
+                        tintColor: component.theme.list.itemAccentColor.withMultipliedAlpha(0.8),
+                        maxSize: CGSize(width: TextProcessingTextAreaLayout.titleArrowMaxWidth, height: 11.0)
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: 100.0, height: 100.0)
+                )
+                let titleArrowFrame = CGRect(origin: CGPoint(x: titleFrame.maxX + TextProcessingTextAreaLayout.titleArrowSpacing, y: titleFrame.minY + 1.0 + floorToScreenPixels((titleFrame.height - titleArrowSize.height) * 0.5)), size: titleArrowSize)
+                if let titleArrowView = titleArrow.view {
+                    if titleArrowView.superview == nil {
+                        titleArrowView.isUserInteractionEnabled = false
+                        self.addSubview(titleArrowView)
+                    }
+                    transition.setFrame(view: titleArrowView, frame: titleArrowFrame)
+                }
+            } else {
+                if let titleArrow = self.titleArrow {
+                    self.titleArrow = nil
+                    titleArrow.view?.removeFromSuperview()
+                }
+            }
+            
+            contentHeight += TextProcessingTextAreaLayout.titleRowAdvance
 
             let textOrigin = CGPoint(x: sideInset, y: contentHeight)
 
@@ -675,7 +680,8 @@ final class TextProcessingTextAreaComponent: Component {
                     environment: {},
                     containerSize: CGSize(width: 200.0, height: 100.0)
                 )
-                let copyButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - sideInset - copyButtonSize.width, y: textContainerFrame.maxY - copyButtonSize.height - 2.0), size: copyButtonSize)
+                textContainerFrame.size.height = TextProcessingTextAreaLayout.textContainerHeight(textHeight: textContainerFrame.height, copyButtonHeight: copyButtonSize.height, titleRowHeight: titleRowHeight)
+                let copyButtonFrame = CGRect(origin: CGPoint(x: availableSize.width - sideInset - copyButtonSize.width, y: TextProcessingTextAreaLayout.copyButtonMinY(textContainerMaxY: textContainerFrame.maxY, copyButtonHeight: copyButtonSize.height)), size: copyButtonSize)
                 if let copyButtonView = self.copyButton.view {
                     if copyButtonView.superview == nil {
                         copyButtonView.layer.anchorPoint = CGPoint(x: 1.0, y: 0.0)

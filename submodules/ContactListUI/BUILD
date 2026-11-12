@@ -25,6 +25,7 @@ swift_library(
         "//submodules/TelegramPermissionsUI:TelegramPermissionsUI",
         "//submodules/TelegramNotices:TelegramNotices",
         "//submodules/AlertUI:AlertUI",
+        "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/PresentationDataUtils:PresentationDataUtils",
         "//submodules/ShareController:ShareController",
         "//submodules/AppBundle:AppBundle",

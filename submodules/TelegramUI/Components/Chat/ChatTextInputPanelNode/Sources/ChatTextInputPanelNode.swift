@@ -1873,7 +1873,8 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         }
     }
     
-    /// Follows the chat's "Always use in this chat" AI parameters (the AI Editor's switch): with them, a send rewrites
+    /// Follows the chat's "Always use in this chat" AI parameters (the AI Editor's switch, kept on the server as the
+    /// chat's `AiComposeChatStyle` and synced through drafts): with them, a send rewrites
     /// the message first. The dictation controller does that; it is made only once a chat has them.
     private func updateAlwaysAI(peerId: EnginePeer.Id?) {
         if self.alwaysAIPeerId == peerId {
@@ -1886,10 +1887,10 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
             return
         }
         self.alwaysAIDisposable.set((context.engine.data.subscribe(
-            TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: ApplicationSpecificPreferencesKeys.textProcessingAlwaysUse(peerId: peerId))
+            TelegramEngine.EngineData.Item.Peer.AiComposeStyle(id: peerId)
         )
-        |> map { entry -> TextProcessingAlwaysUseSettings? in
-            return entry?.get(TextProcessingAlwaysUseSettings.self)
+        |> map { style -> TextProcessingAlwaysUseSettings? in
+            return style.flatMap(TextProcessingAlwaysUseSettings.init(chatStyle:))
         }
         |> distinctUntilChanged
         |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
@@ -6655,9 +6656,9 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
         agentToolbarView.isUserInteractionEnabled = alpha > 0.0
         // Without a provider the chip adds a key; without a model yet (the settings still loading) there is no chip.
         let isKeyMissing = self.isAgentKeyMissing
-        let modelTitle = isKeyMissing ? interfaceState.strings.Agent_AddYourKey : self.agentModelTitle
+        let modelTitle = isKeyMissing ? interfaceState.strings.Agent_ConnectModel : self.agentModelTitle
         let effortTitle = !isKeyMissing && self.agentEffortSupported ? AgentComposerEffort(self.agentEffort, strings: interfaceState.strings).title : ""
-        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: modelTitle ?? "", effortTitle: effortTitle, isMax: !isKeyMissing && self.isAgentEffortMax, isChipAction: isKeyMissing, isChipHidden: isCollapsed || modelTitle == nil, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
+        agentToolbarView.update(size: toolbarFrame.size, theme: interfaceState.theme, glassTintColor: glassTintColor, modelTitle: modelTitle ?? "", effortTitle: effortTitle, isMax: !isKeyMissing && self.isAgentEffortMax, isChipHidden: isCollapsed || modelTitle == nil, isAttachmentEnabled: isEnabled, transition: toolbarTransition)
     }
     
     /// Picks a model: the chip is laid out at it before the menu starts closing (the closing morph shrinks back into

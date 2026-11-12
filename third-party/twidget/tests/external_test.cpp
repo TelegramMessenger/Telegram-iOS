@@ -3066,7 +3066,8 @@ static void testRelinkWalksAreLinear() {
     const uint64_t steps = doc->replacement_steps() - walked;
     std::printf("  replacement steps for 1000 relinked siblings under 200 ancestors: %llu\n", (unsigned long long)steps);
     CHECK(observer.replaced.empty() && observer.linked.size() == 1000 && observer.unlinked.size() == 1000);
-    CHECK(steps <= 20000);
+    // Edit 121's check that each restyled sibling is in the document adds two steps a sibling (the chain walked once).
+    CHECK(steps <= 24000);
     doc->set_render_observer(nullptr);
 }
 
@@ -8750,6 +8751,403 @@ static void testACountedPrintWaitsForTheRun() {
     }
 }
 
+// Edit 120: a patch whose ::before or ::after comes or goes, made after a build or in the session's or the commit's own
+// matches, then equal to a fresh build, nothing replaced, and every element still in the document keeping its render
+// item (the positional styles here change paint only).
+static void positionsFollowB(const char* what, const char* sheet, std::vector<Spec> kids,
+                             const std::function<void(const litehtml::document::ptr&, const element::ptr&, std::vector<Spec>&)>& change) {
+    PaintContainer c;
+    element::ptr body;
+    auto doc = structureDocument(c, sheet, kids, body);
+    RecordingObserver observer;
+    doc->set_render_observer(&observer);
+    // Weakly held: a removed element's item held strongly keeps its text pieces alive (text_elements() then differs).
+    std::vector<std::pair<std::weak_ptr<element>, std::weak_ptr<litehtml::render_item>>> before;
+    std::vector<element::ptr> stack{body};
+    while (!stack.empty()) {
+        const element::ptr el = stack.back();
+        stack.pop_back();
+        if (el->tag() == litehtml::__tag_before_ || el->tag() == litehtml::__tag_after_) continue;
+        if (auto item = doc->live_item(*el)) before.emplace_back(el, item);
+        for (const auto& child : el->children()) stack.push_back(child);
+    }
+    change(doc, body, kids);
+    structureMatchesFresh(c, doc, sheet, kids, what);
+    size_t madeAgain = 0;
+    for (const auto& [weak, item] : before) {
+        const element::ptr el = weak.lock();
+        element::ptr top = el;
+        while (top && top != body) top = top->parent();
+        if (el && top == body && doc->live_item(*el) != item.lock()) madeAgain++;
+    }
+    if (!observer.replaced.empty() || madeAgain || !doc->rebuild_reason().empty())
+        std::printf("  %s: %zu replaced, %zu items made again (%s)\n", what, observer.replaced.size(), madeAgain,
+                    doc->rebuild_reason().c_str());
+    CHECK(observer.replaced.empty());
+    CHECK(madeAgain == 0);
+    CHECK(doc->rebuild_reason().empty());
+    doc->set_render_observer(nullptr);
+}
+
+// Edit 120: litehtml counts a ::before and an ::after among their owner's children (is_nth_child, is_nth_last_child), so
+// one that comes or goes moves the owner's element children's places. Under rules positional in their subject alone
+// (edit 42) the owner is a position parent then, and the commit matches its children again: noted in the session, or in
+// the commit's own matches (a removal making a <p> first gives it its :first-child ::before; an insertion flipping a
+// :not(:empty) ::before), whose fresh children are matched too.
+static void testPositionsFollowGeneratedContent() {
+    using Kids = std::vector<Spec>;
+    using Change = std::function<void(const litehtml::document::ptr&, const element::ptr&, Kids&)>;
+    const auto classed = [](const char* id, const char* value) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_element_attribute(byId(body, id), "class", value));
+            specOf(kids, id)->attrs["class"] = value;
+        };
+    };
+    const auto three = [](const char* bClass) {
+        litehtml::string_map b = {{"id", "b"}};
+        if (*bClass) b["class"] = bClass;
+        return Kids{el("div", "", {{"class", "w"}, {"id", "w"}},
+                       {el("div", "", {{"id", "a"}}, {el("p", "x"), el("p", "x2")}),
+                        el("div", "", b, {el("p", "y"), el("p", "y2")}),
+                        el("div", "", {{"id", "c"}}, {el("p", "z"), el("p", "z2")})})};
+    };
+    const char* first = ".w > div.k::before{content:'x'} .w > div > p:first-child{color:#c00}";
+    positionsFollowB("a ::before coming beside p:first-child", first, three(""), classed("b", "k"));
+    positionsFollowB("a ::before going beside p:first-child", first, three("k"), classed("b", ""));
+    positionsFollowB("an ::after coming beside p:last-child",
+                     ".w > div.k::after{content:'x'} .w > div > p:last-child{color:#c00}", three(""), classed("b", "k"));
+    positionsFollowB("a ::before coming beside p:nth-child(2)",
+                     ".w > div.k::before{content:'x'} .w > div > p:nth-child(2){color:#c00}", three(""), classed("b", "k"));
+    positionsFollowB("a ::before coming beside a descendant p:first-child",
+                     ".w div.k::before{content:'x'} .w div p:first-child{color:#c00}", three(""), classed("b", "k"));
+    positionsFollowB("a ::before coming beside p:only-child",
+                     ".w > div.k::before{content:'x'} .w > div > p:only-child{color:#c00}",
+                     Kids{el("div", "", {{"class", "w"}, {"id", "w"}}, {el("div", "", {{"id", "b"}}, {el("p", "y")})})},
+                     classed("b", "k"));
+    positionsFollowB("a ::before coming by :hover beside p:first-child",
+                     ".w > div:hover::before{content:'x'} .w > div > p:first-child{color:#c00}", three(""),
+                     [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+                         CHECK(doc->set_pseudo_classes({{byId(body, "b"), {{litehtml::_hover_, true}}}}));
+                         specOf(kids, "b")->hover = true;
+                     });
+    positionsFollowB("an ::after going beside p:nth-last-child(2)",
+                     ".w > div.k::after{content:'x'} .w > div > p:nth-last-child(2){color:#c00}",
+                     Kids{el("div", "", {{"class", "w"}, {"id", "w"}},
+                             {el("div", "", {{"id", "b"}, {"class", "k"}}, {el("p", "y"), el("p", "y2"), el("p", "y3")})})},
+                     classed("b", ""));
+    // In the commit: a removal makes p#b first, edit 42's match gives it its ::before, which shifts its spans.
+    const char* nested = "p:first-child::before{content:'>'} p > span:first-child{color:#c00}";
+    positionsFollowB("a removal making a <p> first, its ::before coming in the commit", nested,
+                     Kids{el("div", "", {{"id", "w"}}, {el("p", "a", {{"id", "a"}}),
+                                                        el("p", "", {{"id", "b"}}, {el("span", "s1"), el("span", "s2")})})},
+                     [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+                         CHECK(doc->remove_subtree(byId(body, "a")));
+                         auto& w = specOf(kids, "w")->kids;
+                         w.erase(w.begin());
+                     });
+    // In the commit: an insertion into an empty div flips its :not(:empty) ::before, after the fresh <p> was styled. The
+    // div's formatting context flips too (edit 106: a new item of the other kind), so it is compared with a build only.
+    {
+        const char* sheet = "div:not(:empty)::before{content:'-'} div > p:first-child{color:#c00}";
+        Kids kids{el("div", "", {{"id", "w"}})};
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        CHECK(doc->insert_subtree(byId(body, "w"), 0, build(doc, el("p", "new"))));
+        specOf(kids, "w")->kids.push_back(el("p", "new"));
+        structureMatchesFresh(c, doc, sheet, kids, "an insertion bringing a :not(:empty) ::before, the fresh <p> matched again");
+    }
+    // Both: a span inserted into p#b (styled first, as a session note's fresh child), then p#a removed.
+    positionsFollowB("a fresh span under a <p> whose ::before comes in the commit", nested,
+                     Kids{el("div", "", {{"id", "w"}}, {el("p", "a", {{"id", "a"}}),
+                                                        el("p", "", {{"id", "b"}}, {el("span", "s1")})})},
+                     [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+                         CHECK(doc->insert_subtree(byId(body, "b"), 0, build(doc, el("span", "s0"))));
+                         auto& b = specOf(kids, "b")->kids;
+                         b.insert(b.begin(), el("span", "s0"));
+                         CHECK(doc->remove_subtree(byId(body, "a")));
+                         auto& w = specOf(kids, "w")->kids;
+                         w.erase(w.begin());
+                     });
+    // Guards. Both mechanisms in one sheet: edit 90's reach (a sibling combinator) runs beside the position parents.
+    positionsFollowB("a ::before coming beside p:first-child and a sibling combinator",
+                     ".w > div.k::before{content:'x'} .w > div > p:first-child{color:#c00} .w > div + div{color:#00c}",
+                     three(""), classed("b", "k"));
+    // A removal emptying a div whose :empty ::before then comes: nothing of another parent moves.
+    positionsFollowB("a removal bringing an :empty ::before", "div:empty::before{content:'-'} div > p:first-child{color:#c00}",
+                     Kids{el("div", "", {{"id", "w"}}, {el("span", "s", {{"id", "s"}})}),
+                          el("div", "", {{"id", "v"}}, {el("p", "v")})},
+                     [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+                         CHECK(doc->remove_subtree(byId(body, "s")));
+                         specOf(kids, "w")->kids.clear();
+                     });
+    // A ::before or ::after there all along (the author pass made it) beside a positional rule a flip starts matching:
+    // the candidates differing_matches tests, a match outside any sheet's pass, count every child; the match in place,
+    // the author sheet's pass, counts the author-made one. A clearfix ::after, a decorative overlay ::before.
+    positionsFollowB("a class flip beside a ::before there all along, p:nth-child(2)",
+                     ".w > div::before{content:'x'} .w.on > div > p:nth-child(2){color:#c00}", three(""), classed("w", "w on"));
+    positionsFollowB("a class flip beside an ::after there all along, p:nth-last-child(2)",
+                     ".w > div::after{content:'x'} .w.on > div > p:nth-last-child(2){color:#c00}", three(""),
+                     classed("w", "w on"));
+    positionsFollowB("a clearfix ::after, a class on the list, :not(:last-child)",
+                     ".list::after{content:'';display:table;clear:both} .list.x > div:not(:last-child){color:#00c}",
+                     Kids{el("div", "", {{"class", "list"}, {"id", "l"}}, {el("div", "i1"), el("div", "i2"), el("div", "i3")})},
+                     classed("l", "list x"));
+    const char* overlay = ".card{position:relative} .card::before{content:'';position:absolute;left:0;top:0;width:4px;"
+                          "height:4px;background:#0c0}";
+    positionsFollowB("an overlay ::before, a class on the card, :not(:first-child)",
+                     (std::string(overlay) + " .card.on > :not(:first-child){color:#c00}").c_str(),
+                     Kids{el("div", "", {{"class", "card"}, {"id", "k"}}, {el("p", "title"), el("p", "body")})},
+                     classed("k", "card on"));
+    positionsFollowB("an overlay ::before, the card hovered, p:nth-child(2)",
+                     (std::string(overlay) + " .card:hover > p:nth-child(2){color:#c00}").c_str(),
+                     Kids{el("div", "", {{"class", "card"}, {"id", "k"}}, {el("p", "title"), el("p", "body")})},
+                     [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+                         CHECK(doc->set_pseudo_classes({{byId(body, "k"), {{litehtml::_hover_, true}}}}));
+                         specOf(kids, "k")->hover = true;
+                     });
+    // Edit 90's reach (a sibling combinator) makes x's ::before go or come after the drains matched its children (a child
+    // of x removed): a third drain takes x's note.
+    for (bool coming : {false, true}) {
+        const char* sheet = ".w > div + div::before{content:'>'} .w > div > p:nth-child(2){color:#c00}";
+        Spec x = el("div", "", {{"id", "x"}}, {el("p", "x1"), el("p", "x2"), el("span", "s", {{"id", "s"}})});
+        Kids kids{el("div", "", {{"class", "w"}, {"id", "w"}},
+                     coming ? std::vector<Spec>{x} : std::vector<Spec>{el("div", "", {{"id", "a"}}, {el("p", "a1")}), x})};
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        CHECK(doc->remove_subtree(byId(body, "s")));
+        specOf(kids, "x")->kids.pop_back();
+        auto& w = specOf(kids, "w")->kids;
+        if (coming) {
+            CHECK(doc->insert_subtree(byId(body, "w"), 0, build(doc, el("div", "n"))));
+            w.insert(w.begin(), el("div", "n"));
+        } else {
+            CHECK(doc->remove_subtree(byId(body, "a")));
+            w.erase(w.begin());
+        }
+        structureMatchesFresh(c, doc, sheet, kids, coming ? "edit 90's reach bringing x's ::before after the drains"
+                                                          : "edit 90's reach taking x's ::before after the drains");
+    }
+    // Replaced, so equal to a fresh build only: an insertion taking an :empty ::before away, and a var() read making a
+    // ::before come and go (`var(): content`).
+    {
+        const char* sheet = "div:empty::before{content:'-'} div > p:first-child{color:#c00}";
+        Kids kids{el("div", "", {{"id", "w"}})};
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        CHECK(doc->insert_subtree(byId(body, "w"), 0, build(doc, el("p", "new"))));
+        specOf(kids, "w")->kids.push_back(el("p", "new"));
+        structureMatchesFresh(c, doc, sheet, kids, "an insertion taking an :empty ::before away");
+    }
+    for (const char* sheet : {".w{--c:none} .w.on{--c:'x'} .i::before{content:var(--c)} .w > div > p:first-child{color:#c00}",
+                              ".w{--c:'x'} .w.on{--c:none} .i::before{content:var(--c)} .w > div > p:first-child{color:#c00}"}) {
+        Kids kids{el("div", "", {{"class", "w"}, {"id", "w"}},
+                     {el("div", "", {{"id", "a"}, {"class", "i"}}, {el("p", "x"), el("p", "x2")}),
+                      el("div", "", {{"id", "b"}, {"class", "i"}}, {el("p", "y"), el("p", "y2")})})};
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        classed("w", "w on")(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, "a var() read making a ::before come or go");
+    }
+}
+
+// Edit 121: an element the session matched (a style set, a hover, a class taken off) and then removed, itself or with
+// an ancestor, gave its style charges back when it left (release_style_charges); the commit neither restyles it nor
+// matches it again, so they stay given back: equal to a fresh build, style bytes included. One removed and inserted
+// again in the session is in the document and is restyled.
+static void testARemovedElementChargesNoStyleBytes() {
+    using Kids = std::vector<Spec>;
+    using Change = std::function<void(const litehtml::document::ptr&, const element::ptr&, Kids&)>;
+    const auto same = [](const char* what, const char* sheet, Kids kids, const Change& change) {
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        change(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, what);
+    };
+    const auto two = [] {
+        return Kids{el("div", "", {{"class", "w"}, {"id", "w"}},
+                       {el("p", "one", {{"class", "i"}, {"id", "a"}}), el("p", "two", {{"class", "i"}, {"id", "b"}})})};
+    };
+    const auto styled = [](const char* style, bool remove) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_element_attribute(byId(body, "a"), "style", style));
+            if (remove) {
+                CHECK(doc->remove_subtree(byId(body, "a")));
+                auto& w = specOf(kids, "w")->kids;
+                w.erase(w.begin());
+            } else {
+                specOf(kids, "a")->attrs["style"] = style;
+            }
+        };
+    };
+    const char* reader = ".i::before{content:'a';color:var(--c,#000)}";
+    same("a var() reader's ::before styled then removed", reader, two(), styled("color:#00c", true));
+    same("a var() reader styled then removed", ".i{color:var(--c,#000)}", two(), styled("background-color:#00c", true));
+    same("a var() reader hovered then removed", ".i::before{content:'a';color:var(--c,#000)} .i:hover{color:#c00}", two(),
+         [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+             CHECK(doc->set_pseudo_classes({{byId(body, "a"), {{litehtml::_hover_, true}}}}));
+             CHECK(doc->remove_subtree(byId(body, "a")));
+             auto& w = specOf(kids, "w")->kids;
+             w.erase(w.begin());
+         });
+    // Two levels down: the styled reader inside an ancestor the session removes.
+    same("a var() reader styled, its grandparent removed", reader,
+         Kids{el("div", "", {{"class", "w"}, {"id", "w"}},
+                 {el("div", "", {{"id", "g"}}, {el("div", "", {{"id", "h"}}, {el("p", "one", {{"class", "i"}, {"id", "a"}})})}),
+                  el("p", "two", {{"class", "i"}, {"id", "b"}})})},
+         [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+             CHECK(doc->set_element_attribute(byId(body, "a"), "style", "color:#00c"));
+             CHECK(doc->remove_subtree(byId(body, "g")));
+             auto& w = specOf(kids, "w")->kids;
+             w.erase(w.begin());
+         });
+    // A class taken off a child whose parent the session then removes, under rules reading positions and siblings: the
+    // change's reach (the child and its later sibling) is out of the document.
+    const char* boxes = ".i{display:inline-block} .i::before{content:'x'}";
+    const char* positions = " .i:first-child{color:#00c} .i:nth-child(2n){background-color:#ffe} .i + .i{margin-top:1px}";
+    const auto nest = [] {
+        return Kids{el("div", "", {{"class", "w"}, {"id", "w"}},
+                       {el("div", "it", {{"class", "i"}, {"id", "a"}},
+                           {el("div", "", {{"class", "w"}, {"id", "w2"}},
+                               {el("div", "b", {{"class", "i"}, {"id", "b"}}), el("div", "c", {{"class", "i"}, {"id", "c"}})})}),
+                        el("div", "d", {{"class", "i"}, {"id", "d"}})})};
+    };
+    const auto classOffThenParentRemoved = [](bool putBack, bool hoverBetween = false) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_element_attribute(byId(body, "b"), "class", ""));
+            specOf(kids, "b")->attrs.erase("class");
+            const element::ptr w2 = byId(body, "w2");
+            CHECK(doc->remove_subtree(w2));
+            if (hoverBetween) {
+                CHECK(doc->set_pseudo_classes({{byId(body, "d"), {{litehtml::_hover_, true}}}}));
+                specOf(kids, "d")->hover = true;
+            }
+            if (putBack) {
+                const element::ptr a = byId(body, "a");
+                CHECK(doc->insert_subtree(a, a->children().size(), w2));
+            } else {
+                specOf(kids, "a")->kids.clear();
+            }
+        };
+    };
+    same("a class taken off, its parent removed, under positional and sibling rules",
+         (std::string(boxes) + positions).c_str(), nest(), classOffThenParentRemoved(false));
+    // Guards: no var(); no positional rules; no removal; a removal alone; removed and inserted again in the session.
+    same("a plain reader styled then removed", ".i{color:#000}", two(), styled("background-color:#00c", true));
+    same("a class taken off, its parent removed, no positional rules", boxes, nest(), classOffThenParentRemoved(false));
+    same("a var() reader styled", reader, two(), styled("color:#00c", false));
+    same("a var() reader removed", reader, two(), [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+        CHECK(doc->remove_subtree(byId(body, "a")));
+        auto& w = specOf(kids, "w")->kids;
+        w.erase(w.begin());
+    });
+    // Removed and inserted again in the session: in the document at the commit, so restyled (its new style painted; the
+    // dump, paint and pieces compared). Its style bytes are an older drift, left as it was: removal gave its charges back
+    // but kept its declarations, so styling it again charges no growth (1,232 against a build's 1,936 here); so is a
+    // positional ::before or ::after such an element held (VENDOR.md edit 121).
+    {
+        PaintContainer c;
+        element::ptr body;
+        Kids kids = two();
+        auto doc = structureDocument(c, reader, kids, body);
+        const element::ptr a = byId(body, "a");
+        CHECK(doc->set_element_attribute(a, "style", "color:#00c"));
+        CHECK(doc->remove_subtree(a));
+        const element::ptr w = byId(body, "w");
+        CHECK(doc->insert_subtree(w, w->children().size(), a));
+        auto& kidsOfW = specOf(kids, "w")->kids;
+        Spec moved = kidsOfW.front();
+        moved.attrs["style"] = "color:#00c";
+        kidsOfW.erase(kidsOfW.begin());
+        kidsOfW.push_back(moved);
+        doc->commit_patch();
+        doc->render(litehtml::pixel_t(200.0f));
+        PaintContainer fresh;
+        element::ptr freshBody;
+        auto reference = structureDocument(fresh, reader, kids, freshBody);
+        const bool same = dump_of(doc) == dump_of(reference) && painted(c, doc) == painted(fresh, reference) &&
+                          doc->text_elements() == reference->text_elements();
+        if (!same) std::printf("  a var() reader styled, removed and inserted again: not a build's\n%s---\n%s", dump_of(doc).c_str(),
+                               dump_of(reference).c_str());
+        CHECK(same);
+    }
+    same("a class taken off, its parent removed and inserted again, under positional and sibling rules",
+         (std::string(boxes) + positions).c_str(), nest(), classOffThenParentRemoved(true));
+    // A pseudo-class flipped while the parent is out matches the session's attribute changes so far over their reach first
+    // (set_pseudo_classes): the change on b, out of the document then, waits for the commit's, where b is in it again.
+    same("a class taken off, its parent removed, a hover elsewhere, the parent inserted again",
+         (std::string(boxes) + positions + " .i:hover{color:#c00}").c_str(), nest(), classOffThenParentRemoved(true, true));
+    // Near the style budget: 400 readers whose ::before splices a long --c, the build just under max_style_bytes; 20 of
+    // them styled and removed in one session cut nothing a build does not (their splices are not charged again).
+    {
+        const auto page = [](size_t valueBytes, std::string& sheet) {
+            sheet = std::string(".w{--c:") + std::string(valueBytes, 'a') + "} .i::before{content:'a';color:var(--c,#000)}";
+            Kids list;
+            for (int i = 0; i < 400; i++)
+                list.push_back(el("p", "x", {{"class", "i"}, {"id", ("r" + std::to_string(i)).c_str()}}));
+            return Kids{el("div", "", {{"class", "w"}, {"id", "w"}}, list)};
+        };
+        std::string sheet;
+        // The build's charge is linear in --c's length (a fixed part and a part per byte): two builds well under the
+        // budget give both, and --c is sized for 90% of it.
+        const auto charged = [&](size_t valueBytes) {
+            PaintContainer probe;
+            element::ptr body;
+            Kids kids = page(valueBytes, sheet);
+            return double(structureDocument(probe, sheet.c_str(), kids, body)->style_bytes_charged());
+        };
+        const double small = charged(1000), large = charged(2000);
+        const double perByte = (large - small) / 1000.0;
+        const size_t valueBytes =
+            size_t((0.90 * double(litehtml::document::max_style_bytes) - (small - perByte * 1000.0)) / perByte);
+        PaintContainer c;
+        element::ptr body;
+        Kids kids = page(valueBytes, sheet);
+        auto doc = structureDocument(c, sheet.c_str(), kids, body);
+        if (doc->style_bytes_limited() || doc->style_bytes_charged() < litehtml::document::max_style_bytes / 10 * 8)
+            std::printf("  near the budget: %zu charged by the build (--c %zu bytes)\n", doc->style_bytes_charged(), valueBytes);
+        CHECK(!doc->style_bytes_limited());
+        CHECK(doc->style_bytes_charged() >= litehtml::document::max_style_bytes / 10 * 8);
+        auto& list = specOf(kids, "w")->kids;
+        for (int i = 0; i < 20; i++) {
+            const std::string id = "r" + std::to_string(i);
+            CHECK(doc->set_element_attribute(byId(body, id.c_str()), "style", "color:#00c"));
+            CHECK(doc->remove_subtree(byId(body, id.c_str())));
+        }
+        list.erase(list.begin(), list.begin() + 20);
+        structureMatchesFresh(c, doc, sheet.c_str(), kids, "20 var() readers styled and removed near the style budget");
+    }
+    // Linear: 1,000 elements under a 100-deep chain (margin-less blocks, as testRelinkWalksAreLinear's), each one's class
+    // changed in one session; the commit's ancestor walks, memoized, step through each chain element once, not once each.
+    {
+        const char* sheet = ".i.k{color:#c00}";
+        Kids list;
+        for (int i = 0; i < 1000; i++)
+            list.push_back(el("div", "x", {{"class", "i"}, {"id", ("p" + std::to_string(i)).c_str()}}));
+        Spec chain = el("div", "", {{"id", "deep"}}, list);
+        for (int depth = 0; depth < 100; depth++)
+            chain = el("div", "", {}, {chain});
+        Kids kids{chain};
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        for (int i = 0; i < 1000; i++) {
+            const std::string id = "p" + std::to_string(i);
+            CHECK(doc->set_element_attribute(byId(body, id.c_str()), "class", "i k"));
+            specOf(kids, id.c_str())->attrs["class"] = "i k";
+        }
+        const uint64_t walked = doc->replacement_steps();
+        structureMatchesFresh(c, doc, sheet, kids, "1,000 elements under a 100-deep chain");
+        const uint64_t steps = doc->replacement_steps() - walked;
+        if (steps >= 1000 * 12) std::printf("  1,000 elements under a 100-deep chain: %llu steps\n", (unsigned long long)steps);
+        CHECK(steps < 1000 * 12);
+    }
+}
+
 // Edit 114: under the text-piece cap a ::before made again links alone; past it (4,996 filler words and the new content's
 // four pieces cross 5,000) the commit replays the style pass in a build's order (edit 84), the ::before the session made is
 // the replay's no longer, and its owner is replaced as before. Each equal to a build.
@@ -8769,6 +9167,746 @@ static void testAPseudoElementRemadeAtTheCapIsReplayed() {
             std::printf("  a ::before made again at the cap (%d): \"%s\"\n", fill, doc->rebuild_reason().c_str());
         CHECK(doc->rebuild_reason() == want);
     }
+}
+
+// Edit 121: what the session removed, itself or with an ancestor, is no seed of the commit's. Matched and then taken out
+// with its parent, an element keeps its old render item under its old ancestors' until the commit; were it a seed, its
+// boundary would be that item, made again under a parent another boundary's replacement releases, and the new item's
+// layout marks would walk the released items back into the layout's lists (read by the next layout after it frees them).
+// Two ways such an element is a seed: at the text-piece cap the replay makes every owner of a ::before the session made
+// again one (edit 84), and a match that keeps no tree (a white-space change) makes its element one at once. Nothing
+// replaced is out of the document, and the result is a build's.
+static void testWhatTheSessionRemovedIsNoSeed() {
+    // Hears each replacement while its old subtree is alive: whether the old item's element is in the document.
+    struct Replacements : RecordingObserver {
+        element::ptr root;
+        int detached = 0;
+        void subtree_replaced(const litehtml::render_item* old_item, const std::shared_ptr<litehtml::render_item>& new_item) override {
+            RecordingObserver::subtree_replaced(old_item, new_item);
+            element::ptr el = old_item->src_el();
+            while (el && el != root) el = el->parent();
+            if (!el) detached++;
+        }
+    };
+    const auto session = [](const litehtml::document::ptr& doc, const element::ptr& body, std::vector<Spec>& kids) {
+        CHECK(doc->set_element_attribute(byId(body, "y"), "class", "o k"));
+        CHECK(doc->set_element_attribute(byId(body, "x"), "class", "o k"));
+        CHECK(doc->remove_subtree(byId(body, "p")));
+        specOf(kids, "x")->attrs["class"] = "o k";
+        specOf(kids, "x")->kids.clear();
+    };
+    const auto nest = [](const char* filler) {
+        std::vector<Spec> kids;
+        if (*filler) kids.push_back(el("div", filler, {{"id", "f"}}));
+        kids.push_back(el("div", "x", {{"class", "o"}, {"id", "x"}},
+                          {el("div", "", {{"id", "p"}}, {el("div", "y", {{"class", "o"}, {"id", "y"}})})}));
+        return kids;
+    };
+    {
+        const std::vector<std::string> sheets = {".o::before{content:\"a1\"} .o.k::before{content:\"a1 a2 a3 a4\"}"};
+        const std::string filler = words(4996);
+        std::vector<Spec> kids = nest(filler.c_str());
+        PaintContainer c;
+        auto doc = countedDocument(c, sheets, kids);
+        Replacements seen;
+        seen.root = doc->root();
+        doc->set_render_observer(&seen);
+        element::ptr body = doc->root()->select_one("body");
+        session(doc, body, kids);
+        replayMatchesFresh(c, doc, sheets, kids, "an owner remade and taken out with its parent at the text-piece cap");
+        if (doc->rebuild_reason() != "pseudo-element children" || seen.detached != 0 || seen.replaced.empty())
+            std::printf("  an owner remade and taken out at the cap: \"%s\", %zu replaced, %d out of the document\n",
+                        doc->rebuild_reason().c_str(), seen.replaced.size(), seen.detached);
+        CHECK(doc->rebuild_reason() == "pseudo-element children"); // the replay ran
+        CHECK(!seen.replaced.empty());
+        CHECK(seen.detached == 0);
+        doc->set_render_observer(nullptr);
+    }
+    {
+        const char* sheet = ".o.k{white-space:pre}";
+        std::vector<Spec> kids = nest("");
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        Replacements seen;
+        seen.root = doc->root();
+        doc->set_render_observer(&seen);
+        session(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, "a match keeping no tree, then its parent taken out");
+        if (seen.detached != 0 || seen.replaced.empty())
+            std::printf("  a match keeping no tree, then taken out: \"%s\", %zu replaced, %d out of the document\n",
+                        doc->rebuild_reason().c_str(), seen.replaced.size(), seen.detached);
+        CHECK(!seen.replaced.empty());
+        CHECK(seen.detached == 0);
+        doc->set_render_observer(nullptr);
+    }
+}
+
+// Edit 122: an element matched again in place has its children set aside while it is matched (rematch), and the
+// ::before and ::after the match makes are matched then; litehtml counts them among the element's children, so a
+// positional or sibling rule reads their places in the order the match puts the children back, as a build's pass reads
+// them: an ::after after the <p>, never alone. Each equal to a build.
+static void testAMatchInPlaceCountsTheChildrenSetAside() {
+    using Kids = std::vector<Spec>;
+    const auto owner = [](int paragraphs) {
+        Kids ps;
+        for (int i = 0; i < paragraphs; i++) ps.push_back(el("p", "x", {{"id", ("x" + std::to_string(i)).c_str()}}));
+        return Kids{el("div", "", {{"class", "e"}, {"id", "o"}}, ps)};
+    };
+    const auto classed = [](const char* sheet, const char* what, Kids kids) {
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        CHECK(doc->set_element_attribute(byId(body, "o"), "class", "e z"));
+        specOf(kids, "o")->attrs["class"] = "e z";
+        structureMatchesFresh(c, doc, sheet, kids, what);
+    };
+    const struct {
+        const char* sheet;
+        const char* what;
+    } sheets[] = {
+        {".e::after{content:'a'} div > *:first-child{color:#c00}", "an ::after against :first-child"},
+        {".e::before{content:'b'} div > *:last-child{color:#c00}", "a ::before against :last-child"},
+        {".e::after{content:'a'} div > :only-child{color:#c00}", "an ::after against :only-child"},
+        {".e::after{content:'a'} div > :nth-child(2){color:#c00}", "an ::after against :nth-child(2)"},
+        {".e::before{content:'b'} div > :nth-last-child(2){color:#c00}", "a ::before against :nth-last-child(2)"},
+        {".e::after{content:'a'} div > p + *{color:#c00}", "an ::after against p + *"},
+        {".e::after{content:'a'} div > p ~ *{color:#c00}", "an ::after against p ~ *"},
+        {".e.z::after{content:'a'} div > *:first-child{color:#c00}", "an ::after the class brings, against :first-child"},
+        // Review Focus 2: through the `of S` list.
+        {".e::after{content:'a'} div > :nth-child(2 of *){color:#c00}", "an ::after against :nth-child(2 of *)"},
+        // Guards: no positional rule; no generated content; a ::before that is the first child in a build too.
+        {".e::after{content:'a'} div > *{color:#c00}", "an ::after, no positional rule"},
+        {"div > *:first-child{color:#c00}", "no generated content"},
+        {".e::before{content:'b'} div > *:first-child{color:#c00}", "a ::before against :first-child"},
+    };
+    for (const auto& k : sheets) classed(k.sheet, k.what, owner(1));
+    // Review Focus 1: 20 <p>, more than the 16 past which a build's sibling lookups use an index (an index a match in
+    // place never enters).
+    classed(".e::after{content:'a'} div > p + *{color:#c00}", "an ::after after 20 <p> against p + *", owner(20));
+    // A hover matches the owner in place too.
+    {
+        const char* sheet = ".e::after{content:'a'} .e:hover{color:#00c} div > *:first-child{color:#c00}";
+        Kids kids = owner(1);
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        CHECK(doc->set_pseudo_classes({{byId(body, "o"), {{litehtml::_hover_, true}}}}));
+        specOf(kids, "o")->hover = true;
+        structureMatchesFresh(c, doc, sheet, kids, "a hovered owner's ::after against :first-child");
+    }
+}
+
+// Edit 123: the commit styles the subtrees the session inserted first; a ::before or ::after that comes or goes later in
+// the commit (edit 88's matches, edit 90's reach, the drains) moves the fresh children of its owner, whose subtrees were
+// matched with the old places. Each such subtree is matched again, whole and in tree order, after the var() readers: a
+// rule positional outside its subject (p:first-child > span) reads the final places. Each equal to a build.
+static void testAFreshSubtreeMovedInTheCommitIsMatchedAgain() {
+    using Kids = std::vector<Spec>;
+    using Change = std::function<void(const litehtml::document::ptr&, const element::ptr&, Kids&)>;
+    const auto same = [](const char* what, const char* sheet, Kids kids, const Change& change) {
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        change(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, what);
+    };
+    const auto into = [](const char* parent, size_t at, Spec s) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->insert_subtree(byId(body, parent), at, build(doc, s)));
+            auto& list = specOf(kids, parent)->kids;
+            list.insert(list.begin() + long(at), s);
+        };
+    };
+    // At the end of the parent's children, before an ::after, as WidgetRuntime inserts without an anchor (endIndex).
+    const auto atEnd = [](const char* parent, Spec s) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            const element::ptr into = byId(body, parent);
+            const auto& children = into->children();
+            const size_t end = children.size() - (!children.empty() && children.back()->tag() == litehtml::__tag_after_ ? 1 : 0);
+            CHECK(doc->insert_subtree(into, end, build(doc, s)));
+            specOf(kids, parent)->kids.push_back(s);
+        };
+    };
+    const auto both = [](Change a, Change b) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            a(doc, body, kids);
+            b(doc, body, kids);
+        };
+    };
+    const auto classOf = [](const char* id, const char* cls) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_element_attribute(byId(body, id), "class", cls));
+            specOf(kids, id)->attrs["class"] = cls;
+        };
+    };
+    const auto empty = [] { return Kids{el("div", "", {{"class", "o"}, {"id", "o"}})}; };
+    const auto inW = [] { return Kids{el("div", "", {{"class", "w"}, {"id", "w"}}, {el("div", "", {{"class", "o"}, {"id", "o"}})})}; };
+    const Spec pSpan = el("p", "", {{"id", "p"}}, {el("span", "s", {{"id", "s"}})});
+    // Edit 88 brings the ::before: a rule positional outside its subject, through a child and a descendant combinator.
+    same("a fresh p > span under a :not(:empty)::before, p:first-child > span",
+         ".o:not(:empty)::before{content:'-'} .o > p:first-child > span{color:#c00}", empty(), into("o", 0, pSpan));
+    same("a fresh p > b > span under a :not(:empty)::before, p:first-child span",
+         ".o:not(:empty)::before{content:'-'} .o > p:first-child span{color:#c00}", empty(),
+         into("o", 0, el("p", "", {{"id", "p"}}, {el("b", "", {{"id", "bb"}}, {el("span", "s", {{"id", "s"}})})})));
+    // A var() reader's ::before exists from the build whatever --c is (content:var() makes the element), so the
+    // readers' match after the commit's last drain moves nothing: a guard, the p inserted after the ::before as
+    // WidgetRuntime inserts it.
+    same("a fresh p > span after a var() reader's ::before, p:first-child > span",
+         ".w{--c:none} .w.on{--c:'x'} .o::before{content:var(--c)} .o > p:first-child > span{color:#c00}", inW(),
+         both(atEnd("o", pSpan), classOf("w", "w on")));
+    same("a fresh p after a var() reader's ::before, p:first-child",
+         ".w{--c:none} .w.on{--c:'x'} .o::before{content:var(--c)} .o > p:first-child{color:#c00}", inW(),
+         both(atEnd("o", pSpan), classOf("w", "w on")));
+    // Edit 90's reach brings it: .a inserted before .o.
+    same("a fresh p > span under a ::before edit 90's reach brings (.a + .o)",
+         ".a + .o::before{content:'-'} .o > p:first-child > span{color:#c00}",
+         Kids{el("div", "x", {{"id", "x"}}), el("div", "", {{"class", "o"}, {"id", "o"}})},
+         both(into("o", 0, pSpan), [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+             Spec a = el("div", "a", {{"class", "a"}, {"id", "a"}});
+             CHECK(doc->insert_subtree(body, 1, build(doc, a)));
+             kids.insert(kids.begin() + 1, a);
+         }));
+    // Review Focus 4: the walk's match of the div drops the div's own ::before, which makes the p first again.
+    same("a nested move: the fresh div loses its ::before, its p first again",
+         ".o:not(:empty)::before{content:'-'} .o > div:first-child::before{content:'*'} .o > div > p:first-child > span{color:#c00}",
+         empty(), into("o", 0, el("div", "", {{"id", "d"}}, {pSpan})));
+    // A kept child between the moved owner and the fresh subtree: a rule positional outside its subject reads the kept
+    // child's place through it (edit 90's reach or the drain matches the kept .k; the fresh p > span below is the
+    // walk's).
+    const auto keptK = [] {
+        return Kids{el("div", "x", {{"id", "x"}}),
+                    el("div", "", {{"class", "o"}, {"id", "o"}}, {el("div", "", {{"class", "k"}, {"id", "k"}})})};
+    };
+    const Change aBeforeO = [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+        Spec a = el("div", "a", {{"class", "a"}, {"id", "a"}});
+        CHECK(doc->insert_subtree(body, 1, build(doc, a)));
+        kids.insert(kids.begin() + 1, a);
+    };
+    same("a fresh p > span in a kept .k, edit 90's reach bringing the owner's ::before, .k:first-child > p > span",
+         ".a + .o::before{content:'-'} .o > .k:first-child > p > span{color:#c00}", keptK(),
+         both(into("k", 0, pSpan), aBeforeO));
+    same("a fresh p > span in a kept .k, edit 90's reach bringing the owner's ::before, .k:first-child span",
+         ".a + .o::before{content:'-'} .o > .k:first-child span{color:#c00}", keptK(), both(into("k", 0, pSpan), aBeforeO));
+    same("a fresh p > span in a kept .k, the drain taking the owner's ::before, .k:first-child > p > span",
+         ".w > .o:first-child::before{content:'-'} .o > .k:first-child > p > span{color:#c00}",
+         Kids{el("div", "", {{"class", "w"}, {"id", "w"}},
+                 {el("div", "", {{"class", "o"}, {"id", "o"}}, {el("div", "", {{"class", "k"}, {"id", "k"}})})})},
+         both(into("k", 0, pSpan), into("w", 0, el("i", "i", {{"id", "i"}}))));
+    // Review Focus 5: a <div> of 1,000 <p> under the moved owner, each element matched once.
+    {
+        const char* sheet = ".o:not(:empty)::before{content:'-'} .o > div:first-child p{color:#c00}";
+        Kids ps;
+        for (int i = 0; i < 1000; i++) ps.push_back(el("p", "x", {{"id", ("p" + std::to_string(i)).c_str()}}));
+        Kids kids = empty();
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        into("o", 0, el("div", "", {{"id", "d"}}, ps))(doc, body, kids);
+        const uint64_t before = doc->replacement_steps();
+        structureMatchesFresh(c, doc, sheet, kids, "a fresh div of 1,000 <p> under a :not(:empty)::before");
+        const uint64_t steps = doc->replacement_steps() - before;
+        if (steps >= 1000 * 4) std::printf("  a fresh div of 1,000 <p> moved in the commit: %llu steps\n", (unsigned long long)steps);
+        CHECK(steps < 1000 * 4);
+    }
+    // Guards: the class brings the ::before in the session (before the fresh styling); a rule positional in its subject
+    // alone under edit 88 (the drain matches the fresh p).
+    same("a fresh p > span, the class bringing the ::before in the session",
+         ".o.k::before{content:'-'} .o > p:first-child > span{color:#c00}", empty(),
+         both(into("o", 0, pSpan), classOf("o", "o k")));
+    same("a fresh p under a :not(:empty)::before, p:first-child", ".o:not(:empty)::before{content:'-'} .o > p:first-child{color:#c00}",
+         empty(), into("o", 0, pSpan));
+}
+
+// Edit 124: a ::before's or an ::after's own match (a rule matching it as an element: div > :first-child, p + *) is made
+// only when its owner is matched, which remakes it. A child inserted, removed or moved under the owner, or a flipped
+// sibling before the ::after (edit 88), changes what such a rule answers; the owner is matched again when a rule with a
+// type-less subject reads its generated content's place. Each equal to a build.
+static void testAnOwnerWhoseChildrenChangeMatchesItsGeneratedContent() {
+    using Kids = std::vector<Spec>;
+    using Change = std::function<void(const litehtml::document::ptr&, const element::ptr&, Kids&)>;
+    const auto same = [](const char* what, const char* sheet, Kids kids, const Change& change) {
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        change(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, what);
+    };
+    // Before the parent's ::after, as WidgetRuntime inserts without an anchor.
+    const auto atEnd = [](const char* parent, Spec s) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            const element::ptr into = byId(body, parent);
+            const auto& children = into->children();
+            const size_t end = children.size() - (!children.empty() && children.back()->tag() == litehtml::__tag_after_ ? 1 : 0);
+            CHECK(doc->insert_subtree(into, end, build(doc, s)));
+            specOf(kids, parent)->kids.push_back(s);
+        };
+    };
+    const auto removed = [](const char* parent, const char* id) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->remove_subtree(byId(body, id)));
+            auto& list = specOf(kids, parent)->kids;
+            list.erase(std::remove_if(list.begin(), list.end(), [&](const Spec& s) {
+                auto found = s.attrs.find("id");
+                return found != s.attrs.end() && found->second == id;
+            }), list.end());
+        };
+    };
+    const auto both = [](Change a, Change b) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            a(doc, body, kids);
+            b(doc, body, kids);
+        };
+    };
+    // .w > .o, with `inO` under .o and `afterO` after it.
+    const auto tree = [](Kids inO, Kids afterO = {}) {
+        Kids w{el("div", "", {{"class", "o"}, {"id", "o"}}, std::move(inO))};
+        for (auto& e : afterO) w.push_back(e);
+        return Kids{el("div", "", {{"class", "w"}, {"id", "w"}}, w)};
+    };
+    const auto P = [](const char* tag, const char* id, const char* cls = "") {
+        litehtml::string_map a{{"id", id}};
+        if (*cls) a["class"] = cls;
+        return el(tag, "x", a);
+    };
+    const Spec n = P("p", "n");
+    // A child inserted, removed or moved under the owner.
+    same("S1 a p into an empty owner, its ::after against :first-child", ".o::after{content:'a'} div > :first-child{color:#c00}",
+         tree({}), atEnd("o", n));
+    same("S2 the owner's only p removed, its ::before against :last-child",
+         ".o::before{content:'b'} div > :last-child{color:#c00}", tree({P("p", "x")}), removed("o", "x"));
+    same("S3 the owner's only p removed, its ::after against :only-child",
+         ".o::after{content:'a'} div > :only-child{color:#c00}", tree({P("p", "x")}), removed("o", "x"));
+    same("S4 a p appended after a span, the ::after against p + *", ".o::after{content:'a'} div > p + *{color:#c00}",
+         tree({P("span", "x")}), atEnd("o", n));
+    same("S5 a p appended, the ::after against :nth-child(2)", ".o::after{content:'a'} div > :nth-child(2){color:#c00}",
+         tree({P("p", "x")}), atEnd("o", n));
+    same("S9 a p into an empty owner, a block ::after against :first-child's margin",
+         ".o::after{content:'a';display:block} div > :first-child{margin-top:3px}", tree({}), atEnd("o", n));
+    same("S12 [p, span] reordered to [span, p], the ::after against p + *", ".o::after{content:'a'} div > p + *{color:#c00}",
+         tree({P("p", "x0"), P("span", "x1")}), [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+             CHECK(doc->move_children(byId(body, "o"), {byId(body, "x1"), byId(body, "x0")}));
+             auto& list = specOf(kids, "o")->kids;
+             std::swap(list[0], list[1]);
+         });
+    // Edit 88's flip reaches the parent's ::after.
+    same("E1 .o no longer :empty, .w's ::after against .o:not(:empty) + *",
+         ".w::after{content:'a'} .o:not(:empty) + *{color:#00c}", tree({}), atEnd("o", n));
+    same("E2 .o :empty again, .w's ::after against .o:empty ~ *", ".w::after{content:'a'} .o:empty ~ *{color:#00c}",
+         tree({P("p", "x")}), removed("o", "x"));
+    // The bound: 1,000 <p> under the owner, one appended.
+    {
+        const char* sheet = ".o::after{content:'a'} div > :nth-child(1001){color:#c00}";
+        Kids ps;
+        for (int i = 0; i < 1000; i++) ps.push_back(P("p", ("x" + std::to_string(i)).c_str()));
+        Kids kids{el("div", "", {{"class", "o"}, {"id", "o"}}, ps)};
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        const uint64_t before = doc->replacement_steps();
+        atEnd("o", n)(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, "B1 a p appended to 1,000, the ::after against :nth-child(1001)");
+        const uint64_t steps = doc->replacement_steps() - before;
+        if (steps >= 16000) std::printf("  a p appended to 1,000 under an ::after: %llu steps\n", (unsigned long long)steps);
+        CHECK(steps < 16000);
+    }
+    // Guards: a ::after that :first-of-type always matches; the owner moved by an insertion before it (edit 90's walk
+    // matches it); a real next sibling; no rule for a <div> parent (the gate is false).
+    same("S7 a p into an empty owner, its ::after against :first-of-type",
+         ".o::after{content:'a'} div > :first-of-type{color:#c00}", tree({}), atEnd("o", n));
+    same("S8 a b before the owner p.k, its ::after against p:first-child > *",
+         ".k::after{content:'a'} div > p:first-child > *{color:#c00}", tree({P("p", "x", "k")}),
+         [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+             Spec b = el("b", "x", {{"id", "b"}});
+             CHECK(doc->insert_subtree(byId(body, "o"), 0, build(doc, b)));
+             auto& list = specOf(kids, "o")->kids;
+             list.insert(list.begin(), b);
+         });
+    same("E3 .o no longer :empty, a real next sibling against .o:not(:empty) + *", ".o:not(:empty) + *{color:#00c}",
+         tree({}, {P("p", "y")}), atEnd("o", n));
+    same("S13 a p into an empty div owner, section > :first-child", ".o::after{content:'a'} section > :first-child{color:#c00}",
+         tree({}), atEnd("o", n));
+    // Review Focus 1: edit 88 brings the ::after and matches the owner; the structure step skips it.
+    same("RF1 a p into an empty owner whose :not(:empty)::after comes",
+         ".o:not(:empty)::after{content:'a'} div > :first-child{color:#c00} div > :last-child{padding-left:1px}", tree({}),
+         atEnd("o", n));
+    // Review Focus 2: the owner taken out later in the session.
+    same("RF2 a p into the owner, then .w removed", ".o::after{content:'a'} div > :first-child{color:#c00}", tree({}),
+         both(atEnd("o", n), [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+             CHECK(doc->remove_subtree(byId(body, "w")));
+             kids.clear();
+         }));
+    // Review Focus 3: a fresh owner, its child inserted in the same session.
+    same("RF3 a fresh owner, then a p into it", ".o::after{content:'a'} div > :first-child{color:#c00}", tree({}),
+         both(atEnd("w", el("div", "", {{"class", "o"}, {"id", "f"}})), atEnd("f", n)));
+    // Review Focus 4 and 5: a counted owner; a var() reader.
+    same("RF4 a p into an empty counted owner", ".o{counter-increment:c} .o::after{content:counter(c)} div > :first-child{color:#c00}",
+         tree({}), atEnd("o", n));
+    same("RF5 a p into an empty owner whose ::after reads var()",
+         ".w{--c:'v'} .o::after{content:var(--c)} div > :first-child{color:#c00}", tree({}), atEnd("o", n));
+    // A sibling combinator inside :is(), :where() or :not() in the subject reads the place too.
+    same("G1 a p appended after a span, the ::after against div > :is(span + *)",
+         ".o::after{content:'a'} div > :is(span + *){color:#c00}", tree({P("span", "x")}), atEnd("o", n));
+    same("G2 a p appended after a span, the ::after against div > :where(span + *)",
+         ".o::after{content:'a'} div > :where(span + *){color:#c00}", tree({P("span", "x")}), atEnd("o", n));
+    same("G3 a p appended after a span, the ::after against .o > :not(span + *)",
+         ".o::after{content:'a'} .o > :not(span + *){color:#c00}", tree({P("span", "x")}), atEnd("o", n));
+    same("G4 a p into an empty owner, its ::after against .o > :is(p ~ *)", ".o::after{content:'a'} .o > :is(p ~ *){color:#c00}",
+         tree({}), atEnd("o", n));
+    same("J4 .o no longer :empty, .w's ::after against :is(.o:not(:empty) + *)",
+         ".w::after{content:'a'} :is(.o:not(:empty) + *){color:#00c}", tree({}), atEnd("o", n));
+    // The owner edit 88's walk takes, its ::after unchanged, is still walked whole by edit 90's reach when its own
+    // parent's children changed too: its span leaves div:first-child's reach.
+    same("an owner edit 88's walk takes, its parent's children changed: its subtree walked",
+         ".w::after{content:'a'} .o:empty{padding:1px} .q + *{color:#00c} div > div:first-child span{color:#c00}",
+         Kids{el("div", "", {{"id", "g"}},
+                 {el("div", "", {{"class", "w"}, {"id", "w"}},
+                     {el("p", "", {{"class", "a"}, {"id", "a"}}, {el("span", "s", {{"id", "s"}})}),
+                      el("div", "", {{"class", "o"}, {"id", "o"}})}),
+                  el("div", "b", {{"id", "b"}})})},
+         both(atEnd("o", n), [](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+             Spec i = el("i", "i", {{"id", "i"}});
+             CHECK(doc->insert_subtree(byId(body, "g"), 0, build(doc, i)));
+             auto& list = specOf(kids, "g")->kids;
+             list.insert(list.begin(), i);
+         }));
+}
+
+// Edit 125: an attribute's or a pseudo-class's reach compares each candidate's ::before and ::after with it (a rule
+// matching them as elements: .w.on > div > *, p:hover + *), so an owner whose own match is unchanged is matched again when
+// its generated content's is not; a sibling rule's reach takes the parent of a ::before or an ::after. Each equal to a
+// build.
+static void testAReachComparesGeneratedContent() {
+    using Kids = std::vector<Spec>;
+    using Change = std::function<void(const litehtml::document::ptr&, const element::ptr&, Kids&)>;
+    const auto same = [](const char* what, const char* sheet, Kids kids, const Change& change) {
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        change(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, what);
+    };
+    const auto classOf = [](const char* id, const char* cls) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_element_attribute(byId(body, id), "class", cls));
+            specOf(kids, id)->attrs["class"] = cls;
+        };
+    };
+    const auto hover = [](const char* id) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_pseudo_classes({{byId(body, id), {{litehtml::_hover_, true}}}}));
+            specOf(kids, id)->hover = true;
+        };
+    };
+    const auto dataX = [](const char* id) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_element_attribute(byId(body, id), "data-x", "1"));
+            specOf(kids, id)->attrs["data-x"] = "1";
+        };
+    };
+    // .w > .o, with `inO` under .o.
+    const auto tree = [](Kids inO) {
+        return Kids{el("div", "", {{"class", "w"}, {"id", "w"}}, {el("div", "", {{"class", "o"}, {"id", "o"}}, std::move(inO))})};
+    };
+    const auto P = [](const char* tag, const char* id, const char* cls = "") {
+        litehtml::string_map a{{"id", id}};
+        if (*cls) a["class"] = cls;
+        return el(tag, "x", a);
+    };
+    // An ancestor's class or hover, or a class on the owner's sibling, reaching the owner's ::after.
+    same("R1 a class on .w, .w.on > div > *:first-of-type", ".o::after{content:'a'} .w.on > div > *:first-of-type{color:#00c}",
+         tree({P("b", "x0"), P("b", "x1")}), classOf("w", "w on"));
+    same("R2 a class on .w, .w.on .o > *", ".o::after{content:'a'} .w.on .o > *{color:#00c}", tree({P("p", "x")}),
+         classOf("w", "w on"));
+    same("R3 hover on the owner, div:hover > *", ".o::after{content:'a'} div:hover > *{color:#00c}", tree({P("p", "x")}),
+         hover("o"));
+    same("R4 hover on .w, .w:hover > div > *", ".o::after{content:'a'} .w:hover > div > *{color:#00c}", tree({P("p", "x")}),
+         hover("w"));
+    same("R6 a class on an outer .t, .t.on > div > div > *", ".o::after{content:'a'} .t.on > div > div > *{color:#00c}",
+         Kids{el("div", "", {{"class", "t"}, {"id", "t"}}, tree({P("p", "x")}))}, classOf("t", "t on"));
+    same("R9 a class on the owner's sibling, .a.on + div > *", ".o::after{content:'a'} .a.on + div > *{color:#00c}",
+         Kids{el("div", "", {{"class", "w"}, {"id", "w"}},
+                 {el("div", "", {{"class", "a"}, {"id", "a"}}), el("div", "", {{"class", "o"}, {"id", "o"}}, {P("p", "x")})})},
+         classOf("a", "a on"));
+    same("R10 a class on .w, .w.on > div > :last-child{display:block}",
+         ".o::after{content:'a'} .w.on > div > :last-child{display:block}", tree({P("span", "x")}), classOf("w", "w on"));
+    // A sibling rule's reach from a real child to the ::after.
+    same("R12 a class on the owner's p, .a.on ~ *", ".o::after{content:'a'} .a.on ~ *{color:#00c}", tree({P("p", "x", "a")}),
+         classOf("x", "a on"));
+    same("R13 hover on the owner's p, p:hover + *", ".o::after{content:'a'} p:hover + *{color:#00c}", tree({P("p", "x")}),
+         hover("x"));
+    same("R15 a class on the owner's p, .on + * beside a ::before", ".o::before{content:'b'} .o::after{content:'a'} .on + *{color:#00c}",
+         tree({P("p", "x")}), classOf("x", "on"));
+    // The bound: 1,000 owners under .w, a class on .w.
+    {
+        const char* sheet = ".o::after{content:'a'} .w.on > div > *:last-child{color:#00c}";
+        Kids owners;
+        for (int i = 0; i < 1000; i++)
+            owners.push_back(el("div", "", {{"class", "o"}, {"id", ("o" + std::to_string(i)).c_str()}},
+                                {P("p", ("x" + std::to_string(i)).c_str())}));
+        Kids kids{el("div", "", {{"class", "w"}, {"id", "w"}}, owners)};
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        const uint64_t before = doc->replacement_steps();
+        classOf("w", "w on")(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, "B2 a class on .w over 1,000 owners, .w.on > div > *:last-child");
+        const uint64_t steps = doc->replacement_steps() - before;
+        if (steps >= 64000) std::printf("  a class over 1,000 owners with an ::after: %llu steps\n", (unsigned long long)steps);
+        CHECK(steps < 64000);
+    }
+    // Guards: an attribute or a class on the owner itself (recorded, matched whatever its match); no generated content;
+    // the owner's own match changes; :nth-child(2 of .on).
+    same("R5 data-x on the owner, [data-x] > *", ".o::after{content:'a'} [data-x] > *{color:#00c}", tree({P("p", "x")}),
+         dataX("o"));
+    same("R7 a class on .w, no generated content", ".w.on > div > *:first-of-type{color:#00c}", tree({P("b", "x0"), P("b", "x1")}),
+         classOf("w", "w on"));
+    same("R8 a class on the owner, .o.on > *", ".o::after{content:'a'} .o.on > *{color:#00c}", tree({P("p", "x")}),
+         classOf("o", "o on"));
+    same("R11 a class on .w bringing the owner's ::before", ".w.on .o::before{content:'b'} .w > div > *:first-child{color:#00c}",
+         tree({P("p", "x")}), classOf("w", "w on"));
+    same("R14 a class on the owner's p, :nth-child(2 of .on)", ".o::after{content:'a'} .o > :nth-child(2 of .on){color:#00c}",
+         tree({P("p", "x", "a")}), classOf("x", "on"));
+}
+
+// Edit 126: set_element_attributes matches the element at once, with the other elements' attributes of that moment; the
+// commit compares the reach under two states only (every recorded element's attributes before the session and after
+// it). An element set before a later change whose names reach others is matched again at the commit, with the final
+// attributes: a change that nets to nothing (.w toggled) has no reach, and a rule reading two changed elements can answer
+// otherwise in between. Each equal to a build.
+static void testAMatchAtTheSetIsMadeAgainAfterALaterChange() {
+    using Kids = std::vector<Spec>;
+    using Change = std::function<void(const litehtml::document::ptr&, const element::ptr&, Kids&)>;
+    const auto same = [](const char* what, const char* sheet, Kids kids, const Change& change) {
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        change(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, what);
+    };
+    const auto seq = [](std::vector<Change> changes) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            for (const auto& change : changes) change(doc, body, kids);
+        };
+    };
+    const auto cls = [](const char* id, const char* value) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_element_attribute(byId(body, id), "class", value));
+            specOf(kids, id)->attrs["class"] = value;
+        };
+    };
+    const auto hover = [](const char* id) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_pseudo_classes({{byId(body, id), {{litehtml::_hover_, true}}}}));
+            specOf(kids, id)->hover = true;
+        };
+    };
+    const auto removed = [](const char* parent, const char* id) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->remove_subtree(byId(body, id)));
+            auto& list = specOf(kids, parent)->kids;
+            list.erase(std::remove_if(list.begin(), list.end(), [&](const Spec& s) {
+                auto found = s.attrs.find("id");
+                return found != s.attrs.end() && found->second == id;
+            }), list.end());
+        };
+    };
+    const auto P = [](const char* tag, const char* id, const char* klass = "") {
+        litehtml::string_map a{{"id", id}};
+        if (*klass) a["class"] = klass;
+        return el(tag, "x", a);
+    };
+    // .a > .b > <x>
+    const auto abx = [](Spec x) {
+        return Kids{el("div", "", {{"class", "a"}, {"id", "a"}}, {el("div", "", {{"class", "b"}, {"id", "b"}}, {x})})};
+    };
+    const Spec px = P("p", "x");
+    const Change aXb = seq({cls("a", "a on"), cls("x", "k"), cls("b", "b on")});
+    // Failing cases.
+    same("A1 .w on, x k, .w off: the toggle nets to nothing", ".w.on .k::after{content:'o'}",
+         Kids{el("div", "", {{"class", "w"}, {"id", "w"}}, {el("div", "", {{"class", "o"}, {"id", "o"}}, {P("p", "x", "e")})})},
+         seq({cls("w", "w on"), cls("x", "k"), cls("w", "w")}));
+    same("A2 a on, x k, b on (a script's order)", ".a.on > .b:not(.on) .k{color:#c00}", abx(px), aXb);
+    same("A3 a on, x k, b on, an ::after", ".a.on > .b:not(.on) .k::after{content:'o'}", abx(px), aXb);
+    same("A10 .w off, x k e, .w on", ".e::after{content:'a'} .w.on > div > p:first-of-type{padding-left:2px}",
+         Kids{el("div", "", {{"class", "w on"}, {"id", "w"}}, {el("div", "", {{"id", "d"}}, {P("p", "x"), P("span", "y")})})},
+         seq({cls("w", "w"), cls("x", "k e"), cls("w", "w on")}));
+    same("RF1 x set before and after a's change, b after both", ".a.on > .b:not(.on) .k{color:#c00} .k.j{font-weight:bold}",
+         abx(px), seq({cls("x", "k"), cls("a", "a on"), cls("x", "k j"), cls("b", "b on")}));
+    // The bound: 1,000 <p> set, then an ancestor class no item rule reads.
+    {
+        const char* sheet = ".k{color:#c00} .w.on > div{padding-left:1px}";
+        Kids owners;
+        for (int i = 0; i < 1000; i++)
+            owners.push_back(el("div", "", {{"class", "o"}, {"id", ("o" + std::to_string(i)).c_str()}},
+                                {P("p", ("x" + std::to_string(i)).c_str())}));
+        Kids kids{el("div", "", {{"class", "w"}, {"id", "w"}}, owners)};
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        const uint64_t before = doc->replacement_steps();
+        for (int i = 0; i < 1000; i++) cls(("x" + std::to_string(i)).c_str(), "k")(doc, body, kids);
+        cls("w", "w on")(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, "1,000 <p> set, then an ancestor class");
+        const uint64_t steps = doc->replacement_steps() - before;
+        if (steps >= 20000) std::printf("  1,000 <p> set, then an ancestor class: %llu steps\n", (unsigned long long)steps);
+        CHECK(steps < 20000);
+    }
+    // Guards: x set first or last; x's own change reaching others; x removed later; a sibling chain; a hover between;
+    // x's match making its ::before go or come under a positional rule on its children.
+    same("A4 x k, a on, b on", ".a.on > .b:not(.on) .k{color:#c00}", abx(px),
+         seq({cls("x", "k"), cls("a", "a on"), cls("b", "b on")}));
+    same("A5 a on, b on, x k", ".a.on > .b:not(.on) .k{color:#c00}", abx(px),
+         seq({cls("a", "a on"), cls("b", "b on"), cls("x", "k")}));
+    same("A6 x's own change reaching others", ".a.on > .b:not(.on) .k{color:#c00} .k > i{color:#00c}", abx(px), aXb);
+    same("A7 x removed later", ".a.on > .b:not(.on) .k{color:#c00}", abx(px), seq({aXb, removed("b", "x")}));
+    same("A8 a sibling chain", ".a.on ~ .b:not(.on) ~ .k{color:#c00}",
+         Kids{el("p", "a", {{"class", "a"}, {"id", "a"}}), el("p", "b", {{"class", "b"}, {"id", "b"}}), P("p", "x")}, aXb);
+    same("A9 a hover between x and b", ".a.on > .b:not(.on) .k{color:#c00} p:hover{color:#00c}", abx(px),
+         seq({cls("a", "a on"), cls("x", "k"), hover("x"), cls("b", "b on")}));
+    const Spec dx = el("div", "", {{"id", "x"}}, {el("span", "s", {{"id", "s"}})});
+    same("RF2 x's ::before goes", ".a.on > .b:not(.on) .k::before{content:'b'} .k > :first-child{color:#c00}", abx(dx), aXb);
+    same("RF2b x's ::before comes", ".a.on > .b.on .k::before{content:'b'} .k > :first-child{color:#c00}", abx(dx), aXb);
+    // Review Focus 3: a sheet change in the same session.
+    {
+        const std::string sheet = ".a.on > .b:not(.on) .k{color:#c00}";
+        const std::string next = sheet + " p{margin:1px}";
+        Kids kids = abx(px);
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet.c_str(), kids, body);
+        std::vector<element::ptr> made;
+        CHECK(doc->replace_style_text(childAt(childAt(doc->root(), 0), 0), next, made));
+        aXb(doc, body, kids);
+        structureMatchesFresh(c, doc, next.c_str(), kids, "RF3 a, x, b beside a sheet change");
+    }
+}
+
+// Edit 127: the commit styles the subtrees the session inserted after the attribute reach (edit 18), and a pseudo-class
+// flip matches its reach at once: a reach taking an inserted subtree matched it unstyled, with no ::before on its root
+// yet, so a rule positional in its subject answered as if its first real child were first, and the styling then
+// recorded its rules again. rematch_reach leaves such a subtree to its styling. Each equal to a build.
+static void testAReachLeavesAFreshSubtreeToItsStyling() {
+    using Kids = std::vector<Spec>;
+    using Change = std::function<void(const litehtml::document::ptr&, const element::ptr&, Kids&)>;
+    const auto same = [](const char* what, const char* sheet, Kids kids, const Change& change) {
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        change(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, what);
+    };
+    const auto seq = [](std::vector<Change> changes) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            for (const auto& change : changes) change(doc, body, kids);
+        };
+    };
+    const auto cls = [](const char* id, const char* value) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_element_attribute(byId(body, id), "class", value));
+            specOf(kids, id)->attrs["class"] = value;
+        };
+    };
+    const auto hover = [](const char* id) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_pseudo_classes({{byId(body, id), {{litehtml::_hover_, true}}}}));
+            specOf(kids, id)->hover = true;
+        };
+    };
+    const auto into = [](const char* parent, size_t at, Spec s) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->insert_subtree(byId(body, parent), at, build(doc, s)));
+            auto& list = specOf(kids, parent)->kids;
+            list.insert(list.begin() + long(at), s);
+        };
+    };
+    const auto removed = [](const char* parent, const char* id) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->remove_subtree(byId(body, id)));
+            auto& list = specOf(kids, parent)->kids;
+            list.erase(std::remove_if(list.begin(), list.end(), [&](const Spec& s) {
+                auto found = s.attrs.find("id");
+                return found != s.attrs.end() && found->second == id;
+            }), list.end());
+        };
+    };
+    // .w > .o, and a div.v > [span, p] inserted as .w's first child.
+    const auto tree = [] {
+        return Kids{el("div", "", {{"class", "w"}, {"id", "w"}}, {el("div", "", {{"class", "o"}, {"id", "o"}})})};
+    };
+    const Spec v = el("div", "", {{"class", "v"}, {"id", "n"}}, {el("span", "s", {{"id", "s"}}), el("p", "p", {{"id", "q"}})});
+    const char* const plain = ".v::before{content:'v'} .w.on > div > :first-child{color:#0c0}";
+    // Failing cases.
+    same("B1 a var() ::before, the insert then .w on",
+         ".w{--c:none} .w.on{--c:'v'} .v::before{content:var(--c)} .w.on > div > :first-child{color:#0c0}", tree(),
+         seq({into("w", 0, v), cls("w", "w on")}));
+    same("B2 a ::before, the insert then .w on", plain, tree(), seq({into("w", 0, v), cls("w", "w on")}));
+    same("B4 .w on, then the insert", plain, tree(), seq({cls("w", "w on"), into("w", 0, v)}));
+    same("B5 the insert, then a hover on .w", ".v::before{content:'v'} .w:hover > div > :first-child{color:#0c0}", tree(),
+         seq({into("w", 0, v), hover("w")}));
+    same("B6 the insert, .w on, then a hover elsewhere", ".v::before{content:'v'} .w.on > div > :first-child{color:#0c0} p:hover{color:#00c}",
+         tree(), seq({into("w", 0, v), cls("w", "w on"), hover("o")}));
+    // The bound: 1,000 owners beside the inserted subtree.
+    {
+        Kids owners;
+        for (int i = 0; i < 1000; i++)
+            owners.push_back(el("div", "", {{"class", "o"}, {"id", ("o" + std::to_string(i)).c_str()}},
+                                {el("p", "x", {{"id", ("x" + std::to_string(i)).c_str()}})}));
+        Kids kids{el("div", "", {{"class", "w"}, {"id", "w"}}, owners)};
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, plain, kids, body);
+        const uint64_t replacement = doc->replacement_steps(), predicate = doc->predicate_steps();
+        seq({into("w", 0, v), cls("w", "w on")})(doc, body, kids);
+        structureMatchesFresh(c, doc, plain, kids, "a subtree inserted beside 1,000 owners, .w on");
+        const uint64_t r = doc->replacement_steps() - replacement, p = doc->predicate_steps() - predicate;
+        if (r >= 30000 || p >= 8000)
+            std::printf("  a subtree inserted beside 1,000 owners: %llu replacement, %llu predicate steps\n",
+                        (unsigned long long)r, (unsigned long long)p);
+        CHECK(r < 30000);
+        CHECK(p < 8000);
+    }
+    // Guards: no generated content; the subtree removed again; the reach matching its parent, whose ::before comes.
+    same("B3 no generated content", ".w.on span{color:#0c0}", tree(), seq({into("w", 0, v), cls("w", "w on")}));
+    same("RF4 the subtree removed again", plain, tree(), seq({into("w", 0, v), cls("w", "w on"), removed("w", "n")}));
+    same("RF5 its parent's ::before comes with the reach", ".w.on > div::before{content:'b'} .w.on > div > :first-child{color:#0c0}",
+         tree(), seq({into("o", 0, el("div", "", {{"id", "n"}}, {el("span", "s", {{"id", "s"}})})), cls("w", "w on")}));
+}
+
+// Edits 126, 127 (the review): an <input> matched again by a reach (its own value or class set before a later reaching
+// change, or a reach over it) makes its lh-* parts once: rematch_reach removes the old ones first, as
+// set_element_attributes does (parse_attributes would not see them with the children swapped out), and matches it
+// unchecked. Each equal to a build.
+static void testARematchedInputMakesItsPartsOnce() {
+    using Kids = std::vector<Spec>;
+    using Change = std::function<void(const litehtml::document::ptr&, const element::ptr&, Kids&)>;
+    const auto same = [](const char* what, const char* sheet, const Change& change) {
+        Kids kids{el("div", "", {{"class", "w"}, {"id", "w"}},
+                     {el("div", "", {{"id", "d"}}, {el("input", "", {{"id", "x"}, {"value", "a"}})})})};
+        PaintContainer c;
+        element::ptr body;
+        auto doc = structureDocument(c, sheet, kids, body);
+        change(doc, body, kids);
+        structureMatchesFresh(c, doc, sheet, kids, what);
+    };
+    const auto attr = [](const char* id, const char* name, const char* value) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            CHECK(doc->set_element_attribute(byId(body, id), name, value));
+            specOf(kids, id)->attrs[name] = value;
+        };
+    };
+    const auto seq = [](std::vector<Change> changes) -> Change {
+        return [=](const litehtml::document::ptr& doc, const element::ptr& body, Kids& kids) {
+            for (const auto& change : changes) change(doc, body, kids);
+        };
+    };
+    same("G1 the input's value set, then .w on", ".w.on > div{padding-left:1px}",
+         seq({attr("x", "value", "b"), attr("w", "class", "w on")}));
+    same("G2 the input's class set, then .w on", ".w.on > div{padding-left:1px} .k{color:#c00}",
+         seq({attr("x", "class", "k"), attr("w", "class", "w on")}));
+    same("G3 a reach over the input", ".w.on input{color:#c00}", attr("w", "class", "w on"));
+    // Guard: the value set, no reaching change.
+    same("G4 the input's value set alone", ".w > div{padding-left:1px}", attr("x", "value", "b"));
 }
 
 // Edit 115: a match whose second content rule hits the text-piece cap and whose first rule's content its element then
@@ -10043,6 +11181,8 @@ int main() {
     testABoxPropertyRestyledToTheSameBoxKeepsTheTree();
     testAChangedPseudoElementLinksAlone();
     testACountedPrintWaitsForTheRun();
+    testPositionsFollowGeneratedContent();
+    testARemovedElementChargesNoStyleBytes();
     testATableRestyleKeepsItsTree();
     testACornerRadiusKeepsTheTree();
     testADeclarersCustomPropertyKeepsTheTree();
@@ -10051,6 +11191,14 @@ int main() {
     testMoveRefusals();
     testAReorderAtTheGeneratedCapsCutsInABuildsOrder();
     testAPseudoElementRemadeAtTheCapIsReplayed();
+    testWhatTheSessionRemovedIsNoSeed();
+    testAMatchInPlaceCountsTheChildrenSetAside();
+    testAFreshSubtreeMovedInTheCommitIsMatchedAgain();
+    testAnOwnerWhoseChildrenChangeMatchesItsGeneratedContent();
+    testAReachComparesGeneratedContent();
+    testAMatchAtTheSetIsMadeAgainAfterALaterChange();
+    testAReachLeavesAFreshSubtreeToItsStyling();
+    testARematchedInputMakesItsPartsOnce();
     testAContentRuleCutInAMatchReplays();
     testGrownContentCutAtACapReplays();
     testReorderWalksAreLinear();

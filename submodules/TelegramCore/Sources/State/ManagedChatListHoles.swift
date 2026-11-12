@@ -144,8 +144,17 @@ func forumTopicListRetryDelay(failures: Int) -> Double {
 /// One topic-list page, written; a failed one is asked again after `forumTopicListRetryDelay` while its entry is shown
 /// (disposing it ends the retries). A failure ended it for good while the entry stayed tracked, so the list stopped at
 /// that page until the view closed (M5c's L-3).
-private func fillForumTopicListHole(network: Network, postbox: Postbox, accountPeerId: PeerId, entry: ForumTopicListHolesEntry, failures: Int) -> Signal<Never, NoError> {
-    return (_internal_requestMessageHistoryThreads(accountPeerId: accountPeerId, postbox: postbox, network: network, peerId: entry.peerId, query: nil, offsetIndex: entry.index, limit: 100)
+private func fillForumTopicListHole(network: Network, postbox: Postbox, accountPeerId: PeerId, entry: ForumTopicListHolesEntry) -> Signal<Never, NoError> {
+    // The counter changes noted before each attempt's request goes out: a topic key changed since takes nothing from the
+    // page.
+    let counterMark = Atomic<Int64?>(value: nil)
+    let page: Signal<Never, LoadMessageHistoryThreadsError> = (postbox.transaction { transaction -> Void in
+        let _ = counterMark.swap(transaction.messageCounterChangeMark())
+    }
+    |> castError(LoadMessageHistoryThreadsError.self)
+    |> mapToSignal { _ -> Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> in
+        return _internal_requestMessageHistoryThreads(accountPeerId: accountPeerId, postbox: postbox, network: network, peerId: entry.peerId, query: nil, offsetIndex: entry.index, limit: 100)
+    })
     |> mapToSignal { result -> Signal<Never, LoadMessageHistoryThreadsError> in
         // The stories the page's top messages show are resolved before it is written, as a history fill's are: one no
         // longer live (nothing else stores it) stayed unresolved until something else asked (the truth server's stories
@@ -158,19 +167,18 @@ private func fillForumTopicListHole(network: Network, postbox: Postbox, accountP
         }
         |> mapToSignal { result -> Signal<Void, NoError> in
             return postbox.transaction { transaction in
-                return applyLoadMessageHistoryThreadsResults(accountPeerId: accountPeerId, transaction: transaction, results: [result])
+                return applyLoadMessageHistoryThreadsResults(accountPeerId: accountPeerId, transaction: transaction, results: [result], counterWrite: .page, counterMark: counterMark.with { $0 })
             }
         })
         |> castError(LoadMessageHistoryThreadsError.self)
         |> ignoreValues
+    }
+    return retryingOnError(page, retryDelay: { _, failures in
+        return forumTopicListRetryDelay(failures: failures)
     })
     |> `catch` { _ -> Signal<Never, NoError> in
-        let failures = failures + 1
-        return Signal<Void, NoError>.single(Void())
-        |> delay(forumTopicListRetryDelay(failures: failures), queue: Queue.concurrentDefaultQueue())
-        |> mapToSignal { _ -> Signal<Never, NoError> in
-            return fillForumTopicListHole(network: network, postbox: postbox, accountPeerId: accountPeerId, entry: entry, failures: failures)
-        }
+        // Unreachable: every failure is asked again.
+        return .complete()
     }
 }
 
@@ -198,7 +206,7 @@ func managedForumTopicListHoles(network: Network, postbox: Postbox, accountPeerI
             }
             
             for (entry, disposable) in added {
-                disposable.set(fillForumTopicListHole(network: network, postbox: postbox, accountPeerId: accountPeerId, entry: entry, failures: 0).start())
+                disposable.set(fillForumTopicListHole(network: network, postbox: postbox, accountPeerId: accountPeerId, entry: entry).start())
             }
         })
         

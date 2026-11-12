@@ -33,13 +33,13 @@ final class ChatListFilterPredicateTests: XCTestCase {
         let predicate = chatListFilterPredicate(filter: data, accountPeerId: self.accountPeerId)
         let peer = self.user(self.accountPeerId)._asPeer()
         return [false, true].map { isContact in
-            return predicate.includes(peer: peer, groupId: .root, isRemovedFromTotalUnreadCount: isMuted, isUnread: isUnread, isContact: isContact, messageTagSummaryResult: nil)
+            return predicate.includes(peer: peer, groupId: .root, isRemovedFromTotalUnreadCount: isMuted, isUnread: isUnread, isContact: isContact, messageCounterResult: nil)
         }
     }
 
     private func showsUser(_ data: ChatListFilterData, _ peerId: EnginePeer.Id, isContact: Bool) -> Bool {
         let predicate = chatListFilterPredicate(filter: data, accountPeerId: self.accountPeerId)
-        return predicate.includes(peer: self.user(peerId)._asPeer(), groupId: .root, isRemovedFromTotalUnreadCount: false, isUnread: true, isContact: isContact, messageTagSummaryResult: nil)
+        return predicate.includes(peer: self.user(peerId)._asPeer(), groupId: .root, isRemovedFromTotalUnreadCount: false, isUnread: true, isContact: isContact, messageCounterResult: nil)
     }
 
     // MARK: - Chat types

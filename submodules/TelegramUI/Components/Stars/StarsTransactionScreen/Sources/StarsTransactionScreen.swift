@@ -1714,6 +1714,11 @@ private final class StarsTransactionSheetContent: CombinedComponent {
             )
             
             let effectiveBottomInset: CGFloat = environment.metrics.isTablet ? 0.0 : environment.safeInsets.bottom
+            if buttonText != nil {
+                // Below the bottom button: the concentric inset (30pt on phones without a bottom safe area).
+                let buttonBottomInset: CGFloat = environment.metrics.isTablet ? 12.0 : ContainerViewLayout.concentricInsets(bottomInset: environment.safeInsets.bottom, innerDiameter: 52.0, sideInset: 30.0).bottom
+                return CGSize(width: context.availableSize.width, height: originY - 7.0 + buttonBottomInset)
+            }
             return CGSize(width: context.availableSize.width, height: originY + 5.0 + effectiveBottomInset)
         }
     }

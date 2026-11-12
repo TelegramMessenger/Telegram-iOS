@@ -1174,6 +1174,22 @@ private func loadCountryCodes() -> [Country] {
     return result
 }
 
+private func tonConnectFailureText(_ failure: TonConnectFailure, strings: PresentationStrings) -> String {
+    switch failure {
+    case .unavailable: return strings.Wallet_TonConnect_Error_Unavailable
+    case .invalidLink: return strings.Wallet_TonConnect_Error_InvalidLink
+    case .conflictingLink: return strings.Wallet_TonConnect_Error_ConflictingLink
+    case .invalidManifest: return strings.Wallet_TonConnect_Error_InvalidManifest
+    case .wrongNetwork: return strings.Wallet_TonConnect_Error_WrongNetwork
+    case .bridgeUnavailable: return strings.Wallet_TonConnect_Error_BridgeUnavailable
+    case .outcomeUnknown: return strings.Wallet_TonConnect_Error_OutcomeUnknown
+    case .keyMismatch: return strings.Wallet_TonConnect_Error_KeyMismatch
+    case .expired: return strings.Wallet_TonConnect_Error_Expired
+    case .handledElsewhere: return strings.Wallet_TonConnect_Error_HandledElsewhere
+    case .insufficientBalance: return strings.Wallet_TonConnect_Error_InsufficientBalance
+    }
+}
+
 private extension AccountContextImpl {
     func dismissWalletTonConnectController() {
         let controller = self.walletTonConnectController
@@ -1211,14 +1227,17 @@ private extension AccountContextImpl {
                     TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {
                         walletContext.closeTonConnectPresentation(id: requestId)
                     }),
-                    TextAlertAction(type: .defaultAction, title: "Retry", action: {
+                    TextAlertAction(type: .defaultAction, title: strings.Wallet_Retry, action: {
                         walletContext.retryTonConnectRequest(id: requestId)
                     })
                 ]
             } else {
-                actions = [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]
+                let diagnosticId = diagnostic.id
+                actions = [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: { [weak self] in
+                    self?.walletContext?.dismissTonConnectDiagnostic(id: diagnosticId)
+                })]
             }
-            let controller = textAlertController(context: self, title: nil, text: diagnostic.failure.message,
+            let controller = textAlertController(context: self, title: nil, text: tonConnectFailureText(diagnostic.failure, strings: strings),
                 actions: actions, dismissOnOutsideTap: diagnostic.requestId == nil)
             self.walletTonConnectDiagnosticController = controller
             self.sharedContext.presentGlobalController(controller, nil)

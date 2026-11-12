@@ -1751,35 +1751,38 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
                                 
                                 let canOpenIn = availableOpenInOptions(context: self.context, item: .url(url: baseUrl)).count > 1
                                 let openText = canOpenIn ? self.presentationData.strings.Conversation_FileOpenIn : self.presentationData.strings.Conversation_LinkDialogOpen
-                                let actionSheet = ActionSheetController(instantPageTheme: self.theme)
-                                actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                                    ActionSheetTextItem(title: displayUrlRevealingLoginPart(baseUrl) ?? baseUrl),
-                                    ActionSheetButtonItem(title: openText, color: .accent, action: { [weak self, weak actionSheet] in
-                                        actionSheet?.dismissAnimated()
-                                        if let strongSelf = self {
-                                            if canOpenIn {
-                                                strongSelf.openUrlIn(url)
-                                            } else {
-                                                strongSelf.openUrl(url)
-                                            }
+                                let presentationData = self.presentationData
+                                var items: [ContextMenuItem] = []
+                                items.append(.action(ContextMenuActionItem(text: displayUrlRevealingLoginPart(baseUrl) ?? baseUrl, textLayout: .multiline, textFont: .small, icon: { _ in return nil }, action: nil as ((ContextMenuActionItem.Action) -> Void)?)))
+                                items.append(.separator)
+                                items.append(.action(ContextMenuActionItem(text: openText, icon: { theme in
+                                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Browser"), color: theme.contextMenu.primaryColor)
+                                }, action: { [weak self] _, f in
+                                    f(.default)
+                                    if let strongSelf = self {
+                                        if canOpenIn {
+                                            strongSelf.openUrlIn(url)
+                                        } else {
+                                            strongSelf.openUrl(url)
                                         }
-                                    }),
-                                    ActionSheetButtonItem(title: self.presentationData.strings.ShareMenu_CopyShareLink, color: .accent, action: { [weak actionSheet] in
-                                        actionSheet?.dismissAnimated()
-                                        UIPasteboard.general.string = baseUrl
-                                    }),
-                                    ActionSheetButtonItem(title: self.presentationData.strings.Conversation_AddToReadingList, color: .accent, action: { [weak actionSheet] in
-                                        actionSheet?.dismissAnimated()
-                                        if let link = URL(string: baseUrl) {
-                                            let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
-                                        }
-                                    })
-                                ]), ActionSheetItemGroup(items: [
-                                    ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                                        actionSheet?.dismissAnimated()
-                                    })
-                                ])])
-                                self.present(actionSheet, nil)
+                                    }
+                                })))
+                                items.append(.action(ContextMenuActionItem(text: presentationData.strings.ShareMenu_CopyShareLink, icon: { theme in
+                                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Copy"), color: theme.contextMenu.primaryColor)
+                                }, action: { _, f in
+                                    f(.default)
+                                    UIPasteboard.general.string = baseUrl
+                                })))
+                                items.append(.action(ContextMenuActionItem(text: presentationData.strings.Conversation_AddToReadingList, icon: { theme in
+                                    return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/ReadingList"), color: theme.contextMenu.primaryColor)
+                                }, action: { _, f in
+                                    f(.default)
+                                    if let link = URL(string: baseUrl) {
+                                        let _ = try? SSReadingList.default()?.addItem(with: link, title: nil, previewText: nil)
+                                    }
+                                })))
+                                let contextController = makeContextController(presentationData: presentationData, source: .location(BrowserInstantPageLinkContextLocationContentSource(location: self.scrollNode.view.convert(location, to: nil))), items: .single(ContextController.Items(content: .list(items))), gesture: nil)
+                                self.presentInGlobalOverlay(contextController)
                             } else if self.textItemAtLocation(location) != nil {
                                 self.beginTextSelection(at: location)
                             }
@@ -2140,5 +2143,17 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
     
     func makeContentSnapshotView() -> UIView? {
         return nil
+    }
+}
+
+private final class BrowserInstantPageLinkContextLocationContentSource: ContextLocationContentSource {
+    private let location: CGPoint
+    
+    init(location: CGPoint) {
+        self.location = location
+    }
+    
+    func transitionInfo() -> ContextControllerLocationViewInfo? {
+        return ContextControllerLocationViewInfo(location: self.location, contentAreaInScreenSpace: mainWindowScreenBounds)
     }
 }

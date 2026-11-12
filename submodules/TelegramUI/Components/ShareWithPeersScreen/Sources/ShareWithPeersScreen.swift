@@ -28,6 +28,7 @@ import BundleIconComponent
 import PromptUI
 import DirectMediaImageCache
 import GlassBarButtonComponent
+import EdgeEffect
 
 final class ShareWithPeersScreenComponent: Component {
     typealias EnvironmentType = ViewControllerComponentContainer.Environment
@@ -322,8 +323,7 @@ final class ShareWithPeersScreenComponent: Component {
         private let scrollContentClippingView: SparseContainerView
         private let scrollContentView: UIView
         
-        private let bottomBackgroundView: BlurredBackgroundView
-        private let bottomSeparatorLayer: SimpleLayer
+        private let bottomEdgeEffectView: EdgeEffectView
         private let actionButton = ComponentView<Empty>()
         
         private let categoryTemplateItem = ComponentView<Empty>()
@@ -435,8 +435,8 @@ final class ShareWithPeersScreenComponent: Component {
             self.navigationSeparatorLayer = SimpleLayer()
             self.textFieldSeparatorLayer = SimpleLayer()
             
-            self.bottomBackgroundView = BlurredBackgroundView(color: .clear, enableBlur: true)
-            self.bottomSeparatorLayer = SimpleLayer()
+            self.bottomEdgeEffectView = EdgeEffectView()
+            self.bottomEdgeEffectView.isUserInteractionEnabled = false
             
             self.scrollView = ScrollView()
             
@@ -483,8 +483,7 @@ final class ShareWithPeersScreenComponent: Component {
             self.navigationContainerView.addSubview(self.navigationBackgroundView)
             self.navigationContainerView.layer.addSublayer(self.navigationSeparatorLayer)
             
-            self.containerView.addSubview(self.bottomBackgroundView)
-            self.containerView.layer.addSublayer(self.bottomSeparatorLayer)
+            self.containerView.addSubview(self.bottomEdgeEffectView)
             
             let dismissPanGesture = UIPanGestureRecognizer(target: self, action: #selector(self.dismissPanGesture(_:)))
             self.containerView.addGestureRecognizer(dismissPanGesture)
@@ -2258,8 +2257,7 @@ final class ShareWithPeersScreenComponent: Component {
             self.scrollContentClippingView.layer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
             self.backgroundView.layer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
             self.navigationContainerView.layer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
-            self.bottomBackgroundView.layer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
-            self.bottomSeparatorLayer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
+            self.bottomEdgeEffectView.layer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
             if let actionButtonView = self.actionButton.view {
                 actionButtonView.layer.animatePosition(from: CGPoint(x: 0.0, y: animateOffset), to: CGPoint(), duration: 0.5, timingFunction: kCAMediaTimingFunctionSpring, additive: true)
             }
@@ -2290,8 +2288,7 @@ final class ShareWithPeersScreenComponent: Component {
             })
             self.backgroundView.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
             self.navigationContainerView.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
-            self.bottomBackgroundView.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
-            self.bottomSeparatorLayer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
+            self.bottomEdgeEffectView.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
             if let actionButtonView = self.actionButton.view {
                 actionButtonView.layer.animatePosition(from: CGPoint(), to: CGPoint(x: 0.0, y: animateOffset), duration: 0.3, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, removeOnCompletion: false, additive: true)
             }
@@ -2489,13 +2486,9 @@ final class ShareWithPeersScreenComponent: Component {
                 if self.hasBlocksStyle {
                     self.navigationBackgroundView.updateColor(color: environment.theme.list.modalBlocksBackgroundColor, transition: .immediate)
                     self.navigationSeparatorLayer.backgroundColor = UIColor.clear.cgColor
-                    self.bottomBackgroundView.updateColor(color: environment.theme.list.modalBlocksBackgroundColor, transition: .immediate)
-                    self.bottomSeparatorLayer.backgroundColor = UIColor.clear.cgColor
                 } else {
                     self.navigationBackgroundView.updateColor(color: environment.theme.rootController.navigationBar.blurredBackgroundColor, transition: .immediate)
                     self.navigationSeparatorLayer.backgroundColor = environment.theme.rootController.navigationBar.separatorColor.cgColor
-                    self.bottomBackgroundView.updateColor(color: environment.theme.rootController.navigationBar.blurredBackgroundColor, transition: .immediate)
-                    self.bottomSeparatorLayer.backgroundColor = environment.theme.rootController.navigationBar.separatorColor.cgColor
                 }
                 
                 self.textFieldSeparatorLayer.backgroundColor = environment.theme.rootController.navigationBar.separatorColor.cgColor
@@ -3286,9 +3279,11 @@ final class ShareWithPeersScreenComponent: Component {
                 }
                 
                 bottomPanelInset = 8.0
-                transition.setFrame(view: self.bottomBackgroundView, frame: CGRect(origin: CGPoint(x: containerSideInset, y: availableSize.height - bottomPanelHeight - 8.0), size: CGSize(width: containerWidth, height: bottomPanelHeight + bottomPanelInset)))
-                self.bottomBackgroundView.update(size: self.bottomBackgroundView.bounds.size, transition: transition.containedViewLayoutTransition)
-                transition.setFrame(layer: self.bottomSeparatorLayer, frame: CGRect(origin: CGPoint(x: containerSideInset, y: availableSize.height - bottomPanelHeight - bottomPanelInset - UIScreenPixel), size: CGSize(width: containerWidth, height: UIScreenPixel)))
+                // The list fades out under the button instead of ending at a panel background.
+                let bottomEdgeEffectHeight = actionButtonSize.height + 36.0
+                let bottomEdgeEffectFrame = CGRect(origin: CGPoint(x: containerSideInset, y: actionButtonFrame.minY - 18.0), size: CGSize(width: containerWidth, height: availableSize.height - actionButtonFrame.minY + 18.0))
+                transition.setFrame(view: self.bottomEdgeEffectView, frame: bottomEdgeEffectFrame)
+                self.bottomEdgeEffectView.update(content: self.hasBlocksStyle ? environment.theme.list.modalBlocksBackgroundColor : environment.theme.list.plainBackgroundColor, blur: true, alpha: 1.0, rect: bottomEdgeEffectFrame, edge: .bottom, edgeSize: min(bottomEdgeEffectHeight, bottomEdgeEffectFrame.height), transition: transition)
             }
                         
             let itemContainerSize = CGSize(width: itemsContainerWidth, height: availableSize.height)

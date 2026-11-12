@@ -10,49 +10,26 @@ public struct GlobalMessageIdsNamespace: Hashable {
     }
 }
 
-public struct ChatListMessageTagSummaryResultComponent {
-    public let tag: MessageTags
-    public let namespace: MessageId.Namespace
-    
-    public init(tag: MessageTags, namespace: MessageId.Namespace) {
-        self.tag = tag
-        self.namespace = namespace
-    }
-}
-
-public struct ChatListMessageTagActionsSummaryResultComponent {
-    public let type: PendingMessageActionType
-    public let namespace: MessageId.Namespace
-    
-    public init(type: PendingMessageActionType, namespace: MessageId.Namespace) {
-        self.type = type
-        self.namespace = namespace
-    }
-}
-
-public struct ChatListMessageTagSummaryResultCalculation {
-    public let addCount: ChatListMessageTagSummaryResultComponent
-    public let subtractCount: ChatListMessageTagActionsSummaryResultComponent
-    
-    public init(addCount: ChatListMessageTagSummaryResultComponent, subtractCount: ChatListMessageTagActionsSummaryResultComponent) {
-        self.addCount = addCount
-        self.subtractCount = subtractCount
-    }
-}
-
-func resolveChatListMessageTagSummaryResultCalculation(addSummary: MessageHistoryTagNamespaceSummary?, subtractSummary: Int32?) -> Bool? {
-    let count = (addSummary?.count ?? 0) - (subtractSummary ?? 0)
-    return count > 0
-}
-
-func resolveChatListMessageTagSummaryResultCalculation(postbox: PostboxImpl, peerId: PeerId, threadId: Int64?, calculation: ChatListMessageTagSummaryResultCalculation?) -> Bool? {
-    guard let calculation = calculation else {
+/// A folder filter's counter test (`ChatListFilterPredicate.messageCounterKind`): whether the chat's key of `kind`
+/// counts any message; nil without a kind. A local read has already taken its message out of the key, so nothing
+/// pending is subtracted (the tag summary's calculation subtracted the pending reads).
+func resolveChatListMessageCounterResult(postbox: PostboxImpl, peerId: PeerId, kind: MessageCounterKind?) -> Bool? {
+    guard let kind else {
         return nil
     }
-    let addSummary = postbox.messageHistoryTagsSummaryTable.get(MessageHistoryTagsSummaryKey(tag: calculation.addCount.tag, peerId: peerId, threadId: threadId, namespace: calculation.addCount.namespace, customTag: nil))
-    let subtractSummary = postbox.pendingMessageActionsMetadataTable.getCount(.peerNamespaceAction(peerId, calculation.subtractCount.namespace, calculation.subtractCount.type))
-    let count = (addSummary?.count ?? 0) - subtractSummary
-    return count > 0
+    return (postbox.messageCountersIndex.stats(MessageCounterKey(peerId: peerId, threadId: nil, kind: kind))?.count ?? 0) > 0
+}
+
+/// The counter stats of a chat's (or, with `threadId`, a thread's) keys of `kinds`, as views carry them: only kinds the
+/// key has stats for.
+func messageCounterStats(postbox: PostboxImpl, peerId: PeerId, threadId: Int64?, kinds: MessageCounterKind) -> [MessageCounterKind: MessageCounterStats] {
+    var result: [MessageCounterKind: MessageCounterStats] = [:]
+    for kind in MessageCounterKind.all where kinds.contains(kind) {
+        if let stats = postbox.messageCountersIndex.stats(MessageCounterKey(peerId: peerId, threadId: threadId, kind: kind)) {
+            result[kind] = stats
+        }
+    }
+    return result
 }
 
 public final class SeedConfiguration {
@@ -62,7 +39,6 @@ public final class SeedConfiguration {
     public let upgradedMessageHoles: [PeerId.Namespace: [MessageId.Namespace: Set<MessageTags>]]
     public let messageThreadHoles: (PeerId.Namespace, Int64?) -> [MessageId.Namespace]?
     public let messageTagsWithSummary: MessageTags
-    public let messageTagsWithThreadSummary: MessageTags
     public let existingGlobalMessageTags: GlobalMessageTags
     public let peerNamespacesRequiringMessageTextIndex: [PeerId.Namespace]
     public let peerSummaryCounterTags: (Peer, Bool) -> PeerSummaryCounterTags
@@ -81,7 +57,22 @@ public final class SeedConfiguration {
     public let automaticThreadIndexInfo: (PeerId, Int64) -> StoredMessageHistoryThreadInfo?
     public let customTagsFromAttributes: ([MessageAttribute]) -> [MemoryBuffer]
     public let displaySavedMessagesAsTopicListPreferencesKey: ValueBoxKey
-    
+    /// The message namespace the unread counters' ids are in (`MessageCountersIndex`).
+    public let messageCounterNamespace: MessageId.Namespace
+    /// The counter kinds a message is a member of (unseen mention, reaction, poll vote), from its attributes and media;
+    /// the message table keeps the counter index with it.
+    public let messageCounterKinds: (MessageId, [MessageAttribute], [Media]) -> MessageCounterKind
+    /// The message tags that counted each kind before the counter index (by their raw bits; the one-time conversion's
+    /// input, `convertLegacyMessageCountersIfNeeded`).
+    public let legacyMessageCounterTags: [MessageCounterKind: MessageTags]
+    /// The counter kinds kept for a chat (`threadId` nil) or one of its threads, from its peer (nil when not stored):
+    /// the one-time conversion makes keys only of these.
+    public let messageCounterKeptKinds: (PeerId, Peer?, Int64?) -> MessageCounterKind
+    /// The pending message actions that stand for a read here the server has not acknowledged, with the counter kinds each
+    /// covers: while one is pending, a stored copy counted as a member of a covered kind (a server copy from before it had
+    /// the read) is kept out of it, and the message's keys of that kind are unconfirmed and their version moved.
+    public let messageCounterPendingReads: [PendingMessageActionType: MessageCounterKind]
+
     public init(
         globalMessageIdsPeerIdNamespaces: Set<GlobalMessageIdsNamespace>,
         initializeChatListWithHole: (
@@ -93,7 +84,6 @@ public final class SeedConfiguration {
         messageThreadHoles: @escaping (PeerId.Namespace, Int64?) -> [MessageId.Namespace]?,
         existingMessageTags: MessageTags,
         messageTagsWithSummary: MessageTags,
-        messageTagsWithThreadSummary: MessageTags,
         existingGlobalMessageTags: GlobalMessageTags,
         peerNamespacesRequiringMessageTextIndex: [PeerId.Namespace],
         peerSummaryCounterTags: @escaping (Peer, Bool) -> PeerSummaryCounterTags,
@@ -111,7 +101,12 @@ public final class SeedConfiguration {
         isPeerUpgradeMessage: @escaping (Message) -> Bool,
         automaticThreadIndexInfo: @escaping (PeerId, Int64) -> StoredMessageHistoryThreadInfo?,
         customTagsFromAttributes: @escaping ([MessageAttribute]) -> [MemoryBuffer],
-        displaySavedMessagesAsTopicListPreferencesKey: ValueBoxKey
+        displaySavedMessagesAsTopicListPreferencesKey: ValueBoxKey,
+        messageCounterNamespace: MessageId.Namespace = 0,
+        messageCounterKinds: @escaping (MessageId, [MessageAttribute], [Media]) -> MessageCounterKind = { _, _, _ in [] },
+        legacyMessageCounterTags: [MessageCounterKind: MessageTags] = [:],
+        messageCounterKeptKinds: @escaping (PeerId, Peer?, Int64?) -> MessageCounterKind = { _, _, _ in [.mention, .reaction, .pollVote] },
+        messageCounterPendingReads: [PendingMessageActionType: MessageCounterKind] = [:]
     ) {
         self.globalMessageIdsPeerIdNamespaces = globalMessageIdsPeerIdNamespaces
         self.initializeChatListWithHole = initializeChatListWithHole
@@ -119,7 +114,6 @@ public final class SeedConfiguration {
         self.upgradedMessageHoles = upgradedMessageHoles
         self.messageThreadHoles = messageThreadHoles
         self.messageTagsWithSummary = messageTagsWithSummary
-        self.messageTagsWithThreadSummary = messageTagsWithThreadSummary
         self.existingGlobalMessageTags = existingGlobalMessageTags
         self.peerNamespacesRequiringMessageTextIndex = peerNamespacesRequiringMessageTextIndex
         self.peerSummaryCounterTags = peerSummaryCounterTags
@@ -138,5 +132,10 @@ public final class SeedConfiguration {
         self.automaticThreadIndexInfo = automaticThreadIndexInfo
         self.customTagsFromAttributes = customTagsFromAttributes
         self.displaySavedMessagesAsTopicListPreferencesKey = displaySavedMessagesAsTopicListPreferencesKey
+        self.messageCounterNamespace = messageCounterNamespace
+        self.messageCounterKinds = messageCounterKinds
+        self.legacyMessageCounterTags = legacyMessageCounterTags
+        self.messageCounterKeptKinds = messageCounterKeptKinds
+        self.messageCounterPendingReads = messageCounterPendingReads
     }
 }

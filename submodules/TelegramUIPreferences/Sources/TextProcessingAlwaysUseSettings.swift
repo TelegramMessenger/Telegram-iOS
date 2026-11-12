@@ -2,8 +2,10 @@ import Foundation
 import TelegramCore
 
 /// The AI Editor's parameters a chat keeps with "Always use in this chat" on: what the editor was set to (its tab, and
-/// the language, style and emoji choice of that tab), applied to every message sent there.
-public struct TextProcessingAlwaysUseSettings: Codable, Equatable {
+/// the language, style and emoji choice of that tab), applied to every message sent there. The chat keeps them on the
+/// server as its `AiComposeChatStyle` (layer 234), which holds a tone, a language and the emoji choice: Fix and a
+/// prompt style have no server form, so the editor offers the switch only where `chatStyle` is not nil.
+public struct TextProcessingAlwaysUseSettings: Equatable {
     public enum Kind: Int32 {
         case translate = 0
         case stylize = 1
@@ -22,17 +24,6 @@ public struct TextProcessingAlwaysUseSettings: Codable, Equatable {
     public var emojify: Bool
     public var style: Style
 
-    // Flat fields: the Postbox coder keeps no nested containers.
-    private enum CodingKeys: String, CodingKey {
-        case kind = "k"
-        case language = "l"
-        case emojify = "e"
-        case styleKind = "sk"
-        case styleText = "st"
-        case styleId = "si"
-        case styleAccessHash = "sh"
-    }
-
     public init(kind: Kind, language: String?, emojify: Bool, style: Style) {
         self.kind = kind
         self.language = language
@@ -40,42 +31,54 @@ public struct TextProcessingAlwaysUseSettings: Codable, Equatable {
         self.style = style
     }
 
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.kind = Kind(rawValue: try container.decode(Int32.self, forKey: .kind)) ?? .stylize
-        self.language = try container.decodeIfPresent(String.self, forKey: .language)
-        self.emojify = try container.decode(Bool.self, forKey: .emojify)
-        switch try container.decode(Int32.self, forKey: .styleKind) {
-        case 1:
-            self.style = .prompt(try container.decodeIfPresent(String.self, forKey: .styleText) ?? "")
-        case 2:
-            self.style = .standard(try container.decodeIfPresent(String.self, forKey: .styleText) ?? "")
-        case 3:
-            self.style = .custom(id: try container.decode(Int64.self, forKey: .styleId), accessHash: try container.decode(Int64.self, forKey: .styleAccessHash))
-        default:
-            self.style = .neutral
+    /// The chat's server style as the editor's parameters: Translate with a language, Stylize without. Nil for a tone
+    /// given by its link (`slug`), which another client may have saved and this one cannot show or apply.
+    public init?(chatStyle: AiComposeChatStyle) {
+        let style: Style
+        switch chatStyle.tone {
+        case .none:
+            style = .neutral
+        case let .standard(type):
+            style = .standard(type)
+        case let .custom(id, accessHash):
+            style = .custom(id: id, accessHash: accessHash)
+        case .slug:
+            return nil
+        }
+        if let language = chatStyle.toLanguage, !language.isEmpty {
+            self.init(kind: .translate, language: language, emojify: chatStyle.emojify, style: style)
+        } else {
+            self.init(kind: .stylize, language: nil, emojify: chatStyle.emojify, style: style)
         }
     }
 
-    public func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(self.kind.rawValue, forKey: .kind)
-        try container.encodeIfPresent(self.language, forKey: .language)
-        try container.encode(self.emojify, forKey: .emojify)
+    /// The parameters in the server's form; nil where it has none (Fix, a prompt style) or where they would leave the
+    /// text as it is (Stylize with no style and no emoji), which the server reads as no style.
+    public var chatStyle: AiComposeChatStyle? {
+        let tone: AiComposeChatStyle.Tone?
         switch self.style {
         case .neutral:
-            try container.encode(0 as Int32, forKey: .styleKind)
-        case let .prompt(text):
-            try container.encode(1 as Int32, forKey: .styleKind)
-            try container.encode(text, forKey: .styleText)
+            tone = nil
+        case .prompt:
+            return nil
         case let .standard(type):
-            try container.encode(2 as Int32, forKey: .styleKind)
-            try container.encode(type, forKey: .styleText)
+            tone = .standard(type)
         case let .custom(id, accessHash):
-            try container.encode(3 as Int32, forKey: .styleKind)
-            try container.encode(id, forKey: .styleId)
-            try container.encode(accessHash, forKey: .styleAccessHash)
+            tone = .custom(id: id, accessHash: accessHash)
         }
+        let result: AiComposeChatStyle
+        switch self.kind {
+        case .translate:
+            guard let language = self.language, !language.isEmpty else {
+                return nil
+            }
+            result = AiComposeChatStyle(tone: tone, toLanguage: language, emojify: self.emojify)
+        case .stylize:
+            result = AiComposeChatStyle(tone: tone, toLanguage: nil, emojify: self.emojify)
+        case .fix:
+            return nil
+        }
+        return result.isEmpty ? nil : result
     }
 
     /// The editor's parameters; nil for generating, which does not rewrite a message.
@@ -128,6 +131,9 @@ extension TextProcessingAlwaysUseSettings.Style {
                 self = .standard(type)
             case let .custom(id, accessHash):
                 self = .custom(id: id, accessHash: accessHash)
+            case .slug:
+                // A tone by its link: never picked in the editor, and the setting keeps no slugs.
+                self = .neutral
             }
         }
     }

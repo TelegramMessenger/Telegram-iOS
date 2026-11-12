@@ -2,6 +2,8 @@
 // (StopReason::Limit, Runtime::stopDetail), and the last published tree stays, as the bubble keeps its last render.
 // The caps are judged on the render build, over what the renderer's copy holds (the plan's R-counting). Compat keeps
 // the caps from before v0.3.0 and drops instead of stopping.
+#include <pthread.h>
+
 #include <string>
 
 #include "Sources/Render/LayerTree.h"
@@ -224,6 +226,18 @@ WR_TEST(testAParsedDocumentPastTheCapStops) {
     CHECK(env.env().runtime().stopDetail().rfind("Node limit exceeded: ", 0) == 0);
 }
 
+/// Nodes added where nothing renders count too (upstream counts every batch): under an element nested past the render's
+/// depth (256) a batch journals nothing, and 1800 elements there stop the widget.
+WR_TEST(testNodesWhereNothingRendersCount) {
+    RenderEnv env(page("", ""));
+    env.env().eval("{ let p = document.body; for (let i = 0; i < 300; i++) p = p.appendChild(document.createElement('div')); p.id = 'deepest'; } 1");
+    CHECK(!flushStops(env));
+    env.env().eval("for (let i = 0; i < 1800; i++) $('deepest').appendChild(document.createElement('i')); 1");
+    CHECK(flushStops(env));
+    CHECK(env.env().runtime().stopReason() == wr::StopReason::Limit);
+    CHECK(env.env().runtime().stopDetail().rfind("Node limit exceeded: ", 0) == 0);
+}
+
 /// Compat counts no nodes (the stress kit's measuring runs).
 WR_TEST(testCompatHasNoNodeCap) {
     wr_test::ScopedLimits compat(wr::Limits::compat());
@@ -231,6 +245,135 @@ WR_TEST(testCompatHasNoNodeCap) {
     env.env().eval("for (let i = 0; i < 3000; i++) $('box').appendChild(document.createElement('i')); 1");
     CHECK(!flushStops(env));
     CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
+}
+
+namespace {
+
+/// A chain of `levels` divs under `parent` (an expression), each in the one before; the last gets id `deepest`.
+std::string chain(const std::string& parent, int levels) {
+    return "{ let p = " + parent + "; for (let i = 0; i < " + std::to_string(levels) +
+           "; i++) p = p.appendChild(document.createElement('div')); p.id = 'deepest'; } 1";
+}
+
+// Runs `body` on a thread with a 512 KiB stack (a quarter of what a pool thread gives a widget's native code) and waits
+// for it. AddressSanitizer's frames take several times as much, so an instrumented run gets the pool's 2 MiB.
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define WR_STRICT_TEST_STACK (2 * 1024 * 1024)
+#endif
+#endif
+#ifndef WR_STRICT_TEST_STACK
+#define WR_STRICT_TEST_STACK (512 * 1024)
+#endif
+void runOnSmallStack(void (*body)()) {
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, WR_STRICT_TEST_STACK);
+    pthread_t thread;
+    auto run = [](void* argument) -> void* {
+        (*static_cast<void (**)()>(argument))();
+        return nullptr;
+    };
+    const int status = pthread_create(&thread, &attributes, run, &body);
+    pthread_attr_destroy(&attributes);
+    CHECK_EQ(status, 0);
+    if (status == 0) {
+        pthread_join(thread, nullptr);
+    }
+}
+
+} // namespace
+
+/// limit.nesting (widget-sandbox v0.6.5): the document's nodes nest at most 1024 deep once a batch is applied, `<html>`
+/// 1 and `<body>` 2. 1022 divs under the body run; one more stops the widget with upstream's reason, and the tree from
+/// before stays.
+WR_TEST(test1024LevelsRunAnd1025Stop) {
+    RenderEnv env(page("", ""));
+    env.env().eval(chain("document.body", 1022));
+    CHECK(!flushStops(env));
+    const std::string before = treeDump(env);
+    env.env().eval("$('deepest').appendChild(document.createElement('div')); 1");
+    CHECK(flushStops(env));
+    CHECK(stoppedWith(env, "Nesting depth limit exceeded: 1025 levels (max 1024)"));
+    CHECK_EQ(treeDump(env), before);
+}
+
+/// Every node counts a level, as upstream's validator counts every node of its mirror: a Text in the deepest of 1022 divs
+/// is 1025 deep (corpus/attacks/deep-nesting ends its chain in one).
+WR_TEST(testATextIsALevel) {
+    RenderEnv env(page("", ""));
+    env.env().eval(chain("document.body", 1022));
+    CHECK(!flushStops(env));
+    env.env().eval("$('deepest').append('deep'); 1");
+    CHECK(flushStops(env));
+    CHECK(stoppedWith(env, "Nesting depth limit exceeded: 1025 levels (max 1024)"));
+}
+
+/// The depth is the document's as the batch ends: a level past the cap removed in the same task runs.
+WR_TEST(testTheDepthIsTheBatchEnd) {
+    RenderEnv env(page("", ""));
+    env.env().eval(chain("document.body", 1023) + "; $('deepest').remove(); 1");
+    CHECK(!flushStops(env));
+    CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
+}
+
+/// A chain outside the document is no depth of the document: 1100 levels in a detached div run, and so does a chain made
+/// in the document and taken out in the same task; inserted, the detached one stops.
+WR_TEST(testADetachedChainDoesNotCount) {
+    RenderEnv env(page("", ""));
+    env.env().eval("window.held = document.createElement('div'); 1");
+    env.env().eval(chain("held", 1100));
+    CHECK(!flushStops(env));
+    env.env().eval("{ const top = document.body.appendChild(document.createElement('div')); " + chain("top", 1100) +
+                   "; top.remove(); } 1");
+    CHECK(!flushStops(env));
+    CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
+    env.env().eval("document.body.appendChild(held); 1");
+    CHECK(flushStops(env));
+    // <html>, <body>, the held div and its 1100.
+    CHECK(stoppedWith(env, "Nesting depth limit exceeded: 1103 levels (max 1024)"));
+}
+
+/// Upstream's order: past both caps the node cap is the reason.
+WR_TEST(testTheNodeCapComesFirst) {
+    RenderEnv env(page("", "<div id=box></div>"));
+    env.env().eval(chain("$('box')", 1100) + "; for (let i = 0; i < 1000; i++) $('box').appendChild(document.createElement('i')); 1");
+    CHECK(flushStops(env));
+    CHECK(env.env().runtime().stopReason() == wr::StopReason::Limit);
+    CHECK(env.env().runtime().stopDetail().rfind("Node limit exceeded: ", 0) == 0);
+}
+
+/// Compat has no depth cap (the stress kit's measuring runs).
+WR_TEST(testCompatHasNoDepthCap) {
+    wr_test::ScopedLimits compat(wr::Limits::compat());
+    RenderEnv env(page("", ""));
+    env.env().eval(chain("document.body", 1500));
+    CHECK(!flushStops(env));
+    CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
+}
+
+/// A deep document within the caps runs on a small stack (upstream's deep-dom.test.ts): 1024 levels built by script,
+/// moved to another parent and removed, and a chain set through innerHTML, each flushed; the walks that count the caps
+/// and the DOM's own do not recurse per level, and the renderer lays out the first 256 (render-limit `depth`).
+WR_TEST(testADeepDocumentRunsOnASmallStack) {
+    runOnSmallStack([] {
+        RenderEnv env(page("", "<div id=r></div><div id=s></div>"));
+        env.env().eval(chain("$('r')", 1020));
+        CHECK(!flushStops(env));
+        CHECK_EQ(env.env().eval("{ let d = 0; for (let n = $('deepest'); n; n = n.parentNode) d++; String(d) }"),
+                 std::string("1024"));
+        env.env().eval("$('s').appendChild($('r').firstChild); 1");
+        CHECK(!flushStops(env));
+        env.env().eval("$('s').textContent = 'gone'; 1");
+        CHECK(!flushStops(env));
+        env.env().eval("$('r').innerHTML = '<b>'.repeat(1019) + '<b id=deepest>x</b>' + '</b>'.repeat(1019); 1");
+        CHECK(!flushStops(env));
+        // The parse keeps 256 levels of what it builds (ParseLimits::maxDepth) and drops what is deeper, #deepest
+        // with it: #r is 3 deep.
+        CHECK_EQ(env.env().eval("{ let n = $('r'), d = 3; while (n.firstElementChild) { n = n.firstElementChild; d++; } d + ' ' + ($('deepest') === null) }"),
+                 std::string("259 true"));
+        CHECK(env.env().runtime().stopReason() == wr::StopReason::None);
+    });
 }
 
 /// limit.attribute: a 6 K data-* attribute reaches the renderer (auto/19); one of 9,000 units stops the widget.

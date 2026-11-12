@@ -1329,7 +1329,8 @@ private:
             const litehtml::element* at = stack.back();
             stack.pop_back();
             body = body || at->is_body();
-            svg = svg || dynamic_cast<const litehtml::el_svg*>(at) != nullptr;
+            svg = svg || dynamic_cast<const litehtml::el_svg*>(at) != nullptr ||
+                  litehtml::document::drawn_by_id(*at);
             paintedBy(*at);
             // Corners anywhere in the subtree (twidget edit 104; the fork tells the restyle's top): a clipper's are what
             // it clips, chained again (a chain that comes out the same is left alone, reclip), and a backdrop's are its
@@ -1349,10 +1350,13 @@ private:
         if (body && m.m_document->root_render()) {
             m_boxes.add(m.m_document->root_render().get());
         }
-        // An <svg>, what one holds or what holds one: every <svg> is captured again, once a publish (collect()).
+        // An <svg>, what one holds or what holds one, and what a <use> or a url(#…) can draw from anywhere by id
+        // (SVG-named, bearing an id: the element, above it or below it; litehtml::document::drawn_by_id): every <svg>
+        // is captured again, once a publish (collect()).
         if (m.m_document->has_svg() && !m_svgRestyled) {
             for (auto parent = el->parent(); parent && !svg; parent = parent->parent()) {
-                svg = dynamic_cast<const litehtml::el_svg*>(parent.get()) != nullptr;
+                svg = dynamic_cast<const litehtml::el_svg*>(parent.get()) != nullptr ||
+                      litehtml::document::drawn_by_id(*parent);
             }
             m_svgRestyled = svg;
         }
@@ -1905,9 +1909,13 @@ private:
     }
 
     // A <use> or a url(#…) paint draws by id from anywhere in the document (litehtml's svg_element_by_id): every <svg>'s
-    // Box but those of `built` is captured again.
+    // Box but those of `built` is captured again. A re-placement's old items keep their entries until replace() erases
+    // them, but litehtml destroyed them when it reported the change (Replaced::old holds pointers only): never read one.
     void svgsAgain(const std::unordered_set<const render_item*>& built) {
         for (const auto& [item, at] : m.m_items) {
+            if (m_oldItems.count(item)) {
+                continue;
+            }
             if (at->box && !built.count(item) && dynamic_cast<const litehtml::el_svg*>(item->src_el().get())) {
                 m_boxes.add(item);
             }

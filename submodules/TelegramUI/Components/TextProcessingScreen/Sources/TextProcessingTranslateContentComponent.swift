@@ -54,7 +54,8 @@ func localizedLanguageName(strings: PresentationStrings, language: String, kind:
 
 final class TextProcessingTranslateContentComponent: Component {
     enum Mode: Equatable {
-        case translate(ignoredLanguages: [String], richMessageId: EngineMessage.Id?)
+        /// `storedLanguage`: the language last picked in the read-only Translation sheet, to start with; nil elsewhere.
+        case translate(ignoredLanguages: [String], storedLanguage: String?, richMessageId: EngineMessage.Id?)
         case stylize(isComposeWithAI: Bool)
         case fix
         case preview(from: ComposedRichMessage?, to: ComposedRichMessage?, authorPeer: EnginePeer?, userCount: Int, isRequesting: Bool)
@@ -267,7 +268,7 @@ final class TextProcessingTranslateContentComponent: Component {
                 let mappedMode: TelegramComposeAIMessageMode?
                 
                 switch component.mode {
-                case let .translate(_, richMessageId):
+                case let .translate(_, _, richMessageId):
                     // A received rich message is translated by id, which takes an article of any length and keeps its
                     // formatting; the result is not stored on the message, which keeps the chat's own translation. Emojify
                     // and styles exist only in AI compose, which takes the page itself and refuses a long one.
@@ -422,36 +423,15 @@ final class TextProcessingTranslateContentComponent: Component {
             
             if component.externalState.result == nil {
                 switch component.mode {
-                case let .translate(ignoredLanguages, _):
-                    var baseLang = component.strings.baseLanguageCode
-                    let rawSuffix = "-raw"
-                    if baseLang.hasSuffix(rawSuffix) {
-                        baseLang = String(baseLang.dropLast(rawSuffix.count))
-                    }
-                    var toLanguage = baseLang
-                    
-                    let fromLanguage = component.externalState.sourceLanguage ?? ""
-                    if toLanguage == fromLanguage {
-                        if fromLanguage == "en" {
-                            var dontTranslateLanguages = Set<String>()
-                            if !ignoredLanguages.isEmpty {
-                                dontTranslateLanguages = Set(ignoredLanguages)
-                            } else {
-                                dontTranslateLanguages.insert(baseLang)
-                                for language in systemLanguageCodes() {
-                                    dontTranslateLanguages.insert(language)
-                                }
-                            }
-                            toLanguage = dontTranslateLanguages.first(where: { $0 != "en" }) ?? "en"
-                        } else {
-                            toLanguage = "en"
-                        }
-                        if toLanguage == "en" && fromLanguage == "en" {
-                            if let anyOtherLanguage = NSLocale.preferredLanguages.first(where: { !$0.hasPrefix("en-") }) {
-                                toLanguage = anyOtherLanguage
-                            }
-                        }
-                    }
+                case let .translate(ignoredLanguages, storedLanguage, _):
+                    var toLanguage = translationTargetLanguage(
+                        storedLanguage: storedLanguage,
+                        sourceLanguage: component.externalState.sourceLanguage ?? "",
+                        baseLanguage: component.strings.baseLanguageCode,
+                        ignoredLanguages: ignoredLanguages,
+                        systemLanguages: systemLanguageCodes(),
+                        preferredLanguages: NSLocale.preferredLanguages
+                    )
                     
                     if let initialLanguage = component.externalState.initialLanguage, !initialLanguage.isEmpty {
                         toLanguage = initialLanguage

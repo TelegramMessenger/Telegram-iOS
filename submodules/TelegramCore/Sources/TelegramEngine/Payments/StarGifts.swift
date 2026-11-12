@@ -1294,6 +1294,33 @@ extension StarGift {
                 upgradeVariantsCount: upgradeVariantsCount,
                 background: background
             ))
+        case let .legacyStarGiftUnique(gift):
+            self.init(apiStarGift: .starGiftUnique(.init(
+                flags: gift.flags & ~((1 << 17) | (1 << 18)),
+                offerMinAmount: nil,
+                id: gift.id,
+                giftId: gift.giftId,
+                title: gift.title,
+                slug: gift.slug,
+                num: gift.num,
+                ownerId: gift.ownerId,
+                ownerName: gift.ownerName,
+                ownerAddress: gift.ownerAddress,
+                attributes: gift.attributes,
+                availabilityIssued: gift.availabilityIssued,
+                availabilityTotal: gift.availabilityTotal,
+                giftAddress: gift.giftAddress,
+                resellAmount: gift.resellAmount,
+                releasedBy: gift.releasedBy,
+                valueAmount: gift.valueAmount,
+                valueCurrency: gift.valueCurrency,
+                valueUsdAmount: gift.valueUsdAmount,
+                themePeer: gift.themePeer,
+                peerColor: gift.peerColor,
+                hostId: gift.hostId,
+                offerMinStars: gift.offerMinStars,
+                craftChancePermille: gift.craftChancePermille
+            )))
         case let .starGiftUnique(starGiftUniqueData):
             let (apiFlags, id, giftId, title, slug, num, ownerPeerId, ownerName, ownerAddress, attributes, availabilityIssued, availabilityTotal, giftAddress, apiResellAmount, releasedBy, valueAmount, valueCurrency, valueUsdAmount, themePeer, peerColor, hostPeerId, minOfferStars, craftChancePermille) = (starGiftUniqueData.flags, starGiftUniqueData.id, starGiftUniqueData.giftId, starGiftUniqueData.title, starGiftUniqueData.slug, starGiftUniqueData.num, starGiftUniqueData.ownerId, starGiftUniqueData.ownerName, starGiftUniqueData.ownerAddress, starGiftUniqueData.attributes, starGiftUniqueData.availabilityIssued, starGiftUniqueData.availabilityTotal, starGiftUniqueData.giftAddress, starGiftUniqueData.resellAmount, starGiftUniqueData.releasedBy, starGiftUniqueData.valueAmount, starGiftUniqueData.valueCurrency, starGiftUniqueData.valueUsdAmount, starGiftUniqueData.themePeer, starGiftUniqueData.peerColor, starGiftUniqueData.hostId, starGiftUniqueData.offerMinStars, starGiftUniqueData.craftChancePermille)
             let owner: StarGift.UniqueGift.Owner?

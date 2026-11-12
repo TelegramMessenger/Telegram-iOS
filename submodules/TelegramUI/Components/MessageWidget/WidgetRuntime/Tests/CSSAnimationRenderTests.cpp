@@ -5,6 +5,8 @@
 #include <memory>
 #include <string>
 
+#include <litehtml/style.h>
+
 #include "Sources/Animation/AnimationState.h"
 #include "Tests/HostHarness.h"
 #include "Sources/Host/HostState.h"
@@ -41,6 +43,24 @@ void checkEval(RenderEnv& env, std::string_view code, std::string_view want) {
 }
 
 } // namespace
+
+/// An animation's samples reach litehtml as declaration text, a new text every frame. They stay out of litehtml's
+/// process-wide declaration cache (twidget edit 129): the corpus countdown's 40 twinkling stars added ~1.8 KB per
+/// sample to it, 8 MB in 6 s, outside every widget's limit.
+WR_TEST(testAnAnimationsSamplesStayOutOfTheDeclarationCache) {
+    std::string stars;
+    for (int i = 0; i < 40; i++) {
+        stars += "<div class=star style='animation-delay:-" + std::to_string(i * 50) + "ms'></div>";
+    }
+    RenderEnv env(page(stars, ".star{width:2px;height:2px;background:#fff;animation:twinkle 2s infinite alternate}"
+                              "@keyframes twinkle{from{background:rgba(255,255,255,.2)}to{background:#fff}}"));
+    env.env().frame(16);
+    const size_t entries = litehtml::style::declaration_cache_entries();
+    for (int i = 0; i < 120; i++) {
+        env.env().frame(16);
+    }
+    CHECK_EQ(litehtml::style::declaration_cache_entries(), entries);
+}
 
 /// Fidelity plan, Task 7: an animation of the translate property moves the box (the animated layer keeps no raw
 /// declarations, so the property must be litehtml's own).

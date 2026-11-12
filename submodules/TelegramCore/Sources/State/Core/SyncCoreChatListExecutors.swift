@@ -64,14 +64,17 @@ final class SyncCoreChatListPageBox {
     /// The pinned lists' server writes noted before the request went out (`Transaction.pinnedItemsServerWriteMark`;
     /// owner, 2026-11-05: "Epoch guard, both (Recommended)").
     let pinnedWriteMark: Int64
+    /// The counter changes noted before the request went out (`Transaction.messageCounterChangeMark`).
+    let counterMark: Int64
 
-    init(entry: ChatListHolesEntry, fetchedChats: FetchedChatList?, fetchStartedAt: Double, resetEpoch: Int, folderChangeMark: Int64, pinnedWriteMark: Int64) {
+    init(entry: ChatListHolesEntry, fetchedChats: FetchedChatList?, fetchStartedAt: Double, resetEpoch: Int, folderChangeMark: Int64, pinnedWriteMark: Int64, counterMark: Int64) {
         self.entry = entry
         self.fetchedChats = fetchedChats
         self.fetchStartedAt = fetchStartedAt
         self.resetEpoch = resetEpoch
         self.folderChangeMark = folderChangeMark
         self.pinnedWriteMark = pinnedWriteMark
+        self.counterMark = counterMark
     }
 }
 
@@ -97,8 +100,8 @@ extension AccountStateManager.Impl {
         let accountPeerId = self.accountPeerId
         let postbox = self.postbox
         let network = self.network
-        let signal = postbox.transaction { transaction -> (folder: Int64, pinned: Int64) in
-            return (transaction.chatListFolderChangeMark(), transaction.pinnedItemsServerWriteMark())
+        let signal = postbox.transaction { transaction -> (folder: Int64, pinned: Int64, counters: Int64) in
+            return (transaction.chatListFolderChangeMark(), transaction.pinnedItemsServerWriteMark(), transaction.messageCounterChangeMark())
         }
         |> castError(MTRpcError.self)
         |> mapToSignal { marks in
@@ -110,7 +113,7 @@ extension AccountStateManager.Impl {
         host.chatListInFlight(token).set(signal.start(next: { [weak host] fetchedChats, marks in
             queue.async {
                 // `dialogsNotModified` crosses as a page without chats too, so its commit is guarded by the reset epoch.
-                let answer: SyncCoreChatListAnswer = .page(content: SyncCoreChatListPageBox(entry: entry, fetchedChats: fetchedChats, fetchStartedAt: fetchStartedAt, resetEpoch: resetEpoch, folderChangeMark: marks.folder, pinnedWriteMark: marks.pinned))
+                let answer: SyncCoreChatListAnswer = .page(content: SyncCoreChatListPageBox(entry: entry, fetchedChats: fetchedChats, fetchStartedAt: fetchStartedAt, resetEpoch: resetEpoch, folderChangeMark: marks.folder, pinnedWriteMark: marks.pinned, counterMark: marks.counters))
                 host?.feedChatList(.answered(token: token, answer: answer))
             }
         }, error: { [weak host] error in
@@ -168,7 +171,7 @@ extension AccountStateManager.Impl {
                     Logger.shared.log("State", "SyncCoreHost: chat list \(groupId) page over \(hole.index): the answers are too old to store, writing nothing")
                     return (.holeGone, true, [])
                 }
-                writeFetchedChatListPage(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId, hole: hole, fetchedChats: fetchedChats, additionalPeers: additionalPeers, additionalMessages: additionalMessages, fetchStartedAt: box.fetchStartedAt, folderChangeMark: box.folderChangeMark, pinnedWriteMark: box.pinnedWriteMark, writesChannelStates: false)
+                writeFetchedChatListPage(transaction: transaction, accountPeerId: accountPeerId, groupId: groupId, hole: hole, fetchedChats: fetchedChats, additionalPeers: additionalPeers, additionalMessages: additionalMessages, fetchStartedAt: box.fetchStartedAt, folderChangeMark: box.folderChangeMark, pinnedWriteMark: box.pinnedWriteMark, writesChannelStates: false, counterMark: box.counterMark)
                 var hints: [(PeerId, Int32, SyncCoreChannelState?, Bool)] = []
                 for (peerId, pts) in fetchedChats.channelStates {
                     let stored = (transaction.getPeerChatState(peerId) as? ChannelState).map(SyncCoreChannelState.init)

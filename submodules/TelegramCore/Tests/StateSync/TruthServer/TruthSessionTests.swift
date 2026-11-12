@@ -262,6 +262,36 @@ final class TruthSessionTests: XCTestCase {
         XCTAssertEqual(result.found, [])
     }
 
+    /// The unread counters' reads made here reach the truth server and are answered (plan 2b): a read of one
+    /// message's contents in a megagroup (`channels.readMessageContents`) and a group's read-all
+    /// (`messages.readMentions`).
+    func testTheCounterReadsMadeHereAreAnswered() {
+        let result = self.session(seed: 2, steps: [
+            .counterElsewhere(.mention(.chat(801)), lost: false), .counterElsewhere(.mention(.channel(302)), lost: false), .deliverPushes,
+            .counterLocally(.readOne(.channel(302))), .counterLocally(.readAll(.chat(801))), .deliverPushes
+        ], shape: TruthShape.small.withCounters)
+        XCTAssertTrue(result.requests.contains("channels.readMessageContents"), "\(result.requests)")
+        XCTAssertTrue(result.requests.contains("messages.readMentions"), "\(result.requests)")
+        XCTAssertEqual(result.found, [])
+    }
+
+    /// A jump to the next unseen mention of a group whose mentions came while the app was away, past the difference's
+    /// limit (unread counters plan 3, D11): the reset leaves the key's count with a hole under the top, and the jump
+    /// fills it with the server's unread page (`messages.getUnreadMentions`, through the counters machine on the core
+    /// path); the session ends exact.
+    func testAJumpFillsThroughTheServersUnreadPages() {
+        var steps: [TruthStep] = [.goOffline]
+        for _ in 0 ..< 14 {
+            steps.append(.counterElsewhere(.mention(.chat(801)), lost: false))
+        }
+        steps.append(.goOnline)
+        steps.append(.jumpToUnseen(.chat(801), .mention))
+        let result = self.session(seed: 5, steps: steps, ptsTotalLimit: 10, shape: TruthShape.small.withCounters)
+        XCTAssertTrue(result.requests.contains("messages.getDialogs"), "no reset: \(result.requests)")
+        XCTAssertTrue(result.requests.contains("messages.getUnreadMentions"), "no fill: \(result.requests)")
+        XCTAssertEqual(result.found, [])
+    }
+
     func testOfflineThenLaunchDifference() {
         let result = self.session(seed: 3, steps: [
             .goOffline,
@@ -1089,6 +1119,10 @@ final class TruthSessionTests: XCTestCase {
         // Pinned saved chats (decision 7) only with `TRUTH_PINNED_SAVED=1`.
         if truthPinnedSavedOn {
             shape = shape.withPinnedSaved
+        }
+        // Unread counters (plan 2a) unless `TRUTH_COUNTERS=0`.
+        if truthCountersOn {
+            shape = shape.withCounters
         }
         let jitter = ProcessInfo.processInfo.environment["TRUTH_TIMING"] == "jitter"
         var counts: [String: Int] = [:]

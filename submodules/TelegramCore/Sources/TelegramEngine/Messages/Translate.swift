@@ -105,7 +105,7 @@ func _internal_composeMessageWithAI(account: Account, text: String, entities: [M
             return .textIsEmpty
         } else if error.errorDescription == "INPUT_TEXT_TOO_LONG" {
             return .textTooLong
-        } else if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM ") {
+        } else if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
             return .limitExceeded
         } else {
             return .generic
@@ -158,7 +158,7 @@ func _internal_composeRichMessageWithAI(account: Account, instantPage: InstantPa
             return .textIsEmpty
         } else if error.errorDescription == "INPUT_TEXT_TOO_LONG" {
             return .textTooLong
-        } else if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM ") {
+        } else if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
             return .limitExceeded
         } else {
             return .generic
@@ -541,11 +541,13 @@ public enum TelegramComposeAIMessageMode {
         public enum Id: Hashable {
             case standard(String)
             case custom(Int64)
+            case slug(String)
         }
         
         public enum Reference: Hashable {
             case standard(String)
             case custom(id: Int64, accessHash: Int64)
+            case slug(String)
             
             public var id: Id {
                 switch self {
@@ -553,6 +555,8 @@ public enum TelegramComposeAIMessageMode {
                     return .standard(type)
                 case let .custom(id, _):
                     return .custom(id)
+                case let .slug(slug):
+                    return .slug(slug)
                 }
             }
         }
@@ -847,6 +851,8 @@ extension TelegramComposeAIMessageMode.CloudStyle.Reference {
             return .inputAiComposeToneDefault(Api.InputAiComposeTone.Cons_inputAiComposeToneDefault(tone: type))
         case let .custom(id, accessHash):
             return .inputAiComposeToneID(Api.InputAiComposeTone.Cons_inputAiComposeToneID(id: id, accessHash: accessHash))
+        case let .slug(slug):
+            return .inputAiComposeToneSlug(.init(slug: slug))
         }
     }
 }
@@ -892,7 +898,7 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
         flags |= (1 << 2)
         return account.network.request(Api.functions.messages.composeRichMessageWithAI(flags: flags, text: nil, translateToLang: nil, tone: .inputAiComposeToneSingleUse(Api.InputAiComposeTone.Cons_inputAiComposeToneSingleUse(customPrompt: prompt))))
         |> `catch` { error -> Signal<Api.messages.ComposedRichMessageWithAI, TelegramAIComposeMessageError> in
-            if error.errorDescription == "AICOMPOSE_FLOOD_PREMIUM" {
+            if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
                 return .fail(.nonPremiumFlood)
             } else {
                 return .fail(.generic)
@@ -921,7 +927,7 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
         
         return account.network.request(Api.functions.messages.composeMessageWithAI(flags: flags, text: inputText, translateToLang: translateToLang, tone: changeTone))
         |> `catch` { error -> Signal<Api.messages.ComposedMessageWithAI, TelegramAIComposeMessageError> in
-            if error.errorDescription == "AICOMPOSE_FLOOD_PREMIUM" {
+            if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
                 return .fail(.nonPremiumFlood)
             } else {
                 return .fail(.generic)
@@ -963,7 +969,7 @@ func _internal_composeAIMessage(account: Account, text: ComposedRichMessage, mod
         let inputText = RichTextMessageAttribute(instantPage: instantPage, fullInstantPage: nil).apiInputRichMessage(users: [])
         return account.network.request(Api.functions.messages.composeRichMessageWithAI(flags: flags, text: inputText, translateToLang: translateToLang, tone: changeTone))
         |> `catch` { error -> Signal<Api.messages.ComposedRichMessageWithAI, TelegramAIComposeMessageError> in
-            if error.errorDescription == "AICOMPOSE_FLOOD_PREMIUM" {
+            if error.errorDescription.hasPrefix("AICOMPOSE_FLOOD_PREMIUM") {
                 return .fail(.nonPremiumFlood)
             } else {
                 return .fail(.generic)

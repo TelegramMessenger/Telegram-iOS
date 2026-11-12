@@ -8,6 +8,7 @@ import TelegramUIPreferences
 import ItemListUI
 import PresentationDataUtils
 import AccountContext
+import AlertComponent
 import ItemListPeerItem
 import ItemListPeerActionItem
 import AvatarNode
@@ -512,12 +513,9 @@ public func selectivePrivacyPeersController(context: AccountContext, title: Stri
         pushControllerImpl?(controller)
     }, deleteAll: {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let actionSheet = ActionSheetController(presentationData: presentationData)
-        actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-            ActionSheetTextItem(title: presentationData.strings.Privacy_Exceptions_DeleteAllConfirmation),
-            ActionSheetButtonItem(title: presentationData.strings.Privacy_Exceptions_DeleteAll, color: .destructive, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-                
+        let alertController = AlertScreen(context: context, text: presentationData.strings.Privacy_Exceptions_DeleteAllConfirmation, actions: [
+            AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+            AlertScreen.Action(title: presentationData.strings.Privacy_Exceptions_DeleteAll, type: .defaultDestructive, action: {
                 let applyPeers: Signal<Void, NoError> = peersPromise.get()
                 |> take(1)
                 |> deliverOnMainQueue
@@ -538,12 +536,8 @@ public func selectivePrivacyPeersController(context: AccountContext, title: Stri
                 
                 removePeerDisposable.set(applyPeers.start())
             })
-        ]), ActionSheetItemGroup(items: [
-            ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                actionSheet?.dismissAnimated()
-            })
-        ])])
-        presentControllerImpl?(actionSheet, nil)
+        ])
+        presentControllerImpl?(alertController, nil)
     }, removePremiumUsers: {
         updateState { state in
             var state = state

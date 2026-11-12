@@ -10,6 +10,7 @@ import ItemListUI
 import PresentationDataUtils
 import MergeLists
 import AccountContext
+import AlertComponent
 import SearchBarNode
 import SearchUI
 import ItemListPeerItem
@@ -748,12 +749,9 @@ final class NotificationExceptionsControllerNode: ViewControllerTracingNode {
             })
         }, removeAll: {
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-            let actionSheet = ActionSheetController(presentationData: presentationData)
-            actionSheet.setItemGroups([ActionSheetItemGroup(items: [
-                ActionSheetTextItem(title: presentationData.strings.Notification_Exceptions_DeleteAllConfirmation),
-                ActionSheetButtonItem(title: presentationData.strings.Notification_Exceptions_DeleteAll, color: .destructive, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    
+            let alertController = AlertScreen(context: context, text: presentationData.strings.Notification_Exceptions_DeleteAllConfirmation, actions: [
+                AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                AlertScreen.Action(title: presentationData.strings.Notification_Exceptions_DeleteAll, type: .defaultDestructive, action: {
                     let values = stateValue.with { $0.mode.settings.values }
                     let _ = (context.engine.peers.ensurePeersAreLocallyAvailable(peers: values.map { $0.peer })
                     |> deliverOnMainQueue).start(completed: {
@@ -771,13 +769,9 @@ final class NotificationExceptionsControllerNode: ViewControllerTracingNode {
                         })
                     })
                 })
-            ]), ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                })
-            ])])
+            ])
             dismissInputImpl?()
-            presentControllerImpl?(actionSheet, nil)
+            presentControllerImpl?(alertController, nil)
         })
         
         self.arguments = arguments

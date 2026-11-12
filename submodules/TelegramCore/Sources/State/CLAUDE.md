@@ -18,6 +18,9 @@ None of these shows up as a build error:
   answers and today's open exceptions (`resetChannels` (C6), the read-state validation; every resolve stage retries
   since M7b's Part 0). **The
   notification extension never resets the account** (it reports `differenceTooLong` as done; the app resets).
+  A retry that may run for a long time starts each attempt through `retryingOnError` (`RetryingOnError.swift`), never
+  from a `catch` handler that calls its own function again: that nests every attempt inside the one before, and
+  disposing a few hundred overflows a dispatch thread's stack.
 - **`Queue.async` and `deliverOn` run inline when already on the target queue**, and ordering depends on it (a
   `differenceSlice` continuation runs before update groups pushed mid-poll). Never turn an inline call into a real
   dispatch, or a real dispatch into an inline call; an always-on-queue hop becomes a direct call only with
@@ -66,6 +69,14 @@ None of these shows up as a build error:
   `applyPeerDialogs`), so a change to it reaches both paths. Likewise the chat list (M4): `ManagedChatListHoles` hands
   its views' holes to the chat-list machine (`SyncCoreChatListExecutors.swift`) instead of `fetchChatListHole`; the
   page's write is shared (`writeFetchedChatListPage`), without channel states on the core path.
+- **Unread counters have an index of their own** (Postbox's `MessageCountersIndex`; `docs/state-sync.md`, "Unread
+  counters"), which the UI reads; no message tag stands for them. Every place that writes a server count writes it
+  through `writeServerMessageCounters`, which leaves alone a key with a local read the server has not acknowledged; an
+  update about a message that is not stored moves the keys by id (`updateUnstoredMessageCounters`). Their fills,
+  read-all acknowledgements and confirmations retry transient errors until a definite answer; keys coming on screen are
+  asked together once they settle, and a key on screen that becomes unconfirmed is asked again with a backoff
+  (`MessageCounterConfirmations`). Which chats and threads keep which kinds is `serverMessageCounterKinds` alone (the
+  seed's `messageCounterKeptKinds` for Postbox's conversion): the chat screen reads only those.
 - **Every change to state sync runs `Make.py test --suite sync`** (a change under `Sources/State/`,
   `TelegramCore/SyncCore/`, `Tests/StateSync/` or `third-party/lean-runtime/`): both TelegramCore targets below, the Lean
   core's proofs (`ModelProofsTest`; every app build checks them too) and `#guard`s, and the runtime's tests, in one

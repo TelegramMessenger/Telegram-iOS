@@ -91,10 +91,74 @@ public enum WalletTransactionPeer: Equatable, @unchecked Sendable {
     case unsupported
 }
 
-public enum WalletOnchainGiftAction: Int32, Codable, Equatable, Sendable {
-    case buy = 0
-    case list = 1
-    case delist = 2
+public enum WalletOnchainGiftAction: Codable, Equatable, Sendable {
+    case buy
+    case list
+    case delist
+    case offer(WalletOnchainGiftOffer)
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let value = try? container.decode(Int32.self) {
+            switch value {
+            case 0: self = .buy
+            case 1: self = .list
+            case 2: self = .delist
+            default: throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown on-chain gift action")
+            }
+        } else {
+            self = .offer(try container.decode(WalletOnchainGiftOffer.self))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .buy: try container.encode(Int32(0))
+        case .list: try container.encode(Int32(1))
+        case .delist: try container.encode(Int32(2))
+        case let .offer(offer): try container.encode(offer)
+        }
+    }
+
+    public var offer: WalletOnchainGiftOffer? {
+        guard case let .offer(offer) = self else { return nil }
+        return offer
+    }
+}
+
+public struct WalletOnchainGiftOffer: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable {
+        case create
+        case accept
+        case cancel
+        case decline
+        case expire
+    }
+
+    public let kind: Kind
+    public let address: String
+    public let counterpartyAddress: String?
+    public let buyer: Bool?
+    public let price: Int64?
+    public let fundedAmount: Int64?
+    public let serviceFee: Int64?
+    public let refundAmount: Int64?
+    public let fine: Int64?
+    public let expiresAt: Int32?
+
+    fileprivate init(kind: Kind, address: String, counterpartyAddress: String?, buyer: Bool? = nil, price: Int64? = nil, fundedAmount: Int64? = nil, serviceFee: Int64? = nil, refundAmount: Int64? = nil, fine: Int64? = nil, expiresAt: Int32? = nil) {
+        self.kind = kind
+        self.address = address
+        self.counterpartyAddress = counterpartyAddress
+        self.buyer = buyer
+        self.price = price
+        self.fundedAmount = fundedAmount
+        self.serviceFee = serviceFee
+        self.refundAmount = refundAmount
+        self.fine = fine
+        self.expiresAt = expiresAt
+    }
 }
 
 public struct WalletTransaction: Equatable, Sendable {
@@ -376,6 +440,21 @@ private extension WalletOnchainGiftAction {
             self = .list
         case .walletOnchainGiftActionDelist:
             self = .delist
+        case let .walletOnchainGiftActionOfferCreate(value):
+            self = .offer(.init(kind: .create, address: value.offerAddress, counterpartyAddress: value.counterpartyAddress,
+                                price: value.price, fundedAmount: value.amount, serviceFee: value.serviceFee, expiresAt: value.expiresAt))
+        case let .walletOnchainGiftActionOfferAccept(value):
+            self = .offer(.init(kind: .accept, address: value.offerAddress, counterpartyAddress: value.counterpartyAddress,
+                                buyer: (value.flags & (1 << 0)) != 0, price: value.price, serviceFee: value.serviceFee))
+        case let .walletOnchainGiftActionOfferCancel(value):
+            self = .offer(.init(kind: .cancel, address: value.offerAddress, counterpartyAddress: value.counterpartyAddress,
+                                price: value.price, refundAmount: value.refundAmount, fine: value.fine))
+        case let .walletOnchainGiftActionOfferDecline(value):
+            self = .offer(.init(kind: .decline, address: value.offerAddress, counterpartyAddress: value.counterpartyAddress,
+                                price: value.price, refundAmount: value.refundAmount))
+        case let .walletOnchainGiftActionOfferExpire(value):
+            self = .offer(.init(kind: .expire, address: value.offerAddress, counterpartyAddress: value.counterpartyAddress,
+                                price: value.price, refundAmount: value.refundAmount))
         }
     }
 }

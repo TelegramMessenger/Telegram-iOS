@@ -77,6 +77,17 @@ before the choice was shared enable the peer the first time one of them is shown
 so this is lazy). A topic already in the target language is shown untranslated, offering the base language, so its bar
 never disappears; "Do not translate" in one topic keeps the others translating, while in a chat without topics it turns
 the chat's translation off as it always did.
+It also covers the message Translation sheet's starting language (`translationTargetLanguage`): the language last picked
+in its "To" menu (`TranslationSettings.translateToLanguage`, app-wide, kept across launches), unless the menu does not
+offer it or the text is already in it, and otherwise the app's language as before. That stored language is the sheet's
+own, separate from a chat's choice above: the sheet's "Translate Entire Chat" hands its language to the chat, and the
+chat's bar never changes the sheet's. Translating text being written (the composer's input) neither reads nor stores it.
+
+`//submodules/TelegramUI/Components/TextProcessingScreen:TextProcessingScreenTests` covers the title row of the AI
+Translation / restyle sheet's text areas (`TextProcessingTextAreaLayout`): the title (with its language disclosure
+arrow) is truncated before it reaches the Emojify toggle on the row's trailing side, and the copy button, anchored to the
+text's bottom edge, keeps its top 2pt below the row: an empty result's container is raised that far rather than letting
+the button cover the toggle, while one line of text already clears the row and keeps its height.
 
 `//submodules/TelegramUI/Components/ChatTitleView:ChatTitleViewTests` covers `chatTitleLeadingIconsLayout`, the
 placement of the icons before a chat header's title: a secret chat's lock next to the name, and a third-party
@@ -157,6 +168,13 @@ panel is made, closed, as soon as a chat with a side list appears, and lays the 
 the window there its rows count as visible to it, so their animated emoji kept playing all the time the chat was open.
 The list joins the window before it moves on screen and leaves once a close has finished sliding (a layout pass at the
 closed position completes at once while the slide still runs). The panel itself needs `PresentationStrings`.
+
+`//submodules/TelegramUI/Components/PeerInfo/AccountPeerContextItem:AccountPeerContextItemTests` covers
+`AccountPeerContextItemTitleLayout`, where an account row of the account switcher menu draws its name and the badge
+after it (emoji status or Premium star). A name too long for the row is not truncated: it is clipped and fades out over
+32 pt on an eased curve (alpha `(1 - t)²`), a left-to-right one up to the badge, fully transparent at its leading edge,
+the badge keeping its place after the longest name that fits; a right-to-left one keeps its start next to the badge and
+fades out on the left. A name that fits has no fade.
 
 `//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests` covers
 `itemFrameAdvance`, how the emoji and sticker keyboard's renderer moves an animation on per tick of its fixed 60 Hz (30

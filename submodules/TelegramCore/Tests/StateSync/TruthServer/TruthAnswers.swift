@@ -167,6 +167,17 @@ enum TruthApi {
         if !message.customEmoji.isEmpty {
             flags |= 1 << 7
         }
+        // Unread counters: a mention (`mentioned` flags.4), unseen until read (`media_unread` flags.5); a reaction.
+        if message.mentioned {
+            flags |= 1 << 4
+        }
+        if message.mentionUnseen {
+            flags |= 1 << 5
+        }
+        let reactions = self.reactions(message)
+        if reactions != nil {
+            flags |= 1 << 20
+        }
         let replyTo: Api.MessageReplyHeader?
         if let replyStory = message.replyStory {
             // Stories (decision 5): a reply to a story.
@@ -176,12 +187,40 @@ enum TruthApi {
         } else {
             replyTo = message.replyToTop.map { StateSyncApi.replyHeader(toMessageId: $0) }
         }
-        // Stories (decision 5): a story's media carries the story by reference only (no `story` item).
-        let media: Api.MessageMedia? = message.story.map { .messageMediaStory(.init(flags: 0, peer: .peerUser(.init(userId: $0.peer)), id: $0.id, story: nil)) }
+        // Stories (decision 5): a story's media carries the story by reference only (no `story` item). Unread counters: a
+        // poll of the account's.
+        let media: Api.MessageMedia? = message.story.map { .messageMediaStory(.init(flags: 0, peer: .peerUser(.init(userId: $0.peer)), id: $0.id, story: nil)) } ?? (message.poll ? self.pollMedia(message) : nil)
         if media != nil {
             flags |= 1 << 9
         }
-        return .message(.init(flags: flags, flags2: 0, id: message.id, fromId: fromId, fromBoostsApplied: nil, fromRank: nil, peerId: self.peer(message.chat), savedPeerId: message.savedPeer.map { .peerUser(.init(userId: $0)) }, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: replyTo, date: message.date, message: message.text, media: media, replyMarkup: nil, entities: TruthApi.customEmojiEntities(message), views: nil, forwards: nil, replies: nil, editDate: message.editDate, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+        return .message(.init(flags: flags, flags2: 0, id: message.id, fromId: fromId, fromBoostsApplied: nil, fromRank: nil, peerId: self.peer(message.chat), savedPeerId: message.savedPeer.map { .peerUser(.init(userId: $0)) }, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: replyTo, date: message.date, message: message.text, media: media, replyMarkup: nil, entities: TruthApi.customEmojiEntities(message), views: nil, forwards: nil, replies: nil, editDate: message.editDate, postAuthor: nil, groupedId: nil, reactions: reactions, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+    }
+
+    /// Unread counters: a reacted message's reactions, one 👍 by its reactor, a recent reaction `unread` (flags.1) until
+    /// seen; nil for a message nobody reacted to.
+    static func reactions(_ message: TruthMessage) -> Api.MessageReactions? {
+        guard let reactor = message.reactor else {
+            return nil
+        }
+        let reaction: Api.Reaction = .reactionEmoji(.init(emoticon: "👍"))
+        let recent: Api.MessagePeerReaction = .messagePeerReaction(.init(flags: message.reactionUnseen ? (1 << 1) : 0, peerId: .peerUser(.init(userId: reactor)), date: message.date, reaction: reaction))
+        return .messageReactions(.init(flags: 1 << 1, results: [.reactionCount(.init(flags: 0, chosenOrder: nil, reaction: reaction, count: 1))], recentReactions: [recent], topReactors: nil))
+    }
+
+    /// Unread counters: a poll's id, unique per message.
+    static func pollId(_ message: TruthMessage) -> Int64 {
+        return message.chat.peerId.toInt64() &* 100_000 &+ Int64(message.id)
+    }
+
+    /// Unread counters: a poll's results, `has_unread_votes` (flags.6) while a member's vote is unseen; never `min`.
+    static func pollResults(_ message: TruthMessage) -> Api.PollResults {
+        return .pollResults(.init(flags: message.pollVotesUnseen ? (1 << 6) : 0, results: nil, totalVoters: nil, recentVoters: nil, solution: nil, solutionEntities: nil, solutionMedia: nil))
+    }
+
+    /// Unread counters: an account's poll with no answers, and its results.
+    static func pollMedia(_ message: TruthMessage) -> Api.MessageMedia {
+        let poll: Api.Poll = .poll(.init(id: self.pollId(message), flags: 0, question: .textWithEntities(.init(text: "poll \(message.id)", entities: [])), answers: [], closePeriod: nil, closeDate: nil, countriesIso2: nil, hash: 0))
+        return .messageMediaPoll(.init(flags: 0, poll: poll, results: self.pollResults(message), attachedMedia: nil))
     }
 
     /// `messageService#7a800e0a` with `messageActionHistoryClear`: a cleared chat's top in the chat list.
@@ -209,6 +248,7 @@ enum TruthApi {
             readInbox = topic.read
             unread = world.topicUnread(.channel(forumId), topic)
         }
+        let counts = world.counterCounts(.channel(forumId), topic: topic.id)
         var flags: Int32 = 0
         if topic.closed {
             flags |= 1 << 2
@@ -219,7 +259,7 @@ enum TruthApi {
         if topic.hidden {
             flags |= 1 << 6
         }
-        return .forumTopic(.init(flags: flags, id: topic.id, date: topic.date, peer: .peerChannel(.init(channelId: forumId)), title: topic.title, iconColor: 0, iconEmojiId: nil, topMessage: top.id, readInboxMaxId: readInbox, readOutboxMaxId: topic.maxId, unreadCount: unread, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, fromId: .peerUser(.init(userId: topic.author)), notifySettings: StateSyncApi.emptyNotifySettings(), draft: nil))
+        return .forumTopic(.init(flags: flags, id: topic.id, date: topic.date, peer: .peerChannel(.init(channelId: forumId)), title: topic.title, iconColor: 0, iconEmojiId: nil, topMessage: top.id, readInboxMaxId: readInbox, readOutboxMaxId: topic.maxId, unreadCount: unread, unreadMentionsCount: counts.mentions, unreadReactionsCount: counts.reactions, unreadPollVotesCount: counts.pollVotes, fromId: .peerUser(.init(userId: topic.author)), notifySettings: StateSyncApi.emptyNotifySettings(), draft: nil))
     }
 
     /// The forum topics `messages` belong to, each once in the order they first appear, those the forum lists: what a
@@ -287,9 +327,9 @@ private func truthDialog(_ chat: TruthPeer, top: Int32, world: TruthWorld) -> Ap
         if world.archived.contains(chat) {
             flags |= 1 << 4
         }
-        return .dialog(.init(flags: flags, peer: TruthApi.peer(chat), topMessage: top, readInboxMaxId: marks.inbox, readOutboxMaxId: marks.outbox, unreadCount: world.shape.readStates ? world.unreadAbove(chat, marks.inbox) : 0, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, notifySettings: StateSyncApi.emptyNotifySettings(), pts: pts, draft: draft, folderId: world.archived.contains(chat) ? 1 : nil, ttlPeriod: nil))
+        return .dialog(.init(flags: flags, peer: TruthApi.peer(chat), topMessage: top, readInboxMaxId: marks.inbox, readOutboxMaxId: marks.outbox, unreadCount: world.shape.readStates ? world.unreadAbove(chat, marks.inbox) : 0, unreadMentionsCount: world.counterCounts(chat).mentions, unreadReactionsCount: world.counterCounts(chat).reactions, unreadPollVotesCount: world.counterCounts(chat).pollVotes, notifySettings: StateSyncApi.emptyNotifySettings(), pts: pts, draft: draft, folderId: world.archived.contains(chat) ? 1 : nil, ttlPeriod: nil))
     }
-    return StateSyncApi.dialog(peer: TruthApi.peer(chat), topMessage: top, readInboxMaxId: top, readOutboxMaxId: top, unreadCount: 0, pts: pts, pinned: world.pinned.contains(chat), folderId: world.archived.contains(chat) ? 1 : nil)
+    return StateSyncApi.dialog(peer: TruthApi.peer(chat), topMessage: top, readInboxMaxId: top, readOutboxMaxId: top, unreadCount: 0, pts: pts, pinned: world.pinned.contains(chat), folderId: world.archived.contains(chat) ? 1 : nil, unreadMentionsCount: world.counterCounts(chat).mentions, unreadReactionsCount: world.counterCounts(chat).reactions, unreadPollVotesCount: world.counterCounts(chat).pollVotes)
 }
 
 /// The dialogs of `chats` that have a top, in order, with their top messages. With `includesTopless` (the pinned chats'
@@ -518,6 +558,29 @@ func truthAnswer(_ request: TruthRequest, world: TruthWorld, limits: TruthLimits
     case let .channelsReadHistory(channelId, maxId):
         world.readChannelHistory(channelId, maxId: maxId)
         return Api.Bool.boolTrue
+    case let .getUnread(kind, peer, topMsgId, offsetId, addOffset, limit, maxId, minId):
+        // Unread counters' fills (plan 3): the key's unseen messages (a forum topic's with `topMsgId`), paged and counted
+        // as `getHistory` pages and counts a chat.
+        return truthHistory(peer, offsetId: offsetId, addOffset: addOffset, limit: limit, maxId: maxId, minId: minId, world: world, including: { message in
+            let unseen = kind == .mention ? message.mentionUnseen : (kind == .reaction ? message.reactionUnseen : message.pollVotesUnseen)
+            return unseen && (topMsgId.map { world.topicId(of: message) == $0 } ?? true)
+        })
+    case let .readMessageContents(ids):
+        // Unread counters read here (plan 2b): an entry of the account's pts when it read anything.
+        let answer = world.readContentsFromApp(ids)
+        return Api.messages.AffectedMessages.affectedMessages(.init(pts: answer.pts, ptsCount: answer.ptsCount))
+    case let .channelsReadMessageContents(channelId, ids):
+        world.readContentsFromApp(channelId: channelId, ids)
+        return Api.Bool.boolTrue
+    case let .readMentions(peer, topMsgId):
+        let answer = world.readAllFromApp(peer, topic: topMsgId, kind: .mention)
+        return Api.messages.AffectedHistory.affectedHistory(.init(pts: answer.pts, ptsCount: answer.ptsCount, offset: 0))
+    case let .readReactions(peer, topMsgId):
+        let answer = world.readAllFromApp(peer, topic: topMsgId, kind: .reaction)
+        return Api.messages.AffectedHistory.affectedHistory(.init(pts: answer.pts, ptsCount: answer.ptsCount, offset: 0))
+    case let .readPollVotes(peer, topMsgId):
+        let answer = world.readAllFromApp(peer, topic: topMsgId, kind: .pollVote)
+        return Api.messages.AffectedHistory.affectedHistory(.init(pts: answer.pts, ptsCount: answer.ptsCount, offset: 0))
     case let .markDialogUnread(peer, unread):
         if let peer {
             world.markUnread(peer, unread)
@@ -725,7 +788,9 @@ private func truthDifference(after pts: Int32, date: Int32, ptsTotalLimit: Int32
         case let .read(chat, outbox, maxId):
             otherUpdates.append(truthReadUpdate(chat, outbox: outbox, maxId: maxId, pts: entry.pts, ptsCount: entry.ptsCount, world: world))
             world.noteDeliveredRead(chat, inbox: outbox ? nil : maxId, outbox: outbox ? maxId : nil)
-        case .readTopic, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder:
+        case let .readContents(_, _, ids):
+            otherUpdates.append(.updateReadMessagesContents(.init(flags: 0, messages: ids, pts: entry.pts, ptsCount: entry.ptsCount, date: nil)))
+        case .readTopic, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder, .reaction, .pollVote:
             break
         case .folder:
             otherUpdates.append(truthFolderUpdate(entry))
@@ -779,6 +844,18 @@ private func truthSideUpdates(_ events: [(date: Int32, event: TruthEvent)], worl
                 continue
             }
             updates.append(.updateReadChannelDiscussionInbox(.init(flags: 0, channelId: channelId, topMsgId: topic, readMaxId: maxId, broadcastId: nil, broadcastPost: nil)))
+        case let .readContents(chat, topic, ids):
+            if case let .channel(channelId) = chat {
+                updates.append(truthChannelReadContents(channelId: channelId, topic: topic, ids: ids))
+            }
+        case let .reaction(chat, id):
+            if let update = truthReactionUpdate(chat, id: id, world: world) {
+                updates.append(update)
+            }
+        case let .pollVote(chat, id):
+            if let update = truthPollUpdate(chat, id: id, world: world) {
+                updates.append(update)
+            }
         default:
             continue
         }
@@ -788,7 +865,7 @@ private func truthSideUpdates(_ events: [(date: Int32, event: TruthEvent)], worl
 
 /// A draft as the server sends it (M6b, decision 9): empty, cleared, or the text, dated `date`.
 func truthDraft(_ text: String, date: Int32) -> Api.DraftMessage {
-    return text.isEmpty ? .draftMessageEmpty(.init(flags: 1 << 0, date: date)) : .draftMessage(.init(flags: 0, replyTo: nil, message: text, entities: nil, media: nil, date: date, effect: nil, suggestedPost: nil, richMessage: nil))
+    return text.isEmpty ? .draftMessageEmpty(.init(flags: 1 << 0, date: date, aiStyle: nil)) : .draftMessage(.init(flags: 0, replyTo: nil, message: text, entities: nil, media: nil, date: date, effect: nil, suggestedPost: nil, richMessage: nil, aiStyle: nil))
 }
 
 /// `getChannelDifference`: empty at the channel's pts; `channelDifferenceTooLong` more than
@@ -825,8 +902,9 @@ private func truthChannelDifference(_ channelId: Int64, after pts: Int32, limit:
             }
         case let .delete(_, ids):
             otherUpdates.append(StateSyncApi.updateDeleteChannelMessages(channelId: channelId, messages: ids, pts: entry.pts, ptsCount: entry.ptsCount))
-        case .read, .readTopic, .folder, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder:
-            // A channel's reads are pushed, never in its log; the outbox's entries are the account's (M6b).
+        case .read, .readTopic, .folder, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder, .readContents, .reaction, .pollVote:
+            // A channel's reads, reads of contents and reactions are pushed, never in its log; the outbox's entries are the
+            // account's (M6b).
             break
         }
     }

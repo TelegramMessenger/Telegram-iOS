@@ -32,7 +32,9 @@ swift_library(
         "//submodules/TelegramUI/Components/Stars/ItemShimmeringLoadingComponent",
         "//submodules/TelegramUI/Components/PeerInfo/PeerInfoCoverComponent",
         "//submodules/Components/BundleIconComponent",
-        "//submodules/TelegramUI/Components/AnimatedTextComponent"
+        "//submodules/TelegramUI/Components/AnimatedTextComponent",
+        "//submodules/LottieBinding",
+        "//submodules/GZip",
     ],
     visibility = [
         "//visibility:public",

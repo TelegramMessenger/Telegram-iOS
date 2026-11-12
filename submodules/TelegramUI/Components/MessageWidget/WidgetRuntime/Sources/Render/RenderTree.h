@@ -194,7 +194,9 @@
 // - a computed list value (box-shadow, background layers) is copied into every element it applies to and painted once
 //   per entry: a 100-shadow box-shadow on 1,000 divs measured 107 MB of litehtml and 27 MB of tree (100,000 items). The
 //   next task closes it at parse (twidget edit 15 caps list-valued CSS; Ruling E7);
-// - litehtml's process-global caches (master and author sheets, declarations) and interned names (Ruling 12).
+// - litehtml's process-global caches (master and author sheets) and interned names (Ruling 12). Its declaration cache,
+//   process-global too, has a budget of its own: at most 64 KiB of declaration text (~2.6 MB of parsed ops at the
+//   ~40 bytes a byte measured), and an animation's samples stay out of it (twidget edit 129).
 #pragma once
 
 #include <cstddef>
@@ -662,9 +664,11 @@ private:
     bool paintHidden(const Element& element) const;
     /// Marks for the heavy-box count the elements a patch restyled (take_restyled), each with its subtree.
     void markPaintRestyled(JSContext* ctx, const std::vector<litehtml::element::ptr>& restyled);
-    /// widget-sandbox v0.6.0's node cap (Limits::documentNodes), compared before a batch is built or patched in: the
-    /// elements, Texts and Comments in the document, counted again only when operations were made since the last count
-    /// (Runtime::totalOps: nothing else adds or removes the document's nodes). Throws Aborted past it.
+    /// widget-sandbox v0.6.0's node cap (Limits::documentNodes) and v0.6.5's nesting depth (Limits::nestingDepth), in
+    /// upstream's order, compared before a batch is built or patched in: the elements, Texts and Comments in the
+    /// document and the deepest of them (`<html>` 1), counted again only when operations were made since the last count
+    /// (Runtime::totalOps: nothing else adds, removes or moves the document's nodes). One walk without recursion. Throws
+    /// Aborted past either.
     void checkDocumentNodes(JSContext* ctx);
     uint64_t m_nodesCountedAtOps = UINT64_MAX;
     /// The style-change step is running (V5f): script it runs (a promise's `then` getter) cannot flush again, so the step

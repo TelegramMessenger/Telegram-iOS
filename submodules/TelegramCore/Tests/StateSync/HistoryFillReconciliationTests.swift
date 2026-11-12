@@ -19,8 +19,7 @@ enum HistoryFillApi {
 
     /// `message#7600b9d3` in basic group `chatId` from user `fromUserId`: `from_id` flags.8; `mentioned`
     /// flags.4 and `media_unread` flags.5 when asked. A mention whose `media_unread` is clear has been
-    /// read: it parses to `ConsumablePersonalMentionMessageAttribute(consumed: true)` and no
-    /// `.unseenPersonalMessage` tag (StoreMessage_Telegram.swift).
+    /// read: it parses to `ConsumablePersonalMentionMessageAttribute(consumed: true)`, no unseen mention.
     static func groupMessage(id: Int32, chatId: Int64, fromUserId: Int64, date: Int32, text: String = "text", mentioned: Bool = false, mediaUnread: Bool = false) -> Api.Message {
         var flags: Int32 = 1 << 8
         if mentioned {
