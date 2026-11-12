@@ -39,6 +39,10 @@ struct ScrollFrameIntervals: CustomStringConvertible {
     private var maxInterval: Double = 0.0
     private var grantedFrameDurations: (min: Double, max: Double)?
     private var scrollUpdates: Int?
+    private var callbackLateness: (max: Double, slow: Int)?
+    private var callbackLatenessValues: [Double] = []
+    private var work: (max: Double, slow: Int)?
+    private static let slowWork = 0.004
     private var lastTimestamp: Double?
 
     init(nominalFrameDuration: Double) {
@@ -77,9 +81,35 @@ struct ScrollFrameIntervals: CustomStringConvertible {
         self.scrollUpdates = (self.scrollUpdates ?? 0) + 1
     }
 
+    /// How far past its frame's target time (`targetTimestamp`) a display link's callback ran, negative while early: a
+    /// callback past it misses its frame, the main thread having been busy with something else.
+    mutating func addCallbackLateness(_ value: Double) {
+        self.callbackLateness = ScrollFrameIntervals.adding(value, threshold: 0.0, to: self.callbackLateness)
+        if self.callbackLatenessValues.count < ScrollFrameIntervals.maxStoredIntervals {
+            self.callbackLatenessValues.append(value)
+        }
+    }
+
+    /// How long a scroll update's own work took (`ListView`'s layout of the moved items).
+    mutating func addWork(_ value: Double) {
+        self.work = ScrollFrameIntervals.adding(value, threshold: ScrollFrameIntervals.slowWork, to: self.work)
+    }
+
+    private static func adding(_ value: Double, threshold: Double, to current: (max: Double, slow: Int)?) -> (max: Double, slow: Int) {
+        return (max(current?.max ?? -Double.infinity, value), (current?.slow ?? 0) + (value > threshold ? 1 : 0))
+    }
+
+    private static func durationsDescription(_ name: String, threshold: Double, _ value: (max: Double, slow: Int)?, values: [Double] = []) -> String {
+        guard let value else {
+            return ""
+        }
+        let median = values.isEmpty ? "" : " median=\(ScrollFrameIntervals.milliseconds(values.sorted()[values.count / 2]))"
+        return " \(name)\(median) max=\(ScrollFrameIntervals.milliseconds(value.max)) >\(Int(threshold * 1000.0))ms=\(value.slow)"
+    }
+
     var description: String {
         let nominal = "nominal=\(ScrollFrameIntervals.milliseconds(self.nominalFrameDuration))"
-        let updates = self.scrollUpdates.flatMap { " scroll updates=\($0)" } ?? ""
+        let updates = (self.scrollUpdates.flatMap { " scroll updates=\($0)" } ?? "") + ScrollFrameIntervals.durationsDescription("late", threshold: 0.0, self.callbackLateness, values: self.callbackLatenessValues) + ScrollFrameIntervals.durationsDescription("work", threshold: ScrollFrameIntervals.slowWork, self.work)
         if self.count == 0 {
             return "intervals=0 \(nominal)\(updates)"
         }
@@ -132,4 +162,54 @@ func frameRateLogScreensIfChanged(window: UIWindow) {
         lastLoggedScreensDescription = description
         frameRateLog("screens: \(description)")
     }
+}
+
+/// The frame-rate ranges asked for while a chat-list scroll is logged, by source and range.
+struct FrameRateRequestTally: CustomStringConvertible {
+    private var counts: [String: Int] = [:]
+
+    mutating func note(source: String, minimum: Float, maximum: Float, preferred: Float?) {
+        let key = "\(source) \(Int(minimum))-\(Int(maximum))/\(Int(preferred ?? 0.0))"
+        self.counts[key, default: 0] += 1
+    }
+
+    var description: String {
+        if self.counts.isEmpty {
+            return "none"
+        }
+        return self.counts.keys.sorted().map { "\($0) x\(self.counts[$0]!)" }.joined(separator: ", ")
+    }
+}
+
+/// Timers that drive content at a fixed rate instead of a display link (the animated emoji renderer's), while running.
+struct FrameRateTimers: CustomStringConvertible {
+    private var counts: [String: Int] = [:]
+
+    mutating func update(name: String, isRunning: Bool) {
+        let count = (self.counts[name] ?? 0) + (isRunning ? 1 : -1)
+        self.counts[name] = count > 0 ? count : nil
+    }
+
+    var description: String {
+        if self.counts.isEmpty {
+            return "none"
+        }
+        return self.counts.keys.sorted().map { "\($0) x\(self.counts[$0]!)" }.joined(separator: ", ")
+    }
+}
+
+// Main thread only, as the animations and timers that report here are.
+var frameRateScrollRangeRequests: FrameRateRequestTally?
+private(set) var frameRateRunningTimers = FrameRateTimers()
+
+/// Notes a frame-rate range an animation or link asks for, while a chat-list scroll is being logged.
+public func frameRateLogRangeRequest(source: String, minimum: Float, maximum: Float, preferred: Float?) {
+    if frameRateScrollRangeRequests != nil {
+        frameRateScrollRangeRequests?.note(source: source, minimum: minimum, maximum: maximum, preferred: preferred)
+    }
+}
+
+/// Notes a fixed-rate timer starting or stopping, for each logged scroll to name the ones running.
+public func frameRateLogTimer(name: String, isRunning: Bool) {
+    frameRateRunningTimers.update(name: name, isRunning: isRunning)
 }

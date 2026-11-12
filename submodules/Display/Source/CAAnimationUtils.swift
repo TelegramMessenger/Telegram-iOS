@@ -64,6 +64,7 @@ private func adjustFrameRate(animation: CAAnimation) {
                 }
             }
             animation.preferredFrameRateRange = CAFrameRateRange(minimum: 30.0, maximum: preferredFps, preferred: maxFps)
+            frameRateLogRangeRequest(source: "CAAnimation", minimum: 30.0, maximum: preferredFps, preferred: maxFps)
         }
     }
 }

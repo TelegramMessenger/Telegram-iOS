@@ -61,6 +61,7 @@ public func makeNavigationKeyframeAnimation(keyPath: String, values: [Any], timi
     if #available(iOS 15.0, *), mainWindowMaximumFramesPerSecond > 61 {
         // UIKit's push/pop runs at this range (screen RE notes §4); ProMotion caps app-driven refresh otherwise.
         animation.preferredFrameRateRange = CAFrameRateRange(minimum: 80.0, maximum: 120.0, preferred: 0.0)
+        frameRateLogRangeRequest(source: "NavigationKeyframes", minimum: 80.0, maximum: 120.0, preferred: 0.0)
     }
     return animation
 }

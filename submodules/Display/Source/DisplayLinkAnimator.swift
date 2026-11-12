@@ -198,6 +198,7 @@ public final class SharedDisplayLinkDriver {
                     if displayLink.preferredFrameRateRange != frameRateRange {
                         displayLink.preferredFrameRateRange = frameRateRange
                         print("SharedDisplayLinkDriver: switch to \(frameRateRange)")
+                        frameRateLogRangeRequest(source: "SharedDisplayLinkDriver", minimum: frameRateRange.minimum, maximum: frameRateRange.maximum, preferred: frameRateRange.preferred)
                     }
                     self.logFrameRateRequest("\(frameRateRange == .default ? "the default range" : "\(frameRateRange.minimum)-\(frameRateRange.maximum) preferred \(frameRateRange.preferred ?? 0.0)"), gate: \(gate)")
                 } else {
@@ -211,6 +212,25 @@ public final class SharedDisplayLinkDriver {
                 displayLink.invalidate()
             }
         }
+    }
+    
+    /// The links running now by the rate they asked for, for the app's log (`FrameRateLog`).
+    var activeLinksDescription: String {
+        var counts: [String: Int] = [:]
+        for request in self.requests {
+            if let link = request.link, link.isValid && !link.isPaused {
+                switch request.framesPerSecond {
+                case .max:
+                    counts["max", default: 0] += 1
+                case let .fps(fps):
+                    counts["\(fps) fps", default: 0] += 1
+                }
+            }
+        }
+        if counts.isEmpty {
+            return "none"
+        }
+        return counts.keys.sorted().map { "\($0) x\(counts[$0]!)" }.joined(separator: ", ")
     }
     
     /// The last frame-rate range this driver requested, for the app's log (`FrameRateLog`).
