@@ -36,6 +36,16 @@ struct GradientContainer : litehtml_test::TestContainer {
     void draw_conic_gradient(litehtml::uint_ptr, const litehtml::background_layer&, const litehtml::background_layer::conic_gradient& g) override { record(g); }
 };
 
+// Records the commands of every path the document draws (M, L, Q, C, Z), one string per path, joined by " | ".
+struct PathOpsContainer : litehtml_test::TestContainer {
+    std::string paths;
+    void draw_path(litehtml::uint_ptr, const litehtml::vector_path& path) override {
+        static const char names[] = {'M', 'L', 'Q', 'C', 'Z'};
+        paths += paths.empty() ? "" : " | ";
+        for (auto op : path.ops) paths += names[op];
+    }
+};
+
 // Records the fill colour of every path the document draws, as "r,g,b" joined by spaces.
 struct PathContainer : litehtml_test::TestContainer {
     std::string fills;
@@ -576,6 +586,43 @@ int main() {
         CHECK(float(g.y) == float(a.y) && float(g.bottom()) == float(d.bottom()) && float(g.width) == float(r1.width));
         litehtml::position none;
         CHECK(table && !table->part_placement(by_id(doc, "a").get(), none));
+    }
+
+    // Edit 204 (widget-sandbox v0.6.4, corpus/attacks/render-svg-path-closepath): closepath takes no arguments, so data
+    // after it that is no command is an error and the path ends there (SVG 2, "Error handling in path data"); a `z`
+    // followed by a command starts the next subpath. Path data that does not start with a moveto draws nothing. `M0 0z4`
+    // repeated the close forever, a close per turn, until the host ran out of memory.
+    {
+        PathOpsContainer p;
+        auto doc = litehtml_test::layout(p, "<body style='margin:0'>"
+            "<svg width='40' height='40'><path d='M0 0z4' stroke='red'/></svg>"
+            "<svg width='40' height='40'><path d='M0 0 L20 20 z 4,4 L 40 0' stroke='red' fill='none'/></svg>"
+            "<svg width='40' height='40'><path d='M0 0 L10 10 z M20 20 L40 40 z' stroke='red' fill='none'/></svg>"
+            "<svg width='40' height='40'><path d='Z0' stroke='red'/><path d='L10 10' stroke='red'/></svg>"
+            "<svg width='40' height='40'><path d='m0 0 10 10 10 0z' stroke='red'/></svg>"
+            "</body>");
+        const auto started = std::chrono::steady_clock::now();
+        doc->draw(0, litehtml::pixel_t(0.0f), litehtml::pixel_t(0.0f), nullptr);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+        // A path with no commands draws nothing (the two without a moveto).
+        if (p.paths != "MZ | MLZ | MLZMLZ | MLLZ")
+            std::printf("  paths: %.200s\n", p.paths.c_str());
+        CHECK(p.paths == "MZ | MLZ | MLZMLZ | MLLZ");
+        CHECK(ms < 100.0);
+    }
+
+    // Edit 205 (widget-sandbox v0.6.4, corpus/attacks/render-root-font-weight-bolder): bolder and lighter on the root are
+    // relative to the initial 400 (CSS Fonts 4), as browsers take them: the root has no parent, whose weight they read.
+    {
+        litehtml_test::TestContainer c;
+        auto bolder = litehtml_test::layout(c, "<style>:root{font-weight:bolder} #n{font-weight:400}</style>"
+            "<body><p id=b>drawn bold</p><p id=n>drawn normal</p></body>");
+        auto lighter = litehtml_test::layout(c, "<style>:root{font-weight:lighter}</style><body><p id=l>x</p></body>");
+        const float root = bolder->root()->css().font_weight().val(), b = by_id(bolder, "b")->css().font_weight().val();
+        const float n = by_id(bolder, "n")->css().font_weight().val(), l = by_id(lighter, "l")->css().font_weight().val();
+        if (root != 700.0f || b != 700.0f || n != 400.0f || l != 100.0f)
+            std::printf("  weights: root %g, bold %g, normal %g, lighter %g\n", root, b, n, l);
+        CHECK(root == 700.0f && b == 700.0f && n == 400.0f && l == 100.0f);
     }
 
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }

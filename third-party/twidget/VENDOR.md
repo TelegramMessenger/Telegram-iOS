@@ -2198,6 +2198,23 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
     nothing; `testPseudoElementsReadingVar`, which a put-back of a `var()` reader fails) and WidgetRuntime's
     `testAnUnchangedReMatchKeepsPseudoLayers` (the `::before` layers stay).
 
+Edits 204 and 205 answer widget-sandbox v0.6.4's `corpus/attacks/render-*` pages, markup that exhausted or crashed a
+renderer; they keep master's numbers (master's other edits past 91 are not on this branch).
+
+204. **SVG path data ends at its first error** (`el_svg.cpp`, the path parser's `parse`), as twidget upstream's
+     `3e25003` and `7249ce7` do, in SVG 2's words ("Error handling in path data"): data that does not start with a
+     moveto draws nothing, and closepath, which takes no arguments, never repeats as the implicit command, so a number
+     after `z` is an error and the path ends there with what came before it; a `z` followed by a command starts the
+     next subpath. Before, `M0 0z4` read the `4` as one more `z`, which consumed nothing: a close per turn, forever,
+     until the host ran out of memory (upstream measured 17 GB in 20 s; `Z0` did the same). `fork_test.cpp` checks
+     widget-sandbox v0.6.4's `render-svg-path-closepath` paths (`MZ`, `MLZ`, `MLZMLZ`), two paths without a moveto that
+     draw nothing, and a relative moveto's implicit lines.
+205. **`font-weight: bolder` and `lighter` on the root resolve against the initial 400** (`css_properties.cpp`
+     `compute_font`), as browsers take them (CSS Fonts 4) and as twidget upstream's `7249ce7` does: they read the
+     parent's weight, and the root has no parent, a null dereference (widget-sandbox v0.6.4's
+     `render-root-font-weight-bolder`; the fork test crashes without the edit). `fork_test.cpp` checks the page's
+     weights (root and `#b` 700, `#n` 400) and `lighter` on the root (100).
+
 ## The iOS font resolver
 
 `ResolveFont`'s twin keeps the macOS resolution order and generic-family names verbatim: each
