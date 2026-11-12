@@ -2001,10 +2001,16 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                         // chrome) is visible once the bubble settles at the chat-bubble
                         // slot. Late handoff — clone carries the bubble through most of the
                         // dismiss; final picks up only as the bubble lands. Source fade-out
-                        // is anchored at 80% of the spring duration; final fade-in starts
-                        // `crossfadeOverlap` seconds earlier. Each fade runs for 0.1s.
+                        // starts when the bubble has covered half of its travel; final fade-in
+                        // starts `crossfadeOverlap` seconds earlier. Each fade runs for 0.12s.
+                        //
+                        // Half of the travel, not half of the duration: the two are the same
+                        // moment on the plain dismiss's ease-in-out, but "Select" and "Edit"
+                        // dismiss on the chat's 0.4s `.spring`, which has covered 93% of its
+                        // travel at half its duration, so the clone stayed opaque over the
+                        // header and the pinned panel with the bubble already in its slot.
                         if let wrapper = staging.wrapper, let clone = staging.clone {
-                            let sourceFadeDelay = 0.5 * duration
+                            let sourceFadeDelay = layerAnimationTimeFraction(reachingProgress: 0.5, timingFunction: timingFunction, duration: duration) * duration
                             let crossfadeOverlap: Double = 0.3
                             let crossfadeDuration: Double = 0.12
                             let finalFadeDelay = max(0.0, sourceFadeDelay - crossfadeOverlap)
