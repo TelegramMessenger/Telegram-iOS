@@ -3,12 +3,8 @@ import UIKit
 import Display
 
 /// `layerAnimationTimeFraction(reachingProgress:timingFunction:duration:)`: when an animation built by
-/// `CALayer.animate(..., timingFunction:duration:)` has covered a given part of its travel.
-///
-/// The context menu hands a dismissed message from its overlay copy (drawn above the chat's header and top panels) to
-/// the chat-side one (drawn under them) once the message has come half of the way back. Choosing "Select" dismisses
-/// it on the chat's 0.4 s `.spring` transition, which covers most of its travel early: timed at half the DURATION, the
-/// handoff came when the message was already back in its slot, drawn over the header and the pinned panel.
+/// `CALayer.animate(..., timingFunction:duration:)` has covered a given part of its travel: the context menu times the
+/// handoff of a dismissed message under the chat's header by it.
 final class LayerAnimationProgressTests: XCTestCase {
     func testEaseInEaseOutReachesHalfItsTravelAtHalfItsDuration() {
         let fraction = layerAnimationTimeFraction(reachingProgress: 0.5, timingFunction: CAMediaTimingFunctionName.easeInEaseOut.rawValue, duration: 0.2)
