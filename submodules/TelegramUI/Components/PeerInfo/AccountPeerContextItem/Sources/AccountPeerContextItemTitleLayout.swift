@@ -49,8 +49,9 @@ public struct AccountPeerContextItemTitleLayout: Equatable {
             self.badgeFrame = nil
         }
         
-        if textSize.width <= availableWidth {
-            self.clipFrame = CGRect(origin: textOrigin, size: textSize)
+        if textSize.width <= availableWidth || availableWidth.isZero {
+            // With no room at all the name is clipped away: a fade over a zero width has no extent.
+            self.clipFrame = CGRect(origin: textOrigin, size: CGSize(width: visibleWidth, height: textSize.height))
             self.textFrame = CGRect(origin: CGPoint(), size: textSize)
             self.fade = nil
         } else if isRTL {

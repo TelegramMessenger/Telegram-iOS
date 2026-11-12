@@ -158,6 +158,12 @@ the window there its rows count as visible to it, so their animated emoji kept p
 The list joins the window before it moves on screen and leaves once a close has finished sliding (a layout pass at the
 closed position completes at once while the slide still runs). The panel itself needs `PresentationStrings`.
 
+`//submodules/TelegramUI/Components/PeerInfo/AccountPeerContextItem:AccountPeerContextItemTests` covers
+`AccountPeerContextItemTitleLayout`, where an account row of the account switcher menu draws its name and the badge
+after it (emoji status or Premium star). A name too long for the row is not truncated: it is clipped and fades out over
+16 pt, a left-to-right one under the badge, which keeps its place after the longest name that fits; a right-to-left one
+keeps its start next to the badge and fades out on the left. A name that fits has no fade.
+
 `//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests` covers
 `itemFrameAdvance`, how the emoji and sticker keyboard's renderer moves an animation on per tick of its fixed 60 Hz (30
 Hz in Low Power Mode or on two cores) timer: it plays at the item's own frame rate, also when a frame's end falls

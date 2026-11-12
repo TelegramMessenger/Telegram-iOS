@@ -56,4 +56,12 @@ final class AccountPeerContextItemTitleLayoutTests: XCTestCase {
         XCTAssertEqual(layout.textFrame, CGRect(x: -140.0, y: 0.0, width: 340.0, height: 22.0))
         XCTAssertEqual(layout.fade, AccountPeerContextItemTitleLayout.Fade(startX: AccountPeerContextItemTitleLayout.fadeWidth, endX: 0.0))
     }
+    
+    func testNoRoomForTheNameHasNoFade() {
+        for isRTL in [false, true] {
+            let layout = AccountPeerContextItemTitleLayout(textOrigin: self.origin, availableWidth: -10.0, textSize: CGSize(width: 340.0, height: 22.0), isRTL: isRTL, badgeSize: nil)
+            XCTAssertNil(layout.fade)
+            XCTAssertEqual(layout.clipFrame.width, 0.0)
+        }
+    }
 }
