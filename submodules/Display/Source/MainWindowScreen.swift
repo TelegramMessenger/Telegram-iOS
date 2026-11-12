@@ -28,21 +28,27 @@ public var mainWindowScreen: UIScreen {
     return registeredMainWindow?.screen ?? UIScreen.main
 }
 
+/// The screen the main window is on where it is not `UIScreen.main`: an unfolded iPhone Duo's inner screen. iPhone only,
+/// so an iPad whose scene a Stage Manager moved to an external display keeps reading `UIScreen.main` as before.
+private let isPhone: Bool = UIDevice.current.userInterfaceIdiom == .phone
+
+private func mainWindowScreenOtherThanMain() -> UIScreen? {
+    guard isPhone, let screen = registeredMainWindow?.screen, screen !== UIScreen.main else {
+        return nil
+    }
+    return screen
+}
+
 /// What the app's 120 Hz requests are decided by (`SharedDisplayLinkDriver`, the frame-rate ranges of animations): the
 /// screen the main window is on. They read `UIScreen.main` before, which is the cover screen of an unfolded iPhone Duo
-/// (#241). `windowScreenMaximumFramesPerSecond` is nil where the window is on `UIScreen.main`, every other device,
-/// which then decides as before.
+/// (#241). `windowScreenMaximumFramesPerSecond` is nil where the window is on `UIScreen.main` (every device but the
+/// Duo, and every iPad), which then decides as before.
 struct FrameRateGate: CustomStringConvertible {
     let windowScreenMaximumFramesPerSecond: Int?
     let mainScreenMaximumFramesPerSecond: Int
 
     static var current: FrameRateGate {
-        let mainScreen = UIScreen.main
-        var windowScreenMaximumFramesPerSecond: Int?
-        if let screen = registeredMainWindow?.screen, screen !== mainScreen {
-            windowScreenMaximumFramesPerSecond = screen.maximumFramesPerSecond
-        }
-        return FrameRateGate(windowScreenMaximumFramesPerSecond: windowScreenMaximumFramesPerSecond, mainScreenMaximumFramesPerSecond: mainScreen.maximumFramesPerSecond)
+        return FrameRateGate(windowScreenMaximumFramesPerSecond: mainWindowScreenOtherThanMain()?.maximumFramesPerSecond, mainScreenMaximumFramesPerSecond: UIScreen.main.maximumFramesPerSecond)
     }
 
     var maximumFramesPerSecond: Int {
@@ -71,7 +77,7 @@ public var mainWindowMaximumFramesPerSecond: Int {
 /// display, the cover screen of an unfolded iPhone Duo; where the window is on `UIScreen.main` this is that initializer.
 /// A link made here is made again on `mainWindowScreenDidChangeNotification`.
 func makeMainWindowScreenDisplayLink(target: Any, selector: Selector) -> CADisplayLink {
-    if let screen = registeredMainWindow?.screen, screen !== UIScreen.main, let displayLink = screen.displayLink(withTarget: target, selector: selector) {
+    if let screen = mainWindowScreenOtherThanMain(), let displayLink = screen.displayLink(withTarget: target, selector: selector) {
         return displayLink
     }
     return CADisplayLink(target: target, selector: selector)
@@ -86,6 +92,9 @@ private var lastMainWindowScreen: ObjectIdentifier?
 /// Called on the main window's layout: posts `mainWindowScreenDidChangeNotification` when its screen is another than
 /// the one display links were last made on (`UIScreen.main` at launch).
 func mainWindowScreenCheck(window: UIWindow) {
+    guard isPhone else {
+        return
+    }
     let screen = ObjectIdentifier(window.screen)
     if screen != (lastMainWindowScreen ?? ObjectIdentifier(UIScreen.main)) {
         lastMainWindowScreen = screen
