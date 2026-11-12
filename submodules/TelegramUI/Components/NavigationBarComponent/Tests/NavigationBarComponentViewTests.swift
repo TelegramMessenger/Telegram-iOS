@@ -26,6 +26,38 @@ private final class RowFillingTitleComponent: Component {
     }
 }
 
+/// A row-wide title that draws one tappable thing at its centre, as the chat list's title (its lock, status and proxy
+/// buttons) does.
+private final class CentredTapTargetTitleComponent: Component {
+    typealias EnvironmentType = NavigationBarTitleEnvironment
+
+    static func ==(lhs: CentredTapTargetTitleComponent, rhs: CentredTapTargetTitleComponent) -> Bool {
+        return true
+    }
+
+    final class View: UIView {
+        let target = UIView()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            self.addSubview(self.target)
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+    }
+
+    func makeView() -> View {
+        return View(frame: CGRect())
+    }
+
+    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<NavigationBarTitleEnvironment>, transition: ComponentTransition) -> CGSize {
+        view.target.frame = CGRect(x: floor((availableSize.width - 120.0) / 2.0), y: 0.0, width: 120.0, height: availableSize.height)
+        return availableSize
+    }
+}
+
 /// A 44pt button content that needs no bundle resources (bundle images and the "…" Lottie animation do not
 /// load in a hostless test process).
 private final class FixedButtonContentComponent: Component {
@@ -1049,6 +1081,39 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertNil(view.secondaryContentView)
         XCTAssertEqual(view.primaryContentView?.titleOffsetContainer.bounds.minX ?? -1.0, 0.0, accuracy: 0.001)
         XCTAssertEqual(view.primaryContentView?.titleOffsetContainer.alpha ?? 0.0, 1.0, accuracy: 0.001)
+    }
+
+    // With the forum open, Chats' title is faded out a little left of its place, still under the bar: it takes no taps
+    // (its status and proxy buttons opened from empty space beside the forum's title), as it did while it stood off the
+    // bar, and takes them again once the forum is closed.
+    func test_secondaryContentSlide_hiddenTitleTakesNoTaps() {
+        let bar = ComponentView<Empty>()
+        let primary = NavigationBarComponent.Content(title: .custom(AnyComponent(CentredTapTargetTitleComponent())), back: nil, leftButton: nil, rightButtons: self.chatsButtons(), backPressed: {})
+        let secondary = NavigationBarComponent.Content(title: .text("F"), back: .back, leftButton: nil, rightButtons: [self.fixedButton("more")], backPressed: {})
+        func update(_ secondaryContent: NavigationBarComponent.Content?, _ fraction: CGFloat) -> NavigationBarComponent.View {
+            let size = bar.update(
+                transition: .immediate,
+                component: AnyComponent(NavigationBarComponent(theme: self.makeTheme(), strings: NavigationBarStrings(back: "Back", close: "Close", more: "More"), leftInset: 16.0, rightInset: 16.0, primaryContent: primary, secondaryContent: secondaryContent, secondaryTransition: fraction)),
+                environment: {},
+                containerSize: CGSize(width: 390.0, height: 44.0)
+            )
+            let view = bar.view as! NavigationBarComponent.View
+            view.frame = CGRect(origin: CGPoint(), size: size)
+            return view
+        }
+        let closed = update(nil, 0.0)
+        guard let target = (closed.primaryTitleView as? CentredTapTargetTitleComponent.View)?.target else {
+            XCTFail("no title")
+            return
+        }
+        XCTAssertTrue(closed.hitTest(CGPoint(x: 195.0, y: 22.0), with: nil) === target)
+
+        let open = update(secondary, 1.0)
+        let point = target.convert(CGPoint(x: target.bounds.midX, y: target.bounds.midY), to: open)
+        XCTAssertFalse(open.hitTest(point, with: nil) === target)
+
+        let reclosed = update(nil, 0.0)
+        XCTAssertTrue(reclosed.hitTest(CGPoint(x: 195.0, y: 22.0), with: nil) === target)
     }
 
     // Closing the forum animated, its content stays until its title has faded out: the removal waited on the title's

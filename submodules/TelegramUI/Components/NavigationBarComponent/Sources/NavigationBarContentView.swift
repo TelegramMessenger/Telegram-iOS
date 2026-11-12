@@ -115,6 +115,11 @@ final class NavigationBarContentView: UIView {
                 return result
             }
         }
+        // A title faded out by the in-bar slide stays near its place (the views are asked directly, past UIKit's
+        // alpha check): it takes no touches.
+        if self.titleOffsetContainer.alpha < 0.01 {
+            return nil
+        }
         if let view = self.titleContentView?.view, let result = view.hitTest(self.convert(point, to: view), with: event) {
             return result
         }

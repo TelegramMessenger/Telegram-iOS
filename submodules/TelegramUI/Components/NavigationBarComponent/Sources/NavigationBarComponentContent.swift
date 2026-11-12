@@ -56,8 +56,9 @@ extension NavigationBarComponent {
     }
 
     /// How far the covered content's title drifts left as it fades in the slide between the two contents, as a push's
-    /// old title does (Chats' drifts ~55 pt); the other title fades in at its place. Never the bar's width, which carried
-    /// the titles across the buttons. The chat list's story list, which draws Chats' title, drifts with it.
+    /// old title does (15% of the band: 58 pt on a 390 pt bar); the other title fades in at its place. Never the bar's
+    /// width, which carried the titles across the buttons. The chat list's story list, which draws Chats' title, drifts
+    /// with it.
     public static func secondarySlideTitleDrift(width: CGFloat) -> CGFloat {
         return floor(width * 0.15)
     }
