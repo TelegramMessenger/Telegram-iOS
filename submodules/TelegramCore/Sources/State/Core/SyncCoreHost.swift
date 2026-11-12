@@ -74,6 +74,17 @@ final class SyncCoreHost {
     private let counterStatsDisposable = MetaDisposable()
     /// The jumps waiting for their key's fill to end (`fillMessageCounter`).
     private var counterFillWaiters: [MessageCounterKey: [() -> Void]] = [:]
+    /// The fills of a key that raced in a row (`counterFillRaced`, forgotten when a fill of it ends): its next fill goes
+    /// out `messageCounterRaceBackoff` of it later (`syncCoreCountersSend`). The machine wants it again at once; the
+    /// network may answer any request that much later, so the machine's guarantees hold.
+    private var counterFillRaces: [MessageCounterKey: Int] = [:]
+    /// A forum's topic confirmations that have not ended, by the token of their request and then of their commit (its
+    /// keys, which are its request's, carry it over: no two running requests share a key), and the chat confirmations
+    /// held while a peer of theirs has one (`performCounters`): a topic's answer stores its top message, which inside the
+    /// chat key's hole would unconfirm a chat key confirmed just before, as on the old path (`MessageCounterConfirmations`
+    /// asks topics first).
+    private var counterTopicConfirms: [UInt64: (peerId: PeerId, keys: Set<MessageCounterKey>)] = [:]
+    private var heldCounterConfirms: [(token: SyncCoreToken, request: SyncCoreCountersRequest)] = []
     /// The read-alls the logs hold, by key (`showStoredReadAlls`), and the one each running read-all request covers (read
     /// in the transaction it went out from, for its commit).
     private var storedReadAlls: [MessageCounterKey: MessageCounterStoredReadAll] = [:]
@@ -1282,13 +1293,63 @@ final class SyncCoreHost {
         if self.isTornDown {
             return
         }
+        var topicConfirmEnded = false
         switch input {
-        case let .answered(token, _), let .committed(token, _), let .timerFired(token):
+        case let .answered(token, answer):
+            self.countersInFlight.removeValue(forKey: token.n)
+            // A failure that is not definite backs the request off with no commit; any other answer is committed.
+            if case let .failed(error) = answer {
+                switch error {
+                case .transient, .floodWait:
+                    topicConfirmEnded = self.counterTopicConfirms.removeValue(forKey: token.n) != nil
+                case .definite:
+                    break
+                }
+            }
+        case let .committed(token, _):
+            self.countersInFlight.removeValue(forKey: token.n)
+            topicConfirmEnded = self.counterTopicConfirms.removeValue(forKey: token.n) != nil
+        case let .timerFired(token):
             self.countersInFlight.removeValue(forKey: token.n)
         case .visible, .stats, .jump, .readAll:
             break
         }
+        // Before the machine takes the input: it can start the forum's next topic confirmation in the same step, which
+        // would hold the chat again.
+        if topicConfirmEnded {
+            self.sendHeldCounterConfirms()
+        }
         self.enqueue(.counters(input))
+    }
+
+    /// The held chat confirmations none of whose peers has a topic confirmation running any more go out, in order.
+    private func sendHeldCounterConfirms() {
+        let topicPeers = Set(self.counterTopicConfirms.values.map(\.peerId))
+        var held: [(token: SyncCoreToken, request: SyncCoreCountersRequest)] = []
+        var ready: [(token: SyncCoreToken, request: SyncCoreCountersRequest)] = []
+        for entry in self.heldCounterConfirms {
+            if case let .confirm(keys) = entry.request, keys.contains(where: { topicPeers.contains(MessageCounterKey($0).peerId) }) {
+                held.append(entry)
+            } else {
+                ready.append(entry)
+            }
+        }
+        self.heldCounterConfirms = held
+        for entry in ready {
+            self.impl?.syncCoreCountersSend(self, token: entry.token, request: entry.request)
+        }
+    }
+
+    /// A raced fill of `key`: its next fill waits one step longer (`counterFillRaces`).
+    func counterFillRaced(_ key: MessageCounterKey) {
+        assert(self.queue.isCurrent())
+        self.counterFillRaces[key, default: 0] += 1
+    }
+
+    /// How long the next fill of `key` waits: `messageCounterRaceBackoff` of its fills that raced in a row.
+    func counterFillDelay(_ key: MessageCounterKey) -> Double {
+        assert(self.queue.isCurrent())
+        return messageCounterRaceBackoff(races: self.counterFillRaces[key] ?? 0)
     }
 
     /// The counter keys on screen in `context` (`AccountViewTracker.updateVisibleMessageCounters` on the core path;
@@ -1330,7 +1391,8 @@ final class SyncCoreHost {
     }
 
     /// A jump's fill of `key`'s `range` (its lowest hole, `_internal_nextUnseenMessage` on the core path): `completion`
-    /// runs once a fill of the key ends (written, or ended by a definite answer; a raced one is sent again first).
+    /// runs once a fill of the key ends (written, or ended by a definite answer; a raced one is sent again first, after
+    /// the account's race backoff).
     func fillMessageCounter(key: MessageCounterKey, range: ClosedRange<Int32>, completion: @escaping () -> Void) {
         assert(self.queue.isCurrent())
         if self.kind != .mainApp || self.isTornDown {
@@ -1396,6 +1458,7 @@ final class SyncCoreHost {
     /// A fill of `key` ended: its jumps go on.
     func counterFillEnded(_ key: MessageCounterKey) {
         assert(self.queue.isCurrent())
+        self.counterFillRaces.removeValue(forKey: key)
         for completion in self.counterFillWaiters.removeValue(forKey: key) ?? [] {
             completion()
         }
@@ -1614,7 +1677,7 @@ final class SyncCoreHost {
         if self.channelSettledWaiters.isEmpty || self.isDraining {
             return
         }
-        if self.channelReads == 0 && self.heldChannelEffects.isEmpty && self.channelInFlight.isEmpty && self.chatListInFlight.isEmpty && self.historyInFlight.isEmpty && self.topicListInFlight.isEmpty && self.readStateInFlight.isEmpty && self.refsInFlight.isEmpty && self.countersInFlight.isEmpty && self.inbox.isEmpty {
+        if self.channelReads == 0 && self.heldChannelEffects.isEmpty && self.channelInFlight.isEmpty && self.chatListInFlight.isEmpty && self.historyInFlight.isEmpty && self.topicListInFlight.isEmpty && self.readStateInFlight.isEmpty && self.refsInFlight.isEmpty && self.countersInFlight.isEmpty && self.heldCounterConfirms.isEmpty && self.inbox.isEmpty {
             let timersIdle = self.channelTimers.isEmpty && self.chatListTimers.isEmpty && self.topicListTimers.isEmpty && self.readStateTimers.isEmpty && self.refsTimers.isEmpty && self.countersTimers.isEmpty
             var ready: [() -> Void] = []
             self.channelSettledWaiters.removeAll(where: { waiter in
@@ -1910,8 +1973,30 @@ final class SyncCoreHost {
     private func performCounters(_ effect: SyncCoreCountersEffect) {
         switch effect {
         case let .send(token, request):
+            if case let .confirm(keys) = request {
+                let counterKeys = keys.map(MessageCounterKey.init)
+                if let topicKey = counterKeys.first(where: { $0.threadId != nil }) {
+                    self.counterTopicConfirms[token.n] = (topicKey.peerId, Set(counterKeys))
+                } else {
+                    let topicPeers = Set(self.counterTopicConfirms.values.map(\.peerId))
+                    if counterKeys.contains(where: { topicPeers.contains($0.peerId) }) {
+                        self.heldCounterConfirms.append((token, request))
+                        return
+                    }
+                }
+            }
             self.impl?.syncCoreCountersSend(self, token: token, request: request)
         case let .commit(token, plan):
+            switch plan {
+            case let .confirmed(keys, _), let .rejected(.confirm(keys), _):
+                let counterKeys = Set(keys.map(MessageCounterKey.init))
+                if let request = self.counterTopicConfirms.first(where: { $0.value.keys == counterKeys }) {
+                    self.counterTopicConfirms.removeValue(forKey: request.key)
+                    self.counterTopicConfirms[token.n] = request.value
+                }
+            case .filled, .read, .rejected:
+                break
+            }
             self.impl?.syncCoreCountersCommit(self, token: token, plan: plan)
         case let .startTimer(token, millis):
             let n = token.n
@@ -1926,6 +2011,10 @@ final class SyncCoreHost {
             timer.start()
         case let .cancel(token):
             self.countersInFlight.removeValue(forKey: token.n)?.dispose()
+            self.heldCounterConfirms.removeAll(where: { $0.token.n == token.n })
+            if self.counterTopicConfirms.removeValue(forKey: token.n) != nil {
+                self.sendHeldCounterConfirms()
+            }
         }
     }
 
@@ -2208,6 +2297,9 @@ final class SyncCoreHost {
         self.toldCounterStats.removeAll()
         self.storedReadAlls.removeAll()
         self.counterReadAllsSent.removeAll()
+        self.counterFillRaces.removeAll()
+        self.counterTopicConfirms.removeAll()
+        self.heldCounterConfirms.removeAll()
         let counterFillWaiters = self.counterFillWaiters
         self.counterFillWaiters.removeAll()
         for (_, completions) in counterFillWaiters {

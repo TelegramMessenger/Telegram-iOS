@@ -17,8 +17,9 @@ func _internal_fillMessageCounterHole(account: Account, key: MessageCounterKey) 
 /// `withResolvedAssociatedMessages`), and its ids the key's members over what it covers: the whole hole when the page is
 /// shorter than `limit`, else from the hole's bottom up to its highest id of the key, nothing when it lists none in the
 /// hole (`fillMessageCounterPage`). The page's count is the key's, confirmed, unless a local read is pending; a
-/// page that raced a change of the key is asked again. Transient errors are asked again; a definite error ends the fill.
-func fillMessageCounterHole(postbox: Postbox, network: Network, accountPeerId: PeerId, key: MessageCounterKey, limit: Int32 = 100) -> Signal<Never, NoError> {
+/// page that raced a change of the key is asked again, after `messageCounterRaceBackoff` of the pages that raced in a row
+/// (`races`). Transient errors are asked again; a definite error ends the fill.
+func fillMessageCounterHole(postbox: Postbox, network: Network, accountPeerId: PeerId, key: MessageCounterKey, limit: Int32 = 100, races: Int = 0) -> Signal<Never, NoError> {
     return requestMessageCounterFill(postbox: postbox, network: network, key: key, hole: nil, limit: limit, mode: .retrying)
     |> mapToSignal { request -> Signal<Never, NoError> in
         guard case let .answered(answer) = request else {
@@ -27,11 +28,18 @@ func fillMessageCounterHole(postbox: Postbox, network: Network, accountPeerId: P
         return writeMessageCounterFill(postbox: postbox, network: network, accountPeerId: accountPeerId, answer: answer)
         |> mapToSignal { raced -> Signal<Never, NoError> in
             if raced {
-                return fillMessageCounterHole(postbox: postbox, network: network, accountPeerId: accountPeerId, key: key, limit: limit)
+                return fillMessageCounterHole(postbox: postbox, network: network, accountPeerId: accountPeerId, key: key, limit: limit, races: races + 1)
+                |> delay(messageCounterRaceBackoff(races: races + 1), queue: Queue.concurrentDefaultQueue())
             }
             return .complete()
         }
     }
+}
+
+/// How long a counter key's fill waits after `races` of its pages raced a change of the key in a row, on both paths: 200 ms
+/// a race, at most 5 s, so a key whose membership keeps changing (a busy chat's mentions) asks no faster than that.
+func messageCounterRaceBackoff(races: Int) -> Double {
+    return min(0.2 * Double(max(0, races)), 5.0)
 }
 
 /// A page's members written over `range`: each id the page lists, except one whose stored message is not a member any

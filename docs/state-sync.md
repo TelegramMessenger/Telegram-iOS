@@ -658,7 +658,11 @@ old path's code is unchanged; both paths share the interpretation, the replay, t
   read-alls, then confirmations, a forum's topics before chats); its requests run the shared executors
   (`MessageCounterExecutors.swift`) sent once, a transient failure backing off with the account's curve. A commit names
   the keys to ask again (raced, or left unconfirmed by a pending read) and the ones a definite error ended within the
-  executor's halving (they wait until they leave the screen). Its in-flight requests and timers keep the host
+  executor's halving (they wait until they leave the screen). Two orders are the host's, not the machine's (the network
+  may answer any request that late, so the machine's guarantees hold): a raced fill goes out again after
+  `messageCounterRaceBackoff` of the key's fills that raced in a row (`counterFillRaces`), and a chat confirmation waits
+  while a topic confirmation of one of its peers runs, until that one's commit, failure or cancel
+  (`counterTopicConfirms`, `heldCounterConfirms`), since the machine starts both at once when two slots are free. Its in-flight requests and timers keep the host
   unsettled (`checkChannelSettled`); a teardown runs the waiting jumps. The read-alls are its too, not the outbox's
   (Task 10): the loops' core branch (`managedSynchronizeMarkAllUnseen…Operations`) feeds the read-alls each log holds,
   one per chat or thread, with the version its read left on the key (`showStoredReadAlls`, `readAll`), and the machine
@@ -1545,7 +1549,8 @@ TelegramCore's, the same on both paths:
   (plan 5: with one left, the server's count already counts a push in flight on an id the index knows outside the
   range, which would count again when applied), else the key keeps its count, which its next confirmation sets (the
   page's messages stored in its hole unconfirm it when they count); a page that raced a change of the key (a
-  resolve that stores a topic's top message in the hole included) is asked again. Under a read-all queued here the page
+  resolve that stores a topic's top message in the hole included) is asked again, 200 ms later per page that raced in a
+  row, at most 5 s (`messageCounterRaceBackoff`, both paths). Under a read-all queued here the page
   takes and stores nothing (its messages, unseen as the server had them before it read all, would count again).
 - **The executors** (`State/MessageCounterExecutors.swift`) are a request half and a write half each, shared by both
   paths: a confirmation of chat keys or of one forum's topic keys (`requestMessageCounterConfirmation`,
