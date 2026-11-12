@@ -679,6 +679,18 @@ public protocol StoryListContext: AnyObject {
     func loadMore(completion: (() -> Void)?)
 }
 
+/// The completion of a story list's `loadMore` that has nothing left to load. It runs on the list's queue after the call
+/// returns, never inside it (issue #239): the profile's story grid asks for the next page again from the completion of
+/// the last one (`SparseItemGrid.maybeLoadHoleAnchor`) while its items still hold the hole the last page closed, since
+/// the list's state reaches the grid a queue hop later. The lists run on the main queue, where `Queue.async` is inline,
+/// so a completion run here recursed through `loadMore` until the main thread's stack overflowed.
+func storyListCompleteLoadMoreWithNothingToLoad(queue: Queue, completion: (() -> Void)?) {
+    guard let completion else {
+        return
+    }
+    queue.justDispatch(completion)
+}
+
 private func _internal_createStoryFolder(account: Account, peerId: PeerId, title: String, items: [EngineStoryItem]) -> Signal<StoryListContextState.Folder?, NoError> {
     var seenIds = Set<Int32>()
     var selectedItems: [EngineStoryItem] = []
@@ -1532,7 +1544,7 @@ public final class PeerStoryListContext: StoryListContext {
 
         func loadMore(completion: (() -> Void)?) {
             guard let loadMoreTokenValue = self.stateValue.loadMoreToken, let loadMoreToken = loadMoreTokenValue.base as? Int else {
-                completion?()
+                storyListCompleteLoadMoreWithNothingToLoad(queue: self.queue, completion: completion)
                 return
             }
 
@@ -2495,7 +2507,10 @@ public final class SearchStoryListContext: StoryListContext {
         }
 
         func loadMore(completion: (() -> Void)?) {
-            guard let token = self.stateValue.loadMoreToken?.base as? String else { completion?(); return }
+            guard let token = self.stateValue.loadMoreToken?.base as? String else {
+                storyListCompleteLoadMoreWithNothingToLoad(queue: self.queue, completion: completion)
+                return
+            }
             if let completion { self.completionCallbacksByToken[AnyHashable(token), default: []].append(completion) }
             guard !self.isLoadingMore else { return }
             self.isLoadingMore = true
