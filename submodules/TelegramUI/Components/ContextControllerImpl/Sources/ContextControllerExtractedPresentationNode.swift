@@ -2004,8 +2004,8 @@ final class ContextControllerExtractedPresentationNode: ASDisplayNode, ContextCo
                         // (at once, in practice). Each fade runs for 0.12s.
                         //
                         // Half of the travel, not half of the duration: the two are the same
-                        // moment on the plain dismiss's ease-in-out, but "Select" and "Edit"
-                        // dismiss on the chat's 0.4s `.spring`, which has covered 93% of its
+                        // moment on the plain dismiss's ease-in-out, but "Reply", "Select" and
+                        // "Edit" dismiss on the chat's 0.4s `.spring`, which has covered 93% of its
                         // travel at half its duration, so the clone stayed opaque over the
                         // header and the pinned panel with the bubble already in its slot.
                         if let wrapper = staging.wrapper, let clone = staging.clone {
