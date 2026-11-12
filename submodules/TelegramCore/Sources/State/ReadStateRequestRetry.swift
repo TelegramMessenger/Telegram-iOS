@@ -38,25 +38,15 @@ func requestRetryingTransientErrorsEndingOnDefiniteAnswer<T>(_ request: Signal<T
 /// its reason and is the signal's error, so a caller's own handling of an error now sees only definite answers (M6's
 /// O-6: the operation-log loops dropped their entry on any error).
 func requestRetryingTransientErrors<T>(_ request: Signal<T, MTRpcError>, logTag: String, describe: @escaping () -> String) -> Signal<T, MTRpcError> {
-    return requestRetryingTransientErrors(request, logTag: logTag, describe: describe, failures: 0)
-}
-
-private func requestRetryingTransientErrors<T>(_ request: Signal<T, MTRpcError>, logTag: String, describe: @escaping () -> String, failures: Int) -> Signal<T, MTRpcError> {
-    return request
-    |> `catch` { error -> Signal<T, MTRpcError> in
+    return retryingOnError(request, retryDelay: { error, failures in
         if historyFillRequestErrorIsDefinite(error) {
             Logger.shared.log(logTag, "\(describe()): \(error.errorCode) \(error.errorDescription ?? ""), a definite answer; not asked again")
-            return .fail(error)
+            return nil
         }
-        let failures = failures + 1
         let wait = readStateRetryDelay(failures: failures)
         if failures == 1 || failures % readStateRequestFailureLogInterval == 0 {
             Logger.shared.log(logTag, "\(describe()): \(error.errorCode) \(error.errorDescription ?? ""), failure \(failures); asked again in \(wait) s")
         }
-        return Signal<Void, MTRpcError>.single(Void())
-        |> delay(wait, queue: Queue.concurrentDefaultQueue())
-        |> mapToSignal { _ -> Signal<T, MTRpcError> in
-            return requestRetryingTransientErrors(request, logTag: logTag, describe: describe, failures: failures)
-        }
-    }
+        return wait
+    })
 }

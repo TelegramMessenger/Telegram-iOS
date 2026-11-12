@@ -18,6 +18,9 @@ None of these shows up as a build error:
   answers and today's open exceptions (`resetChannels` (C6), the read-state validation; every resolve stage retries
   since M7b's Part 0). **The
   notification extension never resets the account** (it reports `differenceTooLong` as done; the app resets).
+  A retry that may run for a long time starts each attempt through `retryingOnError` (`RetryingOnError.swift`), never
+  from a `catch` handler that calls its own function again: that nests every attempt inside the one before, and
+  disposing a few hundred overflows a dispatch thread's stack.
 - **`Queue.async` and `deliverOn` run inline when already on the target queue**, and ordering depends on it (a
   `differenceSlice` continuation runs before update groups pushed mid-poll). Never turn an inline call into a real
   dispatch, or a real dispatch into an inline call; an always-on-queue hop becomes a direct call only with
