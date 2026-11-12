@@ -5,9 +5,9 @@ import UIKit
 // stuttering while the screen is recorded). Logging only: nothing here changes a rate or a display link. Lines go to
 // Logger under "FrameRate", written only while logging is enabled (Settings ▸ Debug ▸ Log to file).
 //
-// The app turns its 120 Hz requests on only where `UIScreen.main.maximumFramesPerSecond` exceeds 61
-// (`SharedDisplayLinkDriver`, the frame-rate ranges of `CAAnimationUtils` and `NavigationKeyframes`), and
-// `UIScreen.main` is the cover screen of an unfolded iPhone Duo, not the one the window is on. The log names both.
+// The app turns its 120 Hz requests on only where the screen the main window is on reports more than 61 fps
+// (`FrameRateGate`); they read `UIScreen.main` before, the cover screen of an unfolded iPhone Duo. The log names both
+// screens and which one the gate used.
 
 private var frameRateLogger: ((() -> String) -> Void)?
 

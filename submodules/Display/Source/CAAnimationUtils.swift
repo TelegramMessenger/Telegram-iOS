@@ -54,7 +54,7 @@ public extension CAAnimation {
 
 private func adjustFrameRate(animation: CAAnimation) {
     if #available(iOS 15.0, *) {
-        let maxFps = Float(UIScreen.main.maximumFramesPerSecond)
+        let maxFps = Float(mainWindowMaximumFramesPerSecond)
         if maxFps > 61.0 {
             var preferredFps: Float = maxFps
             if let animation = animation as? CABasicAnimation {

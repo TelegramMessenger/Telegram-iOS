@@ -467,6 +467,7 @@ public func nativeWindowHostView() -> (UIWindow & WindowHost, WindowHostView) {
     window.layoutSubviewsEvent = { [weak hostView, weak window] in
         hostView?.layoutSubviews?()
         if let window {
+            mainWindowScreenCheck(window: window)
             frameRateLogScreensIfChanged(window: window)
         }
     }
