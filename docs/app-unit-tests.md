@@ -77,6 +77,11 @@ before the choice was shared enable the peer the first time one of them is shown
 so this is lazy). A topic already in the target language is shown untranslated, offering the base language, so its bar
 never disappears; "Do not translate" in one topic keeps the others translating, while in a chat without topics it turns
 the chat's translation off as it always did.
+It also covers the message Translation sheet's starting language (`translationTargetLanguage`): the language last picked
+in its "To" menu (`TranslationSettings.translateToLanguage`, app-wide, kept across launches), unless the menu does not
+offer it or the text is already in it, and otherwise the app's language as before. That stored language is the sheet's
+own, separate from a chat's choice above: the sheet's "Translate Entire Chat" hands its language to the chat, and the
+chat's bar never changes the sheet's. Translating text being written (the composer's input) neither reads nor stores it.
 
 `//submodules/TelegramUI/Components/TextProcessingScreen:TextProcessingScreenTests` covers the title row of the AI
 Translation / restyle sheet's text areas (`TextProcessingTextAreaLayout`): the title (with its language disclosure
