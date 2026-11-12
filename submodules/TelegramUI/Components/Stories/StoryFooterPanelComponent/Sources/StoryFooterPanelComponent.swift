@@ -405,7 +405,7 @@ public final class StoryFooterPanelComponent: Component {
                 reactionCount = views.reactedCount
                 forwardCount = views.forwardCount
             }
-
+            
             if component.isChannel {
                 viewCount = max(1, viewCount)
                 if component.storyItem.myReaction != nil {
