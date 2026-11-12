@@ -37,6 +37,22 @@ final class ScrollFrameIntervalsTests: XCTestCase {
         XCTAssertEqual(summary.description, "intervals=3 nominal=8.3ms <1x=0 1x=2 2x=0 3x=1 4x+=0 median=8.3ms max=25.0ms")
     }
 
+    func test_descriptionNamesTheGrantedFrameDurations() {
+        let frame = 1.0 / 120.0
+        var summary = ScrollFrameIntervals(nominalFrameDuration: frame)
+        summary.add(timestamp: 1.0, frameDuration: frame)
+        summary.add(timestamp: 1.0 + frame, frameDuration: frame)
+        summary.add(timestamp: 1.0 + frame * 3.0, frameDuration: frame * 2.0)
+        XCTAssertEqual(summary.description, "intervals=2 nominal=8.3ms <1x=0 1x=1 2x=1 3x=0 4x+=0 median=16.7ms max=16.7ms granted=8.3-16.7ms")
+    }
+
+    func test_theMaximumCountsIntervalsPastTheStoredOnes() {
+        let frame = 1.0 / 120.0
+        let summary = self.intervals(nominal: frame, steps: Array(repeating: frame, count: 5000) + [frame * 10.0])
+        XCTAssertEqual(summary.count, 5001)
+        XCTAssertTrue(summary.description.hasSuffix("max=83.3ms"), summary.description)
+    }
+
     func test_aFirstTimestampAloneHasNoIntervals() {
         let summary = self.intervals(nominal: 1.0 / 120.0, steps: [])
         XCTAssertEqual(summary.count, 0)

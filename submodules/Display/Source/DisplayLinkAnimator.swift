@@ -202,11 +202,12 @@ public final class SharedDisplayLinkDriver {
         }
     }
     
-    private var loggedFrameRateRequest: String?
+    /// The last frame-rate range this driver requested, for the app's log (`FrameRateLog`).
+    private(set) var frameRateRequest: String?
 
     private func logFrameRateRequest(_ request: String) {
-        if request != self.loggedFrameRateRequest {
-            self.loggedFrameRateRequest = request
+        if request != self.frameRateRequest {
+            self.frameRateRequest = request
             frameRateLog("SharedDisplayLinkDriver: requests \(request)")
         }
     }

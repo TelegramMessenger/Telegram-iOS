@@ -20,7 +20,10 @@ func frameRateLog(_ what: @escaping @autoclosure () -> String) {
 }
 
 /// One scroll's frame intervals: how many were one, two, three or four and more nominal frames long, and how many were
-/// shorter than one (what a panel running faster than its screen reports shows), with the median and the longest.
+/// shorter than one, with the median and the longest. Taken from a display link's timestamps, an interval shorter than
+/// one frame is a panel running faster than its screen reports, and a longer one a frame the link missed; taken from
+/// callbacks' own times (a drag's touches), it is also a callback that ran late and the next one catching up. With a
+/// display link, `frameDuration` is the frame it was granted (`targetTimestamp - timestamp`): the rate it actually ran at.
 struct ScrollFrameIntervals: CustomStringConvertible {
     private static let maxStoredIntervals = 4096
 
@@ -30,13 +33,22 @@ struct ScrollFrameIntervals: CustomStringConvertible {
     /// Intervals of 1, 2, 3 and 4 or more nominal frames.
     private(set) var frames: [Int] = [0, 0, 0, 0]
     private var intervals: [Double] = []
+    private var maxInterval: Double = 0.0
+    private var grantedFrameDurations: (min: Double, max: Double)?
     private var lastTimestamp: Double?
 
     init(nominalFrameDuration: Double) {
         self.nominalFrameDuration = nominalFrameDuration
     }
 
-    mutating func add(timestamp: Double) {
+    mutating func add(timestamp: Double, frameDuration: Double? = nil) {
+        if let frameDuration {
+            if let current = self.grantedFrameDurations {
+                self.grantedFrameDurations = (min(current.min, frameDuration), max(current.max, frameDuration))
+            } else {
+                self.grantedFrameDurations = (frameDuration, frameDuration)
+            }
+        }
         defer {
             self.lastTimestamp = timestamp
         }
@@ -45,6 +57,7 @@ struct ScrollFrameIntervals: CustomStringConvertible {
         }
         let interval = timestamp - lastTimestamp
         self.count += 1
+        self.maxInterval = max(self.maxInterval, interval)
         if self.intervals.count < ScrollFrameIntervals.maxStoredIntervals {
             self.intervals.append(interval)
         }
@@ -63,8 +76,12 @@ struct ScrollFrameIntervals: CustomStringConvertible {
         }
         let sorted = self.intervals.sorted()
         let median = ScrollFrameIntervals.milliseconds(sorted[sorted.count / 2])
-        let maximum = ScrollFrameIntervals.milliseconds(sorted[sorted.count - 1])
-        return "intervals=\(self.count) \(nominal) <1x=\(self.shorterThanOneFrame) 1x=\(self.frames[0]) 2x=\(self.frames[1]) 3x=\(self.frames[2]) 4x+=\(self.frames[3]) median=\(median) max=\(maximum)"
+        let maximum = ScrollFrameIntervals.milliseconds(self.maxInterval)
+        var result = "intervals=\(self.count) \(nominal) <1x=\(self.shorterThanOneFrame) 1x=\(self.frames[0]) 2x=\(self.frames[1]) 3x=\(self.frames[2]) 4x+=\(self.frames[3]) median=\(median) max=\(maximum)"
+        if let grantedFrameDurations = self.grantedFrameDurations {
+            result += " granted=\(String(format: "%.1f", grantedFrameDurations.min * 1000.0))-\(ScrollFrameIntervals.milliseconds(grantedFrameDurations.max))"
+        }
+        return result
     }
 
     private static func milliseconds(_ value: Double) -> String {
@@ -95,8 +112,8 @@ func frameRateScreensDescription(window: UIWindow?) -> String {
 
 private var lastLoggedScreensDescription: String?
 
-/// Logs the screens at launch and whenever they change for the window (a fold or unfold, a screen connecting). The
-/// launch line is lost while the log settings still load; each scroll's line names the screens too.
+/// Logs the screens at launch and whenever they change for the window (a fold or unfold, a screen connecting). A change
+/// while logging is off is not logged again once it is on; each scroll's line names the screens too.
 func frameRateLogScreensIfChanged(window: UIWindow) {
     guard frameRateLogger != nil else {
         return

@@ -501,7 +501,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     private let waitingForNodesDisposable = MetaDisposable()
     
     /// Names this list in the app's log, which then gets each of its scrolls' frame intervals (`FrameRateLog`, #241):
-    /// the drag's, which follow touch events, apart from the deceleration's, which follow the display.
+    /// the drag's, timed as its touches arrive, apart from the deceleration's, from the auxiliary display link's frames.
     public var frameRateLogName: String?
     private var dragFrameIntervals: ScrollFrameIntervals?
     private var decelerationFrameIntervals: ScrollFrameIntervals?
@@ -513,9 +513,12 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         didSet {
             if self.isAuxiliaryDisplayLinkEnabled {
                 if self.auxiliaryDisplayLinkHandle == nil {
-                    self.auxiliaryDisplayLinkHandle = SharedDisplayLinkDriver.shared.add(framesPerSecond: .max, { [weak self] _ in
+                    self.auxiliaryDisplayLinkHandle = SharedDisplayLinkDriver.shared.add(framesPerSecond: .max, { [weak self] frameDuration in
                         guard let self else {
                             return
+                        }
+                        if self.decelerationFrameIntervals != nil, let timestamp = SharedDisplayLinkDriver.shared.lastTargetTimestamp {
+                            self.decelerationFrameIntervals?.add(timestamp: timestamp, frameDuration: Double(frameDuration))
                         }
                         if self.debugView == nil {
                             let debugView = UIView(frame: CGRect(origin: CGPoint(), size: CGSize(width: 1.0, height: 1.0)))
@@ -705,7 +708,8 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         self.dragFrameIntervals = nil
         self.decelerationFrameIntervals = nil
         let window = self.view.window
-        frameRateLog("\(name) scroll: drag \(dragFrameIntervals); deceleration \(decelerationFrameIntervals.flatMap { "\($0)" } ?? "none"); \(frameRateScreensDescription(window: window)); shared link last frame \(String(format: "%.1fms", SharedDisplayLinkDriver.shared.frameDuration * 1000.0))")
+        let frameRateRequest = SharedDisplayLinkDriver.shared.frameRateRequest ?? "nothing yet"
+        frameRateLog("\(name) scroll: drag \(dragFrameIntervals); deceleration \(decelerationFrameIntervals.flatMap { "\($0)" } ?? "none"); \(frameRateScreensDescription(window: window)); shared link requests \(frameRateRequest); low power \(ProcessInfo.processInfo.isLowPowerModeEnabled), thermal state \(ProcessInfo.processInfo.thermalState.rawValue)")
     }
     
     private func setNeedsAnimations() {
@@ -1105,9 +1109,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     public var defaultToSynchronousTransactionWhileScrolling: Bool = false
     
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if self.decelerationFrameIntervals != nil {
-            self.decelerationFrameIntervals?.add(timestamp: CACurrentMediaTime())
-        } else if self.dragFrameIntervals != nil {
+        if self.dragFrameIntervals != nil && self.decelerationFrameIntervals == nil && scrollView.isDragging && !self.ignoreScrollingEvents && !self.globalIgnoreScrollingEvents {
             self.dragFrameIntervals?.add(timestamp: CACurrentMediaTime())
         }
         self.updateScrollViewDidScroll(scrollView, synchronous: self.defaultToSynchronousTransactionWhileScrolling)
