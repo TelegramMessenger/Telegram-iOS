@@ -517,7 +517,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
                         guard let self else {
                             return
                         }
-                        if self.decelerationFrameIntervals != nil, let timestamp = SharedDisplayLinkDriver.shared.lastTargetTimestamp {
+                        if self.decelerationFrameIntervals != nil, self.scroller.isDecelerating, let timestamp = SharedDisplayLinkDriver.shared.lastTargetTimestamp {
                             self.decelerationFrameIntervals?.add(timestamp: timestamp, frameDuration: Double(frameDuration))
                         }
                         if self.debugView == nil {
@@ -1109,8 +1109,14 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     public var defaultToSynchronousTransactionWhileScrolling: Bool = false
     
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if self.dragFrameIntervals != nil && self.decelerationFrameIntervals == nil && scrollView.isDragging && !self.ignoreScrollingEvents && !self.globalIgnoreScrollingEvents {
-            self.dragFrameIntervals?.add(timestamp: CACurrentMediaTime())
+        if self.dragFrameIntervals != nil && !self.ignoreScrollingEvents && !self.globalIgnoreScrollingEvents {
+            if self.decelerationFrameIntervals != nil {
+                if scrollView.isDecelerating {
+                    self.decelerationFrameIntervals?.addScrollUpdate()
+                }
+            } else if scrollView.isDragging {
+                self.dragFrameIntervals?.add(timestamp: CACurrentMediaTime())
+            }
         }
         self.updateScrollViewDidScroll(scrollView, synchronous: self.defaultToSynchronousTransactionWhileScrolling)
         scrollView.fixScrollDisplayLink()

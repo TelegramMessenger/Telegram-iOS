@@ -24,6 +24,8 @@ func frameRateLog(_ what: @escaping @autoclosure () -> String) {
 /// one frame is a panel running faster than its screen reports, and a longer one a frame the link missed; taken from
 /// callbacks' own times (a drag's touches), it is also a callback that ran late and the next one catching up. With a
 /// display link, `frameDuration` is the frame it was granted (`targetTimestamp - timestamp`): the rate it actually ran at.
+/// The link's first frame or two may still run at the rate before its request took effect. `addScrollUpdate` counts the
+/// scroll's own offset updates in the same span: as many as the link's frames when the scroll ran at the link's rate.
 struct ScrollFrameIntervals: CustomStringConvertible {
     private static let maxStoredIntervals = 4096
 
@@ -35,6 +37,7 @@ struct ScrollFrameIntervals: CustomStringConvertible {
     private var intervals: [Double] = []
     private var maxInterval: Double = 0.0
     private var grantedFrameDurations: (min: Double, max: Double)?
+    private var scrollUpdates: Int?
     private var lastTimestamp: Double?
 
     init(nominalFrameDuration: Double) {
@@ -69,10 +72,15 @@ struct ScrollFrameIntervals: CustomStringConvertible {
         }
     }
 
+    mutating func addScrollUpdate() {
+        self.scrollUpdates = (self.scrollUpdates ?? 0) + 1
+    }
+
     var description: String {
         let nominal = "nominal=\(ScrollFrameIntervals.milliseconds(self.nominalFrameDuration))"
+        let updates = self.scrollUpdates.flatMap { " scroll updates=\($0)" } ?? ""
         if self.count == 0 {
-            return "intervals=0 \(nominal)"
+            return "intervals=0 \(nominal)\(updates)"
         }
         let sorted = self.intervals.sorted()
         let median = ScrollFrameIntervals.milliseconds(sorted[sorted.count / 2])
@@ -81,7 +89,7 @@ struct ScrollFrameIntervals: CustomStringConvertible {
         if let grantedFrameDurations = self.grantedFrameDurations {
             result += " granted=\(String(format: "%.1f", grantedFrameDurations.min * 1000.0))-\(ScrollFrameIntervals.milliseconds(grantedFrameDurations.max))"
         }
-        return result
+        return result + updates
     }
 
     private static func milliseconds(_ value: Double) -> String {
