@@ -3434,6 +3434,15 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
      Against Step 3t's run: corpus 319 (338: 03-kai-bare's 16 under `rule: align-items` and 06-music-player's 3 under
      `rule: color-scheme` no longer churn), random edits 28,394, ops oracle 18,370; no flush churning more (one random
      flush's 12 under another reason, its first seed another).
+128. **AddressSanitizer builds poison a destroyed render item** (`render_item.h` `destroyed_poison`, `render_item.cpp`).
+     `make_shared` keeps a render item's memory after its destructor while a `weak_ptr` to it lives (WidgetRuntime's
+     `LayerMirror` keeps one per mirrored item), so a read through a stale pointer read the old members quietly, and
+     ASan saw nothing. Under ASan only (`__has_feature(address_sanitizer)` or `__SANITIZE_ADDRESS__`), the item's first
+     data member, the last of its own to be destroyed, poisons itself and every member after it, so such a read is a
+     `use-after-poison` report. The vptr and the `enable_shared_from_this` base sit before it and stay readable for the
+     rest of the teardown. Other builds have no such member. Pinned by WidgetRuntime's
+     `testAnSvgRestyleBesideARemovalReadsNoRemovedItem`, which fails under ASan without `LayerMirror::Update::svgsAgain`
+     skipping a re-placement's old items; the runtime record's "Tests" has the command.
 
 Edits 200 to 203 answer widget-sandbox v0.6.3's `corpus/attacks/render-*` pages, markup alone that exhausted a renderer
 (numbered from 200, apart from the fine-grained patches' edits).

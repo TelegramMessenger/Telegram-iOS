@@ -1845,6 +1845,19 @@ Host tests, from the repo root:
 ./build-input/bazel-9.2.0-darwin-arm64 test //third-party/gumbo:GumboForkTests   # alone: its timing case is flaky under load
 ```
 
+**Under AddressSanitizer**, where litehtml poisons a destroyed render item (twidget edit 128), so a read through a stale
+render-item pointer is reported. `make_shared` and the mirror's `weak_ptr`s keep that memory allocated, so plain ASan
+cannot see such a read. `testAnSvgRestyleBesideARemovalReadsNoRemovedItem` (`RenderStructurePatchTests`) fails this way
+without `LayerMirror::Update::svgsAgain`'s skip of a re-placement's old items:
+
+```sh
+./build-input/bazel-9.2.0-darwin-arm64 test \
+  //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeTests \
+  //submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:WidgetRuntimeCorpusIncrementalTests \
+  --copt=-fsanitize=address --linkopt=-fsanitize=address --copt=-fno-omit-frame-pointer --copt=-Wno-macro-redefined \
+  --local_test_jobs=1 --test_timeout=3600 --test_output=errors
+```
+
 widget-sandbox v0.6.0's limits are in `:WidgetRuntimeTests` too: `VersionTests` (the vendored versions agree with
 `VERSION.json`), `PaintPolicyTests` (the heavy-box rule against `fixtures/paint-policy.json`), `HeavyBoxTests` (our
 renderer's count and its stop: conformance `auto/37`–`43`'s shapes), `LayoutQueryLimitTests` (128 queries, 1000 ms, the

@@ -15,6 +15,16 @@
 #include "element.h"
 #include "scroll_view.h"
 
+// Telegram (VENDOR.md edit 128): AddressSanitizer builds poison a destroyed render item (render_item::destroyed_poison).
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define LITEHTML_POISON_DESTROYED_ITEMS 1
+#endif
+#endif
+#if !defined(LITEHTML_POISON_DESTROYED_ITEMS) && defined(__SANITIZE_ADDRESS__)
+#define LITEHTML_POISON_DESTROYED_ITEMS 1
+#endif
+
 namespace litehtml
 {
     class render_item;
@@ -74,6 +84,15 @@ namespace litehtml
 
     class render_item : public std::enable_shared_from_this<render_item>
     {
+#if LITEHTML_POISON_DESTROYED_ITEMS
+        // Telegram (VENDOR.md edit 128): the first member, so the last of render_item's own to go. Its destructor
+        // poisons itself and every member after it: make_shared keeps a destroyed item's memory while a weak_ptr to
+        // it lives, so a read through a stale pointer is a use after destroy that ASan reports instead of a quiet read.
+        struct destroyed_poison
+        {
+            ~destroyed_poison();
+        } m_destroyed_poison;
+#endif
       protected:
         std::shared_ptr<element>                  m_element;
         std::weak_ptr<render_item>                m_parent;

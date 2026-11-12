@@ -7,6 +7,10 @@
 #include "types.h"
 #include <algorithm>
 #include <cmath>
+#if LITEHTML_POISON_DESTROYED_ITEMS
+#include <cstddef>
+#include <sanitizer/asan_interface.h>
+#endif
 #include <functional>
 #include <set>
 #include <typeinfo>
@@ -2659,3 +2663,16 @@ bool litehtml::paint_clip(const render_item& item, pixel_t x, pixel_t y, positio
     radius = bdr_radius;
     return true;
 }
+
+#if LITEHTML_POISON_DESTROYED_ITEMS
+// Telegram (VENDOR.md edit 128): render_item's other members are destroyed by now; the vptr and the
+// enable_shared_from_this base sit before this member and stay readable for the rest of the teardown.
+litehtml::render_item::destroyed_poison::~destroyed_poison()
+{
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+    const size_t offset = offsetof(render_item, m_destroyed_poison);
+#pragma clang diagnostic pop
+    ASAN_POISON_MEMORY_REGION(this, sizeof(render_item) - offset);
+}
+#endif

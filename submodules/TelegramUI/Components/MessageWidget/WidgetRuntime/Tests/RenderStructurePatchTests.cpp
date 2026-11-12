@@ -2644,3 +2644,22 @@ WR_TEST(testAFreshSubtreeUnderAReachMatchesARebuild) {
     CHECK(env.render().patchCount() > patched);
     expectMatchesRebuild(env, "a press inserting under .w:hover");
 }
+
+// A restyled <svg> has the mirror capture every <svg> again (LayerMirror::Update::svgsAgain), in a publish whose
+// structure session also replaced svgs (innerHTML): litehtml destroyed the old ones' render items when it reported the
+// change, and their mirror entries stay until the re-placement erases them, so the capture must not read one (its
+// src_el). The mirror's weak_ptrs keep a destroyed item's memory, so only an ASan build sees such a read (twidget edit
+// 128 poisons it); every build checks the flush is a patch with a rebuild's output.
+WR_TEST(testAnSvgRestyleBesideARemovalReadsNoRemovedItem) {
+    RenderEnv env("<!doctype html><style>.on{stroke:red} svg{width:20px;height:20px}</style><body>"
+                  "<svg id=s><circle r=4 cx=8 cy=8></circle></svg><div id=stars><svg><path d='M2 2h8v8z'></path></svg>"
+                  "<svg><path d='M2 2h8v8z'></path></svg></div></body>");
+    const uint64_t builds = env.render().buildCount();
+    const uint64_t patched = env.render().patchCount();
+    const std::string script = "document.getElementById('s').classList.add('on');"
+                               " document.getElementById('stars').innerHTML = \"<svg><path d='M2 2h8v8z'></path></svg>\"";
+    edit(env, script);
+    CHECK_EQ(env.render().buildCount(), builds);
+    CHECK_EQ(env.render().patchCount(), patched + 1);
+    expectMatchesRebuild(env, script);
+}
