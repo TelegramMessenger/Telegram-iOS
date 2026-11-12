@@ -41,29 +41,6 @@ final class HistoryFillTagReconciliationTests: StateSyncTestCase {
         XCTAssertNotNil(holeSpaces[.everywhere])
     }
 
-    /// 9 mentioned the account in a basic group and was read on another device during the gap: the
-    /// unread-mentions request returns nothing, so 9 is confirmed. The server still has it, mentioned but
-    /// no longer unread: it is re-stored without `.unseenPersonalMessage` and leaves the mentions view.
-    func testMentionsFillDropsAMentionReadDuringTheGap() {
-        self.fixture.seedAccount(state: self.state(pts: 100))
-        let groupId = self.seedHistoryFillGroup(800)
-        let authorId = StateSyncFixture.userPeerId(500)
-        self.fixture.seedPeers([StateSyncFixture.makeUser(id: authorId, accessHash: 1, firstName: "U500")])
-        self.storeHistoryFillMessages(peerId: groupId, ids: [9], text: "@account", authorId: authorId, tags: [.unseenPersonalMessage], attributes: [ConsumablePersonalMentionMessageAttribute(consumed: false, pending: false)])
-        self.addHistoryFillHole(groupId)
-        self.server.on(getUnreadMentions, .result(StateSyncApi.messages([])))
-        self.server.on(getMessages, .result(StateSyncApi.messages([
-            HistoryFillApi.groupMessage(id: 9, chatId: 800, fromUserId: 500, date: self.baseDate + 9, text: "@account", mentioned: true, mediaUnread: false)
-        ])))
-
-        let _ = self.runHistoryFill(peerInput: .direct(peerId: groupId, threadId: nil), direction: self.downwardFillDirection(groupId), space: .tag(.unseenPersonalMessage))
-
-        XCTAssertEqual(self.server.requestNames, [getUnreadMentions, getMessages])
-        XCTAssertNotNil(self.fixture.message(self.messageId(groupId, 9)))
-        XCTAssertEqual(self.fixture.message(self.messageId(groupId, 9))?.tags.contains(.unseenPersonalMessage), false)
-        XCTAssertEqual(self.historyFillTaggedIds(groupId, tag: .unseenPersonalMessage), [])
-    }
-
     /// A tag fill deep in a chat with more than 1000 messages carrying the tag (shared media is the usual
     /// case) still finds its candidates: they are read from the tag's index inside the filled range, not
     /// from the 1000 newest. The pinned search below 50 returns 21...50 but 30, which was deleted during

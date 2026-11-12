@@ -281,11 +281,11 @@ final class ChatListTable: Table {
                     
                     let isRemovedFromTotalUnreadCount = resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalNotificationSettings, peer: peer, peerSettings: postbox.peerNotificationSettingsTable.getEffective(messageIndex.id.peerId))
                     
-                    let messageTagSummaryResult = resolveChatListMessageTagSummaryResultCalculation(postbox: postbox, peerId: peer.id, threadId: nil, calculation: filterPredicate.messageTagSummary)
+                    let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: peer.id, kind: filterPredicate.messageCounterKind)
                     
                     if filterPredicate.pinnedPeerIds.contains(peer.id) {
                         passFilter = true
-                    } else if filterPredicate.includes(peer: peer, groupId: groupId, isRemovedFromTotalUnreadCount: isRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: isContact, messageTagSummaryResult: messageTagSummaryResult) {
+                    } else if filterPredicate.includes(peer: peer, groupId: groupId, isRemovedFromTotalUnreadCount: isRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: isContact, messageCounterResult: messageCounterResult) {
                         passFilter = true
                     } else {
                         passFilter = false
@@ -333,11 +333,11 @@ final class ChatListTable: Table {
                     
                     let isRemovedFromTotalUnreadCount = resolvedIsRemovedFromTotalUnreadCount(globalSettings: globalNotificationSettings, peer: peer, peerSettings: postbox.peerNotificationSettingsTable.getEffective(messageIndex.id.peerId))
                     
-                    let messageTagSummaryResult = resolveChatListMessageTagSummaryResultCalculation(postbox: postbox, peerId: peer.id, threadId: nil, calculation: filterPredicate.messageTagSummary)
+                    let messageCounterResult = resolveChatListMessageCounterResult(postbox: postbox, peerId: peer.id, kind: filterPredicate.messageCounterKind)
                     
                     if filterPredicate.pinnedPeerIds.contains(peer.id) {
                         passFilter = true
-                    } else if filterPredicate.includes(peer: peer, groupId: groupId, isRemovedFromTotalUnreadCount: isRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: isContact, messageTagSummaryResult: messageTagSummaryResult) {
+                    } else if filterPredicate.includes(peer: peer, groupId: groupId, isRemovedFromTotalUnreadCount: isRemovedFromTotalUnreadCount, isUnread: isUnread, isContact: isContact, messageCounterResult: messageCounterResult) {
                         passFilter = true
                     } else {
                         passFilter = false

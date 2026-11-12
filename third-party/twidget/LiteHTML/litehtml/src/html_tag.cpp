@@ -1014,7 +1014,8 @@ namespace litehtml
             m_style_base     = m_style;
             m_has_style_base = true;
         }
-        m_style.add(animated, "", get_document()->container());
+        // Telegram (VENDOR.md edit 129): a sample is a new text every frame, so it stays out of the declaration cache.
+        m_style.add(animated, "", get_document()->container(), false);
     }
 
     void html_tag::compute_background_style()

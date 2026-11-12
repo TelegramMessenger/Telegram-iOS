@@ -6,13 +6,24 @@ and the test that pins it. Plus a 40-line C shim (`shim/qjs_shim.c`, `include/qj
 widget-sandbox `packages/ios/Sources/CQuickJS` at commit 862eec8.
 
 **Upstream is [TelegramMessenger/quickjs](https://github.com/TelegramMessenger/quickjs)**, itself a quickjs-ng fork:
-`quickjs/` and `include/quickjs.h` are its `master` at `b02310a` (quickjs-ng `9b06171`, v0.17.0 and 21 commits, with
-TelegramMessenger's 36 on top) merged with the changes below. To see them, diff against that commit's files:
-`git -C <clone> show b02310a:quickjs.c | diff - third-party/quickjs-ng/quickjs/quickjs.c` (likewise `quickjs.h`;
+`quickjs/` and `include/quickjs.h` are its `master` at `b526a817` (quickjs-ng `9b06171`, v0.17.0 and 21 commits, with
+TelegramMessenger's 43 on top) merged with the changes below. To see them, diff against that commit's files:
+`git -C <clone> show b526a817:quickjs.c | diff - third-party/quickjs-ng/quickjs/quickjs.c` (likewise `quickjs.h`;
 every other engine file is upstream's unchanged). To take a newer upstream, three-way merge each file with the
 previous upstream commit as the base (`git merge-file`), then run the suites named below. Since M1d
 the app ships no precompiled bytecode (the widget-sandbox `.qbc` bundles were deleted with the old runtime), so the
 bytecode format is free to change; the `.qbc` notes in the changes below are history.
+
+`tests/upstream/` holds upstream's regression programs for the memory-safety fixes it pins, verbatim from its `tests/`
+(with its `assert.js`): `:QuickJSHostTests` runs each as upstream does, as a module, and fails on a thrown or rejected
+one (`test_upstream_regressions`). Each aborts under AddressSanitizer on the engine before its fix
+(`--copt=-fsanitize=address --linkopt=-fsanitize=address`); on `b02310a` the suite stops at the first, in
+`js_finrec_unregister`. They are `b526a817`'s five: `FinalizationRegistry.prototype.unregister()` freeing an entry
+under its own walk, `Map`/`Set.prototype.clear()` reading a record an iterator value's finalizer freed, a `WeakRef`
+that is a `WeakMap` value of its own target, and two 16-bit counts that a direct `eval` and a mapped `arguments` wrapped
+(now a `SyntaxError`). `test_await_using_outside_async` is upstream's `api-test.c` case for `ca3594d`: `await using` in a
+for-in/of head is a `SyntaxError` outside an async function (in a class static block or a module's plain function its
+disposal suspended a normal frame, which left without closing its closures' references).
 
 Built `-O2` in every configuration, debug included: message widgets run QuickJS with a 2 MB stack
 limit, and a debug quickjs-ng spends ~10 KB of C stack per JS call (the old runtime's validator,
@@ -248,7 +259,7 @@ Re-apply these after taking a newer upstream; the diff above shows them (change 
       `NDEBUG`) `JS_SetDumpFlags(rt, ~0)` keeps nothing and `JS_GetDumpFlags` answers 0, which is what both do with the
       dumps compiled out. Before the change it answered the 24 bits of the flags field (the RED run).
 13. **A class constructor is patched only into reserved bytecode** (2026-11-09, found checking TelegramMessenger/quickjs
-    `09bb809`, widget-sandbox v0.6.2; upstream's and quickjs-ng's master still have the bug).
+    `09bb809`, widget-sandbox v0.6.2; upstream's `b526a817` and quickjs-ng's master still have the bug).
     - What: `js_parse_class` reserves four bytes for the constructor's constant-pool index (`emit_u32` after
       `OP_push_const`, at `ctor_cpool_offset`) and patches them with `put_u32` once the class body is parsed. It now
       fails the parse when the function's bytecode buffer recorded an allocation failure (`fd->byte_code.error`)

@@ -3434,9 +3434,30 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
      Against Step 3t's run: corpus 319 (338: 03-kai-bare's 16 under `rule: align-items` and 06-music-player's 3 under
      `rule: color-scheme` no longer churn), random edits 28,394, ops oracle 18,370; no flush churning more (one random
      flush's 12 under another reason, its first seed another).
+128. **AddressSanitizer builds poison a destroyed render item** (`render_item.h` `destroyed_poison`, `render_item.cpp`).
+     `make_shared` keeps a render item's memory after its destructor while a `weak_ptr` to it lives (WidgetRuntime's
+     `LayerMirror` keeps one per mirrored item), so a read through a stale pointer read the old members quietly, and
+     ASan saw nothing. Under ASan only (`__has_feature(address_sanitizer)` or `__SANITIZE_ADDRESS__`), the item's first
+     data member, the last of its own to be destroyed, poisons itself and every member after it, so such a read is a
+     `use-after-poison` report. The vptr and the `enable_shared_from_this` base sit before it and stay readable for the
+     rest of the teardown. Other builds have no such member. Pinned by WidgetRuntime's
+     `testAnSvgRestyleBesideARemovalReadsNoRemovedItem`, which fails under ASan without `LayerMirror::Update::svgsAgain`
+     skipping a re-placement's old items; the runtime record's "Tests" has the command.
+129. **The declaration cache has a byte budget, and an animation's samples stay out of it** (`style.h` `style::add`'s
+     `cache`, `max_declaration_cache_key_bytes`, `declaration_cache_entries`, `declaration_cache_key_bytes`;
+     `style.cpp`; `html_tag.cpp` `add_animated_style`). `style::add`'s text overload caches each declaration's parsed
+     ops in a process-wide map keyed by its text (edit 11's key), which upstream clears only past 50,000 entries, a
+     count with no byte bound. Edit 27 hands it an element's animated style, a new text every frame, so a widget
+     animating a continuous value added an entry per sample: the corpus countdown's 40 twinkling stars added ~4,700
+     entries, 8.3 MB, in 6 s (~1.8 KB an entry, ~40 bytes per byte of key), counted against no widget's limit. Now an
+     animated style is parsed uncached (`add(…, cache = false)`), and the cache starts again when its keys would pass
+     64 KiB, as it does past 50,000 entries; a declaration longer than an eighth of that (8 KiB, the strict policy's
+     longest inline style) is parsed uncached, so no one text takes most of it. Every inline declaration of the 420 corpus documents together is 49.8 KB of keys in 1,821
+     entries. Pinned by `tests/fork_test.cpp` (the budget, the uncached path and `add_animated_style`) and
+     WidgetRuntime's `testAnAnimationsSamplesStayOutOfTheDeclarationCache`, both failing without it.
 
-Edits 200 to 203 answer widget-sandbox v0.6.3's `corpus/attacks/render-*` pages, markup alone that exhausted a renderer
-(numbered from 200, apart from the fine-grained patches' edits).
+Edits 200 to 205 answer widget-sandbox's `corpus/attacks/render-*` pages, markup alone that exhausted or crashed a
+renderer: v0.6.3's (200 to 203) and v0.6.4's (204, 205; numbered from 200, apart from the fine-grained patches' edits).
 
 200. **A repeating gradient that cannot be drawn is its average colour** (`background.cpp` `prepare_color_points`,
      `average_color`, `kMaxRepeatedColorPoints`). A repeat whose period is zero or not finite, or whose repeats would make
@@ -3473,6 +3494,19 @@ Edits 200 to 203 answer widget-sandbox v0.6.3's `corpus/attacks/render-*` pages,
      `#unset` (margin 0), a reader of an invalid property taking its fallback, and no style-budget hit; the doubling
      chains of `testVarSplicesAreBudgeted` and WidgetRuntime's `testDeclarationAmplificationIsMeasured` are now invalid
      at `--a1` and reach no budget.
+204. **SVG path data ends at its first error** (`el_svg.cpp`, the path parser's `parse`), as twidget upstream's
+     `3e25003` and `7249ce7` do, in SVG 2's words ("Error handling in path data"): data that does not start with a
+     moveto draws nothing, and closepath, which takes no arguments, never repeats as the implicit command, so a number
+     after `z` is an error and the path ends there with what came before it; a `z` followed by a command starts the
+     next subpath. Before, `M0 0z4` read the `4` as one more `z`, which consumed nothing: a close per turn, forever,
+     until the host ran out of memory (upstream measured 17 GB in 20 s; `Z0` did the same). `fork_test.cpp` checks
+     widget-sandbox v0.6.4's `render-svg-path-closepath` paths (`MZ`, `MLZ`, `MLZMLZ`), two paths without a moveto that
+     draw nothing, and a relative moveto's implicit lines.
+205. **`font-weight: bolder` and `lighter` on the root resolve against the initial 400** (`css_properties.cpp`
+     `compute_font`), as browsers take them (CSS Fonts 4) and as twidget upstream's `7249ce7` does: they read the
+     parent's weight, and the root has no parent, a null dereference (widget-sandbox v0.6.4's
+     `render-root-font-weight-bolder`; the fork test crashes without the edit). `fork_test.cpp` checks the page's
+     weights (root and `#b` 700, `#n` 400) and `lighter` on the root (100).
 
 ## The iOS font resolver
 

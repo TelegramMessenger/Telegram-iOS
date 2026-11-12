@@ -7,6 +7,26 @@ import TelegramApi
 
 /// One step of a session. The app runs from the start until `goOffline` (it is killed: no pushes, no requests);
 /// `goOnline` relaunches it. A world event while the app runs queues its push for the next `deliverPushes`.
+/// Unread counters (`TruthShape.counters`) changed elsewhere: a member mentions the account (in a forum, in one of its
+/// topics), reacts to one of its messages, or another device reads some of a chat's unseen contents or all of them (in
+/// a forum, of one topic: a read of contents names one).
+enum TruthCounterChange: Equatable {
+    case mention(TruthPeer)
+    case reaction(TruthPeer)
+    /// A member's vote on the account's poll (`TruthWorld.voteElsewhere`; the first one sends the poll).
+    case pollVote(TruthPeer)
+    case readSome(TruthPeer)
+    case readAll(TruthPeer)
+}
+
+/// Unread counters read here (plan 2b): one stored unseen message of the chat (a mention through
+/// `markMentionsSeenInteractively`, a reaction or vote through `_internal_markReactionsOrPollVotesAsSeenInteractively`),
+/// or all of a chat's (a forum's: of one listed topic, or of the whole chat) mentions, reactions and votes.
+enum TruthCounterLocalRead: Equatable {
+    case readOne(TruthPeer)
+    case readAll(TruthPeer)
+}
+
 enum TruthStep: CustomStringConvertible {
     case receive(TruthPeer)
     case sendFromOtherDevice(TruthPeer)
@@ -103,6 +123,14 @@ enum TruthStep: CustomStringConvertible {
     case pinElsewhere(TruthPeer, lost: Bool)
     case archiveElsewhere(TruthPeer, lost: Bool)
     case draftElsewhere(TruthPeer, lost: Bool)
+    /// Unread counters (`TruthShape.counters`): a change made elsewhere, its push lost when asked (a mention's message is
+    /// in the log anyway; a reaction or a channel's read of contents has no pts).
+    case counterElsewhere(TruthCounterChange, lost: Bool)
+    case counterLocally(TruthCounterLocalRead)
+    /// A jump to the chat's next unseen message of a kind (unread counters plan 3, D11), as its button makes it: in a
+    /// forum, of one of its listed topics or of the whole chat. It fills the key's lowest hole first with the server's
+    /// unread page (through the counters machine on the core path).
+    case jumpToUnseen(TruthPeer, MessageCounterKind)
     /// The server tells the running app `updatesTooLong` (M7): a catch-up chain, as after a long sleep of the
     /// connection; the pushes still queued are delivered at the next `deliverPushes`.
     case serverTooLong
@@ -232,6 +260,12 @@ enum TruthStep: CustomStringConvertible {
             return "archiveElsewhere(\(chat)\(lost ? ", lost" : ""))"
         case let .draftElsewhere(chat, lost):
             return "draftElsewhere(\(chat)\(lost ? ", lost" : ""))"
+        case let .counterElsewhere(change, lost):
+            return "counterElsewhere(\(change)\(lost ? ", lost" : ""))"
+        case let .counterLocally(read):
+            return "counterLocally(\(read))"
+        case let .jumpToUnseen(chat, kind):
+            return "jumpToUnseen(\(chat), \(truthCounterKindName(kind)))"
         case .serverTooLong:
             return "serverTooLong"
         case let .chatFolderLocally(change):
@@ -278,7 +312,7 @@ enum TruthStep: CustomStringConvertible {
 /// With `topicListSteps` (on unless `TRUTH_TOPIC_LIST=0`; M5c) and a shape with topic lists (`TruthShape.withTopicLists`)
 /// the topic lists' steps join before one step in five, from a stream of their own (`withTruthTopicListSteps`). A shape
 /// without forums or saved messages draws none, so its sessions are the ones they always were.
-func makeTruthSession(seed: UInt64, shape: TruthShape = .small, extensionPolls: Bool = ProcessInfo.processInfo.environment["TRUTH_EXTENSION"] == "1", channelSteps: Bool = ProcessInfo.processInfo.environment["TRUTH_CHANNEL_STEPS"] != "0", chatListSteps: Bool = truthChatListOn, historySteps: Bool = ProcessInfo.processInfo.environment["TRUTH_HISTORY_STEPS"] != "0", threadSteps: Bool = truthThreadStepsOn, topicListSteps: Bool = truthTopicListOn, readStateSteps: Bool = truthReadStateOn, outboxSteps: Bool = truthOutboxOn, monoforumSteps: Bool = truthMonoforumsOn, folderSteps: Bool = truthFoldersOn, stickerSteps: Bool = truthStickersOn, storySteps: Bool = truthStoriesOn, draftSteps: Bool = truthDraftsOn, pinnedSavedSteps: Bool = truthPinnedSavedOn) -> (steps: [TruthStep], ptsTotalLimit: Int32) {
+func makeTruthSession(seed: UInt64, shape: TruthShape = .small, extensionPolls: Bool = ProcessInfo.processInfo.environment["TRUTH_EXTENSION"] == "1", channelSteps: Bool = ProcessInfo.processInfo.environment["TRUTH_CHANNEL_STEPS"] != "0", chatListSteps: Bool = truthChatListOn, historySteps: Bool = ProcessInfo.processInfo.environment["TRUTH_HISTORY_STEPS"] != "0", threadSteps: Bool = truthThreadStepsOn, topicListSteps: Bool = truthTopicListOn, readStateSteps: Bool = truthReadStateOn, outboxSteps: Bool = truthOutboxOn, monoforumSteps: Bool = truthMonoforumsOn, folderSteps: Bool = truthFoldersOn, stickerSteps: Bool = truthStickersOn, storySteps: Bool = truthStoriesOn, draftSteps: Bool = truthDraftsOn, pinnedSavedSteps: Bool = truthPinnedSavedOn, counterSteps: Bool = truthCountersOn) -> (steps: [TruthStep], ptsTotalLimit: Int32) {
     var session = makeTruthSessionSteps(seed: seed, shape: shape)
     if historySteps {
         session.steps = withTruthHistorySteps(session.steps, seed: seed, shape: shape)
@@ -345,7 +379,74 @@ func makeTruthSession(seed: UInt64, shape: TruthShape = .small, extensionPolls: 
     if pinnedSavedSteps {
         session.steps = withTruthPinnedSavedSteps(session.steps, seed: seed, shape: shape)
     }
+    // Unread counters (plan 2a) last, so every other stream, the pinned saved chats' included, draws over the steps it
+    // always did.
+    if counterSteps {
+        session.steps = withTruthCounterSteps(session.steps, seed: seed, shape: shape)
+    }
     return session
+}
+
+/// Whether sessions get unread counters (the unread counters' plan 2a): the long runs' worlds take
+/// `TruthShape.withCounters` and their sessions draw its steps, on both paths' targets, unless `TRUTH_COUNTERS=0`.
+let truthCountersOn: Bool = ProcessInfo.processInfo.environment["TRUTH_COUNTERS"] != "0"
+
+/// The unread counters' steps, before one step in five, from a stream of their own: mentions in the basic group, the
+/// megagroup and the forums; reactions to the account's messages and reads of contents in two private chats and those;
+/// each push lost one time in four; reads here and jumps to the next unseen message (plan 3).
+
+/// A counter kind's name in a step's description.
+func truthCounterKindName(_ kind: MessageCounterKind) -> String {
+    if kind == .mention {
+        return "mention"
+    } else if kind == .reaction {
+        return "reaction"
+    } else {
+        return "pollVote"
+    }
+}
+
+private func withTruthCounterSteps(_ steps: [TruthStep], seed: UInt64, shape: TruthShape) -> [TruthStep] {
+    guard shape.counters else {
+        return steps
+    }
+    let groups: [TruthPeer] = shape.basicGroups.prefix(1).map { TruthPeer.chat($0) } + (shape.megagroups.prefix(1) + shape.forums).map { TruthPeer.channel($0) }
+    let chats: [TruthPeer] = shape.users.prefix(2).map { TruthPeer.user($0) } + groups
+    guard !groups.isEmpty else {
+        return steps
+    }
+    var random = TruthRandom(seed: seed ^ 0xc0c4e)
+    func draw(_ count: Int) -> Int {
+        return Int(random.next() % UInt64(count))
+    }
+    var result: [TruthStep] = []
+    for step in steps {
+        if draw(5) == 0 {
+            let lost = draw(4) == 0
+            switch draw(16) {
+            case 0 ..< 4:
+                result.append(.counterElsewhere(.mention(groups[draw(groups.count)]), lost: lost))
+            case 4 ..< 6:
+                result.append(.counterElsewhere(.reaction(chats[draw(chats.count)]), lost: lost))
+            case 6 ..< 8:
+                result.append(.counterElsewhere(.pollVote(chats[draw(chats.count)]), lost: lost))
+            case 8 ..< 10:
+                result.append(.counterElsewhere(.readSome(chats[draw(chats.count)]), lost: lost))
+            case 10 ..< 12:
+                result.append(.counterElsewhere(.readAll(chats[draw(chats.count)]), lost: lost))
+            case 12:
+                result.append(.counterLocally(.readOne(chats[draw(chats.count)])))
+            case 13:
+                result.append(.counterLocally(.readAll(chats[draw(chats.count)])))
+            default:
+                let kinds: [MessageCounterKind] = [.mention, .reaction, .pollVote]
+                let chat = chats[draw(chats.count)]
+                result.append(.jumpToUnseen(chat, kinds[draw(kinds.count)]))
+            }
+        }
+        result.append(step)
+    }
+    return result
 }
 
 /// Whether sessions draw the server's `updatesTooLong` (M7's catch-ups), on both paths' targets, unless
@@ -1287,6 +1388,16 @@ struct TruthDiscrepancy: CustomStringConvertible, Equatable {
         /// changes; `note` names it).
         case wrongPinnedSaved
         case savedPinChangeLost
+        /// Unread counters (`TruthShape.counters`), after a final confirmation of every chat's and forum topic's keys: a
+        /// confirmed count that is not the server's (`ids`: the app's, the server's; `note` the key); a key still
+        /// unconfirmed, or none where the server counts some (`ids`: the app's count if any, the server's).
+        case counterWrong
+        case counterUnconfirmed
+        /// A key whose stats break the index's invariants (`ids`: count, known members, lowest, members listed).
+        case counterInvariant
+        /// A key whose known members outside its holes are not the world's unseen messages there (`ids`: the ids on
+        /// one side only).
+        case counterMembersWrong
     }
 
     let kind: Kind
@@ -1332,7 +1443,9 @@ final class TruthSessionDriver {
         "messages.toggleSavedDialogPin", "messages.reorderPinnedSavedDialogs", "messages.getAllStickers",
         "messages.getEmojiStickers", "messages.getMaskStickers", "messages.getStickerSet", "messages.installStickerSet",
         "messages.uninstallStickerSet", "messages.toggleStickerSets", "messages.reorderStickerSets",
-        "messages.getCustomEmojiDocuments", "stories.getStoriesByID", "stories.getPeerStories", "stories.getPeerMaxIDs"
+        "messages.getCustomEmojiDocuments", "stories.getStoriesByID", "stories.getPeerStories", "stories.getPeerMaxIDs",
+        "messages.readMessageContents", "channels.readMessageContents", "messages.readMentions", "messages.readReactions",
+        "messages.readPollVotes", "messages.getUnreadMentions", "messages.getUnreadReactions", "messages.getUnreadPollVotes"
     ]
 
     let world: TruthWorld
@@ -1391,6 +1504,10 @@ final class TruthSessionDriver {
     private var topicRandom: TruthRandom
     /// Read state (M6a): the read steps' draws, a stream of their own, and each chat's stored marks as last sampled.
     private var readRandom: TruthRandom
+    /// Unread counters: the draws of their steps' targets, a stream of their own.
+    private var counterRandom: TruthRandom
+    /// Unread counters: the final confirmation's registry, held while it runs (released, it cancels its requests).
+    private var counterConfirmations: MessageCounterConfirmations?
     private var storedReadMarks: [TruthPeer: (inbox: Int32, outbox: Int32)] = [:]
     private var completedTopSweep: [TruthPeer: Int] = [:]
     /// The outbox (M6b): its steps' draws, a stream of their own; every change made locally or elsewhere, by
@@ -1486,6 +1603,7 @@ final class TruthSessionDriver {
         self.random = TruthRandom(seed: seed ^ 0xd41fe7)
         self.topicRandom = TruthRandom(seed: seed ^ 0x70b1c)
         self.readRandom = TruthRandom(seed: seed ^ 0x2eadc)
+        self.counterRandom = TruthRandom(seed: seed ^ 0xc0c4f)
         self.outboxRandom = TruthRandom(seed: seed ^ 0x0b0c5c)
         self.monoforumRandom = TruthRandom(seed: seed ^ 0x3070f1)
         self.folderRandom = TruthRandom(seed: seed ^ 0xf01de1)
@@ -2145,6 +2263,18 @@ final class TruthSessionDriver {
         case .savedReorderLocally:
             if self.isRunning {
                 self.savedReorderLocally()
+            }
+        case let .counterElsewhere(change, lost):
+            self.worldEvent(lost: lost) { world in
+                return self.counterChange(change, world: world)
+            }
+        case let .counterLocally(read):
+            if self.isRunning {
+                self.counterLocally(read)
+            }
+        case let .jumpToUnseen(chat, kind):
+            if self.isRunning {
+                self.jumpToUnseen(chat, kind: kind)
             }
         case let .draftElsewhere(chat, lost):
             let clear = self.outboxRandom.next() % 4 == 0
@@ -3498,7 +3628,7 @@ final class TruthSessionDriver {
         }
         let startedAt = self.withWorld { self.world.topicListEventCount }
         // A monoforum's list is a saved-messages index, as the app's (`TelegramEngineMessages`) opens it.
-        let key: PostboxViewKey = self.world.listsSavedDialogs(list) ? .savedMessagesIndex(peerId: list.peerId) : .messageHistoryThreadIndex(id: list.peerId, summaryComponents: ChatListEntrySummaryComponents(components: [:]))
+        let key: PostboxViewKey = self.world.listsSavedDialogs(list) ? .savedMessagesIndex(peerId: list.peerId) : .messageHistoryThreadIndex(id: list.peerId, summaryComponents: ChatListEntrySummaryComponents())
         let view = self.fixture.postbox.combinedView(keys: [key]).start()
         let completed = self.waitUntil {
             self.server.flush()
@@ -3844,7 +3974,7 @@ final class TruthSessionDriver {
         // A new core: no entry is paused.
         self.pinnedFillEnded = [:]
         stateManager.reset()
-        if !self.world.topicLists.isEmpty || self.world.shape.readStates || self.world.shape.outbox || self.world.shape.folders || self.world.shape.stickers {
+        if !self.world.topicLists.isEmpty || self.world.shape.readStates || self.world.shape.outbox || self.world.shape.folders || self.world.shape.stickers || self.world.shape.counters {
             let services = DisposableSet()
             if !self.world.topicLists.isEmpty {
                 // As `managedServiceViews` runs them: the topic lists' holes, and the retries of thread infos a push, a
@@ -3886,6 +4016,14 @@ final class TruthSessionDriver {
                 for namespace in [SynchronizeInstalledStickerPacksOperationNamespace.stickers, .masks, .emoji] {
                     services.add(managedSynchronizeInstalledStickerPacksOperations(postbox: self.fixture.postbox, network: self.network, stateManager: stateManager, namespace: namespace).start())
                 }
+            }
+            if self.world.shape.counters {
+                // As `AccountTaskManager` runs them (plan 2b): the reads of contents made here and the read-alls.
+                services.add(managedConsumePersonalMessagesActions(postbox: self.fixture.postbox, network: self.network, stateManager: stateManager).start())
+                services.add(managedReadReactionOrPollVoteActions(postbox: self.fixture.postbox, network: self.network, stateManager: stateManager).start())
+                services.add(managedSynchronizeMarkAllUnseenPersonalMessagesOperations(postbox: self.fixture.postbox, network: self.network, stateManager: stateManager).start())
+                services.add(managedSynchronizeMarkAllUnseenReactionsOperations(postbox: self.fixture.postbox, network: self.network, stateManager: stateManager).start())
+                services.add(managedSynchronizeMarkAllUnseenPollVotesOperations(postbox: self.fixture.postbox, network: self.network, stateManager: stateManager).start())
             }
             if self.world.shape.folders {
                 // As `AccountTaskManager` runs it (decision 4): the folders' sync, asked once at launch; on the core path its
@@ -4347,6 +4485,10 @@ final class TruthSessionDriver {
             }
         }
         self.validateChannels()
+        // Unread counters: every chat's and forum topic's keys confirmed, as when they come on screen.
+        if self.world.shape.counters {
+            self.confirmCounters()
+        }
         let unanswered = Set(self.server.unscripted.map { $0.name })
         for name in unanswered.sorted() {
             self.problems.append(TruthDiscrepancy(kind: .unanswered, chat: nil, ids: [], note: name))
@@ -4471,6 +4613,12 @@ final class TruthSessionDriver {
                                 return order.contains(chat)
                             case let .draft(drafted, _):
                                 return drafted == chat
+                            case let .readContents(read, _, _):
+                                return read == chat
+                            case let .reaction(reacted, _):
+                                return reacted == chat
+                            case let .pollVote(voted, _):
+                                return voted == chat
                             case .chatFolders, .stickerSets, .story, .savedPinnedOrder:
                                 return false
                             }
@@ -4502,6 +4650,12 @@ final class TruthSessionDriver {
                             return "story \(key)\(deleted ? " deleted" : "")"
                         case let .savedPinnedOrder(order):
                             return "saved pinned \(order)"
+                        case let .readContents(_, topic, ids):
+                            return "pts \(entry.pts) read contents \(ids)\(topic.map { " in topic \($0)" } ?? "")"
+                        case let .reaction(_, id):
+                            return "reaction \(id)"
+                        case let .pollVote(_, id):
+                            return "poll vote \(id)"
                         }
                     }
                     return "world \(chat): messages [\(messages)] cleared top \(self.world.clearedTop[chat].map { "\($0.id)" } ?? "none") log: \(entries.joined(separator: "; "))"
@@ -4638,7 +4792,242 @@ final class TruthSessionDriver {
         result.append(contentsOf: self.compareStickers())
         result.append(contentsOf: self.compareStories())
         result.append(contentsOf: self.comparePinnedSaved())
+        result.append(contentsOf: self.compareCounters())
         return result
+    }
+
+    // MARK: - Unread counters (plan 2a)
+
+    /// A counter change made elsewhere: its target drawn from the session's counter stream.
+    private func counterChange(_ change: TruthCounterChange, world: TruthWorld) -> TruthLogEntry? {
+        switch change {
+        case let .mention(chat):
+            if world.isForum(chat) {
+                let topics = world.topics(chat).map { $0.id }
+                guard !topics.isEmpty else {
+                    return nil
+                }
+                let topic = topics[Int(self.counterRandom.next() % UInt64(topics.count))]
+                return world.receiveMention(chat, topic: topic == 1 ? nil : topic)
+            }
+            return world.receiveMention(chat)
+        case let .reaction(chat):
+            return world.reactElsewhere(chat)
+        case let .pollVote(chat):
+            return world.voteElsewhere(chat)
+        case let .readSome(chat), let .readAll(chat):
+            var unseen = world.existing(chat).filter { $0.mentionUnseen || $0.reactionUnseen || $0.pollVotesUnseen }
+            guard let pick = unseen.isEmpty ? nil : unseen[Int(self.counterRandom.next() % UInt64(unseen.count))] else {
+                return nil
+            }
+            if world.isForum(chat) {
+                unseen = unseen.filter { world.topicId(of: $0) == world.topicId(of: pick) }
+            }
+            if case .readSome = change {
+                let start = Int(self.counterRandom.next() % UInt64(unseen.count))
+                let count = 1 + Int(self.counterRandom.next() % UInt64(unseen.count - start))
+                unseen = Array(unseen[start ..< start + count])
+            }
+            return world.readContentsElsewhere(chat, ids: unseen.map { $0.id })
+        }
+    }
+
+    /// A read here (plan 2b), as the chat makes it: one stored unseen message (by its attributes, `messageCounterKinds`),
+    /// or a read-all of the chat or of one of its listed topics.
+    private func counterLocally(_ read: TruthCounterLocalRead) {
+        switch read {
+        case let .readOne(chat):
+            let candidates = self.fixture.transaction { transaction -> [(id: MessageId, kind: MessageCounterKind)] in
+                var result: [(id: MessageId, kind: MessageCounterKind)] = []
+                transaction.withAllMessages(peerId: chat.peerId, namespace: Namespaces.Message.Cloud, { message in
+                    let kinds = messageCounterKinds(id: message.id, attributes: message.attributes, media: message.media)
+                    for kind in MessageCounterKind.all where kinds.contains(kind) {
+                        result.append((message.id, kind))
+                    }
+                    return true
+                })
+                return result
+            } ?? []
+            guard !candidates.isEmpty else {
+                return
+            }
+            let pick = candidates[Int(self.counterRandom.next() % UInt64(candidates.count))]
+            if pick.kind == .mention {
+                self.fixture.transaction { transaction -> Void in
+                    markMentionsSeenInteractively(transaction: transaction, ids: [pick.id])
+                }
+            } else {
+                let _ = self.fixture.wait(_internal_markReactionsOrPollVotesAsSeenInteractively(postbox: self.fixture.postbox, messageId: pick.id))
+            }
+        case let .readAll(chat):
+            var threadId: Int64?
+            let topics = self.withWorld { self.world.isForum(chat) ? self.world.topics(chat).filter { self.world.listedTopic(chat, $0.id) != nil }.map { $0.id } : [] }
+            if !topics.isEmpty {
+                let pick = Int(self.counterRandom.next() % UInt64(topics.count + 1))
+                if pick < topics.count {
+                    threadId = Int64(topics[pick])
+                }
+            }
+            self.fixture.transaction { transaction -> Void in
+                let _ = markAllMentionsSeenInteractively(transaction: transaction, peerId: chat.peerId, threadId: threadId)
+                let _ = markAllReactionsAndPollVotesSeenInteractively(transaction: transaction, peerId: chat.peerId, threadId: threadId)
+            }
+        }
+    }
+
+    /// The keys the comparison judges: every chat's (but Saved Messages and monoforums) and every listed forum topic's, of
+    /// the kinds the world has (mentions, reactions), each with its chat and topic.
+    private func counterKeys() -> [(chat: TruthPeer, topic: Int32?, key: MessageCounterKey)] {
+        return self.withWorld {
+            var result: [(chat: TruthPeer, topic: Int32?, key: MessageCounterKey)] = []
+            for chat in self.world.chats() where chat != .selfUser && !self.world.shape.monoforums.contains(where: { TruthPeer.channel($0) == chat }) {
+                for kind in [MessageCounterKind.mention, MessageCounterKind.reaction, MessageCounterKind.pollVote] {
+                    result.append((chat, nil, MessageCounterKey(peerId: chat.peerId, threadId: nil, kind: kind)))
+                }
+                if self.world.isForum(chat) {
+                    for topic in self.world.topics(chat) where self.world.listedTopic(chat, topic.id) != nil {
+                        for kind in [MessageCounterKind.mention, MessageCounterKind.reaction, MessageCounterKind.pollVote] {
+                            result.append((chat, topic.id, MessageCounterKey(peerId: chat.peerId, threadId: Int64(topic.id), kind: kind)))
+                        }
+                    }
+                }
+            }
+            return result
+        }
+    }
+
+    private func serverCount(_ chat: TruthPeer, topic: Int32?, kind: MessageCounterKind) -> Int32 {
+        let counts = self.withWorld { self.world.counterCounts(chat, topic: topic) }
+        if kind == .mention {
+            return counts.mentions
+        } else if kind == .reaction {
+            return counts.reactions
+        } else {
+            return counts.pollVotes
+        }
+    }
+
+    private func counterStats(_ key: MessageCounterKey) -> MessageCounterStats? {
+        return self.fixture.transaction { transaction -> MessageCounterStats? in
+            return transaction.getMessageCounterStats(key)
+        } ?? nil
+    }
+
+    /// A jump to the next unseen message of `kind` in `chat` (or, in a forum, in one of its listed topics), as
+    /// `_internal_nextUnseenMessage` answers the chat's button: the key's lowest hole filled first (the core path's
+    /// counters machine, the old path's executor), waited for to its answer. A jump still loading after `fillTimeout`
+    /// is the session's finding.
+    private func jumpToUnseen(_ chat: TruthPeer, kind: MessageCounterKind) {
+        var threadId: Int64?
+        let topics = self.withWorld { self.world.isForum(chat) ? self.world.topics(chat).filter { self.world.listedTopic(chat, $0.id) != nil }.map { $0.id } : [] }
+        if !topics.isEmpty {
+            let pick = Int(self.counterRandom.next() % UInt64(topics.count + 1))
+            if pick < topics.count {
+                threadId = Int64(topics[pick])
+            }
+        }
+        let key = MessageCounterKey(peerId: chat.peerId, threadId: threadId, kind: kind)
+        let jump = _internal_nextUnseenMessage(postbox: self.fixture.postbox, network: self.network, accountPeerId: StateSyncFixture.accountPeerId, key: key, stateManager: self.fixture.stateManager)
+        |> filter { next -> Bool in
+            if case .loading = next {
+                return false
+            }
+            return true
+        }
+        if !self.waitForEnd(jump) {
+            self.problems.append(TruthDiscrepancy(kind: .noConvergence, chat: chat, ids: [], note: "a jump to the next unseen \(truthCounterKindName(kind))\(threadId.map { " of topic \($0)" } ?? "") still loading after \(self.fillTimeout) s"))
+        }
+        self.settle(after: "jump in \(chat)")
+    }
+
+    /// The final confirmation: every judged key asked once (`MessageCounterConfirmations`, as when it comes on screen),
+    /// waited for until it was asked and each is confirmed (or, with no messages, has nothing to count). Its dialog
+    /// answers record reads, drafts and channel pts as told the app, which writes only the counters from them: the
+    /// world's record of what it told is kept as it was before.
+    private func confirmCounters() {
+        let keys = self.counterKeys()
+        let told = self.withWorld { self.world.toldSnapshot() }
+        let queue = Queue(name: "TruthSession.counters")
+        // On the core path the counters machine asks them (`showMessageCounters`, as the view tracker routes them); on the
+        // old path the registry.
+        let stateManager = self.fixture.stateManager
+        let usesCore = stateManager?.usesLeanSyncCore ?? false
+        let mark = self.server.requests.count
+        if usesCore {
+            stateManager?.showMessageCounters(context: 0, keys: Set(keys.map { $0.key }))
+        } else {
+            let confirmations = MessageCounterConfirmations(queue: queue, postbox: self.fixture.postbox, network: self.network, accountPeerId: StateSyncFixture.accountPeerId)
+            self.counterConfirmations = confirmations
+            confirmations.update(context: 0, keys: Set(keys.map { $0.key }))
+        }
+        // Keys coming on screen are asked together once none has come for a moment: until that ask (of chats, of
+        // topics, in batches) has gone out, a key confirmed before still holds its count from before.
+        let done = self.waitUntil {
+            self.server.flush()
+            if !keys.isEmpty && self.server.requests.count == mark {
+                return false
+            }
+            return keys.allSatisfy { item in
+                if let stats = self.counterStats(item.key) {
+                    return stats.confirmed
+                }
+                return self.serverCount(item.chat, topic: item.topic, kind: item.key.kind) == 0
+            }
+        }
+        if !done {
+            self.problems.append(TruthDiscrepancy(kind: .noConvergence, chat: nil, ids: [], note: "counter keys still unconfirmed after \(self.fillTimeout) s"))
+        }
+        // Held (shown) until every answer is written: released, it cancels its requests.
+        self.settle(after: "counter confirmation asks")
+        queue.sync {}
+        let _ = self.fixture.transaction { _ -> Void in }
+        self.counterConfirmations = nil
+        if usesCore {
+            stateManager?.showMessageCounters(context: 0, keys: [])
+        }
+        self.withWorld {
+            self.world.restoreTold(told)
+        }
+        self.settle(after: "counter confirmations")
+    }
+
+    private func compareCounters() -> [TruthDiscrepancy] {
+        guard self.world.shape.counters else {
+            return []
+        }
+        var found: [TruthDiscrepancy] = []
+        for item in self.counterKeys() {
+            let server = self.serverCount(item.chat, topic: item.topic, kind: item.key.kind)
+            let what = "\(item.key.kind == .mention ? "mentions" : (item.key.kind == .reaction ? "reactions" : "poll votes"))\(item.topic.map { " of topic \($0)" } ?? "")"
+            if let stats = self.counterStats(item.key) {
+                if !stats.confirmed {
+                    found.append(TruthDiscrepancy(kind: .counterUnconfirmed, chat: item.chat, ids: [stats.count, server], note: what))
+                } else if stats.count != server {
+                    found.append(TruthDiscrepancy(kind: .counterWrong, chat: item.chat, ids: [stats.count, server], note: what))
+                }
+                let (holes, members) = self.fixture.transaction { transaction -> ([ClosedRange<Int32>], [Int32]) in
+                    return (transaction.getMessageCounterHoles(item.key), transaction.getMessageCounterMembers(item.key, from: Int32.min, limit: 0))
+                } ?? ([], [])
+                // The key's invariants: count >= known members, no hole => equal, `lowest` the lowest member.
+                if stats.count < stats.knownMembers || (holes.isEmpty && stats.count != stats.knownMembers) || stats.lowest != members.min() || Int32(members.count) != stats.knownMembers {
+                    found.append(TruthDiscrepancy(kind: .counterInvariant, chat: item.chat, ids: [stats.count, stats.knownMembers, stats.lowest ?? 0, Int32(members.count)], note: "\(what): holes \(holes)"))
+                }
+                // Its known members outside its holes are the world's unseen messages there.
+                let outside: (Int32) -> Bool = { id in !holes.contains(where: { $0.contains(id) }) }
+                let unseen = self.withWorld { () -> Set<Int32> in
+                    let messages = item.topic.map { self.world.topicMessages(item.chat, $0) } ?? self.world.existing(item.chat)
+                    return Set(messages.filter { item.key.kind == .mention ? $0.mentionUnseen : (item.key.kind == .reaction ? $0.reactionUnseen : $0.pollVotesUnseen) }.map { $0.id })
+                }
+                let known = Set(members.filter(outside))
+                let expected = Set(unseen.filter(outside))
+                if known != expected {
+                    found.append(TruthDiscrepancy(kind: .counterMembersWrong, chat: item.chat, ids: Array(known.symmetricDifference(expected)).sorted(), note: "\(what): app \(known.sorted()), server \(expected.sorted())"))
+                }
+            } else if server > 0 {
+                found.append(TruthDiscrepancy(kind: .counterUnconfirmed, chat: item.chat, ids: [server], note: "\(what): no count"))
+            }
+        }
+        return found
     }
 
     // MARK: - Pinned saved chats (decision 7)
@@ -4985,6 +5374,12 @@ extension TruthLogEntry {
             chat = read
         case let .readTopic(forum, _, _):
             chat = forum
+        case let .readContents(read, _, _):
+            chat = read
+        case let .reaction(reacted, _):
+            chat = reacted
+        case let .pollVote(voted, _):
+            chat = voted
         case .folder, .pinnedOrder, .draft, .chatFolders, .stickerSets, .story, .savedPinnedOrder:
             // The outbox's (M6b), the chat folders' (decision 4) and the sticker sets' (decision 6): the account's.
             return nil
@@ -5004,15 +5399,39 @@ func truthSideSeq(_ world: TruthWorld) -> Int32 {
     return world.shape.differenceCarries ? world.seq : 0
 }
 
+/// Unread counters: `updateChannelReadMessagesContents` (`top_msg_id` flags.0 in a forum topic).
+func truthChannelReadContents(channelId: Int64, topic: Int32?, ids: [Int32]) -> Api.Update {
+    return .updateChannelReadMessagesContents(.init(flags: topic != nil ? (1 << 0) : 0, channelId: channelId, topMsgId: topic, savedPeerId: nil, messages: ids))
+}
+
+/// Unread counters: `updateMessageReactions` of a message's current reactions, with its forum topic (`top_msg_id`
+/// flags.0); nil when the message is gone or nobody reacted.
+func truthReactionUpdate(_ chat: TruthPeer, id: Int32, world: TruthWorld) -> Api.Update? {
+    guard let message = world.message(chat, id), let reactions = TruthApi.reactions(message) else {
+        return nil
+    }
+    let topic: Int32? = world.isForum(chat) ? world.topicId(of: message) : nil
+    return .updateMessageReactions(.init(flags: topic != nil ? (1 << 0) : 0, peer: TruthApi.peer(chat), msgId: id, topMsgId: topic, savedPeerId: nil, reactions: reactions))
+}
+
+/// Unread counters: a vote on the account's poll, `updateMessagePoll` naming its message (`peer`, `msg_id` flags.1) with
+/// its results.
+func truthPollUpdate(_ chat: TruthPeer, id: Int32, world: TruthWorld) -> Api.Update? {
+    guard let message = world.message(chat, id), message.poll else {
+        return nil
+    }
+    return .updateMessagePoll(.init(flags: 1 << 1, peer: TruthApi.peer(chat), msgId: id, topMsgId: nil, pollId: TruthApi.pollId(message), poll: nil, results: TruthApi.pollResults(message)))
+}
+
 func truthPush(_ entry: TruthLogEntry, world: TruthWorld) -> Api.Updates {
     switch entry.event {
     case let .newMessage(message):
         switch message.chat {
         case let .user(userId):
-            let flags: Int32 = (message.outgoing ? (1 << 1) : 0) | (message.customEmoji.isEmpty ? 0 : (1 << 7))
+            let flags: Int32 = (message.outgoing ? (1 << 1) : 0) | (message.customEmoji.isEmpty ? 0 : (1 << 7)) | (message.mentioned ? (1 << 4) : 0) | (message.mentionUnseen ? (1 << 5) : 0)
             return .updateShortMessage(.init(flags: flags, id: message.id, userId: userId, message: message.text, pts: entry.pts, ptsCount: entry.ptsCount, date: message.date, fwdFrom: nil, viaBotId: nil, replyTo: nil, entities: TruthApi.customEmojiEntities(message), ttlPeriod: nil))
         case let .chat(chatId):
-            let flags: Int32 = (message.outgoing ? (1 << 1) : 0) | (message.customEmoji.isEmpty ? 0 : (1 << 7))
+            let flags: Int32 = (message.outgoing ? (1 << 1) : 0) | (message.customEmoji.isEmpty ? 0 : (1 << 7)) | (message.mentioned ? (1 << 4) : 0) | (message.mentionUnseen ? (1 << 5) : 0)
             return .updateShortChatMessage(.init(flags: flags, id: message.id, fromId: message.fromUserId ?? TruthWorld.accountId, chatId: chatId, message: message.text, pts: entry.pts, ptsCount: entry.ptsCount, date: message.date, fwdFrom: nil, viaBotId: nil, replyTo: nil, entities: TruthApi.customEmojiEntities(message), ttlPeriod: nil))
         case .channel:
             return StateSyncApi.updates([StateSyncApi.updateNewChannelMessage(TruthApi.message(message), pts: entry.pts, ptsCount: entry.ptsCount)], users: TruthApi.users(world), chats: TruthApi.chats(world), date: message.date, seq: 0)
@@ -5046,6 +5465,20 @@ func truthPush(_ entry: TruthLogEntry, world: TruthWorld) -> Api.Updates {
             return StateSyncApi.updates([update], users: TruthApi.users(world), chats: TruthApi.chats(world), date: world.date, seq: truthSideSeq(world))
         }
         return StateSyncApi.updateShort(truthReadUpdate(chat, outbox: outbox, maxId: maxId, pts: entry.pts, ptsCount: entry.ptsCount, world: world), date: world.date)
+    case let .readContents(chat, topic, ids):
+        // Unread counters: a read of contents elsewhere, a channel's with no pts.
+        if case let .channel(channelId) = chat {
+            return StateSyncApi.updates([truthChannelReadContents(channelId: channelId, topic: topic, ids: ids)], users: TruthApi.users(world), chats: TruthApi.chats(world), date: world.date, seq: truthSideSeq(world))
+        }
+        return StateSyncApi.updateShort(.updateReadMessagesContents(.init(flags: 0, messages: ids, pts: entry.pts, ptsCount: entry.ptsCount, date: nil)), date: world.date)
+    case let .reaction(chat, id):
+        // Unread counters: a reaction, with no pts.
+        let updates: [Api.Update] = truthReactionUpdate(chat, id: id, world: world).map { [$0] } ?? []
+        return StateSyncApi.updates(updates, users: TruthApi.users(world), chats: TruthApi.chats(world), date: world.date, seq: truthSideSeq(world))
+    case let .pollVote(chat, id):
+        // Unread counters: a vote on the account's poll, with no pts.
+        let updates: [Api.Update] = truthPollUpdate(chat, id: id, world: world).map { [$0] } ?? []
+        return StateSyncApi.updates(updates, users: TruthApi.users(world), chats: TruthApi.chats(world), date: world.date, seq: truthSideSeq(world))
     case let .readTopic(forum, topic, maxId):
         guard case let .channel(channelId) = forum else {
             preconditionFailure("truth world: a topic read of \(forum)")

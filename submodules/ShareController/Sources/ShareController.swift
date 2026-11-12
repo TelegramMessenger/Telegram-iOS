@@ -2450,31 +2450,7 @@ public final class ShareController: ViewController {
             groupId: .root,
             filterPredicate: nil,
             count: 150,
-            summaryComponents: ChatListEntrySummaryComponents(
-                components: [
-                    ChatListEntryMessageTagSummaryKey(
-                        tag: .unseenPersonalMessage,
-                        actionType: PendingMessageActionType.consumeUnseenPersonalMessage
-                    ): ChatListEntrySummaryComponents.Component(
-                        tagSummary: ChatListEntryMessageTagSummaryComponent(namespace: Namespaces.Message.Cloud),
-                        actionsSummary: ChatListEntryPendingMessageActionsSummaryComponent(namespace: Namespaces.Message.Cloud)
-                    ),
-                    ChatListEntryMessageTagSummaryKey(
-                        tag: .unseenReaction,
-                        actionType: PendingMessageActionType.readReactionOrPollVote
-                    ): ChatListEntrySummaryComponents.Component(
-                        tagSummary: ChatListEntryMessageTagSummaryComponent(namespace: Namespaces.Message.Cloud),
-                        actionsSummary: ChatListEntryPendingMessageActionsSummaryComponent(namespace: Namespaces.Message.Cloud)
-                    ),
-                    ChatListEntryMessageTagSummaryKey(
-                        tag: .unseenPollVote,
-                        actionType: PendingMessageActionType.readReactionOrPollVote
-                    ): ChatListEntrySummaryComponents.Component(
-                        tagSummary: ChatListEntryMessageTagSummaryComponent(namespace: Namespaces.Message.Cloud),
-                        actionsSummary: ChatListEntryPendingMessageActionsSummaryComponent(namespace: Namespaces.Message.Cloud)
-                    )
-                ]
-            )
+            summaryComponents: ChatListEntrySummaryComponents()
         )
         let peer = self.currentContext.stateManager.postbox.combinedView(keys: [PostboxViewKey.basicPeer(self.currentContext.accountPeerId)])
         |> take(1)

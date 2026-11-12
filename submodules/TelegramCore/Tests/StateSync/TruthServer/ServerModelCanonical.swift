@@ -361,6 +361,13 @@ func canonicalTruthEntry(_ entry: TruthLogEntry?) -> String {
     case let .story(key, deleted):
         // Stories (decision 5) are left out of the model diff (decision 3): no model server has them.
         return "story \(key)\(deleted ? " deleted" : "")"
+    case let .readContents(chat, topic, ids):
+        // Unread counters (`TruthShape.counters`) are left out of the model diff: its shapes never set them.
+        return "readContents \(chat.description) \(topic.map { "\($0)" } ?? "-") \(ids)"
+    case let .reaction(chat, id):
+        return "reaction \(chat.description) \(id)"
+    case let .pollVote(chat, id):
+        return "pollVote \(chat.description) \(id)"
     }
 }
 

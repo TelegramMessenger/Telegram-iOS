@@ -368,7 +368,12 @@ extension ReplayContext {
         }
     }
     
-    func applyUpdateMessagePoll(_ pollId: MediaId, _ apiPoll: Api.Poll?, _ results: Api.PollResults) {
+    func applyUpdateMessagePoll(_ pollId: MediaId, _ apiPoll: Api.Poll?, _ results: Api.PollResults, _ messageId: MessageId?, _ threadId: Int64?) {
+        // The message the update names, if it is not stored: its vote membership by id (min results say nothing). A
+        // stored message's poll moves through the media update below.
+        if let messageId, !transaction.messageExists(id: messageId), let hasUnseenVotes = TelegramMediaPollResults(apiResults: results).hasUnseenVotes {
+            updateUnstoredMessageCounters(transaction: transaction, id: messageId, threadId: threadId, kinds: [.pollVote], isMember: hasUnseenVotes)
+        }
         if let poll = transaction.getMedia(pollId) as? TelegramMediaPoll {
             var updatedPoll = poll
             let resultsMin: Bool
@@ -413,7 +418,17 @@ extension ReplayContext {
                 }
             }
             updatedPoll = updatedPoll.withUpdatedResults(TelegramMediaPollResults(apiResults: results), min: resultsMin)
+            // A read of the message's votes here the server has not acknowledged: the update may predate it, so it is
+            // kept seen (`messageCounterKeptOut`). An update naming no message is applied as it is.
+            var keptOutMessage: Message?
+            if let messageId, updatedPoll.results.hasUnseenVotes == true, transaction.getPendingMessageAction(type: .readReactionOrPollVote, id: messageId) != nil {
+                updatedPoll = updatedPoll.withoutUnreadResults()
+                keptOutMessage = transaction.getMessage(messageId)
+            }
             updateMessageMedia(transaction: transaction, id: pollId, media: updatedPoll)
+            if let keptOutMessage {
+                messageCounterKeptOut(transaction: transaction, id: keptOutMessage.id, threadId: keptOutMessage.threadId, kind: .pollVote)
+            }
         }
     }
     
@@ -477,7 +492,18 @@ extension ReplayContext {
         _internal_updateChatInputState(transaction: transaction, peerId: peerId, threadId: threadId, inputState: inputState, clearedAt: inputState == nil ? date : nil)
     }
     
-    func applyUpdateMessageReactions(_ messageId: MessageId, _ reactions: Api.MessageReactions) {
+    func applyUpdateMessageReactions(_ messageId: MessageId, _ threadId: Int64?, _ reactions: Api.MessageReactions) {
+        if !transaction.messageExists(id: messageId) {
+            // A message that is not stored: its reaction membership by id (min reactions carry no unread ones).
+            if case let .messageReactions(messageReactionsData) = reactions, (messageReactionsData.flags & (1 << 0)) == 0 {
+                updateUnstoredMessageCounters(transaction: transaction, id: messageId, threadId: threadId, kinds: [.reaction], isMember: ReactionsMessageAttribute(apiReactions: reactions).hasUnseen)
+            }
+            return
+        }
+        // A read of the message's reactions here the server has not acknowledged: the update may predate it, so it is
+        // kept seen (`messageCounterKeptOut`).
+        let readPending = transaction.getPendingMessageAction(type: .readReactionOrPollVote, id: messageId) != nil
+        var keptOutThreadId: Int64??
         transaction.updateMessage(messageId, update: { currentMessage in
             var updatedReactions = ReactionsMessageAttribute(apiReactions: reactions)
 
@@ -487,6 +513,10 @@ extension ReplayContext {
                 if let attribute = attributes[j] as? ReactionsMessageAttribute {
                     added = true
                     updatedReactions = attribute.withUpdatedResults(reactions)
+                    if readPending && updatedReactions.hasUnseen {
+                        updatedReactions = updatedReactions.withAllSeen()
+                        keptOutThreadId = .some(currentMessage.threadId)
+                    }
 
                     if updatedReactions == attribute {
                         return .skip
@@ -496,18 +526,20 @@ extension ReplayContext {
                 }
             }
             if !added {
+                if readPending && updatedReactions.hasUnseen {
+                    updatedReactions = updatedReactions.withAllSeen()
+                    keptOutThreadId = .some(currentMessage.threadId)
+                }
                 attributes.append(updatedReactions)
             }
 
-            var tags = currentMessage.tags
-            if updatedReactions.hasUnseen {
-                tags.insert(.unseenReaction)
-            } else {
-                tags.remove(.unseenReaction)
-            }
+            let tags = currentMessage.tags
 
             return .update(StoreMessage(updating: currentMessage, attributes: attributes, tags: tags))
         })
+        if let keptOutThreadId {
+            messageCounterKeptOut(transaction: transaction, id: messageId, threadId: keptOutThreadId, kind: .reaction)
+        }
     }
     
     func applyUpdateAudioTranscription(_ messageId: MessageId, _ id: Int64, _ isPending: Bool, _ text: String) {

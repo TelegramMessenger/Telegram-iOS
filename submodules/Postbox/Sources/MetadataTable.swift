@@ -6,6 +6,8 @@ private enum MetadataKey: Int32 {
     case TransactionStateVersion = 3
     case MasterClientId = 4
     case RemoteContactCount = 6
+    /// Set once the old unseen-tag summaries became counter keys (`convertLegacyMessageCountersIfNeeded`).
+    case MessageCountersConverted = 7
 }
 
 final class MetadataTable: Table {
@@ -128,6 +130,20 @@ final class MetadataTable: Table {
         }
     }
     
+    func messageCountersConverted() -> Bool {
+        if let value = self.valueBox.get(self.table, key: self.key(.MessageCountersConverted)) {
+            var flag: Int8 = 0
+            value.read(&flag, offset: 0, length: 1)
+            return flag != 0
+        }
+        return false
+    }
+
+    func setMessageCountersConverted(_ converted: Bool) {
+        var flag: Int8 = converted ? 1 : 0
+        self.valueBox.set(self.table, key: self.key(.MessageCountersConverted), value: MemoryBuffer(memory: &flag, capacity: 1, length: 1, freeWhenDone: false))
+    }
+
     override func clearMemoryCache() {
         self.cachedState = nil
         self.cachedRemoteContactCount = nil

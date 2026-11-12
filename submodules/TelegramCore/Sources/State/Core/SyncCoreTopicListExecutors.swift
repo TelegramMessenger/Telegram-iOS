@@ -54,12 +54,15 @@ final class SyncCoreTopicListPageBox {
     let result: LoadMessageHistoryThreadsResult
     let fetchStartedAt: Double
     let resetEpoch: Int
+    /// The counter changes noted before the request went out (`Transaction.messageCounterChangeMark`).
+    let counterMark: Int64?
 
-    init(entry: ForumTopicListHolesEntry, result: LoadMessageHistoryThreadsResult, fetchStartedAt: Double, resetEpoch: Int) {
+    init(entry: ForumTopicListHolesEntry, result: LoadMessageHistoryThreadsResult, fetchStartedAt: Double, resetEpoch: Int, counterMark: Int64?) {
         self.entry = entry
         self.result = result
         self.fetchStartedAt = fetchStartedAt
         self.resetEpoch = resetEpoch
+        self.counterMark = counterMark
     }
 }
 
@@ -96,7 +99,16 @@ extension AccountStateManager.Impl {
         let postbox = self.postbox
         let fetchStartedAt = FetchedAnswerAge.now()
         let resetEpoch = self.chatListResetEpoch.with { $0 }
-        let signal = _internal_requestMessageHistoryThreads(accountPeerId: self.accountPeerId, postbox: postbox, network: self.network, peerId: entry.peerId, query: nil, offsetIndex: entry.index, limit: 100)
+        let counterMark = Atomic<Int64?>(value: nil)
+        let accountPeerId = self.accountPeerId
+        let network = self.network
+        let signal = (postbox.transaction { transaction -> Void in
+            let _ = counterMark.swap(transaction.messageCounterChangeMark())
+        }
+        |> castError(LoadMessageHistoryThreadsError.self)
+        |> mapToSignal { _ -> Signal<LoadMessageHistoryThreadsResult, LoadMessageHistoryThreadsError> in
+            return _internal_requestMessageHistoryThreads(accountPeerId: accountPeerId, postbox: postbox, network: network, peerId: entry.peerId, query: nil, offsetIndex: entry.index, limit: 100)
+        })
         |> mapToSignal { result -> Signal<(LoadMessageHistoryThreadsResult, [Int64]), LoadMessageHistoryThreadsError> in
             return postbox.transaction { transaction -> (LoadMessageHistoryThreadsResult, [Int64]) in
                 return (result, syncCoreTopicListLeftOut(transaction: transaction, entry: entry, result: result))
@@ -105,7 +117,7 @@ extension AccountStateManager.Impl {
         }
         host.topicListInFlight(token).set(signal.start(next: { [weak host] result, leftOut in
             queue.async {
-                let box = SyncCoreTopicListPageBox(entry: entry, result: result, fetchStartedAt: fetchStartedAt, resetEpoch: resetEpoch)
+                let box = SyncCoreTopicListPageBox(entry: entry, result: result, fetchStartedAt: fetchStartedAt, resetEpoch: resetEpoch, counterMark: counterMark.with { $0 })
                 host?.feedTopicList(.answered(token: token, answer: .page(content: box, leftOut: leftOut.map { UInt64(bitPattern: $0) })))
             }
         }, error: { [weak host] _ in
@@ -234,7 +246,7 @@ extension AccountStateManager.Impl {
                 Logger.shared.log("State", "SyncCoreHost: topic list \(entry.peerId) page from \(String(describing: entry.index)): the answer is too old to store, writing nothing")
                 return (.boundaryMoved, true, nil)
             }
-            applyLoadMessageHistoryThreadsResultMerging(accountPeerId: accountPeerId, transaction: transaction, result: box.result, removed: removed, fetchStartedAt: box.fetchStartedAt)
+            applyLoadMessageHistoryThreadsResultMerging(accountPeerId: accountPeerId, transaction: transaction, result: box.result, removed: removed, fetchStartedAt: box.fetchStartedAt, counterMark: box.counterMark)
             // What the page's top messages reference (their stories, reply targets, emoji) is registered as follow-ups
             // in its transaction, as the chat list's and the history's pages register theirs (M7b): a story no longer
             // live was never asked for (the truth server's stories wait, 2026-11-06).

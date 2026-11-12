@@ -1,4 +1,4 @@
-// Fork changes 3-13 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a host-class global object, host time and randomness, an uncatchable error through a Promise executor, a host hook at the memory limit, the host's stop, the loaded-module walks charged, no dumps without an explicit opt-in, a class constructor patched only into reserved bytecode (with upstream's out-of-memory parser fixes).
+// Fork changes 3-13 (VENDOR.md): host auto-init properties, class prototypes on first use, string access, a host-class global object, host time and randomness, an uncatchable error through a Promise executor, a host hook at the memory limit, the host's stop, the loaded-module walks charged, no dumps without an explicit opt-in, a class constructor patched only into reserved bytecode (with upstream's out-of-memory parser fixes); upstream's b526a817 regression programs and its `await using` refusal.
 #include "quickjs.h"
 
 #include <stdint.h>
@@ -1141,6 +1141,134 @@ static void test_parser_out_of_memory(void)
     }
 }
 
+/* TelegramMessenger/quickjs b526a817's regression programs (tests/upstream/, its tests/ verbatim): five use-after-free
+   and out-of-bounds bugs reachable from plain script (FinalizationRegistry.unregister, Map/Set.clear with an iterator
+   value, a WeakRef as a WeakMap value of its own target, and two 16-bit closure counts wrapped by direct eval and by a
+   mapped `arguments`). Each aborts under AddressSanitizer on the b02310a engine. They run as upstream runs them: as
+   modules importing ./assert.js, the read from the test's runfiles. */
+static char *read_file(const char *path, size_t *length)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        return NULL;
+    }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    char *buffer = malloc((size_t)size + 1);
+    if (buffer && fread(buffer, 1, (size_t)size, f) != (size_t)size) {
+        free(buffer);
+        buffer = NULL;
+    }
+    fclose(f);
+    if (buffer) {
+        buffer[size] = 0;
+        *length = (size_t)size;
+    }
+    return buffer;
+}
+
+static JSModuleDef *load_upstream_module(JSContext *ctx, const char *name, void *opaque)
+{
+    (void)opaque;
+    size_t length = 0;
+    char *source = read_file(name, &length);
+    if (!source) {
+        JS_ThrowReferenceError(ctx, "could not load module '%s'", name);
+        return NULL;
+    }
+    JSValue compiled = JS_Eval(ctx, source, length, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+    free(source);
+    if (JS_IsException(compiled)) {
+        return NULL;
+    }
+    JSModuleDef *module = JS_VALUE_GET_PTR(compiled);
+    JS_FreeValue(ctx, compiled);
+    return module;
+}
+
+static void run_upstream_regression(const char *name)
+{
+    char path[256];
+    snprintf(path, sizeof(path), "third-party/quickjs-ng/tests/upstream/%s.js", name);
+    size_t length = 0;
+    char *source = read_file(path, &length);
+    CHECK(source != NULL);
+    if (!source) {
+        printf("  missing %s\n", path);
+        return;
+    }
+    JSRuntime *rt = JS_NewRuntime();
+    JS_SetModuleLoaderFunc(rt, NULL, load_upstream_module, NULL);
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue result = JS_Eval(ctx, source, length, path, JS_EVAL_TYPE_MODULE);
+    free(source);
+    int passed = !JS_IsException(result);
+    if (passed) {
+        CHECK(run_jobs(rt) == 0);
+        passed = JS_PromiseState(ctx, result) == JS_PROMISE_FULFILLED;
+    }
+    if (!passed) {
+        JSValue error = JS_IsException(result) ? JS_GetException(ctx) : JS_PromiseResult(ctx, result);
+        const char *text = JS_ToCString(ctx, error);
+        printf("  %s: %s\n", name, text ? text : "?");
+        JS_FreeCString(ctx, text);
+        JS_FreeValue(ctx, error);
+    }
+    CHECK(passed);
+    JS_FreeValue(ctx, result);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+}
+
+static void test_upstream_regressions(void)
+{
+    run_upstream_regression("finalizationregistry-unregister-held-target");
+    run_upstream_regression("map-clear-iterator-value-uaf");
+    run_upstream_regression("weakref-weakmap-value-same-target");
+    run_upstream_regression("direct-eval-closure-var-overflow");
+    run_upstream_regression("mapped-arguments-var-ref-overflow");
+}
+
+/* Upstream's await_using_outside_async (api-test.c, ca3594d): `await` is a keyword in modules and class static blocks
+   even where the function cannot await, and an `await using` for-in/of head there emitted OP_await into a normal
+   function, whose frame then left through the generator exit without close_var_refs(), leaving closures pointing into a
+   returned C stack frame. The parser refuses it with a SyntaxError wherever `await` is refused. */
+static int compiles(const char *source, int flags)
+{
+    JSRuntime *rt = JS_NewRuntime();
+    JSContext *ctx = JS_NewContext(rt);
+    JSValue result = JS_Eval(ctx, source, strlen(source), "<await-using>", flags | JS_EVAL_FLAG_COMPILE_ONLY);
+    int ok = !JS_IsException(result);
+    if (!ok) {
+        JSValue error = JS_GetException(ctx);
+        const char *text = JS_ToCString(ctx, error);
+        CHECK(text && strstr(text, "SyntaxError"));
+        JS_FreeCString(ctx, text);
+        JS_FreeValue(ctx, error);
+    }
+    JS_FreeValue(ctx, result);
+    JS_FreeContext(ctx);
+    JS_FreeRuntime(rt);
+    return ok;
+}
+
+static void test_await_using_outside_async(void)
+{
+    const int script = JS_EVAL_TYPE_GLOBAL, module = JS_EVAL_TYPE_MODULE;
+    CHECK(!compiles("class C { static { for (await using x of []) {} } }", script));
+    CHECK(!compiles("class C { static { for (await using x in {}) {} } }", script));
+    CHECK(!compiles("function f() { for (await using x of []) {} }", module));
+    CHECK(!compiles("class C { static { for (await using x of []) {} } }", module));
+    CHECK(!compiles("export function f() { for (await using [a] of []) {} }", module));
+
+    CHECK(compiles("async function f() { for (await using x of []) {} }", script));
+    CHECK(compiles("(async () => { for (await using x of []) {} })", script));
+    CHECK(compiles("async function* g() { for (await using x of []) {} }", script));
+    CHECK(compiles("for (await using x of []) {}", module));
+    CHECK(compiles("function f() { for (using x of []) {} }", script));
+}
+
 int main(void)
 {
     test_host_autoinit();
@@ -1157,6 +1285,8 @@ int main(void)
     test_stopped_disposal();
     test_dumps_never_follow_ndebug();
     test_parser_out_of_memory();
+    test_upstream_regressions();
+    test_await_using_outside_async();
     if (failures) {
         printf("%d failure(s)\n", failures);
         return 1;

@@ -429,8 +429,8 @@ final class ReplayContext {
                     self.applyRestoreChatListMinTimestamp(peerId)
                 case let .EditMessage(id, message):
                     self.applyEditMessage(id, message)
-                case let .UpdateMessagePoll(pollId, apiPoll, results):
-                    self.applyUpdateMessagePoll(pollId, apiPoll, results)
+                case let .UpdateMessagePoll(pollId, apiPoll, results, messageId, threadId):
+                    self.applyUpdateMessagePoll(pollId, apiPoll, results, messageId, threadId)
                 case let .UpdateMedia(id, media):
                     self.applyUpdateMedia(id, media)
                 case let .ReadInbox(messageId):
@@ -445,8 +445,8 @@ final class ReplayContext {
                     self.applyResetIncomingReadState(groupId, peerId, namespace, maxIncomingReadId, count, pts)
                 case let .UpdatePeerChatUnreadMark(peerId, threadId, namespace, value):
                     self.applyUpdatePeerChatUnreadMark(peerId, threadId, namespace, value)
-                case let .ResetMessageTagSummary(peerId, tag, namespace, count, range):
-                    self.applyResetMessageTagSummary(peerId, tag, namespace, count, range)
+                case let .ResetMessageCounters(peerId, threadId, topMessageId, counters, answerMessageIds):
+                    writeServerMessageCounters(transaction: transaction, peerId: peerId, threadId: threadId, topMessageId: topMessageId, counters: counters, kind: .reset, answerMessageIds: answerMessageIds)
                 // Never reached: batchContentAndDeferStateOperations keeps the four state operations out of the content
                 // operations, and applyStateAdvance applies them. The cases keep the switch exhaustive.
                 case let .UpdateState(innerState):
@@ -537,8 +537,8 @@ final class ReplayContext {
                     self.applyUpdateChatListFilterOrder(order)
                 case let .UpdateChatListFilter(id, filter):
                     self.applyUpdateChatListFilter(id, filter)
-                case let .UpdateMessageReactions(messageId, _, reactions, _):
-                    self.applyUpdateMessageReactions(messageId, reactions)
+                case let .UpdateMessageReactions(messageId, threadId, reactions, _):
+                    self.applyUpdateMessageReactions(messageId, threadId, reactions)
                 case .UpdateAttachMenuBots:
                     // No replay effect: the operation exists as a batching barrier between AddMessages runs (see
                     // batchContentAndDeferStateOperations).

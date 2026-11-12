@@ -7,11 +7,12 @@ import SyncCore.ReadState.Step
 import SyncCore.Outbox.Step
 import SyncCore.Priority.Step
 import SyncCore.Refs.Step
+import SyncCore.Counters.Step
 
 /-!
 The core as one machine (M3 plan decision 2, M4's, M5's, M5c's, M6a's, M6b's, M7's, M7b's): the account machine, the channel machine, the
 chat-list machine, the history machine, the topic lists' machine, the read state's, the outbox's, the priority
-machine and the reference follow-ups' (M7b) side by side, each input routed to its domain and each effect tagged with it. The priority machine (M7) hears
+machine, the reference follow-ups' (M7b) and the unread counters' (unread counters plan 3) side by side, each input routed to its domain and each effect tagged with it. The priority machine (M7) hears
 of the others only through the host too: a chain's start and commit, `idle`, the first page's channels with work; its
 hold of `background` is the host's to keep (it keeps those wants and gives them at the release). No machine reads another's state; they
 meet only through the host: its coordinator, which the channel machine answers (`resetAsked … true` in,
@@ -31,6 +32,7 @@ structure State (H : Type) where
   outbox : Outbox.State
   priority : Priority.State
   refs : Refs.State
+  counters : Counters.State
   deriving DecidableEq, Repr, Inhabited
 
 inductive Input (H : Type) where
@@ -43,6 +45,7 @@ inductive Input (H : Type) where
   | outbox (input : Outbox.Input H)
   | priority (input : Priority.Input)
   | refs (input : Refs.Input H)
+  | counters (input : Counters.Input H)
   deriving DecidableEq, Repr, Inhabited
 
 inductive Effect (H : Type) where
@@ -55,6 +58,7 @@ inductive Effect (H : Type) where
   | outbox (effect : Outbox.Effect H)
   | priority (effect : Priority.Effect)
   | refs (effect : Refs.Effect H)
+  | counters (effect : Counters.Effect H)
   deriving DecidableEq, Repr, Inhabited
 
 structure Stepped (H : Type) where
@@ -65,7 +69,7 @@ structure Stepped (H : Type) where
 def initial (account : Account.Policy) (channels : Channels.Policy) : State H :=
   { account := Account.initial account, channels := Channels.initial channels, chatList := ChatList.initial,
     history := History.initial, topicList := TopicList.initial, readState := ReadState.initial,
-    outbox := Outbox.initial, priority := Priority.initial {}, refs := Refs.initial }
+    outbox := Outbox.initial, priority := Priority.initial {}, refs := Refs.initial, counters := Counters.initial }
 
 def State.step (s : State H) : Input H → Stepped H
   | .account input =>
@@ -95,5 +99,8 @@ def State.step (s : State H) : Input H → Stepped H
   | .refs input =>
     let stepped := s.refs.step input
     { state := { s with refs := stepped.state }, effects := stepped.effects.map .refs }
+  | .counters input =>
+    let stepped := s.counters.step input
+    { state := { s with counters := stepped.state }, effects := stepped.effects.map .counters }
 
 end SyncCore.Sync

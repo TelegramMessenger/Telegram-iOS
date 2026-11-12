@@ -263,7 +263,11 @@ extension UpdateInterpreter {
     }
     
     mutating func applyMessagePoll(_ updateMessagePollData: Api.Update.Cons_updateMessagePoll) {
-        updatedState.updateMessagePoll(MediaId(namespace: Namespaces.Media.CloudPoll, id: updateMessagePollData.pollId), poll: updateMessagePollData.poll, results: updateMessagePollData.results)
+        var messageId: MessageId?
+        if let peer = updateMessagePollData.peer, let msgId = updateMessagePollData.msgId {
+            messageId = MessageId(peerId: peer.peerId, namespace: Namespaces.Message.Cloud, id: msgId)
+        }
+        updatedState.updateMessagePoll(MediaId(namespace: Namespaces.Media.CloudPoll, id: updateMessagePollData.pollId), poll: updateMessagePollData.poll, results: updateMessagePollData.results, messageId: messageId, threadId: updateMessagePollData.topMsgId.flatMap(Int64.init))
     }
     
     mutating func applyNewScheduledMessage(_ updateNewScheduledMessageData: Api.Update.Cons_updateNewScheduledMessage) {

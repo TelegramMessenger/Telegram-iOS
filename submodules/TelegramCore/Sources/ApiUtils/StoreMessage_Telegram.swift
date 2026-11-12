@@ -5,8 +5,6 @@ internal import TelegramApi
 
 public func tagsForStoreMessage(incoming: Bool, attributes: [MessageAttribute], media: [Media], textEntities: [MessageTextEntity]?, isPinned: Bool) -> (MessageTags, GlobalMessageTags) {
     var isSecret = false
-    var isUnconsumedPersonalMention = false
-    var hasUnseenReactions = false
     var richText: RichTextMessageAttribute?
     for attribute in attributes {
         if let timerAttribute = attribute as? AutoclearTimeoutMessageAttribute {
@@ -17,12 +15,6 @@ public func tagsForStoreMessage(incoming: Bool, attributes: [MessageAttribute], 
             if timerAttribute.timeout > 0 && isMediaViewTimer(timeout: timerAttribute.timeout, countdownBeginTime: timerAttribute.countdownBeginTime, media: media) {
                 isSecret = true
             }
-        } else if let mentionAttribute = attribute as? ConsumablePersonalMentionMessageAttribute {
-            if !mentionAttribute.consumed {
-                isUnconsumedPersonalMention = true
-            }
-        } else if let attribute = attribute as? ReactionsMessageAttribute, attribute.hasUnseen {
-            hasUnseenReactions = true
         } else if let attribute = attribute as? RichTextMessageAttribute {
             richText = attribute
         }
@@ -31,20 +23,11 @@ public func tagsForStoreMessage(incoming: Bool, attributes: [MessageAttribute], 
     var tags = MessageTags()
     var globalTags = GlobalMessageTags()
     
-    if isUnconsumedPersonalMention {
-        tags.insert(.unseenPersonalMessage)
-    }
-    if hasUnseenReactions {
-        tags.insert(.unseenReaction)
-    }
-    
-    if isPinned {
+if isPinned {
         tags.insert(.pinned)
     }
     
-    var hasUnseenPollVotes: Bool = false
-    
-    for attachment in media {
+for attachment in media {
         if let _ = attachment as? TelegramMediaImage {
             if !isSecret {
                 tags.insert(.photoOrVideo)
@@ -115,9 +98,7 @@ public func tagsForStoreMessage(incoming: Bool, attributes: [MessageAttribute], 
             tags.insert(.liveLocation)
         } else if let poll = attachment as? TelegramMediaPoll {
             tags.insert(.polls)
-            if poll.results.hasUnseenVotes == true {
-                hasUnseenPollVotes = true
-            }
+            let _ = poll
         }
     }
     if let textEntities = textEntities, !textEntities.isEmpty && !tags.contains(.webPage) {
@@ -133,11 +114,7 @@ public func tagsForStoreMessage(incoming: Bool, attributes: [MessageAttribute], 
         }
     }
     
-    if hasUnseenPollVotes {
-        tags.insert(.unseenPollVote)
-    }
-    
-    if let attribute = richText {
+if let attribute = richText {
         //TODO:rewrite to take all media
         for media in attribute.instantPage.allMedia() {
             switch media {

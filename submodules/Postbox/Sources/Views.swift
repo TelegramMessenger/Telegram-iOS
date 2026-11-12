@@ -63,6 +63,7 @@ public enum PostboxViewKey: Hashable {
     case invalidatedMessageHistoryTagSummaries(peerId: PeerId?, threadId: Int64?, tagMask: MessageTags, namespace: MessageId.Namespace)
     case pendingMessageActionsSummary(type: PendingMessageActionType, peerId: PeerId, namespace: MessageId.Namespace)
     case historyTagSummaryView(tag: MessageTags, peerId: PeerId, threadId: Int64?, namespace: MessageId.Namespace, customTag: MemoryBuffer?)
+    case messageCounterStats(keys: Set<MessageCounterKey>)
     case historyCustomTagSummariesView(peerId: PeerId, threadId: Int64?, namespace: MessageId.Namespace)
     case cachedPeerData(peerId: PeerId)
     case cachedPeerDataWithMessages(peerId: PeerId)
@@ -143,6 +144,8 @@ public enum PostboxViewKey: Hashable {
             hasher.combine(threadId)
             hasher.combine(namespace)
             hasher.combine(customTag)
+        case let .messageCounterStats(keys):
+            hasher.combine(keys)
         case let .historyCustomTagSummariesView(peerId, threadId, namespace):
             hasher.combine(peerId)
             hasher.combine(threadId)
@@ -318,6 +321,12 @@ public enum PostboxViewKey: Hashable {
             }
         case let .historyTagSummaryView(tag, peerId, threadId, namespace, customTag):
             if case .historyTagSummaryView(tag, peerId, threadId, namespace, customTag) = rhs {
+                return true
+            } else {
+                return false
+            }
+        case let .messageCounterStats(keys):
+            if case .messageCounterStats(keys) = rhs {
                 return true
             } else {
                 return false
@@ -606,6 +615,8 @@ func postboxViewForKey(postbox: PostboxImpl, key: PostboxViewKey) -> MutablePost
         return MutablePendingMessageActionsSummaryView(postbox: postbox, type: type, peerId: peerId, namespace: namespace)
     case let .historyTagSummaryView(tag, peerId, threadId, namespace, customTag):
         return MutableMessageHistoryTagSummaryView(postbox: postbox, tag: tag, peerId: peerId, threadId: threadId, namespace: namespace, customTag: customTag)
+    case let .messageCounterStats(keys):
+        return MutableMessageCounterStatsView(postbox: postbox, keys: keys)
     case let .historyCustomTagSummariesView(peerId, threadId, namespace):
         return MutableMessageHistoryCustomTagSummariesView(postbox: postbox, peerId: peerId, threadId: threadId, namespace: namespace)
     case let .cachedPeerData(peerId):

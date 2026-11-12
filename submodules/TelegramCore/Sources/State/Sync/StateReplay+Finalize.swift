@@ -51,7 +51,7 @@ extension ReplayContext {
             }
         }
         if !resetForumTopicResults.isEmpty {
-            applyLoadMessageHistoryThreadsResults(accountPeerId: accountPeerId, transaction: transaction, results: resetForumTopicResults)
+            applyLoadMessageHistoryThreadsResults(accountPeerId: accountPeerId, transaction: transaction, results: resetForumTopicResults, counterWrite: .reset)
         }
     }
     
