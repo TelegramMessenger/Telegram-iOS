@@ -1521,7 +1521,8 @@ TelegramCore's, the same on both paths:
   reactions' and votes' reads. **Read-all** (`MessageCounterReadAll.swift`) reads the key's known stored members, zeroes
   the key, unconfirmed, and queues its server read with the key's version when the key counted any, was unconfirmed or
   had no stats (decided before anything is read); the acknowledgement confirms the key only if its version is
-  unchanged (`confirmMessageCounterReadAll`). Every acknowledgement of a read here (a read-all's, one message's in the
+  unchanged (`confirmMessageCounterReadAll`). A read-all queued as far as an earlier one still takes its place when it
+  left the key at another version (the key moved between them), so the acknowledgement can confirm it. Every acknowledgement of a read here (a read-all's, one message's in the
   pending-read loops: `acknowledgeMessageCounterRead`) moves the keys' versions (`touchMessageCounter`): an answer the
   server gave before it had the read, written after the acknowledgement ended the pending-read guard, takes nothing and
   the key is asked again. A read-all's moves the keys its local read moved too: a thread's the chat's key of its kind,

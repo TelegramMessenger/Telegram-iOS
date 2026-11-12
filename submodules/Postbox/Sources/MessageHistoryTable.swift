@@ -94,6 +94,9 @@ final class MessageHistoryTable: Table {
     let pendingActionsTable: PendingMessageActionsTable
     /// The unread counters' index, kept in the same transaction as every message operation (nil in table-level tests).
     let countersIndex: MessageCountersIndex?
+    /// While `processIndexOperations` runs: the ids its operations remove and store again (a re-store under a new
+    /// timestamp), whose pending actions the removal keeps.
+    private var reStoredIdsKeepingPendingActions = Set<MessageId>()
     /// What was deleted in the last few minutes, in memory only (RecentlyDeletedMessages.swift):
     /// `removeMessages` and `removeMessagesInRange` record into it, `Transaction.deleteMessagesWithGlobalIds`
     /// adds the global ids, and `wasDeletedRecently` reads it.
@@ -255,23 +258,26 @@ final class MessageHistoryTable: Table {
         // The unread counters (`MessageCountersIndex`): only the peer's keys with stats move. An id removed and inserted
         // again in these operations (a re-store under a new timestamp) is an update of the same message.
         let counterKeys = self.counterKeys(peerId: peerId)
-        var counterReStoredIds = Set<MessageId>()
         var counterRemovedThreadIds: [MessageId: Int64?] = [:]
         var counterRemovedKinds: [MessageId: MessageCounterKind] = [:]
-        if !counterKeys.isEmpty {
-            var removedIds = Set<MessageId>()
-            var insertedIds = Set<MessageId>()
-            for operation in operations {
-                switch operation {
-                case let .Remove(index):
-                    removedIds.insert(index.id)
-                case let .InsertMessage(storeMessage):
-                    insertedIds.insert(storeMessage.id)
-                default:
-                    break
-                }
+        var removedIds = Set<MessageId>()
+        var insertedIds = Set<MessageId>()
+        for operation in operations {
+            switch operation {
+            case let .Remove(index):
+                removedIds.insert(index.id)
+            case let .InsertMessage(storeMessage):
+                insertedIds.insert(storeMessage.id)
+            default:
+                break
             }
-            counterReStoredIds = removedIds.intersection(insertedIds)
+        }
+        let counterReStoredIds = counterKeys.isEmpty ? Set<MessageId>() : removedIds.intersection(insertedIds)
+        // A message stored again under a new timestamp keeps its pending actions (a read here not acknowledged, whose loss
+        // would never send it and would count the server's copy again).
+        self.reStoredIdsKeepingPendingActions = removedIds.intersection(insertedIds)
+        defer {
+            self.reStoredIdsKeepingPendingActions = []
         }
 
         let commitAccumulatedAddedIndices: () -> Void = {
@@ -427,7 +433,14 @@ final class MessageHistoryTable: Table {
                     let previousCounterKinds = counterKinds.isEmpty ? [] : (self.getMessage(index).map(self.storedCounterKinds) ?? [])
                     if let (message, previousTags, previousThreadId) = self.justUpdate(index, message: storeMessage, keepLocalTags: false, sharedKey: sharedKey, sharedBuffer: sharedBuffer, sharedEncoder: sharedEncoder, unsentMessageOperations: &unsentMessageOperations, updatedMessageTagSummaries: &updatedMessageTagSummaries, invalidateMessageTagSummaries: &invalidateMessageTagSummaries, updatedGroupInfos: &updatedGroupInfos, localTagsOperations: &localTagsOperations, timestampBasedMessageAttributesOperations: &timestampBasedMessageAttributesOperations, updatedMedia: &updatedMedia, globalTagsOperations: &globalTagsOperations) {
                         if !counterKeys.isEmpty {
-                            self.counterUpdate(storeMessage.id, kinds: counterKinds, previousKinds: previousCounterKinds, previousThreadId: previousThreadId, threadId: storeMessage.threadId, keys: counterKeys)
+                            if index.id != storeMessage.id {
+                                // Another id (`updateMessage`'s merge case, a local message sent): the old id leaves the
+                                // keys, the new one is stored.
+                                self.counterDelete(index.id, threadId: previousThreadId, keys: counterKeys)
+                                self.counterSet(storeMessage.id, kinds: counterKinds, threadId: storeMessage.threadId, keys: counterKeys)
+                            } else {
+                                self.counterUpdate(storeMessage.id, kinds: counterKinds, previousKinds: previousCounterKinds, previousThreadId: previousThreadId, threadId: storeMessage.threadId, keys: counterKeys)
+                            }
                         }
                         outputOperations.append(.Remove([(index, previousTags, previousThreadId)]))
                         outputOperations.append(.InsertMessage(message))
@@ -616,9 +629,10 @@ final class MessageHistoryTable: Table {
         }
         self.removeMessages(indices.map { $0.id }, operationsByPeerId: &operationsByPeerId, updatedMedia: &updatedMedia, unsentMessageOperations: &unsentMessageOperations, updatedPeerReadStateOperations: &updatedPeerReadStateOperations, globalTagsOperations: &globalTagsOperations, pendingActionsOperations: &pendingActionsOperations, updatedMessageActionsSummaries: &updatedMessageActionsSummaries, updatedMessageTagSummaries: &updatedMessageTagSummaries, invalidateMessageTagSummaries: &invalidateMessageTagSummaries, localTagsOperations: &localTagsOperations, timestampBasedMessageAttributesOperations: &timestampBasedMessageAttributesOperations, forEachMedia: forEachMedia)
         // The unread counters: what the range removed beyond the stored messages is unknown; a key whose holes still
-        // hold counted members is no longer confirmed.
+        // hold counted members is no longer confirmed: the chat's, and for a thread's clear that thread's, not another
+        // thread's, whose messages it did not touch.
         if namespaces.contains(self.seedConfiguration.messageCounterNamespace), let countersIndex = self.countersIndex {
-            for key in countersIndex.keysWithStats(peerId: peerId) {
+            for key in countersIndex.keysWithStats(peerId: peerId) where threadId == nil || key.threadId == nil || key.threadId == threadId {
                 if let stats = countersIndex.stats(key), stats.count > stats.knownMembers, !countersIndex.holes(key).isEmpty {
                     countersIndex.setConfirmed(key, false)
                 }
@@ -1604,8 +1618,10 @@ final class MessageHistoryTable: Table {
                 self.globallyUniqueMessageIdsTable.remove(peerId: message.id.peerId, globallyUniqueId: globallyUniqueId)
             }
         
-            self.pendingActionsTable.removeMessage(id: message.id, operations: &pendingActionsOperations, updatedSummaries: &updatedMessageActionsSummaries)
-        
+            if !self.reStoredIdsKeepingPendingActions.contains(message.id) {
+                self.pendingActionsTable.removeMessage(id: message.id, operations: &pendingActionsOperations, updatedSummaries: &updatedMessageActionsSummaries)
+            }
+
             for tag in message.tags {
                 self.tagsTable.remove(tags: tag, index: index, updatedSummaries: &updatedMessageTagSummaries, invalidateSummaries: &invalidateMessageTagSummaries)
                 if let threadId = message.threadId {

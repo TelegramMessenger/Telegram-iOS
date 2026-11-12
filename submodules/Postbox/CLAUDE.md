@@ -97,10 +97,13 @@ holes (id ranges of unknown membership) and `MessageCounterStats` (count, known 
 - **The message table is the only writer besides the `Transaction` API**: `processIndexOperations` moves the chat's
   keys and the message's thread keys on every insert, update and removal, and `updateEmbeddedMedia` on a media-only
   update, with each message's kinds from `SeedConfiguration.messageCounterKinds`; a removal and insert of one id (a
-  re-store under a new timestamp) is an update. A shared (`Direct`) media record's update reaches no message, as for
-  tags. `removeMessages` takes unstored ids out of the chat's keys and the thread keys that hold them; `clearHistory`
-  and `removeMessagesInRange` cut members and holes (a thread's clear also unconfirms the chat's keys); a clear by
-  timestamps unconfirms. A thread key moves only if it has stats.
+  re-store under a new timestamp) is an update, and keeps the message's pending actions (a read here not acknowledged
+  stays pending, so the server's copy stays out); an update that gives the message another id is a removal of the old
+  id and a store of the new one. A shared (`Direct`) media record's update reaches no message, as for tags.
+  `removeMessages` takes unstored ids out of the chat's keys and the thread keys that hold them; `clearHistory` and
+  `removeMessagesInRange` cut members and holes (a thread's clear also unconfirms the chat's keys); a clear by
+  timestamps unconfirms the chat's keys and, for a thread's, that thread's, not another thread's. A thread key moves
+  only if it has stats.
 - **A change is seen once its transaction commits** (`MessageCounterChanges`): a page reads
   `Transaction.messageCounterChangeMark()` when its request goes out and asks `messageCounterChanged(_:since:)` when it
   writes; its own stores in the writing transaction are not a race. In memory only. A read here the server

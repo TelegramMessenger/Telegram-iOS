@@ -202,6 +202,26 @@ final class MessageCounterReadsTests: StateSyncTestCase {
         XCTAssertEqual(self.stats(self.key(user, .mention)), MessageCounterStats(count: 0, knownMembers: 0, lowest: nil, confirmed: true))
     }
 
+    /// Triage (plan 2a's deferred minor): the key moved after a read-all (a member learned below its top) and is read
+    /// all again at the same top: the queued read-all carries the version the second read left, so its acknowledgement
+    /// confirms the key instead of leaving it to be asked again.
+    func testARepeatedReadAllAtTheSameTopCarriesTheNewVersion() {
+        self.launchIdle()
+        let user = self.chatWithReadAllQueued()
+        self.fixture.transaction { transaction -> Void in
+            transaction.setUnstoredMessageCounterMembership(self.key(user, .mention), id: 5, isMember: true)
+            let _ = markAllMentionsSeenInteractively(transaction: transaction, peerId: user, threadId: nil)
+        }
+        XCTAssertEqual(self.queuedMentionReadAlls(user).count, 1)
+        XCTAssertEqual(self.queuedMentionReadAlls(user).first?.counterVersion, self.version(self.key(user, .mention)))
+        self.server.always(self.readMentions, { _ in self.affectedHistory(pts: 100, ptsCount: 0) })
+
+        self.startLoop(managedSynchronizeMarkAllUnseenPersonalMessagesOperations(postbox: self.fixture.postbox, network: self.network, stateManager: self.stateManager))
+
+        self.fixture.eventually { self.queued(user, OperationLogTags.SynchronizeMarkAllUnseenPersonalMessages).isEmpty }
+        XCTAssertEqual(self.stats(self.key(user, .mention)), MessageCounterStats(count: 0, knownMembers: 0, lowest: nil, confirmed: true))
+    }
+
     /// A mention that arrives between the read-all and its acknowledgement moved the key: the acknowledgement does not
     /// confirm it (the read may or may not have covered it).
     func testReadAllAcknowledgedAfterANewMentionStaysUnconfirmed() {
