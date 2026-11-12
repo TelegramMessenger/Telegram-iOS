@@ -22,7 +22,7 @@ final class AccountPeerContextItemTitleLayoutTests: XCTestCase {
         XCTAssertEqual(layout.badgeFrame?.minX, 262.0)
     }
     
-    func testLongNameFadesOutUnderTheBadge() {
+    func testLongNameFadesOutBeforeTheBadge() {
         let layout = AccountPeerContextItemTitleLayout(textOrigin: self.origin, availableWidth: 200.0, textSize: CGSize(width: 340.0, height: 22.0), isRTL: false, badgeSize: self.badgeSize)
         guard let fade = layout.fade, let badgeFrame = layout.badgeFrame else {
             XCTFail()
@@ -36,16 +36,16 @@ final class AccountPeerContextItemTitleLayoutTests: XCTestCase {
         XCTAssertEqual(layout.clipFrame.height, 22.0)
         XCTAssertEqual(fade.endX, layout.clipFrame.width)
         XCTAssertEqual(fade.endX - fade.startX, AccountPeerContextItemTitleLayout.fadeWidth)
-        // The fade is centred on the badge's leading edge, so the faded end passes under the badge.
-        XCTAssertEqual(layout.clipFrame.minX + fade.startX, badgeFrame.minX - AccountPeerContextItemTitleLayout.fadeWidth * 0.5)
-        XCTAssertEqual(layout.clipFrame.maxX, badgeFrame.minX + AccountPeerContextItemTitleLayout.fadeWidth * 0.5)
+        // The fade is fully transparent at the badge's leading edge, so nothing of the name shows next to the badge.
+        XCTAssertEqual(layout.clipFrame.maxX, badgeFrame.minX)
+        XCTAssertEqual(layout.clipFrame.minX + fade.startX, badgeFrame.minX - AccountPeerContextItemTitleLayout.fadeWidth)
     }
     
     func testLongNameWithoutBadgeFadesOutAtTheEndOfItsWidth() {
         let layout = AccountPeerContextItemTitleLayout(textOrigin: self.origin, availableWidth: 200.0, textSize: CGSize(width: 340.0, height: 22.0), isRTL: false, badgeSize: nil)
         XCTAssertNil(layout.badgeFrame)
         XCTAssertEqual(layout.clipFrame, CGRect(x: 60.0, y: 11.0, width: 200.0, height: 22.0))
-        XCTAssertEqual(layout.fade, AccountPeerContextItemTitleLayout.Fade(startX: 184.0, endX: 200.0))
+        XCTAssertEqual(layout.fade, AccountPeerContextItemTitleLayout.Fade(startX: 200.0 - AccountPeerContextItemTitleLayout.fadeWidth, endX: 200.0))
     }
     
     func testLongRightToLeftNameKeepsItsStartAndFadesOutOnTheLeft() {
@@ -63,5 +63,24 @@ final class AccountPeerContextItemTitleLayoutTests: XCTestCase {
             XCTAssertNil(layout.fade)
             XCTAssertEqual(layout.clipFrame.width, 0.0)
         }
+    }
+    
+    func testFadeIsWideAndEasesOutToAlmostNothingBeforeItsEnd() {
+        XCTAssertGreaterThanOrEqual(AccountPeerContextItemTitleLayout.fadeWidth, 28.0)
+        XCTAssertLessThanOrEqual(AccountPeerContextItemTitleLayout.fadeWidth, 36.0)
+        
+        let locations = AccountPeerContextItemTitleLayout.fadeLocations
+        let alphas = AccountPeerContextItemTitleLayout.fadeAlphas
+        XCTAssertEqual(locations.count, alphas.count)
+        XCTAssertEqual(locations.first, 0.0)
+        XCTAssertEqual(locations.last, 1.0)
+        XCTAssertEqual(alphas.first, 1.0)
+        XCTAssertEqual(alphas.last, 0.0)
+        for i in 1 ..< alphas.count {
+            XCTAssertLessThan(alphas[i], alphas[i - 1])
+        }
+        // Steeper than a linear fade: the last quarter before the badge is almost invisible.
+        XCTAssertEqual(AccountPeerContextItemTitleLayout.fadeAlpha(at: 0.75), 0.0625, accuracy: 0.0001)
+        XCTAssertLessThan(AccountPeerContextItemTitleLayout.fadeAlpha(at: 0.5), 0.5)
     }
 }

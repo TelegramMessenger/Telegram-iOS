@@ -161,8 +161,9 @@ closed position completes at once while the slide still runs). The panel itself 
 `//submodules/TelegramUI/Components/PeerInfo/AccountPeerContextItem:AccountPeerContextItemTests` covers
 `AccountPeerContextItemTitleLayout`, where an account row of the account switcher menu draws its name and the badge
 after it (emoji status or Premium star). A name too long for the row is not truncated: it is clipped and fades out over
-16 pt, a left-to-right one under the badge, which keeps its place after the longest name that fits; a right-to-left one
-keeps its start next to the badge and fades out on the left. A name that fits has no fade.
+32 pt on an eased curve (alpha `(1 - t)²`), a left-to-right one up to the badge, fully transparent at its leading edge,
+the badge keeping its place after the longest name that fits; a right-to-left one keeps its start next to the badge and
+fades out on the left. A name that fits has no fade.
 
 `//submodules/TelegramUI/Components/DCTMultiAnimationRendererImpl:DCTMultiAnimationRendererImplTests` covers
 `itemFrameAdvance`, how the emoji and sticker keyboard's renderer moves an animation on per tick of its fixed 60 Hz (30

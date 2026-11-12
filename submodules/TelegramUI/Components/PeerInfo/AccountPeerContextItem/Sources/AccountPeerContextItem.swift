@@ -64,7 +64,8 @@ private final class AccountPeerContextItemNode: ASDisplayNode, ContextMenuCustom
         self.textClippingNode.clipsToBounds = true
         
         self.textFadeMaskLayer = SimpleGradientLayer()
-        self.textFadeMaskLayer.colors = [UIColor.black.cgColor, UIColor.clear.cgColor]
+        self.textFadeMaskLayer.colors = AccountPeerContextItemTitleLayout.fadeAlphas.map { UIColor(white: 0.0, alpha: $0).cgColor }
+        self.textFadeMaskLayer.locations = AccountPeerContextItemTitleLayout.fadeLocations.map { NSNumber(value: Double($0)) }
         
         self.avatarNode = AvatarNode(font: avatarPlaceholderFont(size: 14.0))
         

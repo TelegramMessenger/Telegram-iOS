@@ -4,9 +4,9 @@ import CoreGraphics
 /// Where an account row of the account switcher draws its name and the badge after it (emoji status or Premium star).
 ///
 /// A name that fits is laid out as is, with the badge after it. A longer one is not truncated with an ellipsis: it is
-/// clipped and fades out over its last `fadeWidth` points. In left-to-right text the fade runs under the badge, which
-/// keeps the position it has after the longest name that fits; a right-to-left name keeps its start next to the badge
-/// and fades out at its end, on the left.
+/// clipped and fades out over its last `fadeWidth` points. In left-to-right text the fade runs up to the badge, which
+/// keeps the position it has after the longest name that fits, and is fully transparent at its leading edge; a
+/// right-to-left name keeps its start next to the badge and fades out at its end, on the left.
 public struct AccountPeerContextItemTitleLayout: Equatable {
     /// A horizontal fade within `clipFrame`, from fully opaque at `startX` to fully transparent at `endX`.
     public struct Fade: Equatable {
@@ -19,8 +19,20 @@ public struct AccountPeerContextItemTitleLayout: Equatable {
         }
     }
     
-    /// The fade's length, as `MarqueeComponent` fades a title that does not fit.
-    public static let fadeWidth: CGFloat = 16.0
+    /// The fade's length: about three letters of the 17 pt name, so the name has visibly gone before the badge.
+    public static let fadeWidth: CGFloat = 32.0
+    /// Where the fade's alpha is sampled, from its opaque start (0) to its transparent end (1).
+    public static let fadeLocations: [CGFloat] = [0.0, 0.25, 0.5, 0.75, 1.0]
+    /// The fade's alpha at each of `fadeLocations`.
+    public static let fadeAlphas: [CGFloat] = AccountPeerContextItemTitleLayout.fadeLocations.map(AccountPeerContextItemTitleLayout.fadeAlpha(at:))
+    
+    /// The fade's alpha at `location` (0 is its opaque start, 1 its transparent end): `(1 - location)²`. It falls
+    /// faster than a linear fade, so the last points before the badge are almost invisible: 6% a quarter of the way
+    /// from the end, where a linear fade is still at 25%.
+    public static func fadeAlpha(at location: CGFloat) -> CGFloat {
+        let remaining = 1.0 - max(0.0, min(1.0, location))
+        return remaining * remaining
+    }
     /// The gap between the name and the badge after it.
     public static let badgeSpacing: CGFloat = 2.0
     
@@ -62,8 +74,8 @@ public struct AccountPeerContextItemTitleLayout: Equatable {
         } else {
             var clipWidth = availableWidth
             if self.badgeFrame != nil {
-                // The fade is centred on the badge's leading edge: the name passes under the badge's first half.
-                clipWidth += AccountPeerContextItemTitleLayout.badgeSpacing + AccountPeerContextItemTitleLayout.fadeWidth * 0.5
+                // The fade ends, fully transparent, at the badge's leading edge.
+                clipWidth += AccountPeerContextItemTitleLayout.badgeSpacing
             }
             let fadeWidth = min(AccountPeerContextItemTitleLayout.fadeWidth, clipWidth)
             self.clipFrame = CGRect(origin: textOrigin, size: CGSize(width: clipWidth, height: textSize.height))
