@@ -6,6 +6,7 @@ import AppBundle
 import TelegramCore
 import Display
 import AccountContext
+import AlertComponent
 import ContextUI
 import PresentationDataUtils
 import UndoUI
@@ -982,16 +983,11 @@ private final class InviteLinkInviteSheetComponent: Component {
                         } else {
                             isGroup = true
                         }
-                        let controller = ActionSheetController(presentationData: presentationData)
-                        let dismissAction: () -> Void = { [weak controller] in
-                            controller?.dismissAnimated()
-                        }
-                        controller.setItemGroups([
-                            ActionSheetItemGroup(items: [
-                                ActionSheetTextItem(title: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text),
-                                ActionSheetButtonItem(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, color: .destructive, action: {
-                                    dismissAction()
-
+                        let alertController = AlertScreen(
+                            text: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text,
+                            actions: [
+                                AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                                AlertScreen.Action(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, type: .defaultDestructive, action: {
                                     if let inviteLink = invite?.link {
                                         let _ = (context.engine.peers.revokePeerExportedInvitation(peerId: peerId, link: inviteLink) |> deliverOnMainQueue).start(next: { result in
                                             if let result = result, case let .replace(_, invite) = result {
@@ -1003,10 +999,10 @@ private final class InviteLinkInviteSheetComponent: Component {
                                         self?.controller?.present(UndoOverlayController(presentationData: presentationData, content: .linkRevoked(text: presentationData.strings.InviteLink_InviteLinkRevoked), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
                                     }
                                 })
-                            ]),
-                            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                        ])
-                        self?.controller?.present(controller, in: .window(.root))
+                            ],
+                            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                        )
+                        self?.controller?.present(alertController, in: .window(.root))
                     })
                 })))
             } else if case let .groupCall(groupCall) = mode, groupCall.canRevoke {
@@ -1019,16 +1015,11 @@ private final class InviteLinkInviteSheetComponent: Component {
                         return
                     }
 
-                    let controller = ActionSheetController(presentationData: presentationData)
-                    let dismissAction: () -> Void = { [weak controller] in
-                        controller?.dismissAnimated()
-                    }
-                    controller.setItemGroups([
-                        ActionSheetItemGroup(items: [
-                            ActionSheetTextItem(title: presentationData.strings.GroupCall_RevokeLinkText),
-                            ActionSheetButtonItem(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, color: .destructive, action: { [weak self] in
-                                dismissAction()
-
+                    let alertController = AlertScreen(
+                        text: presentationData.strings.GroupCall_RevokeLinkText,
+                        actions: [
+                            AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                            AlertScreen.Action(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, type: .defaultDestructive, action: { [weak self] in
                                 guard let self else {
                                     return
                                 }
@@ -1042,10 +1033,10 @@ private final class InviteLinkInviteSheetComponent: Component {
                                     self.controller?.present(UndoOverlayController(presentationData: presentationData, content: .linkRevoked(text: presentationData.strings.InviteLink_InviteLinkRevoked), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), in: .window(.root))
                                 }
                             })
-                        ]),
-                        ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                    ])
-                    self.controller?.present(controller, in: .window(.root))
+                        ],
+                        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                    )
+                    self.controller?.present(alertController, in: .window(.root))
                 })))
             }
 

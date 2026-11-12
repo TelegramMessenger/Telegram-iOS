@@ -9,6 +9,7 @@ import TelegramUIPreferences
 import ItemListUI
 import PresentationDataUtils
 import AccountContext
+import AlertComponent
 import TelegramNotices
 import ChatListSearchItemHeader
 import AnimatedStickerNode
@@ -367,22 +368,16 @@ final class CallListControllerNode: ASDisplayNode {
                     return
                 }
                 
-                let actionSheet = ActionSheetController(presentationData: strongSelf.presentationData)
-                var items: [ActionSheetItem] = []
+                var actions: [AlertScreen.Action] = []
                 
-                items.append(ActionSheetTextItem(title: strongSelf.presentationData.strings.CallList_DeleteConfirmation, parseMarkdown: true))
-                
-                items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_DeleteMessagesFor(peer.displayTitle(strings: strongSelf.presentationData.strings, displayOrder: strongSelf.presentationData.nameDisplayOrder)).string, color: .destructive, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
+                actions.append(AlertScreen.Action(title: strongSelf.presentationData.strings.Conversation_DeleteMessagesFor(peer.displayTitle(strings: strongSelf.presentationData.strings, displayOrder: strongSelf.presentationData.nameDisplayOrder)).string, type: .destructive, action: {
                     guard let strongSelf = self else {
                         return
                     }
                     let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: messageIds, type: .forEveryone).startStandalone()
                 }))
                 
-                items.append(ActionSheetButtonItem(title: strongSelf.presentationData.strings.Conversation_DeleteMessagesForMe, color: .destructive, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
-                    
+                actions.append(AlertScreen.Action(title: strongSelf.presentationData.strings.Conversation_DeleteMessagesForMe, type: .destructive, action: {
                     guard let strongSelf = self else {
                         return
                     }
@@ -390,15 +385,15 @@ final class CallListControllerNode: ASDisplayNode {
                     let _ = strongSelf.context.engine.messages.deleteMessagesInteractively(messageIds: messageIds, type: .forLocalPeer).startStandalone()
                 }))
                     
-                actionSheet.setItemGroups([
-                    ActionSheetItemGroup(items: items),
-                    ActionSheetItemGroup(items: [
-                        ActionSheetButtonItem(title: strongSelf.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                            actionSheet?.dismissAnimated()
-                        })
-                    ])
-                ])
-                strongSelf.controller?.present(actionSheet, in: .window(.root))
+                actions.append(AlertScreen.Action(title: strongSelf.presentationData.strings.Common_Cancel))
+                
+                let alertScreen = AlertScreen(
+                    context: strongSelf.context,
+                    configuration: AlertScreen.Configuration(actionAlignment: .vertical),
+                    text: strongSelf.presentationData.strings.CallList_DeleteConfirmation,
+                    actions: actions
+                )
+                strongSelf.controller?.present(alertScreen, in: .window(.root))
             })
         }, updateShowCallsTab: { [weak self] value in
             if let strongSelf = self {

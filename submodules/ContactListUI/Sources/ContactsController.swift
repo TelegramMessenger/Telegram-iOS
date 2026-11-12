@@ -539,19 +539,7 @@ public class ContactsController: ViewController {
         guard !peerIds.isEmpty else {
             return
         }
-        let actionSheet = ActionSheetController(presentationData: self.presentationData)
-        var items: [ActionSheetItem] = []
-        
-        let actionTitle: String
-        if peerIds.count > 1 {
-            actionTitle = self.presentationData.strings.ContactList_DeleteConfirmation(Int32(peerIds.count))
-        } else {
-            actionTitle = self.presentationData.strings.ContactList_DeleteConfirmationSingle
-        }
-        
-        items.append(ActionSheetButtonItem(title: actionTitle, color: .destructive, action: { [weak self, weak actionSheet] in
-            actionSheet?.dismissAnimated()
-            
+        let commit: () -> Void = { [weak self] in
             guard let self else {
                 return
             }
@@ -614,16 +602,20 @@ public class ContactsController: ViewController {
                 }
                 return false
             }), in: .current)
-        }))
-        actionSheet.setItemGroups([
-            ActionSheetItemGroup(items: items),
-            ActionSheetItemGroup(items: [
-                ActionSheetButtonItem(title: self.presentationData.strings.Common_Cancel, color: .accent, font: .bold, action: { [weak actionSheet] in
-                    actionSheet?.dismissAnimated()
+        }
+        
+        let alertScreen = AlertScreen(
+            context: self.context,
+            title: self.presentationData.strings.ContactList_DeleteAlert_Title(Int32(peerIds.count)),
+            text: self.presentationData.strings.ContactList_DeleteAlert_Text(Int32(peerIds.count)),
+            actions: [
+                AlertScreen.Action(title: self.presentationData.strings.Common_Cancel),
+                AlertScreen.Action(title: self.presentationData.strings.Common_Delete, type: .defaultDestructive, action: {
+                    commit()
                 })
-            ])
-        ])
-        self.present(actionSheet, in: .window(.root))
+            ]
+        )
+        self.present(alertScreen, in: .window(.root))
     }
     
     @objc func addPressed() {

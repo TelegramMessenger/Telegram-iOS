@@ -10,6 +10,7 @@ import ItemListUI
 import PresentationDataUtils
 import OverlayStatusController
 import AccountContext
+import AlertComponent
 import AlertUI
 import PresentationDataUtils
 import AppBundle
@@ -580,16 +581,11 @@ public func inviteLinkListController(context: AccountContext, updatedPresentatio
                             isGroup = true
                         }
 
-                        let controller = ActionSheetController(presentationData: presentationData)
-                        let dismissAction: () -> Void = { [weak controller] in
-                            controller?.dismissAnimated()
-                        }
-                        controller.setItemGroups([
-                            ActionSheetItemGroup(items: [
-                                ActionSheetTextItem(title: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text),
-                                ActionSheetButtonItem(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, color: .destructive, action: {
-                                    dismissAction()
-
+                        let alertController = AlertScreen(
+                            text: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text,
+                            actions: [
+                                AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                                AlertScreen.Action(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, type: .defaultDestructive, action: {
                                     var revoke = false
                                     updateState { state in
                                         if !state.revokingPrivateLink {
@@ -625,10 +621,10 @@ public func inviteLinkListController(context: AccountContext, updatedPresentatio
                                         }))
                                     }
                                 })
-                            ]),
-                            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                        ])
-                        presentControllerImpl?(controller, ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                            ],
+                            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                        )
+                        presentControllerImpl?(alertController, nil)
                     })
                 })))
             }
@@ -790,26 +786,21 @@ public func inviteLinkListController(context: AccountContext, updatedPresentatio
             }, action: { _, f in
                 f(.default)
             
-                let controller = ActionSheetController(presentationData: presentationData)
-                let dismissAction: () -> Void = { [weak controller] in
-                    controller?.dismissAnimated()
-                }
-                controller.setItemGroups([
-                    ActionSheetItemGroup(items: [
-                        ActionSheetTextItem(title: presentationData.strings.InviteLink_DeleteLinkAlert_Text),
-                        ActionSheetButtonItem(title: presentationData.strings.InviteLink_DeleteLinkAlert_Action, color: .destructive, action: {
-                            dismissAction()
-
+                let alertController = AlertScreen(
+                    text: presentationData.strings.InviteLink_DeleteLinkAlert_Text,
+                    actions: [
+                        AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                        AlertScreen.Action(title: presentationData.strings.InviteLink_DeleteLinkAlert_Action, type: .defaultDestructive, action: {
                             if let inviteLink = invite.link {
                                 revokeLinkDisposable.set((context.engine.peers.deletePeerExportedInvitation(peerId: peerId, link: inviteLink) |> deliverOnMainQueue).start())
                             }
                             
                             revokedInvitesContext.remove(invite)
                         })
-                    ]),
-                    ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                ])
-                presentControllerImpl?(controller, ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                    ],
+                    updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                )
+                presentControllerImpl?(alertController, nil)
             })))
         } else {
             items.append(.action(ContextMenuActionItem(text: presentationData.strings.InviteLink_ContextRevoke, textColor: .destructive, icon: { theme in
@@ -832,16 +823,11 @@ public func inviteLinkListController(context: AccountContext, updatedPresentatio
                     } else {
                         isGroup = true
                     }
-                    let controller = ActionSheetController(presentationData: presentationData)
-                    let dismissAction: () -> Void = { [weak controller] in
-                        controller?.dismissAnimated()
-                    }
-                    controller.setItemGroups([
-                        ActionSheetItemGroup(items: [
-                            ActionSheetTextItem(title: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text),
-                            ActionSheetButtonItem(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, color: .destructive, action: {
-                                dismissAction()
-                                
+                    let alertController = AlertScreen(
+                        text: isGroup ? presentationData.strings.GroupInfo_InviteLink_RevokeAlert_Text : presentationData.strings.ChannelInfo_InviteLink_RevokeAlert_Text,
+                        actions: [
+                            AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                            AlertScreen.Action(title: presentationData.strings.GroupInfo_InviteLink_RevokeLink, type: .defaultDestructive, action: {
                                 if let inviteLink = invite.link {
                                     revokeLinkDisposable.set((context.engine.peers.revokePeerExportedInvitation(peerId: peerId, link: inviteLink) |> deliverOnMainQueue).start(next: { result in
                                         if case let .replace(_, newInvite) = result {
@@ -856,10 +842,10 @@ public func inviteLinkListController(context: AccountContext, updatedPresentatio
                                 let presentationData = context.sharedContext.currentPresentationData.with { $0 }
                                 presentControllerImpl?(UndoOverlayController(presentationData: presentationData, content: .linkRevoked(text: presentationData.strings.InviteLink_InviteLinkRevoked), elevatedLayout: false, animateInAsReplacement: false, action: { _ in return false }), nil)
                             })
-                        ]),
-                        ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-                    ])
-                    presentControllerImpl?(controller, ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+                        ],
+                        updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+                    )
+                    presentControllerImpl?(alertController, nil)
                 })
             })))
         }
@@ -871,25 +857,20 @@ public func inviteLinkListController(context: AccountContext, updatedPresentatio
         pushControllerImpl?(controller)
     }, deleteAllRevokedLinks: {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let controller = ActionSheetController(presentationData: presentationData)
-        let dismissAction: () -> Void = { [weak controller] in
-            controller?.dismissAnimated()
-        }
-        controller.setItemGroups([
-            ActionSheetItemGroup(items: [
-                ActionSheetTextItem(title: presentationData.strings.InviteLink_DeleteAllRevokedLinksAlert_Text),
-                ActionSheetButtonItem(title: presentationData.strings.InviteLink_DeleteAllRevokedLinksAlert_Action, color: .destructive, action: {
-                    dismissAction()
-                    
+        let alertController = AlertScreen(
+            text: presentationData.strings.InviteLink_DeleteAllRevokedLinksAlert_Text,
+            actions: [
+                AlertScreen.Action(title: presentationData.strings.Common_Cancel),
+                AlertScreen.Action(title: presentationData.strings.InviteLink_DeleteAllRevokedLinksAlert_Action, type: .defaultDestructive, action: {
                     deleteAllRevokedLinksDisposable.set((context.engine.peers.deleteAllRevokedPeerExportedInvitations(peerId: peerId, adminId: adminId ?? context.account.peerId) |> deliverOnMainQueue).start(completed: {
                     }))
                     
                     revokedInvitesContext.clear()
                 })
-            ]),
-            ActionSheetItemGroup(items: [ActionSheetButtonItem(title: presentationData.strings.Common_Cancel, action: { dismissAction() })])
-        ])
-        presentControllerImpl?(controller, ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+            ],
+            updatedPresentationData: (initial: presentationData, signal: .single(presentationData))
+        )
+        presentControllerImpl?(alertController, nil)
     })
     
     let mainLink: Signal<ExportedInvitation?, NoError>
