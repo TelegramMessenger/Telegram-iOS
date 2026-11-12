@@ -8,7 +8,8 @@ import CoreGraphics
 /// keeps the position it has after the longest name that fits, and is fully transparent at its leading edge; a
 /// right-to-left name keeps its start next to the badge and fades out at its end, on the left.
 public struct AccountPeerContextItemTitleLayout: Equatable {
-    /// A horizontal fade within `clipFrame`, from fully opaque at `startX` to fully transparent at `endX`.
+    /// A horizontal fade within `clipFrame`, from fully opaque at `startX` to fully transparent at `endX`, its alpha
+    /// following `fadeAlpha(at:)` in between.
     public struct Fade: Equatable {
         public let startX: CGFloat
         public let endX: CGFloat
@@ -19,7 +20,8 @@ public struct AccountPeerContextItemTitleLayout: Equatable {
         }
     }
     
-    /// The fade's length: about three letters of the 17 pt name, so the name has visibly gone before the badge.
+    /// The fade's length: about three letters of the 17 pt name at the default text size, so the name has visibly gone
+    /// before the badge.
     public static let fadeWidth: CGFloat = 32.0
     /// Where the fade's alpha is sampled, from its opaque start (0) to its transparent end (1).
     public static let fadeLocations: [CGFloat] = [0.0, 0.25, 0.5, 0.75, 1.0]
