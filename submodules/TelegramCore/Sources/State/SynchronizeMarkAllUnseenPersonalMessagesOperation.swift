@@ -9,22 +9,39 @@ func addSynchronizeMarkAllUnseenPersonalMessagesOperation(transaction: Transacti
 
     var sameThreadLocalIndices: [Int32] = []
     var currentMaxId: MessageId.Id?
+    var currentCounterVersion: Int32?
     transaction.operationLogEnumerateEntries(peerId: peerId, tag: tag, { entry in
         if let operation = entry.contents as? SynchronizeMarkAllUnseenPersonalMessagesOperation, operation.threadId == threadId {
             sameThreadLocalIndices.append(entry.tagLocalIndex)
+            if operation.maxId >= (currentMaxId ?? Int32.min) {
+                currentCounterVersion = operation.counterVersion
+            }
             currentMaxId = max(currentMaxId ?? operation.maxId, operation.maxId)
         }
         return true
     })
 
-    if let currentMaxId = currentMaxId, currentMaxId >= maxId {
+    guard let effectiveMaxId = markAllUnseenQueuedMaxId(currentMaxId: currentMaxId, currentCounterVersion: currentCounterVersion, maxId: maxId, counterVersion: counterVersion) else {
         return
     }
     for tagLocalIndex in sameThreadLocalIndices {
         let _ = transaction.operationLogRemoveEntry(peerId: peerId, tag: tag, tagLocalIndex: tagLocalIndex)
     }
 
-    transaction.operationLogAddEntry(peerId: peerId, tag: tag, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: SynchronizeMarkAllUnseenPersonalMessagesOperation(threadId: threadId, maxId: maxId, counterVersion: counterVersion))
+    transaction.operationLogAddEntry(peerId: peerId, tag: tag, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: SynchronizeMarkAllUnseenPersonalMessagesOperation(threadId: threadId, maxId: effectiveMaxId, counterVersion: counterVersion))
+}
+
+/// The `maxId` a new "mark all read" queues, or nil when the queued one stands: one queued as far stands unless the new
+/// read left the counter key at another version (the key moved since), which the entry must carry, as its
+/// acknowledgement confirms the key only at the version the last read left; the entry keeps the higher `maxId`.
+private func markAllUnseenQueuedMaxId(currentMaxId: MessageId.Id?, currentCounterVersion: Int32?, maxId: MessageId.Id, counterVersion: Int32?) -> MessageId.Id? {
+    guard let currentMaxId, currentMaxId >= maxId else {
+        return maxId
+    }
+    if let counterVersion, counterVersion != currentCounterVersion {
+        return currentMaxId
+    }
+    return nil
 }
 
 func addSynchronizeMarkAllUnseenReactionsOperation(transaction: Transaction, peerId: PeerId, maxId: MessageId.Id, threadId: Int64?, counterVersion: Int32? = nil) {
@@ -42,20 +59,24 @@ func addSynchronizeMarkAllUnseenPollVotesOperation(transaction: Transaction, pee
 private func addSynchronizeMarkAllUnseenThreadOperation(transaction: Transaction, tag: PeerOperationLogTag, peerId: PeerId, maxId: MessageId.Id, threadId: Int64?, counterVersion: Int32?) {
     var sameThreadLocalIndices: [Int32] = []
     var currentMaxId: MessageId.Id?
+    var currentCounterVersion: Int32?
     transaction.operationLogEnumerateEntries(peerId: peerId, tag: tag, { entry in
         if let operation = entry.contents as? SynchronizeMarkAllUnseenReactionsOperation, operation.threadId == threadId {
             sameThreadLocalIndices.append(entry.tagLocalIndex)
+            if operation.maxId >= (currentMaxId ?? Int32.min) {
+                currentCounterVersion = operation.counterVersion
+            }
             currentMaxId = max(currentMaxId ?? operation.maxId, operation.maxId)
         }
         return true
     })
-    
-    if let currentMaxId = currentMaxId, currentMaxId >= maxId {
+
+    guard let effectiveMaxId = markAllUnseenQueuedMaxId(currentMaxId: currentMaxId, currentCounterVersion: currentCounterVersion, maxId: maxId, counterVersion: counterVersion) else {
         return
     }
     for tagLocalIndex in sameThreadLocalIndices {
         let _ = transaction.operationLogRemoveEntry(peerId: peerId, tag: tag, tagLocalIndex: tagLocalIndex)
     }
-    
-    transaction.operationLogAddEntry(peerId: peerId, tag: tag, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: SynchronizeMarkAllUnseenReactionsOperation(threadId: threadId, maxId: maxId, counterVersion: counterVersion))
+
+    transaction.operationLogAddEntry(peerId: peerId, tag: tag, tagLocalIndex: .automatic, tagMergedIndex: .automatic, contents: SynchronizeMarkAllUnseenReactionsOperation(threadId: threadId, maxId: effectiveMaxId, counterVersion: counterVersion))
 }

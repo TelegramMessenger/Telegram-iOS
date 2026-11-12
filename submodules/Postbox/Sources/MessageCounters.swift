@@ -24,6 +24,7 @@ public struct MessageCounterKey: Hashable {
     public let kind: MessageCounterKind
 
     public init(peerId: PeerId, threadId: Int64?, kind: MessageCounterKind) {
+        assert(kind.rawValue.nonzeroBitCount == 1, "a key names exactly one kind")
         self.peerId = peerId
         self.threadId = threadId
         self.kind = kind

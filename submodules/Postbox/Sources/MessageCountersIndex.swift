@@ -175,6 +175,7 @@ final class MessageCounterIdsTable: Table {
     }
 
     func set(_ key: MessageCounterKey, id: MessageId.Id, _ entry: Entry) {
+        assert(id >= 1, "a message id is at least 1; the keys order ids big-endian signed")
         var raw = entry.rawValue
         let buffer = WriteBuffer()
         buffer.write(&raw, offset: 0, length: 1)
@@ -185,11 +186,12 @@ final class MessageCounterIdsTable: Table {
         self.valueBox.remove(self.table, key: counterIdKey(key, id: id), secure: false)
     }
 
-    /// Members with id >= `from`, ascending, at most `limit` (0: all).
+    /// Members with id >= `from`, ascending, at most `limit` (0: all). Ids are at least 1, so a bound at or below 0 reads
+    /// from the first (keys order ids big-endian signed: a negative bound would sort above every positive id).
     func members(_ key: MessageCounterKey, from: MessageId.Id, limit: Int) -> [MessageId.Id] {
         var result: [MessageId.Id] = []
         let prefix = counterPrefixKey(key)
-        let start = from == Int32.min ? prefix : counterIdKey(key, id: from).predecessor
+        let start = from <= 0 ? prefix : counterIdKey(key, id: from).predecessor
         self.valueBox.range(self.table, start: start, end: prefix.successor, values: { entryKey, value in
             var raw: UInt8 = 0
             value.read(&raw, offset: 0, length: 1)
@@ -205,12 +207,15 @@ final class MessageCounterIdsTable: Table {
     }
 
     /// Removes every entry with an id in `minId ... maxId` (or only the non-member ones), and returns how many
-    /// members it removed.
+    /// members it removed. Ids are at least 1: a `minId` at or below 0 is the first, a `maxId` below 1 names none.
     @discardableResult
     func removeEntries(_ key: MessageCounterKey, minId: MessageId.Id, maxId: MessageId.Id, onlyNonMembers: Bool) -> Int32 {
+        if maxId < 1 {
+            return 0
+        }
         var removed: [(MessageId.Id, Entry)] = []
         let prefix = counterPrefixKey(key)
-        let start = minId == Int32.min ? prefix : counterIdKey(key, id: minId).predecessor
+        let start = minId <= 0 ? prefix : counterIdKey(key, id: minId).predecessor
         let end = maxId == Int32.max ? prefix.successor : counterIdKey(key, id: maxId).successor
         self.valueBox.range(self.table, start: start, end: end, values: { entryKey, value in
             var raw: UInt8 = 0

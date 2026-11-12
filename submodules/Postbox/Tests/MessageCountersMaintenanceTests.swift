@@ -322,6 +322,89 @@ final class MessageCountersMaintenanceTests: XCTestCase {
     }
 
     /// Final review, Important 3: a thread's clear deletes the thread's unstored members too, which the chat key may count.
+    /// Triage (plan 1's deferred minor): an update that gives a stored member another id (`updateMessage`'s merge case)
+    /// moves its membership to the new id; the old id's entry goes, so the next unseen is the message that exists.
+    func testAnUpdateThatChangesTheIdMovesTheMember() {
+        let key = self.chatMentions
+        let peerId = self.peerId
+        self.reset(key, holeUpperBound: 0, count: 0)
+        self.store([self.message(5, labels: ["counter:mention"])])
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 5, confirmed: true))
+        self.fixture.transaction { transaction in
+            transaction.updateMessage(MessageId(peerId: peerId, namespace: PostboxFixture.messageNamespace, id: 5), update: { current in
+                return .update(StoreMessage(id: MessageId(peerId: peerId, namespace: PostboxFixture.messageNamespace, id: 6), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: current.threadId, timestamp: current.timestamp, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: nil, text: current.text, attributes: [], media: current.media))
+            })
+        }
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 6, confirmed: true))
+    }
+
+    /// Triage (plan 1's deferred minor): an unstored member listed twice in one delete leaves the count once.
+    func testAnUnstoredIdListedTwiceInOneDeleteCountsOnce() {
+        let key = self.chatMentions
+        self.reset(key, holeUpperBound: 0, count: 0)
+        self.fixture.transaction { transaction in
+            transaction.setUnstoredMessageCounterMembership(key, id: 120, isMember: true)
+            transaction.setUnstoredMessageCounterMembership(key, id: 121, isMember: true)
+        }
+        XCTAssertEqual(self.stats(key)?.count, 2)
+        self.delete([120, 120])
+        XCTAssertEqual(self.stats(key)?.count, 1)
+        XCTAssertEqual(self.stats(key)?.knownMembers, 1)
+    }
+
+    /// Triage (plan 1's deferred minor): a thread's clear by timestamps unconfirms its chat's key and its own, not
+    /// another topic's, whose messages it did not touch.
+    func testAThreadClearByTimestampLeavesOtherTopicsConfirmed() {
+        let threadKey = MessageCounterKey(peerId: self.peerId, threadId: 7, kind: .mention)
+        let otherKey = MessageCounterKey(peerId: self.peerId, threadId: 8, kind: .mention)
+        let peerId = self.peerId
+        self.reset(self.chatMentions, holeUpperBound: 100, count: 2)
+        self.reset(threadKey, holeUpperBound: 100, count: 1)
+        self.reset(otherKey, holeUpperBound: 100, count: 1)
+        self.fixture.transaction { transaction in
+            transaction.clearHistory(peerId, threadId: 7, minTimestamp: 1, maxTimestamp: 50, namespaces: .all, forEachMedia: nil)
+        }
+        XCTAssertEqual(self.stats(self.chatMentions)?.confirmed, false)
+        XCTAssertEqual(self.stats(threadKey)?.confirmed, false)
+        XCTAssertEqual(self.stats(otherKey)?.confirmed, true, "another topic's messages were not cleared")
+    }
+
+    /// Triage (plan 5's deferred minor): a read here pending when its message is stored again under a new timestamp (a
+    /// removal and an insert of one id) stays pending, so the read still reaches the server and the server's copy, from
+    /// before it had the read, stays out of the count.
+    func testARestoreWithANewTimestampKeepsAPendingRead() {
+        let key = self.chatMentions
+        let id = MessageId(peerId: self.peerId, namespace: PostboxFixture.messageNamespace, id: 5)
+        let first = self.message(5, timestamp: 10, labels: ["counter:mention"])
+        self.fixture.transaction { transaction in
+            transaction.resetMessageCounter(key, holeUpperBound: 100, count: 1, confirmed: true, answerMessageIds: [5])
+            let _ = transaction.addMessages([first], location: .Random)
+        }
+        self.fixture.transaction { transaction in
+            transaction.setPendingMessageAction(type: FixturePendingRead.consumeMention, id: id, action: FixturePendingRead())
+        }
+        self.update(5, labels: [], text: "read here")
+        XCTAssertEqual(self.stats(key)?.count, 0)
+
+        self.store([self.message(5, timestamp: 20, labels: ["counter:mention"])])
+
+        XCTAssertNotNil(self.fixture.transaction { $0.getPendingMessageAction(type: FixturePendingRead.consumeMention, id: id) } ?? nil)
+        XCTAssertEqual(self.stats(key)?.count, 0)
+    }
+
+    /// Triage (plan 1's deferred minor): ids are at least 1, so any lower bound at or below 0 reads from the first id
+    /// (keys order ids big-endian signed: a negative bound other than Int32.min sorted above every positive id).
+    func testANonPositiveLowerBoundReadsEveryMember() {
+        let key = self.chatMentions
+        self.reset(key, holeUpperBound: 0, count: 0)
+        self.fixture.transaction { transaction in
+            transaction.setUnstoredMessageCounterMembership(key, id: 3, isMember: true)
+            transaction.setUnstoredMessageCounterMembership(key, id: 7, isMember: true)
+        }
+        XCTAssertEqual(self.fixture.transaction { $0.getMessageCounterMembers(key, from: -5, limit: 0) } ?? [], [3, 7])
+        XCTAssertEqual(self.fixture.transaction { $0.getMessageCounterMembers(key, from: 0, limit: 0) } ?? [], [3, 7])
+    }
+
     func testAThreadClearUnconfirmsTheChatKey() {
         let threadKey = MessageCounterKey(peerId: self.peerId, threadId: 7, kind: .mention)
         let peerId = self.peerId
