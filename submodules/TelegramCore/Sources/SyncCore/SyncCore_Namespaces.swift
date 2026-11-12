@@ -359,6 +359,7 @@ private enum PreferencesKeyValues: Int32 {
     case pendingThreadReads = 54
     case pendingSyncReferences = 55
     case aiComposeChatStyle = 56
+    case pendingEphemeralSendPeers = 57
 }
 
 public func applicationSpecificPreferencesKey(_ value: Int32) -> ValueBoxKey {
@@ -671,6 +672,13 @@ public struct PreferencesKeys {
     public static let stateSyncDebugSettings: ValueBoxKey = {
         let key = ValueBoxKey(length: 4)
         key.setInt32(0, value: PreferencesKeyValues.stateSyncDebugSettings.rawValue)
+        return key
+    }()
+    /// `PendingEphemeralSendPeers`: chats that may hold an ephemeral message still marked as sending, which the launch
+    /// sweep (`_internal_failStaleEphemeralOutgoingMessages`) reads instead of scanning every chat.
+    public static let pendingEphemeralSendPeers: ValueBoxKey = {
+        let key = ValueBoxKey(length: 4)
+        key.setInt32(0, value: PreferencesKeyValues.pendingEphemeralSendPeers.rawValue)
         return key
     }()
     /// `AiComposeChatStyle`: a chat's AI composer style, as the server last reported it (layer 234).
