@@ -10162,13 +10162,22 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let peer = strongSelf.presentationInterfaceState.renderedPeer?.chatMainPeer as? TelegramUser else {
                 return
             }
+            let strings = strongSelf.presentationData.strings
+            // Until a language pack translates the button's own key, keep the panel's string in that language, not the English fallback.
+            let shareActionTitle: String
+            let shareActionKey = "Conversation.ShareMyPhoneNumberConfirmation.Action"
+            if strings.primaryComponent.dict[shareActionKey] != nil || strings.secondaryComponent?.dict[shareActionKey] != nil {
+                shareActionTitle = strings.Conversation_ShareMyPhoneNumberConfirmation_Action
+            } else {
+                shareActionTitle = strings.Conversation_ShareMyPhoneNumber
+            }
             let alertController = textAlertController(
                 context: strongSelf.context,
                 title: nil,
                 text: strongSelf.presentationData.strings.Conversation_ShareMyPhoneNumberConfirmation(formatPhoneNumber(context: strongSelf.context, number: phoneNumber), EnginePeer(peer).compactDisplayTitle).string,
                 actions: [
                     TextAlertAction(type: .genericAction, title: strongSelf.presentationData.strings.Common_Cancel, action: {}),
-                    TextAlertAction(type: .defaultAction, title: strongSelf.presentationData.strings.Conversation_ShareMyPhoneNumber, action: {
+                    TextAlertAction(type: .defaultAction, title: shareActionTitle, action: {
                         guard let strongSelf = self else {
                             return
                         }
