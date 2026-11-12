@@ -59,13 +59,17 @@ private func performStarGiftOnchainSaleStep(
         } else {
             allowsGasless = false
         }
-        return walletContext.prepareGiftOnchainSaleTransfer(
-            collectible: nil,
-            address: payload.nftAddress,
-            payload: payload.payload,
-            amount: payload.amount,
-            allowsGasless: allowsGasless
-        )
+        let preparation: Signal<WalletContext.PreparedTransfer, WalletContext.WalletError>
+        switch payload {
+        case let .fragment(address, amount, body, _):
+            preparation = walletContext.prepareGiftOnchainSaleTransfer(
+                collectible: nil, address: address, payload: body, amount: amount, allowsGasless: allowsGasless
+            )
+        case .fixedSale:
+            guard let walletAddress = walletContext.stateValue.walletAddress else { return .fail(.server(.walletUnavailable)) }
+            preparation = walletContext.prepareStarGiftOnchainSaleTransfer(payload, walletAddress: walletAddress)
+        }
+        return preparation
         |> mapToSignal { prepared in
             return walletContext.submitTransfer(prepared)
         }
@@ -180,7 +184,7 @@ public func giftOnchainSaleErrorAlert(context: AccountContext, error: GiftOnchai
             return (nil, strings.Gift_Onchain_WalletRequired_Text, true)
         case .walletCreating:
             return (nil, strings.Gift_Onchain_WalletCreating_Text, true)
-        case .priceChanged, .generic:
+        case .priceChanged, .transactionCreationFailed, .generic:
             return (nil, strings.Gift_Buy_ErrorUnknown, false)
         }
     case let .wallet(error):

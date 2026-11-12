@@ -15,7 +15,7 @@ public struct StarGiftOnchainOfferTransaction: Equatable, Sendable {
         public let body: Data
         public let initState: InitState?
 
-        fileprivate init(_ apiMessage: Api.payments.StarGiftOnchainOfferTxMessage) {
+        init(_ apiMessage: Api.payments.StarGiftOnchainOfferTxMessage) {
             switch apiMessage {
             case let .starGiftOnchainOfferTxMessage(message):
                 self.destination = message.destination

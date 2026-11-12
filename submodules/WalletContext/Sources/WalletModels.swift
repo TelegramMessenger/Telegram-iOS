@@ -1179,6 +1179,7 @@ public extension WalletContext {
         public let collectible: Collectible?
         public let fee: Int64
         public let expiresAt: Int32
+        public let gaslessAmount: Int64?
 
         public init(
             id: String,
@@ -1190,11 +1191,13 @@ public extension WalletContext {
             commentEncrypted: Bool = false,
             collectible: Collectible? = nil,
             fee: Int64,
-            expiresAt: Int32
+            expiresAt: Int32,
+            gaslessAmount: Int64? = nil
         ) {
             self.id = id
             self.recipient = recipient
             self.amount = amount
+            self.gaslessAmount = gaslessAmount
             self.requestedAmount = requestedAmount ?? amount
             self.isSendAll = isSendAll
             self.comment = comment

@@ -68,6 +68,18 @@ func walletGiftOnchainSaleMessage(address: String, amount: Int64, payload: Data)
 }
 
 @available(macOS 10.15, *)
+func walletGiftContractAmount(_ messages: [StarGiftOnchainOfferTransaction.Message]) throws -> Int64 {
+    guard !messages.isEmpty else { throw WalletContext.WalletError.previewFailed }
+    var amount: Int64 = 0
+    for message in messages {
+        let (total, overflow) = amount.addingReportingOverflow(message.value)
+        guard message.value >= 0, !overflow else { throw WalletContext.WalletError.invalidAmount }
+        amount = total
+    }
+    return amount
+}
+
+@available(macOS 10.15, *)
 func walletStarGiftOfferMessage(_ message: StarGiftOnchainOfferTransaction.Message) throws -> SendMessage {
     guard message.value >= 0, let mode = UInt8(exactly: message.mode) else {
         throw WalletContext.WalletError.invalidAmount
