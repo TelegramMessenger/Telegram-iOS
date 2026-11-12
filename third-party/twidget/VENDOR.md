@@ -3443,6 +3443,18 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
      rest of the teardown. Other builds have no such member. Pinned by WidgetRuntime's
      `testAnSvgRestyleBesideARemovalReadsNoRemovedItem`, which fails under ASan without `LayerMirror::Update::svgsAgain`
      skipping a re-placement's old items; the runtime record's "Tests" has the command.
+129. **The declaration cache has a byte budget, and an animation's samples stay out of it** (`style.h` `style::add`'s
+     `cache`, `max_declaration_cache_key_bytes`, `declaration_cache_entries`, `declaration_cache_key_bytes`;
+     `style.cpp`; `html_tag.cpp` `add_animated_style`). `style::add`'s text overload caches each declaration's parsed
+     ops in a process-wide map keyed by its text (edit 11's key), which upstream clears only past 50,000 entries, a
+     count with no byte bound. Edit 27 hands it an element's animated style, a new text every frame, so a widget
+     animating a continuous value added an entry per sample: the corpus countdown's 40 twinkling stars added ~4,700
+     entries, 8.3 MB, in 6 s (~1.8 KB an entry, ~40 bytes per byte of key), counted against no widget's limit. Now an
+     animated style is parsed uncached (`add(…, cache = false)`), and the cache starts again when its keys would pass
+     64 KiB, as it does past 50,000 entries; a declaration longer than an eighth of that (8 KiB, the strict policy's
+     longest inline style) is parsed uncached, so no one text takes most of it. Every inline declaration of the 420 corpus documents together is 49.8 KB of keys in 1,821
+     entries. Pinned by `tests/fork_test.cpp` (the budget, the uncached path and `add_animated_style`) and
+     WidgetRuntime's `testAnAnimationsSamplesStayOutOfTheDeclarationCache`, both failing without it.
 
 Edits 200 to 205 answer widget-sandbox's `corpus/attacks/render-*` pages, markup alone that exhausted or crashed a
 renderer: v0.6.3's (200 to 203) and v0.6.4's (204, 205; numbered from 200, apart from the fine-grained patches' edits).

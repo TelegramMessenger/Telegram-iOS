@@ -87,7 +87,15 @@ namespace litehtml
       public:
         void add(const css_token_vector& tokens, const std::string& baseurl = "",
                  document_container* container = nullptr);
-        void add(const std::string& txt, const std::string& baseurl = "", document_container* container = nullptr);
+        // Telegram (VENDOR.md edit 129): `cache` false parses without the process-wide declaration cache, for a text
+        // that will not come again (an animation's sample, html_tag::add_animated_style).
+        void add(const std::string& txt, const std::string& baseurl = "", document_container* container = nullptr,
+                 bool cache = true);
+        // Telegram (VENDOR.md edit 129): the process-wide declaration cache's size. Its keys hold at most
+        // max_declaration_cache_key_bytes (an entry's parsed ops grow with its key's text: ~40 bytes a byte measured).
+        static constexpr size_t max_declaration_cache_key_bytes = 64 * 1024;
+        static size_t           declaration_cache_entries();
+        static size_t           declaration_cache_key_bytes();
 
         void add_property(string_id name, const css_token_vector& tokens, const std::string& baseurl = "",
                           bool important = false, document_container* container = nullptr);

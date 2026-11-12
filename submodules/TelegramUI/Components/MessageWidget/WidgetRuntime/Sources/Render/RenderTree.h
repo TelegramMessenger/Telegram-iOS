@@ -194,7 +194,9 @@
 // - a computed list value (box-shadow, background layers) is copied into every element it applies to and painted once
 //   per entry: a 100-shadow box-shadow on 1,000 divs measured 107 MB of litehtml and 27 MB of tree (100,000 items). The
 //   next task closes it at parse (twidget edit 15 caps list-valued CSS; Ruling E7);
-// - litehtml's process-global caches (master and author sheets, declarations) and interned names (Ruling 12).
+// - litehtml's process-global caches (master and author sheets) and interned names (Ruling 12). Its declaration cache,
+//   process-global too, has a budget of its own: at most 64 KiB of declaration text (~2.6 MB of parsed ops at the
+//   ~40 bytes a byte measured), and an animation's samples stay out of it (twidget edit 129).
 #pragma once
 
 #include <cstddef>

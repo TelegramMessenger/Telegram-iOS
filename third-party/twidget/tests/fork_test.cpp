@@ -753,6 +753,47 @@ int main() {
         CHECK(ms < 2000.0);
     }
 
+    // Edit 129: style::add's process-wide declaration cache (edit 11's key) holds at most
+    // max_declaration_cache_key_bytes of keys, whatever adds to it; a declaration added uncached never enters it and
+    // applies as a cached one does; and an element's animated style (edit 27), a new text every frame, adds uncached.
+    {
+        litehtml::style cached, uncached;
+        cached.add("width: 37px; color: rgba(1, 2, 3, 0.5)", "", nullptr);
+        const size_t before = litehtml::style::declaration_cache_entries();
+        uncached.add("width: 37px; color: rgba(1, 2, 3, 0.5)", "", nullptr, false);
+        for (int i = 0; i < 1000; i++) {
+            litehtml::style s;
+            s.add("background: rgba(255, 255, 255, 0." + std::to_string(i) + ")", "", nullptr, false);
+        }
+        CHECK(litehtml::style::declaration_cache_entries() == before);
+        const litehtml::string_id width = litehtml::_width_, color = litehtml::_color_;
+        CHECK(uncached.get_property(width).get<litehtml::css_length>().val() == 37.0f);
+        CHECK(uncached.get_property(color).get<litehtml::web_color>() == cached.get_property(color).get<litehtml::web_color>());
+
+        size_t peak = 0;
+        for (int i = 0; i < 60000; i++) {
+            litehtml::style s;
+            s.add("margin-left: " + std::to_string(i) + "px; padding-top: " + std::to_string(i) + "px", "", nullptr);
+            peak = std::max(peak, litehtml::style::declaration_cache_key_bytes());
+        }
+        if (peak > litehtml::style::max_declaration_cache_key_bytes)
+            std::printf("  edit 129: the cache held %zu bytes of keys\n", peak);
+        CHECK(peak <= litehtml::style::max_declaration_cache_key_bytes);
+
+        litehtml_test::TestContainer c;
+        auto doc = litehtml_test::layout(c, "<body style='margin:0'><div id=a style='width:10px;height:10px'></div></body>");
+        auto a = by_id(doc, "a");
+        const size_t entries = litehtml::style::declaration_cache_entries();
+        for (int i = 0; i < 200; i++) {
+            const std::string sample = "width: " + std::to_string(20 + i) + ".5px";
+            a->set_attr(litehtml::animated_style_attribute, sample.c_str());
+            a->compute_styles();
+        }
+        CHECK(litehtml::style::declaration_cache_entries() == entries);
+        doc->render(litehtml::pixel_t(300.0f));
+        CHECK(float(a->get_placement().width) == 219.5f);
+    }
+
     if (failures) { std::printf("%d failure(s)\n", failures); return 1; }
     std::printf("twidget fork: OK\n");
     return 0;
