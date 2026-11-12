@@ -1502,6 +1502,7 @@ public final class ChatListNode: ListViewImpl {
             //self.useMainQueueTransactions = true
         }
         
+        self.frameRateLogName = "ChatList"
         self.verticalScrollIndicatorColor = theme.list.scrollIndicatorColor
         self.verticalScrollIndicatorFollowsOverscroll = true
         self.verticalScrollIndicatorRespectsSideInsets = true

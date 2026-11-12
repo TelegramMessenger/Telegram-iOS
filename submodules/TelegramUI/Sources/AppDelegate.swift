@@ -790,6 +790,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         setKeyboardFrameLogger({ f in
             Logger.shared.log("Keyboard", f())
         })
+        setFrameRateLogger({ f in
+            Logger.shared.log("FrameRate", f())
+        })
         
         if let contents = try? FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: rootPath + "/accounts-metadata"), includingPropertiesForKeys: nil, options: [.skipsSubdirectoryDescendants]) {
             for url in contents {

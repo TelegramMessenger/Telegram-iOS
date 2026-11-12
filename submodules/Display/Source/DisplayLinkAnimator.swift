@@ -188,6 +188,9 @@ public final class SharedDisplayLinkDriver {
                         displayLink.preferredFrameRateRange = frameRateRange
                         print("SharedDisplayLinkDriver: switch to \(frameRateRange)")
                     }
+                    self.logFrameRateRequest(frameRateRange == .default ? "the default range" : "\(frameRateRange.minimum)-\(frameRateRange.maximum) preferred \(frameRateRange.preferred ?? 0.0)")
+                } else {
+                    self.logFrameRateRequest("none, UIScreen.main max \(Int(maxFps)) fps")
                 }
             }
             displayLink.isPaused = false
@@ -196,6 +199,15 @@ public final class SharedDisplayLinkDriver {
                 self.displayLink = nil
                 displayLink.invalidate()
             }
+        }
+    }
+    
+    private var loggedFrameRateRequest: String?
+
+    private func logFrameRateRequest(_ request: String) {
+        if request != self.loggedFrameRateRequest {
+            self.loggedFrameRateRequest = request
+            frameRateLog("SharedDisplayLinkDriver: requests \(request)")
         }
     }
     

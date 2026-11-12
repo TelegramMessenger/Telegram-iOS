@@ -500,6 +500,12 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     
     private let waitingForNodesDisposable = MetaDisposable()
     
+    /// Names this list in the app's log, which then gets each of its scrolls' frame intervals (`FrameRateLog`, #241):
+    /// the drag's, which follow touch events, apart from the deceleration's, which follow the display.
+    public var frameRateLogName: String?
+    private var dragFrameIntervals: ScrollFrameIntervals?
+    private var decelerationFrameIntervals: ScrollFrameIntervals?
+    
     private var auxiliaryDisplayLink: CADisplayLink?
     private var auxiliaryDisplayLinkHandle: SharedDisplayLinkDriver.Link?
     private var debugView: UIView?
@@ -689,6 +695,17 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     
     private func displayLinkEvent() {
         self.updateAnimations()
+    }
+    
+    private func endScrollFrameIntervals() {
+        guard let dragFrameIntervals = self.dragFrameIntervals, let name = self.frameRateLogName else {
+            return
+        }
+        let decelerationFrameIntervals = self.decelerationFrameIntervals
+        self.dragFrameIntervals = nil
+        self.decelerationFrameIntervals = nil
+        let window = self.view.window
+        frameRateLog("\(name) scroll: drag \(dragFrameIntervals); deceleration \(decelerationFrameIntervals.flatMap { "\($0)" } ?? "none"); \(frameRateScreensDescription(window: window)); shared link last frame \(String(format: "%.1fms", SharedDisplayLinkDriver.shared.frameDuration * 1000.0))")
     }
     
     private func setNeedsAnimations() {
@@ -969,6 +986,12 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         self.scroller.forceDecelerating = false
         self.isDragging = true
         
+        self.endScrollFrameIntervals()
+        if self.frameRateLogName != nil {
+            let maximumFramesPerSecond = self.view.window?.screen.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond
+            self.dragFrameIntervals = ScrollFrameIntervals(nominalFrameDuration: 1.0 / Double(max(maximumFramesPerSecond, 1)))
+        }
+        
         self.beganInteractiveDragging(self.touchesPosition)
         
         for itemNode in self.itemNodes {
@@ -997,6 +1020,9 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
             self.resetScrollIndicatorFlashTimer(start: false)
             
             self.isAuxiliaryDisplayLinkEnabled = true
+            if let dragFrameIntervals = self.dragFrameIntervals {
+                self.decelerationFrameIntervals = ScrollFrameIntervals(nominalFrameDuration: dragFrameIntervals.nominalFrameDuration)
+            }
             
             if scrollView.contentOffset.y < -48.0 {
                 self.didEndScrollingWithOverscroll?()
@@ -1009,6 +1035,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
             
             self.lastContentOffsetTimestamp = 0.0
             self.isAuxiliaryDisplayLinkEnabled = false
+            self.endScrollFrameIntervals()
         }
         self.ignoreScrollingEvents = true
         self.ignoreScrollingEvents = false
@@ -1025,6 +1052,7 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
         self.updateHeaderItemsFlashing(animated: true)
         self.resetScrollIndicatorFlashTimer(start: true)
         self.isAuxiliaryDisplayLinkEnabled = false
+        self.endScrollFrameIntervals()
         if !scrollView.isTracking {
             self.didEndScrolling?(true)
         }
@@ -1077,6 +1105,11 @@ open class ListViewImpl: ASDisplayNode, ListView, ASScrollViewDelegate, ASGestur
     public var defaultToSynchronousTransactionWhileScrolling: Bool = false
     
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if self.decelerationFrameIntervals != nil {
+            self.decelerationFrameIntervals?.add(timestamp: CACurrentMediaTime())
+        } else if self.dragFrameIntervals != nil {
+            self.dragFrameIntervals?.add(timestamp: CACurrentMediaTime())
+        }
         self.updateScrollViewDidScroll(scrollView, synchronous: self.defaultToSynchronousTransactionWhileScrolling)
         scrollView.fixScrollDisplayLink()
     }
