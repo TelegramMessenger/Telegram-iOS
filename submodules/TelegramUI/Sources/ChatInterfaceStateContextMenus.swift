@@ -1478,7 +1478,16 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     showTranslateIfTopical = true
                 }
                 
-                var (canTranslate, _) = canTranslateText(context: context, text: messageText, showTranslate: translationSettings.showTranslate, showTranslateIfTopical: showTranslateIfTopical, ignoredLanguages: translationSettings.ignoredLanguages)
+                // A rich message is sent with `text: ""`: its language is detected from its page as sent (not the chat's
+                // automatic translation the bubble may show), and Translate opens the sheet with the page itself so the
+                // translation keeps its formatting.
+                var translationText = messageText
+                let richTranslationPage = richMessageTranslationPage(messageText: messageText, richText: message.attributes.first(where: { $0 is RichTextMessageAttribute }) as? RichTextMessageAttribute)
+                if let richTranslationPage {
+                    translationText = instantPageTranslationText(richTranslationPage)
+                }
+                
+                var (canTranslate, _) = canTranslateText(context: context, text: translationText, showTranslate: translationSettings.showTranslate, showTranslateIfTopical: showTranslateIfTopical, ignoredLanguages: translationSettings.ignoredLanguages)
                 if let peerId = chatPresentationInterfaceState.chatLocation.peerId, peerId.namespace == Namespaces.Peer.SecretChat {
                     canTranslate = false
                 }
@@ -1486,6 +1495,12 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuTranslate, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
                     }, action: { _, f in
+                        if let richTranslationPage {
+                            controllerInteraction.translateRichMessage(message.id, richTranslationPage, !isCopyProtected)
+                            f(.default)
+                            return
+                        }
+                        
                         var messageEntities: [MessageTextEntity]?
                         for attribute in message.attributes {
                             if let attribute = attribute as? TextEntitiesMessageAttribute {
