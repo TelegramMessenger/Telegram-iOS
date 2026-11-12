@@ -20,6 +20,7 @@ public struct AiComposeChatStyle: Codable, Equatable {
     public var tone: Tone?
     public var toLanguage: String?
     public var emojify: Bool
+    public var proofread: Bool
 
     // Flat fields: the Postbox coder keeps no nested containers.
     private enum CodingKeys: String, CodingKey {
@@ -29,17 +30,19 @@ public struct AiComposeChatStyle: Codable, Equatable {
         case toneAccessHash = "th"
         case toLanguage = "l"
         case emojify = "e"
+        case proofread = "p"
     }
 
-    public init(tone: Tone?, toLanguage: String?, emojify: Bool) {
+    public init(tone: Tone?, toLanguage: String?, emojify: Bool, proofread: Bool = false) {
         self.tone = tone
         self.toLanguage = toLanguage
         self.emojify = emojify
+        self.proofread = proofread
     }
 
     /// Nothing set: the server's reset (no `style`, or an empty one).
     public var isEmpty: Bool {
-        return self.tone == nil && (self.toLanguage ?? "").isEmpty && !self.emojify
+        return self.tone == nil && (self.toLanguage ?? "").isEmpty && !self.emojify && !self.proofread
     }
 
     public init(from decoder: Decoder) throws {
@@ -56,6 +59,7 @@ public struct AiComposeChatStyle: Codable, Equatable {
         }
         self.toLanguage = try container.decodeIfPresent(String.self, forKey: .toLanguage)
         self.emojify = try container.decode(Bool.self, forKey: .emojify)
+        self.proofread = try container.decodeIfPresent(Bool.self, forKey: .proofread) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -76,6 +80,7 @@ public struct AiComposeChatStyle: Codable, Equatable {
         }
         try container.encodeIfPresent(self.toLanguage, forKey: .toLanguage)
         try container.encode(self.emojify, forKey: .emojify)
+        try container.encode(self.proofread, forKey: .proofread)
     }
 }
 
@@ -96,7 +101,7 @@ extension AiComposeChatStyle {
             case .inputAiComposeToneSingleUse, .none:
                 tone = nil
             }
-            self.init(tone: tone, toLanguage: data.toLang, emojify: (data.flags & (1 << 2)) != 0)
+            self.init(tone: tone, toLanguage: data.toLang, emojify: (data.flags & (1 << 2)) != 0, proofread: (data.flags & (1 << 3)) != 0)
             if self.isEmpty {
                 return nil
             }
@@ -125,6 +130,9 @@ extension AiComposeChatStyle {
         }
         if self.emojify {
             flags |= 1 << 2
+        }
+        if self.proofread {
+            flags |= 1 << 3
         }
         return .inputAiComposeStyle(Api.InputAiComposeStyle.Cons_inputAiComposeStyle(flags: flags, tone: apiTone, toLang: toLanguage))
     }
