@@ -25,7 +25,8 @@ func frameRateLog(_ what: @escaping @autoclosure () -> String) {
 /// callbacks' own times (a drag's touches), it is also a callback that ran late and the next one catching up. With a
 /// display link, `frameDuration` is the frame it was granted (`targetTimestamp - timestamp`): the rate it actually ran at.
 /// The link's first frame or two may still run at the rate before its request took effect. `addScrollUpdate` counts the
-/// scroll's own offset updates in the same span: as many as the link's frames when the scroll ran at the link's rate.
+/// scroll's own offset updates in the same span: about as many as the intervals (a few fewer, as the scroll stops moving
+/// visibly before it ends) when the scroll ran at the link's rate, about half or double when it did not.
 struct ScrollFrameIntervals: CustomStringConvertible {
     private static let maxStoredIntervals = 4096
 
