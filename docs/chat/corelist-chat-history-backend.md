@@ -775,8 +775,9 @@ it — so it is entirely downstream of the section above. Releasing at full expa
 (and the node dies with its controller) or, when there is no next channel, holds the control on
 screen for a beat and ramps it away.
 
-**Only the drag that pulled the control to full carries it out** (`ChatOverscrollActionDrag`, decided at the drag's
-begin in `beganInteractiveDragging`). Content standing past the newest edge with no finger down reports the control at
+**Only the drag that pulled the control to full carries it out** (`ChatOverscrollActionDrag`, made at the drag's begin
+in `beganInteractiveDragging` and fed every expansion while the finger is down by `currentOverscrollExpandProgress`'s
+observer). Content standing past the newest edge with no finger down reports the control at
 full too, and a drag begun there releases at full without having pulled anything: before #249 that took the user to
 the next channel on the first drag after such a layout. A drag begun inside the landing below still fires (the
 landing is an earlier release's own hold, and a new pull restarts it). A drag begun at full is armed once the expansion
@@ -1400,8 +1401,8 @@ on the newest edge and the hold ends. Held there, the line kept the newest messa
 panel once the space under them grew (#249, chats opened from a notification; the suspected trigger is a keyboard up
 when the line landed and gone afterwards, not reproduced on the simulator, where the keyboard of the chat left open
 is dismissed before the pushed chat lays out), and in a channel that read as an overscroll offering the next channel.
-Jumps to a message and position restoration still hold at the newest edge, and so does the feed's cached post, whose sponsored-message fix depends on it.
-Node-issued scrolls never
+Jumps to a message and position restoration still hold at the newest edge, and so does the feed's cached post, whose
+sponsored-message fix depends on it. Node-issued scrolls never
 hold (the first sponsored message, a join, the bot-reply pin), scroll to either end releases explicitly
 (`releaseScrollHold()`, because scroll-to-end issues no scroll at the newest edge), and three scrolls
 are skipped while `isHoldingScrollTarget`: keep-in-place, the first-sponsored-message tuck, and the

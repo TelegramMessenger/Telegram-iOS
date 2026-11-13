@@ -1310,20 +1310,21 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             guard let strongSelf = self else {
                 return
             }
-            // One-shot: the expansion belongs to the gesture that produced it, so consume it here
-            // rather than leaving it for the next release to find. `maybeUpdateOverscrollAction`
-            // only ever WRITES this value in its create branch — the removal branch leaves it
-            // standing — so a swipe that reached full expansion and then stopped being reported as
-            // overscrolled (the control is dismissed, the offset goes non-negative, the chat stops
-            // offering the action) parks it at 1.0 permanently, and the next unrelated drag release
-            // anywhere in the chat fires this action. Reading it into a local keeps the reset
-            // unconditional without changing what THIS release does.
+            // Only a drag that pulled the control to full carries the action out
+            // (`ChatOverscrollActionDrag`); a value left standing once the control is gone is reset where
+            // it goes (`maybeUpdateOverscrollAction`), so it cannot fire an unrelated release. A firing
+            // release consumes the expansion. One that does not keeps it until the next report: reset under
+            // a control still standing at full, the spring-back's next report would read as a new pull to
+            // full and play its haptic, and a drag begun before that report would start armed.
             strongSelf.isDraggingForOverscrollAction = false
             let overscrollActionDrag = strongSelf.overscrollActionDrag
             strongSelf.overscrollActionDrag = nil
             let expandProgress = strongSelf.currentOverscrollExpandProgress
-            strongSelf.currentOverscrollExpandProgress = 0.0
-            if strongSelf.offerNextChannelToRead, overscrollActionDrag?.firesOnRelease(expandProgress: expandProgress) == true {
+            let firesOverscrollAction = strongSelf.offerNextChannelToRead && overscrollActionDrag?.firesOnRelease(expandProgress: expandProgress) == true
+            if firesOverscrollAction {
+                strongSelf.currentOverscrollExpandProgress = 0.0
+            }
+            if firesOverscrollAction {
                 if let nextChannelToRead = strongSelf.nextChannelToRead {
                     // A landing may already be running from an earlier release — the control stays at
                     // full expansion for its whole duration, so a second qualifying release inside it
