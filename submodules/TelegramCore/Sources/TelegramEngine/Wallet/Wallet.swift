@@ -94,6 +94,7 @@ public enum WalletTransactionPeer: Equatable, @unchecked Sendable {
 public enum WalletOnchainGiftAction: Codable, Equatable, Sendable {
     case buy
     case list
+    case changePrice(oldPrice: Int64?, newPrice: Int64)
     case delist
     case offer(WalletOnchainGiftOffer)
 
@@ -107,7 +108,11 @@ public enum WalletOnchainGiftAction: Codable, Equatable, Sendable {
             default: throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown on-chain gift action")
             }
         } else {
-            self = .offer(try container.decode(WalletOnchainGiftOffer.self))
+            if let price = try? container.decode(PriceChange.self) {
+                self = .changePrice(oldPrice: price.oldPrice, newPrice: price.newPrice)
+            } else {
+                self = .offer(try container.decode(WalletOnchainGiftOffer.self))
+            }
         }
     }
 
@@ -116,9 +121,16 @@ public enum WalletOnchainGiftAction: Codable, Equatable, Sendable {
         switch self {
         case .buy: try container.encode(Int32(0))
         case .list: try container.encode(Int32(1))
+        case let .changePrice(oldPrice, newPrice):
+            try container.encode(PriceChange(oldPrice: oldPrice, newPrice: newPrice))
         case .delist: try container.encode(Int32(2))
         case let .offer(offer): try container.encode(offer)
         }
+    }
+
+    private struct PriceChange: Codable {
+        let oldPrice: Int64?
+        let newPrice: Int64
     }
 
     public var offer: WalletOnchainGiftOffer? {
@@ -436,8 +448,8 @@ private extension WalletOnchainGiftAction {
         switch peer.action {
         case .walletOnchainGiftActionBuy:
             self = .buy
-        case .walletOnchainGiftActionList:
-            self = .list
+        case let .walletOnchainGiftActionChangePrice(value):
+            self = .changePrice(oldPrice: value.oldPrice, newPrice: value.newPrice)
         case .walletOnchainGiftActionDelist:
             self = .delist
         case let .walletOnchainGiftActionOfferCreate(value):

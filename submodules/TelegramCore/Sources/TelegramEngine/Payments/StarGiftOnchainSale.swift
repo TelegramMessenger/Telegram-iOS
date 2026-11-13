@@ -1,10 +1,11 @@
 import Foundation
 import SwiftSignalKit
 import MtProtoKit
+import Postbox
 internal import TelegramApi
 
 public enum StarGiftOnchainSaleAction: Equatable, Sendable {
-    case buy(expectedAmount: Int64)
+    case buy(expectedAmount: Int64, recipientPeerId: Int64? = nil)
     case list(amount: Int64)
     case changePrice(amount: Int64)
     case cancel
@@ -65,9 +66,20 @@ func _internal_requestStarGiftOnchainSalePayload(account: Account, slug: String,
 
     let request: Signal<Api.payments.StarGiftOnchainSalePayload, MTRpcError>
     switch action {
-    case let .buy(expectedAmount):
+    case let .buy(expectedAmount, peerId):
         guard expectedAmount > 0 else { return .fail(.priceInvalid) }
-        request = account.network.request(Api.functions.payments.buyStarGiftOnchain(slug: slug, expectedAmount: expectedAmount), automaticFloodWait: false)
+        if let peerId = peerId.map({ PeerId($0) }), peerId != account.peerId {
+            request = account.postbox.transaction { transaction in
+                transaction.getPeer(peerId).flatMap(apiInputPeer)
+            }
+            |> castError(MTRpcError.self)
+            |> mapToSignal { peer in
+                guard let peer else { return .fail(MTRpcError(errorCode: 400, errorDescription: "PEER_ID_INVALID")) }
+                return account.network.request(Api.functions.payments.buyStarGiftOnchain(flags: 1, slug: slug, expectedAmount: expectedAmount, peer: peer), automaticFloodWait: false)
+            }
+        } else {
+            request = account.network.request(Api.functions.payments.buyStarGiftOnchain(flags: 0, slug: slug, expectedAmount: expectedAmount, peer: nil), automaticFloodWait: false)
+        }
     case let .list(amount), let .changePrice(amount):
         guard amount > 0 else { return .fail(.priceInvalid) }
         request = account.network.request(Api.functions.payments.updateStarGiftOnchainPrice(slug: slug, amount: amount), automaticFloodWait: false)
@@ -83,7 +95,7 @@ func _internal_requestStarGiftOnchainSalePayload(account: Account, slug: String,
             guard data.amount > 0, !data.nftAddress.isEmpty else { return .fail(.generic) }
             let payload = data.payload.makeData()
             switch action {
-            case let .buy(expectedAmount):
+            case let .buy(expectedAmount, _):
                 guard data.amount == expectedAmount else { return .fail(.priceChanged) }
             case .changePrice:
                 return .fail(.saleInactive)
