@@ -155,6 +155,7 @@ public final class MediaBox {
     
     private var statusContexts: [MediaResourceId: ResourceStatusContext] = [:]
     private var cachedRepresentationContexts: [CachedMediaResourceRepresentationKey: CachedMediaResourceRepresentationContext] = [:]
+    private let resourceStorageAccess = MediaBoxResourceAccess()
     
     private var fileContexts: [MediaResourceId: MediaBoxFileContext] = [:]
     private var keepResourceContexts: [MediaResourceId: MediaBoxKeepResourceContext] = [:]
@@ -311,84 +312,118 @@ public final class MediaBox {
         return "\(self.basePath)/\(cacheString)/\(fileNameForId(id))"
     }
     
+    public func suspendResourceStorage(_ ids: [MediaResourceId]) {
+        let names = Set(ids.map(\.stringRepresentation))
+        self.resourceStorageAccess.suspend(Array(names))
+        self.dataQueue.async {
+            let matching = self.cachedRepresentationContexts.keys.filter { names.contains($0.resourceId ?? $0.representation) }
+            for key in matching {
+                self.cachedRepresentationContexts.removeValue(forKey: key)?.disposable.dispose()
+            }
+            for id in ids {
+                self.fileContexts[id]?.cancelFullRangeFetches()
+                self.fileContexts.removeValue(forKey: id)
+            }
+        }
+    }
+
+    public func resumeResourceStorage(_ id: MediaResourceId) {
+        self.resourceStorageAccess.resume(id.stringRepresentation)
+    }
+
     public func storeResourceData(_ id: MediaResourceId, data: Data, synchronous: Bool = false) {
+        let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
         let begin = {
-            let paths = self.storePathsForId(id)
-            let _ = try? data.write(to: URL(fileURLWithPath: paths.complete), options: [.atomic])
+            self.resourceStorageAccess.perform(lease) {
+                let paths = self.storePathsForId(id)
+                let _ = try? data.write(to: URL(fileURLWithPath: paths.complete), options: [.atomic])
+            }
         }
         if synchronous {
-            begin()
+            _ = begin()
         } else {
-            self.dataQueue.async(begin)
+            self.dataQueue.async { _ = begin() }
         }
     }
     
     public func storeResourceData(_ id: MediaResourceId, range: Range<Int64>, data: Data) {
+        let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
         self.dataQueue.async {
-            if let (fileContext, dispose) = self.fileContext(for: id) {
-                fileContext.internalStore(data: data, range: range)
-                dispose()
+            self.resourceStorageAccess.perform(lease) {
+                if let (fileContext, dispose) = self.fileContext(for: id) {
+                    fileContext.internalStore(data: data, range: range)
+                    dispose()
+                }
             }
         }
     }
-    
+
     public func moveResourceData(_ id: MediaResourceId, fromTempPath: String) {
+        let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
         self.dataQueue.async {
-            let paths = self.storePathsForId(id)
-            let _ = try? FileManager.default.moveItem(at: URL(fileURLWithPath: fromTempPath), to: URL(fileURLWithPath: paths.complete))
+            self.resourceStorageAccess.perform(lease) {
+                let paths = self.storePathsForId(id)
+                let _ = try? FileManager.default.moveItem(at: URL(fileURLWithPath: fromTempPath), to: URL(fileURLWithPath: paths.complete))
+            }
         }
     }
-    
+
     public func moveResourceData(_ id: MediaResourceId, toTempPath: String) {
+        let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
         self.dataQueue.async {
-            let paths = self.storePathsForId(id)
-            let _ = try? FileManager.default.moveItem(at: URL(fileURLWithPath: paths.complete), to: URL(fileURLWithPath: toTempPath))
+            self.resourceStorageAccess.perform(lease) {
+                let paths = self.storePathsForId(id)
+                let _ = try? FileManager.default.moveItem(at: URL(fileURLWithPath: paths.complete), to: URL(fileURLWithPath: toTempPath))
+            }
         }
     }
-    
+
     public func copyResourceData(_ id: MediaResourceId, fromTempPath: String) {
+        let lease = self.resourceStorageAccess.lease(id.stringRepresentation)
         self.dataQueue.async {
-            let paths = self.storePathsForId(id)
-            let _ = try? FileManager.default.copyItem(at: URL(fileURLWithPath: fromTempPath), to: URL(fileURLWithPath: paths.complete))
+            self.resourceStorageAccess.perform(lease) {
+                let paths = self.storePathsForId(id)
+                let _ = try? FileManager.default.copyItem(at: URL(fileURLWithPath: fromTempPath), to: URL(fileURLWithPath: paths.complete))
+            }
         }
     }
-    
+
     public func moveResourceData(from: MediaResourceId, to: MediaResourceId, synchronous: Bool = false) {
-        if from == to {
-            return
+        if from == to { return }
+        let sourceLease = self.resourceStorageAccess.lease(from.stringRepresentation)
+        let targetLease = self.resourceStorageAccess.lease(to.stringRepresentation)
+        let begin: () -> Void = {
+            self.resourceStorageAccess.perform(sourceLease) {
+                self.resourceStorageAccess.perform(targetLease) {
+                    let pathsFrom = self.storePathsForId(from)
+                    let pathsTo = self.storePathsForId(to)
+                    link(pathsFrom.partial, pathsTo.partial)
+                    link(pathsFrom.complete, pathsTo.complete)
+                    unlink(pathsFrom.partial)
+                    unlink(pathsFrom.complete)
+                }
+            }
         }
-        let begin = {
-            let pathsFrom = self.storePathsForId(from)
-            let pathsTo = self.storePathsForId(to)
-            link(pathsFrom.partial, pathsTo.partial)
-            link(pathsFrom.complete, pathsTo.complete)
-            unlink(pathsFrom.partial)
-            unlink(pathsFrom.complete)
-        }
-        if synchronous {
-            begin()
-        } else {
-            self.dataQueue.async(begin)
-        }
+        if synchronous { begin() } else { self.dataQueue.async(begin) }
     }
-    
+
     public func copyResourceData(from: MediaResourceId, to: MediaResourceId, synchronous: Bool = false) {
-        if from == to {
-            return
+        if from == to { return }
+        let sourceLease = self.resourceStorageAccess.lease(from.stringRepresentation)
+        let targetLease = self.resourceStorageAccess.lease(to.stringRepresentation)
+        let begin: () -> Void = {
+            self.resourceStorageAccess.perform(sourceLease) {
+                self.resourceStorageAccess.perform(targetLease) {
+                    let pathsFrom = self.storePathsForId(from)
+                    let pathsTo = self.storePathsForId(to)
+                    let _ = try? FileManager.default.copyItem(atPath: pathsFrom.partial, toPath: pathsTo.partial)
+                    let _ = try? FileManager.default.copyItem(atPath: pathsFrom.complete, toPath: pathsTo.complete)
+                }
+            }
         }
-        let begin = {
-            let pathsFrom = self.storePathsForId(from)
-            let pathsTo = self.storePathsForId(to)
-            let _ = try? FileManager.default.copyItem(atPath: pathsFrom.partial, toPath: pathsTo.partial)
-            let _ = try? FileManager.default.copyItem(atPath: pathsFrom.complete, toPath: pathsTo.complete)
-        }
-        if synchronous {
-            begin()
-        } else {
-            self.dataQueue.async(begin)
-        }
+        if synchronous { begin() } else { self.dataQueue.async(begin) }
     }
-    
+
     public func resourceStatus(_ resource: MediaResource, approximateSynchronousValue: Bool = false) -> Signal<MediaResourceStatus, NoError> {
         return self.resourceStatus(resource.id, resourceSize: resource.size, approximateSynchronousValue: approximateSynchronousValue)
     }
@@ -603,6 +638,7 @@ public final class MediaBox {
     
     private func fileContext(for id: MediaResourceId) -> (MediaBoxFileContext, () -> Void)? {
         assert(self.dataQueue.isCurrent())
+        guard self.resourceStorageAccess.perform(self.resourceStorageAccess.lease(id.stringRepresentation), {}) else { return nil }
         
         let resourceId = id
         
@@ -955,53 +991,66 @@ public final class MediaBox {
     }
     
     public func storeCachedResourceRepresentation(_ resource: MediaResource, representation: CachedMediaResourceRepresentation, data: Data) {
+        let lease = self.resourceStorageAccess.lease(resource.id.stringRepresentation)
         self.dataQueue.async {
-            let path = self.cachedRepresentationPathsForId(resource.id.stringRepresentation, representationId: representation.uniqueId, keepDuration: representation.keepDuration).complete
-            if let pathData = path.data(using: .utf8) {
-                self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
+            self.resourceStorageAccess.perform(lease) {
+                let path = self.cachedRepresentationPathsForId(resource.id.stringRepresentation, representationId: representation.uniqueId, keepDuration: representation.keepDuration).complete
+                if let pathData = path.data(using: .utf8) {
+                    self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
+                }
+                let _ = try? data.write(to: URL(fileURLWithPath: path))
             }
-            let _ = try? data.write(to: URL(fileURLWithPath: path))
         }
     }
 
     public func storeCachedResourceRepresentation(_ resource: MediaResource, representationId: String, keepDuration: CachedMediaRepresentationKeepDuration, data: Data, completion: @escaping (String) -> Void = { _ in }) {
-        self.dataQueue.async {
-            let path = self.cachedRepresentationPathsForId(resource.id.stringRepresentation, representationId: representationId, keepDuration: keepDuration).complete
-            if let pathData = path.data(using: .utf8) {
-                self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
-            }
-            let _ = try? data.write(to: URL(fileURLWithPath: path))
-            completion(path)
-        }
+        self.storeCachedResourceRepresentation(resource.id.stringRepresentation, representationId: representationId, keepDuration: keepDuration, data: data, completion: completion)
     }
-    
+
     public func storeCachedResourceRepresentation(_ resourceId: String, representationId: String, keepDuration: CachedMediaRepresentationKeepDuration, data: Data, completion: @escaping (String) -> Void = { _ in }) {
+        let lease = self.resourceStorageAccess.lease(resourceId)
         self.dataQueue.async {
             let path = self.cachedRepresentationPathsForId(resourceId, representationId: representationId, keepDuration: keepDuration).complete
-            let _ = try? data.write(to: URL(fileURLWithPath: path))
-            if let pathData = path.data(using: .utf8) {
-                self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
+            let stored = self.resourceStorageAccess.perform(lease) {
+                let _ = try? data.write(to: URL(fileURLWithPath: path))
+                if let pathData = path.data(using: .utf8) {
+                    self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
+                }
             }
-            completion(path)
+            completion(stored ? path : "")
         }
     }
-    
+
     public func storeCachedResourceRepresentation(_ resourceId: String, representationId: String, keepDuration: CachedMediaRepresentationKeepDuration, tempFile: TempBoxFile, completion: @escaping (String) -> Void = { _ in }) {
+        let lease = self.resourceStorageAccess.lease(resourceId)
         self.dataQueue.async {
             let path = self.cachedRepresentationPathsForId(resourceId, representationId: representationId, keepDuration: keepDuration).complete
-            let _ = try? FileManager.default.moveItem(atPath: tempFile.path, toPath: path)
-            if let fileSize = fileSize(path), fileSize != 0, let pathData = path.data(using: .utf8) {
-                self.cacheStorageBox.update(id: pathData, size: fileSize)
+            let stored = self.resourceStorageAccess.perform(lease) {
+                let _ = try? FileManager.default.moveItem(atPath: tempFile.path, toPath: path)
+                if let fileSize = fileSize(path), fileSize != 0, let pathData = path.data(using: .utf8) {
+                    self.cacheStorageBox.update(id: pathData, size: fileSize)
+                }
             }
-            completion(path)
+            if !stored { TempBox.shared.dispose(tempFile) }
+            completion(stored ? path : "")
         }
     }
-    
+
+    private static func discardCachedRepresentationResult(_ result: CachedMediaResourceRepresentationResult) {
+        switch result {
+        case let .temporaryPath(path): unlink(path)
+        case let .tempFile(file): TempBox.shared.dispose(file)
+        default: break
+        }
+    }
+
     public func cachedResourceRepresentation(_ resource: MediaResource, representation: CachedMediaResourceRepresentation, pathExtension: String? = nil, complete: Bool, fetch: Bool = true, attemptSynchronously: Bool = false) -> Signal<MediaResourceData, NoError> {
         return Signal { subscriber in
+            let lease = self.resourceStorageAccess.lease(resource.id.stringRepresentation)
             let disposable = MetaDisposable()
             
             let begin: () -> Void = {
+                guard self.resourceStorageAccess.perform(lease, {}) else { subscriber.putCompletion(); return }
                 let paths = self.cachedRepresentationPathsForId(resource.id.stringRepresentation, representationId: representation.uniqueId, keepDuration: representation.keepDuration)
                 if let size = fileSize(paths.complete) {
                     self.timeBasedCleanup.touch(paths: [
@@ -1010,9 +1059,11 @@ public final class MediaBox {
                     
                     if let pathExtension = pathExtension {
                         let symlinkPath = paths.complete + ".\(pathExtension)"
-                        if fileSize(symlinkPath) == nil {
-                            let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
-                        }
+                        guard self.resourceStorageAccess.perform(lease, {
+                            if fileSize(symlinkPath) == nil {
+                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                            }
+                        }) else { subscriber.putCompletion(); return }
                         subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: size, complete: true))
                         subscriber.putCompletion()
                     } else {
@@ -1024,6 +1075,7 @@ public final class MediaBox {
                         subscriber.putNext(MediaResourceData(path: paths.partial, offset: 0, size: 0, complete: false))
                     }
                     self.dataQueue.async { [self] in
+                        guard self.resourceStorageAccess.perform(lease, {}) else { subscriber.putCompletion(); return }
                         let key = CachedMediaResourceRepresentationKey(resourceId: resource.id.stringRepresentation, representation: representation.uniqueId)
                         let context: CachedMediaResourceRepresentationContext
                         if let currentContext = self.cachedRepresentationContexts[key] {
@@ -1037,9 +1089,11 @@ public final class MediaBox {
                             if !complete || data.complete {
                                 if let pathExtension = pathExtension, data.complete {
                                     let symlinkPath = data.path + ".\(pathExtension)"
-                                    if fileSize(symlinkPath) == nil {
-                                        let _ = try? FileManager.default.linkItem(atPath: data.path, toPath: symlinkPath)
-                                    }
+                                    guard self.resourceStorageAccess.perform(lease, {
+                                        if fileSize(symlinkPath) == nil {
+                                            let _ = try? FileManager.default.linkItem(atPath: data.path, toPath: symlinkPath)
+                                        }
+                                    }) else { subscriber.putCompletion(); return }
                                     subscriber.putNext(MediaResourceData(path: symlinkPath, offset: data.offset, size: data.size, complete: data.complete))
                                 } else {
                                     subscriber.putNext(data)
@@ -1086,50 +1140,56 @@ public final class MediaBox {
                             }
                             |> deliverOn(self.dataQueue)
                             context.disposable.set(signal.startStrict(next: { [weak self, weak context] next in
-                                guard let strongSelf = self else {
+                                guard let strongSelf = self, let context, strongSelf.cachedRepresentationContexts[key] === context else {
+                                    if let next { MediaBox.discardCachedRepresentationResult(next) }
                                     return
                                 }
                                 if let next = next {
                                     var isDone = false
-                                    switch next {
-                                    case let .temporaryPath(temporaryPath):
-                                        rename(temporaryPath, paths.complete)
-                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                            cacheStorageBox.update(id: pathData, size: size)
+                                    let stored = strongSelf.resourceStorageAccess.perform(lease) {
+                                        switch next {
+                                        case let .temporaryPath(temporaryPath):
+                                            rename(temporaryPath, paths.complete)
+                                            if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                                cacheStorageBox.update(id: pathData, size: size)
+                                            }
+                                            isDone = true
+                                        case let .tempFile(tempFile):
+                                            rename(tempFile.path, paths.complete)
+                                            TempBox.shared.dispose(tempFile)
+                                            if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                                cacheStorageBox.update(id: pathData, size: size)
+                                            }
+                                            isDone = true
+                                        case .reset:
+                                            let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .readwrite)
+                                            file?.truncate(count: 0)
+                                            unlink(paths.complete)
+                                            if let pathData = paths.complete.data(using: .utf8) {
+                                                cacheStorageBox.update(id: pathData, size: 0)
+                                            }
+                                        case let .data(dataPart):
+                                            let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .append)
+                                            let dataCount = dataPart.count
+                                            dataPart.withUnsafeBytes { rawBytes -> Void in
+                                                let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                                                let _ = file?.write(bytes, count: dataCount)
+                                            }
+                                            if let file = file, let size = file.getSize(), let pathData = paths.complete.data(using: .utf8) {
+                                                cacheStorageBox.update(id: pathData, size: size)
+                                            }
+                                        case .done:
+                                            link(paths.partial, paths.complete)
+                                            if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                                cacheStorageBox.update(id: pathData, size: size)
+                                            }
+                                            isDone = true
                                         }
-                                        isDone = true
-                                    case let .tempFile(tempFile):
-                                        rename(tempFile.path, paths.complete)
-                                        TempBox.shared.dispose(tempFile)
-                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                            cacheStorageBox.update(id: pathData, size: size)
-                                        }
-                                        isDone = true
-                                    case .reset:
-                                        let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .readwrite)
-                                        file?.truncate(count: 0)
-                                        unlink(paths.complete)
-                                        if let pathData = paths.complete.data(using: .utf8) {
-                                            cacheStorageBox.update(id: pathData, size: 0)
-                                        }
-                                    case let .data(dataPart):
-                                        let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .append)
-                                        let dataCount = dataPart.count
-                                        dataPart.withUnsafeBytes { rawBytes -> Void in
-                                            let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
-                                            let _ = file?.write(bytes, count: dataCount)
-                                        }
-                                        if let file = file, let size = file.getSize(), let pathData = paths.complete.data(using: .utf8) {
-                                            cacheStorageBox.update(id: pathData, size: size)
-                                        }
-                                    case .done:
-                                        link(paths.partial, paths.complete)
-                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                            cacheStorageBox.update(id: pathData, size: size)
-                                        }
-                                        isDone = true
                                     }
-                                    
+                                    guard stored else {
+                                        MediaBox.discardCachedRepresentationResult(next)
+                                        return
+                                    }
                                     if let strongSelf = self, let currentContext = strongSelf.cachedRepresentationContexts[key], currentContext === context {
                                         if isDone {
                                             currentContext.disposable.dispose()
@@ -1185,9 +1245,11 @@ public final class MediaBox {
 
     public func customResourceData(id: String, baseResourceId: String?, pathExtension: String?, complete: Bool, fetch: (() -> Signal<CachedMediaResourceRepresentationResult, NoError>)?, keepDuration: CachedMediaRepresentationKeepDuration, attemptSynchronously: Bool) -> Signal<MediaResourceData, NoError> {
         return Signal { subscriber in
+            let lease = self.resourceStorageAccess.lease(baseResourceId ?? id)
             let disposable = MetaDisposable()
 
             let begin: () -> Void = {
+                guard self.resourceStorageAccess.perform(lease, {}) else { subscriber.putCompletion(); return }
                 let paths: ResourceStorePaths
                 if let baseResourceId = baseResourceId {
                     paths = self.cachedRepresentationPathsForId(MediaResourceId(baseResourceId).stringRepresentation, representationId: id, keepDuration: keepDuration)
@@ -1201,9 +1263,11 @@ public final class MediaBox {
 
                     if let pathExtension = pathExtension {
                         let symlinkPath = paths.complete + ".\(pathExtension)"
-                        if fileSize(symlinkPath) == nil {
-                            let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
-                        }
+                        guard self.resourceStorageAccess.perform(lease, {
+                            if fileSize(symlinkPath) == nil {
+                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                            }
+                        }) else { subscriber.putCompletion(); return }
                         subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: size, complete: true))
                         subscriber.putCompletion()
                     } else {
@@ -1215,6 +1279,7 @@ public final class MediaBox {
                         subscriber.putNext(MediaResourceData(path: paths.partial, offset: 0, size: 0, complete: false))
                     }
                     self.dataQueue.async { [self] in
+                        guard self.resourceStorageAccess.perform(lease, {}) else { subscriber.putCompletion(); return }
                         let key = CachedMediaResourceRepresentationKey(resourceId: baseResourceId, representation: id)
                         let context: CachedMediaResourceRepresentationContext
                         if let currentContext = self.cachedRepresentationContexts[key] {
@@ -1228,9 +1293,11 @@ public final class MediaBox {
                             if !complete || data.complete {
                                 if let pathExtension = pathExtension, data.complete {
                                     let symlinkPath = data.path + ".\(pathExtension)"
-                                    if fileSize(symlinkPath) == nil {
-                                        let _ = try? FileManager.default.linkItem(atPath: data.path, toPath: symlinkPath)
-                                    }
+                                    guard self.resourceStorageAccess.perform(lease, {
+                                        if fileSize(symlinkPath) == nil {
+                                            let _ = try? FileManager.default.linkItem(atPath: data.path, toPath: symlinkPath)
+                                        }
+                                    }) else { subscriber.putCompletion(); return }
                                     subscriber.putNext(MediaResourceData(path: symlinkPath, offset: data.offset, size: data.size, complete: data.complete))
                                 } else {
                                     subscriber.putNext(data)
@@ -1272,49 +1339,55 @@ public final class MediaBox {
                             let signal = fetch()
                             |> deliverOn(self.dataQueue)
                             context.disposable.set(signal.startStrict(next: { [weak self, weak context] next in
-                                guard let strongSelf = self else {
+                                guard let strongSelf = self, let context, strongSelf.cachedRepresentationContexts[key] === context else {
+                                    MediaBox.discardCachedRepresentationResult(next)
                                     return
                                 }
                                 var isDone = false
-                                switch next {
-                                case let .temporaryPath(temporaryPath):
-                                    rename(temporaryPath, paths.complete)
-                                    if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                        cacheStorageBox.update(id: pathData, size: size)
-                                    }
-                                    isDone = true
-                                case let .tempFile(tempFile):
-                                    rename(tempFile.path, paths.complete)
-                                    TempBox.shared.dispose(tempFile)
-                                    if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                        cacheStorageBox.update(id: pathData, size: size)
-                                    }
-                                    isDone = true
-                                case .reset:
-                                    let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .readwrite)
-                                    file?.truncate(count: 0)
-                                    unlink(paths.complete)
-                                    if let pathData = paths.complete.data(using: .utf8) {
-                                        cacheStorageBox.update(id: pathData, size: 0)
-                                    }
-                                case let .data(dataPart):
-                                    let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .append)
-                                    let dataCount = dataPart.count
-                                    dataPart.withUnsafeBytes { rawBytes -> Void in
-                                        let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
-                                        let _ = file?.write(bytes, count: dataCount)
-                                    }
-                                    if let file = file, let size = file.getSize(), let pathData = paths.complete.data(using: .utf8) {
-                                        cacheStorageBox.update(id: pathData, size: size)
-                                    }
-                                case .done:
-                                    link(paths.partial, paths.complete)
-                                    isDone = true
-                                    if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
-                                        cacheStorageBox.update(id: pathData, size: size)
+                                let stored = strongSelf.resourceStorageAccess.perform(lease) {
+                                    switch next {
+                                    case let .temporaryPath(temporaryPath):
+                                        rename(temporaryPath, paths.complete)
+                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                            cacheStorageBox.update(id: pathData, size: size)
+                                        }
+                                        isDone = true
+                                    case let .tempFile(tempFile):
+                                        rename(tempFile.path, paths.complete)
+                                        TempBox.shared.dispose(tempFile)
+                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                            cacheStorageBox.update(id: pathData, size: size)
+                                        }
+                                        isDone = true
+                                    case .reset:
+                                        let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .readwrite)
+                                        file?.truncate(count: 0)
+                                        unlink(paths.complete)
+                                        if let pathData = paths.complete.data(using: .utf8) {
+                                            cacheStorageBox.update(id: pathData, size: 0)
+                                        }
+                                    case let .data(dataPart):
+                                        let file = ManagedFile(queue: strongSelf.dataQueue, path: paths.partial, mode: .append)
+                                        let dataCount = dataPart.count
+                                        dataPart.withUnsafeBytes { rawBytes -> Void in
+                                            let bytes = rawBytes.baseAddress!.assumingMemoryBound(to: UInt8.self)
+                                            let _ = file?.write(bytes, count: dataCount)
+                                        }
+                                        if let file = file, let size = file.getSize(), let pathData = paths.complete.data(using: .utf8) {
+                                            cacheStorageBox.update(id: pathData, size: size)
+                                        }
+                                    case .done:
+                                        link(paths.partial, paths.complete)
+                                        isDone = true
+                                        if let size = fileSize(paths.complete), let pathData = paths.complete.data(using: .utf8) {
+                                            cacheStorageBox.update(id: pathData, size: size)
+                                        }
                                     }
                                 }
-
+                                guard stored else {
+                                    MediaBox.discardCachedRepresentationResult(next)
+                                    return
+                                }
                                 if let strongSelf = self, let currentContext = strongSelf.cachedRepresentationContexts[key], currentContext === context {
                                     if isDone {
                                         currentContext.disposable.dispose()
