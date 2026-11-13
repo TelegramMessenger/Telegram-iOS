@@ -453,4 +453,25 @@ final class MessageCounterWritesTests: StateSyncTestCase {
             XCTAssertNil(self.stats(self.key(accountPeerId, threadId, kind)))
         }
     }
+
+    /// A delete by global id (`updateDeleteMessages`, a private chat's or basic group's) of a message not stored here names
+    /// no chat, so it cannot take that id out of its key (as a read of contents by global id, the owner's ruling,
+    /// `MessageCounterEventsTests.testAnAccountReadOfAnUnstoredIdIsDropped`): the member stays counted until the key's
+    /// next confirmation (owner, 2026-11-13: "Keep dropping; excuse it"; the truth server excuses such chats).
+    func testADeleteByGlobalIdOfAnUnstoredIdIsDropped() {
+        self.launchIdle()
+        let user = self.seedUserChat(201)
+        let key = self.key(user, .reaction)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 0, count: 0, confirmed: true, answerMessageIds: [])
+            transaction.setUnstoredMessageCounterMembership(key, id: 14, isMember: true)
+        }
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 14, confirmed: true))
+
+        self.fixture.transaction { transaction -> Void in
+            transaction.deleteMessagesWithGlobalIds([14], forEachMedia: nil)
+        }
+
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 14, confirmed: true))
+    }
 }

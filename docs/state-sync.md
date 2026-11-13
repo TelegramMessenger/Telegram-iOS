@@ -1621,9 +1621,16 @@ Pinned: `MessageCounterWritesTests`, `MessageCounterEventsTests`, `MessageCounte
 `ChatListViewCounterTests`, `MessageCounterConversionTests`. The truth server (`TruthShape.counters`, on in the long
 runs unless `TRUTH_COUNTERS=0`) draws mentions, reactions, poll votes and reads of contents made elsewhere, reads of
 one message and read-alls made here, and jumps to a chat's or topic's next unseen message (`jumpToUnseen`, filled from
-its `getUnread*` pages, plan 3); it answers real counts, confirms every chat's and topic's key at the end and then
-judges them (`counterWrong`, `counterUnconfirmed`), their invariants (`counterInvariant`) and their known members
-outside holes against its unseen messages (`counterMembersWrong`); what that judgment cannot see is under Open issues.
+its `getUnread*` pages, plan 3); it answers real counts. At the end, with every request answered, it first judges each
+confirmed key as the session left it (`counterDrifted`, `judgeCountersBeforeConfirmation`), except on a chat whose
+counts the app may rightly not have: a counter event's push still pending, a local change in its operation logs, a
+deletion or clear the server refused, a delete or read of contents by global id of an id the app never stored (the
+owner's ruling: such an id names no chat, and is dropped), pushes a swap fault reordered or a counter event made while
+its message's own push was still on its way (its older copy, stored after the event, takes it back: a stale push, as
+the Lean world excuses it), or, without `differenceCarries`, a counter event with no pts since a dialog told the counts. Then it
+confirms every chat's and topic's key and judges them (`counterWrong`, `counterUnconfirmed`), their invariants
+(`counterInvariant`) and their known members outside holes against its unseen messages (`counterMembersWrong`).
+`TRUTH_COUNTER_TRACE=1` prints, after every step, each reaction and poll-vote key whose app or server side changed.
 
 ## Operation logs
 
@@ -2213,17 +2220,14 @@ Left for the optimization task; each checked in the current code except where ma
   inside `Transaction.updatePeerCachedData`'s non-escaping `update`); `addPollCompletion` and `removePollCompletion`
   keep their old names, though they add and remove a barrier's subscribers (`addBarrierSubscriber`,
   `removeBarrierSubscriber`).
-- **Unread counters, the truth server cannot see a count that drifted**: it judges the keys after its final
-  confirmation, which resets every key whose count differs from the server's (its known members gone into one hole), so
-  `counterWrong` catches only the confirmation's own defects and `counterMembersWrong` judges only keys whose count was
-  already right. Judging the keys before that confirmation needs the drift a lost or dropped push explains (a read or
-  reaction update without pts) told apart from the index's own. The Lean counters world (`Model/CounterWorld.lean`,
-  unread counters plan 3) does tell them apart: its ghost `excused` names every id a lost or stale push, a read-all's
-  cleared members or another named drift touched, so a key is judged exact outside those (its seeded sessions in
-  `CounterWorldTests`; proved over every reachable world in `Proofs/Counters/`, "What is proved" under Unread
-  counters). Postbox's
-  `MessageCountersReferenceTests` judge the index's rules that way against a server model. The truth server's judgment
-  is unchanged.
+- **Unread counters, the truth server's judgment before its final confirmation excuses whole chats**
+  (`counterDrifted`, under "Unread counters" above): a chat with any event the app may rightly miss is not judged there,
+  where the Lean counters world (`Model/CounterWorld.lean`) names the ids (its ghost `excused`) and judges the rest of
+  the key. Its known members are judged only after the confirmation (`counterMembersWrong`). A delete or read of
+  contents by global id of a message the app never stored leaves its id counted until the key's next confirmation on
+  screen (the owner's ruling, 2026-11-13: such an id names no chat; pinned by
+  `MessageCounterEventsTests.testAnAccountReadOfAnUnstoredIdIsDropped` and
+  `MessageCounterWritesTests.testADeleteByGlobalIdOfAnUnstoredIdIsDropped`).
 - **Unread counters, two drifts the counters world names** (`Model/CounterWorld.lean`, each excused there, so its
   theorems make no claim about them; each is real in Swift on both paths, repaired only by the key's next
   confirmation while it is on screen):

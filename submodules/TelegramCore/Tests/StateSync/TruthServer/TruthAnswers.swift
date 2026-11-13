@@ -339,6 +339,8 @@ private func truthDialogs(_ chats: [TruthPeer], world: TruthWorld, includesTople
     var dialogs: [Api.Dialog] = []
     var messages: [Api.Message] = []
     for chat in chats {
+        // Its dialog tells the app its counts (the judgment before the final confirmation).
+        world.noteCounterTold(chat)
         if let top = truthDialogTop(chat, world: world) {
             dialogs.append(truthDialog(chat, top: top.id, world: world))
             messages.append(top.message)
