@@ -775,6 +775,14 @@ it — so it is entirely downstream of the section above. Releasing at full expa
 (and the node dies with its controller) or, when there is no next channel, holds the control on
 screen for a beat and ramps it away.
 
+**Only the drag that pulled the control to full carries it out** (`ChatOverscrollActionDrag`, decided at the drag's
+begin in `beganInteractiveDragging`). Content standing past the newest edge with no finger down reports the control at
+full too, and a drag begun there releases at full without having pulled anything: before #249 that took the user to
+the next channel on the first drag after such a layout. A drag begun inside the landing below still fires (the
+landing is an earlier release's own hold, and a new pull restarts it). A drag begun at full is armed once the expansion
+drops below full under the finger; until then it does not hold the newest edge open at full either, since only a firing
+release or the landing ever takes that hold over.
+
 That hold is `holdOverscrollAction(distance:)` on the backend protocol. **It displaces the newest
 edge; it is not an inset**, and the distinction is the whole reason the member is named for its
 intent:
@@ -1387,8 +1395,12 @@ the bottom, so a message arriving pushes it up, and a message under the line tha
 grows upward instead of sinking the newest messages under the input panel, which also made the
 context menu's close animation land the message somewhere it had not grown towards. Nothing is lost
 at the keyboard: an unheld list resting on the newest edge follows it the same way. An unread line
-that lands off the newest edge still holds. Jumps to a message and position restoration still hold at
-the newest edge, and so does the feed's cached post, whose sponsored-message fix depends on it.
+that lands off the newest edge still holds, until a pass would hold it on that edge or past it: then the list rests
+on the newest edge and the hold ends. Held there, the line kept the newest messages hundreds of points above the input
+panel once the space under them grew (#249, chats opened from a notification; the suspected trigger is a keyboard up
+when the line landed and gone afterwards, not reproduced on the simulator, where the keyboard of the chat left open
+is dismissed before the pushed chat lays out), and in a channel that read as an overscroll offering the next channel.
+Jumps to a message and position restoration still hold at the newest edge, and so does the feed's cached post, whose sponsored-message fix depends on it.
 Node-issued scrolls never
 hold (the first sponsored message, a join, the bot-reply pin), scroll to either end releases explicitly
 (`releaseScrollHold()`, because scroll-to-end issues no scroll at the newest edge), and three scrolls
