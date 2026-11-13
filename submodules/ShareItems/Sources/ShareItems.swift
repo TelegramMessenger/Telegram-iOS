@@ -53,7 +53,7 @@ public enum PreparedShareItemError {
 private func preparedShareItem(postbox: Postbox, network: Network, to peerId: PeerId, value: [String: Any]) -> Signal<PreparedShareItem, PreparedShareItemError> {
     if let imageData = value["scaledImageData"] as? Data, let dimensions = value["scaledImageDimensions"] as? NSValue {
         let diminsionsSize = dimensions.cgSizeValue
-        return .single(.preparing(false))
+        return .single(.preparing(true))
         |> then(
             standaloneUploadedImage(postbox: postbox, network: network, peerId: peerId, text: "", source: .data(imageData), dimensions: PixelDimensions(width: Int32(diminsionsSize.width), height: Int32(diminsionsSize.height)))
             |> mapError { _ -> PreparedShareItemError in
@@ -72,7 +72,7 @@ private func preparedShareItem(postbox: Postbox, network: Network, to peerId: Pe
         let nativeImageSize = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
         let dimensions = nativeImageSize.fitted(CGSize(width: 1280.0, height: 1280.0))
         if let scaledImage = scalePhotoImage(image, dimensions: dimensions), let imageData = scaledImage.jpegData(compressionQuality: 0.52) {
-            return .single(.preparing(false))
+            return .single(.preparing(true))
             |> then(
                 standaloneUploadedImage(postbox: postbox, network: network, peerId: peerId, text: "", source: .data(imageData), dimensions: PixelDimensions(width: Int32(dimensions.width), height: Int32(dimensions.height)))
                 |> mapError { _ -> PreparedShareItemError in
@@ -263,7 +263,7 @@ private func preparedShareItem(postbox: Postbox, network: Network, to peerId: Pe
             } else {
                 let scaledImage = scalePhotoImage(image, dimensions: CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale).fitted(CGSize(width: 1280.0, height: 1280.0)))!
                 let imageData = scaledImage.jpegData(compressionQuality: 0.54)!
-                return .single(.preparing(false))
+                return .single(.preparing(true))
                 |> then(
                     standaloneUploadedImage(postbox: postbox, network: network, peerId: peerId, text: "", source: .data(imageData), dimensions: PixelDimensions(width: Int32(scaledImage.size.width), height: Int32(scaledImage.size.height)))
                     |> mapError { _ -> PreparedShareItemError in
@@ -413,8 +413,15 @@ public func preparedShareItems(postbox: Postbox, network: Network, to peerId: Pe
         var progresses: [Float] = []
         for item in items {
             switch item {
-            case let .preparing(long):
-                return .preparing(long)
+            case .preparing:
+                // One status stands for all items: any item that shows upload progress makes it the long one.
+                return .preparing(items.contains(where: { item in
+                    if case .preparing(true) = item {
+                        return true
+                    } else {
+                        return false
+                    }
+                }))
             case let .progress(value):
                 progresses.append(value)
             case let .userInteractionRequired(value):
