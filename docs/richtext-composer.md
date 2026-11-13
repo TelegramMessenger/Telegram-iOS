@@ -101,8 +101,8 @@ so quote-bearing content routes onto the rich path even though entities could re
 send-options preview and the attachment-menu rich-editor send — see §5).
 
 **A media caption is never a rich message.** `messages.sendMedia` has no `rich_message`, and Telegram Android offers
-rich blocks only when editing a message that is already rich. Editing a photo's caption into a rich message, with an
-empty text, left the photo with no caption at all (issue #236). So an edit takes `chatComposerEditRoute`: while a media
+rich blocks only when editing a message that is already rich; a media message edited into a rich message, whose text
+is empty, would keep no caption at all. So an edit takes `chatComposerEditRoute`: while a media
 message's caption is edited (`ChatEditInterfaceMessageState.content == .media`) the composer offers no expand button,
 and content only a rich message can carry (a pasted heading or list, an AI result) brings up "Remove Formatting?".
 Its "Save Without Formatting" saves `chatInputContentForMediaCaption(_:)`, which keeps every line of text and drops
