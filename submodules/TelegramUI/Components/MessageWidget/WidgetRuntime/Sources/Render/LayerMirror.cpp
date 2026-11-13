@@ -794,6 +794,8 @@ private:
         frame.run = node.get();
         frame.runContext = context;
         auto& owner = m.m_items[context];
+        // The context's own paint came first (itemInfo), so this finds its entry with its item set: collect() reads a
+        // report's item only through that (Update::collect).
         if (!owner) {
             owner = std::make_unique<ItemInfo>();
         }
