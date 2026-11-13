@@ -1601,9 +1601,8 @@ TelegramCore's, the same on both paths:
   counters plans 3 and 4), in every reachable world: every key's index keeps its invariants
   (`counters_consistent_always`); while no read-all is stored, every id a key's index knows and that is not exempt
   (excused, in flight, read locally) is a member exactly when the server counts it (`counters_agree_always`); a
-  confirmed key with nothing exempt and no read-all stored counts exactly the server's ids (`counters_confirmed_exact`);
-  with ids excused but nothing in flight or read locally, its count is within twice its excused ids of the server's
-  (`counters_budget`; the seeded sessions see it within once, which D5 does not yet prove);
+  confirmed key with nothing exempt and no read-all stored counts exactly the server's ids (`counters_confirmed_exact`;
+  with an id excused it can be wrong while confirmed, Open issues, "confirmed does not yet mean exact");
   and from every reachable world quiescent steps reach a synced world with nothing of the counters' in flight, where
   every key on screen is confirmed and, with nothing excused, counts exactly the server's ids
   (`counters_visible_confirmed`). What they excuse is named in the world's ghost `excused` (Open issues, "two drifts").
@@ -2243,11 +2242,18 @@ Left for the optimization task; each checked in the current code except where ma
   steps and 500 of 150 keep the safety invariant after every step, and `uncovered` never names an id another excuse had
   not named already (an equal count needs a change that offsets the push, itself lost or in flight). Taking them out of
   the model needs the proofs to show it (the D5 and agreement steps that use them); not done.
-- **Unread counters, a pushed change lost while its key stays on screen**: a push without a pts (a reaction, a vote, a
-  channel's read of contents) lost while the session stays unbroken leaves its key wrong and confirmed until the key
-  next comes on screen or a getDifference cycle ends. A channel's own gap (its channel difference) asks nothing again.
-  Nothing on the client bounds it but a time-to-live on confirmation or unconfirming on every such push, each a request
-  cost; the drift log (`MessageCounterDrift`) decides whether either is worth it.
+- **Unread counters, confirmed does not yet mean exact**: the target (the owner, 2026-11-14) is a client that, working
+  as it should, stays in sync by itself, and where it lacks the information to, unconfirms the key and asks again; not
+  a count allowed to be wrong by some bound. Today a key keeps its confirmation through what the counters world excuses
+  (its ghost `excused`, which the client cannot see): a push without a pts (a reaction, a vote, a channel's read of
+  contents) lost while the session stays unbroken, a delete or read of contents by global id of a message never stored
+  (above), a stale push, `uncovered`, `writePage` (above), a read-all's answer clearing ids still in flight. Such a key
+  stays wrong and confirmed while it stays on screen; it is asked again only when it next comes on screen or a
+  getDifference cycle ends, and a channel's own gap (its channel difference) asks nothing again. The world row
+  `wrongWhileConfirmed` (`Model/Tests/CounterWorldTests.lean`) ends confirmed at 2 against the server's 4 with one
+  excused id and nothing in flight. Each excuse needs a signal the client sees that unconfirms the key (the drop itself
+  for an unattributed id; a session reset covers only the pushes lost with a broken session), or, where there is none,
+  a time-to-live on a shown key's confirmation, each a request cost; the next design.
 - **Unread counters, the UI half of "on screen" is checked on the simulator only**: a chat list's context follows its
   node's window (the navigation container and the tab bar remove a covered screen's node; split view keeps the list in
   the window, as it is on screen), a chat's its viewDidAppear and viewDidDisappear. On the simulator a launch asks the
