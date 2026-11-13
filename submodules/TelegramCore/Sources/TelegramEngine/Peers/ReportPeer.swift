@@ -75,6 +75,46 @@ func _internal_reportPeer(account: Account, peerId: PeerId, sourceMessageId: Mes
     } |> switchToLatest
 }
 
+func _internal_reportBotInvitationSpam(account: Account, botPeerId: PeerId) -> Signal<Bool, NoError> {
+    return account.postbox.transaction { transaction -> Api.InputPeer? in
+        guard let bot = transaction.getPeer(botPeerId) as? TelegramUser, bot.botInfo != nil,
+              let cached = transaction.getPeerCachedData(peerId: botPeerId) as? CachedUserData,
+              cached.peerStatusSettings?.botInviterId != nil, cached.peerStatusSettings?.contains(.canReport) == true else {
+            return nil
+        }
+        return apiInputPeer(bot)
+    }
+    |> mapToSignal { inputPeer -> Signal<Bool, NoError> in
+        guard let inputPeer else {
+            return .single(false)
+        }
+        return account.network.request(Api.functions.messages.reportSpam(peer: inputPeer), automaticFloodWait: false, failOnServerErrors: true)
+        |> map { response in
+            if case .boolTrue = response {
+                return true
+            }
+            return false
+        }
+        |> `catch` { _ in .single(false) }
+        |> mapToSignal { accepted -> Signal<Bool, NoError> in
+            guard accepted else {
+                return .single(false)
+            }
+            return account.postbox.transaction { transaction in
+                transaction.updatePeerCachedData(peerIds: [botPeerId], update: { _, current in
+                    guard let current = current as? CachedUserData, var settings = current.peerStatusSettings,
+                          settings.botInviterId != nil else {
+                        return current
+                    }
+                    settings.flags.remove(.canReport)
+                    return current.withUpdatedPeerStatusSettings(settings)
+                })
+                return true
+            }
+        }
+    }
+}
+
 public enum ReportReason: Equatable {
     case spam
     case fake

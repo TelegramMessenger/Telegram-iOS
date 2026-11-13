@@ -334,6 +334,7 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
     case groupCreatorChange(GroupCreatorChange)
     case copyProtectionToggle(previousValue: Bool, newValue: Bool)
     case copyProtectionRequest(hasExpired: Bool, previousValue: Bool, newValue: Bool)
+    case botInvite(inviterId: PeerId)
     case managedBotCreated(botId: PeerId)
     case pollOptionAppended(TelegramMediaPollOption)
     case pollOptionDeleted(TelegramMediaPollOption)
@@ -542,6 +543,12 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
             )
         case 69:
             self = .noPaidMessagesTokenUsed
+        case 71:
+            if let inviterId = decoder.decodeOptionalInt64ForKey("inviterId") {
+                self = .botInvite(inviterId: PeerId(inviterId))
+            } else {
+                self = .unknown
+            }
         case 70:
             if let offer = decoder.decodeCodable(StarGiftOnchainOffer.self, forKey: "offer") {
                 self = .starGiftOnchainOffer(offer)
@@ -1064,6 +1071,9 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
             encoder.encodeBool(hasExpired, forKey: "hasExpired")
             encoder.encodeBool(previousValue, forKey: "previousValue")
             encoder.encodeBool(newValue, forKey: "newValue")
+        case let .botInvite(inviterId):
+            encoder.encodeInt32(71, forKey: "_rawValue")
+            encoder.encodeInt64(inviterId.toInt64(), forKey: "inviterId")
         case let .managedBotCreated(botId):
             encoder.encodeInt32(62, forKey: "_rawValue")
             encoder.encodeInt64(botId.toInt64(), forKey: "botId")
@@ -1177,6 +1187,8 @@ public enum TelegramMediaActionType: PostboxCoding, Equatable {
             return conferenceCall.otherParticipants
         case let .groupCreatorChange(groupCreatorChange):
             return [groupCreatorChange.targetPeerId]
+        case let .botInvite(inviterId):
+            return [inviterId]
         case let .managedBotCreated(botId):
             return [botId]
         case let .communityChanged(communityId):

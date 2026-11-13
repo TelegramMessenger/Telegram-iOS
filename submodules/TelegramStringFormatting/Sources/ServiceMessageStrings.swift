@@ -1852,6 +1852,15 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 } else {
                     attributedString = NSAttributedString(string: strings.Notification_CopyProtection_Request(peerName).string, font: titleFont, textColor: primaryTextColor)
                 }
+            case let .botInvite(inviterId):
+                let inviter = message.peers[inviterId].map { EnginePeer($0).compactDisplayTitle }
+                let text: String
+                if (message.peers[message.id.peerId] as? TelegramUser)?.botInfo != nil {
+                    text = inviter.map { "\($0) invited you to this bot." } ?? "You were invited to this bot." //TODOLANG
+                } else {
+                    text = inviter.map { "\($0) invited this user to the bot." } ?? "This user was invited to the bot." //TODOLANG
+                }
+                attributedString = NSAttributedString(string: text, font: titleFont, textColor: primaryTextColor)
             case let .managedBotCreated(botId):
                 let peerName = message.peers[botId].flatMap { EnginePeer($0) }?.compactDisplayTitle ?? ""
                 let peerIds: [(Int, EnginePeer.Id?)] = [(0, botId)]

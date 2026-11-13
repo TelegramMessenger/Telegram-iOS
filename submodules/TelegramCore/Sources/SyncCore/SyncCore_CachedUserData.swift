@@ -1306,7 +1306,9 @@ public final class CachedUserData: CachedPeerData {
     public let walletCard: WalletCard?
     public let shareTheme: TelegramShareTheme?
 
-    public let peerIds: Set<PeerId>
+    public var peerIds: Set<PeerId> {
+        return Set([self.botManagerId, self.peerStatusSettings?.botInviterId, self.peerStatusSettings?.botOwnerId].compactMap { $0 })
+    }
     public let messageIds: Set<MessageId>
     public let associatedHistoryMessageId: MessageId? = nil
     
@@ -1333,7 +1335,6 @@ public final class CachedUserData: CachedPeerData {
         self.flags = CachedUserFlags()
         self.businessHours = nil
         self.businessLocation = nil
-        self.peerIds = Set()
         self.messageIds = Set()
         self.greetingMessage = nil
         self.awayMessage = nil
@@ -1409,11 +1410,6 @@ public final class CachedUserData: CachedPeerData {
         self.walletCard = walletCard
         self.shareTheme = shareTheme
 
-        var peerIds = Set<PeerId>()
-        if let botManagerId = self.botManagerId {
-            peerIds.insert(botManagerId)
-        }
-        self.peerIds = peerIds
 
         var messageIds = Set<MessageId>()
         if let pinnedMessageId = self.pinnedMessageId {
@@ -1463,7 +1459,6 @@ public final class CachedUserData: CachedPeerData {
         self.wallpaper = decoder.decode(TelegramWallpaperNativeCodable.self, forKey: "wp")?.value
         self.flags = CachedUserFlags(rawValue: decoder.decodeInt32ForKey("fl", orElse: 0))
         
-        self.peerIds = Set<PeerId>()
         
         var messageIds = Set<MessageId>()
         if let pinnedMessageId = self.pinnedMessageId {
