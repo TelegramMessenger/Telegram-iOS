@@ -16,7 +16,6 @@ swift_library(
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/TelegramPresentationData:TelegramPresentationData",
         "//submodules/AccountContext:AccountContext",
-        "//submodules/ShareController:ShareController",
         "//submodules/UndoUI:UndoUI",
     ],
     visibility = [

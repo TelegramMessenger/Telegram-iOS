@@ -147,6 +147,7 @@ final class TextProcessingContentComponent: Component {
         /// The parameters last saved for the chat, or the ones the editor opened with: only a change is saved.
         private var lastAlwaysUseSettings: TextProcessingAlwaysUseSettings?
         private var isAlwaysUseTracking = false
+        private var isAlwaysUseSectionDisplayed = false
         
         private var previewIcon: ComponentView<Empty>?
         private var previewTitle: ComponentView<Empty>?
@@ -370,7 +371,9 @@ final class TextProcessingContentComponent: Component {
         private func alwaysUseParametersUpdated() {
             self.saveAlwaysUseIfChanged()
             if !self.isUpdating {
-                self.state?.updated(transition: .immediate)
+                // The switch appearing or going away resizes the sheet, which must not jump.
+                let isDisplayed = self.currentAlwaysUseSettings() != nil
+                self.state?.updated(transition: isDisplayed != self.isAlwaysUseSectionDisplayed ? .spring(duration: 0.4) : .immediate)
             }
         }
         
@@ -1373,7 +1376,8 @@ final class TextProcessingContentComponent: Component {
                     ))))
                 }
                 let alwaysUseSectionSize = self.alwaysUseSection.update(
-                    transition: transition,
+                    // Laid out at once when it appears, so that only its alpha animates, not its contents growing from zero.
+                    transition: self.isAlwaysUseSectionDisplayed ? transition : .immediate,
                     component: AnyComponent(ListSectionComponent(
                         theme: theme,
                         style: .glass,
@@ -1410,12 +1414,22 @@ final class TextProcessingContentComponent: Component {
                     if alwaysUseSectionView.superview == nil {
                         self.addSubview(alwaysUseSectionView)
                     }
-                    transition.setFrame(view: alwaysUseSectionView, frame: alwaysUseSectionFrame)
+                    if self.isAlwaysUseSectionDisplayed {
+                        transition.setFrame(view: alwaysUseSectionView, frame: alwaysUseSectionFrame)
+                    } else {
+                        // Appears in place: fades in where it lands, instead of sliding from its previous frame.
+                        alwaysUseSectionView.frame = alwaysUseSectionFrame
+                        alwaysUseSectionView.alpha = 0.0
+                    }
                     transition.setAlpha(view: alwaysUseSectionView, alpha: 1.0)
                 }
+                self.isAlwaysUseSectionDisplayed = true
                 contentHeight += alwaysUseSectionSize.height
-            } else if let alwaysUseSectionView = self.alwaysUseSection.view {
-                transition.setAlpha(view: alwaysUseSectionView, alpha: 0.0)
+            } else {
+                self.isAlwaysUseSectionDisplayed = false
+                if let alwaysUseSectionView = self.alwaysUseSection.view {
+                    transition.setAlpha(view: alwaysUseSectionView, alpha: 0.0)
+                }
             }
             
             var actionsSectionItems: [AnyComponentWithIdentity<Empty>] = []

@@ -25,7 +25,6 @@ swift_library(
         "//submodules/TelegramStringFormatting:TelegramStringFormatting",
         "//submodules/PhotoResources:PhotoResources",
         "//submodules/RadialStatusNode:RadialStatusNode",
-        "//submodules/ShareController:ShareController",
         "//submodules/TelegramUI/Components/GlassControls",
         "//submodules/AppBundle:AppBundle",
         "//submodules/LegacyComponents:LegacyComponents",

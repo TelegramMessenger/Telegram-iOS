@@ -4975,9 +4975,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     }
     
     public func makeShareScreen(context: AccountContext, params: ShareControllerParams) -> ViewController {
-        if params.immediateExternalShare {
-            return self.makeShareController(context: context, params: params)
-        }
         func mapSubject(_ subject: ShareControllerSubject) -> (ShareScreenSubject, ShareControllerSubject.MediaParameters?) {
             switch subject {
             case let .url(url): return (.url(url), nil)
@@ -5031,18 +5028,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return ShareScreenHostController(screen: screen, theme: theme)
     }
 
-    public func makeShareController(context: AccountContext, params: ShareControllerParams) -> ViewController {
-        let controller = ShareController(context: context, subject: params.subject, presetText: params.presetText, preferredAction: params.preferredAction, showInChat: params.showInChat, fromForeignApp: params.fromForeignApp, segmentedValues: params.segmentedValues, externalShare: params.externalShare, immediateExternalShare: params.immediateExternalShare, immediatePeerId: params.immediatePeerId, updatedPresentationData: params.updatedPresentationData, forceTheme: params.forceTheme, forcedActionTitle: params.forcedActionTitle, shareAsLink: params.shareAsLink, collectibleItemInfo: params.collectibleItemInfo)
-        controller.actionCompleted = params.actionCompleted
-        controller.dismissed = params.dismissed
-        controller.completed = params.completed
-        controller.enqueued = params.enqueued
-        controller.shareStory = params.shareStory
-        controller.debugAction = params.debugAction
-        controller.onMediaTimestampLinkCopied = params.onMediaTimestampLinkCopied
-        controller.parentNavigationController = params.parentNavigationController
-        controller.canSendInHighQuality = params.canSendInHighQuality
-        return controller
+    public func presentExternalShare(context: AccountContext, subject: ShareControllerSubject, shareAsLink: Bool) {
+        ShareController.presentExternalShare(context: context, subject: subject, shareAsLink: shareAsLink)
     }
     
     public func makeMiniAppListScreenInitialData(context: AccountContext) -> Signal<MiniAppListScreenInitialData, NoError> {

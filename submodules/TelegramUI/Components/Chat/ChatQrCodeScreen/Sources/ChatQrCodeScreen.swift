@@ -38,7 +38,6 @@ import ComponentDisplayAdapters
 import GlassBarButtonComponent
 import SheetComponent
 import BundleIconComponent
-import ShareController
 
 private func closeButtonImage(theme: PresentationTheme) -> UIImage? {
     return generateImage(CGSize(width: 30.0, height: 30.0), contextGenerator: { size, context in
@@ -2721,4 +2720,53 @@ private func renderVideo(context: AccountContext, backgroundImage: UIImage, user
             }
         }
     })
+}
+
+private final class ShareToInstagramActivity: UIActivity {
+    private let context: AccountContext
+    private var activityItems = [Any]()
+
+    init(context: AccountContext) {
+        self.context = context
+
+        super.init()
+    }
+
+    override var activityTitle: String? {
+        return self.context.sharedContext.currentPresentationData.with { $0 }.strings.Share_ShareToInstagramStories
+    }
+
+    override var activityImage: UIImage? {
+        return UIImage(bundleImageName: "Share/Instagram")
+    }
+
+    override var activityType: UIActivity.ActivityType? {
+        return UIActivity.ActivityType(rawValue: "org.telegram.Telegram.ShareToInstagram")
+    }
+
+    override class var activityCategory: UIActivity.Category {
+        return .action
+    }
+
+    override func canPerform(withActivityItems activityItems: [Any]) -> Bool {
+        return self.context.sharedContext.applicationBindings.canOpenUrl("instagram-stories://")
+    }
+
+    override func prepare(withActivityItems activityItems: [Any]) {
+        self.activityItems = activityItems
+    }
+
+    override func perform() {
+        if let url = self.activityItems.first as? URL, let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
+            let pasteboardItems: [[String: Any]]
+            if url.path.hasSuffix(".mp4") {
+                pasteboardItems = [["com.instagram.sharedSticker.backgroundVideo": data]]
+            } else {
+                pasteboardItems = [["com.instagram.sharedSticker.backgroundImage": data]]
+            }
+            UIPasteboard.general.setItems(pasteboardItems, options: [.expirationDate: Date().addingTimeInterval(5 * 60)])
+            self.context.sharedContext.applicationBindings.openUrl("instagram-stories://share")
+        }
+        self.activityDidFinish(true)
+    }
 }

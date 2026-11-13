@@ -7721,6 +7721,7 @@ Sorry for the inconvenience.";
 
 "Share.UploadProgress" = "Uploading • %d%";
 "Share.UploadDone" = "Done";
+"Share.Sending" = "Sending";
 
 "StickerPack.Share" = "Share Stickers";
 "StickerPack.CopyLink" = "Copy Link";

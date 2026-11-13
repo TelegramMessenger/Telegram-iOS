@@ -22,7 +22,6 @@ package_group(
         "//submodules/PassportUI",
         "//submodules/PhotoResources",
         "//submodules/PremiumUI",
-        "//submodules/ShareController",
         "//submodules/ShareItems",
         "//submodules/StatisticsUI",
         "//submodules/StickerResources",

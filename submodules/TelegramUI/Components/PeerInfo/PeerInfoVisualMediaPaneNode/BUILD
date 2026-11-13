@@ -40,7 +40,6 @@ swift_library(
         "//submodules/TelegramUI/Components/EmptyStateIndicatorComponent",
         "//submodules/UIKitRuntimeUtils",
         "//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode",
-        "//submodules/ShareController",
         "//submodules/UndoUI",
         "//submodules/TelegramUI/Components/PlainButtonComponent",
         "//submodules/Components/ComponentDisplayAdapters",

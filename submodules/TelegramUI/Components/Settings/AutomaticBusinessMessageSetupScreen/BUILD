@@ -52,7 +52,6 @@ swift_library(
         "//submodules/TextFormat",
         "//submodules/TelegramUI/Components/TextNodeWithEntities",
         "//submodules/UndoUI",
-        "//submodules/ShareController",
         "//submodules/ContextUI",
         "//submodules/TelegramUI/Components/GlassBarButtonComponent",
     ],

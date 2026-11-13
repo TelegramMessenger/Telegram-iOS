@@ -587,10 +587,14 @@ public final class ShareScreen: ViewControllerComponentContainer {
         if self.loadingNode == nil { self.caption = self.captureCaption?() ?? self.caption }
         self.endEditing()
         let previousNode = self.loadingNode
-        if case let .preparing(long) = status, long, !(self.loadingNode is ShareProlongedLoadingContainerNode) {
-            self.loadingNode = ShareProlongedLoadingContainerNode(theme: data.theme, strings: data.strings, forceNativeAppearance: true, environment: configuration.environment)
-        } else if self.loadingNode == nil {
-            self.loadingNode = ShareLoadingContainerNode(theme: data.theme, forceNativeAppearance: true)
+        // Every send plays the animation; only one that uploads (`.preparing(true)`: photos, videos, larger files)
+        // adds the percentage and the bar. The send's own `.progress` follows text and contacts too, so it says nothing.
+        var displaysProgress = false
+        if case .preparing(true) = status { displaysProgress = true }
+        if let loadingNode = self.loadingNode as? ShareProlongedLoadingContainerNode {
+            if displaysProgress { loadingNode.setDisplaysProgress(true, animated: true) }
+        } else {
+            self.loadingNode = ShareProlongedLoadingContainerNode(theme: data.theme, strings: data.strings, forceNativeAppearance: true, environment: configuration.environment, displaysProgress: displaysProgress)
         }
         let loadingState: ShareLoadingState
         switch status {
@@ -744,8 +748,7 @@ public final class ShareScreen: ViewControllerComponentContainer {
             self.externalShareStarted?()
         }
         if let subject = self.externalShareSubject {
-            let controller = self.context.sharedContext.makeShareController(context: self.context, params: ShareControllerParams(subject: subject, externalShare: true, immediateExternalShare: true, shareAsLink: self.shareAsLink))
-            self.present(controller, in: .window(.root))
+            presentExternalShare(context: self.context, subject: subject, shareAsLink: self.shareAsLink)
         } else if let text = self.effectiveCopyText {
             presentExternalShare(context: self.context, text: text, parentController: self)
         }

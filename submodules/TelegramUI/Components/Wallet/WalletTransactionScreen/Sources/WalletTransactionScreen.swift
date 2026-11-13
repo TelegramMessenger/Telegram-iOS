@@ -2324,8 +2324,7 @@ private final class WalletTransactionContentComponent: Component {
                     context: component.context,
                     params: ShareControllerParams(
                         subject: .text(text.string),
-                        externalShare: true,
-                        immediateExternalShare: false
+                        externalShare: true
                     )
                 )
                 controller.present(shareController, in: .window(.root))

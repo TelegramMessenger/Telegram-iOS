@@ -539,7 +539,8 @@ final class TextProcessingTranslateContentComponent: Component {
                 fromTextMeasurementString = from
                 toTextMeasurementString = to
             } else if case let .stylize(isComposeWithAI) = component.mode, !isComposeWithAI, component.appliedPrompt == nil {
-                toText = component.externalState.result?.text ?? component.inputText
+                // While a result is being produced the text is nil, which shows the loading shimmer, not the original.
+                toText = component.externalState.result?.text ?? (component.externalState.isProcessing ? nil : component.inputText)
             }
             
             if case let .stylize(isComposeWithAI) = component.mode, !isComposeWithAI {

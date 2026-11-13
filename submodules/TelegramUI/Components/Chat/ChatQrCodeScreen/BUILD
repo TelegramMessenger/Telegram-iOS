@@ -32,7 +32,6 @@ swift_library(
         "//submodules/WallpaperBackgroundNode",
         "//submodules/QrCode",
         "//submodules/AvatarNode",
-        "//submodules/ShareController",
         "//submodules/TelegramStringFormatting",
         "//submodules/PhotoResources",
         "//submodules/TextFormat",
