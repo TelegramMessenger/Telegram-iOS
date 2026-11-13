@@ -76,7 +76,9 @@ holes (id ranges of unknown membership) and `MessageCounterStats` (count, known 
   that turns out to be a member leaves the count and unconfirms it (unless an answer listed it); an unknown id that is
   not a member, or is deleted, is recorded and unconfirms the count only while the holes still hold counted members
   (`count > knownMembers`). An unknown id deleted with nothing uncounted still writes the stats as they are: the version
-  moves, so an answer taken before the delete (which counted the id) is raced, not confirmed one above the server. An
+  moves, so an answer taken before the delete (which counted the id) is raced, not confirmed one above the server. So
+  does an unknown id recorded as a non-member, though the count stays: an answer in flight may have counted it (the
+  counters world tests' `readBeforeCommit*`), so the version never moves only on changes of the count. An
   update that leaves a message's kind as it was never makes a known non-member of it a member (`setMembership`'s
   `wasMember`): the server said it is none since, and an unseen attribute can be stale (a read elsewhere never told)
   where a seen one cannot.

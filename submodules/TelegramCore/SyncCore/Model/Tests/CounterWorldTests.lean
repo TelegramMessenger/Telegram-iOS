@@ -409,4 +409,31 @@ def ends := (List.range 300).map fun s => ended (s + 1) 60
 #guard 10 * (ends.foldl (fun a w => a + (w.chats.filter w.exactChatB).length) 0) ≥ 6 * (3 * ends.length)
 #guard (ends.filter (·.uncoveredHits > 0)).length ≤ 15
 
+/-- Quiescent moves until a request is out, none answered. -/
+def quiesceUntilRequest (fuel : Nat) (w : CounterWorld) : CounterWorld :=
+  match fuel with
+  | 0 => w
+  | n + 1 =>
+    if !w.requests.isEmpty then w
+    else match (w.quiescentMoves.filter fun c => match c with | .answer _ => false | _ => true).findSome? w.move with
+      | some w' => quiesceUntilRequest n w'
+      | none => w
+
+-- Recording a non-member inside a hole moves the version, though the count stays (the reason the version cannot move
+-- only on changes of the count): a confirmed key (count 2 over its hole, the server's 10 and 20 unknown to it) learns a
+-- mention 25 and is asked again; the server answers 3, then 10 is read elsewhere and its push applied before the
+-- commit. The version moved, so the commit is raced and the key asked again, ending at the server's 2. Had the record
+-- kept the version, the commit would leave it confirmed at 3 (the answers' snapshots, `ctInvB`, fail from the push on);
+-- the seeded sessions above do not reach this order.
+def readBeforeCommitAsked := quiesceUntilRequest 40 (go shown [.member ck 25 true, .push 0])
+#guard readBeforeCommitAsked.requests.length == 1
+def readBeforeCommitAnswered := go readBeforeCommitAsked [.answer 0]
+def readBeforeCommitRead := go readBeforeCommitAnswered [.seen ck 10 true, .push 0]
+#guard (indexOf readBeforeCommitRead ck).nonMembers == [10] && (indexOf readBeforeCommitRead ck).count == 2
+#guard (indexOf readBeforeCommitAnswered ck).version < (indexOf readBeforeCommitRead ck).version
+#guard holds readBeforeCommitRead
+def readBeforeCommitEnded := quiesceHolds 100 readBeforeCommitRead
+#guard readBeforeCommitEnded.1 && (chatOf readBeforeCommitEnded.2 ck).server == [20, 25]
+#guard (indexOf readBeforeCommitEnded.2 ck).count == 2 && (indexOf readBeforeCommitEnded.2 ck).confirmed
+
 end Model.Tests.CounterWorldTests
