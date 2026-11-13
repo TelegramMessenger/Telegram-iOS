@@ -22,7 +22,6 @@ import LegacyComponents
 import LegacyMediaPickerUI
 import LegacyCamera
 import ChatMediaSend
-import ShareController
 import AvatarNode
 import LocalMediaResources
 import ImageCompression

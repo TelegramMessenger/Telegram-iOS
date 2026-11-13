@@ -10,7 +10,6 @@ import ItemListUI
 import PresentationDataUtils
 import TelegramStringFormatting
 import AccountContext
-import ShareController
 import AlertUI
 import PresentationDataUtils
 import PhotoResources

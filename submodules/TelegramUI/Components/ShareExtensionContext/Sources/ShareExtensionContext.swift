@@ -1370,3 +1370,23 @@ private func attemptChatImport(
         })
     })
 }
+
+private final class ShareControllerSwitchableAccount: Equatable {
+    let account: ShareControllerAccountContext
+    let peer: EnginePeer
+
+    init(account: ShareControllerAccountContext, peer: EnginePeer) {
+        self.account = account
+        self.peer = peer
+    }
+
+    static func ==(lhs: ShareControllerSwitchableAccount, rhs: ShareControllerSwitchableAccount) -> Bool {
+        if lhs.account !== rhs.account {
+            return false
+        }
+        if lhs.peer != rhs.peer {
+            return false
+        }
+        return true
+    }
+}

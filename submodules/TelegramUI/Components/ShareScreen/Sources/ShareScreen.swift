@@ -748,8 +748,7 @@ public final class ShareScreen: ViewControllerComponentContainer {
             self.externalShareStarted?()
         }
         if let subject = self.externalShareSubject {
-            let controller = self.context.sharedContext.makeShareController(context: self.context, params: ShareControllerParams(subject: subject, externalShare: true, immediateExternalShare: true, shareAsLink: self.shareAsLink))
-            self.present(controller, in: .window(.root))
+            presentExternalShare(context: self.context, subject: subject, shareAsLink: self.shareAsLink)
         } else if let text = self.effectiveCopyText {
             presentExternalShare(context: self.context, text: text, parentController: self)
         }

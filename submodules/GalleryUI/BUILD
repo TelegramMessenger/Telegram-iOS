@@ -23,7 +23,6 @@ swift_library(
         "//submodules/WebsiteType:WebsiteType",
         "//submodules/ScreenCaptureDetection:ScreenCaptureDetection",
         "//submodules/OpenInExternalAppUI:OpenInExternalAppUI",
-        "//submodules/ShareController:ShareController",
         "//submodules/SwipeToDismissGesture:SwipeToDismissGesture",
         "//submodules/CheckNode:CheckNode",
         "//submodules/AppBundle:AppBundle",

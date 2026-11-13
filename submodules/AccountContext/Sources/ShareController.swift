@@ -165,7 +165,6 @@ public final class ShareControllerParams {
     public let fromForeignApp: Bool
     public let segmentedValues: [ShareControllerSegmentedValue]?
     public let externalShare: Bool
-    public let immediateExternalShare: Bool
     public let immediatePeerId: EnginePeer.Id?
     public let updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?
     public let forceTheme: PresentationTheme?
@@ -193,7 +192,6 @@ public final class ShareControllerParams {
         fromForeignApp: Bool = false,
         segmentedValues: [ShareControllerSegmentedValue]? = nil,
         externalShare: Bool = true,
-        immediateExternalShare: Bool = false,
         immediatePeerId: EnginePeer.Id? = nil,
         updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil,
         forceTheme: PresentationTheme? = nil,
@@ -218,7 +216,6 @@ public final class ShareControllerParams {
         self.fromForeignApp = fromForeignApp
         self.segmentedValues = segmentedValues
         self.externalShare = externalShare
-        self.immediateExternalShare = immediateExternalShare
         self.immediatePeerId = immediatePeerId
         self.updatedPresentationData = updatedPresentationData
         self.forceTheme = forceTheme

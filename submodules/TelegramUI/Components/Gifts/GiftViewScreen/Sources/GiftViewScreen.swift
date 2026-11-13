@@ -873,8 +873,7 @@ private final class GiftViewSheetContent: CombinedComponent {
                     context: self.context,
                     params: ShareControllerParams(
                         subject: .text(text.string),
-                        externalShare: true,
-                        immediateExternalShare: false
+                        externalShare: true
                     )
                 )
                 controller.present(shareController, in: .window(.root))

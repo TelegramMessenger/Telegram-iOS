@@ -10,7 +10,6 @@ import ItemListUI
 import PresentationDataUtils
 import OverlayStatusController
 import AccountContext
-import ShareController
 import AlertUI
 import PresentationDataUtils
 import TelegramNotices

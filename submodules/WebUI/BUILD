@@ -39,7 +39,6 @@ swift_library(
         "//submodules/OpenInExternalAppUI",
         "//submodules/ComponentFlow",
         "//submodules/TelegramUI/Components/EmojiStatusComponent",
-        "//submodules/ShareController",
         "//submodules/UndoUI",
         "//submodules/OverlayStatusController",
         "//submodules/TelegramUIPreferences",

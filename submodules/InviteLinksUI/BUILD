@@ -31,7 +31,6 @@ swift_library(
         "//submodules/MergeLists:MergeLists",
         "//submodules/TextFormat:TextFormat",
         "//submodules/LegacyUI:LegacyUI",
-        "//submodules/ShareController:ShareController",
         "//submodules/ContactsPeerItem:ContactsPeerItem",
         "//submodules/ActivityIndicator:ActivityIndicator",
         "//submodules/TelegramPermissionsUI:TelegramPermissionsUI",

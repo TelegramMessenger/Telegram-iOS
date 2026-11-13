@@ -615,8 +615,8 @@ extension HarnessSharedAccountContext {
     public func makeContentReportScreen(context: AccountContext, subject: ReportContentSubject, forceDark: Bool, present: @escaping (ViewController) -> Void, completion: @escaping () -> Void, requestSelectMessages: ((String, Data, String?) -> Void)?) {
         fatalError("harness: SharedAccountContext.makeContentReportScreen is not provided")
     }
-    public func makeShareController(context: AccountContext, params: ShareControllerParams) -> ViewController {
-        fatalError("harness: SharedAccountContext.makeShareController is not provided")
+    public func presentExternalShare(context: AccountContext, subject: ShareControllerSubject, shareAsLink: Bool) {
+        fatalError("harness: SharedAccountContext.presentExternalShare is not provided")
     }
     public func makeShareScreen(context: AccountContext, params: ShareControllerParams) -> ViewController {
         fatalError("harness: SharedAccountContext.makeShareScreen is not provided")
