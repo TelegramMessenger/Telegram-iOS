@@ -738,8 +738,10 @@ public final class WalletTransactionItemComponent: Component {
             switch onchainGiftAction {
             case .buy, .delist:
                 collectibleDirection = .incoming
-            case .list:
+            case .list, .changePrice(oldPrice: nil, newPrice: _):
                 collectibleDirection = .outgoing
+            case .changePrice:
+                collectibleDirection = .unknown
             case .offer, nil:
                 collectibleDirection = displayedDirection
             }
@@ -831,8 +833,10 @@ public final class WalletTransactionItemComponent: Component {
                 switch onchainGiftAction {
                 case .buy:
                     avatarPeer = .transaction(.exchange)
-                case .list:
+                case .list, .changePrice(oldPrice: nil, newPrice: _):
                     avatarPeer = .transaction(.outgoing)
+                case .changePrice:
+                    break
                 case .delist:
                     avatarPeer = .transaction(.incoming)
                 case .offer, nil:
@@ -851,6 +855,14 @@ public final class WalletTransactionItemComponent: Component {
                     collectibleActionText = component.strings.Wallet_Transaction_CollectiblePurchased
                 case .list:
                     collectibleActionText = component.strings.Wallet_Transaction_CollectiblePutOnSale
+                case let .changePrice(oldPrice, newPrice):
+                    let newValue = formatTonAmountText(newPrice, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: nil)
+                    if let oldPrice {
+                        let oldValue = formatTonAmountText(oldPrice, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: nil)
+                        collectibleActionText = "Repriced from \(oldValue) to \(newValue) Gram" //TODOLANG
+                    } else {
+                        collectibleActionText = "Put on sale for \(newValue) Gram" //TODOLANG
+                    }
                 case .delist:
                     collectibleActionText = component.strings.Wallet_Transaction_CollectibleRemovedFromSale
                 case .offer:
@@ -1149,7 +1161,12 @@ public final class WalletTransactionItemComponent: Component {
             )
 
             let amountSpacing: CGFloat = 1.0
-            let displaysAmount = !isDeployContract
+            let displaysAmount: Bool
+            if case .changePrice(oldPrice: .some(_), newPrice: _) = onchainGiftAction {
+                displaysAmount = false
+            } else {
+                displaysAmount = !isDeployContract
+            }
 
             // A purchase moves both the gift and the Grams: the price goes on a second line under "+1 item".
             var secondaryAmountContentSize: CGSize?

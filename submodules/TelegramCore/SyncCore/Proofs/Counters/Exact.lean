@@ -1887,12 +1887,18 @@ theorem IdxMap.comp {f g : CounterIndex → CounterIndex} (hf : IdxMap f) (hg : 
     · right; omega
     · right; omega
 
-/-- A kept-out push's step (`CtChat.keptStep`): a `seen` push's, the version moved, unconfirmed. -/
+/-- A kept-out push's step (`CtChat.keptStep`): unconfirmed, the version moved, then a `seen` push's. -/
 theorem idxMap_keptStep (p : CtPush) : IdxMap (CtChat.keptStep p) :=
-  ((idxMap_pushIdx { p with kind := .seen }).comp idxMap_touch).comp idxMap_setConfirmedFalse
+  (idxMap_setConfirmedFalse.comp idxMap_touch).comp (idxMap_pushIdx { p with kind := .seen })
+
+/-- A membership taken by an unconfirmed index leaves it unconfirmed. -/
+theorem setMember_unconfirmed {i : CounterIndex} (h : i.confirmed = false) (id : Nat) (b : Bool) :
+    (i.setMember id b).confirmed = false := by
+  unfold CounterIndex.setMember CounterIndex.setMemberWith
+  split <;> (try split) <;> first | exact h | (rw [(CounterIndex.write_facts _ _ _ _ _).2.1]; simp [h])
 
 theorem keptStep_confirmed (p : CtPush) (i : CounterIndex) : (CtChat.keptStep p i).confirmed = false :=
-  (CounterIndex.write_facts _ _ false false false).2.1
+  setMember_unconfirmed (by unfold CounterIndex.touch; exact (CounterIndex.write_facts _ _ false false false).2.1) _ _
 
 /-- A push's index step at `c`: a kept-out push's (`CtChat.keptStep`), otherwise its kind's (`pushIdx`). -/
 def pStep (c : CtChat) (p : CtPush) : CounterIndex → CounterIndex :=
@@ -2560,7 +2566,30 @@ theorem CountInv.resetKey {w : CounterWorld} (h : CountInv w) (hb : CtBase w) (h
     (resetKey_chats w k) (fun q hq _ => hq) (fun a ha => Or.inl ha) (fun c hc _ => ?_)
   exact rkF_step w.seq (h.count c hc) (h.shape c hc) (hok c hc) (hb.server c hc) (RAVer.at hraV hc) rfl
 
-/-- The account reset's or a first launch's write: each listed chat key reset. -/
+/-- A key unconfirmed (`CounterWorld.unconfirmKey`: the account reset's write of a key it does not list), as
+`changeChat` writes it: the confirmation dropped, more excused only by what the write uncovers. -/
+def ucF (w : CounterWorld) (c : CtChat) : CtChat :=
+  { c.withIndex (·.setConfirmed false) with
+    excused := excuseAll (c.withIndex (·.setConfirmed false)).excused (w.uncovered c (c.withIndex (·.setConfirmed false))) }
+
+theorem unconfirmKey_chats (w : CounterWorld) (k : Key) : (w.unconfirmKey k).chats = (w.update k (ucF w)).chats := rfl
+
+theorem ucF_grow (w : CounterWorld) (c : CtChat) : c.IdxGrow (ucF w c) :=
+  fun i hi => CtChat.IdxGrow.withIndex c (fun i => CounterIndex.ver_setConfirmed i _) i hi
+
+theorem CountInv.unconfirmKey {w : CounterWorld} (h : CountInv w) (hb : CtBase w) (hraV : RAVer w) (hverOk : w.VerOk)
+    (k : Key) : CountInv (w.unconfirmKey k) := by
+  refine CountInv.update (F := ucF w) h (fun c hc => (hb.server c hc).1) hverOk k (fun _ => rfl)
+    (unconfirmKey_chats w k) (fun q hq _ => hq) (fun a ha => Or.inl ha) (fun c hc _ => ?_)
+  have hidx : (ucF w c).index = c.index.map (·.setConfirmed false) := rfl
+  refine ⟨fun j hj hc' _ => ?_, shape_setConfirmed (h.shape c hc) false hidx rfl
+    (excuseAll_nodup (h.shape c hc).exNodup) (fun h => by cases h) (RAVer.at hraV hc), holeStep_setConfirmed false hidx⟩
+  rw [hidx] at hj
+  obtain ⟨i, _, rfl⟩ := Option.map_eq_some_iff.mp hj
+  have hcf : (i.setConfirmed false).confirmed = false := (CounterIndex.write_facts i i.count false false false).2.1
+  rw [hcf] at hc'; cases hc'
+
+/-- The account reset's or a first launch's write: each listed chat key reset, every other unconfirmed. -/
 theorem CountInv.resetListed {w : CounterWorld} (h : CountInv w) (hb : CtBase w) (hok : CtChatsOk w.chats)
     (hraV : RAVer w) (hverOk : w.VerOk) (peers : List PeerId) : CountInv (w.resetListed peers) := by
   unfold CounterWorld.resetListed
@@ -2572,7 +2601,9 @@ theorem CountInv.resetListed {w : CounterWorld} (h : CountInv w) (hb : CtBase w)
       raVer_update hra _ (resetKey_chats acc _) (rkF_readAll acc acc.seq) (rkF_grow acc acc.seq),
       verOk_update hvo _ (rkF_key acc acc.seq) (resetKey_chats acc _) (rkF_grow acc acc.seq)
         (fun a ha => Or.inl ha)⟩
-  · exact ⟨ha, hba, hoka, hra, hvo⟩
+  · exact ⟨ha.unconfirmKey hba hra hvo _, hba.unconfirmKey _, CounterWorld.unconfirmKey_ok hoka _,
+      raVer_update hra _ (unconfirmKey_chats acc _) (fun _ => rfl) (ucF_grow acc),
+      verOk_update (F := ucF acc) hvo _ (fun _ => rfl) (unconfirmKey_chats acc _) (ucF_grow acc) (fun a ha => Or.inl ha)⟩
 
 /-! ### Commits of a fill and a read-all -/
 
@@ -3134,5 +3165,130 @@ theorem counters_confirmed_exact {w : UWorld} (h : UReachable w) : ∀ c ∈ w.c
   refine count_exact_of_no_errors (hok c hc i hi) (hb.server c hc)
     (fun id hk hne => hag c hc i hi hex.2.2.2 id hk hne) hex hU hcand hcount ?_
   rw [hex.1] at hbud; simpa using hbud
+
+/-! ### The budget (unread counters batch 7) -/
+
+theorem ex_len_split (l : List Nat) (p : Nat → Bool) :
+    l.length = (l.filter p).length + (l.filter (fun x => !p x)).length := by
+  induction l with
+  | nil => rfl
+  | cons a t ih =>
+    simp only [List.filter_cons]
+    cases h : p a <;> simp [h] <;> omega
+
+/-- D5 bounds a confirmed key's count by its excused ids: with nothing in flight and nothing read locally, the count
+and the server's differ by at most twice the excused ids (each pays for one error of another id in D5, and may be off
+itself). -/
+theorem count_within_budget {w : CounterWorld} {c : CtChat} {i : CounterIndex} (hinv : i.Inv) (hso : c.ServerOk)
+    (hag : ∀ id, i.known id = true → ¬ w.exempt c id → (id ∈ i.members ↔ id ∈ c.server))
+    (hfl : w.inFlight c.key = []) (hpr : c.pendingReads = []) (hexn : c.excused.Nodup)
+    {U : List Nat} {e : Nat} (hU : U.Nodup) (hcand : ∀ x ∈ U, c.Cand i x ∧ x ∉ c.pendingReads)
+    (hcount : i.count = i.members.length + U.length + e)
+    (herr : c.errs w i U + e + (U.filter i.known).length ≤ c.excused.length) :
+    i.count ≤ c.server.length + 2 * c.excused.length ∧ c.server.length ≤ i.count + 2 * c.excused.length := by
+  have hexB : ∀ x, w.exemptB c x = c.excused.contains x := by
+    intro x; unfold CounterWorld.exemptB; rw [hfl, hpr]; simp
+  have hexP : ∀ x, w.exempt c x → x ∈ c.excused := by
+    intro x h
+    rcases h with h | h | h
+    · exact h
+    · rw [hfl] at h; cases h
+    · rw [hpr] at h; cases h
+  have hMnd : i.members.Nodup := hinv.2.2.1.imp Nat.ne_of_lt
+  have hSnd : c.server.Nodup := hso.1
+  have hdisj : ∀ x ∈ i.members, x ∉ U := fun x hx hu => (hcand x hu).1.2 hx
+  -- errs, split
+  have herrs : c.errs w i U =
+      (U.filter fun x => !w.exemptB c x && !c.server.contains x).length +
+        (c.server.filter fun x => !i.known x && !w.exemptB c x && !U.contains x).length := rfl
+  constructor
+  · -- the count above the server's
+    let A := i.members.filter (fun x => c.server.contains x)
+    let B := i.members.filter (fun x => !c.server.contains x)
+    let C := U.filter (fun x => c.server.contains x)
+    let D1 := U.filter (fun x => !c.server.contains x && c.excused.contains x)
+    let D2 := U.filter (fun x => !c.server.contains x && !c.excused.contains x)
+    have hM : i.members.length = A.length + B.length := ex_len_split _ _
+    have hU2 : U.length = C.length + (U.filter (fun x => !c.server.contains x)).length := ex_len_split _ _
+    have hD : (U.filter (fun x => !c.server.contains x)).length = D1.length + D2.length := by
+      rw [ex_len_split (U.filter (fun x => !c.server.contains x)) (fun x => c.excused.contains x),
+        List.filter_filter, List.filter_filter]
+      simp only [D1, D2, Bool.and_comm]
+    have hAC : A.length + C.length ≤ c.server.length := by
+      have hnd : (A ++ C).Nodup := by
+        rw [List.nodup_append]
+        refine ⟨hMnd.filter _, hU.filter _, fun x hx y hy hxy => ?_⟩
+        subst hxy
+        exact hdisj x (List.mem_filter.mp hx).1 (List.mem_filter.mp hy).1
+      have := ex_length_le_of_subset hnd (m := c.server) (fun x hx => by
+        rcases List.mem_append.mp hx with h | h <;> simpa using (List.mem_filter.mp h).2)
+      simpa using this
+    have hBD : B.length + D1.length ≤ c.excused.length := by
+      have hnd : (B ++ D1).Nodup := by
+        rw [List.nodup_append]
+        refine ⟨hMnd.filter _, hU.filter _, fun x hx y hy hxy => ?_⟩
+        subst hxy
+        exact hdisj x (List.mem_filter.mp hx).1 (List.mem_filter.mp hy).1
+      have := ex_length_le_of_subset hnd (m := c.excused) (fun x hx => by
+        rcases List.mem_append.mp hx with h | h
+        · obtain ⟨hm, hs⟩ := List.mem_filter.mp h
+          by_cases hE : x ∈ c.excused
+          · exact hE
+          · have hns : x ∉ c.server := by simpa using hs
+            exact absurd ((hag x (CounterIndex.known_of_mem hm) (fun hx' => hE (hexP x hx'))).mp hm) hns
+        · obtain ⟨_, hs⟩ := List.mem_filter.mp h
+          simp only [Bool.and_eq_true] at hs
+          simpa using hs.2)
+      simpa using this
+    have hD2 : D2.length ≤ (U.filter fun x => !w.exemptB c x && !c.server.contains x).length :=
+      ex_filter_length_le (fun x _ hx => by
+        have h' : x ∉ c.server ∧ x ∉ c.excused := by simpa using hx
+        rw [hexB x]
+        simp [h'.1, h'.2])
+    omega
+  · -- the server's above the count
+    let S1 := c.server.filter (fun x => i.members.contains x || U.contains x)
+    let S2 := c.server.filter (fun x => !(i.members.contains x || U.contains x))
+    have hS : c.server.length = S1.length + S2.length := ex_len_split _ _
+    have hS1 : S1.length ≤ i.members.length + U.length := by
+      have := ex_length_le_of_subset (l := S1) (hSnd.filter _) (m := i.members ++ U) (fun x hx => by
+        obtain ⟨_, h⟩ := List.mem_filter.mp hx
+        have h' : x ∈ i.members ∨ x ∈ U := by simpa using h
+        rcases h' with h' | h'
+        · exact List.mem_append_left _ h'
+        · exact List.mem_append_right _ h')
+      simpa using this
+    have hS2 : S2.length = (S2.filter (fun x => c.excused.contains x)).length +
+        (S2.filter (fun x => !c.excused.contains x)).length := ex_len_split _ _
+    have hS2a : (S2.filter (fun x => c.excused.contains x)).length ≤ c.excused.length :=
+      ex_length_le_of_subset ((hSnd.filter _).filter _) (fun x hx => by
+        simpa using (List.mem_filter.mp hx).2)
+    have hS2b : (S2.filter (fun x => !c.excused.contains x)).length ≤
+        (c.server.filter fun x => !i.known x && !w.exemptB c x && !U.contains x).length := by
+      rw [List.filter_filter]
+      refine ex_filter_length_le (fun x hx h => ?_)
+      have h' : x ∉ c.excused ∧ x ∉ i.members ∧ x ∉ U := by simpa using h
+      have hk : i.known x = false := by
+        cases hk : i.known x
+        · rfl
+        · exact absurd ((hag x hk (fun hx' => h'.1 (hexP x hx'))).mpr hx) h'.2.1
+      rw [hexB x]
+      simp [hk, h'.1, h'.2.2]
+    omega
+
+/-- The budget: in every reachable world, a confirmed key with no read-all stored, nothing in flight and nothing read
+locally counts within twice its excused ids of the server's count. The seeded sessions see it within once (batch 7's
+measure); the tight bound needs D5 to charge an excused id's own disagreement as well. -/
+theorem counters_budget {w : UWorld} (h : UReachable w) : ∀ c ∈ w.ct.chats, ∀ i, c.index = some i →
+    i.confirmed = true → c.readAll = none → w.ct.inFlight c.key = [] → c.pendingReads = [] →
+    i.count ≤ c.server.length + 2 * c.excused.length ∧ c.server.length ≤ i.count + 2 * c.excused.length := by
+  intro c hc i hi hconf hra hfl hpr
+  obtain ⟨U, e, hU, hcand, hcount, hbud⟩ := ctCount_always h c hc i hi hconf hra
+  have hb := ctBase_always h
+  have hag := ctAgree_always h
+  have hok := (uInv_always h).chats
+  exact count_within_budget (hok c hc i hi) (hb.server c hc)
+    (fun id hk hne => hag c hc i hi hra id hk hne) hfl hpr ((ctCountInv_always h).shape c hc).exNodup
+    hU hcand hcount hbud
 
 end Model

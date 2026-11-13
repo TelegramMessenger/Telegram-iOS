@@ -210,10 +210,11 @@ def Inv.b (i : CounterIndex) : Bool := decide i.Inv
 
 def holeText (h : Nat × Nat) : String := s!"{h.1}-{h.2}"
 
-/-- The canonical text the differential compares. -/
+/-- The canonical text the differential compares; the version too, since a race guard reads it (plan 4's two races were
+a version one side moved and the other kept). -/
 def canonical (i : CounterIndex) : String :=
   s!"count={i.count} known={i.members.length} lowest={(i.lowest.map toString).getD "-"} confirmed={i.confirmed} " ++
-    s!"members={i.members} holes={i.holes.map holeText}"
+    s!"members={i.members} holes={i.holes.map holeText} version={i.version}"
 
 end CounterIndex
 

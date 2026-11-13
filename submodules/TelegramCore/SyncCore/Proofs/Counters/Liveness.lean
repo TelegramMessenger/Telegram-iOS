@@ -1285,12 +1285,15 @@ theorem keys_event (w : CounterWorld) (k : Key) (id : Nat) (kind : PushKind) (d 
 theorem keys_resetKey (w : CounterWorld) (k : Key) : (w.resetKey k).chats.map (·.key) = w.chats.map (·.key) :=
   keys_changeChat w k (fun c => writeAnswer_key ..)
 
+theorem keys_unconfirmKey (w : CounterWorld) (k : Key) : (w.unconfirmKey k).chats.map (·.key) = w.chats.map (·.key) :=
+  keys_changeChat w k (fun _ => rfl)
+
 theorem keys_resetListed (w : CounterWorld) (peers : List PeerId) :
     (w.resetListed peers).chats.map (·.key) = w.chats.map (·.key) := by
   unfold CounterWorld.resetListed
   suffices key : ∀ (l : List CtChat) (acc : CounterWorld),
       (l.foldl (fun acc c => if c.key.thread.isNone && (c.chat.map peers.contains).getD false then acc.resetKey c.key
-        else acc) acc).chats.map (·.key) = acc.chats.map (·.key) from key _ _
+        else acc.unconfirmKey c.key) acc).chats.map (·.key) = acc.chats.map (·.key) from key _ _
   intro l
   induction l with
   | nil => intro acc; rfl
@@ -1300,7 +1303,7 @@ theorem keys_resetListed (w : CounterWorld) (peers : List PeerId) :
     rw [ih]
     split
     · exact keys_resetKey ..
-    · rfl
+    · exact keys_unconfirmKey ..
 
 theorem keys_launched (w : CounterWorld) : w.launched.chats = w.chats := CounterWorld.launched_chats w
 
@@ -1557,7 +1560,7 @@ theorem resetListed_visible (w : CounterWorld) (peers : List PeerId) : (w.resetL
   unfold CounterWorld.resetListed
   suffices key : ∀ (l : List CtChat) (acc : CounterWorld),
       (l.foldl (fun acc c => if c.key.thread.isNone && (c.chat.map peers.contains).getD false then acc.resetKey c.key
-        else acc) acc).visible = acc.visible from key _ _
+        else acc.unconfirmKey c.key) acc).visible = acc.visible from key _ _
   intro l
   induction l with
   | nil => intro acc; rfl
@@ -1567,7 +1570,7 @@ theorem resetListed_visible (w : CounterWorld) (peers : List PeerId) : (w.resetL
     rw [ih]
     split
     · exact (keeps_changeChat _ _ _).visible
-    · rfl
+    · exact (keeps_unconfirmKey _ _).1.visible
 
 theorem afterMain_vis (w : CounterWorld) (m : World) (c : Choice) (ih : ∀ k ∈ w.visible, k ∈ w.chats.map (·.key)) :
     ∀ k ∈ (w.afterMain m c).visible, k ∈ (w.afterMain m c).chats.map (·.key) := by

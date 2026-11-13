@@ -117,6 +117,19 @@ final class MessageCounterStatsTable: Table {
         return keys
     }
 
+    /// Every key that has stats, of every peer.
+    func allKeys() -> Set<MessageCounterKey> {
+        var keys = Set<MessageCounterKey>()
+        self.valueBox.scan(self.table, keys: { key in
+            keys.insert(readCounterKey(key))
+            return true
+        })
+        for key in self.updatedKeys where self.cached[key]?.stats != nil {
+            keys.insert(key)
+        }
+        return keys
+    }
+
     override func clearMemoryCache() {
         self.cached.removeAll()
         self.keysByPeer.removeAll()
@@ -402,6 +415,16 @@ final class MessageCountersIndex {
             return
         }
         self.write(key, count: stats.count, knownMembers: stats.knownMembers, lowest: stats.lowest, confirmed: confirmed, changesMembership: false)
+    }
+
+    /// Every confirmed key but `keys` unconfirmed (an account reset's, which wrote `keys` and skipped a gap's updates of
+    /// the rest); the versions stay, as for any confirmation alone.
+    func unconfirmAll(except keys: Set<MessageCounterKey>) {
+        for key in self.statsTable.allKeys() where !keys.contains(key) {
+            if let stats = self.statsTable.get(key), stats.confirmed {
+                self.setConfirmed(key, false)
+            }
+        }
     }
 
     /// `wasMember`: an update's previous stored version was a member of the key's kind. Such an update never makes a

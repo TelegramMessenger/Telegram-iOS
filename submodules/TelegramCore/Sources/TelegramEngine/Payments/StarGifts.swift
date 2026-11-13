@@ -813,8 +813,16 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
         public let minOfferNanotons: Int64?
         public let resaleFeeBasisPoints: Int32?
 
+        public var usesOnchainSale: Bool {
+            return self.flags.contains(.isOnchainSale)
+        }
+
         public var isListedOnchain: Bool {
-            return !self.flags.intersection([.isOnchainSale, .isFixedSale]).isEmpty
+            return self.usesOnchainSale && self.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true
+        }
+
+        public var canChangeOnchainSalePrice: Bool {
+            return self.isListedOnchain && self.flags.contains(.isFixedSale)
         }
         public let craftChancePermille: Int32?
         
@@ -1391,7 +1399,7 @@ extension StarGift {
             if (apiFlags & (1 << 17)) != 0 {
                 flags.insert(.isOnchainSale)
             }
-            if (apiFlags & (1 << 19)) != 0 {
+            if flags.contains(.isOnchainSale), (apiFlags & (1 << 19)) != 0 {
                 flags.insert(.isFixedSale)
             }
             var peerCollectibleColor: PeerCollectibleColor?
@@ -4379,7 +4387,7 @@ private final class ResaleGiftsContextImpl {
         self.account = account
         self.giftId = giftId
         self.forCrafting = forCrafting
-        self.currencyFilter = ResaleGiftsContext.CurrencyFilter(rawValue: currencyFilter.requestFlags(forCrafting: forCrafting))
+        self.currencyFilter = currencyFilter.supported(forCrafting: forCrafting)
         
         self.loadMore()
     }
@@ -4405,8 +4413,17 @@ private final class ResaleGiftsContextImpl {
         let filterAttributes = self.filterAttributes
         let currentAttributesHash = self.attributesHash
         
+        if currencyFilter.contains(.noListings) {
+            self.disposable.set(nil)
+            self.gifts = []
+            self.count = 0
+            self.dataState = .ready(canLoadMore: false, nextOffset: nil)
+            self.pushState()
+            return
+        }
+
         let dataState = self.dataState
-        
+
         if case let .ready(true, initialNextOffset) = dataState {
             self.dataState = .loading
             if !reload {
@@ -4498,18 +4515,8 @@ private final class ResaleGiftsContextImpl {
                             guard let mappedGift = StarGift(apiStarGift: gift), case let .unique(uniqueGift) = mappedGift else {
                                 continue
                             }
-                            if uniqueGift.isListedOnchain {
-                                let source: ResaleGiftsContext.CurrencyFilter = uniqueGift.flags.contains(.isFixedSale) ? .fixedSale : .fragment
-                                guard currencyFilter.contains(source),
-                                      uniqueGift.giftAddress != nil, case .address? = uniqueGift.owner,
-                                      uniqueGift.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true else {
-                                    continue
-                                }
-                            } else {
-                                guard currencyFilter.isEmpty || !currencyFilter.intersection([.stars, .ton]).isEmpty,
-                                      uniqueGift.resellAmounts?.first?.amount.value ?? 0 > 0 else {
-                                    continue
-                                }
+                            guard currencyFilter.includes(uniqueGift) else {
+                                continue
                             }
                             mappedGifts.append(mappedGift)
                         }
@@ -4542,6 +4549,9 @@ private final class ResaleGiftsContextImpl {
                 self.dataState = .ready(canLoadMore: count != 0 && updatedCount > self.gifts.count && nextOffset != nil, nextOffset: nextOffset)
             
                 self.pushState()
+                if gifts.isEmpty, case .ready(true, _) = self.dataState {
+                    self.loadMore(reload: true)
+                }
             }))
         }
     }
@@ -4574,7 +4584,7 @@ private final class ResaleGiftsContextImpl {
     }
     
     func updateCurrencyFilter(_ filter: ResaleGiftsContext.CurrencyFilter) {
-        let filter = ResaleGiftsContext.CurrencyFilter(rawValue: filter.requestFlags(forCrafting: self.forCrafting))
+        let filter = filter.supported(forCrafting: self.forCrafting)
         guard self.currencyFilter != filter else {
             return
         }
@@ -4595,7 +4605,7 @@ private final class ResaleGiftsContextImpl {
             }
             return false
         }), case let .unique(uniqueGift) = gift {
-            if uniqueGift.isListedOnchain {
+            if uniqueGift.usesOnchainSale {
                 return .fail(.generic)
             }
             listingPrice = uniqueGift.resellAmounts?.first(where: { $0.currency == .stars })
@@ -4689,9 +4699,34 @@ public final class ResaleGiftsContext {
         public static let fragment = CurrencyFilter(rawValue: 1 << 7)
         public static let fixedSale = CurrencyFilter(rawValue: 1 << 8)
 
+        public static let noListings = CurrencyFilter(rawValue: 1 << 9)
+
+        func supported(forCrafting: Bool) -> CurrencyFilter {
+            let allowed: CurrencyFilter = forCrafting ? [.stars, .ton, .fixedSale, .noListings] : [.stars, .ton, .fragment, .noListings]
+            return self.intersection(allowed)
+        }
+
         func requestFlags(forCrafting: Bool) -> Int32 {
-            let supported: CurrencyFilter = forCrafting ? [.stars, .ton, .fixedSale] : [.stars, .ton, .fragment, .fixedSale]
-            return self.intersection(supported).rawValue
+            let filter = self.supported(forCrafting: forCrafting)
+            var sources = filter.intersection([.stars, .ton, .fragment])
+            if filter.contains(.fixedSale) {
+                sources.insert(.ton)
+            }
+            return sources.rawValue
+        }
+
+        func includes(_ gift: StarGift.UniqueGift) -> Bool {
+            let selected: CurrencyFilter = self.isEmpty ? [.stars, .ton] : self
+            if gift.usesOnchainSale {
+                guard gift.isListedOnchain else { return false }
+                if gift.canChangeOnchainSalePrice {
+                    return selected.contains(.ton) || selected.contains(.fixedSale)
+                }
+                return selected.contains(.fragment)
+            }
+            let currency: CurrencyAmount.Currency = gift.resellForTonOnly ? .ton : .stars
+            let category: CurrencyFilter = gift.resellForTonOnly ? .ton : .stars
+            return selected.contains(category) && gift.resellAmounts?.contains(where: { $0.currency == currency && $0.amount.value > 0 }) == true
         }
     }
 

@@ -2737,6 +2737,14 @@ private final class WalletTransactionContentComponent: Component {
                         subtitleText = environment.strings.Wallet_Transaction_CollectiblePurchased
                     case .list:
                         subtitleText = environment.strings.Wallet_Transaction_CollectiblePutOnSale
+                    case let .changePrice(oldPrice, newPrice):
+                        let newValue = formatTonAmountText(newPrice, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: nil)
+                        if let oldPrice {
+                            let oldValue = formatTonAmountText(oldPrice, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: nil)
+                            subtitleText = "Repriced from \(oldValue) to \(newValue) Gram" //TODOLANG
+                        } else {
+                            subtitleText = "Put on sale for \(newValue) Gram" //TODOLANG
+                        }
                     case .delist:
                         subtitleText = environment.strings.Wallet_Transaction_CollectibleRemovedFromSale
                     case .offer:

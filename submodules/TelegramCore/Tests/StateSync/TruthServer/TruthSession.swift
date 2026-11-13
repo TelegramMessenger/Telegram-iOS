@@ -1392,6 +1392,9 @@ struct TruthDiscrepancy: CustomStringConvertible, Equatable {
         /// confirmed count that is not the server's (`ids`: the app's, the server's; `note` the key); a key still
         /// unconfirmed, or none where the server counts some (`ids`: the app's count if any, the server's).
         case counterWrong
+        /// Before that confirmation (`judgeCountersBeforeConfirmation`): a confirmed count that is not the server's, on a
+        /// chat the judgment does not excuse (`ids`: the app's count, the server's; `note` the key and each side's ids).
+        case counterDrifted
         case counterUnconfirmed
         /// A key whose stats break the index's invariants (`ids`: count, known members, lowest, members listed).
         case counterInvariant
@@ -1823,6 +1826,36 @@ final class TruthSessionDriver {
             self.sampleChatFolders()
             self.sampleStickerSets()
             self.samplePinnedSaved()
+            self.traceCounters(after: step.description)
+        }
+    }
+
+    /// `TRUTH_COUNTER_TRACE=1` (an investigation aid for `counterDrifted`): after every step, each reaction and poll-vote
+    /// key whose app state or server count changed since the last line: the app's count, confirmed bit, members and holes,
+    /// and the server's unseen ids.
+    private var lastCounterTrace: [MessageCounterKey: String] = [:]
+    private func traceCounters(after step: String) {
+        guard self.world.shape.counters, ProcessInfo.processInfo.environment["TRUTH_COUNTER_TRACE"] == "1" else {
+            return
+        }
+        for item in self.counterKeys() where item.key.kind != .mention {
+            let app = self.fixture.transaction { transaction -> String in
+                guard let stats = transaction.getMessageCounterStats(item.key) else {
+                    return "none"
+                }
+                let members = transaction.getMessageCounterMembers(item.key, from: Int32.min, limit: 0)
+                let holes = transaction.getMessageCounterHoles(item.key).map { "\($0.lowerBound)-\($0.upperBound)" }
+                return "count=\(stats.count) conf=\(stats.confirmed) mem=\(members) holes=\(holes) v=\(transaction.getMessageCounterVersion(item.key) ?? -1)"
+            } ?? "?"
+            let server = self.withWorld { () -> [Int32] in
+                let messages = item.topic.map { self.world.topicMessages(item.chat, $0) } ?? self.world.existing(item.chat)
+                return messages.filter { item.key.kind == .reaction ? $0.reactionUnseen : $0.pollVotesUnseen }.map { $0.id }
+            }
+            let line = "app \(app) top \(self.storedMessageIds(item.chat).last ?? 0) | server \(server)"
+            if self.lastCounterTrace[item.key] != line {
+                self.lastCounterTrace[item.key] = line
+                print("TRUTH-TRACE \(item.chat) \(item.key.kind == .reaction ? "reactions" : "votes") after \(step): \(line)")
+            }
         }
     }
 
@@ -3826,10 +3859,12 @@ final class TruthSessionDriver {
     /// Applies a world event; while the app runs, its push waits for `deliverPushes`.
     /// `lost`: the event's push is never sent (a missed update, M6a's reads elsewhere).
     func worldEvent(lost: Bool = false, _ f: (TruthWorld) -> TruthLogEntry?) {
+        var made: TruthEvent?
         let pushed: (Api.Updates, Int64?, Int32, TruthEvent)? = self.withWorld {
             guard let entry = f(self.world) else {
                 return nil
             }
+            made = entry.event
             // A channel the account has left is not pushed its posts (they are in the channel's log for its rejoin).
             if let channelId = entry.channelId, self.world.leftChannels.contains(channelId) {
                 return nil
@@ -3841,6 +3876,68 @@ final class TruthSessionDriver {
         }
         if let pushed, self.isRunning {
             self.pendingPushes.append((pushed.0, pushed.1, pushed.2, pushed.3))
+        }
+        if let made {
+            self.noteUnattributedCounterEvent(made)
+            self.noteCounterEventOverPendingCopy(made)
+        }
+    }
+
+    /// A counter event (a reaction, a vote, a read of contents) about a message whose own push (its new message or edit,
+    /// made before the event) is still undelivered: a difference can carry the event to the app first, and the message's
+    /// older copy stored after it takes back what the event told (a stale push, as the Lean world excuses it). The
+    /// counters judgment skips the chat (`reorderedCounterChats`).
+    private func noteCounterEventOverPendingCopy(_ event: TruthEvent) {
+        let chat: TruthPeer
+        let ids: [Int32]
+        switch event {
+        case let .reaction(reacted, id), let .pollVote(reacted, id):
+            chat = reacted
+            ids = [id]
+        case let .readContents(read, _, readIds):
+            chat = read
+            ids = readIds
+        default:
+            return
+        }
+        let pendingCopy = self.pendingPushes.contains { push in
+            switch push.event {
+            case let .newMessage(message)?, let .edit(message)?:
+                return message.chat == chat && ids.contains(message.id)
+            default:
+                return false
+            }
+        }
+        if pendingCopy {
+            self.reorderedCounterChats.insert(chat)
+        }
+    }
+
+    /// The counters judgment's excuse for the owner's ruling ("Keep dropping; excuse it", 2026-11-13): a delete or a read
+    /// of contents by global id (a private chat's or basic group's) of a message the app has not stored names no chat,
+    /// so the app cannot take it out of its keys; the chat is not judged before the final confirmation.
+    private var unattributedCounterChats = Set<TruthPeer>()
+    /// The chats of pushes a swap fault reordered (`deliverPushes`), which the counters judgment skips.
+    private var reorderedCounterChats = Set<TruthPeer>()
+    private func noteUnattributedCounterEvent(_ event: TruthEvent) {
+        let chat: TruthPeer
+        let ids: [Int32]
+        switch event {
+        case let .delete(deleted, deletedIds):
+            chat = deleted
+            ids = deletedIds
+        case let .readContents(read, _, readIds):
+            chat = read
+            ids = readIds
+        default:
+            return
+        }
+        if chat.isChannel {
+            return
+        }
+        let stored = Set(self.storedMessageIds(chat))
+        if ids.contains(where: { !stored.contains($0) }) {
+            self.unattributedCounterChats.insert(chat)
         }
     }
 
@@ -3942,6 +4039,14 @@ final class TruthSessionDriver {
             case .swap where index + 1 < pushes.count:
                 send(pushes[index + 1])
                 send(pushes[index])
+                // The later push applied first, the earlier one's content is older than its id's latest event (a new
+                // message's copy from before a reaction): the counters judgment skips both chats, as the Lean world
+                // excuses a stale push.
+                for event in [pushes[index].event, pushes[index + 1].event] {
+                    if let chat = truthEventChat(event) {
+                        self.reorderedCounterChats.insert(chat)
+                    }
+                }
                 index += 2
             default:
                 send(pushes[index])
@@ -4485,8 +4590,14 @@ final class TruthSessionDriver {
             }
         }
         self.validateChannels()
-        // Unread counters: every chat's and forum topic's keys confirmed, as when they come on screen.
+        // Unread counters: judged as they are (the confirmation resets a drifted key), then every chat's and forum
+        // topic's keys confirmed, as when they come on screen.
         if self.world.shape.counters {
+            // Every request the app has sent answered first: a change of its own the server has not taken yet (a clear
+            // still unanswered) would read as a drift.
+            self.server.flush()
+            self.settle(after: "the counters judgment's flush")
+            self.problems.append(contentsOf: self.judgeCountersBeforeConfirmation())
             self.confirmCounters()
         }
         let unanswered = Set(self.server.unscripted.map { $0.name })
@@ -4991,6 +5102,62 @@ final class TruthSessionDriver {
         self.settle(after: "counter confirmations")
     }
 
+    /// Every confirmed key of a chat whose counts the app was told for sure, judged before the final confirmation: its
+    /// count is the server's. A key not confirmed is left to the confirmation. Not judged, as the Lean counters world
+    /// exempts them: a chat with a counter event's push still on its way (in flight), and one with a change of its own the
+    /// server has not taken yet (a deletion or clear, a read of contents, a read-all still in its operation log: the app
+    /// is ahead of the server, as with a local read pending).
+    private func judgeCountersBeforeConfirmation() -> [TruthDiscrepancy] {
+        var found: [TruthDiscrepancy] = []
+        var inFlight = Set<TruthPeer>()
+        for push in self.pendingPushes {
+            switch push.event {
+            case let .reaction(chat, _)?, let .pollVote(chat, _)?, let .readContents(chat, _, _)?:
+                inFlight.insert(chat)
+            default:
+                break
+            }
+        }
+        let pendingTags: [PeerOperationLogTag] = [OperationLogTags.CloudChatRemoveMessages, OperationLogTags.SynchronizeConsumeMessageContents, OperationLogTags.SynchronizeMarkAllUnseenPersonalMessages, OperationLogTags.SynchronizeMarkAllUnseenReactions, OperationLogTags.SynchronizeMarkAllUnseenPollVotes]
+        let pendingHere: (TruthPeer) -> Bool = { chat in
+            return (self.fixture.transaction { transaction -> Bool in
+                var pending = false
+                for tag in pendingTags {
+                    transaction.operationLogEnumerateEntries(peerId: chat.peerId, tag: tag, { _ in
+                        pending = true
+                        return false
+                    })
+                }
+                return pending
+            }) ?? false
+        }
+        // A deletion or clear of the app's the server refused definitely: the app keeps it (the outbox's rule, M6b), so its
+        // keys count without what the server still has.
+        let refused = Set(self.withWorld { self.outboxRefusedDeletions() }.keys)
+        for item in self.counterKeys() {
+            guard let stats = self.counterStats(item.key), stats.confirmed else {
+                continue
+            }
+            if self.withWorld({ self.world.counterUntold(item.chat) }) || inFlight.contains(item.chat) || pendingHere(item.chat) || self.unattributedCounterChats.contains(item.chat) || refused.contains(item.chat) || self.reorderedCounterChats.contains(item.chat) {
+                continue
+            }
+            let server = self.serverCount(item.chat, topic: item.topic, kind: item.key.kind)
+            if stats.count != server {
+                let what = "\(item.key.kind == .mention ? "mentions" : (item.key.kind == .reaction ? "reactions" : "poll votes"))\(item.topic.map { " of topic \($0)" } ?? "")"
+                // Each side's ids, for the classification: the app's known members and holes, the server's unseen ids.
+                let (members, holes) = self.fixture.transaction { transaction -> ([Int32], [ClosedRange<Int32>]) in
+                    return (transaction.getMessageCounterMembers(item.key, from: Int32.min, limit: 0), transaction.getMessageCounterHoles(item.key))
+                } ?? ([], [])
+                let unseen = self.withWorld { () -> [Int32] in
+                    let messages = item.topic.map { self.world.topicMessages(item.chat, $0) } ?? self.world.existing(item.chat)
+                    return messages.filter { item.key.kind == .mention ? $0.mentionUnseen : (item.key.kind == .reaction ? $0.reactionUnseen : $0.pollVotesUnseen) }.map { $0.id }
+                }
+                found.append(TruthDiscrepancy(kind: .counterDrifted, chat: item.chat, ids: [stats.count, server], note: "\(what): app \(members) holes \(holes.map { "\($0.lowerBound)-\($0.upperBound)" }), server \(unseen)"))
+            }
+        }
+        return found
+    }
+
     private func compareCounters() -> [TruthDiscrepancy] {
         guard self.world.shape.counters else {
             return []
@@ -5423,9 +5590,28 @@ func truthPollUpdate(_ chat: TruthPeer, id: Int32, world: TruthWorld) -> Api.Upd
     return .updateMessagePoll(.init(flags: 1 << 1, peer: TruthApi.peer(chat), msgId: id, topMsgId: nil, pollId: TruthApi.pollId(message), poll: nil, results: TruthApi.pollResults(message)))
 }
 
+/// The chat an event is about, when it is about one chat's messages (the counters judgment's excuses).
+func truthEventChat(_ event: TruthEvent?) -> TruthPeer? {
+    switch event {
+    case let .newMessage(message)?, let .edit(message)?:
+        return message.chat
+    case let .delete(chat, _)?, let .readContents(chat, _, _)?, let .reaction(chat, _)?, let .pollVote(chat, _)?:
+        return chat
+    case let .read(chat, _, _)?:
+        return chat
+    default:
+        return nil
+    }
+}
+
 func truthPush(_ entry: TruthLogEntry, world: TruthWorld) -> Api.Updates {
     switch entry.event {
     case let .newMessage(message):
+        // A message with media (an account's poll, unread counters) is never pushed short: the server sends it whole, as
+        // `updateNewMessage` (pushed short, the app stored a poll without its media, so no vote could reach it).
+        if message.poll && !message.chat.isChannel {
+            return StateSyncApi.updates([StateSyncApi.updateNewMessage(TruthApi.message(message), pts: entry.pts, ptsCount: entry.ptsCount)], users: TruthApi.users(world), chats: TruthApi.chats(world), date: message.date, seq: 0)
+        }
         switch message.chat {
         case let .user(userId):
             let flags: Int32 = (message.outgoing ? (1 << 1) : 0) | (message.customEmoji.isEmpty ? 0 : (1 << 7)) | (message.mentioned ? (1 << 4) : 0) | (message.mentionUnseen ? (1 << 5) : 0)

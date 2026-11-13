@@ -13,7 +13,32 @@ import ChatPresentationInterfaceState
 import ChatControllerInteraction
 import ChatTextInputPanelNode
 
-extension ChatControllerImpl {    
+extension ChatControllerImpl {
+    /// Whether the reply shortcuts may make `message` the reply: not an EphemeralLocal message whose bot is unknown,
+    /// as a reply to it cannot be sent (`ephemeralReplyBotPeerId`).
+    private func canReplyByShortcut(to message: EngineMessage) -> Bool {
+        if message.id.namespace == Namespaces.Message.EphemeralLocal {
+            return ephemeralReplyBotPeerId(message._asMessage(), accountPeerId: self.context.account.peerId) != nil
+        }
+        return true
+    }
+
+    private func replyableMessageInCurrentHistoryView(before messageId: EngineMessage.Id) -> EngineMessage? {
+        var message = self.chatDisplayNode.historyNode.messageInCurrentHistoryView(before: messageId)
+        while let current = message, !self.canReplyByShortcut(to: current) {
+            message = self.chatDisplayNode.historyNode.messageInCurrentHistoryView(before: current.id)
+        }
+        return message
+    }
+
+    private func replyableMessageInCurrentHistoryView(after messageId: EngineMessage.Id) -> EngineMessage? {
+        var message = self.chatDisplayNode.historyNode.messageInCurrentHistoryView(after: messageId)
+        while let current = message, !self.canReplyByShortcut(to: current) {
+            message = self.chatDisplayNode.historyNode.messageInCurrentHistoryView(after: current.id)
+        }
+        return message
+    }
+
     var keyShortcutsInternal: [KeyShortcut] {
         if !isTopmostChatController(self) {
             return []
@@ -218,7 +243,7 @@ extension ChatControllerImpl {
                         }
                         
                         if let replyMessageSubject = strongSelf.presentationInterfaceState.interfaceState.replyMessageSubject {
-                            if let message = strongSelf.chatDisplayNode.historyNode.messageInCurrentHistoryView(before: replyMessageSubject.messageId) {
+                            if let message = strongSelf.replyableMessageInCurrentHistoryView(before: replyMessageSubject.messageId) {
                                 strongSelf.updateChatPresentationInterfaceState(interactive: true, { state in
                                     var updatedState = state.updatedInterfaceState({ state in
                                         return state.withUpdatedReplyMessageSubject(ChatInterfaceState.ReplyMessageSubject(
@@ -238,7 +263,9 @@ extension ChatControllerImpl {
                         } else {
                             strongSelf.scrollToEndOfHistory()
                             Queue.mainQueue().after(0.1, {
-                                let lastMessage = strongSelf.chatDisplayNode.historyNode.latestMessageInCurrentHistoryView()
+                                let lastMessage = strongSelf.chatDisplayNode.historyNode.latestMessageInCurrentHistoryView().flatMap { message in
+                                    return strongSelf.canReplyByShortcut(to: message) ? message : strongSelf.replyableMessageInCurrentHistoryView(before: message.id)
+                                }
                                 strongSelf.updateChatPresentationInterfaceState(interactive: true, { state in
                                     var updatedState = state.updatedInterfaceState({ state in
                                         return state.withUpdatedReplyMessageSubject((lastMessage?.id).flatMap { id in
@@ -278,7 +305,7 @@ extension ChatControllerImpl {
                             var updatedReplyMessageSubject: ChatInterfaceState.ReplyMessageSubject?
                             if replyMessageSubject.messageId == lastMessage?.id {
                                 updatedReplyMessageSubject = nil
-                            } else if let message = strongSelf.chatDisplayNode.historyNode.messageInCurrentHistoryView(after: replyMessageSubject.messageId) {
+                            } else if let message = strongSelf.replyableMessageInCurrentHistoryView(after: replyMessageSubject.messageId) {
                                 updatedReplyMessageSubject = ChatInterfaceState.ReplyMessageSubject(messageId: message.id, quote: nil, innerSubject: nil)
                             }
                             

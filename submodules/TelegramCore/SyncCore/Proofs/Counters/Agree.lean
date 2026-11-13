@@ -289,9 +289,11 @@ theorem agree_applyPush_of {w W w' : CounterWorld} {c : CtChat} {p : CtPush} {g 
 
 theorem keptStep_mem_of {p : CtPush} {i : CounterIndex} {x : Nat} (hx : x ∈ i.members) (hne : x ≠ p.id) :
     x ∈ (CtChat.keptStep p i).members := by
-  unfold CtChat.keptStep CounterIndex.setConfirmed
+  unfold CtChat.keptStep
+  refine CounterIndex.mem_setMember_of ?_ hne
+  unfold CounterIndex.touch CounterIndex.setConfirmed
   rw [CounterIndex.write_members]
-  exact CounterIndex.mem_setMember_of hx hne
+  exact hx
 
 /-- A push applied (`changeChat`'s write, its `uncovered` ids excused): both sides kept. The push's id is excused (stale,
 no stats), read here and pending (a kept-out `member` push), or its push is its latest event and the index takes the
@@ -1016,6 +1018,19 @@ theorem AgreeInv.resetKey {w : CounterWorld} (h : AgreeInv w) (hb : CtBase w) (k
     · intro c hcl; exact (writeAnswer_cleared c .reset _ _ _ _).trans hcl
     · intro c; exact Or.inl (keeps_writeAnswer c .reset _ _ _ _).readAll
 
+theorem AgreeInv.unconfirmKey {w : CounterWorld} (h : AgreeInv w) (k : Key) : AgreeInv (w.unconfirmKey k) := by
+  unfold CounterWorld.unconfirmKey
+  refine h.update k ?_ rfl (fun q hq _ => hq) (fun a ha => Or.inl ha) (fun c hc hck => ?_) (fun v hr => ?_)
+  · intro c; rfl
+  · obtain ⟨hm', hs'⟩ := agree_setConfirmed (W := w) (c2 := c.withIndex (·.setConfirmed false)) false (h.mem c hc)
+      rfl rfl rfl rfl (fun x hx => hx) (fun q hq _ => hq) (fun q hq _ => hq)
+    exact ⟨hm', fun hcl' => hs' (h.srv c hc hcl')⟩
+  · refine ReadRec.update' rfl hr ?_ ?_ ?_ ?_
+    · intro c; rfl
+    · intro c i hi; exact CtChat.IdxGrow.withIndex c (fun i => CounterIndex.ver_setConfirmed i _) i hi
+    · intro c hcl; exact hcl
+    · intro c; exact Or.inl rfl
+
 theorem AgreeInv.resetListed {w : CounterWorld} (h : AgreeInv w) (hb : CtBase w) (peers : List PeerId) :
     AgreeInv (w.resetListed peers) := by
   unfold CounterWorld.resetListed
@@ -1024,7 +1039,7 @@ theorem AgreeInv.resetListed {w : CounterWorld} (h : AgreeInv w) (hb : CtBase w)
   obtain ⟨ha, hba⟩ := hacc
   split
   · exact ⟨ha.resetKey hba _, hba.resetKey _⟩
-  · exact ⟨ha, hba⟩
+  · exact ⟨ha.unconfirmKey _, hba.unconfirmKey _⟩
 
 /-- A server event on id `x` of key `k`, delivered as a push or lost: agreement kept. -/
 theorem AgreeInv.event {w : CounterWorld} (h : AgreeInv w) (k : Key) (x : Nat) (kind : PushKind) (d : Bool)

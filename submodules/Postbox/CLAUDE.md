@@ -76,14 +76,18 @@ holes (id ranges of unknown membership) and `MessageCounterStats` (count, known 
   that turns out to be a member leaves the count and unconfirms it (unless an answer listed it); an unknown id that is
   not a member, or is deleted, is recorded and unconfirms the count only while the holes still hold counted members
   (`count > knownMembers`). An unknown id deleted with nothing uncounted still writes the stats as they are: the version
-  moves, so an answer taken before the delete (which counted the id) is raced, not confirmed one above the server. An
+  moves, so an answer taken before the delete (which counted the id) is raced, not confirmed one above the server. So
+  does an unknown id recorded as a non-member, though the count stays: an answer in flight may have counted it (the
+  counters world tests' `readBeforeCommit*`), so the version never moves only on changes of the count. An
   update that leaves a message's kind as it was never makes a known non-member of it a member (`setMembership`'s
   `wasMember`): the server said it is none since, and an unseen attribute can be stale (a read elsewhere never told)
   where a seen one cannot.
 - **A read here not acknowledged keeps its message out** (`SeedConfiguration.messageCounterPendingReads`: a pending
   message action type and the kinds it covers): while one is pending for a message, a version of it stored counted as a
   member of a covered kind is kept out of it (a server copy from before the server had the read), and the message's keys
-  of that kind are unconfirmed and their version moved (`MessageHistoryTable.storedVersionCounterKinds`). The writers
+  of that kind are unconfirmed and their version moved (`MessageHistoryTable.storedVersionCounterKinds`); the version
+  stored is the one the read leaves (`SeedConfiguration.messageCounterKeptOutVersion`: those kinds seen), so the UI
+  shows it read and a later rewrite of it counts nothing again. The writers
   outside the message table keep to it in TelegramCore: a reset's answer is not written while a read is pending
   (`writeServerMessageCounter`), a fill's members leave pending ids out (`fillMessageCounterPage`).
 - **Invariants:** `count >= knownMembers`; no hole ⇒ `count == knownMembers`; `lowest` is the lowest member. A

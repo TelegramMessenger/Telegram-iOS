@@ -63,6 +63,37 @@ final class MessageCounterConfirmationTests: StateSyncTestCase {
 
     /// A chat key no answer has set comes on screen: one `getPeerDialogs` for its chat, whose count sets it, confirmed,
     /// under one hole up to the dialog's top.
+    /// Batch 6: a chat key the request half cannot address (no stored peer) ends, as a definite error's keys do, so
+    /// neither path asks it again until it comes on screen again (the core path asked it once and never again, the old
+    /// path again on every backoff step).
+    func testAChatKeyItCannotAddressEnds() {
+        let key = MessageCounterKey(peerId: StateSyncFixture.userPeerId(4040), threadId: nil, kind: .mention)
+
+        let result = self.fixture.wait(requestMessageCounterConfirmation(postbox: self.fixture.postbox, network: self.network, keys: [key], mode: .once)) ?? nil
+
+        guard case let .answered(answers, ended)? = result else {
+            XCTFail("no answer")
+            return
+        }
+        XCTAssertTrue(answers.isEmpty)
+        XCTAssertEqual(ended, [key])
+    }
+
+    /// Batch 6: topic keys of a channel that is no forum (a monoforum's are not asked either) end too.
+    func testTopicKeysItCannotAddressEnd() {
+        let channel = self.seedChannel(7070, pts: 50, storedMessageId: nil)
+        let key = MessageCounterKey(peerId: channel, threadId: 3, kind: .mention)
+
+        let result = self.fixture.wait(requestMessageCounterConfirmation(postbox: self.fixture.postbox, network: self.network, keys: [key], mode: .once)) ?? nil
+
+        guard case let .answered(answers, ended)? = result else {
+            XCTFail("no answer")
+            return
+        }
+        XCTAssertTrue(answers.isEmpty)
+        XCTAssertEqual(ended, [key])
+    }
+
     func testAKeyComingOnScreenIsConfirmed() {
         self.launchIdle()
         let user = self.seedUserChat(200)
@@ -196,6 +227,33 @@ final class MessageCounterConfirmationTests: StateSyncTestCase {
         self.fixture.eventually { self.requests(self.getPeerDialogs).count == 2 }
         self.fixture.eventually { self.stats(key)?.confirmed == true }
         XCTAssertEqual(self.stats(key)?.count, 1)
+    }
+
+    /// Batch 7: an equal-count confirmation, then a member learned inside the hole it already counted (the counters
+    /// world's `equalThenPush*`): the key counts 2 over its hole; the server answers 2, so the confirmation only
+    /// confirms; a mention stored after it inside the hole is learned as a member without counting again (2, not 3) and
+    /// unconfirms the key, which is asked again and confirms 2.
+    func testAMemberLearnedInsideTheHoleAfterAnEqualCountConfirmationCountsOnce() {
+        self.launchIdle()
+        let user = self.seedUserChat(200)
+        let key = self.key(user, .mention)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 30, count: 2, confirmed: false, answerMessageIds: [])
+        }
+        self.server.always(self.getPeerDialogs, { _ in self.dialogs(top: 30, mentions: 2) })
+        let confirmations = self.makeConfirmations()
+
+        confirmations.update(context: 1, keys: [key])
+        self.fixture.eventually { self.stats(key)?.confirmed == true }
+        XCTAssertEqual(self.stats(key)?.count, 2)
+        XCTAssertEqual(self.stats(key)?.knownMembers, 0)
+        let asked = self.requests(self.getPeerDialogs).count
+
+        self.storeMention(user, 25)
+
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 2, knownMembers: 1, lowest: 25, confirmed: false))
+        self.fixture.eventually { self.requests(self.getPeerDialogs).count > asked && self.stats(key)?.confirmed == true }
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 2, knownMembers: 1, lowest: 25, confirmed: true))
     }
 
     /// A confirming write of a key that counts nothing drops the holes (their ids become known non-members, so a later

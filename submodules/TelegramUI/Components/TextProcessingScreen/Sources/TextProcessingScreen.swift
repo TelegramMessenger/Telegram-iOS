@@ -55,6 +55,7 @@ final class TextProcessingContentComponent: Component {
     let initialAlwaysUse: TextProcessingAlwaysUseSettings?
     let ignoredTranslationLanguages: [String]
     let storedTranslationLanguage: String?
+    let translateRichMessageId: EngineMessage.Id?
     let shouldDisplayStyleNotice: Bool
     let appliedPromptText: String?
     let copyCurrentResult: (() -> Void)?
@@ -78,6 +79,7 @@ final class TextProcessingContentComponent: Component {
         initialAlwaysUse: TextProcessingAlwaysUseSettings?,
         ignoredTranslationLanguages: [String],
         storedTranslationLanguage: String?,
+        translateRichMessageId: EngineMessage.Id?,
         shouldDisplayStyleNotice: Bool,
         appliedPromptText: String?,
         copyCurrentResult: (() -> Void)?,
@@ -100,6 +102,7 @@ final class TextProcessingContentComponent: Component {
         self.initialAlwaysUse = initialAlwaysUse
         self.ignoredTranslationLanguages = ignoredTranslationLanguages
         self.storedTranslationLanguage = storedTranslationLanguage
+        self.translateRichMessageId = translateRichMessageId
         self.shouldDisplayStyleNotice = shouldDisplayStyleNotice
         self.appliedPromptText = appliedPromptText
         self.copyCurrentResult = copyCurrentResult
@@ -994,7 +997,7 @@ final class TextProcessingContentComponent: Component {
                     styles: component.styles,
                     externalState: self.translateState,
                     inputText: component.inputText,
-                    mode: .translate(ignoredLanguages: component.ignoredTranslationLanguages, storedLanguage: component.storedTranslationLanguage),
+                    mode: .translate(ignoredLanguages: component.ignoredTranslationLanguages, storedLanguage: component.storedTranslationLanguage, richMessageId: component.translateRichMessageId),
                     appliedPrompt: nil,
                     copyAction: component.copyCurrentResult,
                     displayLanguageSelectionMenu: component.displayLanguageSelectionMenu,
@@ -1548,6 +1551,7 @@ private final class TextProcessingSheetComponent: Component {
     let mode: TextProcessingScreen.Mode
     let ignoredTranslationLanguages: [String]
     let storedTranslationLanguage: String?
+    let translateRichMessageId: EngineMessage.Id?
     let initialStyles: [TextProcessingScreen.Style]
     let inputText: ComposedRichMessage
     let initialEditState: TextProcessingScreen.EditState?
@@ -1562,6 +1566,7 @@ private final class TextProcessingSheetComponent: Component {
         mode: TextProcessingScreen.Mode,
         ignoredTranslationLanguages: [String],
         storedTranslationLanguage: String?,
+        translateRichMessageId: EngineMessage.Id?,
         initialStyles: [TextProcessingScreen.Style],
         inputText: ComposedRichMessage,
         initialEditState: TextProcessingScreen.EditState?,
@@ -1575,6 +1580,7 @@ private final class TextProcessingSheetComponent: Component {
         self.mode = mode
         self.ignoredTranslationLanguages = ignoredTranslationLanguages
         self.storedTranslationLanguage = storedTranslationLanguage
+        self.translateRichMessageId = translateRichMessageId
         self.initialStyles = initialStyles
         self.inputText = inputText
         self.initialEditState = initialEditState
@@ -2005,6 +2011,7 @@ private final class TextProcessingSheetComponent: Component {
                         initialAlwaysUse: component.initialAlwaysUse,
                         ignoredTranslationLanguages: component.ignoredTranslationLanguages,
                         storedTranslationLanguage: component.storedTranslationLanguage,
+                        translateRichMessageId: component.translateRichMessageId,
                         shouldDisplayStyleNotice: component.shouldDisplayStyleNotice,
                         appliedPromptText: self.appliedPromptText,
                         copyCurrentResult: component.copyCurrentResult != nil ? {
@@ -2557,11 +2564,15 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
     
     private let context: AccountContext
 
+    /// `translateRichMessageId`: the received rich message `inputText` is the page of. Translating it without emojify or
+    /// a style then goes by id through `messages.translateRichMessage`, as the chat's automatic translation and Android
+    /// do: AI compose (`messages.composeRichMessageWithAI`) refuses a long article with `INPUT_TEXT_TOO_LONG`.
     public init(
         context: AccountContext,
         theme: PresentationTheme? = nil,
         mode: Mode,
         inputText: ComposedRichMessage,
+        translateRichMessageId: EngineMessage.Id? = nil,
         copyResult: ((ComposedRichMessage) -> Void)?,
         translateChat: ((String) -> Void)?
     ) async {
@@ -2648,6 +2659,7 @@ public class TextProcessingScreen: ViewControllerComponentContainer {
                 mode: mode,
                 ignoredTranslationLanguages: translationSettings.ignoredLanguages ?? [],
                 storedTranslationLanguage: mode.remembersTranslationLanguage ? translationSettings.translateToLanguage : nil,
+                translateRichMessageId: translateRichMessageId,
                 initialStyles: styles,
                 inputText: inputText,
                 initialEditState: initialEditState,

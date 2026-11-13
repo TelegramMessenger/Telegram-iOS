@@ -386,15 +386,17 @@ def keptOut (c : CtChat) (p : CtPush) : Bool := p.kind == .member && c.pendingRe
 
 /-- A push applied: the index takes the id's new membership, or its deletion. Excused: a push a key without stats
 ignores (Postbox's rule; an answer in flight for the key does not see it, its version none before and after) and a
-stale push. A push kept out (`keptOut`) excuses nothing: the acknowledgement clears the id on the server. -/
+stale push. A push kept out (`keptOut`) excuses nothing: the acknowledgement clears the id on the server; its index
+step is Swift's order (`MessageHistoryTable.storedVersionCounterKinds`): unconfirmed, the version moved, then the copy
+stored as the read left it, `seen`. -/
 def applyPush (c : CtChat) (p : CtPush) : CtChat :=
   let kept := keptOut c p
   let c := if c.index.isNone || staleFor c p then { c with excused := excuseAll c.excused [p.id] } else c
-  let c := match (if kept then PushKind.seen else p.kind) with
+  if kept then c.withIndex (fun i => (i.setConfirmed false).touch.setMember p.id false)
+  else match p.kind with
     | .member => c.withIndex (·.setMember p.id true)
     | .seen => c.withIndex (·.setMember p.id false)
     | .deleted => c.withIndex (·.delete p.id)
-  if kept then c.withIndex (·.touch.setConfirmed false) else c
 
 /-- An event on the server: delivered as a push in flight, or lost (excused). -/
 def event (w : CounterWorld) (k : Counters.Key) (id : Nat) (kind : PushKind) (delivered : Bool)
@@ -418,12 +420,18 @@ def launched (w : CounterWorld) : CounterWorld :=
 def resetKey (w : CounterWorld) (k : Counters.Key) : CounterWorld :=
   w.changeChat k fun c => c.writeAnswer .reset c.server.length c.top (c.server.contains c.top) w.seq
 
+/-- A key's confirmation dropped, its version and what it knows as they are (Swift's `setConfirmed false`). -/
+def unconfirmKey (w : CounterWorld) (k : Counters.Key) : CounterWorld :=
+  w.changeChat k fun c => c.withIndex (·.setConfirmed false)
+
 /-- The account reset's or a first launch's write: the chat keys of the chats its page lists (`peers`), from the
-server's counts. Swift writes the counts the page's dialogs carry; topic keys come from topic pages, and a chat the
-page leaves out keeps what it had. -/
+server's counts; every other key unconfirmed, as the gap's skipped updates may have changed it (Swift's
+`unconfirmMessageCounters(except:)`, so it is asked when it comes on screen). Swift writes the counts the page's
+dialogs carry, its topics' too; the world's page carries no topics, so it unconfirms every topic key. -/
 def resetListed (w : CounterWorld) (peers : List PeerId) : CounterWorld :=
   w.chats.foldl (fun acc c =>
-    if c.key.thread.isNone && (c.chat.map peers.contains).getD false then acc.resetKey c.key else acc) w
+    if c.key.thread.isNone && (c.chat.map peers.contains).getD false then acc.resetKey c.key
+    else acc.unconfirmKey c.key) w
 
 /-- The machine holds the read-all `(k, v)`: wanted or running. -/
 def holdsReadAll (core : Counters.State) (k : Counters.Key) (v : Nat) : Bool :=

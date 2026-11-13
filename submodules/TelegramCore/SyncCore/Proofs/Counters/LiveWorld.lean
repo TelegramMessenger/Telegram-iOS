@@ -1987,16 +1987,21 @@ theorem keeps_resetKey (w : CounterWorld) (k : Key) : KeepsParts w (w.resetKey k
   exact ⟨keeps_changeChat _ _ _, idx_changeChat _ _
     (fun c => idxF_writeAnswer .reset c.server.length c.top (c.server.contains c.top) w.seq c)⟩
 
+theorem keeps_unconfirmKey (w : CounterWorld) (k : Key) :
+    KeepsParts w (w.unconfirmKey k) ∧ IdxMono w (w.unconfirmKey k) := by
+  unfold CounterWorld.unconfirmKey
+  exact ⟨keeps_changeChat _ _ _, idx_changeChat _ _ (idxF_withIndex _)⟩
+
 theorem keeps_resetListed (w : CounterWorld) (peers : List PeerId) :
     KeepsParts w (w.resetListed peers) ∧ IdxMono w (w.resetListed peers) := by
   unfold CounterWorld.resetListed
   refine ⟨keeps_foldl _ (fun acc c => ?_) _ _, idx_foldl _ (fun acc c => ?_) _ _⟩
   · split
     · exact (keeps_resetKey _ _).1
-    · exact KeepsParts.refl _
+    · exact (keeps_unconfirmKey _ _).1
   · split
     · exact (keeps_resetKey _ _).2
-    · exact IdxMono.refl _
+    · exact (keeps_unconfirmKey _ _).2
 
 theorem idle_keeps {w w1 : CounterWorld} (h : w.Idle) (hk : KeepsParts w w1) : w1.Idle := by
   obtain ⟨he, hr, ha, hi, ht, htold⟩ := h

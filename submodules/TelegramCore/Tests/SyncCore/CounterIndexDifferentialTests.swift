@@ -6,7 +6,7 @@ import Postbox
 /// against Postbox's `MessageCountersIndex`. Seeded random operations on two keys (two chats, mentions), each one
 /// Postbox transaction through the `Transaction` operations that address ids of unstored messages: a reset with its
 /// answer's members stored after it, a membership, a deletion, a fill, a confirmation. After every operation the key's
-/// canonical text (count, known members, lowest, confirmed, members, holes) is the Lean index's. A disagreement is
+/// canonical text (count, known members, lowest, confirmed, members, holes, version) is the Lean index's. A disagreement is
 /// fixed in the Lean index, unless it is Postbox's defect.
 final class CounterIndexDifferentialTests: XCTestCase {
     private var fixture: StateSyncFixture!
@@ -94,7 +94,8 @@ final class CounterIndexDifferentialTests: XCTestCase {
             }
             let members = transaction.getMessageCounterMembers(key, from: 1, limit: 0)
             let holes = transaction.getMessageCounterHoles(key).map { "\($0.lowerBound)-\($0.upperBound)" }
-            return "count=\(stats.count) known=\(stats.knownMembers) lowest=\(stats.lowest.map { "\($0)" } ?? "-") confirmed=\(stats.confirmed) members=[\(members.map { "\($0)" }.joined(separator: ", "))] holes=[\(holes.joined(separator: ", "))]"
+            let version = transaction.getMessageCounterVersion(key).map { "\($0)" } ?? "-"
+            return "count=\(stats.count) known=\(stats.knownMembers) lowest=\(stats.lowest.map { "\($0)" } ?? "-") confirmed=\(stats.confirmed) members=[\(members.map { "\($0)" }.joined(separator: ", "))] holes=[\(holes.joined(separator: ", "))] version=\(version)"
         } ?? "no transaction"
     }
 

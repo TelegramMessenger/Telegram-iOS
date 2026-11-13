@@ -81,12 +81,14 @@ func requestMessageCounterConfirmation(postbox: Postbox, network: Network, keys:
 }
 
 private func requestMessageCounterChats(postbox: Postbox, network: Network, keys: [MessageCounterKey], mode: MessageCounterSend) -> Signal<MessageCounterConfirmationRequest, NoError> {
-    return postbox.transaction { transaction -> (peers: [Api.InputDialogPeer], versions: [MessageCounterKey: Int32?])? in
+    return postbox.transaction { transaction -> (peers: [Api.InputDialogPeer], versions: [MessageCounterKey: Int32?], unaddressable: [MessageCounterKey]) in
         var inputPeers: [Api.InputDialogPeer] = []
         var seen = Set<PeerId>()
         var versions: [MessageCounterKey: Int32?] = [:]
+        var unaddressable: [MessageCounterKey] = []
         for key in keys {
             guard let inputPeer = transaction.getPeer(key.peerId).flatMap(apiInputPeer) else {
+                unaddressable.append(key)
                 continue
             }
             if seen.insert(key.peerId).inserted {
@@ -94,18 +96,22 @@ private func requestMessageCounterChats(postbox: Postbox, network: Network, keys
             }
             versions[key] = transaction.getMessageCounterVersion(key)
         }
-        return inputPeers.isEmpty ? nil : (inputPeers, versions)
+        return (inputPeers, versions, unaddressable)
     }
     |> mapToSignal { prepared -> Signal<MessageCounterConfirmationRequest, NoError> in
-        guard let prepared else {
-            return .single(.answered([], ended: []))
+        // A key whose chat cannot be addressed (no stored peer) ends, as a definite error's do: neither path asks it
+        // again until it comes on screen again.
+        if prepared.peers.isEmpty {
+            return .single(.answered([], ended: prepared.unaddressable))
         }
+        let unaddressable = Set(prepared.unaddressable)
+        let addressable = keys.filter { !unaddressable.contains($0) }
         let sentAt = FetchedAnswerAge.now()
         return sendMessageCounterRequest(network.request(Api.functions.messages.getPeerDialogs(peers: prepared.peers)), mode: mode, logTag: "MessageCounterConfirmation", describe: { "messages.getPeerDialogs of \(prepared.peers.count) chats" })
         |> mapToSignal { sent -> Signal<MessageCounterConfirmationRequest, NoError> in
             switch sent {
             case let .answered(result):
-                return .single(.answered([MessageCounterConfirmationAnswer(keys: keys, versions: prepared.versions, sentAt: sentAt, result: .chats(result))], ended: []))
+                return .single(.answered([MessageCounterConfirmationAnswer(keys: addressable, versions: prepared.versions, sentAt: sentAt, result: .chats(result))], ended: prepared.unaddressable))
             case .transient:
                 return .single(.transient)
             case .definite:
@@ -150,7 +156,9 @@ private func requestMessageCounterTopics(postbox: Postbox, network: Network, pee
     }
     |> mapToSignal { prepared -> Signal<MessageCounterConfirmationRequest, NoError> in
         guard let prepared else {
-            return .single(.answered([], ended: []))
+            // No forum to ask (a channel that is no forum, a monoforum, no stored peer): the keys end, as a definite
+            // error's do, until they come on screen again.
+            return .single(.answered([], ended: keys))
         }
         let sentAt = FetchedAnswerAge.now()
         return sendMessageCounterRequest(network.request(Api.functions.messages.getForumTopicsByID(peer: prepared.inputPeer, topics: prepared.topics)), mode: mode, logTag: "MessageCounterConfirmation", describe: { "messages.getForumTopicsByID of \(prepared.topics.count) topics" })

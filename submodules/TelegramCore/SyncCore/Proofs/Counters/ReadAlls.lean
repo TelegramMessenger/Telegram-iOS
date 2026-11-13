@@ -848,13 +848,20 @@ theorem raf_resetKey (w : CounterWorld) (k : Key) : RAFrame w (w.resetKey k) := 
   · intro c; exact (keeps_writeAnswer c .reset _ _ _ _).readAll
   · intro c; exact CtChat.IdxGrow.writeAnswer c .reset _ _ _ _
 
+theorem raf_unconfirmKey (w : CounterWorld) (k : Key) : RAFrame w (w.unconfirmKey k) := by
+  unfold CounterWorld.unconfirmKey
+  apply raf_changeChat
+  · intro c; rfl
+  · intro c; rfl
+  · intro c; exact CtChat.IdxGrow.withIndex c (fun i => CounterIndex.ver_setConfirmed i _)
+
 theorem raf_resetListed (w : CounterWorld) (peers : List PeerId) : RAFrame w (w.resetListed peers) := by
   unfold CounterWorld.resetListed
   apply raf_foldl
   intro acc c
   split
   · exact raf_resetKey _ _
-  · exact RAFrame.refl _
+  · exact raf_unconfirmKey _ _
 
 theorem raf_commitConfirm (w : CounterWorld) (t : Token) (rows : List CtRow) : RAFrame w (w.commitConfirm t rows) := by
   unfold CounterWorld.commitConfirm
@@ -917,8 +924,8 @@ theorem applyPush_grow (c : CtChat) (p : CtPush) : c.IdxGrow (CounterWorld.apply
   rw [CtChat.applyPush_eq]
   split
   · exact fun i h => ⟨CtChat.keptStep p i, by simp [CtChat.withIndex, hi, h],
-      Nat.le_trans (CounterIndex.ver_setMember i p.id false) (Nat.le_trans (Nat.le_succ _)
-        (CounterIndex.ver_setConfirmed (i.setMember p.id false).touch false))⟩
+      Nat.le_trans (CounterIndex.ver_setConfirmed i false) (Nat.le_trans (Nat.le_succ _)
+        (CounterIndex.ver_setMember (i.setConfirmed false).touch p.id false))⟩
   split
   · exact fun i h => ⟨i.setMember p.id true, by simp [CtChat.withIndex, hi, h], CounterIndex.ver_setMember i _ _⟩
   · exact fun i h => ⟨i.setMember p.id false, by simp [CtChat.withIndex, hi, h], CounterIndex.ver_setMember i _ _⟩

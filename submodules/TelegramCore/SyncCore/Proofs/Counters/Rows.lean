@@ -610,12 +610,10 @@ theorem applyPush_kept (c : CtChat) (p : CtPush) (hk : CounterWorld.keptOut c p 
 
 /-- A kept-out push's step moves the version. -/
 theorem keptStep_version (p : CtPush) (i : CounterIndex) : i.version < (CtChat.keptStep p i).version := by
-  have h1 : (CtChat.keptStep p i).version = (i.setMember p.id false).version + 1 := by
-    unfold CtChat.keptStep CounterIndex.setConfirmed CounterIndex.write CounterIndex.touch CounterIndex.bump
-    repeat' split
-    all_goals simp_all
-  rw [h1]
-  have := CounterIndex.ver_setMember i p.id false
+  have h1 := CounterIndex.ver_setConfirmed i false
+  have h2 := CounterIndex.ver_setMember (i.setConfirmed false).touch p.id false
+  unfold CtChat.keptStep
+  simp only [CounterIndex.touch] at h2 ⊢
   omega
 
 theorem pushIdx_cases (p : CtPush) (i : CounterIndex) :
@@ -975,6 +973,16 @@ theorem RowsInv.resetKey {w : CounterWorld} (h : RowsInv w) (hfresh : ∀ a ∈ 
   obtain ⟨i', hi', _⟩ := CtChat.IdxGrow.writeAnswer c .reset c.server.length c.top (c.server.contains c.top) w.seq i hi0
   rw [hi']; rfl
 
+theorem RowsInv.unconfirmKey {w : CounterWorld} (h : RowsInv w)
+    (hfresh : ∀ a ∈ w.answered, ∀ x ∈ a.2.snaps, x.2.2.1 ≤ w.seq) (k : Key) : RowsInv (w.unconfirmKey k) := by
+  unfold CounterWorld.unconfirmKey
+  refine h.changeChat (f := fun c => c.withIndex (·.setConfirmed false)) k (fun _ => rfl) rfl hfresh
+    (fun p hp _ => hp) (fun a ha => Or.inl ha) (fun q hq => hq)
+    (fun c hc _ hne => ?_) (fun c _ _ _ _ => chatStep_setConfirmed c false (fun _ hp _ => hp))
+  have hs := h.pend c hc hne
+  simp only [CtChat.withIndex, Option.isSome_map]
+  exact hs
+
 theorem RowsInv.resetListed {w : CounterWorld} (h : RowsInv w)
     (hfresh : ∀ a ∈ w.answered, ∀ x ∈ a.2.snaps, x.2.2.1 ≤ w.seq) (peers : List PeerId) :
     RowsInv (w.resetListed peers) := by
@@ -984,7 +992,7 @@ theorem RowsInv.resetListed {w : CounterWorld} (h : RowsInv w)
   obtain ⟨ha, hans, hseq⟩ := hacc
   split
   · exact ⟨ha.resetKey (by rw [hans, hseq]; exact hfresh) _, hans, hseq⟩
-  · exact ⟨ha, hans, hseq⟩
+  · exact ⟨ha.unconfirmKey (by rw [hans, hseq]; exact hfresh) _, hans, hseq⟩
 
 theorem RowsInv.committed {w : CounterWorld} (h : RowsInv w) (t : Token) (r : CommitResult) :
     RowsInv (w.committed t r) :=

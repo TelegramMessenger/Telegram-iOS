@@ -104,7 +104,13 @@ extension AccountStateManager.Impl {
                 }
             }
         case let .fill(key, _, _):
-            signal = requestMessageCounterFill(postbox: self.postbox, network: self.network, key: MessageCounterKey(key), hole: nil, limit: 100, mode: .once)
+            // A fill after raced ones waits the account's race backoff (`SyncCoreHost.counterFillDelay`).
+            let fillDelay = host.counterFillDelay(MessageCounterKey(key))
+            var fill = requestMessageCounterFill(postbox: self.postbox, network: self.network, key: MessageCounterKey(key), hole: nil, limit: 100, mode: .once)
+            if fillDelay > 0.0 {
+                fill = fill |> delay(fillDelay, queue: queue)
+            }
+            signal = fill
             |> map { request -> SyncCoreCountersAnswer in
                 switch request {
                 case .transient:
@@ -165,10 +171,14 @@ extension AccountStateManager.Impl {
             assertionFailure("a counters answer that is not a SyncCoreCountersAnswerBox")
             return .nothing
         }
-        let committed: (SyncCoreCountersCommitResult, MessageCounterKey?) -> Void = { [weak host] result, filled in
+        // `filled`: the fill of that key ended; `racedFill`: the fill of that key raced (it is sent again after a backoff).
+        let committed: (SyncCoreCountersCommitResult, MessageCounterKey?, MessageCounterKey?) -> Void = { [weak host] result, filled, racedFill in
             queue.async {
                 guard let host else {
                     return
+                }
+                if let racedFill {
+                    host.counterFillRaced(racedFill)
                 }
                 host.feedCounters(.committed(token: token, result: result))
                 if let filled {
@@ -180,24 +190,24 @@ extension AccountStateManager.Impl {
         switch plan {
         case let .confirmed(_, object):
             guard case let .confirmation(answers, ended) = content(object) else {
-                committed(.done(again: [], ended: []), nil)
+                committed(.done(again: [], ended: []), nil, nil)
                 return
             }
             let writes = answers.map { writeMessageCounterConfirmation(postbox: postbox, network: network, accountPeerId: accountPeerId, answer: $0) }
             let again: Signal<[MessageCounterKey], NoError> = writes.isEmpty ? .single([]) : (combineLatest(writes) |> take(1) |> map { $0.flatMap { $0 } })
             signal = again
             |> map { again -> Void in
-                committed(.done(again: syncCoreCounterKeys(Set(again)), ended: syncCoreCounterKeys(Set(ended))), nil)
+                committed(.done(again: syncCoreCounterKeys(Set(again)), ended: syncCoreCounterKeys(Set(ended))), nil, nil)
             }
         case let .filled(key, _, _, object):
             let messageCounterKey = MessageCounterKey(key)
             guard case let .fill(answer) = content(object), let answer else {
-                committed(.done(again: [], ended: []), messageCounterKey)
+                committed(.done(again: [], ended: []), messageCounterKey, nil)
                 return
             }
             signal = writeMessageCounterFill(postbox: postbox, network: network, accountPeerId: accountPeerId, answer: answer)
             |> map { raced -> Void in
-                committed(.done(again: raced ? [key] : [], ended: []), raced ? nil : messageCounterKey)
+                committed(.done(again: raced ? [key] : [], ended: []), raced ? nil : messageCounterKey, raced ? messageCounterKey : nil)
             }
         case let .read(key, _, object):
             let counterKey = MessageCounterKey(key)
@@ -209,7 +219,7 @@ extension AccountStateManager.Impl {
             if let answer, case let .affectedHistory(data) = answer {
                 self.addUpdateGroups([messageCounterReadAllPtsGroup(peerId: counterKey.peerId, pts: data.pts, ptsCount: data.ptsCount)])
                 if data.offset != 0 {
-                    committed(.more, nil)
+                    committed(.more, nil, nil)
                     return
                 }
             }
@@ -225,7 +235,7 @@ extension AccountStateManager.Impl {
             if case let .fill(key, _, _) = request {
                 filled = MessageCounterKey(key)
             }
-            committed(.done(again: [], ended: []), filled)
+            committed(.done(again: [], ended: []), filled, nil)
             return
         }
         host.countersInFlight(token).set(signal.start())

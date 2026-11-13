@@ -215,6 +215,32 @@ final class MessageCounterFillTests: StateSyncTestCase {
         XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 15, confirmed: false))
     }
 
+    /// Batch 6: a page that raced a change of its key is asked again after the account's backoff (200 ms after the first
+    /// race in a row), not at once: a key whose membership keeps changing asks no faster than that.
+    func testARacedPageIsAskedAgainAfterABackoff() {
+        self.launchIdle()
+        let (_, key) = self.seedKey(top: 20, count: 2)
+        self.server.on(self.getUnreadMentions, .hold)
+        self.server.always(self.getUnreadMentions, { _ in self.page(count: 2, [self.mention(15), self.mention(12)]) })
+        let done = Atomic<Bool>(value: false)
+        let disposable = fillMessageCounterHole(postbox: self.fixture.postbox, network: self.network, accountPeerId: StateSyncFixture.accountPeerId, key: key, limit: 100).start(completed: {
+            let _ = done.swap(true)
+        })
+        defer {
+            disposable.dispose()
+        }
+        XCTAssertTrue(self.server.waitForRequest(self.getUnreadMentions))
+        self.fixture.transaction { transaction -> Void in
+            transaction.setUnstoredMessageCounterMembership(key, id: 5, isMember: true)
+        }
+        let released = CFAbsoluteTimeGetCurrent()
+        XCTAssertTrue(self.server.release(self.getUnreadMentions, with: self.page(count: 2, [self.mention(15), self.mention(12)])))
+
+        XCTAssertTrue(self.server.waitForRequest(self.getUnreadMentions, count: 2))
+        XCTAssertGreaterThanOrEqual(CFAbsoluteTimeGetCurrent() - released, 0.15, "asked again at once")
+        self.fixture.eventually { done.with { $0 } }
+    }
+
     /// The hole filled is the one below the lowest known member, the next unseen's: here [1, 9] below 10, not the
     /// higher [11, 20].
     func testTheHoleBelowTheLowestMemberIsFilledFirst() {

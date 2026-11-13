@@ -176,7 +176,20 @@ final class MessageHistoryTableFixture {
                 }
                 return []
             },
-            messageCounterPendingReads: [FixturePendingRead.consumeMention: .mention, FixturePendingRead.readReactionOrPollVote: [.reaction, .pollVote]]
+            messageCounterPendingReads: [FixturePendingRead.consumeMention: .mention, FixturePendingRead.readReactionOrPollVote: [.reaction, .pollVote]],
+            messageCounterKeptOutVersion: { kinds, attributes, media in
+                // Read here: each kept-out kind's `counter:` label becomes `kept:`, which counts nothing.
+                let seen: [Media] = media.map { item in
+                    guard let fixture = item as? FixtureMedia else {
+                        return item
+                    }
+                    for (kind, name) in [(MessageCounterKind.mention, "mention"), (.reaction, "reaction"), (.pollVote, "pollVote")] where kinds.contains(kind) && fixture.label == "counter:" + name {
+                        return FixtureMedia(id: fixture.id!, label: "kept:" + name)
+                    }
+                    return fixture
+                }
+                return (attributes, seen)
+            }
         )
     }
 

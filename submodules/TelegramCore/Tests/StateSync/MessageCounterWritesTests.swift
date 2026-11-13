@@ -132,6 +132,43 @@ final class MessageCounterWritesTests: StateSyncTestCase {
         XCTAssertEqual(self.holes(self.key(forum, 1, .mention)), [1 ... 12])
     }
 
+    /// Batch 5: the account reset skipped a gap's updates, so a key it does not write (a chat beyond its page, a topic its
+    /// dialogs do not carry) is no longer known right: it is unconfirmed, asked when it comes on screen. The keys it
+    /// writes stay confirmed.
+    func testAnAccountResetUnconfirmsTheKeysItDoesNotWrite() {
+        self.fixture.seedAccount(state: self.state(pts: 100, qts: 5, seq: 10))
+        self.makeStateManager()
+        let user = StateSyncFixture.userPeerId(200)
+        let offPage = StateSyncFixture.userPeerId(300)
+        let forum = StateSyncFixture.channelPeerId(self.forumChannelId)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(self.key(offPage, .mention), holeUpperBound: 5, count: 1, confirmed: true, answerMessageIds: [])
+            transaction.resetMessageCounter(self.key(forum, 2, .mention), holeUpperBound: 5, count: 1, confirmed: true, answerMessageIds: [])
+        }
+        self.server.on(Name.getDifference, .result(StateSyncApi.differenceTooLong(pts: 999)))
+        self.server.always(Name.getDifference, { _ in .result(StateSyncApi.differenceEmpty(date: self.baseDate + 120, seq: 11)) })
+        self.server.on(Name.getDialogs, .result(StateSyncApi.dialogs(
+            dialogs: [
+                StateSyncApi.dialog(peer: StateSyncApi.peerUser(200), topMessage: 10, unreadMentionsCount: 3, unreadReactionsCount: 1),
+                StateSyncApi.dialog(peer: StateSyncApi.peerChannel(self.forumChannelId), topMessage: 12, pts: 60, unreadMentionsCount: 2)
+            ],
+            messages: [StateSyncApi.privateMessage(id: 10, peerUserId: 200, fromUserId: 200, date: self.baseDate, mentioned: true), self.generalTopicMessage(id: 12)],
+            chats: [self.apiForum()],
+            users: [StateSyncApi.user(id: 200, firstName: "U200"), StateSyncApi.user(id: self.authorId, firstName: "Author")],
+            topics: [StateSyncApi.forumTopic(id: 1, peer: StateSyncApi.peerChannel(self.forumChannelId), title: "General", topMessage: 12, unreadMentionsCount: 2)]
+        )))
+        self.server.on(Name.getPinnedDialogs, .result(StateSyncApi.peerDialogs(state: StateSyncApi.state(pts: 999, qts: 9, date: self.baseDate + 100, seq: 30))))
+        self.fixture.resetStateManager()
+
+        XCTAssertTrue(self.server.waitForRequest(Name.getDifference, count: 2))
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.stats(self.key(offPage, .mention))?.confirmed, false, "a chat beyond the page")
+        XCTAssertEqual(self.stats(self.key(forum, 2, .mention))?.confirmed, false, "a topic the page's dialogs do not carry")
+        XCTAssertEqual(self.stats(self.key(user, .mention))?.confirmed, true)
+        XCTAssertEqual(self.stats(self.key(forum, 1, .mention))?.confirmed, true)
+    }
+
     /// A channel's too-long answer resets its keys to the dialog's counts, forgetting what they held.
     func testAChannelTooLongResetsTheCounters() {
         let channelId: Int64 = 330
@@ -415,5 +452,26 @@ final class MessageCounterWritesTests: StateSyncTestCase {
         for kind in MessageCounterKind.all {
             XCTAssertNil(self.stats(self.key(accountPeerId, threadId, kind)))
         }
+    }
+
+    /// A delete by global id (`updateDeleteMessages`, a private chat's or basic group's) of a message not stored here names
+    /// no chat, so it cannot take that id out of its key (as a read of contents by global id, the owner's ruling,
+    /// `MessageCounterEventsTests.testAnAccountReadOfAnUnstoredIdIsDropped`): the member stays counted until the key's
+    /// next confirmation (owner, 2026-11-13: "Keep dropping; excuse it"; the truth server excuses such chats).
+    func testADeleteByGlobalIdOfAnUnstoredIdIsDropped() {
+        self.launchIdle()
+        let user = self.seedUserChat(201)
+        let key = self.key(user, .reaction)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 0, count: 0, confirmed: true, answerMessageIds: [])
+            transaction.setUnstoredMessageCounterMembership(key, id: 14, isMember: true)
+        }
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 14, confirmed: true))
+
+        self.fixture.transaction { transaction -> Void in
+            transaction.deleteMessagesWithGlobalIds([14], forEachMedia: nil)
+        }
+
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 14, confirmed: true))
     }
 }

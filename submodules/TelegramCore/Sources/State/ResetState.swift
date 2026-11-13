@@ -339,6 +339,24 @@ private func writeAccountReset(postbox: Postbox, network: Network, accountPeerId
             for (peerId, summary) in fetchedChats.pollVoteTagSummaries {
                 writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .pollVote, topMessageId: summary.range.maxId, count: summary.count, kind: .reset)
             }
+            // The keys the reset did not write (a chat beyond its page, a topic its dialogs do not carry) may have missed
+            // the skipped gap's updates: unconfirmed, each is asked when it comes on screen.
+            var writtenCounterKeys = Set<MessageCounterKey>()
+            for (peerId, _) in fetchedChats.mentionTagSummaries {
+                writtenCounterKeys.insert(MessageCounterKey(peerId: peerId, threadId: nil, kind: .mention))
+            }
+            for (peerId, _) in fetchedChats.reactionTagSummaries {
+                writtenCounterKeys.insert(MessageCounterKey(peerId: peerId, threadId: nil, kind: .reaction))
+            }
+            for (peerId, _) in fetchedChats.pollVoteTagSummaries {
+                writtenCounterKeys.insert(MessageCounterKey(peerId: peerId, threadId: nil, kind: .pollVote))
+            }
+            for (threadMessageId, _) in fetchedChats.threadInfos {
+                for kind in MessageCounterKind.all {
+                    writtenCounterKeys.insert(MessageCounterKey(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, kind: kind))
+                }
+            }
+            transaction.unconfirmMessageCounters(except: writtenCounterKeys)
             
             for (groupId, summary) in fetchedChats.folderSummaries {
                 transaction.resetPeerGroupSummary(groupId: groupId, namespace: Namespaces.Message.Cloud, summary: summary)

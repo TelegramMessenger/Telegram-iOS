@@ -338,14 +338,18 @@ def surplusExcusedPaged := go surplusExcused [.page ck]
 #guard (indexOf surplusExcusedPaged ck).confirmed && surplusExcusedPaged.countOkB && holds surplusExcusedPaged
 
 -- What Swift does that the world reaches (plan 4, Task 1). An account reset writes the chat keys its page lists only: a
--- key of a chat it leaves out keeps its index and its excuses.
+-- key of a chat it leaves out keeps what it knows and its excuses, unconfirmed (batch 5: the gap's skipped updates may
+-- have changed it, so the screen asks it).
 def stale : CounterWorld :=
   { start with chats := start.chats.map fun c =>
       if c.key == ck then { c with index := some (knowing [10]) }
       else if c.key == ck2 then { c with index := some (knowing []), excused := [3] } else c }
 def resetListedOnly := stale.resetListed testListed
 #guard (indexOf resetListedOnly ck).count == 2 && (indexOf resetListedOnly ck).confirmed
-#guard (chatOf resetListedOnly ck2).index == (chatOf stale ck2).index && (chatOf resetListedOnly ck2).excused == [3]
+#guard (indexOf stale ck2).confirmed && !(indexOf resetListedOnly ck2).confirmed &&
+  (indexOf resetListedOnly ck2).members == (indexOf stale ck2).members &&
+  (indexOf resetListedOnly ck2).holes == (indexOf stale ck2).holes &&
+  (indexOf resetListedOnly ck2).count == (indexOf stale ck2).count && (chatOf resetListedOnly ck2).excused == [3]
 -- A first launch gives the listed chat keys stats; the others stay without.
 def firstLaunched := ({ start with core := none }.resetListed testListed).launched
 #guard (chatOf firstLaunched ck).index.isSome && (chatOf firstLaunched ck2).index.isNone &&
@@ -404,5 +408,73 @@ def ended (seed steps : Nat) : CounterWorld :=
 def ends := (List.range 300).map fun s => ended (s + 1) 60
 #guard 10 * (ends.foldl (fun a w => a + (w.chats.filter w.exactChatB).length) 0) ≥ 6 * (3 * ends.length)
 #guard (ends.filter (·.uncoveredHits > 0)).length ≤ 15
+
+/-- Quiescent moves until a request is out, none answered and no push applied. -/
+def quiesceUntilRequest (fuel : Nat) (w : CounterWorld) : CounterWorld :=
+  match fuel with
+  | 0 => w
+  | n + 1 =>
+    if !w.requests.isEmpty then w
+    else match (w.quiescentMoves.filter fun c => match c with | .answer _ | .push _ => false | _ => true).findSome? w.move with
+      | some w' => quiesceUntilRequest n w'
+      | none => w
+
+-- Recording a non-member inside a hole moves the version, though the count stays (the reason the version cannot move
+-- only on changes of the count): a confirmed key (count 2 over its hole, the server's 10 and 20 unknown to it) learns a
+-- mention 25 and is asked again; the server answers 3, then 10 is read elsewhere and its push applied before the
+-- commit. The version moved, so the commit is raced and the key asked again, ending at the server's 2. Had the record
+-- kept the version, the commit would leave it confirmed at 3 (the answers' snapshots, `ctInvB`, fail from the push on);
+-- the seeded sessions above do not reach this order.
+def readBeforeCommitAsked := quiesceUntilRequest 40 (go shown [.member ck 25 true, .push 0])
+#guard readBeforeCommitAsked.requests.length == 1
+def readBeforeCommitAnswered := go readBeforeCommitAsked [.answer 0]
+def readBeforeCommitRead := go readBeforeCommitAnswered [.seen ck 10 true, .push 0]
+#guard (indexOf readBeforeCommitRead ck).nonMembers == [10] && (indexOf readBeforeCommitRead ck).count == 2
+#guard (indexOf readBeforeCommitAnswered ck).version < (indexOf readBeforeCommitRead ck).version
+#guard holds readBeforeCommitRead
+def readBeforeCommitEnded := quiesceHolds 100 readBeforeCommitRead
+#guard readBeforeCommitEnded.1 && (chatOf readBeforeCommitEnded.2 ck).server == [20, 25]
+#guard (indexOf readBeforeCommitEnded.2 ck).count == 2 && (indexOf readBeforeCommitEnded.2 ck).confirmed
+
+-- A kept-out push (a member push of an id read here, not yet acknowledged) in Swift's order
+-- (`MessageHistoryTable.storedVersionCounterKinds`): unconfirmed, the version moved, then `seen`. A confirmed key whose
+-- one counted member is that id goes to 0 unconfirmed and keeps its hole; recording `seen` first, while still
+-- confirmed, would drop the hole at count 0 as a confirmed key's write does.
+def keptOutLast : CtChat :=
+  CounterWorld.applyPush
+    { key := ck, top := 10, pendingReads := [12],
+      index := some { members := [12], count := 1, confirmed := true, holes := [(1, 10)], version := 3 } }
+    { key := ck, id := 12, kind := .member, seq := 0 }
+#guard keptOutLast.index.map (fun i => (i.count, i.confirmed, i.holes, i.version)) == some (0, false, [(1, 10)], 5)
+
+-- An equal-count confirmation, then a member push inside the hole it already counted: the key counts 2 over its hole;
+-- 25 becomes a member (its push in flight) and 10 is read elsewhere (its push lost, so 10 is named); an unknown id's
+-- delete unconfirms the key, which is asked again. The server answers 2, equal, so the commit only confirms (the version
+-- stays); 25's push applied after learns it as a member without counting it again (2, not 3), unconfirms the key (no
+-- answer listed it), and the re-ask confirms 2.
+def equalThenPush := go shown [.member ck 25 true, .seen ck 10 false, .delete ck 15 true, .push 1]
+#guard allHold shown [.member ck 25 true, .seen ck 10 false, .delete ck 15 true, .push 1]
+def equalThenPushAsked := quiesceUntilRequest 40 equalThenPush
+#guard equalThenPushAsked.requests.length == 1 && equalThenPushAsked.pushes.map (·.id) == [25] && holds equalThenPushAsked
+def equalThenPushConfirmed := go equalThenPushAsked [.answer 0, .deliver 0, .perform 0]
+#guard (indexOf equalThenPushConfirmed ck).confirmed && (indexOf equalThenPushConfirmed ck).count == 2 &&
+  (indexOf equalThenPushConfirmed ck).version == (indexOf equalThenPushAsked ck).version
+def equalThenPushApplied := go equalThenPushConfirmed [.push 0]
+#guard allHold equalThenPushAsked [.answer 0, .deliver 0, .perform 0, .push 0]
+#guard (indexOf equalThenPushApplied ck).members == [25] && (indexOf equalThenPushApplied ck).count == 2
+def equalThenPushEnded := quiesceHolds 200 equalThenPushApplied
+#guard equalThenPushEnded.1 && (indexOf equalThenPushEnded.2 ck).confirmed && (indexOf equalThenPushEnded.2 ck).count == 2 &&
+  (chatOf equalThenPushEnded.2 ck).server == [20, 25]
+
+-- A read elsewhere and a new member both dropped, then an equal count: the server's count stays 2 (10 read, 25 counted,
+-- neither push delivered), so after an unknown id's delete unconfirms the key the answer equals the index and only
+-- confirms (the version stays); both ids are named, so the count clause holds with the members differing.
+def bothDropped := go shown [.seen ck 10 false, .member ck 25 false, .delete ck 15 true, .push 0]
+#guard allHold shown [.seen ck 10 false, .member ck 25 false, .delete ck 15 true, .push 0]
+#guard (chatOf bothDropped ck).excused == [10, 25] && !(indexOf bothDropped ck).confirmed
+def bothDroppedEnded := quiesceHolds 200 bothDropped
+#guard bothDroppedEnded.1 && (indexOf bothDroppedEnded.2 ck).confirmed && (indexOf bothDroppedEnded.2 ck).count == 2 &&
+  (indexOf bothDroppedEnded.2 ck).version == (indexOf bothDropped ck).version &&
+  (chatOf bothDroppedEnded.2 ck).excused == [10, 25]
 
 end Model.Tests.CounterWorldTests

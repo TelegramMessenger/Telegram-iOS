@@ -335,6 +335,97 @@ final class LeanSyncCoreCountersTests: StateSyncTestCase {
         XCTAssertEqual(self.requests(getUnreadMentions).count, 1)
     }
 
+    /// Batch 6: a raced fill is sent again after the account's backoff (200 ms after the first race in a row), as on the
+    /// old path: the host delays its send (the machine wants it again at once; the network may answer a request any time
+    /// later, so the machine's guarantees hold).
+    func testARacedFillIsSentAgainAfterABackoff() {
+        self.launchIdle()
+        let channel = self.seedChannel(330, pts: 50, storedMessageId: nil)
+        let key = self.key(channel)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 20, count: 2, confirmed: false, answerMessageIds: [])
+        }
+        let page = ScriptedAnswer.result(Api.messages.Messages.channelMessages(.init(flags: 0, pts: 50, count: 2, offsetIdOffset: nil, messages: [self.channelMention(15), self.channelMention(12)], topics: [], chats: [], users: [StateSyncApi.user(id: 400, firstName: "Author")])))
+        self.server.on(getUnreadMentions, .hold)
+        self.server.always(getUnreadMentions, { _ in page })
+        let done = Atomic<Bool>(value: false)
+        let disposable = (self.stateManager.fillMessageCounter(key: key, range: 1 ... 20) |> take(1)).start(next: { _ in
+            let _ = done.swap(true)
+        })
+        defer {
+            disposable.dispose()
+        }
+        XCTAssertTrue(self.server.waitForRequest(getUnreadMentions))
+        self.fixture.transaction { transaction -> Void in
+            transaction.setUnstoredMessageCounterMembership(key, id: 5, isMember: true)
+        }
+        let released = CFAbsoluteTimeGetCurrent()
+        XCTAssertTrue(self.server.release(getUnreadMentions, with: page))
+
+        XCTAssertTrue(self.server.waitForRequest(getUnreadMentions, count: 2))
+        XCTAssertGreaterThanOrEqual(CFAbsoluteTimeGetCurrent() - released, 0.15, "sent again at once")
+        self.fixture.eventually { done.with { $0 } }
+    }
+
+    /// A forum (800) with one topic (3) whose top message (15) mentions the account, scripted for a confirmation of its
+    /// chat key and of its topic key; the topics request held until the test releases it.
+    private func seedForumWithHeldTopics() -> (chatKey: MessageCounterKey, topicKey: MessageCounterKey, topics: ScriptedAnswer) {
+        let forum = StateSyncFixture.channelPeerId(800)
+        let channel = StateSyncFixture.makeChannel(id: forum, accessHash: 1, title: "F800", isBroadcast: false).withUpdatedFlags([.isForum])
+        self.fixture.seedChannel(channel, state: ChannelState(pts: 50, invalidatedPts: nil, synchronizedUntilMessageId: nil))
+        self.fixture.seedChat(peerId: forum)
+        let topicMessage = Api.Message.message(.init(flags: (1 << 3) | (1 << 8), flags2: 0, id: 15, fromId: StateSyncApi.peerUser(400), fromBoostsApplied: nil, fromRank: nil, peerId: StateSyncApi.peerChannel(800), savedPeerId: nil, fwdFrom: nil, viaBotId: nil, viaBusinessBotId: nil, guestchatViaFrom: nil, replyTo: .messageReplyHeader(.init(flags: (1 << 3) | (1 << 4), replyToMsgId: 3, replyToPeerId: nil, replyFrom: nil, replyMedia: nil, replyToTopId: nil, quoteText: nil, quoteEntities: nil, quoteOffset: nil, todoItemId: nil, pollOption: nil, quoteRich: nil)), date: self.baseDate + 15, message: "text", media: nil, replyMarkup: nil, entities: nil, views: nil, forwards: nil, replies: nil, editDate: nil, postAuthor: nil, groupedId: nil, reactions: nil, restrictionReason: nil, ttlPeriod: nil, quickReplyShortcutId: nil, effect: nil, factcheck: nil, reportDeliveryUntilDate: nil, paidMessageStars: nil, suggestedPost: nil, scheduleRepeatPeriod: nil, summaryFromLanguage: nil, richMessage: nil))
+        let users = [StateSyncApi.user(id: 400, firstName: "Author")]
+        let topics = ScriptedAnswer.result(Api.messages.ForumTopics.forumTopics(.init(flags: 0, topIcons: nil, count: 1, topics: [
+            StateSyncApi.forumTopic(id: 3, peer: StateSyncApi.peerChannel(800), title: "three", topMessage: 15, unreadMentionsCount: 1)
+        ], messages: [topicMessage], chats: [], users: users, pts: 50)))
+        self.server.on("messages.getForumTopicsByID", .hold)
+        self.server.always("messages.getForumTopicsByID", { _ in topics })
+        self.server.always(getPeerDialogs, { _ in .result(StateSyncApi.peerDialogs(
+            dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(800), topMessage: 15, pts: 50, unreadMentionsCount: 1)],
+            messages: [topicMessage],
+            users: users,
+            state: StateSyncApi.state(pts: 100, date: self.baseDate, seq: 10)
+        )) })
+        self.server.always("channels.getMessages", { _ in .result(Api.messages.Messages.channelMessages(.init(flags: 0, pts: 50, count: 0, offsetIdOffset: nil, messages: [], topics: [], chats: [], users: []))) })
+        return (self.key(forum), MessageCounterKey(peerId: forum, threadId: 3, kind: .mention), topics)
+    }
+
+    /// Batch 6: a forum's chat confirmation waits while a confirmation of its topics runs, as the old registry asks
+    /// topics before chats: a topic's answer stores its top message, which inside the chat key's hole would unconfirm a
+    /// chat key confirmed just before it, and the chat would be asked again.
+    func testAForumsChatConfirmationWaitsForItsTopics() {
+        self.launchIdle()
+        let (chatKey, topicKey, topics) = self.seedForumWithHeldTopics()
+
+        self.show([chatKey, topicKey])
+        XCTAssertTrue(self.server.waitForRequest("messages.getForumTopicsByID"))
+        Thread.sleep(forTimeInterval: 0.5)
+
+        XCTAssertEqual(self.requests(getPeerDialogs).count, 0, "the chat asked beside its topics")
+        XCTAssertTrue(self.server.release("messages.getForumTopicsByID", with: topics))
+        self.fixture.eventually { self.stats(chatKey)?.confirmed == true && self.stats(topicKey)?.confirmed == true }
+    }
+
+    /// Batch 6: the held chat confirmation goes out when its forum's topic confirmation fails transiently (which the
+    /// machine backs off with no commit), not only at a commit: with the topics failing every time, the chat is still
+    /// asked and confirmed.
+    func testAHeldChatConfirmationGoesOutWhenItsTopicsFailTransiently() {
+        self.launchIdle()
+        let (chatKey, topicKey, _) = self.seedForumWithHeldTopics()
+        self.server.always("messages.getForumTopicsByID", { _ in .error(code: 500, text: "INTERNAL") })
+
+        self.show([chatKey, topicKey])
+        XCTAssertTrue(self.server.waitForRequest("messages.getForumTopicsByID"))
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertEqual(self.requests(getPeerDialogs).count, 0, "the chat asked beside its topics")
+        XCTAssertTrue(self.server.release("messages.getForumTopicsByID", with: .error(code: 500, text: "INTERNAL")))
+
+        XCTAssertTrue(self.server.waitForRequest(getPeerDialogs), "the chat held after its topics failed")
+        self.fixture.eventually { self.stats(chatKey)?.confirmed == true }
+        XCTAssertNotEqual(self.stats(topicKey)?.confirmed, true)
+    }
+
     // MARK: - Read-alls
 
     private func startLoop<T>(_ signal: Signal<T, NoError>) {

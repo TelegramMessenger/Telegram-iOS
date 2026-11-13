@@ -455,9 +455,9 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
             }
             
             // The source's verification badges, on the name's line: the check after the name (the chat list's 16pt
-            // check, as a bubble's author line draws it), a third-party icon before it.
+            // check), a third-party icon before it. Both take the name's colour.
             let badges = ChatMessageForwardInfoBadges.content(peer: peer, hasNameLine: authorString != nil)
-            let verifiedIconImage = badges.isVerified ? PresentationResourcesChatList.verifiedIcon(presentationData.theme.theme) : nil
+            let verifiedIconImage = badges.isVerified ? PresentationResourcesChat.chatForwardInfoVerifiedIcon(presentationData.theme.theme, color: titleColor.argb) : nil
             let nameBadgesWidth = ChatMessageForwardInfoBadges.leadingWidth(badges) + ChatMessageForwardInfoBadges.trailingWidth(badges)
             
             let rawTitleString: NSString = titleString.string as NSString

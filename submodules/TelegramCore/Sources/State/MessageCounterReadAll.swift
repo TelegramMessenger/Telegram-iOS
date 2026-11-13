@@ -112,7 +112,8 @@ private func messageCounterReadAllMaxId(transaction: Transaction, peerId: PeerId
 /// The server acknowledged a read-all: its key is confirmed if nothing moved it since (its version is the one the
 /// read left). An operation queued before counters carries no version and confirms nothing.
 /// A read of `id` here acknowledged by the server (`readMessageContents`): the keys of its chat and of its thread move
-/// their version (`touchMessageCounter`), so an answer the server gave before it had the read, written after the
+/// their version (`touchMessageCounter`), of every kind, as a read of contents clears the message's mentions, reactions
+/// and votes alike on the server; so an answer the server gave before it had the read, written after the
 /// acknowledgement ended the pending-read guard, takes nothing and the key is asked again (unread counters plan 3: a
 /// race the counters world found).
 func acknowledgeMessageCounterRead(transaction: Transaction, id: MessageId) {

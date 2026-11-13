@@ -405,6 +405,58 @@ final class MessageCountersMaintenanceTests: XCTestCase {
         XCTAssertEqual(self.fixture.transaction { $0.getMessageCounterMembers(key, from: 0, limit: 0) } ?? [], [3, 7])
     }
 
+    /// A message whose read here is pending, stored again with its mention seen as `labels` say: the server's copy as a
+    /// fill or an edit brings it.
+    private func messageReadHerePending(_ id: MessageId.Id) {
+        let key = self.chatMentions
+        let messageId = MessageId(peerId: self.peerId, namespace: PostboxFixture.messageNamespace, id: id)
+        let first = self.message(id, labels: ["counter:mention"])
+        self.fixture.transaction { transaction in
+            transaction.resetMessageCounter(key, holeUpperBound: 100, count: 1, confirmed: true, answerMessageIds: [id])
+            let _ = transaction.addMessages([first], location: .Random)
+            transaction.setPendingMessageAction(type: FixturePendingRead.consumeMention, id: messageId, action: FixturePendingRead())
+        }
+        self.update(id, labels: [], text: "read here")
+    }
+
+    private func storedLabels(_ id: MessageId.Id) -> [String] {
+        let messageId = MessageId(peerId: self.peerId, namespace: PostboxFixture.messageNamespace, id: id)
+        let message = self.fixture.transaction { $0.getMessage(messageId) } ?? nil
+        return message?.media.compactMap { ($0 as? FixtureMedia)?.label } ?? []
+    }
+
+    /// Batch 5: a server copy of a message whose read here is pending (a fill's, an edit's) is stored as the read left
+    /// it (the seed's `messageCounterKeptOutVersion`), not with the unseen attribute the server sent before it had the
+    /// read: the UI shows it read.
+    func testACopyStoredWhileItsReadIsPendingIsStoredSeen() {
+        self.messageReadHerePending(5)
+
+        self.store([self.message(5, labels: ["counter:mention"])])
+
+        XCTAssertEqual(self.storedLabels(5), ["kept:mention"])
+        XCTAssertEqual(self.stats(self.chatMentions)?.count, 0)
+    }
+
+    /// Batch 5: a rewrite of that stored copy (view counts: the stored attributes and media as they are) no longer
+    /// unconfirms its key again, as it counts nothing.
+    func testARewriteOfAKeptOutCopyLeavesTheKeyConfirmed() {
+        let key = self.chatMentions
+        let peerId = self.peerId
+        self.messageReadHerePending(5)
+        self.store([self.message(5, labels: ["counter:mention"])])
+        self.fixture.transaction { transaction in
+            transaction.setMessageCounterConfirmed(key, confirmed: true)
+        }
+
+        self.fixture.transaction { transaction in
+            transaction.updateMessage(MessageId(peerId: peerId, namespace: PostboxFixture.messageNamespace, id: 5), update: { current in
+                return .update(StoreMessage(id: current.id, customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: current.threadId, timestamp: current.timestamp, flags: [], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: nil, text: "views", attributes: current.attributes, media: current.media))
+            })
+        }
+
+        XCTAssertEqual(self.stats(key)?.confirmed, true)
+    }
+
     func testAThreadClearUnconfirmsTheChatKey() {
         let threadKey = MessageCounterKey(peerId: self.peerId, threadId: 7, kind: .mention)
         let peerId = self.peerId

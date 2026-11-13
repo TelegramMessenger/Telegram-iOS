@@ -269,23 +269,23 @@ theorem applyPush_ok {c : CtChat} (h : c.Ok) (p : CtPush) : (applyPush c p).Ok :
     · exact h
     · exact h
   generalize (if c.index.isNone || staleFor c p then { c with excused := excuseAll c.excused [p.id] } else c) = d at h' ⊢
-  generalize (if keptOut c p then PushKind.seen else p.kind) = kind
-  have h2 : (match kind with
-      | .member => d.withIndex (·.setMember p.id true)
-      | .seen => d.withIndex (·.setMember p.id false)
-      | .deleted => d.withIndex (·.delete p.id)).Ok := by
-    cases kind
+  split
+  · exact CtChat.withIndex_ok h' (fun i hi =>
+      CounterIndex.setMember_inv (CounterIndex.touch_inv (CounterIndex.setConfirmed_inv hi _)) _ _)
+  · split
     · exact CtChat.withIndex_ok h' (fun i hi => CounterIndex.setMember_inv hi _ _)
     · exact CtChat.withIndex_ok h' (fun i hi => CounterIndex.setMember_inv hi _ _)
     · exact CtChat.withIndex_ok h' (fun i hi => CounterIndex.delete_inv hi _)
-  split
-  · exact CtChat.withIndex_ok h2 (fun i hi => CounterIndex.setConfirmed_inv (CounterIndex.touch_inv hi) _)
-  · exact h2
 
 theorem resetKey_core (w : CounterWorld) (k : Key) : (w.resetKey k).core = w.core := changeChat_core _ _ _
 
 theorem resetKey_ok {w : CounterWorld} (h : CtChatsOk w.chats) (k : Key) : CtChatsOk (w.resetKey k).chats :=
   changeChat_ok h _ (fun d hd => CtChat.writeAnswer_ok hd _ _ _ _ _)
+
+theorem unconfirmKey_core (w : CounterWorld) (k : Key) : (w.unconfirmKey k).core = w.core := changeChat_core _ _ _
+
+theorem unconfirmKey_ok {w : CounterWorld} (h : CtChatsOk w.chats) (k : Key) : CtChatsOk (w.unconfirmKey k).chats :=
+  changeChat_ok h _ (fun _ hd => CtChat.withIndex_ok hd (fun _ hi => CounterIndex.setConfirmed_inv hi _))
 
 theorem resetListed_core (w : CounterWorld) (peers : List PeerId) : (w.resetListed peers).core = w.core := by
   unfold resetListed
@@ -293,7 +293,7 @@ theorem resetListed_core (w : CounterWorld) (peers : List PeerId) : (w.resetList
   intro acc c
   split
   · exact resetKey_core _ _
-  · rfl
+  · exact unconfirmKey_core _ _
 
 theorem resetListed_ok {w : CounterWorld} (h : CtChatsOk w.chats) (peers : List PeerId) :
     CtChatsOk (w.resetListed peers).chats := by
@@ -301,7 +301,7 @@ theorem resetListed_ok {w : CounterWorld} (h : CtChatsOk w.chats) (peers : List 
   refine foldl_ok _ (fun acc c ha => ?_) _ _ h
   split
   · exact resetKey_ok ha _
-  · exact ha
+  · exact unconfirmKey_ok ha _
 
 /-- A launch starts the machine, and its feed of the shown keys changes no key. -/
 theorem launched_core (w : CounterWorld) : w.launched.core.isSome = true := by

@@ -72,6 +72,10 @@ public final class SeedConfiguration {
     /// covers: while one is pending, a stored copy counted as a member of a covered kind (a server copy from before it had
     /// the read) is kept out of it, and the message's keys of that kind are unconfirmed and their version moved.
     public let messageCounterPendingReads: [PendingMessageActionType: MessageCounterKind]
+    /// A message's version as a read here of `kinds` leaves it (the attributes and media with those kinds seen): what is
+    /// stored of a copy whose kinds a pending read keeps out, so the UI shows it read and a later rewrite of it counts
+    /// nothing again.
+    public let messageCounterKeptOutVersion: (MessageCounterKind, [MessageAttribute], [Media]) -> ([MessageAttribute], [Media])
 
     public init(
         globalMessageIdsPeerIdNamespaces: Set<GlobalMessageIdsNamespace>,
@@ -106,7 +110,8 @@ public final class SeedConfiguration {
         messageCounterKinds: @escaping (MessageId, [MessageAttribute], [Media]) -> MessageCounterKind = { _, _, _ in [] },
         legacyMessageCounterTags: [MessageCounterKind: MessageTags] = [:],
         messageCounterKeptKinds: @escaping (PeerId, Peer?, Int64?) -> MessageCounterKind = { _, _, _ in [.mention, .reaction, .pollVote] },
-        messageCounterPendingReads: [PendingMessageActionType: MessageCounterKind] = [:]
+        messageCounterPendingReads: [PendingMessageActionType: MessageCounterKind] = [:],
+        messageCounterKeptOutVersion: @escaping (MessageCounterKind, [MessageAttribute], [Media]) -> ([MessageAttribute], [Media]) = { _, attributes, media in (attributes, media) }
     ) {
         self.globalMessageIdsPeerIdNamespaces = globalMessageIdsPeerIdNamespaces
         self.initializeChatListWithHole = initializeChatListWithHole
@@ -137,5 +142,6 @@ public final class SeedConfiguration {
         self.legacyMessageCounterTags = legacyMessageCounterTags
         self.messageCounterKeptKinds = messageCounterKeptKinds
         self.messageCounterPendingReads = messageCounterPendingReads
+        self.messageCounterKeptOutVersion = messageCounterKeptOutVersion
     }
 }

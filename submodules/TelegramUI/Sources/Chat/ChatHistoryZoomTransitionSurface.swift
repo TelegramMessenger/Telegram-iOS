@@ -1,5 +1,6 @@
 import Foundation
 import UIKit
+import AsyncDisplayKit
 import Display
 
 /// Where a chat puts the copy of a message's media that the gallery flies to and from the message
@@ -29,6 +30,10 @@ private final class ChatHistoryZoomTransitionSurface: UIView {
     /// and `UniversalVideoGalleryItem`.
     private static let flightDuration: Double = 0.25
 
+    /// A node's view, as the history's superview is. The gallery hands over node views too (a video flies as its own
+    /// player node): AsyncDisplayKit gives such a node to the node whose view it moves into, but under a view with no
+    /// node it takes the view straight back out (`_ASDisplayView.didMoveToSuperview`), and the flight ends at once.
+    private let contentNode: ASDisplayNode
     let contentView: ContentView
 
     /// Nil unless the history is zooming back to full size: opening the gallery zooms it out, and a copy flying then
@@ -50,14 +55,18 @@ private final class ChatHistoryZoomTransitionSurface: UIView {
             return nil
         }
 
-        self.contentView = ContentView()
+        let contentView = ContentView()
+        self.contentView = contentView
+        self.contentNode = ASDisplayNode(viewBlock: {
+            return contentView
+        })
 
         super.init(frame: historyView.frame)
 
         self.isUserInteractionEnabled = false
-        self.contentView.isUserInteractionEnabled = false
-        self.contentView.frame = self.bounds
-        self.addSubview(self.contentView)
+        self.contentNode.isUserInteractionEnabled = false
+        self.contentNode.frame = self.bounds
+        self.addSubview(self.contentNode.view)
         self.contentView.lastSubviewRemoved = { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.contentView.subviews.isEmpty else {
@@ -75,7 +84,7 @@ private final class ChatHistoryZoomTransitionSurface: UIView {
                 self.layer.add(animation, forKey: key)
             }
         }
-        self.contentView.layer.animate(
+        self.contentNode.layer.animate(
             from: NSValue(caTransform3D: CATransform3DMakeScale(1.0 / startScale, 1.0 / startScale, 1.0)),
             to: NSValue(caTransform3D: CATransform3DIdentity),
             keyPath: "sublayerTransform",
@@ -96,6 +105,16 @@ private final class ChatHistoryZoomTransitionSurface: UIView {
 
             if self.subviews.count <= 1 {
                 self.lastSubviewRemoved?()
+            }
+        }
+
+        /// A view brought to the front of its surface comes to the front of the chat, as it did when the chat held it
+        /// directly: the gallery's video flies above the copy of its message, which is in a surface of its own.
+        override func bringSubviewToFront(_ view: UIView) {
+            super.bringSubviewToFront(view)
+
+            if let surface = self.superview, let container = surface.superview {
+                container.bringSubviewToFront(surface)
             }
         }
     }

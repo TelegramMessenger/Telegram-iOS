@@ -627,8 +627,38 @@ final class TruthWorld {
             self.date += 1
             self.seq += 1
             self.sideLog.append((self.date, entry.event))
+        } else {
+            // Unsequenced, a counter event's push may never reach the app (a push fault, or the app's gap wait).
+            switch entry.event {
+            case let .reaction(chat, _), let .pollVote(chat, _), let .readContents(chat, _, _):
+                self.counterEventClock += 1
+                self.counterUntoldEvent[chat] = self.counterEventClock
+            default:
+                break
+            }
         }
         return entry
+    }
+
+    /// Unread counters, the judgment before the final confirmation (`TruthSession.judgeCountersBeforeConfirmation`): the
+    /// clock of counter events made elsewhere that the app may not be told (no pts, and without `differenceCarries` no
+    /// difference carries them), each chat's last such event, and the clock when an answer last told the app the chat's
+    /// counts (a dialog of it, `truthDialogs`).
+    private var counterEventClock = 0
+    private var counterUntoldEvent: [TruthPeer: Int] = [:]
+    private var counterToldAt: [TruthPeer: Int] = [:]
+
+    func noteCounterTold(_ chat: TruthPeer) {
+        self.counterToldAt[chat] = self.counterEventClock
+    }
+
+    /// Whether the app may not have been told `chat`'s counts: a counter event it may have missed since an answer last
+    /// told them.
+    func counterUntold(_ chat: TruthPeer) -> Bool {
+        guard let event = self.counterUntoldEvent[chat] else {
+            return false
+        }
+        return event > (self.counterToldAt[chat] ?? 0)
     }
 
     /// The events made elsewhere with no pts dated after `date`, each with its own date.
