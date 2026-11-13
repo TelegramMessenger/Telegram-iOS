@@ -587,11 +587,11 @@ read with `lineBreaks: .keep`, below) → `InstantPage` → `chatInputContent(fr
 is nothing but unformatted `.body` paragraphs, so ordinary text (incl. multi-line) falls through to the default
 plain paste; CommonMark's paired-delimiter rules mean a stray `*`/`-` never triggers.
 
-**Line breaks are read as written, not as CommonMark (#70).** The paste parses with
+**Line breaks are read as written, not as CommonMark.** The paste parses with
 `lineBreaks: .keep` (`MarkdownSourceLineBreaks`): a single newline stays a line break (CommonMark's soft break
 joined a ChatGPT reply's "**Key:** value" lines into one), and a blank line between two top-level blocks comes back
 as an empty paragraph (source positions, iOS 16+; a `---` between sections becomes that paragraph, since the composer
-has no divider). `pastedMarkdownContentResolvingBlankLines` keeps them in every host (#70, reopened 2026-11-02: the
+has no divider). `pastedMarkdownContentResolvingBlankLines` keeps them in every host (the
 sent message shows the source's gaps, as WhatsApp does). Content sent as text + entities keeps one between any two blocks. Content that
 needs a rich message (heading, list, table, …) keeps those between two body paragraphs, list items included, where the
 V2 renderer leaves almost no gap (1pt between paragraphs, the item spacing next to a list); it drops one beside a
@@ -603,7 +603,7 @@ entity-expressible fragment's blank lines beside a code block or quote stay and 
 `TextFormat/Tests/PastedMarkdownSourceLinesTests.swift`, `TextFormat/Tests/PastedMarkdownGateTests.swift`,
 `Tests/ComposerHarness/Tests/HarnessChatGPTPasteTests.swift`.
 
-**No blank line under a heading or label (MR !136 review).** Every paste path above and below tidies the pasted blank
+**No blank line under a heading or label.** Every paste path above and below tidies the pasted blank
 lines the same way: none right under a heading or a label line (one line ending with ":" and bold throughout:
 "**Комплектация:**"), whose content follows it directly as WhatsApp shows a reply; never two in a row; none at either
 end. Its formatting marks a label, as a heading's does: a plain line ending with ":", however short ("What you need to
@@ -616,7 +616,7 @@ body size (RTFImport: in iOS-scaled text whose body size it read; the NSAttribut
 text is set in, or all text when it is all bold): a bold sentence on a large-type Safari page is body text, its smaller `<h3>` a heading. A
 whitespace-only spacer (not in a monospace font) is a blank line at any size.
 
-**RTF paste keeps paragraph gaps (#70).** A copied web page (a ChatGPT or Claude reply) separates its paragraphs with
+**RTF paste keeps paragraph gaps.** A copied web page (a ChatGPT or Claude reply) separates its paragraphs with
 margins only, `\saN`/`\sbN` in the RTF. A gap of ≥ 8pt between two paragraphs with text (never between two list
 items, never beside a whitespace-only spacer such as `<p>&nbsp;</p>`) becomes a blank line; leaving a list, the next
 paragraph's own space after counts too, since WebKit drops a list's margin. The legacy composer flattens to text and
