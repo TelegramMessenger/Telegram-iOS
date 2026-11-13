@@ -121,6 +121,12 @@ copies the chosen photo's downloaded sizes to the returned photo's files (the re
 `TelegramUser.photo` from the returned photo, because the result's user list does not carry it for the account itself;
 otherwise every avatar downloads the photo again.
 
+`//submodules/GalleryUI:GalleryUITests` covers `UniversalVideoGalleryItemControls`, the buttons a gallery video shows
+beside its scrubber. Secret media (view-once and timer media, which `SecretMediaPreviewController` shows with
+`isSecret`) gets neither picture-in-picture nor the settings menu, as on Android; the item node also never sets up
+native picture-in-picture for it, which closes the other ways in (the swipe that dismisses into PiP, ⌘P, a caption
+link, automatic PiP on leaving the app).
+
 `//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests` covers the paid-reaction sheet's
 "Top Senders" (`ChatSendStarsTopPeers.swift`): the message's top reactors, most Stars first, with the account's own entry
 merged in and only then cut to three (`chatSendStarsLeaderboard`, the view's merge). Cutting before the merge lost a row
