@@ -156,6 +156,7 @@ public final class MediaBox {
     private var statusContexts: [MediaResourceId: ResourceStatusContext] = [:]
     private var cachedRepresentationContexts: [CachedMediaResourceRepresentationKey: CachedMediaResourceRepresentationContext] = [:]
     private let resourceStorageAccess = MediaBoxResourceAccess()
+    private let purgeJournal: MediaBoxPurgeJournal
     
     private var fileContexts: [MediaResourceId: MediaBoxFileContext] = [:]
     private var keepResourceContexts: [MediaResourceId: MediaBoxKeepResourceContext] = [:]
@@ -192,6 +193,7 @@ public final class MediaBox {
     public init(basePath: String, isMainProcess: Bool) {
         self.basePath = basePath
         self.isMainProcess = isMainProcess
+        self.purgeJournal = MediaBoxPurgeJournal(directory: basePath + "/.purge-journal")
         
         self.storageBox = StorageBox(logger: StorageBox.Logger(impl: { string in
             postboxLog(string)
@@ -212,6 +214,7 @@ public final class MediaBox {
         let _ = self.ensureDirectoryCreated
         
         if isMainProcess {
+            self.finishPendingPurges()
             Queue.concurrentBackgroundQueue().after(30.0, { [weak self] in
                 self?.removeStaleEmptyPartialFiles(olderThan: Int(Date().timeIntervalSince1970) - 24 * 60 * 60, completion: { _ in })
             })
@@ -316,13 +319,169 @@ public final class MediaBox {
         let names = Set(ids.map(\.stringRepresentation))
         self.resourceStorageAccess.suspend(Array(names))
         self.dataQueue.async {
-            let matching = self.cachedRepresentationContexts.keys.filter { names.contains($0.resourceId ?? $0.representation) }
-            for key in matching {
-                self.cachedRepresentationContexts.removeValue(forKey: key)?.disposable.dispose()
+            self.cancelResourceContexts(names)
+        }
+    }
+
+    public func trackResourceStorage(_ id: MediaResourceId) {
+        if self.resourceStorageAccess.track(id.stringRepresentation) {
+            self.purgeJournal.add([id.stringRepresentation])
+        }
+    }
+
+    public func purgeResourceStorage(_ ids: [MediaResourceId], scanDirectories: Bool = false, completion: @escaping () -> Void = {}) {
+        let names = Set(ids.map(\.stringRepresentation))
+        if names.isEmpty {
+            completion()
+            return
+        }
+        let generations = self.resourceStorageAccess.invalidate(Array(names))
+        self.purgeJournal.add(names)
+        let basePath = self.basePath
+        let removeFiles: (String, Set<String>, [String]) -> Void = { name, recorded, leftovers in
+            let paths = self.storePathsForId(MediaResourceId(name))
+            unlink(paths.complete)
+            unlink(paths.partial)
+            unlink(paths.partial + ".meta")
+            for path in recorded {
+                unlink(path)
             }
+            for path in leftovers {
+                unlink(path)
+            }
+        }
+        let finish: (Set<String>) -> Void = { purged in
+            self.purgeJournal.remove(purged, includingAbandoned: scanDirectories, where: { name in
+                guard let generation = generations[name] else { return false }
+                return self.resourceStorageAccess.isPurged(name, generation: generation)
+            })
+            self.notifyRemovedResources(purged.map(MediaResourceId.init))
+            completion()
+        }
+        self.dataQueue.async {
+            self.cancelResourceContexts(names)
+            self.resourceStorageAccess.waitForWriters(generations)
+            var purged = Set<String>()
+            for name in names {
+                guard let generation = generations[name] else { continue }
+                if self.resourceStorageAccess.purge(name, generation: generation, { recorded in removeFiles(name, recorded, []) }) {
+                    purged.insert(name)
+                }
+            }
+            if !scanDirectories {
+                finish(purged)
+                return
+            }
+            DispatchQueue.global(qos: .utility).async {
+                let leftovers = MediaBox.purgeLeftovers(basePath: basePath, names: names)
+                self.dataQueue.async {
+                    var purged = Set<String>()
+                    for name in names {
+                        guard let generation = generations[name] else { continue }
+                        if self.resourceStorageAccess.purge(name, generation: generation, { recorded in removeFiles(name, recorded, leftovers[name] ?? []) }) {
+                            purged.insert(name)
+                        }
+                    }
+                    finish(purged)
+                }
+            }
+        }
+    }
+
+    public func isResourceStorageSuspended(_ id: MediaResourceId) -> Bool {
+        return self.resourceStorageAccess.isSuspended(id.stringRepresentation)
+    }
+
+    private func finishPendingPurges() {
+        let names = self.purgeJournal.abandoned()
+        if !names.isEmpty {
+            self.purgeResourceStorage(names.map(MediaResourceId.init), scanDirectories: true)
+        }
+    }
+
+    private func notifyRemovedResources(_ ids: [MediaResourceId]) {
+        if ids.isEmpty {
+            return
+        }
+        self.statusQueue.async {
             for id in ids {
-                self.fileContexts[id]?.cancelFullRangeFetches()
-                self.fileContexts.removeValue(forKey: id)
+                if let context = self.statusContexts[id] {
+                    context.status = .Remote(progress: 0.0)
+                    for f in context.subscribers.copyItems() {
+                        f(.Remote(progress: 0.0))
+                    }
+                }
+            }
+            self.didRemoveResourcesPipe.putNext(Void())
+        }
+    }
+
+    private func cancelResourceContexts(_ names: Set<String>) {
+        let matching = self.cachedRepresentationContexts.keys.filter { names.contains($0.resourceId ?? $0.representation) }
+        for key in matching {
+            self.cachedRepresentationContexts.removeValue(forKey: key)?.disposable.dispose()
+        }
+        for name in names {
+            let id = MediaResourceId(name)
+            self.fileContexts[id]?.cancelFullRangeFetches()
+            self.fileContexts.removeValue(forKey: id)
+        }
+    }
+
+    private static func purgeLeftovers(basePath: String, names: Set<String>) -> [String: [String]] {
+        var result: [String: [String]] = [:]
+        MediaBox.enumerateDirectory(basePath) { entry in
+            var index = entry.startIndex
+            while let dot = entry[index...].firstIndex(of: ".") {
+                let owner = String(entry[entry.startIndex ..< dot])
+                let suffix = entry[entry.index(after: dot)...]
+                if names.contains(owner) && MediaBox.isLinkSuffix(suffix, ownerHasDot: owner.contains(".")) {
+                    result[owner, default: []].append(basePath + "/" + entry)
+                    return
+                }
+                index = entry.index(after: dot)
+            }
+        }
+        for folder in ["cache", "short-cache"] {
+            let directory = basePath + "/" + folder
+            MediaBox.enumerateDirectory(directory) { entry in
+                var index = entry.startIndex
+                while let colon = entry[index...].firstIndex(of: ":") {
+                    var owner = String(entry[entry.startIndex ..< colon])
+                    if !names.contains(owner) && owner.hasSuffix("_partial") {
+                        owner.removeLast("_partial".count)
+                    }
+                    if names.contains(owner) {
+                        result[owner, default: []].append(directory + "/" + entry)
+                        return
+                    }
+                    index = entry.index(after: colon)
+                }
+            }
+        }
+        return result
+    }
+
+    private static func isLinkSuffix(_ suffix: Substring, ownerHasDot: Bool) -> Bool {
+        if suffix.isEmpty {
+            return false
+        }
+        if ownerHasDot {
+            return suffix.count <= 8 && suffix.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        } else {
+            return !suffix.contains("/") && !suffix.contains(where: { $0.isWhitespace })
+        }
+    }
+
+    private static func enumerateDirectory(_ path: String, _ f: (String) -> Void) {
+        guard let directory = opendir(path) else { return }
+        defer { closedir(directory) }
+        while let entry = readdir(directory) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
+                return pointer.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+            }
+            if name != "." && name != ".." {
+                f(name)
             }
         }
     }
@@ -546,9 +705,11 @@ public final class MediaBox {
             ])
             if let pathExtension = pathExtension {
                 let symlinkPath = paths.complete + ".\(pathExtension)"
-                if fileSize(symlinkPath) == nil {
-                    let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
-                }
+                guard self.resourceStorageAccess.performNow(id.stringRepresentation, recording: symlinkPath, {
+                    if fileSize(symlinkPath) == nil {
+                        let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                    }
+                }) else { return nil }
                 return symlinkPath
             } else {
                 return paths.complete
@@ -565,6 +726,7 @@ public final class MediaBox {
     public func resourceData(id: MediaResourceId, pathExtension: String? = nil, option: ResourceDataRequestOption = .complete(waitUntilFetchStatus: false), attemptSynchronously: Bool = false) -> Signal<MediaResourceData, NoError> {
         return Signal { subscriber in
             let disposable = MetaDisposable()
+            let lease = pathExtension == nil ? nil : self.resourceStorageAccess.lease(id.stringRepresentation)
             
             let begin: () -> Void = {
                 let paths = self.storePathsForId(id)
@@ -575,8 +737,13 @@ public final class MediaBox {
                     ])
                     if let pathExtension = pathExtension {
                         let symlinkPath = paths.complete + ".\(pathExtension)"
-                        if fileSize(symlinkPath) == nil {
-                            let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                        guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                            if fileSize(symlinkPath) == nil {
+                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                            }
+                        }) else {
+                            subscriber.putCompletion()
+                            return
                         }
                         subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: completeSize, complete: true))
                         subscriber.putCompletion()
@@ -605,8 +772,13 @@ public final class MediaBox {
                                     if value.complete {
                                         if let pathExtension = pathExtension {
                                             let symlinkPath = paths.complete + ".\(pathExtension)"
-                                            if fileSize(symlinkPath) == nil {
-                                                let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                                            guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
+                                                if fileSize(symlinkPath) == nil {
+                                                    let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
+                                                }
+                                            }) else {
+                                                subscriber.putCompletion()
+                                                return
                                             }
                                             subscriber.putNext(MediaResourceData(path: symlinkPath, offset: 0, size: value.size, complete: true))
                                         } else {
@@ -638,7 +810,9 @@ public final class MediaBox {
     
     private func fileContext(for id: MediaResourceId) -> (MediaBoxFileContext, () -> Void)? {
         assert(self.dataQueue.isCurrent())
-        guard self.resourceStorageAccess.perform(self.resourceStorageAccess.lease(id.stringRepresentation), {}) else { return nil }
+        if self.resourceStorageAccess.isSuspended(id.stringRepresentation) {
+            return nil
+        }
         
         let resourceId = id
         
@@ -993,8 +1167,8 @@ public final class MediaBox {
     public func storeCachedResourceRepresentation(_ resource: MediaResource, representation: CachedMediaResourceRepresentation, data: Data) {
         let lease = self.resourceStorageAccess.lease(resource.id.stringRepresentation)
         self.dataQueue.async {
-            self.resourceStorageAccess.perform(lease) {
-                let path = self.cachedRepresentationPathsForId(resource.id.stringRepresentation, representationId: representation.uniqueId, keepDuration: representation.keepDuration).complete
+            let path = self.cachedRepresentationPathsForId(resource.id.stringRepresentation, representationId: representation.uniqueId, keepDuration: representation.keepDuration).complete
+            self.resourceStorageAccess.perform(lease, recording: path) {
                 if let pathData = path.data(using: .utf8) {
                     self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
                 }
@@ -1011,7 +1185,7 @@ public final class MediaBox {
         let lease = self.resourceStorageAccess.lease(resourceId)
         self.dataQueue.async {
             let path = self.cachedRepresentationPathsForId(resourceId, representationId: representationId, keepDuration: keepDuration).complete
-            let stored = self.resourceStorageAccess.perform(lease) {
+            let stored = self.resourceStorageAccess.perform(lease, recording: path) {
                 let _ = try? data.write(to: URL(fileURLWithPath: path))
                 if let pathData = path.data(using: .utf8) {
                     self.cacheStorageBox.update(id: pathData, size: Int64(data.count))
@@ -1025,7 +1199,7 @@ public final class MediaBox {
         let lease = self.resourceStorageAccess.lease(resourceId)
         self.dataQueue.async {
             let path = self.cachedRepresentationPathsForId(resourceId, representationId: representationId, keepDuration: keepDuration).complete
-            let stored = self.resourceStorageAccess.perform(lease) {
+            let stored = self.resourceStorageAccess.perform(lease, recording: path) {
                 let _ = try? FileManager.default.moveItem(atPath: tempFile.path, toPath: path)
                 if let fileSize = fileSize(path), fileSize != 0, let pathData = path.data(using: .utf8) {
                     self.cacheStorageBox.update(id: pathData, size: fileSize)
@@ -1050,7 +1224,7 @@ public final class MediaBox {
             let disposable = MetaDisposable()
             
             let begin: () -> Void = {
-                guard self.resourceStorageAccess.perform(lease, {}) else { subscriber.putCompletion(); return }
+                guard self.resourceStorageAccess.isValid(lease) else { subscriber.putCompletion(); return }
                 let paths = self.cachedRepresentationPathsForId(resource.id.stringRepresentation, representationId: representation.uniqueId, keepDuration: representation.keepDuration)
                 if let size = fileSize(paths.complete) {
                     self.timeBasedCleanup.touch(paths: [
@@ -1059,7 +1233,7 @@ public final class MediaBox {
                     
                     if let pathExtension = pathExtension {
                         let symlinkPath = paths.complete + ".\(pathExtension)"
-                        guard self.resourceStorageAccess.perform(lease, {
+                        guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                             if fileSize(symlinkPath) == nil {
                                 let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
                             }
@@ -1075,7 +1249,7 @@ public final class MediaBox {
                         subscriber.putNext(MediaResourceData(path: paths.partial, offset: 0, size: 0, complete: false))
                     }
                     self.dataQueue.async { [self] in
-                        guard self.resourceStorageAccess.perform(lease, {}) else { subscriber.putCompletion(); return }
+                        guard self.resourceStorageAccess.isValid(lease) else { subscriber.putCompletion(); return }
                         let key = CachedMediaResourceRepresentationKey(resourceId: resource.id.stringRepresentation, representation: representation.uniqueId)
                         let context: CachedMediaResourceRepresentationContext
                         if let currentContext = self.cachedRepresentationContexts[key] {
@@ -1089,7 +1263,7 @@ public final class MediaBox {
                             if !complete || data.complete {
                                 if let pathExtension = pathExtension, data.complete {
                                     let symlinkPath = data.path + ".\(pathExtension)"
-                                    guard self.resourceStorageAccess.perform(lease, {
+                                    guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                                         if fileSize(symlinkPath) == nil {
                                             let _ = try? FileManager.default.linkItem(atPath: data.path, toPath: symlinkPath)
                                         }
@@ -1140,13 +1314,13 @@ public final class MediaBox {
                             }
                             |> deliverOn(self.dataQueue)
                             context.disposable.set(signal.startStrict(next: { [weak self, weak context] next in
-                                guard let strongSelf = self, let context, strongSelf.cachedRepresentationContexts[key] === context else {
+                                guard let strongSelf = self else {
                                     if let next { MediaBox.discardCachedRepresentationResult(next) }
                                     return
                                 }
                                 if let next = next {
                                     var isDone = false
-                                    let stored = strongSelf.resourceStorageAccess.perform(lease) {
+                                    let stored = strongSelf.resourceStorageAccess.perform(lease, recording: paths.partial, and: paths.complete) {
                                         switch next {
                                         case let .temporaryPath(temporaryPath):
                                             rename(temporaryPath, paths.complete)
@@ -1249,7 +1423,7 @@ public final class MediaBox {
             let disposable = MetaDisposable()
 
             let begin: () -> Void = {
-                guard self.resourceStorageAccess.perform(lease, {}) else { subscriber.putCompletion(); return }
+                guard self.resourceStorageAccess.isValid(lease) else { subscriber.putCompletion(); return }
                 let paths: ResourceStorePaths
                 if let baseResourceId = baseResourceId {
                     paths = self.cachedRepresentationPathsForId(MediaResourceId(baseResourceId).stringRepresentation, representationId: id, keepDuration: keepDuration)
@@ -1263,7 +1437,7 @@ public final class MediaBox {
 
                     if let pathExtension = pathExtension {
                         let symlinkPath = paths.complete + ".\(pathExtension)"
-                        guard self.resourceStorageAccess.perform(lease, {
+                        guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                             if fileSize(symlinkPath) == nil {
                                 let _ = try? FileManager.default.linkItem(atPath: paths.complete, toPath: symlinkPath)
                             }
@@ -1279,7 +1453,7 @@ public final class MediaBox {
                         subscriber.putNext(MediaResourceData(path: paths.partial, offset: 0, size: 0, complete: false))
                     }
                     self.dataQueue.async { [self] in
-                        guard self.resourceStorageAccess.perform(lease, {}) else { subscriber.putCompletion(); return }
+                        guard self.resourceStorageAccess.isValid(lease) else { subscriber.putCompletion(); return }
                         let key = CachedMediaResourceRepresentationKey(resourceId: baseResourceId, representation: id)
                         let context: CachedMediaResourceRepresentationContext
                         if let currentContext = self.cachedRepresentationContexts[key] {
@@ -1293,7 +1467,7 @@ public final class MediaBox {
                             if !complete || data.complete {
                                 if let pathExtension = pathExtension, data.complete {
                                     let symlinkPath = data.path + ".\(pathExtension)"
-                                    guard self.resourceStorageAccess.perform(lease, {
+                                    guard self.resourceStorageAccess.perform(lease, recording: symlinkPath, {
                                         if fileSize(symlinkPath) == nil {
                                             let _ = try? FileManager.default.linkItem(atPath: data.path, toPath: symlinkPath)
                                         }
@@ -1339,12 +1513,12 @@ public final class MediaBox {
                             let signal = fetch()
                             |> deliverOn(self.dataQueue)
                             context.disposable.set(signal.startStrict(next: { [weak self, weak context] next in
-                                guard let strongSelf = self, let context, strongSelf.cachedRepresentationContexts[key] === context else {
+                                guard let strongSelf = self else {
                                     MediaBox.discardCachedRepresentationResult(next)
                                     return
                                 }
                                 var isDone = false
-                                let stored = strongSelf.resourceStorageAccess.perform(lease) {
+                                let stored = strongSelf.resourceStorageAccess.perform(lease, recording: paths.partial, and: paths.complete) {
                                     switch next {
                                     case let .temporaryPath(temporaryPath):
                                         rename(temporaryPath, paths.complete)
