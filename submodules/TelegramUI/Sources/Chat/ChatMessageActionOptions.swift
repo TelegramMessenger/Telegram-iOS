@@ -358,37 +358,43 @@ func presentChatForwardOptions(selfController: ChatControllerImpl, sourceView: U
     presentChatInputOptions(selfController: selfController, sourceView: sourceView, initialId: .forward)
 }
 
+/// Makes the text selected in the reply preview (`chatController`) the quote of the reply being composed in
+/// `selfController`. Does nothing when nothing is selected.
+private func applyReplyPreviewQuoteSelection(selfController: ChatControllerImpl, chatController: ChatControllerImpl, messageId: EngineMessage.Id) {
+    var messageItemNode: ChatMessageItemView?
+    chatController.chatDisplayNode.historyNode.enumerateItemNodes { itemNode in
+        if let itemNode = itemNode as? ChatMessageItemView, let item = itemNode.item, item.message.id == messageId {
+            messageItemNode = itemNode
+        }
+        return true
+    }
+    var targetContentNode: ChatMessageQuoteSourceContentNode?
+    if let messageItemNode = messageItemNode as? ChatMessageBubbleItemNode {
+        for contentNode in messageItemNode.contentNodes {
+            if let contentNode = contentNode as? ChatMessageQuoteSourceContentNode {
+                targetContentNode = contentNode
+                break
+            }
+        }
+    }
+    guard let contentNode = targetContentNode, contentNode.hasTextSelection else {
+        return
+    }
+    let quote = contentNode.currentReplyQuote(maxLength: quoteMaxLength(appConfig: selfController.context.currentAppConfiguration.with({ $0 })))
+
+    selfController.updateChatPresentationInterfaceState(animated: false, interactive: true, { $0.updatedInterfaceState({ $0.withUpdatedReplyMessageSubject(ChatInterfaceState.ReplyMessageSubject(messageId: messageId, quote: quote, innerSubject: nil)).withoutSelectionState() }) })
+}
+
 private func generateChatReplyOptionItems(selfController: ChatControllerImpl, chatController: ChatControllerImpl) -> Signal<ContextController.Items, NoError> {
     guard let replySubject = selfController.presentationInterfaceState.interfaceState.replyMessageSubject else {
         return .complete()
     }
-    
+
     let applyCurrentQuoteSelection: () -> Void = { [weak selfController, weak chatController] in
         guard let selfController, let chatController else {
             return
         }
-        var messageItemNode: ChatMessageItemView?
-        chatController.chatDisplayNode.historyNode.enumerateItemNodes { itemNode in
-            if let itemNode = itemNode as? ChatMessageItemView, let item = itemNode.item, item.message.id == replySubject.messageId {
-                messageItemNode = itemNode
-            }
-            return true
-        }
-        var targetContentNode: ChatMessageQuoteSourceContentNode?
-        if let messageItemNode = messageItemNode as? ChatMessageBubbleItemNode {
-            for contentNode in messageItemNode.contentNodes {
-                if let contentNode = contentNode as? ChatMessageQuoteSourceContentNode {
-                    targetContentNode = contentNode
-                    break
-                }
-            }
-        }
-        guard let contentNode = targetContentNode, contentNode.hasTextSelection else {
-            return
-        }
-        let quote = contentNode.currentReplyQuote(maxLength: quoteMaxLength(appConfig: selfController.context.currentAppConfiguration.with({ $0 })))
-        
-        selfController.updateChatPresentationInterfaceState(animated: false, interactive: true, { $0.updatedInterfaceState({ $0.withUpdatedReplyMessageSubject(ChatInterfaceState.ReplyMessageSubject(messageId: replySubject.messageId, quote: quote, innerSubject: nil)).withoutSelectionState() }) })
+        applyReplyPreviewQuoteSelection(selfController: selfController, chatController: chatController, messageId: replySubject.messageId)
     }
     
     let items = combineLatest(queue: .mainQueue(),
@@ -597,11 +603,20 @@ private func chatReplyOptions(selfController: ChatControllerImpl, sourceView: UI
     
     let items = generateChatReplyOptionItems(selfController: selfController, chatController: chatController)
     
-    chatController.performTextSelectionAction = { [weak selfController] message, canCopy, text, entities, action in
+    chatController.performTextSelectionAction = { [weak selfController, weak chatController] message, canCopy, text, entities, action in
         guard let selfController, let contextController = getContextController() else {
             return
         }
-        
+
+        // The chat builds a rich message's quote from the selection in its own bubble, and the selection is in
+        // this preview's: the quote is taken here, as Apply Changes takes it, before closing the menu clears it.
+        if case .quote = action, let message, message.richText != nil, let chatController {
+            applyReplyPreviewQuoteSelection(selfController: selfController, chatController: chatController, messageId: message.id)
+            contextController.dismiss()
+            selfController.chatDisplayNode.ensureInputViewFocused()
+            return
+        }
+
         contextController.dismiss()
         
         selfController.controllerInteraction?.performTextSelectionAction(message, canCopy, text, entities, action)
