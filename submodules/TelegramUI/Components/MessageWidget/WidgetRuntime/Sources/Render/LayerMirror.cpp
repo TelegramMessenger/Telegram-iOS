@@ -1227,21 +1227,22 @@ private:
             // (a paint group) has none, its run being that context's: it is placed again whole, with the line it sits in
             // (run()). Text in what paints nothing draws nothing either way.
             const ItemInfo* found = info(text);
-            if (!found) {
+            std::shared_ptr<render_item> locked = found ? found->item.lock() : nullptr;
+            if (!locked) {
                 continue;
             }
-            const render_item* context = isInlineContext(text) ? text : found->runOf;
+            const render_item* context = isInlineContext(locked.get()) ? text : found->runOf;
             if (!context) {
-                if (std::shared_ptr<render_item> locked = found->item.lock()) {
-                    m_placeAgain.push_back(std::move(locked));
-                }
+                m_placeAgain.push_back(std::move(locked));
                 continue;
             }
             m_runs.add(context);
             m_textContexts.insert(context);
         }
+        // As above, a report's item is read only through its entry, never through the key (svgsAgain).
         for (const auto& [item, what] : m.m_geometry) {
-            if (!info(item) || replaced(item)) {
+            const std::shared_ptr<render_item> live = replaced(item) ? nullptr : locked(item);
+            if (!live) {
                 continue;
             }
             if (what & litehtml::render_observer::moved) {
@@ -1254,18 +1255,18 @@ private:
             }
             if (what & litehtml::render_observer::reflowed) {
                 m_runs.add(item);
-                if (item->src_el()->css().get_display() == litehtml::display_list_item) {
+                if (live->src_el()->css().get_display() == litehtml::display_list_item) {
                     m_boxes.add(item);   // its marker follows its first line
                 }
             }
             // A fieldset draws around its legend.
-            if (const auto parent = item->parent(); parent && parent->src_el()->tag() == litehtml::_fieldset_) {
+            if (const auto parent = live->parent(); parent && parent->src_el()->tag() == litehtml::_fieldset_) {
                 m_boxes.add(parent.get());
             }
             // A table row paints its cells' backgrounds (draw_background): a cell that moved or resized (a column another
             // row widened) changes the row's own paint, though the row itself did not change.
             if (what & (litehtml::render_observer::moved | litehtml::render_observer::resized)) {
-                if (const auto parent = item->parent();
+                if (const auto parent = live->parent();
                     parent && dynamic_cast<const litehtml::render_item_table_row*>(parent.get()) != nullptr) {
                     m_boxes.add(parent.get());
                 }
@@ -1910,12 +1911,12 @@ private:
 
     // A <use> or a url(#…) paint draws by id from anywhere in the document (litehtml's svg_element_by_id): every <svg>'s
     // Box but those of `built` is captured again. A re-placement's old items keep their entries until replace() erases
-    // them, but litehtml destroyed them when it reported the change (Replaced::old holds pointers only): never read one.
-    // The key is never read either, only the item the entry still holds (issue #247: a ::before's or an ::after's
-    // element goes with its item, and the cast read a freed element).
+    // them, but litehtml destroyed them when it reported the change (Replaced::old holds pointers only): only the item an
+    // entry still holds is read, never the key (issue #247: a ::before's or an ::after's element goes with its item, and
+    // the cast read a freed element).
     void svgsAgain(const std::unordered_set<const render_item*>& built) {
         for (const auto& [item, at] : m.m_items) {
-            if (m_oldItems.count(item) || !at->box || built.count(item)) {
+            if (!at->box || built.count(item)) {
                 continue;
             }
             const std::shared_ptr<render_item> live = at->item.lock();

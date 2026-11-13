@@ -2664,10 +2664,11 @@ WR_TEST(testAnSvgRestyleBesideARemovalReadsNoRemovedItem) {
     expectMatchesRebuild(env, script);
 }
 
-// Issue #247: the same capture in a publish whose restyle took away ::after boxes. A pseudo-element's render item is its
-// element's only owner, so litehtml freed the el_after with it, and reading the capture's src_el() of one would cast a
-// freed element. Each tick takes the ::afters away (or brings them back), restyles a shape inside the <svg> and moves
-// the siblings below, in one task, as the reported widget does.
+// Issue #247: the same capture in a publish whose restyle took away ::before and ::after boxes. A pseudo-element's
+// render item is its element's only owner, so litehtml freed the element with it, and reading the capture's src_el() of
+// one would cast a freed element. Each tick takes the pseudo-elements away (or brings them back), restyles a shape
+// inside the <svg> and moves the siblings below, in one task, as the reported widget does; an owner's height says its
+// pseudo-elements' boxes went or came in that publish.
 WR_TEST(testAnSvgRestyleBesideAnAfterThatGoesReadsNoRemovedItem) {
     std::string body = "<div id=top style='height:4px'></div>";
     for (int i = 0; i < 8; i++) {
@@ -2677,13 +2678,17 @@ WR_TEST(testAnSvgRestyleBesideAnAfterThatGoesReadsNoRemovedItem) {
     for (int i = 0; i < 40; i++) {
         body += "<p>p</p>";
     }
-    RenderEnv env("<!doctype html><style>.x::after{content:'';display:block;width:6px;height:6px;background:#0a0}"
-                  " .on{fill:#c00} svg{width:20px;height:20px} p{margin:0;height:3px}</style><body>" + body + "</body>");
+    RenderEnv env("<!doctype html><style>.x::before,.x::after{content:'';display:block;width:6px;height:6px;"
+                  "background:#0a0} .c{line-height:10px} .on{fill:#c00} svg{width:20px;height:20px} p{margin:0;height:3px}"
+                  "</style><body>" + body + "</body>");
+    const std::string height = "String(document.querySelector('.c').getBoundingClientRect().height)";
+    CHECK_EQ(env.env().eval(height), std::string("22"));
     for (int tick = 0; tick < 6; tick++) {
         const bool off = tick % 2 == 0;
         patches(env, std::string("for (const c of document.querySelectorAll('.c')) c.classList.toggle('x', ") +
                          (off ? "false" : "true") + ");"
                          " document.getElementById('r').setAttribute('class', '" + (off ? "on" : "") + "');"
                          " document.getElementById('top').style.height = '" + std::to_string(4 + tick * 3) + "px'");
+        CHECK_EQ(env.env().eval(height), std::string(off ? "10" : "22"));
     }
 }
