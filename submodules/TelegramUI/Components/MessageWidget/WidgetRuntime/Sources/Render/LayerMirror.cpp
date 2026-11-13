@@ -1911,12 +1911,15 @@ private:
     // A <use> or a url(#…) paint draws by id from anywhere in the document (litehtml's svg_element_by_id): every <svg>'s
     // Box but those of `built` is captured again. A re-placement's old items keep their entries until replace() erases
     // them, but litehtml destroyed them when it reported the change (Replaced::old holds pointers only): never read one.
+    // The key is never read either, only the item the entry still holds (issue #247: a ::before's or an ::after's
+    // element goes with its item, and the cast read a freed element).
     void svgsAgain(const std::unordered_set<const render_item*>& built) {
         for (const auto& [item, at] : m.m_items) {
-            if (m_oldItems.count(item)) {
+            if (m_oldItems.count(item) || !at->box || built.count(item)) {
                 continue;
             }
-            if (at->box && !built.count(item) && dynamic_cast<const litehtml::el_svg*>(item->src_el().get())) {
+            const std::shared_ptr<render_item> live = at->item.lock();
+            if (live && dynamic_cast<const litehtml::el_svg*>(live->src_el().get())) {
                 m_boxes.add(item);
             }
         }

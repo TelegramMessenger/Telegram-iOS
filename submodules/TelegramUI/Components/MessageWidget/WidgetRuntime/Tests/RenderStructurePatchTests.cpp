@@ -2663,3 +2663,27 @@ WR_TEST(testAnSvgRestyleBesideARemovalReadsNoRemovedItem) {
     CHECK_EQ(env.render().patchCount(), patched + 1);
     expectMatchesRebuild(env, script);
 }
+
+// Issue #247: the same capture in a publish whose restyle took away ::after boxes. A pseudo-element's render item is its
+// element's only owner, so litehtml freed the el_after with it, and reading the capture's src_el() of one would cast a
+// freed element. Each tick takes the ::afters away (or brings them back), restyles a shape inside the <svg> and moves
+// the siblings below, in one task, as the reported widget does.
+WR_TEST(testAnSvgRestyleBesideAnAfterThatGoesReadsNoRemovedItem) {
+    std::string body = "<div id=top style='height:4px'></div>";
+    for (int i = 0; i < 8; i++) {
+        body += "<div class='c x'>c</div>";
+    }
+    body += "<svg><rect id=r width=10 height=10></rect></svg>";
+    for (int i = 0; i < 40; i++) {
+        body += "<p>p</p>";
+    }
+    RenderEnv env("<!doctype html><style>.x::after{content:'';display:block;width:6px;height:6px;background:#0a0}"
+                  " .on{fill:#c00} svg{width:20px;height:20px} p{margin:0;height:3px}</style><body>" + body + "</body>");
+    for (int tick = 0; tick < 6; tick++) {
+        const bool off = tick % 2 == 0;
+        patches(env, std::string("for (const c of document.querySelectorAll('.c')) c.classList.toggle('x', ") +
+                         (off ? "false" : "true") + ");"
+                         " document.getElementById('r').setAttribute('class', '" + (off ? "on" : "") + "');"
+                         " document.getElementById('top').style.height = '" + std::to_string(4 + tick * 3) + "px'");
+    }
+}
