@@ -608,8 +608,8 @@ private func chatReplyOptions(selfController: ChatControllerImpl, sourceView: UI
             return
         }
 
-        // The chat builds a rich message's quote from the selection in its own bubble, and the selection is in
-        // this preview's: the quote is taken here, as Apply Changes takes it, before closing the menu clears it.
+        // The chat builds a rich message's quote from the selection in its own bubble, but the selection lives in
+        // this preview's bubble: the quote is taken here, as Apply Changes takes it, before closing the menu clears it.
         if case .quote = action, let message, message.richText != nil, let chatController {
             applyReplyPreviewQuoteSelection(selfController: selfController, chatController: chatController, messageId: message.id)
             contextController.dismiss()
