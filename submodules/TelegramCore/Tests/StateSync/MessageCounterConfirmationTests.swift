@@ -229,6 +229,33 @@ final class MessageCounterConfirmationTests: StateSyncTestCase {
         XCTAssertEqual(self.stats(key)?.count, 1)
     }
 
+    /// Batch 7: an equal-count confirmation, then a member learned inside the hole it already counted (the counters
+    /// world's `equalThenPush*`): the key counts 2 over its hole; the server answers 2, so the confirmation only
+    /// confirms; a mention stored after it inside the hole is learned as a member without counting again (2, not 3) and
+    /// unconfirms the key, which is asked again and confirms 2.
+    func testAMemberLearnedInsideTheHoleAfterAnEqualCountConfirmationCountsOnce() {
+        self.launchIdle()
+        let user = self.seedUserChat(200)
+        let key = self.key(user, .mention)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 30, count: 2, confirmed: false, answerMessageIds: [])
+        }
+        self.server.always(self.getPeerDialogs, { _ in self.dialogs(top: 30, mentions: 2) })
+        let confirmations = self.makeConfirmations()
+
+        confirmations.update(context: 1, keys: [key])
+        self.fixture.eventually { self.stats(key)?.confirmed == true }
+        XCTAssertEqual(self.stats(key)?.count, 2)
+        XCTAssertEqual(self.stats(key)?.knownMembers, 0)
+        let asked = self.requests(self.getPeerDialogs).count
+
+        self.storeMention(user, 25)
+
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 2, knownMembers: 1, lowest: 25, confirmed: false))
+        self.fixture.eventually { self.requests(self.getPeerDialogs).count > asked && self.stats(key)?.confirmed == true }
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 2, knownMembers: 1, lowest: 25, confirmed: true))
+    }
+
     /// A confirming write of a key that counts nothing drops the holes (their ids become known non-members, so a later
     /// delete of one changes nothing): it races an answer taken before it, which takes nothing (taken, the answer's count
     /// would stand over a delete the key has already applied). Plan 5: a count at known members learned at other times

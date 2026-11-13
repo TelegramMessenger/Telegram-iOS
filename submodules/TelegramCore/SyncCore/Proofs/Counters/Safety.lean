@@ -269,18 +269,13 @@ theorem applyPush_ok {c : CtChat} (h : c.Ok) (p : CtPush) : (applyPush c p).Ok :
     · exact h
     · exact h
   generalize (if c.index.isNone || staleFor c p then { c with excused := excuseAll c.excused [p.id] } else c) = d at h' ⊢
-  generalize (if keptOut c p then PushKind.seen else p.kind) = kind
-  have h2 : (match kind with
-      | .member => d.withIndex (·.setMember p.id true)
-      | .seen => d.withIndex (·.setMember p.id false)
-      | .deleted => d.withIndex (·.delete p.id)).Ok := by
-    cases kind
+  split
+  · exact CtChat.withIndex_ok h' (fun i hi =>
+      CounterIndex.setMember_inv (CounterIndex.touch_inv (CounterIndex.setConfirmed_inv hi _)) _ _)
+  · split
     · exact CtChat.withIndex_ok h' (fun i hi => CounterIndex.setMember_inv hi _ _)
     · exact CtChat.withIndex_ok h' (fun i hi => CounterIndex.setMember_inv hi _ _)
     · exact CtChat.withIndex_ok h' (fun i hi => CounterIndex.delete_inv hi _)
-  split
-  · exact CtChat.withIndex_ok h2 (fun i hi => CounterIndex.setConfirmed_inv (CounterIndex.touch_inv hi) _)
-  · exact h2
 
 theorem resetKey_core (w : CounterWorld) (k : Key) : (w.resetKey k).core = w.core := changeChat_core _ _ _
 

@@ -924,8 +924,8 @@ theorem applyPush_grow (c : CtChat) (p : CtPush) : c.IdxGrow (CounterWorld.apply
   rw [CtChat.applyPush_eq]
   split
   · exact fun i h => ⟨CtChat.keptStep p i, by simp [CtChat.withIndex, hi, h],
-      Nat.le_trans (CounterIndex.ver_setMember i p.id false) (Nat.le_trans (Nat.le_succ _)
-        (CounterIndex.ver_setConfirmed (i.setMember p.id false).touch false))⟩
+      Nat.le_trans (CounterIndex.ver_setConfirmed i false) (Nat.le_trans (Nat.le_succ _)
+        (CounterIndex.ver_setMember (i.setConfirmed false).touch p.id false))⟩
   split
   · exact fun i h => ⟨i.setMember p.id true, by simp [CtChat.withIndex, hi, h], CounterIndex.ver_setMember i _ _⟩
   · exact fun i h => ⟨i.setMember p.id false, by simp [CtChat.withIndex, hi, h], CounterIndex.ver_setMember i _ _⟩

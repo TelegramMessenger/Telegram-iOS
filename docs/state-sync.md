@@ -1602,6 +1602,8 @@ TelegramCore's, the same on both paths:
   (`counters_consistent_always`); while no read-all is stored, every id a key's index knows and that is not exempt
   (excused, in flight, read locally) is a member exactly when the server counts it (`counters_agree_always`); a
   confirmed key with nothing exempt and no read-all stored counts exactly the server's ids (`counters_confirmed_exact`);
+  with ids excused but nothing in flight or read locally, its count is within twice its excused ids of the server's
+  (`counters_budget`; the seeded sessions see it within once, which D5 does not yet prove);
   and from every reachable world quiescent steps reach a synced world with nothing of the counters' in flight, where
   every key on screen is confirmed and, with nothing excused, counts exactly the server's ids
   (`counters_visible_confirmed`). What they excuse is named in the world's ghost `excused` (Open issues, "two drifts").
@@ -2231,7 +2233,12 @@ Left for the optimization task; each checked in the current code except where ma
     one of them stale, keeps them, so a jump fills the hole first. What is left is a count already wrong, brought to 0
     by an excused event;
   - a known id with a push in flight when an equal count confirmed the key: the answer already reflects the push, which
-    counts again when it is applied (`writePage`).
+    counts again when it is applied (`writePage`; the world row `equalInFlight`).
+
+  Neither has been seen to be a drift of its own: with either excuse taken out of the model, 3,000 seeded sessions of 60
+  steps and 500 of 150 keep the safety invariant after every step, and `uncovered` never names an id another excuse had
+  not named already (an equal count needs a change that offsets the push, itself lost or in flight). Taking them out of
+  the model needs the proofs to show it (the D5 and agreement steps that use them); not done.
 - **Unread counters, a pushed change lost while its key stays on screen**: a push without a pts (a reaction, a vote, a
   channel's read of contents) lost while the session stays unbroken leaves its key wrong and confirmed until the key
   next comes on screen or a getDifference cycle ends. A channel's own gap (its channel difference) asks nothing again.

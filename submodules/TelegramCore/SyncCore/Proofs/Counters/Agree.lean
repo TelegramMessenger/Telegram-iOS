@@ -289,9 +289,11 @@ theorem agree_applyPush_of {w W w' : CounterWorld} {c : CtChat} {p : CtPush} {g 
 
 theorem keptStep_mem_of {p : CtPush} {i : CounterIndex} {x : Nat} (hx : x ∈ i.members) (hne : x ≠ p.id) :
     x ∈ (CtChat.keptStep p i).members := by
-  unfold CtChat.keptStep CounterIndex.setConfirmed
+  unfold CtChat.keptStep
+  refine CounterIndex.mem_setMember_of ?_ hne
+  unfold CounterIndex.touch CounterIndex.setConfirmed
   rw [CounterIndex.write_members]
-  exact CounterIndex.mem_setMember_of hx hne
+  exact hx
 
 /-- A push applied (`changeChat`'s write, its `uncovered` ids excused): both sides kept. The push's id is excused (stale,
 no stats), read here and pending (a kept-out `member` push), or its push is its latest event and the index takes the

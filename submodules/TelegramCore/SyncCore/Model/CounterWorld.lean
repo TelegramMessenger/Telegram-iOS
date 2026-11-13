@@ -386,15 +386,17 @@ def keptOut (c : CtChat) (p : CtPush) : Bool := p.kind == .member && c.pendingRe
 
 /-- A push applied: the index takes the id's new membership, or its deletion. Excused: a push a key without stats
 ignores (Postbox's rule; an answer in flight for the key does not see it, its version none before and after) and a
-stale push. A push kept out (`keptOut`) excuses nothing: the acknowledgement clears the id on the server. -/
+stale push. A push kept out (`keptOut`) excuses nothing: the acknowledgement clears the id on the server; its index
+step is Swift's order (`MessageHistoryTable.storedVersionCounterKinds`): unconfirmed, the version moved, then the copy
+stored as the read left it, `seen`. -/
 def applyPush (c : CtChat) (p : CtPush) : CtChat :=
   let kept := keptOut c p
   let c := if c.index.isNone || staleFor c p then { c with excused := excuseAll c.excused [p.id] } else c
-  let c := match (if kept then PushKind.seen else p.kind) with
+  if kept then c.withIndex (fun i => (i.setConfirmed false).touch.setMember p.id false)
+  else match p.kind with
     | .member => c.withIndex (·.setMember p.id true)
     | .seen => c.withIndex (·.setMember p.id false)
     | .deleted => c.withIndex (·.delete p.id)
-  if kept then c.withIndex (·.touch.setConfirmed false) else c
 
 /-- An event on the server: delivered as a push in flight, or lost (excused). -/
 def event (w : CounterWorld) (k : Counters.Key) (id : Nat) (kind : PushKind) (delivered : Bool)

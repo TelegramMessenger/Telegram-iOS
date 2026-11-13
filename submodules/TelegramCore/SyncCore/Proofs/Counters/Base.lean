@@ -507,9 +507,9 @@ def applyPushPre (c : CtChat) (p : CtPush) : CtChat :=
   if c.index.isNone || CounterWorld.staleFor c p then
     { c with excused := excuseAll c.excused [p.id] } else c
 
-/-- A kept-out push's index step (`CounterWorld.keptOut`): `seen`, the version moved (a server change the index did not
-take), then unconfirmed. -/
-def keptStep (p : CtPush) (i : CounterIndex) : CounterIndex := (i.setMember p.id false).touch.setConfirmed false
+/-- A kept-out push's index step (`CounterWorld.keptOut`), in Swift's order: unconfirmed, the version moved (a server
+change the index did not take), then `seen`. -/
+def keptStep (p : CtPush) (i : CounterIndex) : CounterIndex := (i.setConfirmed false).touch.setMember p.id false
 
 theorem applyPush_eq (c : CtChat) (p : CtPush) : CounterWorld.applyPush c p =
     if CounterWorld.keptOut c p then (applyPushPre c p).withIndex (keptStep p) else match p.kind with
@@ -519,7 +519,6 @@ theorem applyPush_eq (c : CtChat) (p : CtPush) : CounterWorld.applyPush c p =
   unfold CounterWorld.applyPush applyPushPre keptStep
   by_cases hk : CounterWorld.keptOut c p
   · simp only [hk, if_true]
-    split <;> simp [withIndex, Option.map_map, Function.comp_def]
   · simp only [hk, Bool.false_eq_true, if_false]
     rfl
 
@@ -535,9 +534,8 @@ theorem applyPushPre_parts (c : CtChat) (p : CtPush) :
 theorem keptStep_members (p : CtPush) (i : CounterIndex) (x : Nat) (hx : x ∈ (keptStep p i).members) :
     x ∈ i.members := by
   unfold keptStep at hx
-  have hx' : x ∈ (i.setMember p.id false).members := setConfirmed_members (i.setMember p.id false).touch _ _ hx
-  rcases CounterIndex.mem_setMemberWith hx' with hx'' | ⟨hb, _⟩
-  · exact hx''
+  rcases CounterIndex.mem_setMemberWith hx with hx'' | ⟨hb, _⟩
+  · exact setConfirmed_members i _ _ hx''
   · cases hb
 
 theorem frame_applyPush (p : CtPush) : Frame (fun c => CounterWorld.applyPush c p) := by
@@ -546,7 +544,7 @@ theorem frame_applyPush (p : CtPush) : Frame (fun c => CounterWorld.applyPush c 
 
 theorem keptStep_within {i : CounterIndex} {t : Nat} (h : i.HolesWithin t) (p : CtPush) :
     (keptStep p i).HolesWithin t :=
-  CounterIndex.setConfirmed_within (CounterIndex.touch_within (CounterIndex.setMember_within h _ _)) _
+  CounterIndex.setMember_within (CounterIndex.touch_within (CounterIndex.setConfirmed_within h _)) _ _
 
 theorem applyPush_holesOk {c : CtChat} (h : c.HolesOk) (p : CtPush) : (CounterWorld.applyPush c p).HolesOk := by
   obtain ⟨_, _, ht, _, hi, _, _⟩ := applyPushPre_parts c p

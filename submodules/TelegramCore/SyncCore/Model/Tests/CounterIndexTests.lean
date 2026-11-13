@@ -111,21 +111,23 @@ def holds (seed steps : Nat) : Bool :=
 
 -- Two seeds' canonical texts, checked by hand against the rules: an unknown id deleted while the holes hold counted
 -- members unconfirms (seed 7, the sixth text); a reset whose answer members are its whole count drops its hole at the
--- transaction's end, and members above it then count one each (seed 11).
+-- transaction's end, and members above it then count one each (seed 11). The version moves with every write but a
+-- confirmation alone and an operation that changes nothing; a reset continues from the key's (seed 7's last), and its
+-- answer's members and the drop of its holes are writes too (seed 11's reset: 1, 2, 3, then 4).
 #guard (counterIndexRun (randomOps 7 10).toArray).toList ==
-  ["none", "none", "none", "count=6 known=0 lowest=- confirmed=true members=[] holes=[1-19]",
-   "count=6 known=0 lowest=- confirmed=true members=[] holes=[1-19]",
-   "count=6 known=0 lowest=- confirmed=false members=[] holes=[1-19]",
-   "count=7 known=1 lowest=33 confirmed=false members=[33] holes=[1-19]",
-   "count=7 known=1 lowest=33 confirmed=false members=[33] holes=[1-19]",
-   "count=7 known=2 lowest=14 confirmed=false members=[14, 33] holes=[1-19]",
-   "count=1 known=0 lowest=- confirmed=true members=[] holes=[1-15]"]
+  ["none", "none", "none", "count=6 known=0 lowest=- confirmed=true members=[] holes=[1-19] version=1",
+   "count=6 known=0 lowest=- confirmed=true members=[] holes=[1-19] version=1",
+   "count=6 known=0 lowest=- confirmed=false members=[] holes=[1-19] version=2",
+   "count=7 known=1 lowest=33 confirmed=false members=[33] holes=[1-19] version=3",
+   "count=7 known=1 lowest=33 confirmed=false members=[33] holes=[1-19] version=3",
+   "count=7 known=2 lowest=14 confirmed=false members=[14, 33] holes=[1-19] version=4",
+   "count=1 known=0 lowest=- confirmed=true members=[] holes=[1-15] version=5"]
 #guard (counterIndexRun (randomOps 11 10).toArray).toList ==
-  ["none", "none", "none", "none", "count=2 known=2 lowest=22 confirmed=true members=[22, 25] holes=[]",
-   "count=3 known=3 lowest=22 confirmed=true members=[22, 25, 31] holes=[]",
-   "count=3 known=3 lowest=22 confirmed=true members=[22, 25, 31] holes=[]",
-   "count=4 known=4 lowest=22 confirmed=true members=[22, 25, 31, 32] holes=[]",
-   "count=4 known=4 lowest=22 confirmed=false members=[22, 25, 31, 32] holes=[]",
-   "count=4 known=4 lowest=22 confirmed=true members=[22, 25, 31, 32] holes=[]"]
+  ["none", "none", "none", "none", "count=2 known=2 lowest=22 confirmed=true members=[22, 25] holes=[] version=4",
+   "count=3 known=3 lowest=22 confirmed=true members=[22, 25, 31] holes=[] version=5",
+   "count=3 known=3 lowest=22 confirmed=true members=[22, 25, 31] holes=[] version=5",
+   "count=4 known=4 lowest=22 confirmed=true members=[22, 25, 31, 32] holes=[] version=6",
+   "count=4 known=4 lowest=22 confirmed=false members=[22, 25, 31, 32] holes=[] version=6",
+   "count=4 known=4 lowest=22 confirmed=true members=[22, 25, 31, 32] holes=[] version=6"]
 
 end Model.Tests.CounterIndexTests

@@ -610,12 +610,10 @@ theorem applyPush_kept (c : CtChat) (p : CtPush) (hk : CounterWorld.keptOut c p 
 
 /-- A kept-out push's step moves the version. -/
 theorem keptStep_version (p : CtPush) (i : CounterIndex) : i.version < (CtChat.keptStep p i).version := by
-  have h1 : (CtChat.keptStep p i).version = (i.setMember p.id false).version + 1 := by
-    unfold CtChat.keptStep CounterIndex.setConfirmed CounterIndex.write CounterIndex.touch CounterIndex.bump
-    repeat' split
-    all_goals simp_all
-  rw [h1]
-  have := CounterIndex.ver_setMember i p.id false
+  have h1 := CounterIndex.ver_setConfirmed i false
+  have h2 := CounterIndex.ver_setMember (i.setConfirmed false).touch p.id false
+  unfold CtChat.keptStep
+  simp only [CounterIndex.touch] at h2 ⊢
   omega
 
 theorem pushIdx_cases (p : CtPush) (i : CounterIndex) :
