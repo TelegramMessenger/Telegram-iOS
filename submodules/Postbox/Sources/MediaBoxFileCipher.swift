@@ -625,6 +625,31 @@ public final class MediaBoxFileReader {
         close(self.fd)
     }
 
+    func copyPlainFile(to destinationPath: String) -> Int32 {
+        if self.isEncrypted {
+            return EINVAL
+        }
+        if fclonefileat(self.fd, AT_FDCWD, destinationPath, 0) == 0 {
+            return 0
+        }
+        if errno == EEXIST {
+            return EEXIST
+        }
+        let destination = Darwin.open(destinationPath, O_WRONLY | O_CREAT | O_EXCL, S_IRUSR | S_IWUSR)
+        if destination < 0 {
+            return errno
+        }
+        lseek(self.fd, 0, SEEK_SET)
+        let status = fcopyfile(self.fd, destination, nil, copyfile_flags_t(COPYFILE_DATA))
+        let copyError = errno
+        close(destination)
+        if status != 0 {
+            unlink(destinationPath)
+            return copyError != 0 ? copyError : EIO
+        }
+        return 0
+    }
+
     static func open(path: String, encryption: MediaBoxEncryption) -> OpenResult {
         let fd = Darwin.open(path, O_RDONLY)
         if fd < 0 {

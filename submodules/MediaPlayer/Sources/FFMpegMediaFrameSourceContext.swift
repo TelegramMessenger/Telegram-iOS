@@ -150,18 +150,8 @@ private func readPacketCallback(userData: UnsafeMutableRawPointer?, buffer: Unsa
                     
                     assert(readCount < 16 * 1024 * 1024)
                     
-                    let fd = open(next.path, O_RDONLY, S_IRUSR)
-                    if fd >= 0 {
-                        lseek(fd, off_t(range.lowerBound), SEEK_SET)
-                        var data = Data(count: Int(readCount))
-                        data.withUnsafeMutableBytes { bytes -> Void in
-                            precondition(bytes.baseAddress != nil)
-                            let readBytes = read(fd, bytes.baseAddress, Int(readCount))
-                            assert(readBytes <= readCount)
-                            precondition(readBytes <= readCount)
-                        }
+                    if let data = MediaBoxContent.read(path: next.storagePath, offset: range.lowerBound, count: readCount) {
                         fetchedData = data
-                        close(fd)
                     }
                     completedRequest = true
                     semaphore.signal()
@@ -422,7 +412,7 @@ final class FFMpegMediaFrameSourceContext: NSObject {
             var resultFilePath: String?
             let disposable = data.start(next: { next in
                 if next.complete {
-                    resultFilePath = next.path
+                    resultFilePath = next.storagePath
                     semaphore.signal()
                 }
             })
@@ -431,7 +421,9 @@ final class FFMpegMediaFrameSourceContext: NSObject {
             disposable.dispose()
             
             if let resultFilePath {
-                directFilePath = resultFilePath
+                if !MediaBoxContent.isProtected(path: resultFilePath) {
+                    directFilePath = resultFilePath
+                }
             } else {
                 self.readingError = true
                 return

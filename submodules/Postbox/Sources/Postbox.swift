@@ -1794,6 +1794,33 @@ func debugRestoreState(basePath: String, name: String) {
     }
 }
 
+func postboxMediaEncryptionKey(metadataTable: MetadataTable, valueBox: SqliteValueBox, canCreate: Bool) -> MediaBoxEncryptionKey? {
+    if let key = metadataTable.mediaEncryptionKey() {
+        return key
+    }
+    if !canCreate || !MediaBox.encryptsNewMediaByDefault {
+        return nil
+    }
+    var keyBytes = Data(count: 32)
+    keyBytes.withUnsafeMutableBytes { bytes -> Void in
+        arc4random_buf(bytes.baseAddress!, 32)
+    }
+    let id = max(1, arc4random())
+    guard let key = MediaBoxEncryptionKey(id: id, key: keyBytes) else {
+        postboxLog("openPostbox: could not generate a media encryption key")
+        return nil
+    }
+    valueBox.begin()
+    metadataTable.setMediaEncryptionKey(key)
+    valueBox.commit()
+    guard let stored = metadataTable.mediaEncryptionKey(), stored == key else {
+        postboxLog("openPostbox: the media encryption key did not persist")
+        return nil
+    }
+    postboxLog("openPostbox: created the media encryption key \(key.id)")
+    return stored
+}
+
 public func openPostbox(basePath: String, seedConfiguration: SeedConfiguration, encryptionParameters: ValueBoxEncryptionParameters, timestampForAbsoluteTimeBasedOperations: Int32, isMainProcess: Bool, isTemporary: Bool, isReadOnly: Bool, useCopy: Bool, useCaches: Bool, removeDatabaseOnError: Bool) -> Signal<PostboxResult, NoError> {
     let queue = Postbox.sharedQueue
     return Signal { subscriber in
@@ -1922,7 +1949,9 @@ public func openPostbox(basePath: String, seedConfiguration: SeedConfiguration, 
                 let endTime = CFAbsoluteTimeGetCurrent()
                 postboxLog("Postbox load took \((endTime - startTime) * 1000.0) ms")
                 
-                subscriber.putNext(.postbox(Postbox(queue: queue, basePath: basePath, seedConfiguration: seedConfiguration, valueBox: valueBox, timestampForAbsoluteTimeBasedOperations: timestampForAbsoluteTimeBasedOperations, isMainProcess: isMainProcess, isTemporary: isTemporary, tempDir: tempDir, useCaches: useCaches)))
+                let mediaEncryptionKey = postboxMediaEncryptionKey(metadataTable: metadataTable, valueBox: valueBox, canCreate: isMainProcess && !isReadOnly && !isTemporary && !useCopy)
+                
+                subscriber.putNext(.postbox(Postbox(queue: queue, basePath: basePath, seedConfiguration: seedConfiguration, valueBox: valueBox, timestampForAbsoluteTimeBasedOperations: timestampForAbsoluteTimeBasedOperations, isMainProcess: isMainProcess, isTemporary: isTemporary, tempDir: tempDir, useCaches: useCaches, mediaEncryptionKey: mediaEncryptionKey)))
 
                 postboxLog("openPostbox, putCompletion")
 
@@ -5146,7 +5175,8 @@ public class Postbox {
         isMainProcess: Bool,
         isTemporary: Bool,
         tempDir: TempBoxDirectory?,
-        useCaches: Bool
+        useCaches: Bool,
+        mediaEncryptionKey: MediaBoxEncryptionKey? = nil
     ) {
         self.queue = queue
 
@@ -5154,6 +5184,9 @@ public class Postbox {
 
         postboxLog("MediaBox path: \(basePath + "/media")")
         self.mediaBox = MediaBox(basePath: basePath + "/media", isMainProcess: isMainProcess)
+        if let mediaEncryptionKey = mediaEncryptionKey {
+            self.mediaBox.configureEncryption(key: mediaEncryptionKey)
+        }
 
         let isInTransaction = self.isInTransaction
         

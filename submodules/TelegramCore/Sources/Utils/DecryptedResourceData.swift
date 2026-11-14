@@ -5,7 +5,7 @@ public func decryptedResourceData(data: MediaResourceData, resource: MediaResour
     guard data.complete else {
         return nil
     }
-    guard let data = try? Data(contentsOf: URL(fileURLWithPath: data.path), options: [.mappedRead]) else {
+    guard let data = data.read() else {
         return nil
     }
     if let resource = resource as? EncryptedMediaResource {
