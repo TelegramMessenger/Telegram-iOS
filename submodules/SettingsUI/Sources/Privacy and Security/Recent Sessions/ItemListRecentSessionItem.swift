@@ -133,7 +133,7 @@ func iconForSession(_ session: RecentAccountSession) -> (UIImage?, UIColor?, Str
         return (UIImage(bundleImageName: "Settings/Devices/Vivaldi"), UIColor(rgb: 0xff3c30), nil, nil)
     }
     if device.contains("safari") {
-        return (PresentationResourcesDevices.safari, UIColor(rgb: 0x0079ff), "device_safari", ["Com 2.Com 2.Заливка 1"])
+        return (PresentationResourcesDevices.safari, UIColor(rgb: 0x0a84ff), "device_safari", ["Com 2.Com 2.Заливка 1"])
     }
     if device.contains("firefox") {
         return (UIImage(bundleImageName: "Settings/Devices/Firefox"), UIColor(rgb: 0xff9500), "device_firefox", nil)
@@ -142,19 +142,14 @@ func iconForSession(_ session: RecentAccountSession) -> (UIImage?, UIColor?, Str
         return (UIImage(bundleImageName: "Settings/Devices/Opera"), UIColor(rgb: 0xff3c30), nil, nil)
     }
     if platform.contains("android") {
-        return (PresentationResourcesDevices.android, UIColor(rgb: 0x35c759), "device_android", ["Eye L.Eye L.Заливка 1", "Eye R.Eye R.Заливка 1"])
+        let icon = androidDeviceIcon(deviceModel: device)
+        return (icon.image, icon.sheetBackgroundColor, icon.animationName, nil)
     }
-    if device.contains("iphone") {
-        return (PresentationResourcesDevices.iPhone, UIColor(rgb: 0x0079ff), "device_iphone", ["apple.apple.Заливка 1"])
-    }
-    if device.contains("ipad") {
-        return (PresentationResourcesDevices.iPad, UIColor(rgb: 0x0079ff), "device_ipad", ["apple.apple.Заливка 1"])
-    }
-    if (platform.contains("macos") || systemVersion.contains("macos")) && device.contains("mac") {
-        return (PresentationResourcesDevices.macbook, UIColor(rgb: 0x0079ff), "device_mac", nil)
+    if let icon = appleDeviceIcon(deviceModel: device, platform: platform, systemVersion: systemVersion) {
+        return (icon.image, icon.sheetBackgroundColor, icon.animationName, nil)
     }
     if platform.contains("ios") || platform.contains("macos") || systemVersion.contains("macos") {
-        return (PresentationResourcesDevices.iOS, UIColor(rgb: 0x0079ff), nil, nil)
+        return (PresentationResourcesDevices.iOS, UIColor(rgb: 0x0a84ff), nil, nil)
     }
     if platform.contains("ubuntu") || systemVersion.contains("ubuntu") {
         return (PresentationResourcesDevices.ubuntu, UIColor(rgb: 0xff9500), "device_ubuntu", ["Ellipse 25.Ellipse 24.Обводка 1", "Ellipse 24.Ellipse 24.Обводка 1", "Union.Union.Заливка 1"])
@@ -163,7 +158,7 @@ func iconForSession(_ session: RecentAccountSession) -> (UIImage?, UIColor?, Str
         return (PresentationResourcesDevices.linux, UIColor(rgb: 0x8e8e93), "device_linux", nil)
     }
     if platform.contains("windows") || systemVersion.contains("windows") {
-        return (PresentationResourcesDevices.windows, UIColor(rgb: 0x0079ff), "device_windows", ["Union.Union.Заливка 1"])
+        return (PresentationResourcesDevices.windows, UIColor(rgb: 0x0a84ff), "device_windows", ["Union.Union.Заливка 1"])
     }
     return (UIImage(bundleImageName: "Settings/Devices/Generic"), UIColor(rgb: 0x8e8e93), nil, nil)
 }
