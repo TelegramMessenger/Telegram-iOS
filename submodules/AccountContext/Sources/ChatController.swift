@@ -1142,6 +1142,8 @@ public enum PeerInfoAvatarUploadStatus {
 
 public protocol PeerInfoScreen: ViewController {
     var peerId: EnginePeer.Id { get }
+    /// The chat the profile describes: `.peer` for a peer's profile, a thread for a topic's.
+    var chatLocation: ChatLocation { get }
     var privacySettings: Promise<AccountPrivacySettings?> { get }
     var twoStepAuthData: Promise<TwoStepAuthData?> { get }
     var notificationExceptions: Promise<NotificationExceptionsList?> { get }

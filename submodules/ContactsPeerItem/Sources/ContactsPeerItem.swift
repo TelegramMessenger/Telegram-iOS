@@ -182,6 +182,15 @@ public enum ContactsPeerItemPeer: Equatable {
 }
 
 public class ContactsPeerItem: ItemListItem, ListViewItemWithHeader {
+    /// The title's, status's and right label's colours (and the marks', the separators', the background's) animate
+    /// as layer properties: each text drawn white and tinted (`TextNodeTint`, its emoji in an untinted twin), the avatar
+    /// in `baseTheme`. The host sets the change's transition on the node (`pendingTintTransition`) before updating it.
+    /// For a theme update that must not cross-fade (Profile v2's look switch). A text in several colours is left as it
+    /// is. Off: the item draws as it always has.
+    public var tintsText = false
+    /// With `tintsText`: the theme every look derives from, for the avatar (a new theme object reloads it).
+    public var baseTheme: PresentationTheme?
+
     public enum SortIndex {
         case firstNameFirst
         case lastNameFirst
@@ -480,6 +489,12 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
     /// What the VoiceOver custom actions were last built from (option keys and titles, the menu's presence).
     private var accessibilityCustomActionsKey: [String]?
     private let backgroundNode: ASDisplayNode
+    /// `ContactsPeerItem.tintsText`: the title's, status's and right label's tints and emoji twins.
+    private let titleTint = TextNodeTint()
+    private let statusTint = TextNodeTint()
+    private var rightLabelTint = TextNodeTint()
+    /// The transition the next update applies a change of the tints with (`ContactsPeerItem.tintsText`); used once.
+    public var pendingTintTransition: ComponentTransition?
     private let topSeparatorNode: ASDisplayNode
     public let separatorNode: ASDisplayNode
     private let highlightedBackgroundNode: ASDisplayNode
@@ -804,6 +819,9 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
         let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
         let titleBadgeLayout = TextNode.asyncLayout(self.titleBadge?.textNode)
         let makeStatusLayout = TextNodeWithEntities.asyncLayout(self.statusNode)
+        let makeTitleTwinLayout = TextNode.asyncLayout(self.titleTint.twin as? TextNode)
+        let makeStatusTwinLayout = TextNodeWithEntities.asyncLayout(self.statusTint.twin as? TextNodeWithEntities)
+        let makeRightLabelTwinLayout = TextNode.asyncLayout(self.rightLabelTint.twin as? TextNode)
         let currentSelectionNode = self.selectionNode
         
         let makeBadgeTextLayout = TextNode.asyncLayout(self.badgeTextNode)
@@ -868,9 +886,16 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
             }
             
             var rightLabelTextLayoutAndApply: (TextNodeLayout, () -> TextNode)?
+            var rightLabelTint: UIColor?
+            var rightLabelTwinApply: (() -> TextNode)?
             if let rightLabelText = item.rightLabelText {
-                let rightLabelTextLayoutAndApplyValue = makeRightLabelTextLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: rightLabelText.text, font: statusFont, textColor: rightLabelText.color), maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - rightInset - 20.0, height: 100.0)))
+                // `tintsText`: white, its colour the layer's tint.
+                let tinted = TextNodeTint.white(NSAttributedString(string: rightLabelText.text, font: statusFont, textColor: rightLabelText.color), enabled: item.tintsText)
+                let rightLabelArguments = TextNodeLayoutArguments(attributedString: tinted.text, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: params.width - leftInset - rightInset - 20.0, height: 100.0))
+                let rightLabelTextLayoutAndApplyValue = makeRightLabelTextLayout(rightLabelArguments)
                 rightLabelTextLayoutAndApply = rightLabelTextLayoutAndApplyValue
+                rightLabelTint = tinted.tint
+                rightLabelTwinApply = item.tintsText && rightLabelTextLayoutAndApplyValue.0.hasEmojiContent ? makeRightLabelTwinLayout(TextNodeTint.twinArguments(rightLabelArguments)).1 : nil
             }
             
             var searchAdIcon: UIImage?
@@ -1207,14 +1232,21 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                 maxTextWidth = max(0.0, maxTextWidth - titleBadgeLayoutAndApplyValue.0.size.width - 8.0)
             }
             
-            let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0.0, maxTextWidth), height: CGFloat.infinity), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            // `tintsText`: each text (one colour) drawn white, its colour its layer's tint.
+            let tintedTitle = TextNodeTint.white(titleAttributedString, enabled: item.tintsText)
+            let titleArguments = TextNodeLayoutArguments(attributedString: tintedTitle.text, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: max(0.0, maxTextWidth), height: CGFloat.infinity), alignment: .natural, cutout: nil, insets: UIEdgeInsets())
+            let (titleLayout, titleApply) = makeTitleLayout(titleArguments)
+            let titleTwinApply = item.tintsText && titleLayout.hasEmojiContent ? makeTitleTwinLayout(TextNodeTint.twinArguments(titleArguments)).1 : nil
             
             var maxStatusWidth: CGFloat = params.width - leftInset - rightInset - badgeSize
             if let _ = statusIcon {
                 maxStatusWidth -= 10.0
             }
             
-            let (statusLayout, statusApply) = makeStatusLayout(TextNodeLayoutArguments(attributedString: statusAttributedString, backgroundColor: nil, maximumNumberOfLines: multilineStatus ? 3 : 1, truncationType: .end, constrainedSize: CGSize(width: max(0.0, maxStatusWidth), height: CGFloat.infinity), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            let tintedStatus = TextNodeTint.white(statusAttributedString, enabled: item.tintsText)
+            let statusArguments = TextNodeLayoutArguments(attributedString: tintedStatus.text, backgroundColor: nil, maximumNumberOfLines: multilineStatus ? 3 : 1, truncationType: .end, constrainedSize: CGSize(width: max(0.0, maxStatusWidth), height: CGFloat.infinity), alignment: .natural, cutout: nil, insets: UIEdgeInsets())
+            let (statusLayout, statusApply) = makeStatusLayout(statusArguments)
+            let statusTwinApply = item.tintsText && statusLayout.hasEmojiContent ? makeStatusTwinLayout(TextNodeTint.twinArguments(statusArguments)).1 : nil
             
             var statusIconImage: UIImage?
             if let statusIcon = statusIcon {
@@ -1298,6 +1330,8 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
 
                     return (.complete(), { [weak strongSelf] animated, synchronousLoads in
                         if let strongSelf = strongSelf {
+                            let tintTransition = strongSelf.pendingTintTransition ?? .immediate
+                            strongSelf.pendingTintTransition = nil
                             strongSelf.layoutParams = (item, params, first, last, firstWithHeader, neighbors)
                             
                             strongSelf.accessibilityLabel = titleAttributedString?.string
@@ -1375,7 +1409,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                             clipStyle = .round
                                         }
                                         
-                                        strongSelf.avatarNode.setPeer(context: item.context, theme: item.presentationData.theme, peer: peer, overrideImage: overrideImage, emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, clipStyle: clipStyle, synchronousLoad: synchronousLoads, displayDimensions: displayDimensions)
+                                        strongSelf.avatarNode.setPeer(context: item.context, theme: item.baseTheme ?? item.presentationData.theme, peer: peer, overrideImage: overrideImage, emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, clipStyle: clipStyle, synchronousLoad: synchronousLoads, displayDimensions: displayDimensions)
                                     }
                                 case let .deviceContact(_, contact):
                                     let letters: [String]
@@ -1426,7 +1460,30 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                             
                             let revealOffset: CGFloat = 0.0
                             
-                            if let _ = updatedTheme {
+                            if item.tintsText {
+                                // The separators and backgrounds through the tint transition (a first colour at once: a
+                                // layer's background colour is nil until set).
+                                let theme = item.presentationData.theme
+                                var colored: [(CALayer, UIColor)] = []
+                                switch item.style {
+                                case .plain:
+                                    colored.append((strongSelf.topSeparatorNode.layer, theme.list.itemPlainSeparatorColor))
+                                    colored.append((strongSelf.separatorNode.layer, theme.list.itemPlainSeparatorColor))
+                                    if !item.hideBackground {
+                                        colored.append((strongSelf.backgroundNode.layer, theme.list.plainBackgroundColor))
+                                    }
+                                case .blocks:
+                                    if !item.hideBackground {
+                                        colored.append((strongSelf.topSeparatorNode.layer, theme.list.itemBlocksSeparatorColor))
+                                    }
+                                    colored.append((strongSelf.separatorNode.layer, theme.list.itemBlocksSeparatorColor))
+                                    colored.append((strongSelf.backgroundNode.layer, theme.list.itemBlocksBackgroundColor))
+                                }
+                                colored.append((strongSelf.highlightedBackgroundNode.layer, theme.list.itemHighlightedBackgroundColor))
+                                for (layer, color) in colored {
+                                    (layer.backgroundColor == nil ? .immediate : tintTransition).setBackgroundColor(layer: layer, color: color)
+                                }
+                            } else if let _ = updatedTheme {
                                 switch item.style {
                                 case .plain:
                                     strongSelf.topSeparatorNode.backgroundColor = item.presentationData.theme.list.itemPlainSeparatorColor
@@ -1584,7 +1641,9 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                             }
                             
                             let _ = titleApply()
-                            
+                            let titleTwin = titleTwinApply?()
+                            strongSelf.titleTint.apply(node: strongSelf.titleNode, twin: titleTwin, twinTextNode: titleTwin, enabled: item.tintsText, tint: tintedTitle.tint, size: titleLayout.size, transition: tintTransition)
+
                             var titleLeftOffset: CGFloat = 0.0
                             var nextIconX: CGFloat = titleFrame.maxX
                             if let verifiedIcon {
@@ -1592,6 +1651,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                 let animationRenderer = item.context.animationRenderer
                                 
                                 let verifiedIconView: ComponentHostView<Empty>
+                                let verifiedIconIsNew = strongSelf.verifiedIconView == nil
                                 if let current = strongSelf.verifiedIconView {
                                     verifiedIconView = current
                                 } else {
@@ -1614,7 +1674,8 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                 let containerSize = CGSize(width: 16.0, height: 16.0)
                                 
                                 let iconSize = verifiedIconView.update(
-                                    transition: .immediate,
+                                    // `tintsText`: its colour through the tint transition (a mark made now at once).
+                                    transition: item.tintsText && !verifiedIconIsNew ? tintTransition : .immediate,
                                     component: AnyComponent(verifiedIconComponent),
                                     environment: {},
                                     containerSize: containerSize
@@ -1643,6 +1704,8 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                 placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor,
                                 attemptSynchronous: false
                             ))
+                            let statusTwin = statusTwinApply?(nil)
+                            strongSelf.statusTint.apply(node: strongSelf.statusNode.textNode, twin: statusTwin, twinTextNode: statusTwin?.textNode, enabled: item.tintsText, tint: tintedStatus.tint, size: statusLayout.size, transition: tintTransition)
                             var statusFrame = CGRect(origin: CGPoint(x: revealOffset + leftInset, y: strongSelf.titleNode.frame.maxY - 1.0), size: statusLayout.size)
                             if let statusIconImage {
                                 statusFrame.origin.x += statusIconImage.size.width + 1.0
@@ -1674,6 +1737,7 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                 let animationRenderer = item.context.animationRenderer
                                 
                                 let credibilityIconView: ComponentHostView<Empty>
+                                let credibilityIconIsNew = strongSelf.credibilityIconView == nil
                                 if let current = strongSelf.credibilityIconView {
                                     credibilityIconView = current
                                 } else {
@@ -1695,7 +1759,8 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                 strongSelf.credibilityIconComponent = credibilityIconComponent
                                 
                                 let iconSize = credibilityIconView.update(
-                                    transition: .immediate,
+                                    // `tintsText`: its colour through the tint transition (a mark made now at once).
+                                    transition: item.tintsText && !credibilityIconIsNew ? tintTransition : .immediate,
                                     component: AnyComponent(credibilityIconComponent),
                                     environment: {},
                                     containerSize: CGSize(width: 16.0, height: 16.0)
@@ -1982,6 +2047,12 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                             
                             if let (rightLabelTextLayout, rightLabelTextApply) = rightLabelTextLayoutAndApply {
                                 let rightLabelTextNode = rightLabelTextApply()
+                                if rightLabelTextNode !== strongSelf.rightLabelTextNode {
+                                    // A new node: its tint state starts afresh (a first tint at once).
+                                    strongSelf.rightLabelTint = TextNodeTint()
+                                }
+                                let rightLabelTwin = rightLabelTwinApply?()
+                                strongSelf.rightLabelTint.apply(node: rightLabelTextNode, twin: rightLabelTwin, twinTextNode: rightLabelTwin, enabled: item.tintsText, tint: rightLabelTint, size: rightLabelTextLayout.size, transition: tintTransition)
                                 var rightLabelTextTransition = transition
                                 if rightLabelTextNode !== strongSelf.rightLabelTextNode {
                                     strongSelf.rightLabelTextNode?.removeFromSupernode()
@@ -2014,6 +2085,10 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                             } else if let rightLabelTextNode = strongSelf.rightLabelTextNode {
                                 strongSelf.rightLabelTextNode = nil
                                 rightLabelTextNode.removeFromSupernode()
+                                // The node goes back as it drew (a layout still holding it may hand it back), then the
+                                // tint state starts afresh.
+                                strongSelf.rightLabelTint.apply(node: rightLabelTextNode, twin: nil, twinTextNode: nil, enabled: false, tint: nil, size: .zero, transition: .immediate)
+                                strongSelf.rightLabelTint = TextNodeTint()
                             }
                             
                             if let updatedSelectionNode = updatedSelectionNode {

@@ -158,8 +158,8 @@ private struct RatingTextLayout {
 }
 
 /// The badge's inner image: the level's shape in `backgroundColor`, with the level number in `foregroundColor`, drawn at
-/// `scale` (the screen's when nil).
-func ratingBackgroundImage(level: Int, size: CGSize, backgroundColor: UIColor, foregroundColor: UIColor, scale: CGFloat? = nil) -> UIImage? {
+/// `scale` (the screen's when nil). The shape's SVG comes from `bundle`; `drawsNumber` false draws the shape alone.
+func ratingBackgroundImage(level: Int, size: CGSize, backgroundColor: UIColor, foregroundColor: UIColor, scale: CGFloat? = nil, bundle: Bundle = .main, drawsNumber: Bool = true) -> UIImage? {
     let levelIndex = ratingLevelIndex(level)
     
     let weight: CGFloat = UIFont.Weight.semibold.rawValue
@@ -202,6 +202,12 @@ func ratingBackgroundImage(level: Int, size: CGSize, backgroundColor: UIColor, f
     boundingRect.size.width = ceil(boundingRect.size.width)
     boundingRect.size.height = ceil(boundingRect.size.height)
     
+    // The number's ink, drawn opaque whatever its colour: a clear number (cut out of the shape) has the same place as a
+    // visible one, which the tinted layers (`ratingTintableImages`) rely on.
+    let measuredText = NSAttributedString(string: "\(level)", attributes: [
+        NSAttributedString.Key.font: font,
+        NSAttributedString.Key.foregroundColor: UIColor.black
+    ])
     var textLayout: RatingTextLayout?
     if let context = DrawingContext(size: boundingRect.size, scale: scale ?? 0.0, opaque: false, clear: true) {
         context.withContext { c in
@@ -210,7 +216,7 @@ func ratingBackgroundImage(level: Int, size: CGSize, backgroundColor: UIColor, f
                 UIGraphicsPopContext()
             }
             
-            attributedText.draw(at: CGPoint())
+            measuredText.draw(at: CGPoint())
         }
         var minFilledLineY = Int(context.scaledSize.height) - 1
         var maxFilledLineY = 0
@@ -256,7 +262,7 @@ func ratingBackgroundImage(level: Int, size: CGSize, backgroundColor: UIColor, f
             return
         }
         
-        if let url = Bundle.main.url(forResource: "profile_level\(levelIndex)_inner", withExtension: "svg"), let data = try? Data(contentsOf: url) {
+        if let url = bundle.url(forResource: "profile_level\(levelIndex)_inner", withExtension: "svg"), let data = try? Data(contentsOf: url) {
             if let image = generateTintedImage(image: drawSvgImage(data: data, size: size, backgroundColor: nil, foregroundColor: nil, scale: 0.0, opaque: false), color: backgroundColor) {
                 image.draw(in: CGRect(origin: CGPoint(x: 0.0, y: ratingBackgroundOffsetsY[levelIndex] ?? 0.0), size: size), blendMode: .normal, alpha: 1.0)
             }
@@ -268,7 +274,7 @@ func ratingBackgroundImage(level: Int, size: CGSize, backgroundColor: UIColor, f
             context.setBlendMode(.normal)
         }
         
-        if let textLayout {
+        if let textLayout, drawsNumber {
             let titleScale: CGFloat
             if level < 0 {
                 if abs(level) < 10 {
@@ -312,6 +318,23 @@ func ratingBackgroundImage(level: Int, size: CGSize, backgroundColor: UIColor, f
     })
 }
 
+/// The badge as white layers to tint (`PeerInfoRatingComponent.tintsColors`): the shape, tinted with the background colour,
+/// and the number, tinted with the foreground colour above it. Under a clear number the shape is `cutShape`, the number cut
+/// out of it; under a visible one `shape`, solid, since a number laid over its own hole leaves a seam of what is behind at
+/// its antialiased edges (up to a quarter of it). Nil for no level.
+func ratingTintableImages(level: Int, size: CGSize, scale: CGFloat? = nil, bundle: Bundle = .main) -> (shape: UIImage, cutShape: UIImage, number: UIImage?)? {
+    guard let shape = ratingBackgroundImage(level: level, size: size, backgroundColor: .white, foregroundColor: .white, scale: scale, bundle: bundle, drawsNumber: false) else {
+        return nil
+    }
+    // A clear number is cut out of the shape (`ratingBackgroundImage` draws it with the copy blend); a clear shape leaves
+    // the number alone.
+    guard let cutShape = ratingBackgroundImage(level: level, size: size, backgroundColor: .white, foregroundColor: .clear, scale: scale, bundle: bundle) else {
+        return nil
+    }
+    let number = level < 0 ? nil : ratingBackgroundImage(level: level, size: size, backgroundColor: .clear, foregroundColor: .white, scale: scale, bundle: bundle)
+    return (shape, cutShape, number)
+}
+
 public final class PeerInfoRatingComponent: Component {
     let backgroundColor: UIColor
     let borderColor: UIColor
@@ -320,7 +343,11 @@ public final class PeerInfoRatingComponent: Component {
     let action: () -> Void
     let debugLevel: Bool
     let accessibilityLabel: String?
-    
+    /// The colours animate as layer properties through the update's transition (`ratingTintableImages`: white layers,
+    /// tinted), with no cross-fade of redrawn images; for a theme update that must not cross-fade (Profile v2's look
+    /// switch).
+    let tintsColors: Bool
+
     public init(
         backgroundColor: UIColor,
         borderColor: UIColor,
@@ -328,7 +355,8 @@ public final class PeerInfoRatingComponent: Component {
         level: Int,
         action: @escaping () -> Void,
         debugLevel: Bool = false,
-        accessibilityLabel: String? = nil
+        accessibilityLabel: String? = nil,
+        tintsColors: Bool = false
     ) {
         self.backgroundColor = backgroundColor
         self.borderColor = borderColor
@@ -337,6 +365,7 @@ public final class PeerInfoRatingComponent: Component {
         self.action = action
         self.debugLevel = debugLevel
         self.accessibilityLabel = accessibilityLabel
+        self.tintsColors = tintsColors
     }
     
     public static func ==(lhs: PeerInfoRatingComponent, rhs: PeerInfoRatingComponent) -> Bool {
@@ -358,6 +387,9 @@ public final class PeerInfoRatingComponent: Component {
         if lhs.accessibilityLabel != rhs.accessibilityLabel {
             return false
         }
+        if lhs.tintsColors != rhs.tintsColors {
+            return false
+        }
         return true
     }
     
@@ -365,7 +397,16 @@ public final class PeerInfoRatingComponent: Component {
         public private(set) var visibleLeftInset: CGFloat = 0.0
         private let borderLayer: SimpleLayer
         private let backgroundLayer: SimpleLayer
-        
+        /// The number, above the shape, when the colours are tinted (`tintsColors`).
+        private let numberLayer: SimpleLayer
+        /// The tinted layers' images, for the level they were drawn for.
+        private var tintableImages: (level: Int, shape: UIImage, cutShape: UIImage, number: UIImage?, border: UIImage?)?
+        /// The shape shown is the cut one (`tintsColors`).
+        private var showsCutShape = false
+        /// The tinted layers hold colours set here (`tintsColors`). Not read from a layer: a multiply colour is opaque
+        /// white until set (never nil), and white is a real tint.
+        private var hasTints = false
+
         private var debugLevel: Int = 1
         
         private var component: PeerInfoRatingComponent?
@@ -374,11 +415,13 @@ public final class PeerInfoRatingComponent: Component {
         override public init(frame: CGRect) {
             self.borderLayer = SimpleLayer()
             self.backgroundLayer = SimpleLayer()
-            
+            self.numberLayer = SimpleLayer()
+
             super.init(frame: frame)
-            
+
             self.layer.addSublayer(self.borderLayer)
             self.layer.addSublayer(self.backgroundLayer)
+            self.layer.addSublayer(self.numberLayer)
             
             self.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.onTapGesture(_:))))
         }
@@ -441,8 +484,22 @@ public final class PeerInfoRatingComponent: Component {
             let iconSize = CGSize(width: 26.0, height: 26.0)
             
             let alwaysRedraw: Bool = component.debugLevel
-            
-            if previousComponent?.level != level || previousComponent?.borderColor != component.borderColor || previousComponent?.foregroundColor != component.foregroundColor || previousComponent?.backgroundColor != component.backgroundColor || alwaysRedraw {
+
+            if component.tintsColors {
+                self.updateTinted(component: component, level: level, iconSize: iconSize, size: size, transition: transition)
+            } else if previousComponent?.level != level || previousComponent?.borderColor != component.borderColor || previousComponent?.foregroundColor != component.foregroundColor || previousComponent?.backgroundColor != component.backgroundColor || previousComponent?.tintsColors == true || alwaysRedraw {
+                if previousComponent?.tintsColors == true {
+                    // Back from the tinted layers: their images and tints go, and the drawn images replace them at once.
+                    self.tintableImages = nil
+                    self.showsCutShape = false
+                    self.hasTints = false
+                    self.numberLayer.contents = nil
+                    for layer in [self.backgroundLayer, self.numberLayer, self.borderLayer] {
+                        layer.removeAnimation(forKey: "contentsMultiplyColor")
+                        layer.layerTintColor = nil
+                        layer.contents = nil
+                    }
+                }
                 let levelIndex = ratingLevelIndex(level)
                 
                 let borderImage = generateImage(iconSize, rotatedContext: { size, context in
@@ -486,8 +543,64 @@ public final class PeerInfoRatingComponent: Component {
             let backgroundFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((size.width - iconSize.width) * 0.5), y: floorToScreenPixels((size.height - iconSize.height) * 0.5)), size: iconSize)
             transition.setFrame(layer: self.backgroundLayer, frame: backgroundFrame)
             transition.setFrame(layer: self.borderLayer, frame: backgroundFrame)
-            
+            transition.setFrame(layer: self.numberLayer, frame: backgroundFrame)
+
             return size
+        }
+
+        /// `tintsColors`: white images drawn once per level, their colours the layers' multiply colours through
+        /// `transition`. Under a clear number the shape is the cut one, under a visible one the solid one
+        /// (`ratingTintableImages`). To a clear number the shape is cut at once and the number fades out over the hole; to a
+        /// visible one the number fades in over the hole, which is filled once it has (filled at once, the number vanished
+        /// and faded back: the photo's collapse).
+        private func updateTinted(component: PeerInfoRatingComponent, level: Int, iconSize: CGSize, size: CGSize, transition: ComponentTransition) {
+            // Shown for the first time: its colours apply at once, not fading in from white.
+            let transition: ComponentTransition = self.hasTints ? transition : .immediate
+            self.hasTints = true
+            if self.tintableImages?.level != level {
+                self.tintableImages = nil
+                if let images = ratingTintableImages(level: level, size: iconSize) {
+                    let levelIndex = ratingLevelIndex(level)
+                    let border: UIImage? = level < 0 ? nil : generateImage(iconSize, rotatedContext: { size, context in
+                        UIGraphicsPushContext(context)
+                        defer {
+                            UIGraphicsPopContext()
+                        }
+                        context.clear(CGRect(origin: CGPoint(), size: size))
+                        if let url = Bundle.main.url(forResource: "profile_level\(levelIndex)_outer", withExtension: "svg"), let data = try? Data(contentsOf: url) {
+                            if let image = generateTintedImage(image: drawSvgImage(data: data, size: size, backgroundColor: nil, foregroundColor: nil, scale: 0.0, opaque: false), color: .white) {
+                                image.draw(in: CGRect(origin: CGPoint(x: 0.0, y: ratingBackgroundOffsetsY[levelIndex] ?? 0.0), size: size), blendMode: .normal, alpha: 1.0)
+                            }
+                        }
+                    })
+                    self.tintableImages = (level, images.shape, images.cutShape, images.number, border)
+                }
+                self.borderLayer.contents = self.tintableImages?.border?.cgImage
+                self.numberLayer.contents = self.tintableImages?.number?.cgImage
+                let imageLeftInset = [ratingImageLeftInset(self.tintableImages?.shape), ratingImageLeftInset(self.tintableImages?.border)].compactMap { $0 }.min() ?? 0.0
+                self.visibleLeftInset = floorToScreenPixels((size.width - iconSize.width) * 0.5) + imageLeftInset
+            }
+            let showsCut = component.foregroundColor.alpha < 1.0
+            // A number still fading in over the hole keeps it, whatever this update's transition.
+            let isNumberFading = self.numberLayer.animation(forKey: "contentsMultiplyColor") != nil
+            let fillsLater = !showsCut && self.showsCutShape && (!transition.animation.isImmediate || isNumberFading)
+            if fillsLater {
+                self.backgroundLayer.contents = self.tintableImages?.cutShape.cgImage
+            } else {
+                self.showsCutShape = showsCut
+                self.backgroundLayer.contents = (showsCut ? self.tintableImages?.cutShape : self.tintableImages?.shape)?.cgImage
+            }
+            transition.setTintColor(layer: self.backgroundLayer, color: component.backgroundColor)
+            transition.setTintColor(layer: self.numberLayer, color: component.foregroundColor, completion: fillsLater ? { [weak self] _ in
+                // Filled only once no fade of the number runs (a newer one, or this one still going when the tint was
+                // already the target).
+                guard let self, let component = self.component, component.tintsColors, component.foregroundColor.alpha >= 1.0, self.numberLayer.animation(forKey: "contentsMultiplyColor") == nil else {
+                    return
+                }
+                self.showsCutShape = false
+                self.backgroundLayer.contents = self.tintableImages?.shape.cgImage
+            } : nil)
+            transition.setTintColor(layer: self.borderLayer, color: component.borderColor)
         }
     }
     

@@ -493,6 +493,14 @@ public class ChatListItem: ListViewItem {
     let context: AccountContext
     let chatListLocation: ChatListControllerLocation
     let filterData: ChatListItemFilterData?
+    /// The title's, message's and date's colours animate as layer properties (`TextNodeTint`: each drawn white with its
+    /// colour as its layer's tint, its emoji in an untinted twin); the avatar draws in `baseTheme`. The host sets the
+    /// change's transition on the node (`pendingTintTransition`) before updating it. For a theme update that must not
+    /// cross-fade (Profile v2's look switch, a chat row hosted in a card). A text in several colours is left as it is.
+    /// Off: the item draws as it always has.
+    public var tintsText = false
+    /// With `tintsText`: the theme every look derives from, for the avatar (a new theme object reloads it).
+    public var baseTheme: PresentationTheme?
     
     static let sideListInlineAvatarDiameter: CGFloat = 18.0
     /// The side list's content inset from the list's edges: 12pt inside the highlighted plate (inset 8pt).
@@ -1530,6 +1538,15 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
     var dustNode: InvisibleInkDustNode?
     let inputActivitiesNode: ChatListInputActivitiesNode
     public let dateNode: TextNode
+    /// `ChatListItem.tintsText`: the title's, message's and date's tints and emoji twins.
+    private let titleTint = TextNodeTint()
+    private let textTint = TextNodeTint()
+    private let dateTint = TextNodeTint()
+    /// The transition the next update applies a change of the tints with (`ChatListItem.tintsText`); used once.
+    public var pendingTintTransition: ComponentTransition?
+    /// `tintsText`: the forward arrow drawn white, for the image it came from, and whether its layer holds a tint.
+    private var forwardedIconWhite: (source: UIImage, white: UIImage)?
+    private var forwardedIconHasTint = false
     var dateStatusIconNode: ASImageNode?
     var dateDisclosureIconView: UIImageView?
     public let separatorNode: ASDisplayNode
@@ -2217,11 +2234,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             }
 
             if item.useCommunityViewLayout {
-                self.avatarNode.setPeer(context: item.context, theme: item.presentationData.theme, peer: avatarPeer, overrideImage: overrideImage, emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, clipStyle: avatarClipStyle, synchronousLoad: synchronousLoads, displayDimensions: CGSize(width: avatarDiameter, height: avatarDiameter), cutoutRect: nil)
+                self.avatarNode.setPeer(context: item.context, theme: item.baseTheme ?? item.presentationData.theme, peer: avatarPeer, overrideImage: overrideImage, emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, clipStyle: avatarClipStyle, synchronousLoad: synchronousLoads, displayDimensions: CGSize(width: avatarDiameter, height: avatarDiameter), cutoutRect: nil)
             } else if avatarPeer.smallProfileImage != nil && overrideImage == nil {
                 self.avatarNode.setPeerV2(context: item.context, theme: item.presentationData.theme, peer: avatarPeer, overrideImage: overrideImage, emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, clipStyle: avatarClipStyle, synchronousLoad: synchronousLoads, displayDimensions: CGSize(width: avatarDiameter, height: avatarDiameter))
             } else {
-                self.avatarNode.setPeer(context: item.context, theme: item.presentationData.theme, peer: avatarPeer, overrideImage: overrideImage, emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, clipStyle: avatarClipStyle, synchronousLoad: synchronousLoads, displayDimensions: CGSize(width: 60.0, height: 60.0))
+                self.avatarNode.setPeer(context: item.context, theme: item.baseTheme ?? item.presentationData.theme, peer: avatarPeer, overrideImage: overrideImage, emptyColor: item.presentationData.theme.list.mediaPlaceholderColor, clipStyle: avatarClipStyle, synchronousLoad: synchronousLoads, displayDimensions: CGSize(width: 60.0, height: 60.0))
             }
             
             if peer.isPremium && peer.id != item.context.account.peerId {
@@ -2472,6 +2489,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
         let textLayout = TextNodeWithEntities.asyncLayout(self.textNode)
         let makeTrailingTextBadgeLayout = TextNode.asyncLayout(self.trailingTextBadgeNode)
         let titleLayout = TextNode.asyncLayout(self.titleNode)
+        let makeDateTwinLayout = TextNode.asyncLayout(self.dateTint.twin as? TextNode)
+        let makeTextTwinLayout = TextNodeWithEntities.asyncLayout(self.textTint.twin as? TextNodeWithEntities)
+        let makeTitleTwinLayout = TextNode.asyncLayout(self.titleTint.twin as? TextNode)
         let titleBadgeLayout = TextNode.asyncLayout(self.titleBadge?.textNode)
         let authorLayout = self.authorNode.asyncLayout()
         let makeMeasureLayout = TextNode.asyncLayout(self.measureNode)
@@ -2707,6 +2727,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             var currentSecretIconImage: UIImage?
             var currentMessageTypeIcon: UIImage?
             var currentMessageTypeIconOffset: CGPoint = .zero
+            var currentMessageTypeIconIsForwarded = false
             
             var selectableControlSizeAndApply: (CGFloat, (CGSize, Bool) -> ItemListSelectableControlNode)?
             var reorderControlSizeAndApply: (CGFloat, (CGFloat, Bool, ContainedViewLayoutTransition) -> ItemListEditableReorderControlNode)?
@@ -3482,6 +3503,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             case .forward:
                 currentMessageTypeIcon = PresentationResourcesChatList.forwardedIcon(item.presentationData.theme)
                 currentMessageTypeIconOffset.y = 3.0
+                currentMessageTypeIconIsForwarded = true
             case .story:
                 currentMessageTypeIcon = PresentationResourcesChatList.storyReplyIcon(item.presentationData.theme)
             case .gift:
@@ -3639,17 +3661,19 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     if hasFailedMessages {
                         statusState = .failed(item.presentationData.theme.chatList.failedFillColor, item.presentationData.theme.chatList.failedForegroundColor)
                     } else {
+                        // `tintsText`: the checkmark states are drawn white and tinted in the apply (`statusIsChecks`,
+                        // which must name the same states).
                         if let forumTopicData = forumTopicData {
                             if message.id.namespace == forumTopicData.maxOutgoingReadMessageId.namespace, message.id.id >= forumTopicData.maxOutgoingReadMessageId.id {
-                                statusState = .read(item.presentationData.theme.chatList.checkmarkColor)
+                                statusState = .read(item.tintsText ? .white : item.presentationData.theme.chatList.checkmarkColor)
                             } else {
-                                statusState = .delivered(item.presentationData.theme.chatList.checkmarkColor)
+                                statusState = .delivered(item.tintsText ? .white : item.presentationData.theme.chatList.checkmarkColor)
                             }
                         } else {
                             if let combinedReadState = combinedReadState, combinedReadState.isOutgoingMessageIndexRead(message.index) {
-                                statusState = .read(item.presentationData.theme.chatList.checkmarkColor)
+                                statusState = .read(item.tintsText ? .white : item.presentationData.theme.chatList.checkmarkColor)
                             } else {
-                                statusState = .delivered(item.presentationData.theme.chatList.checkmarkColor)
+                                statusState = .delivered(item.tintsText ? .white : item.presentationData.theme.chatList.checkmarkColor)
                             }
                         }
                     }
@@ -3933,7 +3957,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             
             let rawContentWidth = params.width - leftInset - params.rightInset - 18.0 - editingOffset - (item.interaction.isSideListMode ? ChatListItem.sideListContentInset - 12.0 : 0.0)
             
-            let (dateLayout, dateApply) = dateLayout(TextNodeLayoutArguments(attributedString: dateAttributedString, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: rawContentWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+            // `tintsText`: white, its colour the layer's tint (`TextNodeTint`).
+            let tintedDate = TextNodeTint.white(dateAttributedString, enabled: item.tintsText)
+            let dateArguments = TextNodeLayoutArguments(attributedString: tintedDate.text, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: rawContentWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets())
+            let (dateLayout, dateApply) = dateLayout(dateArguments)
+            let dateTwinApply = item.tintsText && dateLayout.hasEmojiContent ? makeDateTwinLayout(TextNodeTint.twinArguments(dateArguments)).1 : nil
             
             let (badgeLayout, badgeApply) = badgeLayout(CGSize(width: rawContentWidth, height: CGFloat.greatestFiniteMagnitude), badgeDiameter, badgeFont, currentBadgeBackgroundImage, badgeContent)
             
@@ -4076,8 +4104,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             }
             
             let textLineSpacing: CGFloat = min(0.2, item.presentationData.fontSize.itemListBaseFontSize * 0.2 / 17.0)
-            let (textLayout, textApply) = textLayout(TextNodeLayoutArguments(
-                attributedString: textAttributedString,
+            let tintedText = TextNodeTint.white(textAttributedString, enabled: item.tintsText)
+            let textArguments = TextNodeLayoutArguments(
+                attributedString: tintedText.text,
                 backgroundColor: nil,
                 maximumNumberOfLines: (authorAttributedString == nil && itemTags.isEmpty && forumThread == nil && topForumTopicItems.isEmpty) ? 2 : 1,
                 truncationType: .end,
@@ -4086,7 +4115,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                 lineSpacing: textLineSpacing,
                 cutout: textCutout,
                 insets: UIEdgeInsets(top: 2.0, left: 1.0, bottom: 2.0, right: 1.0)
-            ))
+            )
+            let (textLayout, textApply) = textLayout(textArguments)
+            let textTwinApply = item.tintsText && textLayout.hasEmojiContent ? makeTextTwinLayout(TextNodeTint.twinArguments(textArguments)).1 : nil
             
             let maxTitleLines: Int
             switch item.index {
@@ -4118,7 +4149,10 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                 titleRectWidth = max(10.0, titleRectWidth - titleBadgeLayoutAndApplyValue.0.size.width - 8.0)
             }
             
-            let (titleLayout, titleApply) = titleLayout(TextNodeLayoutArguments(attributedString: titleAttributedString, backgroundColor: nil, maximumNumberOfLines: maxTitleLines, truncationType: .end, constrainedSize: CGSize(width: titleRectWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: titleCutout, insets: UIEdgeInsets()))
+            let tintedTitle = TextNodeTint.white(titleAttributedString, enabled: item.tintsText)
+            let titleArguments = TextNodeLayoutArguments(attributedString: tintedTitle.text, backgroundColor: nil, maximumNumberOfLines: maxTitleLines, truncationType: .end, constrainedSize: CGSize(width: titleRectWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: titleCutout, insets: UIEdgeInsets())
+            let (titleLayout, titleApply) = titleLayout(titleArguments)
+            let titleTwinApply = item.tintsText && titleLayout.hasEmojiContent ? makeTitleTwinLayout(TextNodeTint.twinArguments(titleArguments)).1 : nil
         
             var inputActivitiesSize: CGSize?
             var inputActivitiesApply: (() -> Void)?
@@ -4342,6 +4376,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             
             return (layout, { [weak self] synchronousLoads, animated in
                 if let strongSelf = self {
+                    let tintTransition = strongSelf.pendingTintTransition ?? .immediate
+                    strongSelf.pendingTintTransition = nil
                     strongSelf.layoutParams = (item, first, last, firstWithHeader, nextIsPinned, nextHasActiveRevealControls, params, countersSize)
                     strongSelf.nextHasActiveRevealControls = nextHasActiveRevealControls
                     strongSelf.currentItemHeight = itemHeight
@@ -4801,6 +4837,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                                   
                     let _ = measureApply()
                     let _ = dateApply()
+                    let dateTwin = dateTwinApply?()
+                    strongSelf.dateTint.apply(node: strongSelf.dateNode, twin: dateTwin, twinTextNode: dateTwin, enabled: item.tintsText, tint: tintedDate.tint, size: dateLayout.size, transition: tintTransition)
                     
                     var currentTextSnapshotView: UIView?
                     if transition.isAnimated, let currentItem, currentItem.editing != item.editing, strongSelf.textNode.textNode.cachedLayout?.linesRects() != textLayout.linesRects() {
@@ -4822,13 +4860,17 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor,
                         attemptSynchronous: synchronousLoads
                     ))
-                    
+                    let textTwin = textTwinApply?(nil)
+                    strongSelf.textTint.apply(node: strongSelf.textNode.textNode, twin: textTwin, twinTextNode: textTwin?.textNode, enabled: item.tintsText, tint: tintedText.tint, size: textLayout.size, transition: tintTransition)
+
                     var topForumTopicRect = authorApply()
                     if !isFirstForumThreadSelectable {
                         topForumTopicRect = nil
                     }
                     
                     let _ = titleApply()
+                    let titleTwin = titleTwinApply?()
+                    strongSelf.titleTint.apply(node: strongSelf.titleNode, twin: titleTwin, twinTextNode: titleTwin, enabled: item.tintsText, tint: tintedTitle.tint, size: titleLayout.size, transition: tintTransition)
                     let _ = badgeApply(animateBadges, !isMuted)
                     let _ = mentionBadgeApply(animateBadges, true)
                     let _ = onlineApply(animateContent && animateOnline)
@@ -4896,6 +4938,16 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     strongSelf.statusNode.frame = CGRect(origin: CGPoint(x: statusX, y: contentRect.origin.y + 2.0 - UIScreenPixel + floor((dateLayout.size.height - statusSize.height) / 2.0)), size: statusSize)
                     strongSelf.statusNode.fontSize = item.presentationData.fontSize.itemListBaseFontSize
                     let _ = strongSelf.statusNode.transitionToState(statusState, animated: animateContent)
+                    // `tintsText`: the checkmarks drawn white, their colour the node's tint (only theirs: a failed or pending
+                    // status draws its own colours). The states drawn white in the layout must be the ones named here.
+                    var statusIsChecks = false
+                    switch statusState {
+                    case .read, .delivered:
+                        statusIsChecks = true
+                    default:
+                        break
+                    }
+                    strongSelf.statusNode.applyTint(item.tintsText && statusIsChecks ? item.presentationData.theme.chatList.checkmarkColor : nil, transition: tintTransition)
                     
                     let rightAccessoryVerticalOffset: CGFloat = floorToScreenPixels(-4.0 * min(1.0, item.presentationData.fontSize.itemListBaseFontSize / 17.0))
                     var nextBadgeX: CGFloat = contentRect.maxX
@@ -5381,7 +5433,24 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     let messageTypeIconOffset = CGPoint(x: mediaPreviewOffset.x + currentMessageTypeIconOffset.x, y: mediaPreviewOffset.y + currentMessageTypeIconOffset.y)
                     
                     if let messageTypeIconImage {
-                        strongSelf.forwardedIconNode.image = messageTypeIconImage
+                        if item.tintsText && currentMessageTypeIconIsForwarded {
+                            // `tintsText`: the forward arrow white (from the theme of every look, so it is not drawn again),
+                            // its colour the layer's tint.
+                            let source = PresentationResourcesChatList.forwardedIcon(item.baseTheme ?? item.presentationData.theme)
+                            if let source, strongSelf.forwardedIconWhite?.source !== source {
+                                strongSelf.forwardedIconWhite = (source, generateTintedImage(image: source, color: .white) ?? source)
+                            }
+                            strongSelf.forwardedIconNode.image = strongSelf.forwardedIconWhite?.white ?? messageTypeIconImage
+                            (strongSelf.forwardedIconHasTint ? tintTransition : .immediate).setTintColor(layer: strongSelf.forwardedIconNode.layer, color: item.presentationData.theme.chatList.muteIconColor)
+                            strongSelf.forwardedIconHasTint = true
+                        } else {
+                            strongSelf.forwardedIconNode.image = messageTypeIconImage
+                            if strongSelf.forwardedIconHasTint {
+                                strongSelf.forwardedIconHasTint = false
+                                strongSelf.forwardedIconNode.layer.removeAnimation(forKey: "contentsMultiplyColor")
+                                strongSelf.forwardedIconNode.layer.layerTintColor = nil
+                            }
+                        }
                         if strongSelf.forwardedIconNode.supernode == nil {
                             strongSelf.mainContentContainerNode.addSubnode(strongSelf.forwardedIconNode)
                         }
@@ -5390,6 +5459,11 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         mediaPreviewOffset.x += messageTypeIconImage.size.width * messageTypeIconScale + forwardedIconSpacing
                     } else if strongSelf.forwardedIconNode.supernode != nil {
                         strongSelf.forwardedIconNode.removeFromSupernode()
+                        if strongSelf.forwardedIconHasTint {
+                            strongSelf.forwardedIconHasTint = false
+                            strongSelf.forwardedIconNode.layer.removeAnimation(forKey: "contentsMultiplyColor")
+                            strongSelf.forwardedIconNode.layer.layerTintColor = nil
+                        }
                     }
                     
                     var validMediaIds: [EngineMedia.Id] = []

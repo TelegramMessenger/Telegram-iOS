@@ -17534,3 +17534,4 @@ Error: %8$@";
 "Wallet.TonConnect.Error.Expired" = "This TON Connect request has expired.";
 "Wallet.TonConnect.Error.HandledElsewhere" = "This request was handled on another device.";
 "Wallet.TonConnect.Error.InsufficientBalance" = "Not enough funds in the wallet to send this transaction.";
+"Profile.Music.ShowPlaylist" = "Show Playlist";

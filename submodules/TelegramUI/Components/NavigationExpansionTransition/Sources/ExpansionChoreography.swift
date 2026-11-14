@@ -98,6 +98,9 @@ public struct ExpansionFrame: Equatable {
     public var originContent: CGFloat
     public var flight: CGFloat
     public var flightAlpha: CGFloat
+    /// The photo path's tail (the expanded photo's fade, blur band and reflection), carried by the flying photo: none on
+    /// the circle, all of it on the expanded photo (the prototype's `tail`, ProfileMorph.swift:758); 0 on the circle path.
+    public var photoTail: CGFloat
 }
 
 /// The prototype's scene as a function: one geometry, one path, one clock value → one frame.
@@ -363,7 +366,8 @@ public struct ExpansionChoreography {
             companionContent: 1.0 - ExpansionCurve.smooth(ExpansionCurve.ramp(fill, 0.0, 0.3)),
             originContent: 1.0 - ExpansionCurve.smooth(ExpansionCurve.ramp(fill, 0.0, 0.3)),
             flight: edge,
-            flightAlpha: clock.phase((0.05, 0.6), (0.1, 0.6))
+            flightAlpha: clock.phase((0.05, 0.6), (0.1, 0.6)),
+            photoTail: growsIntoPhoto ? ExpansionCurve.smooth(ExpansionCurve.ramp(expandC, 0.05, 0.55)) : 0.0
         )
     }
 }

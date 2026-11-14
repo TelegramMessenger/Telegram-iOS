@@ -164,9 +164,12 @@ private func makeResolvedUrlHandler(
                 openPeer: { peer, navigation in
                     switch navigation {
                     case .info:
-                        if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                            context.sharedContext.applicationBindings.dismissNativeController()
-                            navigationController?.pushViewController(infoController)
+                        // A strong capture, as the enclosing closure's: the task lives only until the local read finishes.
+                        Task { @MainActor in
+                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { infoController in
+                                context.sharedContext.applicationBindings.dismissNativeController()
+                                navigationController?.pushViewController(infoController)
+                            })
                         }
                     case let .chat(textInputState, subject, peekData):
                         context.sharedContext.applicationBindings.dismissNativeController()
@@ -560,16 +563,13 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                     if let idValue = params["id"].flatMap(Int64.init), idValue > 0 {
                         let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(idValue))))
                         |> deliverOnMainQueue).startStandalone(next: { peer in
-                            if let peer = peer, let controller = context.sharedContext.makePeerInfoController(
-                                context: context,
-                                updatedPresentationData: nil,
-                                peer: peer,
-                                mode: .generic,
-                                avatarInitiallyExpanded: false,
-                                fromChat: false,
-                                requestsContext: nil
-                            ) {
-                                navigationController?.pushViewController(controller)
+                            if let peer = peer {
+                                // A strong capture, as the enclosing closure's: the task lives only until the local read finishes.
+                                Task { @MainActor in
+                                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { controller in
+                                        navigationController?.pushViewController(controller)
+                                    })
+                                }
                             }
                         })
                         return

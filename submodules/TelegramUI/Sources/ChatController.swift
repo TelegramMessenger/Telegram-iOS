@@ -153,6 +153,8 @@ import ChatAgeRestrictionAlertController
 import TextProcessingScreen
 import ChatMediaEditorScreen
 import OpenUserGeneratedUrl
+import PeerInfoData
+import PeerInfoCommon
 
 public final class ChatControllerOverlayPresentationData {
     public let expandData: (ASDisplayNode?, () -> Void)
@@ -6504,7 +6506,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
             
             if peerId == self.context.account.peerId {
-                PeerInfoScreenImpl.openSavedMessagesMoreMenu(context: self.context, sourceController: self, isViewingAsTopics: false, sourceView: self.navigationBar?.navigationButtonContextContainer(sourceView: sourceNode.view) ?? sourceNode.view, gesture: gesture)
+                PeerInfoChatMenus.openSavedMessagesMoreMenu(context: self.context, sourceController: self, isViewingAsTopics: false, sourceView: self.navigationBar?.navigationButtonContextContainer(sourceView: sourceNode.view) ?? sourceNode.view, gesture: gesture)
             } else if peerId.namespace == Namespaces.Peer.CloudUser {
                 self.openBotForumMoreMenu(sourceView: self.navigationBar?.navigationButtonContextContainer(sourceView: sourceNode.view) ?? sourceNode.view, gesture: gesture)
             } else {
@@ -7883,7 +7885,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     return
                 }
                 let nextFolderId: Int32? = strongSelf.currentChatListFilter
-                PeerInfoScreenImpl.displayChatNavigationMenu(
+                PeerInfoChatMenus.displayChatNavigationMenu(
                     context: strongSelf.context,
                     chatNavigationStack: chatNavigationStack,
                     nextFolderId: nextFolderId,
@@ -10255,9 +10257,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     |> take(1)
                     |> deliverOnMainQueue).startStrict(next: { [weak self] peer in
                         if let strongSelf = self, peer.restrictionText(platform: "ios", contentSettings: strongSelf.context.currentContentSettings.with { $0 }) == nil {
-                            if let infoController = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                strongSelf.effectiveNavigationController?.pushViewController(infoController)
-                            }
+                            strongSelf.context.sharedContext.pushPeerInfoController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, peer: peer, source: strongSelf, push: { [weak strongSelf] infoController in
+                                strongSelf?.effectiveNavigationController?.pushViewController(infoController)
+                            })
                         }
                     }))
                     commit()
@@ -10692,7 +10694,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             return
         }
         if let birthday = (self.contentData?.state.peerView?.cachedData as? CachedUserData)?.birthday {
-            PeerInfoScreenImpl.preloadBirthdayAnimations(context: self.context, birthday: birthday)
+            PeerInfoBirthdayOverlay.preloadBirthdayAnimations(context: self.context, birthday: birthday)
         }
         guard let rect = self.chatDisplayNode.frameForGiftButton(), self.effectiveNavigationController?.topViewController === self, let peer = self.presentationInterfaceState.renderedPeer?.peer.flatMap({ EnginePeer($0) }) else {
             return

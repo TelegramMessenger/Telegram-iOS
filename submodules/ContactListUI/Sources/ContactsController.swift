@@ -642,11 +642,13 @@ public class ContactsController: ViewController {
                                 }
                                 if let peer {
                                     Queue.mainQueue().async {
-                                        if let infoController = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                            if let navigationController = strongSelf.context.sharedContext.mainWindow?.viewController as? NavigationController {
+                                        // No source: the new-contact screen closes as it completes.
+                                        let context = strongSelf.context
+                                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { infoController in
+                                            if let navigationController = context.sharedContext.mainWindow?.viewController as? NavigationController {
                                                 navigationController.pushViewController(infoController)
                                             }
-                                        }
+                                        })
                                     }
                                 } else if let stableId, let contactData {
                                     if let navigationController = strongSelf.context.sharedContext.mainWindow?.viewController as? NavigationController {

@@ -266,6 +266,39 @@ func _internal_joinedCommunities(account: Account) -> Signal<[EnginePeer], NoErr
     return _internal_loadJoinedCommunities(postbox: account.postbox, network: account.network, accountPeerId: account.peerId)
 }
 
+/// A peer with its community link cleared: a channel or a bot (a user's `linkedCommunityId`); nil for any other peer.
+func communityUnlinkedPeer(_ peer: Peer) -> Peer? {
+    if let channel = peer as? TelegramChannel {
+        return channel.withUpdatedLinkedCommunityId(nil)
+    } else if let user = peer as? TelegramUser {
+        return user.withUpdatedLinkedCommunityId(nil)
+    } else {
+        return nil
+    }
+}
+
+/// Unlinks a chat or a bot from a community, then drops it from the community's linked chats here and clears the
+/// peer's own link, a channel's or a bot's (the server's answer carries neither; today's profile cleared only a
+/// channel's, `PeerInfoScreen.swift:4237-4292`).
+func _internal_unlinkCommunityPeer(account: Account, communityId: PeerId, peerId: PeerId) -> Signal<Never, CommunityPeerLinkError> {
+    return _internal_toggleCommunityPeerLink(account: account, communityId: communityId, peerId: peerId, action: .unlink)
+    |> then(account.postbox.transaction { transaction -> Void in
+        if let peer = transaction.getPeer(peerId), let unlinked = communityUnlinkedPeer(peer) {
+            updatePeersCustom(transaction: transaction, peers: [unlinked], update: { _, updated in
+                return communityUnlinkedPeer(updated) ?? updated
+            })
+        }
+        transaction.updatePeerCachedData(peerIds: Set([communityId]), update: { _, current in
+            guard let current = current as? CachedCommunityData else {
+                return current
+            }
+            return current.withUpdatedLinkedPeers(current.linkedPeers.filter { $0.peerId != peerId })
+        })
+    }
+    |> castError(CommunityPeerLinkError.self)
+    |> ignoreValues)
+}
+
 func _internal_toggleCommunityPeerLink(account: Account, communityId: PeerId, peerId: PeerId, action: CommunityPeerLinkAction) -> Signal<Never, CommunityPeerLinkError> {
     return account.postbox.transaction { transaction -> Signal<Never, CommunityPeerLinkError> in
         guard let inputCommunity = communityInputChannel(transaction: transaction, communityId: communityId), let inputPeer = inputPeer(transaction: transaction, peerId: peerId) else {

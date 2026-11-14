@@ -216,7 +216,8 @@ public func blockedPeersController(context: AccountContext, blockedPeersContext:
     }
     
     var pushControllerImpl: ((ViewController) -> Void)?
-    
+    var getControllerImpl: (() -> ViewController?)?
+
     let actionsDisposable = DisposableSet()
     
     let removePeerDisposable = MetaDisposable()
@@ -266,8 +267,11 @@ public func blockedPeersController(context: AccountContext, blockedPeersContext:
             }
         }))
     }, openPeer: { peer in
-        if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-            pushControllerImpl?(controller)
+        // Not on the main actor.
+        Task { @MainActor in
+            context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: getControllerImpl?(), push: { controller in
+                pushControllerImpl?(controller)
+            })
         }
     })
     
@@ -315,6 +319,9 @@ public func blockedPeersController(context: AccountContext, blockedPeersContext:
         if let controller = controller {
             (controller.navigationController as? NavigationController)?.pushViewController(c)
         }
+    }
+    getControllerImpl = { [weak controller] in
+        return controller
     }
     controller.visibleBottomContentOffsetChanged = { offset in
         if case let .known(value) = offset, value < 40.0 {

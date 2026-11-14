@@ -621,6 +621,7 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
     var presentControllerImpl: ((ViewController, Any?) -> Void)?
     var presentInGlobalOverlayImpl: ((ViewController) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
+    var getControllerImpl: (() -> ViewController?)?
     var dismissInputImpl: (() -> Void)?
     var errorImpl: (() -> Void)?
     var scrollToRankImpl: (() -> Void)?
@@ -849,8 +850,11 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
             guard let peer else {
                 return
             }
-            if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                pushControllerImpl?(controller)
+            // Not on the main actor.
+            Task { @MainActor in
+                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, source: getControllerImpl?(), push: { controller in
+                    pushControllerImpl?(controller)
+                })
             }
         })
     }, updateRank: { previousRank, updatedRank in
@@ -1157,6 +1161,9 @@ public func channelBannedMemberController(context: AccountContext, updatedPresen
     }
     pushControllerImpl = { [weak controller] c in
         controller?.push(c)
+    }
+    getControllerImpl = { [weak controller] in
+        return controller
     }
     findTimeoutReferenceNode = { [weak controller] in
         return controller?.itemNode(forTag: ChannelBannedMemberEntryTag.timeout) as? ItemListDisclosureItemNode

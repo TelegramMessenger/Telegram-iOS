@@ -2049,16 +2049,24 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                             strongSelf.presentInGlobalOverlay(contextController)
                         }
                     } else if let peer = peer.peer, peer.id == strongSelf.context.account.peerId, peerData.displayAsTopicList {
-                        if let peerInfoController = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                            let source: ContextContentSource
-                            if let location = location {
-                                source = .location(ChatListContextLocationContentSource(controller: strongSelf, location: location))
-                            } else {
-                                source = .controller(ContextControllerContentSourceImpl(controller: peerInfoController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController))
+                        // The menu, with the gesture that opened it: at the touch, or over the profile as the preview.
+                        let isJoined = joined
+                        func presentContextMenu(controller: ChatListControllerImpl, source: ContextContentSource) {
+                            let contextController = makeContextController(context: controller.context, presentationData: controller.presentationData, source: source, items: chatContextMenuItems(context: controller.context, peerId: peer.id, promoInfo: promoInfo, source: .chatList(filter: controller.chatListDisplayNode.mainContainerNode.currentItemNode.chatListFilter), chatListController: controller, joined: isJoined) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
+                            controller.presentInGlobalOverlay(contextController)
+                        }
+                        if let location = location {
+                            presentContextMenu(controller: strongSelf, source: .location(ChatListContextLocationContentSource(controller: strongSelf, location: location)))
+                        } else {
+                            // The profile is built only for the preview that shows it; the menu opens once it is built.
+                            let context = strongSelf.context
+                            Task { @MainActor [weak strongSelf] in
+                                let peerInfoController = await context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil)
+                                guard let strongSelf, let peerInfoController else {
+                                    return
+                                }
+                                presentContextMenu(controller: strongSelf, source: .controller(ContextControllerContentSourceImpl(controller: peerInfoController, sourceNode: node, navigationController: strongSelf.navigationController as? NavigationController)))
                             }
-                            
-                            let contextController = makeContextController(context: strongSelf.context, presentationData: strongSelf.presentationData, source: source, items: chatContextMenuItems(context: strongSelf.context, peerId: peer.id, promoInfo: promoInfo, source: .chatList(filter: strongSelf.chatListDisplayNode.mainContainerNode.currentItemNode.chatListFilter), chatListController: strongSelf, joined: joined) |> map { ContextController.Items(content: .list($0)) }, gesture: gesture)
-                            strongSelf.presentInGlobalOverlay(contextController)
                         }
                     } else {
                         var dismissPreviewingImpl: ((Bool) -> (() -> Void))?
@@ -3526,10 +3534,12 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                                     guard let self else {
                                         return
                                     }
-                                    guard let peer = peer, let controller = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
+                                    guard let peer = peer else {
                                         return
                                     }
-                                    (self.navigationController as? NavigationController)?.pushViewController(controller)
+                                    self.context.sharedContext.pushPeerInfoController(context: self.context, peer: peer, source: self, push: { [weak self] controller in
+                                        (self?.navigationController as? NavigationController)?.pushViewController(controller)
+                                    })
                                 })
                             })
                         })))
@@ -4012,10 +4022,14 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                     TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
                 )
                 |> deliverOnMainQueue).startStandalone(next: { peer in
-                    guard let sourceController = sourceController, let peer = peer, let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
+                    guard let sourceController = sourceController, let peer = peer else {
                         return
                     }
-                    (sourceController.navigationController as? NavigationController)?.pushViewController(controller)
+                    Task { @MainActor [weak sourceController] in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: sourceController, push: { controller in
+                            (sourceController?.navigationController as? NavigationController)?.pushViewController(controller)
+                        })
+                    }
                 })
             })))
             
@@ -7868,10 +7882,16 @@ private final class ChatListLocationContext {
                         TelegramEngine.EngineData.Item.Peer.Peer(id: peerId)
                     )
                     |> deliverOnMainQueue).startStandalone(next: { [weak self] peer in
-                        guard let self, let peer = peer, let controller = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
+                        guard let self, let peer = peer else {
                             return
                         }
-                        (self.parentController?.navigationController as? NavigationController)?.pushViewController(controller)
+                        let context = self.context
+                        let parentController = self.parentController
+                        Task { @MainActor [weak parentController] in
+                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: parentController, push: { controller in
+                                (parentController?.navigationController as? NavigationController)?.pushViewController(controller)
+                            })
+                        }
                     })
                 },
                 longTapped: { [weak self] in
@@ -7993,17 +8013,23 @@ private final class ChatListLocationContext {
     
     /// The side list header's avatar or title was tapped: the profile opens out of them, as out of the chat's header.
     private func openSideListProfile() {
-        guard let peer = self.sideListProfilePeer, let parentController = self.parentController, let navigationController = parentController.navigationController as? NavigationController else {
+        guard let peer = self.sideListProfilePeer, let parentController = self.parentController, parentController.navigationController is NavigationController else {
             return
         }
-        guard let controller = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: nil, peer: peer, mode: .chatSideList, avatarInitiallyExpanded: false, fromChat: true, requestsContext: nil) else {
-            return
+        let context = self.context
+        Task { @MainActor [weak parentController] in
+            // The expansion target is set with the push, in one turn.
+            context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .chatSideList, fromChat: true, source: parentController, push: { controller in
+                guard let parentController, let navigationController = parentController.navigationController as? NavigationController else {
+                    return
+                }
+                // Saved Messages' profile has no avatar to fly to, and slides, as from its chat.
+                if peer.id != context.account.peerId {
+                    parentController.sideListExpansionProfileToPush = controller
+                }
+                navigationController.pushViewController(controller)
+            })
         }
-        // Saved Messages' profile has no avatar to fly to, and slides, as from its chat.
-        if peer.id != self.context.account.peerId {
-            parentController.sideListExpansionProfileToPush = controller
-        }
-        navigationController.pushViewController(controller)
     }
     
     fileprivate var sideListAvatarButtonNodes: (button: ASDisplayNode, avatar: UIView)? {

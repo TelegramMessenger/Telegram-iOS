@@ -29,6 +29,13 @@ import ContextUI
 import DustEffect
 
 final class GiftsListView: UIView {
+    /// v2: the page's colour around the tiles (the pane's, `PeerInfoIslandPane`), which a Sale ribbon's outline takes; nil:
+    /// the grouped colour (today's).
+    var pageColor: UIColor?
+    /// v2 (the profile's look switch): the cells' colours animate through the update's transition
+    /// (`GiftItemComponent.tintsColors`), their avatars drawn in the theme of every look (`baseTheme`).
+    var tintsColors = false
+    var baseTheme: (() -> PresentationTheme?)?
     private let context: AccountContext
     private let peerId: EnginePeer.Id
     let profileGifts: ProfileGiftsContext
@@ -577,7 +584,7 @@ final class GiftsListView: UIView {
                         ribbonText = params.presentationData.strings.PeerInfo_Gifts_Sale
                         ribbonFont = .larger
                         ribbonColor = .green
-                        ribbonOutline =  params.presentationData.theme.list.blocksBackgroundColor
+                        ribbonOutline = self.pageColor ?? params.presentationData.theme.list.blocksBackgroundColor
                     } else {
                         ribbonFont = .monospaced
                         ribbonText = "#\(gift.number)"
@@ -619,6 +626,8 @@ final class GiftsListView: UIView {
                             isPinned: !self.canSelect && product.pinnedToTop,
                             isEditing: self.isReordering && !self.isCollection,
                             mode: self.canSelect && !isAdded ? .select : .profile,
+                            tintsColors: self.tintsColors,
+                            baseTheme: self.tintsColors ? self.baseTheme?() : nil,
                             action: { [weak self] in
                                 guard let self, !isAdded, let presentationData = self.currentParams?.presentationData else {
                                     return

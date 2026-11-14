@@ -137,12 +137,18 @@ public func navigateToChatControllerImpl(_ params: NavigateToChatControllerParam
         
         // With the chat side list, Saved Messages opens its own chat and lists its sub-chats in the side list.
         let opensSavedMessagesAsChat = params.context.usesChatSideList && params.navigationController.traitCollection.horizontalSizeClass != .regular
-        if !params.forceOpenChat, !viewForumAsMessages, !opensSavedMessagesAsChat, params.subject == nil, case let .peer(peer) = params.chatLocation, peer.id == params.context.account.peerId {
-            if let controller = params.context.sharedContext.makePeerInfoController(context: params.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                params.navigationController.pushViewController(controller, animated: params.animated, completion: {
+        if !params.forceOpenChat, !viewForumAsMessages, !opensSavedMessagesAsChat, params.subject == nil, case let .peer(peer) = params.chatLocation, peer.id == params.context.account.peerId, params.context.sharedContext.peerHasInfoController(peer) {
+            // Decided here, at once: the profile opens instead of the chat. The push follows its local data.
+            let context = params.context
+            let navigationController = params.navigationController
+            let animated = params.animated
+            Task { @MainActor [weak navigationController] in
+                context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { controller in
+                    navigationController?.pushViewController(controller, animated: animated, completion: {
+                    })
                 })
-                return
             }
+            return
         }
         
         var found = false

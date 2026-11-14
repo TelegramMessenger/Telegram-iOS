@@ -1,0 +1,152 @@
+import XCTest
+import CoreGraphics
+@testable import ProfileModel
+
+final class ProfilePullTests: XCTestCase {
+    func test_pullResistance_prototypesCurve() {
+        XCTAssertEqual(profilePullResistance(120.0), 55.0, accuracy: 0.0001)
+        XCTAssertEqual(profilePullResistance(600.0), 165.0, accuracy: 0.0001)
+        XCTAssertEqual(profilePullDistance(forStretch: profilePullResistance(100.0)), 100.0, accuracy: 0.0001)
+    }
+
+    func test_pull_fromRest_downwardStretches() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0)
+        XCTAssertEqual(pull.move(translation: 80.0, isExpanded: false).offset, -profilePullResistance(80.0), accuracy: 0.0001)
+    }
+
+    func test_pull_crossing120_expandsOnce() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0)
+        XCTAssertEqual(pull.move(translation: 121.0, isExpanded: false).toggle, .expand)
+        XCTAssertNil(pull.move(translation: 150.0, isExpanded: true).toggle)
+    }
+
+    func test_pull_scrolledPage_scrollsThenPulls() {
+        var pull = ProfilePull(startOffset: 100.0, maxOffset: 1000.0)
+        XCTAssertEqual(pull.move(translation: 50.0, isExpanded: false).offset, 50.0)   // still scrolling: raw 50
+        XCTAssertEqual(pull.move(translation: 150.0, isExpanded: false).offset, -profilePullResistance(50.0), accuracy: 0.0001)
+        XCTAssertEqual(pull.move(translation: 90.0, isExpanded: false).offset, 10.0)   // back up: scrolls again
+    }
+
+    func test_pull_startsMidStretch_continues() {
+        var pull = ProfilePull(startOffset: -profilePullResistance(100.0), maxOffset: 1000.0)
+        XCTAssertEqual(pull.move(translation: 0.0, isExpanded: false).offset, -profilePullResistance(100.0), accuracy: 0.0001)
+        XCTAssertEqual(pull.move(translation: 20.0, isExpanded: false).offset, -55.0, accuracy: 0.0001)
+    }
+
+    func test_pull_startsMidStretch_dragUpPastTheTop_scrolls() {
+        var pull = ProfilePull(startOffset: -profilePullResistance(100.0), maxOffset: 1000.0)
+        XCTAssertEqual(pull.move(translation: -130.0, isExpanded: false).offset, 30.0, accuracy: 0.0001)
+        XCTAssertEqual(pull.move(translation: -90.0, isExpanded: false).offset, -profilePullResistance(10.0), accuracy: 0.0001)
+    }
+
+    // Past the page's end the page rubber-bands with the top's resistance (UIKit's bounce is off): a page that ends at
+    // its collapsed scroll still gives under the finger.
+    func test_pull_pastTheEnd_rubberBands() {
+        var pull = ProfilePull(startOffset: 100.0, maxOffset: 120.0)
+        XCTAssertEqual(pull.move(translation: -50.0, isExpanded: false).offset, 120.0 + profilePullResistance(30.0), accuracy: 0.0001)
+        XCTAssertEqual(pull.move(translation: -20.0, isExpanded: false).offset, 120.0)
+    }
+
+    // A page with tabs ends at the tabs' pin, where today's profile stops dead (its bounce is off there): no rubber band.
+    func test_pull_pastThePin_clampsWithTabs() {
+        var pull = ProfilePull(startOffset: 100.0, maxOffset: 120.0, rubberBandsAtEnd: false)
+        XCTAssertEqual(pull.move(translation: -50.0, isExpanded: false).offset, 120.0)
+    }
+
+    // A page left far past its end (content that shrank) starts from a capped overscroll, not from the resistance's
+    // asymptote: the drag can bring it back.
+    func test_pull_startFarPastTheEnd_isCapped() {
+        var pull = ProfilePull(startOffset: 120.0 + 500.0, maxOffset: 120.0)
+        let held = pull.move(translation: 0.0, isExpanded: false).offset
+        XCTAssertEqual(held, 120.0 + 300.0, accuracy: 0.5)
+        XCTAssertLessThan(pull.move(translation: 3000.0, isExpanded: false).offset, held)
+    }
+
+    // A touch on an end overscroll still returning carries on from it.
+    func test_pull_startsInTheEndOverscroll_continues() {
+        var pull = ProfilePull(startOffset: 120.0 + profilePullResistance(100.0), maxOffset: 120.0)
+        XCTAssertEqual(pull.move(translation: 0.0, isExpanded: false).offset, 120.0 + profilePullResistance(100.0), accuracy: 0.0001)
+        XCTAssertEqual(pull.move(translation: 100.0, isExpanded: false).offset, 120.0, accuracy: 0.0001)
+    }
+
+    func test_pull_expandsMidScroll_noJump() {
+        var pull = ProfilePull(startOffset: 100.0, maxOffset: 1000.0)
+        XCTAssertEqual(pull.move(translation: 221.0, isExpanded: false), ProfilePullStep(offset: -profilePullResistance(121.0), toggle: .expand))
+        XCTAssertEqual(pull.move(translation: 230.0, isExpanded: true).offset, -profilePullResistance(130.0), accuracy: 0.0001)
+        XCTAssertEqual(pull.move(translation: 50.0, isExpanded: true).offset, 0.0)    // expanded: held at the top, no scroll
+    }
+
+    // Closed 50 pt above the top, the page scrolls on from its top in the same drag, without a jump (the user's request,
+    // 2026-11-11, over the prototype's "never scrolls": open, close and scroll to the tabs in one pan).
+    func test_pull_fromPhoto_up50_collapses_thenScrollsOnFromTheTop() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0)
+        XCTAssertEqual(pull.move(translation: -51.0, isExpanded: true), ProfilePullStep(offset: 0.0, toggle: .collapse))
+        XCTAssertEqual(pull.move(translation: -52.0, isExpanded: false), ProfilePullStep(offset: 1.0, toggle: nil))
+        XCTAssertEqual(pull.move(translation: -200.0, isExpanded: false), ProfilePullStep(offset: 149.0, toggle: nil))
+    }
+
+    // One pan from rest: down past 120 opens the photo, up past 50 above the top closes it, on up scrolls the page to its
+    // end (the tabs' pin), and back down past 120 below the new top opens it again.
+    func test_pull_opensClosesAndScrolls_inOnePan() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 400.0, rubberBandsAtEnd: false)
+        XCTAssertEqual(pull.move(translation: 121.0, isExpanded: false).toggle, .expand)
+        XCTAssertEqual(pull.move(translation: 150.0, isExpanded: true).offset, -profilePullResistance(150.0), accuracy: 0.0001)
+        XCTAssertEqual(pull.move(translation: -30.0, isExpanded: true), ProfilePullStep(offset: 0.0, toggle: nil))
+        XCTAssertEqual(pull.move(translation: -51.0, isExpanded: true), ProfilePullStep(offset: 0.0, toggle: .collapse))
+        XCTAssertEqual(pull.move(translation: -251.0, isExpanded: false), ProfilePullStep(offset: 200.0, toggle: nil))
+        XCTAssertEqual(pull.move(translation: -600.0, isExpanded: false), ProfilePullStep(offset: 400.0, toggle: nil))
+        XCTAssertEqual(pull.move(translation: 60.0, isExpanded: false).offset, -profilePullResistance(111.0), accuracy: 0.0001)
+        XCTAssertEqual(pull.move(translation: 71.0, isExpanded: false).toggle, .expand)
+    }
+
+    // After a close the release makes no fling toggle, and a scrolled page goes to the snap.
+    func test_pull_end_afterACloseAndScroll_snapGoverns() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0)
+        _ = pull.move(translation: -51.0, isExpanded: true)
+        let step = pull.move(translation: -151.0, isExpanded: false)
+        XCTAssertEqual(step.offset, 100.0)
+        XCTAssertEqual(pull.end(translation: -151.0, velocity: 3000.0, offset: step.offset, isExpanded: false), ProfilePullEnd(toggle: nil, releasesStretch: true))
+    }
+
+    func test_pull_fromPhoto_downwardStretchesThePhoto() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0)
+        XCTAssertEqual(pull.move(translation: 60.0, isExpanded: true).offset, -profilePullResistance(60.0), accuracy: 0.0001)
+    }
+
+    func test_pull_end_flingDownExpands() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0)
+        let step = pull.move(translation: 60.0, isExpanded: false)
+        XCTAssertNil(step.toggle)
+        // 60 + 0.2 · 1400 = 340 > 320.
+        XCTAssertEqual(pull.end(translation: 60.0, velocity: 1400.0, offset: step.offset, isExpanded: false), ProfilePullEnd(toggle: .expand, releasesStretch: true))
+    }
+
+    func test_pull_end_flingUpCollapses() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0)
+        let step = pull.move(translation: -30.0, isExpanded: true)
+        XCTAssertNil(step.toggle)
+        // −30 + 0.2 · (−700) = −170 < −160.
+        XCTAssertEqual(pull.end(translation: -30.0, velocity: -700.0, offset: step.offset, isExpanded: true).toggle, .collapse)
+    }
+
+    func test_pull_end_afterAToggle_noSecond() {
+        var pull = ProfilePull(startOffset: 0.0, maxOffset: 1000.0)
+        let step = pull.move(translation: 121.0, isExpanded: false)
+        XCTAssertEqual(step.toggle, .expand)
+        XCTAssertNil(pull.end(translation: 121.0, velocity: 2000.0, offset: step.offset, isExpanded: true).toggle)
+    }
+
+    func test_pull_end_scrolledPage_noToggle() {
+        var pull = ProfilePull(startOffset: 300.0, maxOffset: 1000.0)
+        let step = pull.move(translation: -20.0, isExpanded: false)
+        XCTAssertEqual(step.offset, 320.0)
+        XCTAssertNil(pull.end(translation: -20.0, velocity: 3000.0, offset: step.offset, isExpanded: false).toggle)
+    }
+
+    func test_pull_end_scrolledStart_slowReleaseJustPastTheTop_noToggle() {
+        // A 10 pt pull after 300 pt of scrolling: predicted in pull is 22, not translation's 322.
+        var pull = ProfilePull(startOffset: 300.0, maxOffset: 1000.0)
+        _ = pull.move(translation: 310.0, isExpanded: false)
+        XCTAssertNil(pull.end(translation: 310.0, velocity: 60.0, offset: -profilePullResistance(10.0), isExpanded: false).toggle)
+    }
+}

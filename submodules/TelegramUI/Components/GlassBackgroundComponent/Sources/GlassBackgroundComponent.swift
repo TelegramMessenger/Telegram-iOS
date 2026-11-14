@@ -580,7 +580,8 @@ public class GlassBackgroundView: UIView {
     }
     
     private let foregroundView: UIImageView?
-    private let shadowView: UIImageView?
+    /// The custom glass's shadow image (internal for the tests).
+    let shadowView: UIImageView?
     
     private let maskContainerView: UIView
     public let maskContentView: UIView
@@ -647,6 +648,8 @@ public class GlassBackgroundView: UIView {
     }
     
     public private(set) var params: Params?
+    /// The shape the legacy shadow image was drawn for (the clamped radii for a custom one).
+    private var shadowImageShape: Shape?
 
     public static var useCustomGlassImpl: Bool = false
 
@@ -901,11 +904,23 @@ public class GlassBackgroundView: UIView {
             self.params = params
             
             if let shadowView = self.shadowView {
+                // The shadow image depends on the shape it draws alone (its 40 pt blur is the costly drawing): a
+                // change of tint, variant or visibility keeps it.
+                let shadowShape: Shape
                 switch shape {
-                case let .roundedRect(cornerRadius):
-                    shadowView.image = Self.generateLegacyShadowImage(cornerRadius: cornerRadius, shadowInset: shadowInset)
+                case .roundedRect:
+                    shadowShape = shape
                 case let .customRoundedRect(cornerRadii):
-                    shadowView.image = Self.generateLegacyShadowImage(cornerRadii: GlassBackgroundView.clampedCornerRadii(size: size, cornerRadii: cornerRadii), shadowInset: shadowInset)
+                    shadowShape = .customRoundedRect(cornerRadii: GlassBackgroundView.clampedCornerRadii(size: size, cornerRadii: cornerRadii))
+                }
+                if shadowShape != self.shadowImageShape || shadowView.image == nil {
+                    self.shadowImageShape = shadowShape
+                    switch shadowShape {
+                    case let .roundedRect(cornerRadius):
+                        shadowView.image = Self.generateLegacyShadowImage(cornerRadius: cornerRadius, shadowInset: shadowInset)
+                    case let .customRoundedRect(cornerRadii):
+                        shadowView.image = Self.generateLegacyShadowImage(cornerRadii: cornerRadii, shadowInset: shadowInset)
+                    }
                 }
                 transition.setAlpha(view: shadowView, alpha: isVisible ? 1.0 : 0.0)
             }

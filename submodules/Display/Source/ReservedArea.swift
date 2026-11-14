@@ -537,18 +537,23 @@ public extension ContainerViewLayout {
         return self.reservedCorners != .none
     }
 
-    /// Whether a surface at `frame` (in this layout's coordinates) still covers part of a corner block, so that the
-    /// status bar in it (iPhone Duo) shows over that surface rather than over what lies beneath. A modal card dragged
-    /// down, or aside, stops covering the block only once it has left it entirely. False without corner blocks.
-    func coversStatusCorner(frame: CGRect) -> Bool {
+    /// The corner blocks (iPhone Duo) as rects in this layout's coordinates: top left, top right, bottom left, bottom
+    /// right, those there are. Empty without corner blocks.
+    var reservedCornerRects: [CGRect] {
         let size = self.size
-        let blocks: [CGRect] = [
+        return [
             self.reservedCorners.topLeft.map { CGRect(origin: CGPoint(), size: $0) },
             self.reservedCorners.topRight.map { CGRect(origin: CGPoint(x: size.width - $0.width, y: 0.0), size: $0) },
             self.reservedCorners.bottomLeft.map { CGRect(origin: CGPoint(x: 0.0, y: size.height - $0.height), size: $0) },
             self.reservedCorners.bottomRight.map { CGRect(origin: CGPoint(x: size.width - $0.width, y: size.height - $0.height), size: $0) }
         ].compactMap { $0 }
-        return blocks.contains(where: { block in
+    }
+
+    /// Whether a surface at `frame` (in this layout's coordinates) still covers part of a corner block, so that the
+    /// status bar in it (iPhone Duo) shows over that surface rather than over what lies beneath. A modal card dragged
+    /// down, or aside, stops covering the block only once it has left it entirely. False without corner blocks.
+    func coversStatusCorner(frame: CGRect) -> Bool {
+        return self.reservedCornerRects.contains(where: { block in
             let intersection = block.intersection(frame)
             return !intersection.isNull && intersection.width > 0.0 && intersection.height > 0.0
         })

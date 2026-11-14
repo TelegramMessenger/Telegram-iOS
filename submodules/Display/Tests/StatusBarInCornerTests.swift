@@ -41,6 +41,18 @@ final class StatusBarInCornerTests: XCTestCase {
         XCTAssertFalse(layout.coversStatusCorner(frame: card.offsetBy(dx: 0.0, dy: 466.0)))
     }
 
+    // Each block at its own corner of the layout, in the order top left, top right, bottom left, bottom right.
+    func test_reservedCornerRects_placesEachBlockInItsCorner() {
+        let layout = self.layout(corners: ContainerViewLayoutCorners(topLeft: CGSize(width: 10.0, height: 20.0), topRight: CGSize(width: 84.0, height: 170.0), bottomLeft: CGSize(width: 30.0, height: 40.0), bottomRight: CGSize(width: 84.0, height: 82.0)))
+        XCTAssertEqual(layout.reservedCornerRects, [
+            CGRect(x: 0.0, y: 0.0, width: 10.0, height: 20.0),
+            CGRect(x: 382.0, y: 0.0, width: 84.0, height: 170.0),
+            CGRect(x: 0.0, y: 638.0, width: 30.0, height: 40.0),
+            CGRect(x: 382.0, y: 596.0, width: 84.0, height: 82.0)
+        ])
+        XCTAssertEqual(self.layout(corners: .none).reservedCornerRects, [])
+    }
+
     func test_noCornerBlocks_nothingCovered() {
         XCTAssertFalse(self.layout(corners: .none).coversStatusCorner(frame: CGRect(x: 0.0, y: 0.0, width: 466.0, height: 678.0)))
     }

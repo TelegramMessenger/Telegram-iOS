@@ -644,6 +644,11 @@ public struct StoryListContextState: Equatable {
     public var hasCache: Bool
     public var allEntityFiles: [MediaId: TelegramMediaFile]
     public var isLoading: Bool
+    /// The context has read its local cache, whether or not it found one (`hasCache`). Maintained by
+    /// `PeerStoryListContext` only (a profile's tabs read it): false in its states from before that read, and every later
+    /// state keeps it true, so a subscriber that sees only the latest state still knows the cache was read. The other
+    /// contexts leave it true, whether or not they have read anything yet.
+    public var isCacheRead: Bool
     public init(
         peerReference: PeerReference?,
         items: [Item],
@@ -655,7 +660,8 @@ public struct StoryListContextState: Equatable {
         isCached: Bool,
         hasCache: Bool,
         allEntityFiles: [MediaId: TelegramMediaFile],
-        isLoading: Bool
+        isLoading: Bool,
+        isCacheRead: Bool = true
     ) {
         self.peerReference = peerReference
         self.items = items
@@ -668,6 +674,7 @@ public struct StoryListContextState: Equatable {
         self.hasCache = hasCache
         self.allEntityFiles = allEntityFiles
         self.isLoading = isLoading
+        self.isCacheRead = isCacheRead
     }
 }
 
@@ -1415,7 +1422,9 @@ public final class PeerStoryListContext: StoryListContext {
             self.isArchived = isArchived
             self.folderId = folderId
 
-            self.stateValue = State(peerReference: nil, items: [], availableLanguages: [], availableFolders: [], pinnedIds: [], totalCount: 0, loadMoreToken: AnyHashable(0 as Int), isCached: true, hasCache: false, allEntityFiles: [:], isLoading: true)
+            // Before the local read: `isCacheRead` false here and in whatever this state becomes until the read's state
+            // replaces it (a story update can publish it meanwhile).
+            self.stateValue = State(peerReference: nil, items: [], availableLanguages: [], availableFolders: [], pinnedIds: [], totalCount: 0, loadMoreToken: AnyHashable(0 as Int), isCached: true, hasCache: false, allEntityFiles: [:], isLoading: true, isCacheRead: false)
 
             self.statePromise.set(.single(self.stateValue))
             self.subscribeToStoryUpdates()
@@ -1511,7 +1520,7 @@ public final class PeerStoryListContext: StoryListContext {
                     return
                 }
 
-                var updatedState = State(peerReference: peerReference, items: items, availableLanguages: [], availableFolders: folders, pinnedIds: pinnedIds, totalCount: totalCount, loadMoreToken: AnyHashable(0 as Int), isCached: true, hasCache: hasCache, allEntityFiles: allEntityFiles, isLoading: false)
+                var updatedState = State(peerReference: peerReference, items: items, availableLanguages: [], availableFolders: folders, pinnedIds: pinnedIds, totalCount: totalCount, loadMoreToken: AnyHashable(0 as Int), isCached: true, hasCache: hasCache, allEntityFiles: allEntityFiles, isLoading: false, isCacheRead: true)
                 if self.folderId == nil {
                     updatedState.items.sort(by: { lhs, rhs in
                         let lhsPinned = updatedState.pinnedIds.firstIndex(of: lhs.storyItem.id)

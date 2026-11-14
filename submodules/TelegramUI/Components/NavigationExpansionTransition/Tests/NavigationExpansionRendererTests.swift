@@ -73,6 +73,13 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
     var overlays: [UIView] = []
     /// Views around the status that keep their place beside it (the profile's level, username, balance).
     var statusFollowers: [UIView] = []
+    /// Followers that also cross-fade with the status (the profile's level, which the chat's status does not show).
+    var statusFadingFollowers: [UIView] = []
+    /// The photo path's tail on the flying photo (the profile's fade and blur band), and the sharp mask it replaces.
+    var photoTailLayers: [CALayer] = []
+    var photoShapeLayers: [CALayer] = []
+    /// How far the photo's tail reaches below it (the profile's reflection).
+    var photoTailExtent: CGFloat = 0.0
     /// The page below the header, which rides the status (the profile's list and music strip).
     var pageViews: [UIView] = []
     /// Views clipping at the page's top edge (the profile's cover).
@@ -113,8 +120,8 @@ private final class FakeDestination: NavigationExpansionDestinationProviding {
         // On the photo path its avatar view is the expanded photo, as the profile's is.
         return NavigationExpansionDestinationLoan(avatar: g.avatar, photo: g.photo, avatarView: self.avatarView, avatarRestFrame: self.path == .photo ? g.photo! : g.avatar!, labels: [
             NavigationExpansionLabel(view: self.titleView, textCenter: CGPoint(x: 79.0, y: 17.0), textSize: CGSize(width: 158.0, height: 34.0), screenCenter: g.labels[0].destinationCenter, coloring: .multiply([self.titleView.layer], .white)),
-            NavigationExpansionLabel(view: self.statusView, textCenter: CGPoint(x: 65.0, y: 10.0), textSize: CGSize(width: 130.0, height: 20.0), screenCenter: g.labels[1].destinationCenter, coloring: .multiply([self.statusView.layer], .white), followers: self.statusFollowers)
-        ], labelColors: [.white, .white], carriedEdge: g.carriedEdge, appearingViews: self.buttons, appearingCompanions: self.platters.map { [$0] }, overlayViews: self.overlays, backgroundViews: [self.background], listViews: [self.list], pageViews: self.pageViews, pageEdgeViews: self.pageEdgeViews, landingViews: self.landingViews, patternViews: [], glassTint: .purple, screenCornerRadii: self.screenCornerRadii, backButtonFrame: CGRect(x: 16.0, y: 64.0, width: 44.0, height: 44.0), avatarCornerFraction: self.avatarCornerFraction)
+            NavigationExpansionLabel(view: self.statusView, textCenter: CGPoint(x: 65.0, y: 10.0), textSize: CGSize(width: 130.0, height: 20.0), screenCenter: g.labels[1].destinationCenter, coloring: .multiply([self.statusView.layer], .white), followers: self.statusFollowers, fadingFollowers: self.statusFadingFollowers)
+        ], labelColors: [.white, .white], carriedEdge: g.carriedEdge, appearingViews: self.buttons, appearingCompanions: self.platters.map { [$0] }, overlayViews: self.overlays, backgroundViews: [self.background], listViews: [self.list], pageViews: self.pageViews, pageEdgeViews: self.pageEdgeViews, landingViews: self.landingViews, patternViews: [], glassTint: .purple, screenCornerRadii: self.screenCornerRadii, backButtonFrame: CGRect(x: 16.0, y: 64.0, width: 44.0, height: 44.0), avatarCornerFraction: self.avatarCornerFraction, photoTailLayers: self.photoTailLayers, photoShapeLayers: self.photoShapeLayers, photoTailExtent: self.photoTailExtent)
     }
 
     func returnExpansionDestination() {
@@ -805,6 +812,124 @@ final class NavigationExpansionRendererTests: XCTestCase {
             XCTAssertEqual(last.m41, 0.0, accuracy: 0.5)
             XCTAssertEqual(last.m42, 0.0, accuracy: 0.5)
         }
+    }
+
+    // A fading follower (the profile's name marks, its level) rides its label and also cross-fades with it, as the label's
+    // text does: the lower screen's label shows marks of its own (or none), and the upper's stood over them at full
+    // opacity until the loan returned (the user, 2026-11-13: "the rating icon, and gifts stick until the end"). A plain
+    // follower keeps its own opacity (the profile's pills fade with the list).
+    func test_fadingFollowers_crossFadeWithTheirLabel() {
+        let mark = UIView(frame: CGRect(x: 40.0, y: 300.0, width: 20.0, height: 20.0))
+        let pill = UIView(frame: CGRect(x: 100.0, y: 300.0, width: 60.0, height: 20.0))
+        let (renderer, _, _, _, _) = self.make(configure: { destination in
+            destination.top!.addSubview(mark)
+            destination.top!.addSubview(pill)
+            destination.statusFadingFollowers = [mark]
+            destination.statusFollowers = [pill]
+        })
+        var sawCrossing = false
+        for time: CGFloat in [0.0, 0.3, 0.45, 0.6, 1.0] {
+            renderer.update(time: time, isOpening: true, pose: .none)
+            guard let alpha = renderer.destinationLabelAlphasForTesting.last else {
+                return XCTFail("no status host")
+            }
+            sawCrossing = sawCrossing || (alpha > 0.05 && alpha < 0.95)
+            XCTAssertEqual(shownOpacity(mark.layer), alpha, accuracy: 0.001, "t=\(time)")
+            XCTAssertEqual(shownOpacity(pill.layer), 1.0, accuracy: 0.001, "t=\(time)")
+        }
+        XCTAssertTrue(sawCrossing, "precondition: a time mid cross-fade")
+        renderer.end(atTop: true)
+        XCTAssertEqual(shownOpacity(mark.layer), 1.0, accuracy: 0.001)
+        XCTAssertEqual(mark.alpha, 1.0)
+    }
+
+    // On keyframes too: the fading follower's opacity runs with its label's, out on the close.
+    func test_fadingFollowers_keyframed() {
+        let mark = UIView(frame: CGRect(x: 40.0, y: 300.0, width: 20.0, height: 20.0))
+        let (renderer, _, _, _, _) = self.make(opening: false, configure: { destination in
+            destination.top!.addSubview(mark)
+            destination.statusFadingFollowers = [mark]
+        })
+        let timing = NavigationKeyframeTiming(origin: .explicit(CACurrentMediaTime()), duration: 0.5, factor: 1.0)
+        let times = timing.sampleTimes.map { 1.0 - CGFloat($0 / 0.5) }
+        renderer.animate(timeline: NavigationExpansionTimeline(timing: timing, times: times, isOpening: false, poses: times.map { _ in .none }, animationTime: { 0.0 }, reinstallTiming: { nil }, schedule: { _, _ in }))
+        guard let animation = mark.layer.animation(forKey: "navigationExpansion.opacity") as? CAKeyframeAnimation, let values = animation.values as? [NSNumber] else {
+            return XCTFail("no opacity keyframes on the fading follower")
+        }
+        XCTAssertEqual(values.first?.doubleValue ?? 0.0, 1.0, accuracy: 0.001, "the profile's end: shown")
+        XCTAssertEqual(values.last?.doubleValue ?? 1.0, 0.0, accuracy: 0.001, "the chat's end: gone")
+    }
+
+    // The photo path's tail (the profile's fade and blur band, carried by its flying photo): its layers take the frame's
+    // tail as their opacity, the shape layers (the sharp mask the fade replaces) its complement, live and keyframed; at the
+    // end both are their own again.
+    func test_photoTailLayers_followTheTail() {
+        let tail = CALayer()
+        let shape = CALayer()
+        let (renderer, _, _, _, _) = self.make(configure: { destination in
+            destination.path = .photo
+            destination.photoTailLayers = [tail]
+            destination.photoShapeLayers = [shape]
+        })
+        let choreography = ExpansionChoreography(geometry: makeExpansionGeometry(), path: .photo, duration: renderer.openSpring.response)
+        var sawMiddle = false
+        for time: CGFloat in [0.0, 0.4, 0.6, 0.8, 1.0] {
+            let frame = choreography.frame(ExpansionClock(time: time, isOpening: true), press: .none)
+            sawMiddle = sawMiddle || (frame.photoTail > 0.05 && frame.photoTail < 0.95)
+            renderer.update(time: time, isOpening: true, pose: .none)
+            XCTAssertEqual(shownOpacity(tail), frame.photoTail, accuracy: 0.001, "t=\(time)")
+            XCTAssertEqual(shownOpacity(shape), 1.0 - frame.photoTail, accuracy: 0.001, "t=\(time)")
+        }
+        XCTAssertTrue(sawMiddle, "precondition: a time mid tail")
+
+        let timing = NavigationKeyframeTiming(origin: .explicit(CACurrentMediaTime()), duration: 0.5, factor: 1.0)
+        let times = timing.sampleTimes.map { CGFloat($0 / 0.5) }
+        renderer.animate(timeline: NavigationExpansionTimeline(timing: timing, times: times, isOpening: true, poses: times.map { _ in .none }, animationTime: { 0.0 }, reinstallTiming: { nil }, schedule: { _, _ in }))
+        guard let tailValues = (tail.animation(forKey: "navigationExpansion.opacity") as? CAKeyframeAnimation)?.values as? [NSNumber], let shapeValues = (shape.animation(forKey: "navigationExpansion.opacity") as? CAKeyframeAnimation)?.values as? [NSNumber] else {
+            return XCTFail("no tail keyframes")
+        }
+        XCTAssertEqual(tailValues.first?.doubleValue ?? 1.0, 0.0, accuracy: 0.001)
+        XCTAssertEqual(tailValues.last?.doubleValue ?? 0.0, 1.0, accuracy: 0.001)
+        XCTAssertEqual(shapeValues.first?.doubleValue ?? 0.0, 1.0, accuracy: 0.001)
+        XCTAssertEqual(shapeValues.last?.doubleValue ?? 1.0, 0.0, accuracy: 0.001)
+
+        renderer.end(atTop: true)
+        XCTAssertEqual(shownOpacity(tail), 1.0, accuracy: 0.001)
+        XCTAssertEqual(shownOpacity(shape), 1.0, accuracy: 0.001)
+    }
+
+    // The photo's tail reaches below it (the profile's reflection, which flies with the photo, as the prototype's photo
+    // layer does): the photo's mask grows by the extent times the tail, so none of it shows on the circle and all of it on
+    // the expanded photo; without it the photo's bottom stood on the bare page until the loan returned.
+    func test_photoTailExtent_growsThePhotosMaskWithTheTail() {
+        let (renderer, _, _, _, _) = self.make(configure: { destination in
+            destination.path = .photo
+            destination.photoTailExtent = 120.0
+        })
+        let g = makeExpansionGeometry()
+        let rest = g.photo!
+        let choreography = ExpansionChoreography(geometry: g, path: .photo, duration: renderer.openSpring.response)
+        var sawMiddle = false
+        for time: CGFloat in [0.0, 0.5, 0.7, 1.0] {
+            let frame = choreography.frame(ExpansionClock(time: time, isOpening: true), press: .none)
+            sawMiddle = sawMiddle || (frame.photoTail > 0.05 && frame.photoTail < 0.95)
+            renderer.update(time: time, isOpening: true, pose: .none)
+            guard let path = renderer.photoMaskForTesting.path else {
+                return XCTFail("no photo mask")
+            }
+            XCTAssertEqual(path.boundingBox.height, rest.height + 120.0 * frame.photoTail, accuracy: 0.01, "t=\(time)")
+            XCTAssertEqual(path.boundingBox.width, rest.width, accuracy: 0.01)
+        }
+        XCTAssertTrue(sawMiddle, "precondition: a time mid tail")
+
+        let timing = NavigationKeyframeTiming(origin: .explicit(CACurrentMediaTime()), duration: 0.5, factor: 1.0)
+        let times = timing.sampleTimes.map { CGFloat($0 / 0.5) }
+        renderer.animate(timeline: NavigationExpansionTimeline(timing: timing, times: times, isOpening: true, poses: times.map { _ in .none }, animationTime: { 0.0 }, reinstallTiming: { nil }, schedule: { _, _ in }))
+        guard let animation = renderer.photoMaskForTesting.wrapper.mask?.animation(forKey: "navigationExpansion.path") as? CAKeyframeAnimation, let values = animation.values, let first = values.first, let last = values.last else {
+            return XCTFail("no path keyframes")
+        }
+        XCTAssertEqual((first as! CGPath).boundingBox.height, rest.height, accuracy: 0.01)
+        XCTAssertEqual((last as! CGPath).boundingBox.height, rest.height + 120.0, accuracy: 0.01)
     }
 
     // On every ending the followers keep their own transforms again, with no keyframes left.

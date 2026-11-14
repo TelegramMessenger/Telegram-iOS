@@ -1361,6 +1361,7 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
     var dismissInputImpl: (() -> Void)?
     var presentControllerImpl: ((ViewController, Any?) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
+    var getControllerImpl: (() -> ViewController?)?
     var errorImpl: (() -> Void)?
     var scrollToRankImpl: (() -> Void)?
     
@@ -1524,8 +1525,11 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
             guard let peer else {
                 return
             }
-            if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                pushControllerImpl?(controller)
+            // Not on the main actor.
+            Task { @MainActor in
+                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, source: getControllerImpl?(), push: { controller in
+                    pushControllerImpl?(controller)
+                })
             }
         })
     })
@@ -2197,7 +2201,10 @@ public func channelAdminController(context: AccountContext, updatedPresentationD
     pushControllerImpl = { [weak controller] c in
         controller?.push(c)
     }
-    
+    getControllerImpl = { [weak controller] in
+        return controller
+    }
+
     let hapticFeedback = HapticFeedback()
     errorImpl = { [weak controller] in
         hapticFeedback.error()

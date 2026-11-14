@@ -43,8 +43,10 @@ func handleTextLinkActionImpl(context: AccountContext, peerId: EnginePeer.Id?, n
                     )
                     navigateDisposable.set((peerSignal |> take(1) |> deliverOnMainQueue).start(next: { peer in
                         if let controller = controller, let peer = peer {
-                            if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                (controller.navigationController as? NavigationController)?.pushViewController(infoController)
+                            Task { @MainActor [weak controller] in
+                                context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: controller, push: { [weak controller] infoController in
+                                    (controller?.navigationController as? NavigationController)?.pushViewController(infoController)
+                                })
                             }
                         }
                     }))

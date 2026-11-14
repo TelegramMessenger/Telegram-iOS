@@ -703,8 +703,11 @@ public func channelMembersController(context: AccountContext, updatedPresentatio
                 pushControllerImpl?(controller)
             }
         } else {
-            if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: participant.peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                pushControllerImpl?(infoController)
+            // Not on the main actor.
+            Task { @MainActor in
+                context.sharedContext.pushPeerInfoController(context: context, peer: participant.peer, source: getControllerImpl?(), push: { infoController in
+                    pushControllerImpl?(infoController)
+                })
             }
         }
     }, inviteViaLink: {
@@ -781,8 +784,11 @@ public func channelMembersController(context: AccountContext, updatedPresentatio
                     return state.withUpdatedSearchingMembers(false)
                 }
             }, openPeer: { peer, _ in
-                if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                    pushControllerImpl?(infoController)
+                // Not on the main actor.
+                Task { @MainActor in
+                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: getControllerImpl?(), push: { infoController in
+                        pushControllerImpl?(infoController)
+                    })
                 }
             }, pushController: { c in
                 pushControllerImpl?(c)

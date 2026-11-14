@@ -1523,9 +1523,10 @@ final class BrowserInstantPageContent: UIView, BrowserContent, UIScrollViewDeleg
                                     let _ = (strongSelf.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peer.id))
                                     |> deliverOnMainQueue).start(next: { peer in
                                         if let strongSelf = self, let peer = peer {
-                                            if let controller = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                                strongSelf.getNavigationController()?.pushViewController(controller)
-                                            }
+                                            // No source: this content view holds no controller of its own.
+                                            strongSelf.context.sharedContext.pushPeerInfoController(context: strongSelf.context, peer: peer, push: { [weak strongSelf] controller in
+                                                strongSelf?.getNavigationController()?.pushViewController(controller)
+                                            })
                                         }
                                     })
                                 default:

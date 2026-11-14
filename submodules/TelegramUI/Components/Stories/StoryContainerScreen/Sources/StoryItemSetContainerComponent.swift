@@ -5769,11 +5769,9 @@ public final class StoryItemSetContainerComponent: Component {
                     }
                     navigationController.setViewControllers(currentViewControllers, animated: true)
                 } else {
-                    guard let chatController = component.context.sharedContext.makePeerInfoController(context: component.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
-                        return
-                    }
-                    
-                    navigationController.pushViewController(chatController)
+                    component.context.sharedContext.pushPeerInfoController(context: component.context, peer: peer, source: controller, push: { chatController in
+                        navigationController.pushViewController(chatController)
+                    })
                 }
             }
         }
@@ -7720,17 +7718,9 @@ public final class StoryItemSetContainerComponent: Component {
                                                 guard let navigationController = controller.navigationController as? NavigationController else {
                                                     return
                                                 }
-                                                if let controller = component.context.sharedContext.makePeerInfoController(
-                                                    context: component.context,
-                                                    updatedPresentationData: nil,
-                                                    peer: peer,
-                                                    mode: .myProfile,
-                                                    avatarInitiallyExpanded: false,
-                                                    fromChat: false,
-                                                    requestsContext: nil
-                                                ) {
-                                                    navigationController.pushViewController(controller)
-                                                }
+                                                component.context.sharedContext.pushPeerInfoController(context: component.context, peer: peer, mode: .myProfile, source: controller, push: { profileController in
+                                                    navigationController.pushViewController(profileController)
+                                                })
                                             })
                                             return true
                                         }

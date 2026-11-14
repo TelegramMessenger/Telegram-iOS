@@ -334,7 +334,8 @@ public func selectivePrivacyPeersController(context: AccountContext, title: Stri
     var dismissImpl: (() -> Void)?
     var presentControllerImpl: ((ViewController, ViewControllerPresentationArguments?) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
-    
+    var getControllerImpl: (() -> ViewController?)?
+
     let actionsDisposable = DisposableSet()
     
     let addPeerDisposable = MetaDisposable()
@@ -507,10 +508,12 @@ public func selectivePrivacyPeersController(context: AccountContext, title: Stri
         }))
         presentControllerImpl?(controller, ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
     }, openPeer: { peer in
-        guard let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
-            return
+        // Not on the main actor.
+        Task { @MainActor in
+            context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: getControllerImpl?(), push: { controller in
+                pushControllerImpl?(controller)
+            })
         }
-        pushControllerImpl?(controller)
     }, deleteAll: {
         let presentationData = context.sharedContext.currentPresentationData.with { $0 }
         let alertController = AlertScreen(context: context, text: presentationData.strings.Privacy_Exceptions_DeleteAllConfirmation, actions: [
@@ -647,6 +650,9 @@ public func selectivePrivacyPeersController(context: AccountContext, title: Stri
         if let navigationController = controller?.navigationController as? NavigationController {
             navigationController.pushViewController(c)
         }
+    }
+    getControllerImpl = { [weak controller] in
+        return controller
     }
     return controller
 }

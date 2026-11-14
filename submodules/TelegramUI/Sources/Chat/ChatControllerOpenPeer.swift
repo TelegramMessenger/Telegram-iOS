@@ -222,9 +222,9 @@ extension ChatControllerImpl {
                                         if let validLayout = strongSelf.validLayout, validLayout.deviceMetrics.type == .tablet {
                                             expandAvatar = false
                                         }
-                                        if let infoController = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: expandAvatar, fromChat: false, requestsContext: nil) {
-                                            strongSelf.effectiveNavigationController?.pushViewController(infoController)
-                                        }
+                                        strongSelf.context.sharedContext.pushPeerInfoController(context: strongSelf.context, updatedPresentationData: strongSelf.updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: expandAvatar, source: strongSelf, push: { [weak strongSelf] infoController in
+                                            strongSelf?.effectiveNavigationController?.pushViewController(infoController)
+                                        })
                                     }
                                 }))
                             case let .chat(textInputState, subject, peekData):
@@ -361,10 +361,9 @@ extension ChatControllerImpl {
                     return
                 }
 
-                guard let controller = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: nil, peer: EnginePeer(peer), mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
-                    return
-                }
-                (self.navigationController as? NavigationController)?.pushViewController(controller)
+                self.context.sharedContext.pushPeerInfoController(context: self.context, peer: EnginePeer(peer), source: self, push: { [weak self] controller in
+                    (self?.navigationController as? NavigationController)?.pushViewController(controller)
+                })
             })))
         }
         

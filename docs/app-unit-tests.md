@@ -43,7 +43,142 @@ bubble's recognizer would otherwise report the tap as one on the message, which 
 nor the chat the message is stored in (a supergroup's tab lists its pre-migration basic group's messages, which open in
 the supergroup). A user's profile opened from a channel's direct messages lists that channel's thread, which is opened
 directly: `navigateToForumThread` addresses a topic by an Int32 message id and cannot reach a monoforum thread keyed by
-a user id.
+a user id. It also covers the profile's pure layout and policy helpers (expanded avatar, expansion policy, gifts grid,
+navigation buttons and items, profile music, side insets, the tab strip) and `ProfileV2RoutingTests`: which peers map
+to which Profile v2 kind (`ProfileV2Kind`, a community maps to none) and that only the kinds the branch has taken over
+(`profileV2TakenOverKinds`) open the new screen. `ProfileEntryTests` cover how the profile was entered
+(`ProfileEntry`, a secret chat keeping only generic and media opens), the entry's initial tab (only one the data has:
+an absent tab would never resolve) and the expansion's policy (a push within 8 pt, a close from anywhere, neither while
+the in-profile search is open). Since slice 1c, `ProfileNavigationFlagsTests` pin the v2 profile's bar keys for a user
+through today's button sets (Search on Files, Music, Links and Saved, More on Media, Sort on Gifts, Done while
+selecting, never Edit), and `ProfileEntryTests` the tag each tab's Search searches (`profileSearchTag`). Since the
+async opening (2026-11-12), `PeerInfoAvailablePanesTests` pin the tabs' all-or-nothing rule (no tabs while any kind is
+still loading before the first full load, then all of them at once), the story list's rules (a list never cached keeps
+today's screen waiting and reads as no stories on v2; v2 skips the list's states from before its local read,
+`isCacheRead`, so a cached list is in the first data and a late subscriber never waits for the server), what Posts
+appearing does to the open tab (today's screen opens Posts; v2 keeps the open tab, except for a story album's entry until
+the user switches tabs), when such an entry, its Posts arriving after the first data, pins the page to Posts
+(`profileAwaitsLatePostsPin`, `profileLatePostsPinStep`: Posts becoming the open tab pins, the user's tab change or
+swipe ends the wait) and which tabs take a coloured profile's colour (all but the chat panes). `ProfileOpeningTests` pin that only the latest profile open is current
+(`ProfileLatestOnlyGate`, so a double tap opens one profile) and which peers have a profile screen
+(`profilePeerHasInfoScreen`: not a community, which opens its chat).
+
+`//submodules/TelegramUI/Components/PeerInfo/ProfileMotion:ProfileMotionTests` (slice 2b) pins Profile v2's motion clock, stepped by hand without a display link: a spring lands exactly on its target and reports it once, each step equals Display's closed-form `NavigationTransitionSpring.advance`, a retarget keeps the velocity, the released stretch's smooth spring never passes the rest, Reduce Motion takes every spring's bounce away, the stretch settles within 0.05 pt and the expansion within 0.0005, `set` stops a channel without its completion, and a long frame advances at most 0.05 s.
+
+`//submodules/TelegramUI/Components/PeerInfo/ProfileModel:ProfileModelTests` covers Profile v2's pure model, which
+imports neither AccountContext nor PresentationStrings: the backdrop gradient (Electric Purple against Figma, ±1/255)
+and the status colour; the header geometry at rest against the prototype's numbers on a 402 × 874 iPhone (rebased on
+the bar's row, two-line names, side insets, a narrow band); the name's line breaking; a user's info and action rows
+in today's order and conditions; the badge's precedence and the gift colours' `Int32`; and the info card's style
+over a coloured backdrop, with the prototype's contrast claims (labels ≥ 3.5:1, values ≥ 3.7:1). Since slice 1b it
+also covers the user's actions as values: the Mute button's result and menu, the More menu's items and conditions in today's order, the auto-delete and clear-history
+submenus, each row's tap, menu, tip and icon action (`profileRowInteraction`), the action rows' actions, the reaction
+rows, the bio's collapse (3 lines, 4 when exactly 4), the calls card's title and the leading cards' place in the
+header geometry. Since slice 1c it covers the tabs' interactions as values: the message menus of a list row and a grid
+preview (`profileMessageMenu`: Copy Link on rows only, which conditions hide Forward in each, Select hidden on rows while
+searching, Delete's options replacing the menu and naming the message's own peer, no Delete while that peer is unknown) and
+the selection panel's delete
+sheet (`profileDeleteSheet`, "for me" for a broadcast channel); the selection toggle (a deselect with no selection
+enters an empty one) and the copy-protection tip's peer (a plain user gets the secret-chat text); the Media tab's More
+menu (zoom limits, the calendar, the photo/video toggle's transitions) and the Gifts tab's Sort menu and filter rules;
+and when a tab's rect off screen pins the tabs (`profilePaneRectNeedsPinning`).
+
+Since slice 2b `ProfileModelTests` also pin the pull (`ProfilePull`: the prototype's resistance, the 120 pt expand
+and 50 pt collapse each time the finger crosses them, one pan that opens, closes and scrolls on from the page's top, a
+fling's prediction in pull distance, a scrolled page passing the top both ways, a touch on a returning stretch), the
+expanded photo's pose against the prototype's numbers (`profilePhoto`: the circle to the band's square, its corners,
+tail and over-photo fraction, the 170 pt shift, the stretched circle of G's stretch-60, and on a page that scrolls on
+while it closes the round avatar's circle and the island's suction fading in, `profileSuctionVisibility`), the photo's fit and its sideways-only pager (`profilePhotoGesture`), the open's start on the photo
+(`profileStartsExpanded`), the rubber band past a page's end where it has no pin and the clamp at the tabs' pin,
+the stretched avatar in `profileCollapse`, the header's true rest pose
+(`profileHeaderIsAtRest`: only there may a layout animate the moved titles) and the avatar's taps only unscrolled
+(since slice 2c part of `profileAvatarTap`); `ProfileMotionTests` the driver's frame interval from the display link's target
+timestamps; `PeerInfoPaneNodeTests` route a chat's avatar tap to v2.
+
+Since slice 1d it covers layout beyond a portrait iPhone, each rule with a `*_402Portrait_unchanged` case. The content
+band (`profileContentBandInsets`) is the cards' 674 pt centred column on wide layouts, each iPhone Duo posture's side
+strip and iPad's; the buttons' columns never overlap on a narrow band. The scroll offset survives a size change or a
+card arriving above the tabs (`profileContentOffsetAfterRelayout`: a pinned page stays pinned). The bar's row has a
+centre before the bar lays out (`profileRowCenterFallback`, with the bar's height `profileBarHeight`). The status bar's
+style follows iPhone Duo's status block (`profileStatusBarIsLight`), and the Saved tab's search keeps clear of the
+unfolded screen's status island (`profilePaneNavigationContentWidth`). Three of today's behaviours are pinned too: a
+row's VoiceOver actions (`profileRowAccessibilityActions`: the icon and "more" inside a row, with its menu), an action
+row's height for the app's text size (`profileActionRowHeight`) and an "also" username acting on a tap only
+(`profileAdditionalUsernameAction`).
+
+Since slice 1e it covers a user's remaining rows and header items. The leading cards come in today's order (unofficial,
+community, calls, personal channel) and the business rows after the note. Business hours are open or closed across the
+week, an interval may cross the week's end, and the days after today are listed. The location row has its map side,
+tap and menu, and the verification footer never shows in reaction mode. The header shows the Balance pill from 0.1 TON
+(`profileShowsWalletBalance`) and "when?" unless Premium is disabled; the hidden-community status keeps its first
+component. Birthday confetti is decided once per page (`profileBirthdayConfettiDecision`), the cover takes today's
+colour direction (`profileColorLook`) and the name's three marks keep today's precedence (`profileBadges`) and centre
+with it (`profileNameLineMinX`). A tap on the marks never reveals a status the header hides (`profileBadgeTap`), and the
+personal channel's avatar offers VoiceOver the action its tap performs (`profileChannelAvatarAction`). The hours are
+read in the business's zone, not the phone's (`profileBusinessWeekNow`, `profileTimezoneOffsetMinutes`,
+`profileDayMinute`). The pills' header geometry has a `test_headerPills_402Portrait_unchanged` case and a 382 pt one.
+
+Since slice 2a it covers the header's scroll-collapse (`profileCollapse`, F §3.7) on the prototype's 402 × 874 frame:
+the avatar is drawn into the island from the first point of scroll by 135 (its centre, radius, the bridge's softness
+and the shading at scroll 8, 67.5 and 135 are pinned; since slice 2b, no 8 pt hold), and rides the page where there is no island (`profileIslandRect`: the
+cutout, else a status-bar pill in the band, else none). The name locks at the chat pill's line (79.2, the status at
+95.9) and scales to the 17 pt title, a mark's offset shrinking with it; a one-line name only scales while it fits the
+bar's room, two lines crossfade into the one-line title. The collapsed scroll is 166 for one line, 200 for two, 198
+with the Balance pill. A release's hidden stop is below the buttons too (265, 299, 297; the collapsed scroll without
+buttons), and a page without tabs can reach it (`profileContentHeight`; with tabs, the collapsed scroll). The open tab's
+status fades in as today's (`profilePaneStatusFade`). A release inside the header's range settles at rest or hidden at
+the collapsed scroll's half, never past the page's end (`profileScrollSnap`, whose settle the page runs on the motion
+clock and holds on the page, `profileSettleOffset`); from above the hidden stop UIKit's own glide decides where, and
+near the pin it pins, both on UIKit's deceleration. ProfileMotionTests pin the settle's channel. The titles take
+their pose from the scroll less the expanded photo's shift (`profileTitleScroll`), so a title that reached the bar
+stays there while the photo closes on a page that scrolls on. Since slice 2c the round avatar's rules are pinned too:
+its tap opens stories first, then expands the photo where it fits, else opens the gallery, unscrolled only
+(`profileAvatarTap`); the story ring counts the stories after `maxReadId` and draws inside the avatar at 108 pt and
+0.9 at 120 (`profileStoryRing`, `ProfileStoryRingMetrics`); the long press reports the photo or video, none for a
+personal photo, keeping the menu open for the reasons (`profileAvatarMenu`). DisplayTests
+pin the iPhone 18 Pro's island (`DeviceMetricsCutoutTests`).
+
+Since slice 3a `ProfileModelTests` pin a contact's edit mode. Edit is offered to a contact, an unknown status counting
+as one, never to a deleted account or (until slice 4) a bot (`profileCanEdit`); the bar shows Edit at rest and X with
+the checkmark while editing (`profileNavigationFlags`), and the note's menu offers Edit only where the profile edits.
+The edit rows come in today's sections (`profileUserEditSections`: the support user gets Delete Contact only, the note
+needs the user's cached data, Suggest Date of Birth needs no birthday and no paid messages). As today's, the note
+field takes the data's note whenever it changes, a typed draft included (`profileNoteTakesUpdate`), and a note's
+entities compare in any order (`profileSameElements`). Done's decision is `profileContactSave`: nothing changed
+leaves, both names empty is refused only when something changed, a last name alone saves, and the name and the note
+save apart. The edit page's soft edge fades in over 20 pt from the top (`profileEditPocketAlpha`), and a focused field
+scrolls to sit with 16 pt around it between the bar and the keyboard, a field taller than the room keeping its end
+(`profileEditFocusOffset`). Since slice 3b they pin the contact's photo rows: Suggest Photo with cached
+data and no paid messages, Set or Change Photo (Change with a personal photo or a custom upload running), Reset under
+the same condition, titled by the original's video flag or else the personal photo's (`profilePhotoResetTitle`), and
+the comment, none for the support user; the avatar picker's delete only over a personal photo
+(`profileAvatarPickerCanDelete`); and the header's upload overlay (`profileAvatarUploadOverlay`: a custom photo's only,
+at least 0.027 of the ring, indefinite while an emoji video is not uploaded, gone once the upload ends).
+Since slice 4a they pin other people's bots. The cards after the info card are sections (`ProfileSection`: header,
+rows, footer) in today's order, a user's being the one actions section with the verification under it, unchanged
+(`ProfileSectionsTests`). A bot's rows (`ProfileBotContentTests`): the about with Add Key (an agent with no key) or Open
+App and the footer under the info card; the agent's providers (active and tappable only among several, Add Another
+while a provider is not connected); the permissions (the emoji status by the bot's flag or a request, the others
+requested or allowed); the trailing rows (Restart Bot when blocked, Report, then the verification or Add to Group with
+the managed-by or Add to Group comment); the affiliate program last. A footer or the providers' card moves the rows
+after it behind the permissions, as today's cursor; the about block keeps today's nesting (none of it without an
+about, a note, a web app or the agent's button) and needs the cached data; fake and scam bots get the bots' warnings;
+a reaction's rows replace the bot's. The rows' taps and menus (`ProfileBotRowInteractionTests`: a single provider's tap
+opens its menu) and the More menu (`ProfileBotMenuTests`: Share Bot with a username, the privacy policy's precedence,
+`/settings`, `/help` and `/privacy` in the commands' order, none of a user's items but Translate, Auto-Delete, Report
+and Clear Messages). Stop's presence is today's `peerInfoHeaderButtons`, which no test target reaches.
+Since slice 4b they pin a bot the account owns. At rest (`ProfileBotContentTests`): the admin footer in place of the
+web app's, no affiliate card and no Report, Bot Settings first in the trailing card, and the Balance section with a row
+per currency that has revenue; none of it in reaction mode. Edit is offered only for such a bot (`test_canEdit_ownBotOnly`,
+`ProfileV2RoutingTests`' `test_takenOver_ownBots`). Its edit page (`ProfileBotEditTests`): today's sections in order
+(Username and the affiliate program where the app configuration allows it, Verify Accounts for a verifier, BotFather's
+rows, Delete Contact for a contact, then the community's rows by its link and membership); each row's action and
+BotFather's start payloads; Done leaves when nothing changed, refuses an empty name and a changed description over the
+account's limit, and saves only what changed; without the bot's editable info it falls back to a contact's save or
+leaves. The photo (`ProfileAvatarUploadTests`, `ProfileAvatarTests`): the bot's own photo uploads on the avatar as a
+custom one does, and the editing avatar opens the gallery with photos and the photo setup without. The previews tab
+(`ProfileBarMenusTests`; `PeerInfoPaneNodeTests`' `ProfileNavigationFlagsTests`): More only with previews to edit, its
+items' order and conditions, and Done while previews are selected or reordering.
 
 `//Telegram/NotificationService:NotificationServiceTests` covers the notification service extension's naming of the
 recipient account when several are signed in (`NotificationRecipientAccount.swift`); with "Show Notifications From All

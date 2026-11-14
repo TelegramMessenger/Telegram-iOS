@@ -290,6 +290,11 @@ public extension TelegramEngine {
             return _internal_toggleCommunityPeerLink(account: self.account, communityId: communityId, peerId: peerId, action: action)
         }
 
+        /// Unlinks the peer, then updates the community's linked chats and a channel's link locally.
+        public func unlinkCommunityPeer(communityId: PeerId, peerId: PeerId) -> Signal<Never, CommunityPeerLinkError> {
+            return _internal_unlinkCommunityPeer(account: self.account, communityId: communityId, peerId: peerId)
+        }
+
         public func communityPeerLinkRequests(communityId: PeerId, offset: String?, limit: Int32) -> Signal<CommunityPeerLinkRequests, NoError> {
             return _internal_communityPeerLinkRequests(account: self.account, communityId: communityId, offset: offset, limit: limit)
         }

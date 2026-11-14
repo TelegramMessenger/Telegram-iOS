@@ -38,7 +38,7 @@ import CollectionTabItemComponent
 import EdgeEffect
 import AlertComponent
 
-public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScrollViewDelegate {
+public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerInfoIslandPane, UIScrollViewDelegate {
     public enum GiftCollection: Equatable {
         case all
         case collection(Int32)
@@ -88,6 +88,14 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
     }
     
     private let backgroundNode: ASDisplayNode
+    /// v2: the page's colour (`PeerInfoIslandPane.updateIslandMaskColor`, the plain one while its tabs are pinned), which
+    /// the pane's background and its bottom panel's edge take instead of the grouped one, so it has no background of its
+    /// own on the page (the user, 2026-11-14: "fix the gifts section (it has its own background)"); nil: today's.
+    private var pageColor: UIColor?
+    /// Set once the pane container sends a page colour (`updateIslandMaskColor`: v2's, or the nil the container sends every
+    /// new pane, today's screen included, whose only remaining use, Settings, has no tabs): the background then follows it
+    /// through the layout's transition.
+    private var receivesPageColor = false
     private let scrollNode: ASScrollNode
     private var giftsListView: GiftsListView
     
@@ -448,6 +456,9 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
         }
 
         self.giftsListView = GiftsListView(context: self.context, peerId: self.peerId, profileGifts: profileGifts, giftsCollections: self.profileGiftsCollections, canSelect: false)
+        self.giftsListView.pageColor = self.pageColor
+        self.giftsListView.tintsColors = self.followsLookSwitch
+        self.giftsListView.baseTheme = self.baseTheme
         self.giftsListView.addToCollection = { [weak self] in
             guard let self else {
                 return
@@ -715,7 +726,9 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
                             } else {
                                 self.setCurrentCollection(collection: giftCollection)
                             }
-                        }
+                        },
+                        // v2's look switch: the chips' colours animate (no snap).
+                        tintsColors: self.followsLookSwitch
                     )),
                     environment: {},
                     containerSize: CGSize(width: params.size.width - 14.0 * 2.0, height: 44.0)
@@ -927,7 +940,7 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
             
             let edgeEffectFrame = CGRect(x: 0.0, y: 0.0, width: size.width, height: bottomPanelHeight)
             panelTransition.setFrame(view: panelEdgeEffectView, frame: edgeEffectFrame)
-            panelEdgeEffectView.update(content: presentationData.theme.list.blocksBackgroundColor, blur: false, rect: edgeEffectFrame, edge: .bottom, edgeSize: 40.0, transition: panelTransition)
+            panelEdgeEffectView.update(content: self.pageColor ?? presentationData.theme.list.blocksBackgroundColor, blur: false, rect: edgeEffectFrame, edge: .bottom, edgeSize: 40.0, transition: panelTransition)
             
             ComponentTransition.spring(duration: 0.4).setSublayerTransform(view: panelContentContainer, transform: CATransform3DMakeTranslation(0.0, bottomPanelHeight * (1.0 - panelVisibility), 0.0))
             
@@ -1465,11 +1478,46 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, UIScr
         self.parentController?.presentInGlobalOverlay(contextController)
     }
     
+    /// The gifts lie on the page itself, with no islands to show a coloured profile through.
+    public func updateIslandBackgroundSource(_ source: PortalSourceView?, transition: ContainedViewLayoutTransition) {
+    }
+
+    /// Only stored: the layout that follows in the same pass applies it with its transition and the new theme (resolved
+    /// against the previous one, unpinning a coloured profile faded to the pinned theme's grey before the gradient; the
+    /// review of 3035f543cb, I1).
+    public func updateIslandMaskColor(_ color: UIColor?, transition: ContainedViewLayoutTransition) {
+        self.receivesPageColor = true
+        self.pageColor = color
+        self.giftsListView.pageColor = color
+    }
+
+    /// v2's look switch (set by the pane container with its other v2 switches): the cells' and chips' colours animate
+    /// (no cross-fade, no snap).
+    public var followsLookSwitch = false {
+        didSet {
+            self.giftsListView.tintsColors = self.followsLookSwitch
+        }
+    }
+
+    /// v2: the theme every look derives from (`PeerInfoPaneContainerNode.paneBaseTheme`), for the cells' avatars.
+    public var baseTheme: (() -> PresentationTheme?)? {
+        didSet {
+            self.giftsListView.baseTheme = self.baseTheme
+        }
+    }
+
     public func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition) {
         self.currentParams = (size, topInset, sideInset, bottomInset, deviceMetrics, visibleHeight, isScrollingLockedAtTop, expandProgress, navigationHeight, presentationData)
         self.presentationDataPromise.set(.single(presentationData))
         
-        self.backgroundNode.backgroundColor = presentationData.theme.list.blocksBackgroundColor
+        let backgroundColor = self.pageColor ?? presentationData.theme.list.blocksBackgroundColor
+        if self.receivesPageColor {
+            peerInfoApplyPageColor(layer: self.backgroundNode.layer, keyPath: "backgroundColor", previous: self.backgroundNode.backgroundColor?.cgColor, color: backgroundColor, transition: transition, set: {
+                self.backgroundNode.backgroundColor = backgroundColor
+            })
+        } else {
+            self.backgroundNode.backgroundColor = backgroundColor
+        }
         transition.updateFrame(node: self.backgroundNode, frame: CGRect(origin: CGPoint(x: 0.0, y: topInset), size: CGSize(width: size.width, height: size.height - topInset)))
         transition.updateFrame(node: self.scrollNode, frame: CGRect(origin: CGPoint(), size: size))
         

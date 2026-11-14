@@ -60,9 +60,9 @@ final class PeerInfoMessageChatDestinationTests: XCTestCase {
         XCTAssertEqual(peerInfoMessageChatDestination(message: message, listedPeer: .user(largeUser), listedThread: listedThread), .replyThread(listedThread))
     }
 
-    /// No current entry point lists a monoforum as the profile's chat (a monoforum redirects its
-    /// profile to the main channel), but if one does, its threads are keyed by user ids and must
-    /// not go through forum-topic resolution either.
+    /// A monoforum's own profile (slice 6d, a fallback when its main channel is not in the peer
+    /// view) lists the monoforum as the profile's chat: its threads are keyed by user ids and must
+    /// not go through forum-topic resolution.
     func testMonoforumProfileOpensTheMessagesThread() {
         let largeUser = makeUser(id: Int64(Int32.max) + 1000)
         let monoforum = makeChannel(id: 20, flags: [.isMonoforum])

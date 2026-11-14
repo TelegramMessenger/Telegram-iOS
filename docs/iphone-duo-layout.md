@@ -183,6 +183,9 @@ These are the user's decisions; a screen that follows them is correct, one that 
 8. **The status bar follows what covers its corner block**: with a modal up, the folded postures and unfolded
    landscape take the style of the topmost card that still overlaps the block, else the screens behind; an
    interactive dismiss switches it once the card has left the block entirely (not the regular phone's forced white).
+   Without a modal, a screen's own content decides the same way: folded portrait's block reaches below the bar, so a
+   coloured header asks for a light status bar only while no block reaches the plain content under it (Profile v2's
+   pinned tabs, `profileStatusBarIsLight`).
 9. **Edit/Done stays in one place**: a Done that takes turns with a text Edit is marked `staysInRow`, so it stays in
    the top row (as an accent pill) instead of jumping into the side column's trailing circle. A Done-only form keeps
    its accent circle in the column.

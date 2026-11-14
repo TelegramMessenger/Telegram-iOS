@@ -110,6 +110,8 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         let anchor: CGPoint
         let unit: CGSize
         let rest: CATransform3D
+        /// A fading follower (`NavigationExpansionLabel.fadingFollowers`): its opacity runs with its label's.
+        let fades: Bool
     }
     private var followers: [Follower] = []
     /// A view of the page below the header (`NavigationExpansionDestinationLoan.pageViews`, `pageEdgeViews`,
@@ -189,12 +191,12 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         self.destinationLoan = destinationLoan
         self.backButtonFrame = destinationLoan.backButtonFrame
         for (index, label) in destinationLoan.labels.enumerated() {
-            for view in label.followers {
+            for (view, fades) in label.followers.map({ ($0, false) }) + label.fadingFollowers.map({ ($0, true) }) {
                 guard let superlayer = view.layer.superlayer else {
                     continue
                 }
                 let unit = superlayer.convert(CGRect(x: 0.0, y: 0.0, width: 1.0, height: 1.0), to: screen.layer).size
-                self.followers.append(Follower(layer: view.layer, label: index, anchor: superlayer.convert(view.layer.position, to: screen.layer), unit: unit, rest: view.layer.transform))
+                self.followers.append(Follower(layer: view.layer, label: index, anchor: superlayer.convert(view.layer.position, to: screen.layer), unit: unit, rest: view.layer.transform, fades: fades))
                 self.touchedLayers.append(view.layer)
             }
         }
@@ -409,7 +411,8 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
     }
 
     /// The photo's shape in its view's own points, which the wrapper scales on each axis apart (the expanded photo, taller
-    /// than wide, into the flying circle): a corner round on screen is an ellipse there.
+    /// than wide, into the flying circle): a corner round on screen is an ellipse there. It reaches the tail's extent
+    /// below the photo times the tail (`photoTailExtent`).
     private func photoPath(_ frame: ExpansionFrame, rest: CGRect) -> CGPath? {
         guard let photo = frame.photo, rest.width > 0.0, rest.height > 0.0 else {
             return nil
@@ -420,7 +423,8 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
             return CGSize(width: radius / scaleX, height: radius / scaleY)
         }
         let radii = frame.photoCornerRadii
-        return navigationExpansionRoundedPath(rect: CGRect(origin: CGPoint(), size: rest.size), topLeft: corner(radii.topLeft), topRight: corner(radii.topRight), bottomLeft: corner(radii.bottomLeft), bottomRight: corner(radii.bottomRight))
+        let tailExtent = (self.destinationLoan?.photoTailExtent ?? 0.0) * frame.photoTail
+        return navigationExpansionRoundedPath(rect: CGRect(x: 0.0, y: 0.0, width: rest.width, height: rest.height + tailExtent), topLeft: corner(radii.topLeft), topRight: corner(radii.topRight), bottomLeft: corner(radii.bottomLeft), bottomRight: corner(radii.bottomRight))
     }
 
     private func photoTransform(_ frame: ExpansionFrame, rest: CGRect) -> (center: CGPoint, transform: CATransform3D)? {
@@ -582,6 +586,15 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         for follower in self.followers where follower.label < f.labels.count {
             follower.layer.transform = self.followerTransform(follower, f.labels[follower.label])
+            if follower.fades {
+                self.holdOpacity(follower.layer, f.labels[follower.label].destinationAlpha)
+            }
+        }
+        for layer in destinationLoan.photoTailLayers {
+            self.holdOpacity(layer, f.photoTail)
+        }
+        for layer in destinationLoan.photoShapeLayers {
+            self.holdOpacity(layer, 1.0 - f.photoTail)
         }
         for (index, view) in destinationLoan.appearingViews.enumerated() where index < f.appearing.count {
             let a = f.appearing[index]
@@ -768,6 +781,15 @@ public final class NavigationExpansionRendererImpl: NavigationExpansionRenderer 
         }
         for follower in self.followers where frames.allSatisfy({ follower.label < $0.labels.count }) {
             add(follower.layer, "transform", frames.map { NSValue(caTransform3D: self.followerTransform(follower, $0.labels[follower.label])) })
+            if follower.fades {
+                heldOpacity(follower.layer, frames.map { $0.labels[follower.label].destinationAlpha })
+            }
+        }
+        for layer in destinationLoan.photoTailLayers {
+            heldOpacity(layer, frames.map { $0.photoTail })
+        }
+        for layer in destinationLoan.photoShapeLayers {
+            heldOpacity(layer, frames.map { 1.0 - $0.photoTail })
         }
 
         // The upper screen's own parts.

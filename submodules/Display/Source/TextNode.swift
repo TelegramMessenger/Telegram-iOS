@@ -465,7 +465,9 @@ public final class TextNodeLayout: NSObject {
             for embeddedItem in line.embeddedItems {
                 var textColor: UIColor?
                 if let attributedString = attributedString, embeddedItem.range.location < attributedString.length {
-                    if let color = attributedString.attribute(.foregroundColor, at: embeddedItem.range.location, effectiveRange: nil) as? UIColor {
+                    if let color = attributedString.attribute(TextNode.embeddedItemColorKey, at: embeddedItem.range.location, effectiveRange: nil) as? UIColor {
+                        textColor = color
+                    } else if let color = attributedString.attribute(.foregroundColor, at: embeddedItem.range.location, effectiveRange: nil) as? UIColor {
                         textColor = color
                     }
                     if textColor == nil {
@@ -1283,6 +1285,42 @@ private func addAttachment(attachment: UIImage, line: TextNodeLine, ascent: CGFl
     line.attachments.append(TextNodeAttachment(range: NSMakeRange(startIndex, endIndex - startIndex), frame: CGRect(x: min(leftOffset, rightOffset), y: descent - (ascent + descent), width: abs(rightOffset - leftOffset) + rightInset, height: ascent + descent), attachment: attachment))
 }
 
+public extension TextNodeLayout {
+    /// Whether the text has content a text node drawing only `.emoji` (`TextNode.renderContentTypes`) draws: a run in
+    /// the emoji font, or an image attachment drawn as it is (`.alwaysOriginal`), on a drawn line or its truncation
+    /// token, as `TextNode` splits them. (Decorations, which it does not split, are not counted.) A host that splits a
+    /// text into a node without its emoji and one with only them needs the second only then.
+    var hasEmojiContent: Bool {
+        func hasEmojiRun(_ line: CTLine) -> Bool {
+            guard let runs = CTLineGetGlyphRuns(line) as? [CTRun] else {
+                return false
+            }
+            for run in runs {
+                let attributes = CTRunGetAttributes(run) as NSDictionary
+                if attributes["Attribute__EmbeddedItem"] != nil {
+                    continue
+                }
+                if let font = attributes["NSFont"] as? UIFont, font.fontName.contains("ColorEmoji") {
+                    return true
+                }
+            }
+            return false
+        }
+        for line in self.lines {
+            if line.attachments.contains(where: { $0.attachment.renderingMode == .alwaysOriginal }) {
+                return true
+            }
+            if hasEmojiRun(line.line) {
+                return true
+            }
+            if let (trailingLine, _) = line.additionalTrailingLine, hasEmojiRun(trailingLine) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
 public protocol TextNodeProtocol: ASDisplayNode {
     var currentText: NSAttributedString? { get }
     func textRangeRects(in range: NSRange) -> (rects: [CGRect], start: TextRangeRectEdge, end: TextRangeRectEdge)?
@@ -1290,6 +1328,11 @@ public protocol TextNodeProtocol: ASDisplayNode {
 }
 
 open class TextNode: ASDisplayNode, TextNodeProtocol {
+    /// An embedded item's colour (a template custom emoji's) when not its range's foreground colour: for a text drawn
+    /// white and tinted by its layer, whose emoji (a sublayer the tint does not reach) keep the text's colour while the
+    /// range stays white (a strikethrough through it is drawn in the range's colour).
+    public static let embeddedItemColorKey = NSAttributedString.Key(rawValue: "Attribute__EmbeddedItemColor")
+
     public struct RenderContentTypes: OptionSet {
         public var rawValue: Int
         
@@ -1327,7 +1370,14 @@ open class TextNode: ASDisplayNode, TextNodeProtocol {
     }
 
     public internal(set) var cachedLayout: TextNodeLayout?
-    public var renderContentTypes: RenderContentTypes = .all
+    /// What it draws: its text, its emoji, or both. A change redraws it (its layout may be reused as it is).
+    public var renderContentTypes: RenderContentTypes = .all {
+        didSet {
+            if self.renderContentTypes != oldValue {
+                self.setNeedsDisplay()
+            }
+        }
+    }
     
     public var currentText: NSAttributedString? {
         return self.cachedLayout?.attributedString
@@ -2839,6 +2889,19 @@ open class TextNode: ASDisplayNode, TextNodeProtocol {
                             let attributes = CTRunGetAttributes(run) as NSDictionary
                             if attributes["Attribute__EmbeddedItem"] != nil {
                                 continue
+                            }
+                            
+                            // As the line's own runs: a split drawing draws its text and its emoji in separate passes.
+                            if renderContentTypes != .all {
+                                if let font = attributes["NSFont"] as? UIFont, font.fontName.contains("ColorEmoji") {
+                                    if !renderContentTypes.contains(.emoji) {
+                                        continue
+                                    }
+                                } else {
+                                    if !renderContentTypes.contains(.text) {
+                                        continue
+                                    }
+                                }
                             }
                             
                             var fixDoubleEmoji = false

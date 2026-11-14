@@ -880,8 +880,11 @@ public func groupStatsController(context: AccountContext, updatedPresentationDat
             }
             |> take(1)
             |> deliverOnMainQueue).start(next: { peer in
-                if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                    navigationController.pushViewController(controller)
+                // Not on the main actor.
+                Task { @MainActor in
+                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: controller, push: { peerController in
+                        navigationController.pushViewController(peerController)
+                    })
                 }
             })
         }

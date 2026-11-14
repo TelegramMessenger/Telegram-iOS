@@ -4657,8 +4657,12 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                                     keepStack: .always
                                 ))
                             case .info:
-                                if let peerInfoScreen = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                    navigationController.pushViewController(peerInfoScreen)
+                                let context = self.context
+                                let parentController = self.parentController
+                                Task { @MainActor [weak parentController, weak navigationController] in
+                                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: parentController, push: { peerInfoScreen in
+                                        navigationController?.pushViewController(peerInfoScreen)
+                                    })
                                 }
                             case .openApp:
                                 if let parentController = self.parentController {

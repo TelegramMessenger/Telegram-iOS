@@ -1029,16 +1029,12 @@ private func myProfileSearchableItems(context: AccountContext) -> [SettingsSearc
                     guard let peer = peer else {
                         return
                     }
-                    let controller = context.sharedContext.makePeerInfoController(
-                        context: context,
-                        updatedPresentationData: nil,
-                        peer: peer,
-                        mode: .myProfile,
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    )
-                    present(.push, controller)
+                    // Not on the main actor. No source: the search's screen isn't known here.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .myProfile, push: { controller in
+                            present(.push, controller)
+                        })
+                    }
                 })
             }
         )
@@ -1055,21 +1051,18 @@ private func myProfileSearchableItems(context: AccountContext) -> [SettingsSearc
                     guard let peer = peer else {
                         return
                     }
-                    let controller = context.sharedContext.makePeerInfoController(
-                        context: context,
-                        updatedPresentationData: nil,
-                        peer: peer,
-                        mode: .myProfile,
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    )
-                    present(.push, controller)
+                    // Not on the main actor. No source: the search's screen isn't known here. Edit mode starts after the
+                    // push, a turn later as before, in the same continuation.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .myProfile, push: { controller in
+                            present(.push, controller)
 
-                    Queue.mainQueue().justDispatch {
-                        if let controller = controller as? PeerInfoScreen {
-                            controller.activateEdit()
-                        }
+                            Queue.mainQueue().justDispatch {
+                                if let controller = controller as? PeerInfoScreen {
+                                    controller.activateEdit()
+                                }
+                            }
+                        })
                     }
                 })
             }
@@ -1089,16 +1082,12 @@ private func myProfileSearchableItems(context: AccountContext) -> [SettingsSearc
                     guard let peer = peer else {
                         return
                     }
-                    let controller = context.sharedContext.makePeerInfoController(
-                        context: context,
-                        updatedPresentationData: nil,
-                        peer: peer,
-                        mode: .myProfileGifts,
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    )
-                    present(.push, controller)
+                    // Not on the main actor. No source: the search's screen isn't known here.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .myProfileGifts, push: { controller in
+                            present(.push, controller)
+                        })
+                    }
                 })
             }
         )

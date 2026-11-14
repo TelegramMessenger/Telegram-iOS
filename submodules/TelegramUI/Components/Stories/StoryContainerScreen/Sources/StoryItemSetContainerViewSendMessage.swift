@@ -3271,10 +3271,13 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
                         }
                     }
                     |> take(1)
-                    |> deliverOnMainQueue).start(next: { [weak navigationController] peer in
+                    |> deliverOnMainQueue).start(next: { [weak navigationController, weak controller] peer in
                         if peer.restrictionText(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) == nil {
-                            if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                navigationController?.pushViewController(infoController)
+                            // This helper isn't on the main actor.
+                            Task { @MainActor in
+                                context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: controller, push: { infoController in
+                                    navigationController?.pushViewController(infoController)
+                                })
                             }
                         }
                     })
@@ -3518,8 +3521,14 @@ final class StoryItemSetContainerSendMessage: @unchecked(Sendable) {
             if component.isCardLayout {
                 expandAvatar = false
             }
-            if let infoController = component.context.sharedContext.makePeerInfoController(context: component.context, updatedPresentationData: nil, peer: peer, mode: mode, avatarInitiallyExpanded: expandAvatar, fromChat: false, requestsContext: nil) {
-                component.controller()?.push(infoController)
+            // This helper isn't on the main actor.
+            let context = component.context
+            let avatarInitiallyExpanded = expandAvatar
+            let controller = component.controller()
+            Task { @MainActor [weak controller] in
+                context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, source: controller, push: { infoController in
+                    controller?.push(infoController)
+                })
             }
         }))
     }

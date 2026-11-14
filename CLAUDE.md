@@ -83,6 +83,8 @@ in a test process: [`docs/app-unit-tests.md`](docs/app-unit-tests.md)): `//submo
 `//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests`,
 `//submodules/TelegramUI/Components/Chat/ChatMessageTextBubbleContentNode:ChatMessageTextBubbleContentNodeTests`,
 `//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode:PeerInfoPaneNodeTests`,
+`//submodules/TelegramUI/Components/PeerInfo/ProfileModel:ProfileModelTests`,
+`//submodules/TelegramUI/Components/PeerInfo/ProfileMotion:ProfileMotionTests`,
 `//Telegram/NotificationService:NotificationServiceTests`, `//Telegram:IntentsExtensionTests`,
 `//Telegram:WidgetExtensionTests`,
 `//submodules/TelegramUI/Components/Chat/EditableTokenListNode:EditableTokenListNodeTests`,

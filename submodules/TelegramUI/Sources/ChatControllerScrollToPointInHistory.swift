@@ -160,17 +160,16 @@ extension ChatControllerImpl {
             return
         }
         
-        let peerInfoController = self.context.sharedContext.makePeerInfoController(
+        self.context.sharedContext.pushPeerInfoController(
             context: self.context,
             updatedPresentationData: self.updatedPresentationData,
             peer: peer,
             mode: .media(kind: kind, messageIndex: message.index),
-            avatarInitiallyExpanded: false,
             fromChat: true,
-            requestsContext: nil
+            source: self,
+            push: { [weak self] peerInfoController in
+                self?.push(peerInfoController)
+            }
         )
-        if let peerInfoController {
-            self.push(peerInfoController)
-        }
     }
 }

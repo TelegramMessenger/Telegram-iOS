@@ -11,6 +11,7 @@ swift_library(
     ],
     deps = [
         "//submodules/TelegramAudio:TelegramAudio",
+        "//submodules/AudioFeatureExtraction",
         "//submodules/AsyncDisplayKit:AsyncDisplayKit",
         "//submodules/TemporaryCachedPeerDataManager:TemporaryCachedPeerDataManager",
         "//submodules/DeviceLocationManager:DeviceLocationManager",

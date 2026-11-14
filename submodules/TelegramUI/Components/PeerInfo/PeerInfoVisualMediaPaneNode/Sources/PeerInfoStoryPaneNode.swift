@@ -1768,6 +1768,11 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
 
     private var presentationData: PresentationData
     private var presentationDataDisposable: Disposable?
+    /// v2: the theme comes with each layout (the profile's colours) instead of the app's; the folder band and the grid
+    /// follow it, and a change applied by an animated layout cross-fades the band. Set before the first layout.
+    public var followsLayoutPresentationData = false
+    /// The layout's presentation data last applied (`followsLayoutPresentationData`).
+    private var appliedLayoutPresentationData: PresentationData?
     
     private weak var pendingOpenListContext: PeerStoryListContentContextImpl?
     
@@ -2386,7 +2391,7 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
 
         self.presentationDataDisposable = (self.context.sharedContext.presentationData
         |> deliverOnMainQueue).start(next: { [weak self] presentationData in
-            guard let strongSelf = self else {
+            guard let strongSelf = self, !strongSelf.followsLayoutPresentationData else {
                 return
             }
             
@@ -3885,6 +3890,7 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
     }
     
     private func updateFolderTab(size: CGSize, topInset: CGFloat, transition: ContainedViewLayoutTransition) {
+        let bandTheme = self.followsLayoutPresentationData ? (self.currentParams?.presentationData.theme ?? self.presentationData.theme) : self.presentationData.theme
         var displayFolderTab = false
         if case .botPreview = self.scope, self.canManageStories {
             displayFolderTab = true
@@ -4077,12 +4083,12 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
             transition: folderTabTransition,
             component: AnyComponent(TabSelectorComponent(
                 colors: TabSelectorComponent.Colors(
-                    foreground: self.presentationData.theme.list.itemPrimaryTextColor,
-                    selection: self.presentationData.theme.list.itemPrimaryTextColor.withMultipliedAlpha(0.05),
-                    normal: self.presentationData.theme.list.itemPrimaryTextColor,
+                    foreground: bandTheme.list.itemPrimaryTextColor,
+                    selection: bandTheme.list.itemPrimaryTextColor.withMultipliedAlpha(0.05),
+                    normal: bandTheme.list.itemPrimaryTextColor,
                     simple: true
                 ),
-                theme: self.presentationData.theme,
+                theme: bandTheme,
                 customLayout: TabSelectorComponent.CustomLayout(
                     font: Font.medium(15.0),
                     spacing: 9.0,
@@ -4143,7 +4149,9 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
                             self.setStoryFolder(id: folder.id, assumeEmpty: false)
                         }
                     }
-                }
+                },
+                // v2: the folders' colours animate as layer properties on the look switch (no cross-fade).
+                tintsColors: self.followsLayoutPresentationData
             )),
             environment: {},
             containerSize: CGSize(width: size.width - 6.0 * 2.0, height: 44.0)
@@ -4259,6 +4267,11 @@ public final class PeerInfoStoryPaneNode: ASDisplayNode, PeerInfoPaneNode, ASScr
         
     private func update(size: CGSize, topInset: CGFloat, sideInset: CGFloat, bottomInset: CGFloat, deviceMetrics: DeviceMetrics, visibleHeight: CGFloat, isScrollingLockedAtTop: Bool, expandProgress: CGFloat, navigationHeight: CGFloat, presentationData: PresentationData, synchronous: Bool, transition: ContainedViewLayoutTransition, animateGridItems: Bool, animateBottomPanel: Bool) {
         self.currentParams = (size, topInset, sideInset, bottomInset, deviceMetrics, visibleHeight, isScrollingLockedAtTop, expandProgress, navigationHeight, presentationData)
+        if self.followsLayoutPresentationData, presentationData !== self.appliedLayoutPresentationData {
+            self.appliedLayoutPresentationData = presentationData
+            self.itemGridBinding.updatePresentationData(presentationData: presentationData)
+            self.itemGrid.updatePresentationData(theme: presentationData.theme)
+        }
         
         var gridTopInset = topInset
         

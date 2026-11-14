@@ -322,6 +322,7 @@ public func channelBlacklistController(context: AccountContext, updatedPresentat
     var presentInGlobalOverlayImpl: ((ViewController) -> Void)?
     var findPeerItemNodeImpl: ((EnginePeer.Id) -> ItemListPeerItemNode?)?
     var pushControllerImpl: ((ViewController) -> Void)?
+    var getControllerImpl: (() -> ViewController?)?
     var dismissInputImpl: (() -> Void)?
 
     let actionsDisposable = DisposableSet()
@@ -419,8 +420,13 @@ public func channelBlacklistController(context: AccountContext, updatedPresentat
                     if let navigationController = getNavigationControllerImpl?() {
                         context.sharedContext.navigateToChatController(NavigateToChatControllerParams(navigationController: navigationController, context: context, chatLocation: .peer(participant.peer)))
                     }
-                } else if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: participant.peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                    pushControllerImpl?(infoController)
+                } else {
+                    // Not on the main actor.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: participant.peer, source: getControllerImpl?(), push: { infoController in
+                            pushControllerImpl?(infoController)
+                        })
+                    }
                 }
             }
             let canAddToGroup: Bool
@@ -633,6 +639,9 @@ public func channelBlacklistController(context: AccountContext, updatedPresentat
         if let controller = controller {
             (controller.navigationController as? NavigationController)?.pushViewController(c)
         }
+    }
+    getControllerImpl = { [weak controller] in
+        return controller
     }
     getNavigationControllerImpl = { [weak controller] in
         return controller?.navigationController as? NavigationController

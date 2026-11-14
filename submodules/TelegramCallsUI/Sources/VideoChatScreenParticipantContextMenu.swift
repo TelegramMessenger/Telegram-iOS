@@ -494,10 +494,10 @@ extension VideoChatScreenComponent.View {
                 guard let navigationController else {
                     return
                 }
-                guard let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: avatarInitiallyExpanded, fromChat: false, requestsContext: nil) else {
-                    return
-                }
-                navigationController.pushViewController(infoController)
+                // No source: the call screen, on top at the tap, was dismissed before this runs.
+                context.sharedContext.pushPeerInfoController(context: context, peer: peer, avatarInitiallyExpanded: avatarInitiallyExpanded, push: { infoController in
+                    navigationController.pushViewController(infoController)
+                })
             }
         })
     }

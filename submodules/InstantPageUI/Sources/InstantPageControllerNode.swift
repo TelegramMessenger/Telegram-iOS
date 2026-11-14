@@ -1770,8 +1770,14 @@ final class InstantPageControllerNode: ASDisplayNode, ASScrollViewDelegate {
                                     let _ = (strongSelf.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peer.id))
                                     |> deliverOnMainQueue).start(next: { peer in
                                         if let strongSelf = self, let peer = peer {
-                                            if let controller = strongSelf.context.sharedContext.makePeerInfoController(context: strongSelf.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                                                strongSelf.getNavigationController()?.pushViewController(controller)
+                                            // The node isn't on the main actor.
+                                            let context = strongSelf.context
+                                            let sourceController = strongSelf.controller
+                                            let getNavigationController = strongSelf.getNavigationController
+                                            Task { @MainActor [weak sourceController] in
+                                                context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: sourceController, push: { controller in
+                                                    getNavigationController()?.pushViewController(controller)
+                                                })
                                             }
                                         }
                                     })

@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import AsyncDisplayKit
 import Display
+import ComponentFlow
 import LegacyComponents
 import RadialStatusNode
 
@@ -68,6 +69,27 @@ final class ChatListStatusNode: ASDisplayNode {
     
     private var contentNode: ChatListStatusContentNode?
     private var nextContentNode: ChatListStatusContentNode?
+    /// `ChatListItem.tintsText`: the content drawn white (its state's colour white), coloured by its layer's multiply
+    /// colour (`applyTint`), which a new content node takes at once.
+    private var tint: UIColor?
+    private var hasTint = false
+
+    /// `ChatListItem.tintsText`: the colour through `transition` (the first at once); nil clears it.
+    func applyTint(_ color: UIColor?, transition: ComponentTransition) {
+        self.tint = color
+        guard let contentNode = self.contentNode else {
+            self.hasTint = false
+            return
+        }
+        if let color {
+            (self.hasTint ? transition : .immediate).setTintColor(layer: contentNode.layer, color: color)
+            self.hasTint = true
+        } else if self.hasTint {
+            contentNode.layer.removeAnimation(forKey: "contentsMultiplyColor")
+            contentNode.layer.layerTintColor = nil
+            self.hasTint = false
+        }
+    }
     
     public func transitionToState(_ state: ChatListStatusNodeState, animated: Bool = false, completion: @escaping () -> Void = {}) -> Bool {
         if self.state != state {
@@ -90,6 +112,13 @@ final class ChatListStatusNode: ASDisplayNode {
     }
     
     private func transitionToContentNode(_ node: ChatListStatusContentNode?, state: ChatListStatusNodeState, fromState: ChatListStatusNodeState, animated: Bool, completion: @escaping () -> Void) {
+        if let node, let tint = self.tint {
+            // `applyTint`: a new content node takes the tint at once.
+            node.layer.layerTintColor = tint.cgColor
+            self.hasTint = true
+        } else if node != nil {
+            self.hasTint = false
+        }
         if let previousContentNode = self.contentNode {
             if !animated {
                 previousContentNode.removeFromSupernode()

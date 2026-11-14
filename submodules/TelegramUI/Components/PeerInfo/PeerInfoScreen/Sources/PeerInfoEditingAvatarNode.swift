@@ -12,6 +12,7 @@ import SwiftSignalKit
 import TelegramCore
 import Display
 import GalleryUI
+import PeerInfoData
 
 final class PeerInfoEditingAvatarNode: ASDisplayNode {
     private let context: AccountContext

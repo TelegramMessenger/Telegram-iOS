@@ -586,7 +586,7 @@ public func presentGiftMovedToast(context: AccountContext, navigationController:
             customAction: nil
         ),
         elevatedLayout: false,
-        action: { [weak navigationController] action in
+        action: { [weak navigationController, weak lastController] action in
             guard case .undo = action, let navigationController else {
                 return true
             }
@@ -598,16 +598,11 @@ public func presentGiftMovedToast(context: AccountContext, navigationController:
                     guard let peer, let navigationController else {
                         return
                     }
-                    if let controller = context.sharedContext.makePeerInfoController(
-                        context: context,
-                        updatedPresentationData: nil,
-                        peer: peer,
-                        mode: .myProfileGifts,
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    ) {
-                        navigationController.pushViewController(controller, animated: true)
+                    // A free function, not on the main actor. The source is the screen the toast is on.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .myProfileGifts, source: lastController, push: { controller in
+                            navigationController.pushViewController(controller, animated: true)
+                        })
                     }
                 })
             }

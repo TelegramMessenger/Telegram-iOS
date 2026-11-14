@@ -59,17 +59,20 @@ extension PeerInfoScreenNode {
         case .proxy:
             self.controller?.push(proxySettingsController(context: self.context))
         case .profile:
-            self.controller?.push(PeerInfoScreenImpl(
-                context: self.context,
-                updatedPresentationData: self.controller?.updatedPresentationData,
-                peerId: self.context.account.peerId,
-                avatarInitiallyExpanded: false,
-                isOpenedFromChat: false,
-                reactionSourceMessageId: nil,
-                callMessages: [],
-                isMyProfile: true,
-                profileGiftsContext: self.data?.profileGiftsContext
-            ))
+            // My Profile through the profile factory like every other entry (Profile v2, slice 7b): it no longer reuses
+            // Settings' gifts context, which today's reset and reloaded under Settings' header (O §11 #3).
+            guard let peer = self.data?.peer else {
+                return
+            }
+            let context = self.context
+            Task { @MainActor [weak self] in
+                guard let self else {
+                    return
+                }
+                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: self.controller?.updatedPresentationData, peer: peer, mode: .myProfile, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil, source: self.controller, push: { [weak self] controller in
+                    self?.controller?.push(controller)
+                })
+            }
         case .stories:
             push(PeerInfoStoryGridScreen(context: self.context, peerId: self.context.account.peerId, scope: .saved))
         case .savedMessages:

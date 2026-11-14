@@ -1161,9 +1161,10 @@ final class TextProcessingContentComponent: Component {
                             guard let context, let navigationController else {
                                 return
                             }
-                            if let peerInfoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
+                            // No source: this screen has been dismissed.
+                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { peerInfoController in
                                 navigationController.pushViewController(peerInfoController)
-                            }
+                            })
                         })
                     },
                     requestAnotherPreviewExample: { [weak self] in

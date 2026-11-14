@@ -837,6 +837,7 @@ public func channelPermissionsController(context: AccountContext, updatedPresent
     
     var presentControllerImpl: ((ViewController, Any?) -> Void)?
     var pushControllerImpl: ((ViewController) -> Void)?
+    var getControllerImpl: (() -> ViewController?)?
     var navigateToChatControllerImpl: ((EnginePeer.Id) -> Void)?
     var dismissInputImpl: (() -> Void)?
     var dismissToChatController: (() -> Void)?
@@ -1107,8 +1108,11 @@ public func channelPermissionsController(context: AccountContext, updatedPresent
             }), ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
         })
     }, openPeerInfo: { peer in
-        if let controller = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-            pushControllerImpl?(controller)
+        // Not on the main actor.
+        Task { @MainActor in
+            context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: getControllerImpl?(), push: { controller in
+                pushControllerImpl?(controller)
+            })
         }
     }, openKicked: {
         let _ = (sourcePeerId.get()
@@ -1408,6 +1412,9 @@ public func channelPermissionsController(context: AccountContext, updatedPresent
         if let controller = controller {
             (controller.navigationController as? NavigationController)?.pushViewController(c)
         }
+    }
+    getControllerImpl = { [weak controller] in
+        return controller
     }
     navigateToChatControllerImpl = { [weak controller] peerId in
         let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))

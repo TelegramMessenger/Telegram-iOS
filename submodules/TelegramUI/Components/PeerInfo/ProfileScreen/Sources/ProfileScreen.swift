@@ -1,0 +1,943 @@
+import Foundation
+import UIKit
+import Display
+import SwiftSignalKit
+import ComponentFlow
+import ViewControllerComponent
+import TelegramCore
+import TelegramPresentationData
+import AccountContext
+import TelegramUIPreferences
+import PhoneNumberFormat
+import PeerInfoData
+import PeerInfoPaneNode
+import GlassBackgroundComponent
+import ProfileModel
+import UndoUI
+import UIKitRuntimeUtils
+import PeerInfoVisualMediaPaneNode
+
+/// The v2 profile (spec §4): a ComponentFlow screen fed by today's `peerInfoScreenData`. It owns the actions' plumbing
+/// (spec §4.2.3): the environment the handlers act through, the router, and the one menu presenter.
+/// The tabs call back through one interaction (report K §1), made here with the message handler.
+public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScreen {
+    private let context: AccountContext
+    public let peerId: EnginePeer.Id
+    public let chatLocation: ChatLocation
+    private let isOpenedFromChat: Bool
+    /// How the profile was entered: its data's arguments, its initial pane and its extra rows follow it (report I §8).
+    let entry: ProfileEntry
+    /// Opened from a chat's avatar: the page starts on the expanded photo when it can (`profileStartsExpanded`).
+    let avatarInitiallyExpanded: Bool
+    /// A channel's direct-messages thread with this user (`.monoforum`): the tabs show that thread's media.
+    let sharedMediaFromForumTopic: (EnginePeer.Id, Int64)?
+    /// Opened from Recent Calls (`.calls`): the calls card's entries.
+    let callEntries: [ProfileCallEntry]
+
+    /// The data's own promise (today's: one promise for the data and the privacy screens).
+    public let privacySettings: Promise<AccountPrivacySettings?>
+    public let twoStepAuthData = Promise<TwoStepAuthData?>(nil)
+    public let notificationExceptions = Promise<NotificationExceptionsList?>(nil)
+    /// Today's: the Gifts tab's bottom panel is up, so `GiftViewScreen` raises its toasts above it.
+    public var isGiftsBottomPanelVisible: Bool {
+        return (self.actionEnvironment.paneContainer?.currentPane?.node as? PeerInfoGiftsPaneNode)?.isBottomPanelVisible ?? false
+    }
+    /// The chat's copy protection, which the screen's layer applies against screenshots (today's, on every data update).
+    private var disablesScreenshots = false
+
+    /// Shared with the data signal and the tabs' container.
+    let chatLocationContextHolder: Atomic<ChatLocationContextHolder?>
+    /// The chat the tabs list (`peerInfoSharedMediaChatLocation`: a monoforum thread's, or the peer's), resolved once so
+    /// the gallery, the previews, the search and "View in Chat" share one location and context holder (report K §10.6).
+    let sharedMediaChatLocation: (chatLocation: ChatLocation, chatLocationContextHolder: Atomic<ChatLocationContextHolder?>)
+    private let screenData: Promise<PeerInfoScreenData>
+    /// The presentation data the page and the hosted tabs follow (the peer's chat theme applied).
+    let paneUpdatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)
+    /// The tabs' colours now (the page sets it each layout): a coloured profile's while its tabs are below the bar.
+    private let paneLook = ValuePromise<ProfilePaneLook>(.standard, ignoreRepeated: true)
+    private var paneLookValue: ProfilePaneLook = .standard
+    private var cachedPanePresentationData: (base: PresentationData, look: ProfilePaneLook, result: PresentationData)?
+    private var presentationData: PresentationData
+    private var currentData: PeerInfoScreenData?
+    /// The initial data's, until the data subscription's first value: the replay of the data init applied.
+    private var initialDataReplay: PeerInfoScreenData?
+    /// The peer's story list and its first state, from the initial data: the page adopts them (the ring on the first frame).
+    private let storyListContext: PeerExpiringStoryListContext?
+    private let firstStoryState: PeerExpiringStoryListContext.State?
+    private var dataDisposable: Disposable?
+    private var settingsDisposable: Disposable?
+    /// Opened from a reaction: the reaction's message, for `canDeleteReaction`.
+    private var reactionDisposable: Disposable?
+    private var reactionMessage: EngineMessage?
+    /// What the rows' menus read besides the screen data: the account's number (the anonymous-number tip is not shown
+    /// to a US account) and the translation settings (the bio's Translate item).
+    private var accountIsFromUS = false
+    private var translationSettings: TranslationSettings = .defaultSettings
+    /// The data's `forceIsContact`, which is set on the same data object: the page compares it as a value.
+    private var isContactForced = false
+
+    let actionEnvironment: ProfileActionEnvironment
+    let actionRouter: ProfileActionRouter
+    let menuPresenter: ProfileMenuPresenter
+    private var editHandler: ProfileEditHandler?
+    /// A contact's avatar flows (slice 3b); the page listens to its uploads.
+    private(set) var avatarSetup: ProfileAvatarSetup?
+    /// The music island's player (slice 8b).
+    private(set) var musicHandler: ProfileMusicHandler?
+    /// What the tabs open (K §1.1, §1.5–§1.8); the interaction holds it weakly.
+    let messageHandler: ProfileMessageHandler
+    /// The tabs' message menus and their actions (K §1.2–§1.4, §5.3).
+    let messageActions: ProfileMessageActions
+    /// The tabs' message selection and its panel (K §5).
+    let selection: ProfileSelection
+    /// The bar keys' menus and the media calendar (K §2.1, §3.2–§3.3).
+    let paneMenus: ProfilePaneMenus
+    /// A group's members, the short list's and the Members tab's (slice 5b).
+    let memberHandler: ProfileMemberHandler
+    /// Search from the bar (K §4.1–§4.2).
+    let search: ProfileSearch
+    /// Today's `hiddenMediaDisposable`: the gallery's hidden media, for the tabs to hide the tile it opened from.
+    private var hiddenMediaDisposable: Disposable?
+    /// Today's `refreshMessageTagStatsDisposable`: the tabs' counts, refreshed while the profile is open.
+    private var refreshMessageTagStatsDisposable: Disposable?
+
+    /// The bar's keys for the open tab (K §3), updated by the page after the tabs' container lays out (from the page's
+    /// layout when there are no tabs).
+    private(set) lazy var barKeys = ProfileBarKeys(controller: self, router: self.actionRouter)
+    /// Set one main-queue turn after `viewDidAppear`, as today's: the bar's keys animate their changes from then on.
+    private(set) var didAppear = false
+    /// The bar's glyph colour for the page's glass: the slot key's icon takes it.
+    private(set) var navigationButtonColor: UIColor?
+
+    /// The bar's glass and the status bar, as the page's look asks (F §2.2): applied after every container layout,
+    /// because the container re-applies its own bar data whenever the presentation data changes.
+    private var navigationGlass: PeerInfoNavigationGlass = .plain
+    private var statusBarIsLight = false
+    private var appliedNavigationBarData: (glass: PeerInfoNavigationGlass, theme: PresentationTheme, strings: PresentationStrings, data: NavigationBarPresentationData)?
+
+    private let readyValue = Promise<Bool>()
+    private var didSetReady = false
+    override public var ready: Promise<Bool> {
+        return self.readyValue
+    }
+
+    /// The async opening (2026-11-12): the profile opens with what the device already has, the first values of its local
+    /// sources (`ProfileScreenInitialData.load`): its tabs, story ring and chat theme are on the first frame. Nothing
+    /// waits for the network. On the main actor: the screen is built after the wait.
+    ///
+    /// `isCurrent` is asked once the data is read: false (a newer open superseded this one, the only-the-latest-open
+    /// rule) builds no screen. The read itself isn't cancelled; it is local.
+    @MainActor
+    public convenience init?(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peerId: EnginePeer.Id, entry: ProfileEntry, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext?, isCurrent: () -> Bool) async {
+        let initialData = await ProfileScreenInitialData.load(context: context, updatedPresentationData: updatedPresentationData, peerId: peerId, entry: entry, requestsContext: requestsContext)
+        guard isCurrent() else {
+            return nil
+        }
+        self.init(context: context, peerId: peerId, entry: entry, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, initialData: initialData)
+    }
+
+    init(context: AccountContext, peerId: EnginePeer.Id, entry: ProfileEntry, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, initialData: ProfileScreenInitialData) {
+        let initialPresentationData = initialData.presentationData
+        let chatLocation = initialData.chatLocation
+        let chatLocationContextHolder = initialData.chatLocationContextHolder
+        let sharedMediaFromForumTopic = initialData.entryArguments.sharedMediaFromForumTopic
+        let sourceMessageId = initialData.entryArguments.sourceMessageId
+        let callEntries = initialData.entryArguments.callEntries
+        let screenData = initialData.screenData
+        let sharedPresentationData = initialData.sharedPresentationData
+        let firstData = initialData.firstData
+
+        self.context = context
+        self.peerId = peerId
+        self.privacySettings = initialData.privacySettings
+        self.chatLocation = chatLocation
+        self.isOpenedFromChat = isOpenedFromChat
+        self.entry = entry
+        self.avatarInitiallyExpanded = avatarInitiallyExpanded
+        self.sharedMediaFromForumTopic = sharedMediaFromForumTopic
+        self.callEntries = callEntries
+        self.chatLocationContextHolder = chatLocationContextHolder
+        let sharedMediaChatLocation = peerInfoSharedMediaChatLocation(peerId: peerId, chatLocation: chatLocation, chatLocationContextHolder: chatLocationContextHolder, sharedMediaFromForumTopic: sharedMediaFromForumTopic)
+        self.sharedMediaChatLocation = (sharedMediaChatLocation.chatLocation, sharedMediaChatLocation.chatLocationContextHolder)
+        self.screenData = screenData
+        self.paneUpdatedPresentationData = (initial: initialPresentationData, signal: sharedPresentationData.get())
+        self.presentationData = initialPresentationData
+        self.storyListContext = initialData.storyListContext
+        self.firstStoryState = initialData.firstStoryState
+        // The first data, in the first layout (the async opening): the data subscription applies what follows.
+        self.currentData = firstData
+        self.isContactForced = firstData.forceIsContact
+        self.disablesScreenshots = peerInfoIsCopyProtected(data: firstData, sharedMediaFromForumTopic: sharedMediaFromForumTopic)
+        self.initialDataReplay = firstData
+        // Before the reaction's message arrives (`reactionState`).
+        var initialReaction: ProfileReactionState?
+        if case .reaction = entry {
+            initialReaction = ProfileReactionState(canDeleteReaction: false)
+        }
+
+        let actionEnvironment = ProfileActionEnvironment(context: context, chatPeerId: peerId, entry: entry, presentationData: initialPresentationData)
+        actionEnvironment.data = firstData
+        let actionRouter = ProfileActionRouter(environment: actionEnvironment)
+        actionRouter.register(ProfileMessagingHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileCallHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileNotificationHandler(environment: actionEnvironment))
+        let safetyHandler = ProfileSafetyHandler(environment: actionEnvironment)
+        actionRouter.register(safetyHandler)
+        actionRouter.register(ProfileChatSettingsHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileGiftHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileSharingHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileHeaderTapHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileBotHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileGroupHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileGroupCallHandler(environment: actionEnvironment, peerId: peerId))
+        actionRouter.register(ProfileStoryPostHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileGroupEditHandler(environment: actionEnvironment, peerId: peerId))
+        actionRouter.register(ProfileTopicHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileChannelHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileMyProfileHandler(environment: actionEnvironment))
+        let editHandler = ProfileEditHandler()
+        actionRouter.register(editHandler)
+        self.editHandler = editHandler
+        let contactEditHandler = ProfileContactEditHandler(environment: actionEnvironment)
+        actionRouter.register(contactEditHandler)
+        let avatarSetup = ProfileAvatarSetup(environment: actionEnvironment)
+        actionRouter.register(avatarSetup)
+        self.avatarSetup = avatarSetup
+        let musicHandler = ProfileMusicHandler(context: context)
+        self.musicHandler = musicHandler
+        self.actionEnvironment = actionEnvironment
+        // Today's: a cloud user's profile asks for the recommended bots, so a bot's Similar Bots tab fills
+        // (`PeerInfoScreen.swift:2653-2655`).
+        if peerId.namespace == Namespaces.Peer.CloudUser, peerId != context.account.peerId {
+            // Not for the account (today's asks on every self open, O §11 #17: not ported).
+            let _ = context.engine.peers.requestRecommendedBots(peerId: peerId, forceUpdate: true).startStandalone()
+        }
+        // And a channel's (group or broadcast) its recommended channels, so the Similar Channels tab fills and stays fresh
+        // (`PeerInfoScreen.swift:2633-2639`; 6a review I1).
+        if peerId.namespace == Namespaces.Peer.CloudChannel {
+            let _ = context.engine.peers.requestRecommendedChannels(peerId: peerId, forceUpdate: true).startStandalone()
+        }
+        self.actionRouter = actionRouter
+        let menuPresenter = ProfileMenuPresenter(environment: actionEnvironment, router: actionRouter)
+        self.menuPresenter = menuPresenter
+        let memberHandler = ProfileMemberHandler(environment: actionEnvironment, menuPresenter: menuPresenter)
+        // The first data's short list too (the replay of it skips the data path's record).
+        memberHandler.record(firstData.members)
+        self.memberHandler = memberHandler
+        actionRouter.register(memberHandler)
+        let messageHandler = ProfileMessageHandler(environment: actionEnvironment)
+        actionRouter.register(ProfileBotEditHandler(environment: actionEnvironment, openPeerMention: { [weak messageHandler] name, navigation in
+            messageHandler?.openPeerMention(name, navigation: navigation)
+        }))
+        self.messageHandler = messageHandler
+        let messageActions = ProfileMessageActions(environment: actionEnvironment, messageHandler: messageHandler, menuPresenter: menuPresenter, router: actionRouter)
+        actionRouter.register(messageActions)
+        self.messageActions = messageActions
+        let selection = ProfileSelection(environment: actionEnvironment, router: actionRouter)
+        actionRouter.register(selection)
+        self.selection = selection
+        let paneMenus = ProfilePaneMenus(environment: actionEnvironment, messageActions: messageActions, messageHandler: messageHandler, menuPresenter: menuPresenter)
+        actionRouter.register(paneMenus)
+        actionRouter.register(ProfileBotPreviewsHandler(environment: actionEnvironment))
+        self.paneMenus = paneMenus
+        let search = ProfileSearch(environment: actionEnvironment)
+        actionRouter.register(search)
+        self.search = search
+        actionEnvironment.interaction = makeProfilePaneInteraction(environment: actionEnvironment, router: actionRouter, handler: messageHandler, messageActions: messageActions, selection: selection)
+
+        super.init(
+            context: context,
+            component: ProfileScreenComponent(context: context, peerId: peerId, isOpenedFromChat: isOpenedFromChat, data: firstData, presentationData: initialPresentationData, isContactForced: firstData.forceIsContact, reaction: initialReaction, callEntries: callEntries, accountIsFromUS: false, translationSettings: .defaultSettings, storyListContext: initialData.storyListContext, storyState: initialData.firstStoryState),
+            navigationBarAppearance: .transparent,
+            updatedPresentationData: (initial: initialPresentationData, signal: sharedPresentationData.get())
+        )
+
+        actionEnvironment.controller = self
+
+        selection.updated = { [weak self] transition in
+            self?.pageView?.relayout(transition: transition)
+        }
+        selection.pinTabs = { [weak self] in
+            self?.pageView?.pinTabs()
+        }
+        editHandler.begin = { [weak self] focusNote in
+            self?.pageView?.beginEditing(focusNote: focusNote)
+        }
+        editHandler.beginBirthday = { [weak self] in
+            self?.pageView?.beginEditing(focusNote: false, opensBirthday: true)
+        }
+        // The privacy screens take the data's own promise (slice 7b): what they write back reaches the page.
+        actionEnvironment.privacySettings = initialData.privacySettings
+        editHandler.cancel = { [weak self] in
+            self?.pageView?.endEditing()
+        }
+        contactEditHandler.endEditing = { [weak self] in
+            self?.pageView?.endEditing()
+        }
+        avatarSetup.onUploadStarted = { [weak self] image, mode in
+            self?.pageView?.avatarUploadStarted(image: image, mode: mode)
+        }
+        avatarSetup.onUploadProgress = { [weak self] progress in
+            self?.pageView?.avatarUploadProgressed(progress)
+        }
+        avatarSetup.onUploadEnded = { [weak self] in
+            self?.pageView?.avatarUploadEnded()
+        }
+        avatarSetup.onPhotoRemoved = { [weak self] in
+            self?.pageView?.removeShownPhoto()
+        }
+        musicHandler.controller = self
+        musicHandler.update(data: initialData.firstData)
+        musicHandler.onUpdate = { [weak self] in
+            self?.pageView?.relayout(transition: .animated(duration: 0.3, curve: .spring))
+        }
+        musicHandler.onStatus = { [weak self] in
+            self?.pageView?.musicStatusChanged()
+        }
+        avatarSetup.currentEmojiMarkup = { [weak self] in
+            return self?.pageView?.currentPhotoEmojiMarkup()
+        }
+        editHandler.save = { [weak self] in
+            self?.pageView?.saveEditing()
+        }
+        // As today's profile: leaving with messages selected asks first (K §5.4).
+        self.attemptNavigation = { [weak self] action in
+            guard let self else {
+                return true
+            }
+            return self.selection.attemptNavigation(action)
+        }
+
+        // As today's profile: the gallery's hidden media reaches the tabs, so the tile it opened from hides under it.
+        self.hiddenMediaDisposable = context.sharedContext.mediaManager.galleryHiddenMediaManager.hiddenIds().startStrict(next: { [weak self] ids in
+            guard let self else {
+                return
+            }
+            var hiddenMedia: [EngineMessage.Id: [EngineRawMedia]] = [:]
+            for id in ids {
+                if case let .chat(accountId, messageId, media) = id, accountId == self.context.account.id {
+                    hiddenMedia[messageId] = [media]
+                }
+            }
+            self.actionEnvironment.interaction?.hiddenMedia = hiddenMedia
+            self.actionEnvironment.paneContainer?.updateHiddenMedia()
+        })
+        self.refreshMessageTagStatsDisposable = context.engine.messages.refreshMessageTagStats(peerId: peerId, threadId: chatLocation.threadId, tags: [.video, .photo, .gif, .music, .voiceOrInstantVideo, .webPage, .file, .polls]).startStrict()
+
+        self.scrollToTop = { [weak self] in
+            guard let self, self.isNodeLoaded, let pageView = self.node.hostView.componentView as? ProfileScreenComponent.View else {
+                return
+            }
+            pageView.scrollToTop()
+        }
+
+        self.navigationItem.backBarButtonItem = UIBarButtonItem(title: initialPresentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
+
+        // The first data has its peer: the push shows the page at once (the async opening).
+        if firstData.peer != nil {
+            self.didSetReady = true
+            self.readyValue.set(.single(true))
+        }
+
+        // The first data's side effects, which the skipped replay below does not run: a forum root's topic exceptions,
+        // the members search (5b fix wave 2's review).
+        self.subscribeToForumTopicExceptionsIfNeeded(data: firstData)
+        if firstData.members != nil, let peerId = firstData.peer?.id {
+            self.search.prepareMembersSearch(peerId: peerId)
+        }
+
+        self.dataDisposable = (combineLatest(queue: Queue.mainQueue(), self.screenData.get(), sharedPresentationData.get(), safetyHandler.forceIsContact.get())
+        |> deliverOnMainQueue).startStrict(next: { [weak self] data, presentationData, forceIsContact in
+            guard let self else {
+                return
+            }
+            // The promises replay their latest values at once, here in init. When nothing changed since the initial data was
+            // read, that replay is skipped: init applied it already. When a value moved on meanwhile (newer data, or a
+            // caller's presentation data replaying another object), this first callback applies it as any later one does,
+            // and `updatePageComponent()` then loads the page's view inside init: harmless, and only a little early.
+            if let initialDataReplay = self.initialDataReplay {
+                self.initialDataReplay = nil
+                if data === initialDataReplay && presentationData === self.presentationData && !forceIsContact {
+                    return
+                }
+            }
+            // Today's screen: after Add Contact the user counts as a contact until the data says so itself.
+            if data.isContact && forceIsContact {
+                safetyHandler.forceIsContact.set(false)
+            } else {
+                data.forceIsContact = forceIsContact
+            }
+            self.isContactForced = data.forceIsContact
+            let stringsUpdated = self.presentationData.strings !== presentationData.strings
+            self.currentData = data
+            self.presentationData = presentationData
+            self.actionEnvironment.data = data
+            self.actionEnvironment.presentationData = presentationData
+            self.subscribeToForumTopicExceptionsIfNeeded(data: data)
+            self.subscribeToOrbitGiftsIfNeeded(data: data)
+            let musicBefore = self.musicHandler?.track.map { _ in self.musicHandler?.displayTrack?.fileId }
+            self.musicHandler?.update(data: data)
+            let musicAfter = self.musicHandler?.track.map { _ in self.musicHandler?.displayTrack?.fileId }
+            let islandChanged = musicBefore != musicAfter
+            if data.members != nil, let peerId = data.peer?.id {
+                self.search.prepareMembersSearch(peerId: peerId)
+            }
+            self.memberHandler.record(data.members)
+            self.disablesScreenshots = peerInfoIsCopyProtected(data: data, sharedMediaFromForumTopic: self.sharedMediaFromForumTopic)
+            if self.isNodeLoaded {
+                setLayerDisableScreenshots(self.displayNode.layer, self.disablesScreenshots)
+            }
+            if stringsUpdated {
+                self.navigationItem.backBarButtonItem = UIBarButtonItem(title: presentationData.strings.Common_Back, style: .plain, target: nil, action: nil)
+            }
+            // The island arriving, leaving or taking another track slides the page as today's strip did (P §2.2).
+            if islandChanged && self.didAppear {
+                self.pageView?.beginContentShift()
+                self.updatePageComponent()
+                self.pageView?.commitContentShift()
+            } else {
+                self.updatePageComponent()
+            }
+            // As today's screen: a push waits for the first data that has its peer, so the page never lands blank.
+            if !self.didSetReady, data.peer != nil {
+                self.didSetReady = true
+                self.readyValue.set(.single(true))
+            }
+        })
+
+        // A user opened from a message gets their full data fetched with it (today: unless their access hash is personal).
+        if let sourceMessageId {
+            let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
+            |> deliverOnMainQueue).startStandalone(next: { peer in
+                guard case let .user(user) = peer else {
+                    return
+                }
+                if case .personal = user.accessHash {
+                } else {
+                    let _ = context.engine.peers.fetchAndUpdateCachedPeerData(peerId: peerId, sourceMessageId: sourceMessageId).startStandalone()
+                }
+            })
+        }
+
+        if case let .reaction(messageId) = entry {
+            self.reactionDisposable = (context.engine.data.subscribe(TelegramEngine.EngineData.Item.Messages.Message(id: messageId))
+            |> deliverOnMainQueue).startStrict(next: { [weak self] message in
+                guard let self else {
+                    return
+                }
+                self.reactionMessage = message
+                if self.currentData != nil {
+                    self.updatePageComponent()
+                }
+            })
+        }
+
+        self.settingsDisposable = (combineLatest(queue: Queue.mainQueue(),
+            context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.translationSettings]),
+            context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+        )
+        |> deliverOnMainQueue).startStrict(next: { [weak self] sharedData, accountPeer in
+            guard let self else {
+                return
+            }
+            let translationSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.translationSettings]?.get(TranslationSettings.self) ?? .defaultSettings
+            self.actionEnvironment.translationSettings = translationSettings
+            // Today's phone menu (`PeerInfoScreenOpenPhone`): the account's own number decides the tip.
+            var accountIsFromUS = false
+            if let accountPeer, case let .user(user) = accountPeer, let phone = user.phone, let (country, _) = lookupCountryIdByNumber(phone, configuration: self.context.currentCountriesConfiguration.with { $0 }), country.id == "US" {
+                accountIsFromUS = true
+            }
+            guard translationSettings != self.translationSettings || accountIsFromUS != self.accountIsFromUS else {
+                return
+            }
+            self.translationSettings = translationSettings
+            self.accountIsFromUS = accountIsFromUS
+            if self.currentData != nil {
+                self.updatePageComponent()
+            }
+        })
+    }
+
+    /// Opened from a reaction: the reaction rows replace block, report and the key; Delete Reaction shows when the account
+    /// can remove the user's reaction.
+    private var reactionState: ProfileReactionState? {
+        guard case .reaction = self.entry else {
+            return nil
+        }
+        var canDeleteReaction = false
+        if let message = self.reactionMessage, let authorId = self.currentData?.peer?.id {
+            canDeleteReaction = profileCanDeleteReaction(message: message, authorId: authorId)
+        }
+        return ProfileReactionState(canDeleteReaction: canDeleteReaction)
+    }
+
+    /// Search opens over a collapsed photo (slice 2b): today's closes the expanded photo at once.
+    func collapseExpandedPhoto() {
+        self.pageView?.collapsePhoto(animated: false)
+    }
+
+    /// The avatar the story camera returns into, unless the photo is expanded.
+    func avatarViewForStoryCamera() -> UIView? {
+        return self.pageView?.avatarViewForStoryCamera()
+    }
+
+    /// A handler's menu from a header button dims the others (the voice chat's options).
+    func setHeaderButtonHighlighted(_ kind: ProfileButtonKind?) {
+        self.pageView?.setHeaderButtonHighlighted(kind)
+    }
+
+    private var pageView: ProfileScreenComponent.View? {
+        guard self.isNodeLoaded else {
+            return nil
+        }
+        return self.node.hostView.componentView as? ProfileScreenComponent.View
+    }
+
+    /// The tabs' colours, for the tabs created from now on (their signal) and the next layout.
+    func setPaneLook(_ look: ProfilePaneLook) {
+        if self.paneLookValue != look {
+            self.paneLookValue = look
+            self.paneLook.set(look)
+        }
+    }
+
+    /// What a tab that takes the profile's colour is created with: its presentation data in the current colours, and the
+    /// colours as they change (a list tab's rows draw from this signal, not from the layouts).
+    var coloredPaneUpdatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>) {
+        let initial = profilePanePresentationData(self.paneUpdatedPresentationData.initial, look: self.paneLookValue)
+        let signal = combineLatest(queue: Queue.mainQueue(), self.paneUpdatedPresentationData.signal, self.paneLook.get())
+        |> map { presentationData, look -> PresentationData in
+            return profilePanePresentationData(presentationData, look: look)
+        }
+        return (initial, signal)
+    }
+
+    /// The tabs' layout presentation data in the current colours, kept while neither changes (the container compares it
+    /// by identity).
+    func panePresentationData(base: PresentationData) -> PresentationData {
+        if let cached = self.cachedPanePresentationData, cached.base === base, cached.look == self.paneLookValue {
+            return cached.result
+        }
+        let result = profilePanePresentationData(base, look: self.paneLookValue)
+        self.cachedPanePresentationData = (base, self.paneLookValue, result)
+        return result
+    }
+
+    private var forumTopicExceptionsDisposable: Disposable?
+
+    /// Today's (`PeerInfoScreen.swift:2886-2896`): a forum root's topics with notification exceptions, for Mute's menu.
+    private func subscribeToForumTopicExceptionsIfNeeded(data: PeerInfoScreenData) {
+        // The forum root's (today's `chatLocation.threadId == nil`, not the thread's data; review M5).
+        guard self.forumTopicExceptionsDisposable == nil, case let .channel(channel) = data.peer, channel.isForumOrMonoForum, self.actionEnvironment.thread == nil else {
+            return
+        }
+        self.forumTopicExceptionsDisposable = (self.context.engine.peers.forumChannelTopicNotificationExceptions(id: channel.id)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] list in
+            guard let self else {
+                return
+            }
+            self.actionEnvironment.forumTopicNotificationExceptions = list
+            self.relayoutPage()
+        })
+    }
+
+    private var orbitGiftsDisposable: Disposable?
+    private weak var orbitGiftsContext: ProfileGiftsContext?
+    /// The gifts on orbits around the avatar (slice 8a, P §0, §1.1): pinned collectibles without the worn one.
+    private(set) var orbitGifts: [ProfileGiftOrbitsView.Gift] = []
+
+    /// Which profiles draw gifts on orbits (P §0): the kind from the data.
+    private func orbitGiftsKind(data: PeerInfoScreenData) -> ProfileGiftOrbitsKind {
+        guard let peer = data.peer else {
+            return .group
+        }
+        switch peer {
+        case let .user(user):
+            if user.id == self.context.account.peerId {
+                return profileEntryIsMyProfile(self.entry) ? .myProfile : .savedMessages
+            }
+            if user.botInfo != nil {
+                return .bot
+            }
+            if case .secretChat = data.chatPeer {
+                return .secretChat
+            }
+            return .user
+        case let .channel(channel):
+            if case .broadcast = channel.info {
+                return .channel
+            }
+            return .group
+        default:
+            return .group
+        }
+    }
+
+    private func subscribeToOrbitGiftsIfNeeded(data: PeerInfoScreenData) {
+        guard let giftsContext = data.profileGiftsContext, let peer = data.peer, giftsContext !== self.orbitGiftsContext, profileShowsGiftOrbits(kind: self.orbitGiftsKind(data: data)) else {
+            return
+        }
+        self.orbitGiftsContext = giftsContext
+        let limit = (self.context.currentAppConfiguration.with({ $0 }).data?["stargifts_pinned_to_top_limit"] as? Double).map { Int($0) } ?? 6
+        // The gift the peer wears as its emoji status leaves the orbits (a user's or a channel's, P §5 #6).
+        let worn = self.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: peer.id))
+        |> map { peer -> Int64? in
+            if case let .starGift(id, _, _, _, _, _, _, _, _) = peer?.emojiStatus?.content {
+                return id
+            }
+            return nil
+        }
+        |> distinctUntilChanged
+        self.orbitGiftsDisposable?.dispose()
+        self.orbitGiftsDisposable = (combineLatest(queue: Queue.mainQueue(), giftsContext.state, worn)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] state, wornId in
+            guard let self else {
+                return
+            }
+            var details: [String: ProfileGiftOrbitsView.Gift] = [:]
+            var candidates: [ProfileOrbitGiftCandidate] = []
+            for item in state.gifts {
+                guard case let .unique(gift) = item.gift else {
+                    candidates.append(ProfileOrbitGiftCandidate(id: "", isPinned: item.pinnedToTop, uniqueId: nil))
+                    continue
+                }
+                var model: TelegramMediaFile?
+                var pattern: TelegramMediaFile?
+                var color = UIColor.white
+                for attribute in gift.attributes {
+                    switch attribute {
+                    case let .model(_, file, _, _):
+                        model = file
+                    case let .pattern(_, file, _):
+                        pattern = file
+                    case let .backdrop(_, _, innerColor, _, _, _, _):
+                        color = UIColor(rgb: UInt32(bitPattern: innerColor))
+                    default:
+                        break
+                    }
+                }
+                guard let model else {
+                    continue
+                }
+                candidates.append(ProfileOrbitGiftCandidate(id: gift.slug, isPinned: item.pinnedToTop, uniqueId: gift.id))
+                details[gift.slug] = ProfileGiftOrbitsView.Gift(id: gift.slug, title: gift.title, number: gift.number, model: model, pattern: pattern, color: color)
+            }
+            let gifts = profileOrbitGifts(candidates, wornGiftId: wornId, limit: limit).compactMap { details[$0] }
+            if gifts != self.orbitGifts {
+                self.orbitGifts = gifts
+                self.relayoutPage()
+            }
+        })
+    }
+
+    /// The page lays out again (a value it reads from the environment changed).
+    func relayoutPage() {
+        self.pageView?.relayout(transition: .immediate)
+    }
+
+    private func updatePageComponent(transition: ComponentTransition = .immediate) {
+        self.updateComponent(component: AnyComponent(ProfileScreenComponent(context: self.context, peerId: self.peerId, isOpenedFromChat: self.isOpenedFromChat, data: self.currentData, presentationData: self.presentationData, isContactForced: self.isContactForced, reaction: self.reactionState, callEntries: self.callEntries, accountIsFromUS: self.accountIsFromUS, translationSettings: self.translationSettings, storyListContext: self.storyListContext, storyState: self.firstStoryState)), transition: transition)
+    }
+
+    required public init(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        self.orbitGiftsDisposable?.dispose()
+        self.forumTopicExceptionsDisposable?.dispose()
+        self.personalChannelsDisposable?.dispose()
+        self.dataDisposable?.dispose()
+        self.settingsDisposable?.dispose()
+        self.reactionDisposable?.dispose()
+        self.hiddenMediaDisposable?.dispose()
+        self.refreshMessageTagStatsDisposable?.dispose()
+    }
+
+    /// `animated`: the bar's 0.2 s switch over the expanded photo (slice 2b).
+    func updateAppearance(glass: PeerInfoNavigationGlass, animated: Bool = false, duration: Double = 0.2) {
+        if let fade = self.glassFade {
+            if fade.target == glass {
+                // The fade gets there; the layouts during it ask for the same glass.
+                return
+            }
+            fade.fade.cancel()
+            self.glassFade = nil
+        }
+        self.navigationGlass = glass
+        self.applyAppearance(transition: animated ? .animated(duration: duration, curve: .easeInOut) : .immediate)
+    }
+
+    private var glassFade: (fade: ProfileGlassFade, target: PeerInfoNavigationGlass, shown: ProfileBarGlassShown)?
+
+    /// The bar's glass to `glass` by hand, its tint and its glyphs a step every frame: UIKit's animated glass change shows
+    /// the new tint at its start, so the capsules flashed light on the look switch (measured on K2, 2026-11-13).
+    /// `readaptsGlass`: the glass adapts again to the page at every step, for a switch back to the colour, where Edit appears
+    /// as the tabs unpin: the bar's own re-adaptation waits until a capsule's appearance settles (0.6 s), so Edit showed
+    /// light over the cover until then. Not on the way to the plain page: re-adapting there as Edit leaves flashed the back
+    /// button light for two frames (both measured on K2).
+    func fadeAppearance(to glass: PeerInfoNavigationGlass, duration: Double, readaptsGlass: Bool) {
+        var shownFrom: ProfileBarGlassShown?
+        if let fade = self.glassFade {
+            if fade.target == glass {
+                return
+            }
+            // Retargeted mid-way: the new fade starts from what the bar shows now.
+            shownFrom = fade.shown
+            fade.fade.cancel()
+            self.glassFade = nil
+        }
+        guard profileGlassIsNative(), let navigationBar = self.navigationBar, shownFrom != nil || glass != self.navigationGlass else {
+            self.updateAppearance(glass: glass, animated: true, duration: duration)
+            return
+        }
+        let base = NavigationBarPresentationData(presentationData: self.presentationData)
+        let fromTheme = peerInfoNavigationBarTheme(glass: self.navigationGlass, base: base.theme)
+        let toTheme = peerInfoNavigationBarTheme(glass: glass, base: base.theme)
+        let isDark = base.theme.overallDarkAppearance
+        let fromTintColor = shownFrom.flatMap { $0.tintColor } ?? (shownFrom == nil ? fromTheme.glassTintColor : nil)
+        let fromButtonColor = shownFrom?.buttonColor ?? fromTheme.buttonColor
+        let fromTint = fromTintColor.map { GlassBackgroundView.TintColor(kind: .custom(style: .default, color: $0)) }
+        let toTint = toTheme.glassTintColor.map { GlassBackgroundView.TintColor(kind: .custom(style: .default, color: $0)) }
+        let shown = ProfileBarGlassShown(tintColor: fromTintColor, buttonColor: fromButtonColor)
+        let fade = ProfileGlassFade(duration: duration, step: { [weak self, weak navigationBar] fraction in
+            guard let self, let navigationBar else {
+                return
+            }
+            var tintColor: UIColor?
+            if let tint = profileBlendedGlassTint(from: fromTint, to: toTint, fraction: fraction, isDark: isDark), case let .custom(_, color) = tint.kind {
+                tintColor = color
+            }
+            let buttonColor = profileBlendedColor(fromButtonColor, toTheme.buttonColor, fraction: fraction)
+            shown.tintColor = tintColor
+            shown.buttonColor = buttonColor
+            let data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glassTintColor: tintColor, buttonColor: buttonColor, base: base.theme), strings: base.strings)
+            navigationBar.updatePresentationData(data, transition: .immediate)
+            if readaptsGlass {
+                navigationBar.readaptGlassToBackdrop()
+            }
+            self.navigationButtonColor = buttonColor
+            self.barKeys.updateButtonColor(buttonColor, transition: .immediate)
+        }, completion: { [weak self] in
+            guard let self else {
+                return
+            }
+            self.glassFade = nil
+            self.appliedNavigationBarData = nil
+            self.navigationGlass = glass
+            self.applyAppearance(transition: .immediate)
+        })
+        self.glassFade = (fade, glass, shown)
+    }
+
+    /// Per scroll position: the page decides (`profileStatusBarIsLight`).
+    func updateStatusBar(isLight: Bool) {
+        if self.statusBarIsLight != isLight {
+            self.statusBarIsLight = isLight
+            self.applyStatusBarStyle()
+        }
+    }
+
+    /// Whether the page is laying itself out (its `ProfileLayoutGate`), set by the page.
+    var isPageLayingOut: () -> Bool = { false }
+    private var isStatusBarApplyPending = false
+
+    /// Every write of the status bar's style. Inside a modal (the iPad's sheet) the style's setter lays the navigation's
+    /// containers out at once, which lays this screen out inside its own update (ComponentHostView asserts: a coloured
+    /// profile's pin flips the style in its layout, measured on the iPad, 2026-11-13); during the page's layout the style
+    /// follows on the next main-queue turn instead, once, with the latest value (the light/dark flip and the theme alike).
+    private func applyStatusBarStyle() {
+        let style: Display.StatusBarStyle = self.statusBarIsLight ? .White : self.presentationData.theme.rootController.statusBarStyle.style
+        if style == self.statusBar.statusBarStyle && !self.isStatusBarApplyPending {
+            return
+        }
+        if self.isPageLayingOut() {
+            if !self.isStatusBarApplyPending {
+                self.isStatusBarApplyPending = true
+                Queue.mainQueue().justDispatch { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    self.isStatusBarApplyPending = false
+                    self.applyStatusBarStyle()
+                }
+            }
+            return
+        }
+        self.statusBar.statusBarStyle = style
+    }
+
+    private func applyAppearance(transition: ContainedViewLayoutTransition = .immediate) {
+        // A hand-stepped fade owns the bar's glass until it ends (its last step applies the glass).
+        if let navigationBar = self.navigationBar, self.glassFade == nil {
+            let data: NavigationBarPresentationData
+            if let applied = self.appliedNavigationBarData, applied.glass == self.navigationGlass, applied.theme === self.presentationData.theme, applied.strings === self.presentationData.strings {
+                data = applied.data
+            } else {
+                let base = NavigationBarPresentationData(presentationData: self.presentationData)
+                data = NavigationBarPresentationData(theme: peerInfoNavigationBarTheme(glass: self.navigationGlass, base: base.theme), strings: base.strings)
+                self.appliedNavigationBarData = (self.navigationGlass, self.presentationData.theme, self.presentationData.strings, data)
+            }
+            // A no-op unless the container replaced it: the bar compares its theme by identity.
+            navigationBar.updatePresentationData(data, transition: transition)
+            if self.navigationButtonColor != data.theme.buttonColor {
+                self.navigationButtonColor = data.theme.buttonColor
+                self.barKeys.updateButtonColor(data.theme.buttonColor, transition: transition)
+            }
+        }
+        self.applyStatusBarStyle()
+    }
+
+    /// The chat's expansion lands on this page as on today's profile (`PeerInfoScreenImpl`), when it was opened from the
+    /// chat (`profileExpansionAllowed`): a push keeps today's 8 pt limit, so an open that pinned its tabs first is a plain
+    /// push; the close goes from any scroll position (spec §2.11; the page is lent where it is, recorded on K2 in 1a).
+    override public func navigationExpansionDestination(below controller: ViewController, operation: NavigationExpansionOperation) -> NavigationExpansionDestination? {
+        guard self.isNodeLoaded, let pageView = self.node.hostView.componentView as? ProfileScreenComponent.View else {
+            return nil
+        }
+        // Edit mode refuses the chat's expansion (today's `PeerInfoScreen.swift:7262`).
+        guard !pageView.isEditing, profileExpansionAllowed(isOpenedFromChat: self.isOpenedFromChat, isPush: operation == .push, scrollOffset: pageView.scrollOffset, isSearching: self.search.isActive || pageView.isShowingPaneNavigationContent) else {
+            return nil
+        }
+        return ProfileExpansionDestination(pageView: pageView, controller: self)
+    }
+
+    /// Today's `dismissAllTooltips`: the toasts in the window and on the screen commit and leave (not those that outlive
+    /// their screen).
+    func dismissAllTooltips() {
+        self.window?.forEachController({ controller in
+            if let controller = controller as? UndoOverlayController, !controller.keepOnParentDismissal {
+                controller.dismissWithCommitAction()
+            }
+        })
+        self.forEachController({ controller in
+            if let controller = controller as? UndoOverlayController, !controller.keepOnParentDismissal {
+                controller.dismissWithCommitAction()
+            }
+            return true
+        })
+    }
+
+    override public func displayNodeDidLoad() {
+        super.displayNodeDidLoad()
+        setLayerDisableScreenshots(self.displayNode.layer, self.disablesScreenshots)
+        // Today's (`PeerInfoScreen.swift:2790-2796`): no swipe back while editing, X leaves edit mode. Only the gesture:
+        // other navigation (a split view's detail replaced, a notification's chat) still goes through.
+        self.view.disablesInteractiveTransitionGestureRecognizerNow = { [weak self] in
+            return self?.pageView?.isEditing ?? false
+        }
+    }
+
+    /// Today's: anything presented over the profile first commits its toasts.
+    override public func present(_ controller: ViewController, in context: PresentationContextType, with arguments: Any? = nil, blockInteraction: Bool = false, completion: @escaping () -> Void = {}) {
+        self.dismissAllTooltips()
+        super.present(controller, in: context, with: arguments, blockInteraction: blockInteraction, completion: completion)
+    }
+
+    override public func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        self.dismissAllTooltips()
+    }
+
+    override public func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // The gifts' orbits move while the page is on screen (slice 8a).
+        self.pageView?.setGiftOrbitsVisible(true)
+    }
+
+    override public func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        self.pageView?.setGiftOrbitsVisible(false)
+    }
+
+    private var personalChannelsDisposable: Disposable?
+
+    /// My Profile's channels that may be the personal one (today's `refreshHasPersonalChannelsIfNeeded`, on every appearance):
+    /// the edit page offers Personal Channel when one exists.
+    private func refreshPersonalChannelsIfNeeded() {
+        guard profileEntryIsMyProfile(self.entry), self.peerId == self.context.account.peerId, self.personalChannelsDisposable == nil else {
+            return
+        }
+        self.personalChannelsDisposable = (self.context.engine.peers.adminedPublicChannels(scope: .forPersonalProfile)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] channels in
+            guard let self else {
+                return
+            }
+            self.personalChannelsDisposable?.dispose()
+            self.personalChannelsDisposable = nil
+            if self.actionEnvironment.personalChannels != channels {
+                self.actionEnvironment.personalChannels = channels
+                self.relayoutPage()
+            }
+        })
+    }
+
+    override public func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        self.refreshPersonalChannelsIfNeeded()
+        DispatchQueue.main.async { [weak self] in
+            self?.didAppear = true
+        }
+    }
+
+    override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
+        super.containerLayoutUpdated(layout, transition: transition)
+        self.applyAppearance()
+    }
+
+    // MARK: - PeerInfoScreen
+
+    public func activateEdit() {
+        self.pageView?.beginEditing(focusNote: false)
+    }
+
+    public func openEmojiStatusSetup() {
+        // slice 7: own profile.
+    }
+
+    public func openBirthdaySetup() {
+        // slice 7: own profile.
+    }
+
+    /// A Stories or previews tab's selection (today's; an own bot's previews since slice 4b).
+    public func toggleStorySelection(ids: [Int32], isSelected: Bool) {
+        self.selection.toggleStories(ids: ids, isSelected: isSelected)
+    }
+
+    /// A tab's reordering (today's: it starts whatever the pane asks; Done ends it).
+    public func togglePaneIsReordering(isReordering: Bool) {
+        self.selection.beginReordering()
+    }
+
+    /// A Stories or previews tab ends its selection (today's: the bar's Done).
+    public func cancelItemSelection() {
+        self.actionRouter.perform(.selectionDone)
+    }
+
+    public func openAvatarSetup(completedWithUploadingImage: @escaping (UIImage, Signal<PeerInfoAvatarUploadStatus, NoError>) -> UIView?) {
+        // slice 7: own profile.
+    }
+
+    public func openAvatars() {
+        // slice 7: own profile.
+    }
+
+    public func updateProfilePhoto(_ image: UIImage) {
+        // slice 7: own profile.
+    }
+
+    public func updateProfileVideo(_ image: UIImage, video: Any?, values: Any?, markup: UploadPeerPhotoMarkup?) {
+        // slice 7: own profile.
+    }
+}
+
+/// What the profile bar's glass shows now during a hand-stepped fade: a retargeted fade starts from it.
+final class ProfileBarGlassShown {
+    var tintColor: UIColor?
+    var buttonColor: UIColor
+
+    init(tintColor: UIColor?, buttonColor: UIColor) {
+        self.tintColor = tintColor
+        self.buttonColor = buttonColor
+    }
+}

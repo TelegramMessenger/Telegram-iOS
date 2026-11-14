@@ -19,6 +19,7 @@ import PresentationDataUtils
 import LegacyComponents
 import LegacyMediaPickerUI
 import MediaPickerUI
+import PeerInfoData
 import AlertComponent
 
 private func sharedSetupProfilePhotoUpload(context: AccountContext, image: UIImage, mode: PeerInfoAvatarEditingMode) -> LocalFileMediaResource? {

@@ -1,0 +1,73 @@
+import CoreGraphics
+import XCTest
+@testable import ProfileModel
+
+func rgb(_ hex: UInt32) -> ProfileRGB {
+    return ProfileRGB(
+        r: CGFloat((hex >> 16) & 0xff) / 255.0,
+        g: CGFloat((hex >> 8) & 0xff) / 255.0,
+        b: CGFloat(hex & 0xff) / 255.0
+    )
+}
+
+func XCTAssertEqualRGB(_ a: ProfileRGB, _ b: ProfileRGB, accuracy: CGFloat = 1.0 / 255.0, file: StaticString = #filePath, line: UInt = #line) {
+    XCTAssertEqual(a.r, b.r, accuracy: accuracy, "r", file: file, line: line)
+    XCTAssertEqual(a.g, b.g, accuracy: accuracy, "g", file: file, line: line)
+    XCTAssertEqual(a.b, b.b, accuracy: accuracy, "b", file: file, line: line)
+}
+
+final class ProfileBackdropTests: XCTestCase {
+    private let electricPurple = ProfileBackdropColors(center: rgb(0xCA70C6), edge: rgb(0x9662D4), text: rgb(0xEBCEFF))
+
+    func test_gradient_electricPurple_matchesFigma() {
+        let g = ProfileGradient(electricPurple)
+        XCTAssertEqualRGB(g.top, rgb(0xB966B6))
+        XCTAssertEqualRGB(g.mid, rgb(0x9F63CD))
+        XCTAssertEqualRGB(g.bottom, rgb(0x9662D4))
+    }
+
+    func test_gradient_colorAtY_isLinearBetweenStops() {
+        let g = ProfileGradient(electricPurple)
+        XCTAssertEqualRGB(g.color(atY: 0.0), g.top, accuracy: 1e-9)
+        XCTAssertEqualRGB(g.color(atY: -50.0), g.top, accuracy: 1e-9)
+        XCTAssertEqualRGB(g.color(atY: 306.0), g.mid, accuracy: 1e-9)
+        XCTAssertEqualRGB(g.color(atY: 437.0), g.bottom, accuracy: 1e-9)
+        XCTAssertEqualRGB(g.color(atY: 1000.0), g.bottom, accuracy: 1e-9)
+        let half = ProfileRGB(r: (g.top.r + g.mid.r) * 0.5, g: (g.top.g + g.mid.g) * 0.5, b: (g.top.b + g.mid.b) * 0.5)
+        XCTAssertEqualRGB(g.color(atY: 153.0), half, accuracy: 1e-9)
+        let midToEdge = ProfileRGB(r: (g.mid.r + g.bottom.r) * 0.5, g: (g.mid.g + g.bottom.g) * 0.5, b: (g.mid.b + g.bottom.b) * 0.5)
+        XCTAssertEqualRGB(g.color(atY: (306.0 + 437.0) * 0.5), midToEdge, accuracy: 1e-9)
+    }
+
+    func test_statusColor_collectible_isTextAt075() {
+        let status = profileStatusColor(electricPurple)
+        XCTAssertEqualRGB(status.color, rgb(0xEBCEFF), accuracy: 1e-9)
+        XCTAssertEqual(status.alpha, 0.75, accuracy: 1e-9)
+    }
+
+    func test_statusColor_profileColor_isWhiteAt06() {
+        let status = profileStatusColor(ProfileBackdropColors(center: rgb(0x58A3C8), edge: rgb(0x5379C2), text: nil))
+        XCTAssertEqualRGB(status.color, ProfileRGB(r: 1.0, g: 1.0, b: 1.0), accuracy: 1e-9)
+        XCTAssertEqual(status.alpha, 0.6, accuracy: 1e-9)
+    }
+
+    func test_colorLook_todaysDirection() {
+        // Today's cover (`PeerInfoCoverComponent`): the profile colour's secondary on top, fading to main at the bottom.
+        let look = profileColorLook(main: ProfileRGB(rgb24: 0xCC5049), secondary: ProfileRGB(rgb24: 0x3E88F7))
+        XCTAssertEqual(look, .colorful(ProfileBackdropColors(center: ProfileRGB(rgb24: 0x3E88F7), edge: ProfileRGB(rgb24: 0xCC5049), text: nil)))
+    }
+
+    func test_colorLook_singleColour() {
+        let look = profileColorLook(main: ProfileRGB(rgb24: 0xCC5049), secondary: nil)
+        XCTAssertEqual(look, .colorful(ProfileBackdropColors(center: ProfileRGB(rgb24: 0xCC5049), edge: ProfileRGB(rgb24: 0xCC5049), text: nil)))
+    }
+
+    /// The user's decision (2026-11-12): once the tabs pin under the bar, the header and the backgrounds take the
+    /// colour-less look; below the pin, the profile's own.
+    func test_look_colorlessWhileTabsPinned() {
+        XCTAssertEqual(profileLook(rest: .colorful(self.electricPurple), tabsPinned: true), .standard)
+        XCTAssertEqual(profileLook(rest: .colorful(self.electricPurple), tabsPinned: false), .colorful(self.electricPurple))
+        XCTAssertEqual(profileLook(rest: .standard, tabsPinned: false), .standard)
+        XCTAssertEqual(profileLook(rest: .standard, tabsPinned: true), .standard)
+    }
+}

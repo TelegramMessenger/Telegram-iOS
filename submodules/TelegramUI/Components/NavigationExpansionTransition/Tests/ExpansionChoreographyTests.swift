@@ -380,6 +380,31 @@ final class ExpansionChoreographyTests: XCTestCase {
         XCTAssertEqual(half.photo?.width ?? 0.0, circle + (g.photo!.width - circle) * growth, accuracy: 0.5)
     }
 
+    // The photo path's tail (the expanded photo's fade, blur band and reflection; the prototype's `tail`,
+    // ProfileMorph.swift:758): none on the flying circle, all of it on the expanded photo, rising as the circle grows into
+    // it; none on the circle path.
+    func test_photoTail_appearsAsTheCircleGrowsIntoThePhoto() {
+        let photo = self.choreography(.photo)
+        for isOpening in [true, false] {
+            XCTAssertEqual(photo.frame(ExpansionClock(time: 0.0, isOpening: isOpening), press: .none).photoTail, 0.0, accuracy: 1e-9)
+            XCTAssertEqual(photo.frame(ExpansionClock(time: 1.0, isOpening: isOpening), press: .none).photoTail, 1.0, accuracy: 1e-9)
+        }
+        XCTAssertEqual(photo.frame(ExpansionClock(time: 0.05, isOpening: true), press: .none).photoTail, 0.0, accuracy: 1e-9, "the gate is shut: still the circle")
+        var last: CGFloat = 0.0
+        var sawMiddle = false
+        for i in 0 ... 100 {
+            let tail = photo.frame(ExpansionClock(time: CGFloat(i) / 100.0, isOpening: true), press: .none).photoTail
+            XCTAssertGreaterThanOrEqual(tail, last - 1e-9)
+            sawMiddle = sawMiddle || (tail > 0.1 && tail < 0.9)
+            last = tail
+        }
+        XCTAssertTrue(sawMiddle)
+        let circle = self.choreography(.origin)
+        for i in 0 ... 20 {
+            XCTAssertEqual(circle.frame(ExpansionClock(time: CGFloat(i) / 20.0, isOpening: true), press: .none).photoTail, 0.0)
+        }
+    }
+
     // No wobble on the photo path.
     func test_photoPath_noImpact() {
         XCTAssertNil(self.choreography(.photo).impactMoment)

@@ -6,6 +6,7 @@ import TelegramCore
 import SwiftSignalKit
 import AccountContext
 import StatisticsUI
+import PeerInfoData
 
 final class PeerInfoInteraction {
     let openChat: (EnginePeer.Id?) -> Void

@@ -744,30 +744,20 @@ private final class GiftViewSheetContent: CombinedComponent {
                     }
                     |> take(1)
                     |> deliverOnMainQueue).start(next: { [weak navigationController] _ in
-                        if let profileController = context.sharedContext.makePeerInfoController(
-                            context: context,
-                            updatedPresentationData: nil,
-                            peer: peer,
-                            mode: peer.id == context.account.peerId ? .myProfileGifts : .gifts,
-                            avatarInitiallyExpanded: false,
-                            fromChat: false,
-                            requestsContext: nil
-                        ) {
-                            navigationController?.pushViewController(profileController)
+                        // The state isn't on the main actor. No source: the gift sheet was dismissed before this runs.
+                        Task { @MainActor in
+                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: peer.id == context.account.peerId ? .myProfileGifts : .gifts, push: { profileController in
+                                navigationController?.pushViewController(profileController)
+                            })
                         }
                         let _ = profileGifts
                     })
                 } else if profile {
-                    if let profileController = context.sharedContext.makePeerInfoController(
-                        context: context,
-                        updatedPresentationData: nil,
-                        peer: peer,
-                        mode: .generic,
-                        avatarInitiallyExpanded: false,
-                        fromChat: false,
-                        requestsContext: nil
-                    ) {
-                        navigationController.pushViewController(profileController)
+                    // The state isn't on the main actor. No source: the gift sheet was dismissed before this runs.
+                    Task { @MainActor in
+                        context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { profileController in
+                            navigationController.pushViewController(profileController)
+                        })
                     }
                 } else {
                     context.sharedContext.navigateToChatController(NavigateToChatControllerParams(
@@ -1134,23 +1124,19 @@ private final class GiftViewSheetContent: CombinedComponent {
                             ),
                             elevatedLayout: !(lastController is ChatController) && !(lastController is PeerInfoScreen),
                             appearance: (lastController as? PeerInfoScreen)?.isGiftsBottomPanelVisible == true ? UndoOverlayController.Appearance(bottomInset: 57.0) : nil,
-                            action: { [weak navigationController] action in
+                            action: { [weak navigationController, weak lastController] action in
                                 if case .undo = action, let navigationController, let giftsPeerId {
                                     let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: giftsPeerId))
                                     |> deliverOnMainQueue).start(next: { [weak navigationController] peer in
                                         guard let peer, let navigationController else {
                                             return
                                         }
-                                        if let controller = self.context.sharedContext.makePeerInfoController(
-                                            context: self.context,
-                                            updatedPresentationData: nil,
-                                            peer: peer,
-                                            mode: giftsPeerId == self.context.account.peerId ? .myProfileGifts : .gifts,
-                                            avatarInitiallyExpanded: false,
-                                            fromChat: false,
-                                            requestsContext: nil
-                                        ) {
-                                            navigationController.pushViewController(controller, animated: true)
+                                        // The state isn't on the main actor. The source is the screen the toast is on.
+                                        let context = self.context
+                                        Task { @MainActor in
+                                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: giftsPeerId == context.account.peerId ? .myProfileGifts : .gifts, source: lastController, push: { controller in
+                                                navigationController.pushViewController(controller, animated: true)
+                                            })
                                         }
                                     })
                                 }
@@ -3075,23 +3061,18 @@ private final class GiftViewSheetContent: CombinedComponent {
                                         customAction: nil
                                     ),
                                     elevatedLayout: !(lastController is ChatController),
-                                    action: { [weak navigationController] action in
+                                    action: { [weak navigationController, weak lastController] action in
                                         if case .undo = action, let navigationController {
                                             let _ = (self.context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
                                             |> deliverOnMainQueue).start(next: { [weak navigationController] peer in
                                                 guard let peer, let navigationController else {
                                                     return
                                                 }
-                                                if let controller = context.sharedContext.makePeerInfoController(
-                                                    context: context,
-                                                    updatedPresentationData: nil,
-                                                    peer: peer,
-                                                    mode: .upgradableGifts,
-                                                    avatarInitiallyExpanded: false,
-                                                    fromChat: false,
-                                                    requestsContext: nil
-                                                ) {
-                                                    navigationController.pushViewController(controller, animated: true)
+                                                // The state isn't on the main actor. The source is the screen the toast is on.
+                                                Task { @MainActor in
+                                                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .upgradableGifts, source: lastController, push: { controller in
+                                                        navigationController.pushViewController(controller, animated: true)
+                                                    })
                                                 }
                                             })
                                         }

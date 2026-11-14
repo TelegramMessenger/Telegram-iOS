@@ -954,23 +954,18 @@ private final class JoinAffiliateProgramSheetComponent: Component {
             guard let controller = environment.controller(), let navigationController = controller.navigationController as? NavigationController else {
                 return
             }
-            guard let infoController = component.context.sharedContext.makePeerInfoController(
-                context: component.context,
-                updatedPresentationData: nil,
-                peer: component.sourcePeer,
-                mode: .generic,
-                avatarInitiallyExpanded: false,
-                fromChat: false,
-                requestsContext: nil
-            ) else {
-                return
-            }
+            let context = component.context
+            let peer = component.sourcePeer
+            // Dismiss, then build the profile from its local data, then push. A main-actor task takes the place of
+            // `DispatchQueue.main.async` (a turn after the dismissal, as before). No source: this sheet has gone.
             self.dismissAndPerform({ [weak navigationController] in
-                DispatchQueue.main.async {
+                Task { @MainActor in
                     guard let navigationController else {
                         return
                     }
-                    navigationController.pushViewController(infoController)
+                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { infoController in
+                        navigationController.pushViewController(infoController)
+                    })
                 }
             })
         }

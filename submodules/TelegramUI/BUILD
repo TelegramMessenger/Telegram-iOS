@@ -9,6 +9,13 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+# The level badges' SVGs alone (they are also in TelegramUIResources), for PeerInfoRatingComponent's tests.
+filegroup(
+    name = "ProfileLevelResources",
+    srcs = glob(["Resources/ProfileLevel/*.svg"]),
+    visibility = ["//visibility:public"],
+)
+
 # The static glass assets alone (they are also in TelegramUIResources), for hosts that need only them.
 filegroup(
     name = "StaticGlassResources",
@@ -86,6 +93,7 @@ swift_library(
         "//submodules/TelegramCallsUI:TelegramCallsUI",
         "//submodules/TelegramUIPreferences:TelegramUIPreferences",
         "//submodules/MediaPlayer:UniversalMediaPlayer",
+        "//submodules/AudioFeatureExtraction",
         "//submodules/TelegramVoip:TelegramVoip",
         "//submodules/DeviceAccess:DeviceAccess",
         "//submodules/Utils/DeviceModel",
@@ -447,6 +455,11 @@ swift_library(
         "//submodules/MetalEngine",
         "//submodules/TelegramUI/Components/DustEffect",
         "//submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen",
+        "//submodules/TelegramUI/Components/PeerInfo/PeerInfoPaneNode",
+        "//submodules/TelegramUI/Components/PeerInfo/PeerInfoData",
+        "//submodules/TelegramUI/Components/PeerInfo/PeerInfoPanes",
+        "//submodules/TelegramUI/Components/PeerInfo/PeerInfoCommon",
+        "//submodules/TelegramUI/Components/PeerInfo/ProfileScreen",
         "//submodules/TelegramUI/Components/Chat/ChatMessageSelectionInputPanelNode",
         "//submodules/TelegramUI/Components/Chat/ChatQrCodeScreen",
         "//submodules/TelegramUI/Components/QrStudioScreen",

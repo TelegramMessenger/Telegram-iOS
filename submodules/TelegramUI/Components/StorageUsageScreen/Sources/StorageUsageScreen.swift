@@ -2124,18 +2124,9 @@ final class StorageUsageScreenComponent: Component {
                                         guard let self, let component = self.component, let controller = self.controller?() else {
                                             return
                                         }
-                                        let peerInfoController = component.context.sharedContext.makePeerInfoController(
-                                            context: component.context,
-                                            updatedPresentationData: nil,
-                                            peer: peer,
-                                            mode: .generic,
-                                            avatarInitiallyExpanded: false,
-                                            fromChat: false,
-                                            requestsContext: nil
-                                        )
-                                        if let peerInfoController {
-                                            controller.push(peerInfoController)
-                                        }
+                                        component.context.sharedContext.pushPeerInfoController(context: component.context, peer: peer, source: controller, push: { [weak controller] peerInfoController in
+                                            controller?.push(peerInfoController)
+                                        })
                                     })
                                 })
                             ))

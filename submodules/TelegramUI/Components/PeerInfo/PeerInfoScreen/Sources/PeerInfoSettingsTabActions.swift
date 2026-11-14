@@ -107,38 +107,6 @@ extension PeerInfoScreenNode {
     }
 }
 
-final class PeerInfoControllerContextReferenceContentSource: ContextReferenceContentSource {
-    let controller: ViewController
-    let sourceView: UIView
-    let insets: UIEdgeInsets
-    let contentInsets: UIEdgeInsets
-    
-    init(controller: ViewController, sourceView: UIView, insets: UIEdgeInsets, contentInsets: UIEdgeInsets = UIEdgeInsets()) {
-        self.controller = controller
-        self.sourceView = sourceView
-        self.insets = insets
-        self.contentInsets = contentInsets
-    }
-    
-    func transitionInfo() -> ContextControllerReferenceViewInfo? {
-        return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds.inset(by: self.insets), insets: self.contentInsets)
-    }
-}
-
-final class HeaderContextReferenceContentSource: ContextReferenceContentSource {
-    private let controller: ViewController
-    private let sourceView: UIView
-
-    init(controller: ViewController, sourceView: UIView) {
-        self.controller = controller
-        self.sourceView = sourceView
-    }
-
-    func transitionInfo() -> ContextControllerReferenceViewInfo? {
-        return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
-    }
-}
-
 private func cancelContextGestures(view: UIView) {
     if let gestureRecognizers = view.gestureRecognizers {
         for gesture in gestureRecognizers {

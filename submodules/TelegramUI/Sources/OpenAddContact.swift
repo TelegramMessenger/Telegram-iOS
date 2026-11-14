@@ -26,9 +26,14 @@ func openAddContactImpl(context: AccountContext, peer: EnginePeer?, firstName: S
                 shareViaException: false,
                 completion: { peer, stableId, contactData in
                     if let peer = peer {
-                        if let infoController = context.sharedContext.makePeerInfoController(context: context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                            pushController(infoController)
+                        // `completed` follows the push, which follows the profile's local data.
+                        Task { @MainActor in
+                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, push: { infoController in
+                                pushController(infoController)
+                                completed()
+                            })
                         }
+                        return
                     } else if let stableId, let contactData {
                         pushController(deviceContactInfoController(context: ShareControllerAppAccountContext(context: context), environment: ShareControllerAppEnvironment(sharedContext: context.sharedContext), subject: .vcard(nil, stableId, contactData), completed: nil, cancelled: nil))
                     }

@@ -2117,6 +2117,7 @@ public final class SparseItemGrid: ASDisplayNode {
                     if let containerLayout = strongSelf.containerLayout, let currentViewport = strongSelf.currentViewport, let items = strongSelf.items {
                         strongSelf.insertSubnode(currentViewport, belowSubnode: strongSelf.scrollingArea)
                         strongSelf.scrollingArea.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
+                        currentViewport.theme = strongSelf.theme
                         currentViewport.setScrollingArea(scrollingArea: strongSelf.scrollingArea)
                         currentViewport.frame = CGRect(origin: CGPoint(), size: containerLayout.size)
                         currentViewport.update(containerLayout: containerLayout, items: items, restoreScrollPosition: nil, synchronous: .semi, transition: .immediate)
@@ -2133,6 +2134,7 @@ public final class SparseItemGrid: ASDisplayNode {
 
     public func update(size: CGSize, insets: UIEdgeInsets, useSideInsets: Bool, scrollIndicatorInsets: UIEdgeInsets, lockScrollingAtTop: Bool, fixedItemHeight: CGFloat?, fixedItemAspect: CGFloat?, adjustForSmallCount: Bool = true, items: Items, theme: PresentationTheme, synchronous: SparseItemGrid.Synchronous, transition: ComponentTransition = .immediate) {
         self.theme = theme
+        self.currentViewport?.theme = theme
         
         var headerInset: CGFloat = 0.0
         if let headerTextValue = items.headerText {
@@ -2510,6 +2512,8 @@ public final class SparseItemGrid: ASDisplayNode {
         self.theme = theme
 
         if let currentViewport = self.currentViewport {
+            // The viewport's scroller (the date bubble) reads its theme: it would keep the one it was made with.
+            currentViewport.theme = theme
             currentViewport.updateShimmerColors()
         }
     }

@@ -15,6 +15,7 @@ import EmojiStatusComponent
 import TelegramUIPreferences
 import TranslateUI
 import TelegramNotices
+import PeerInfoData
 
 extension ChatControllerImpl {
     final class ContentData {

@@ -3519,8 +3519,12 @@ public final class WebAppController: ViewController, AttachmentContainable {
                 guard let self, let controller = self.controller, let peer else {
                     return
                 }
-                if let infoController = self.context.sharedContext.makePeerInfoController(context: self.context, updatedPresentationData: nil, peer: peer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) {
-                    controller.parentController()?.push(infoController)
+                // The node isn't on the main actor.
+                let context = self.context
+                Task { @MainActor [weak controller] in
+                    context.sharedContext.pushPeerInfoController(context: context, peer: peer, source: controller, push: { infoController in
+                        controller?.parentController()?.push(infoController)
+                    })
                 }
             })
         }

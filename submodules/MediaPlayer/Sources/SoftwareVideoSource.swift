@@ -599,7 +599,7 @@ public final class SoftwareAudioSource {
         guard let audioStream = self.audioStream, let _ = self.avFormatContext else {
             return nil
         }
-        
+
         while true {
             if let decodableFrame = self.readDecodableFrame() {
                 if audioStream.decoder.send(frame: decodableFrame) {

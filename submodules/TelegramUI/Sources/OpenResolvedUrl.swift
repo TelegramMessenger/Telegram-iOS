@@ -1921,18 +1921,9 @@ func openResolvedUrlImpl(
                     return
                 }
                 
-                guard let controller = context.sharedContext.makePeerInfoController(
-                    context: context,
-                    updatedPresentationData: updatedPresentationData,
-                    peer: peer,
-                    mode: .storyAlbum(id: id),
-                    avatarInitiallyExpanded: false,
-                    fromChat: false,
-                    requestsContext: nil
-                ) else {
-                    return
-                }
-                navigationController?.pushViewController(controller)
+                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .storyAlbum(id: id), push: { controller in
+                    navigationController?.pushViewController(controller)
+                })
             }
         case let .giftCollection(peerId, id):
             Task { @MainActor [weak navigationController] in
@@ -1942,18 +1933,9 @@ func openResolvedUrlImpl(
                     return
                 }
                 
-                guard let controller = context.sharedContext.makePeerInfoController(
-                    context: context,
-                    updatedPresentationData: updatedPresentationData,
-                    peer: peer,
-                    mode: .giftCollection(id: id),
-                    avatarInitiallyExpanded: false,
-                    fromChat: false,
-                    requestsContext: nil
-                ) else {
-                    return
-                }
-                navigationController?.pushViewController(controller)
+                context.sharedContext.pushPeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: .giftCollection(id: id), push: { controller in
+                    navigationController?.pushViewController(controller)
+                })
             }
         case let .sendGift(peerId):
             Task { @MainActor [weak navigationController] in

@@ -978,31 +978,46 @@ final class GiftOptionsScreenComponent: Component {
                             dismissAlertImpl?()
                             
                             if peer.id.namespace == Namespaces.Peer.CloudChannel {
-                                var controllers = navigationController.viewControllers
-                                controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) }
+                                // The stack edit. When the channel's profile (its Gifts) is appended, it waits for the
+                                // profile: the stack is read again then (the edit filters it by type, as before), and nothing
+                                // happens if the gift screen is gone. The screen may sit in a container, so its being alive
+                                // is the test, not its place in the stack.
+                                func editStack(profileController: ViewController?) {
+                                    var controllers = navigationController.viewControllers
+                                    controllers = controllers.filter { !($0 is GiftSetupScreen) && !($0 is GiftOptionsScreenProtocol) }
+                                    if let profileController {
+                                        controllers.append(profileController)
+                                    }
+                                    navigationController.setViewControllers(controllers, animated: true)
+                                    if let completion = component.completion {
+                                        completion()
+                                    }
+                                }
                                 var foundController = false
-                                for controller in controllers.reversed() {
+                                for controller in navigationController.viewControllers.reversed() {
                                     if let controller = controller as? PeerInfoScreen, controller.peerId == component.peerId {
                                         foundController = true
                                         break
                                     }
                                 }
-                                if !foundController {
-                                    if let controller = context.sharedContext.makePeerInfoController(
-                                        context: context,
-                                        updatedPresentationData: nil,
-                                        peer: peer,
-                                        mode: .gifts,
-                                        avatarInitiallyExpanded: false,
-                                        fromChat: false,
-                                        requestsContext: nil
-                                    ) {
-                                        controllers.append(controller)
+                                if foundController {
+                                    editStack(profileController: nil)
+                                } else {
+                                    Task { @MainActor in
+                                        let profileController = await context.sharedContext.makePeerInfoController(
+                                            context: context,
+                                            updatedPresentationData: nil,
+                                            peer: peer,
+                                            mode: .gifts,
+                                            avatarInitiallyExpanded: false,
+                                            fromChat: false,
+                                            requestsContext: nil
+                                        )
+                                        guard mainController != nil else {
+                                            return
+                                        }
+                                        editStack(profileController: profileController)
                                     }
-                                }
-                                navigationController.setViewControllers(controllers, animated: true)
-                                if let completion = component.completion {
-                                    completion()
                                 }
                             } else {
                                 let navigateToChat = {

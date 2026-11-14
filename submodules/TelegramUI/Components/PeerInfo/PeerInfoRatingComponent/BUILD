@@ -28,6 +28,9 @@ swift_library(
     srcs = glob([
         "Tests/**/*.swift",
     ]),
+    data = [
+        "//submodules/TelegramUI:ProfileLevelResources",
+    ],
     deps = [
         ":PeerInfoRatingComponent",
     ],

@@ -829,19 +829,15 @@ final class OverlayAudioPlayerControllerNode: ViewControllerTracingNode, ASGestu
                         guard let self, let peer else {
                             return
                         }
-                        if let controller = self.context.sharedContext.makePeerInfoController(
-                            context: self.context,
-                            updatedPresentationData: nil,
-                            peer: peer,
-                            mode: .myProfile,
-                            avatarInitiallyExpanded: false,
-                            fromChat: false,
-                            requestsContext: nil
-                        ) {
-                            if let navigationController = (self.getParentController() as? OverlayAudioPlayerControllerImpl)?.parentNavigationController {
+                        let context = self.context
+                        Task { @MainActor [weak self] in
+                            context.sharedContext.pushPeerInfoController(context: context, peer: peer, mode: .myProfile, source: self?.getParentController(), push: { [weak self] controller in
+                                guard let self, let navigationController = (self.getParentController() as? OverlayAudioPlayerControllerImpl)?.parentNavigationController else {
+                                    return
+                                }
                                 self.requestDismiss()
                                 navigationController.pushViewController(controller)
-                            }
+                            })
                         }
                     })
                 }

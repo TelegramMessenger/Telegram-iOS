@@ -497,10 +497,16 @@ private final class RecentSessionSheetContent: CombinedComponent {
             let connectedBot: TelegramAccountConnectedBot?
             
             let openBotProfile: () -> Void = {
-                guard let botPeer = state.botPeer, let navigationController = environment.controller()?.navigationController as? NavigationController, let peerInfoController = component.context.sharedContext.makePeerInfoController(context: component.context, updatedPresentationData: nil, peer: botPeer, mode: .generic, avatarInitiallyExpanded: false, fromChat: false, requestsContext: nil) else {
+                guard let botPeer = state.botPeer, let controller = environment.controller(), let navigationController = controller.navigationController as? NavigationController else {
                     return
                 }
-                navigationController.pushViewController(peerInfoController)
+                // A component body, not on the main actor.
+                let context = component.context
+                Task { @MainActor [weak controller, weak navigationController] in
+                    context.sharedContext.pushPeerInfoController(context: context, peer: botPeer, source: controller, push: { peerInfoController in
+                        navigationController?.pushViewController(peerInfoController)
+                    })
+                }
             }
             
             switch component.subject {

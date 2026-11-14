@@ -285,6 +285,11 @@ public final class MediaEditorVideoExport {
     public convenience init(postbox: Postbox, subject: Subject, configuration: Configuration, outputPath: String, textScale: CGFloat = 1.0) {
         self.init(postbox: postbox, subject: subject, configuration: configuration, outputPath: outputPath, textScale: textScale, debugFrameObserver: nil, debugCompositionTimeObserver: nil)
     }
+
+    /// For callers that do not reach Postbox (Profile v2's avatar flow): the account's postbox.
+    public convenience init(account: Account, subject: Subject, configuration: Configuration, outputPath: String, textScale: CGFloat = 1.0) {
+        self.init(postbox: account.postbox, subject: subject, configuration: configuration, outputPath: outputPath, textScale: textScale)
+    }
     
     init(postbox: Postbox, subject: Subject, configuration: Configuration, outputPath: String, textScale: CGFloat, debugFrameObserver: ((CVPixelBuffer, CMTime) -> Void)?, debugCompositionTimeObserver: ((Double) -> Void)?) {
         self.debugFrameObserver = debugFrameObserver

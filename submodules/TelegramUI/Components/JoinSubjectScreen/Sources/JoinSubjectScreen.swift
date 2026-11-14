@@ -108,23 +108,38 @@ private final class JoinSubjectSheetContentComponent: Component {
             let context = component.context
 
             if case .user = peer {
-                if let peerInfoController = context.sharedContext.makePeerInfoController(
-                    context: context,
-                    updatedPresentationData: nil,
-                    peer: peer,
-                    mode: .generic,
-                    avatarInitiallyExpanded: false,
-                    fromChat: false,
-                    requestsContext: nil
-                ) {
+                // The profile goes under the sheet once it is built: the sheet's place in the stack is read again then, and
+                // nothing happens if the sheet has gone.
+                let dismiss = component.dismiss
+                Task { @MainActor [weak controller, weak navigationController] in
+                    guard let peerInfoController = await context.sharedContext.makePeerInfoController(
+                        context: context,
+                        updatedPresentationData: nil,
+                        peer: peer,
+                        mode: .generic,
+                        avatarInitiallyExpanded: false,
+                        fromChat: false,
+                        requestsContext: nil
+                    ) else {
+                        return
+                    }
+                    guard let controller, let navigationController else {
+                        return
+                    }
+                    var viewControllers = navigationController.viewControllers
+                    guard let index = viewControllers.firstIndex(where: { $0 === controller }) else {
+                        return
+                    }
                     viewControllers.insert(peerInfoController, at: index)
+                    navigationController.setViewControllers(viewControllers, animated: true)
+                    dismiss()
                 }
             } else {
                 let chatController = context.sharedContext.makeChatController(context: context, chatLocation: .peer(id: peer.id), subject: nil, botStart: nil, mode: .standard(.default), params: nil)
                 viewControllers.insert(chatController, at: index)
+                navigationController.setViewControllers(viewControllers, animated: true)
+                component.dismiss()
             }
-            navigationController.setViewControllers(viewControllers, animated: true)
-            component.dismiss()
         }
 
         private func performJoinAction() {

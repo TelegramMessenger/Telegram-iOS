@@ -199,9 +199,16 @@ public final class GiftItemComponent: Component {
     let allowAnimations: Bool
     let showsLastAnimationFrame: Bool
     let selectionStyle: SelectionStyle
+    /// The colours that follow the theme animate through the update's transition (a theme update that must not
+    /// cross-fade: Profile v2's look switch): the cell's background, the ribbon outline's colour (its image drawn white,
+    /// its layer tinted); the ribbon is drawn again only when its colours change, the avatar draws with `baseTheme`.
+    /// Off: as it always drew.
+    let tintsColors: Bool
+    /// With `tintsColors`: the theme every look derives from, for the sender's avatar (a new theme object reloads it).
+    let baseTheme: PresentationTheme?
     let action: (() -> Void)?
     let contextAction: ((UIView, ContextGesture) -> Void)?
-    
+
     public init(
         context: AccountContext,
         style: Style = .legacy,
@@ -230,9 +237,13 @@ public final class GiftItemComponent: Component {
         allowAnimations: Bool = true,
         showsLastAnimationFrame: Bool = false,
         selectionStyle: SelectionStyle = .inner,
+        tintsColors: Bool = false,
+        baseTheme: PresentationTheme? = nil,
         action: (() -> Void)? = nil,
         contextAction: ((UIView, ContextGesture) -> Void)? = nil
     ) {
+        self.tintsColors = tintsColors
+        self.baseTheme = baseTheme
         self.context = context
         self.style = style
         self.theme = theme
@@ -266,6 +277,12 @@ public final class GiftItemComponent: Component {
 
     public static func ==(lhs: GiftItemComponent, rhs: GiftItemComponent) -> Bool {
         if lhs.context !== rhs.context {
+            return false
+        }
+        if lhs.tintsColors != rhs.tintsColors {
+            return false
+        }
+        if lhs.baseTheme !== rhs.baseTheme {
             return false
         }
         if lhs.style != rhs.style {
@@ -374,7 +391,11 @@ public final class GiftItemComponent: Component {
         private let badgeBackground = ComponentView<Empty>()
        
         private let ribbonOutline = UIImageView()
+        /// `tintsColors`: the ribbon outline's layer holds a tint set here (a multiply colour is opaque white until set).
+        private var ribbonOutlineHasTint = false
         private let ribbon = UIImageView()
+        /// `tintsColors`: the colours the ribbon's image was drawn in.
+        private var ribbonImageColors: [UIColor]?
         private let ribbonText = ComponentView<Empty>()
         
         private var animationLayer: InlineStickerItemLayer?
@@ -1392,8 +1413,40 @@ public final class GiftItemComponent: Component {
                     }
                     ribbonTextView.bounds = CGRect(origin: .zero, size: ribbonTextSize)
                     
-                    if let _ = component.ribbon?.outline {
-                        if self.ribbonOutline.image == nil || themeUpdated || previousComponent?.ribbon?.outline != component.ribbon?.outline {
+                    if let outline = component.ribbon?.outline, component.tintsColors {
+                        // White, its colour the layer's tint (the first at once). The outline is the page's colour: as the
+                        // page's own surfaces do (`peerInfoApplyPageColor`), a colour growing more opaque holds the previous
+                        // one until the transition ends, one growing clearer switches at once, between two opaque colours it
+                        // animates (a ring fading over a page that fades too draws a band).
+                        if self.ribbonOutline.image == nil {
+                            self.ribbonOutline.image = ribbonOutlineImage
+                        }
+                        self.ribbonOutline.tintColor = .white
+                        let outlineLayer = self.ribbonOutline.layer
+                        if self.ribbonOutlineHasTint, self.ribbonOutline.superview != nil, let previous = outlineLayer.layerTintColor, previous != outline.cgColor, case let .curve(duration, _) = transition.animation {
+                            if outline.alpha > previous.alpha + 0.001 {
+                                outlineLayer.removeAnimation(forKey: "contentsMultiplyColor")
+                                outlineLayer.layerTintColor = outline.cgColor
+                                outlineLayer.animate(from: previous, to: previous, keyPath: "contentsMultiplyColor", timingFunction: CAMediaTimingFunctionName.linear.rawValue, duration: duration)
+                            } else if outline.alpha < previous.alpha - 0.001 {
+                                ComponentTransition.immediate.setTintColor(layer: outlineLayer, color: outline)
+                            } else {
+                                transition.setTintColor(layer: outlineLayer, color: outline)
+                            }
+                        } else {
+                            ComponentTransition.immediate.setTintColor(layer: outlineLayer, color: outline)
+                        }
+                        self.ribbonOutlineHasTint = true
+                        if self.ribbonOutline.superview == nil {
+                            self.insertSubview(self.ribbonOutline, belowSubview: self.ribbon)
+                        }
+                    } else if let _ = component.ribbon?.outline {
+                        if self.ribbonOutlineHasTint {
+                            self.ribbonOutlineHasTint = false
+                            self.ribbonOutline.layer.removeAnimation(forKey: "contentsMultiplyColor")
+                            self.ribbonOutline.layer.layerTintColor = nil
+                        }
+                        if self.ribbonOutline.image == nil || themeUpdated || previousComponent?.ribbon?.outline != component.ribbon?.outline || previousComponent?.tintsColors == true {
                             self.ribbonOutline.image = ribbonOutlineImage
                             self.ribbonOutline.tintColor = component.ribbon?.outline
                             if self.ribbonOutline.superview == nil {
@@ -1402,14 +1455,20 @@ public final class GiftItemComponent: Component {
                         }
                     } else if self.ribbonOutline.superview != nil {
                         self.ribbonOutline.removeFromSuperview()
+                        // An outline that comes back takes its first colour at once.
+                        self.ribbonOutlineHasTint = false
                     }
-                    
-                    if self.ribbon.image == nil || themeUpdated || previousComponent?.ribbon?.color != component.ribbon?.color {
+
+                    // `tintsColors`: drawn again only when its colours change (a theme update alone keeps it).
+                    let ribbonColors = ribbon.color.colors(theme: component.theme)
+                    let ribbonNeedsImage = component.tintsColors ? (self.ribbon.image == nil || self.ribbonImageColors != ribbonColors) : (self.ribbon.image == nil || themeUpdated || previousComponent?.ribbon?.color != component.ribbon?.color)
+                    if ribbonNeedsImage {
+                        self.ribbonImageColors = ribbonColors
                         var direction: GradientImageDirection = .mirroredDiagonal
                         if case .custom = ribbon.color {
                             direction = .mirroredDiagonal
                         }
-                        self.ribbon.image = generateGradientTintedImage(image: UIImage(bundleImageName: "Premium/GiftRibbon"), colors: ribbon.color.colors(theme: component.theme), direction: direction)
+                        self.ribbon.image = generateGradientTintedImage(image: UIImage(bundleImageName: "Premium/GiftRibbon"), colors: ribbonColors, direction: direction)
                     }
                     
                     var ribbonOffset: CGPoint = CGPoint(x: 2.0, y: -2.0)
@@ -1430,6 +1489,7 @@ public final class GiftItemComponent: Component {
             } else {
                 if self.ribbonText.view?.superview != nil {
                     self.ribbonOutline.removeFromSuperview()
+                    self.ribbonOutlineHasTint = false
                     self.ribbon.removeFromSuperview()
                     self.ribbonText.view?.removeFromSuperview()
                 }
@@ -1447,9 +1507,9 @@ public final class GiftItemComponent: Component {
                 
                 switch peer {
                 case let .peer(peer):
-                    avatarNode.setPeer(context: component.context, theme: component.theme, peer: peer, displayDimensions: CGSize(width: 20.0, height: 20.0))
+                    avatarNode.setPeer(context: component.context, theme: component.baseTheme ?? component.theme, peer: peer, displayDimensions: CGSize(width: 20.0, height: 20.0))
                 case .anonymous:
-                    avatarNode.setPeer(context: component.context, theme: component.theme, peer: nil, overrideImage: .anonymousSavedMessagesIcon(isColored: true))
+                    avatarNode.setPeer(context: component.context, theme: component.baseTheme ?? component.theme, peer: nil, overrideImage: .anonymousSavedMessagesIcon(isColored: true))
                 }
                 
                 avatarNode.frame = CGRect(origin: CGPoint(x: 5.0, y: 5.0), size: CGSize(width: 20.0, height: 20.0))
@@ -1458,15 +1518,26 @@ public final class GiftItemComponent: Component {
                 avatarNode.view.removeFromSuperview()
             }
             
+            // `tintsColors`: through the transition (a first colour at once: a layer's background colour is nil until set).
+            // Off: assigned, as it always was.
+            let backgroundLayer = self.backgroundLayer
+            let backgroundTransition: ComponentTransition = backgroundLayer.backgroundColor != nil ? transition : .immediate
+            func setBackground(_ color: UIColor) {
+                if component.tintsColors {
+                    backgroundTransition.setBackgroundColor(layer: backgroundLayer, color: color)
+                } else {
+                    backgroundLayer.backgroundColor = color.cgColor
+                }
+            }
             if let backgroundColor, let _ = secondBackgroundColor {
-                self.backgroundLayer.backgroundColor = backgroundColor.cgColor
+                setBackground(backgroundColor)
             } else {
                 if [.buttonIcon, .tableIcon].contains(component.mode) {
-                    
+
                 } else if case .upgradePreview = component.mode {
-                    self.backgroundLayer.backgroundColor = component.theme.list.itemModalBlocksBackgroundColor.cgColor
+                    setBackground(component.theme.list.itemModalBlocksBackgroundColor)
                 } else {
-                    self.backgroundLayer.backgroundColor = component.theme.list.itemBlocksBackgroundColor.cgColor
+                    setBackground(component.theme.list.itemBlocksBackgroundColor)
                 }
             }
             

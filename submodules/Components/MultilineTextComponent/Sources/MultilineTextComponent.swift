@@ -24,6 +24,9 @@ public final class MultilineTextComponent: Component {
     public let cutout: TextNodeCutout?
     public let insets: UIEdgeInsets
     public let tintColor: UIColor?
+    /// What it draws: the text, its emoji, or both. A text whose colour animates through `tintColor` draws `.text` in one
+    /// component and `.emoji` in another, untinted, laid over it: a tint would darken the emoji as well.
+    public let renderContentTypes: TextNode.RenderContentTypes
     public let textShadowColor: UIColor?
     public let textShadowBlur: CGFloat?
     public let textStroke: (UIColor, CGFloat)?
@@ -43,6 +46,7 @@ public final class MultilineTextComponent: Component {
         cutout: TextNodeCutout? = nil,
         insets: UIEdgeInsets = UIEdgeInsets(),
         tintColor: UIColor? = nil,
+        renderContentTypes: TextNode.RenderContentTypes = .all,
         textShadowColor: UIColor? = nil,
         textShadowBlur: CGFloat? = nil,
         textStroke: (UIColor, CGFloat)? = nil,
@@ -61,6 +65,7 @@ public final class MultilineTextComponent: Component {
         self.cutout = cutout
         self.insets = insets
         self.tintColor = tintColor
+        self.renderContentTypes = renderContentTypes
         self.textShadowColor = textShadowColor
         self.textShadowBlur = textShadowBlur
         self.textStroke = textStroke
@@ -97,6 +102,9 @@ public final class MultilineTextComponent: Component {
             return false
         }
         if lhs.tintColor != rhs.tintColor {
+            return false
+        }
+        if lhs.renderContentTypes != rhs.renderContentTypes {
             return false
         }
         if let lhsTextShadowColor = lhs.textShadowColor, let rhsTextShadowColor = rhs.textShadowColor {
@@ -211,6 +219,7 @@ public final class MultilineTextComponent: Component {
             self.lineSpacing = component.lineSpacing
             self.cutout = component.cutout
             self.insets = component.insets
+            self.renderContentTypes = component.renderContentTypes
             self.textShadowColor = component.textShadowColor
             self.textShadowBlur = component.textShadowBlur
             self.textStroke = component.textStroke

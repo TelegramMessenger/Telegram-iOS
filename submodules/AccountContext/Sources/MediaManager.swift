@@ -6,6 +6,7 @@ import AsyncDisplayKit
 import TelegramAudio
 import UniversalMediaPlayer
 import RangeSet
+import AudioFeatureExtraction
 
 public enum PeerMessagesMediaPlaylistId: Equatable, SharedMediaPlaylistId {
     case peer(EnginePeer.Id)
@@ -276,6 +277,9 @@ public protocol MediaManager: AnyObject {
     
     func filteredPlaylistState(accountId: AccountRecordId, playlistId: SharedMediaPlaylistId, itemId: SharedMediaPlaylistItemId, type: MediaManagerPlayerType) -> Signal<SharedMediaPlayerItemPlaybackState?, NoError>
     func filteredPlayerAudioLevelEvents(accountId: AccountRecordId, playlistId: SharedMediaPlaylistId, itemId: SharedMediaPlaylistItemId, type: MediaManagerPlayerType) -> Signal<Float, NoError>
+    /// The music player's audio as analysis frames while it plays this item (the profile's beat analysis), on demand: the
+    /// extraction runs only while subscribed (`MediaPlayer.audioFeatureEvents`).
+    func filteredMusicPlayerAudioFeatures(accountId: AccountRecordId, playlistId: SharedMediaPlaylistId, itemId: SharedMediaPlaylistItemId) -> Signal<[AudioFeatureFrame], NoError>
     
     func setOverlayVideoNode(_ node: OverlayMediaItemNode?)
     func hasOverlayVideoNode(_ node: OverlayMediaItemNode) -> Bool

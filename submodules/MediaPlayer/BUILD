@@ -25,6 +25,7 @@ swift_library(
         "//submodules/TextFormat:TextFormat",
         "//submodules/ManagedFile",
         "//submodules/HLSPlayback:HLSPlayback",
+        "//submodules/AudioFeatureExtraction",
     ],
     visibility = [
         "//visibility:public",
@@ -40,6 +41,7 @@ swift_library(
     deps = [
         ":UniversalMediaPlayer",
         "//submodules/HLSPlayback:HLSPlayback",
+        "//submodules/AudioFeatureExtraction",
         "//submodules/Postbox:Postbox",
         "//submodules/TelegramAudio:TelegramAudio",
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
