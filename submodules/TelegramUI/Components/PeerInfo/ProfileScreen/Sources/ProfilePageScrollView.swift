@@ -61,10 +61,14 @@ final class ProfilePageScrollView: UIScrollView {
     /// sliding under the finger, as with UIKit's deceleration (`ProfilePageTouchRecognizer` stops the settle). Only the
     /// answer changes here: a hit test from anywhere else has no effect.
     var isSettling: (() -> Bool)?
+    /// While settling, the view a touch at `point` (in this view's space) lands on instead of this one: the tabs' container,
+    /// whose sideways pan then stays in the touch's chain (a swipe between tabs during a settle was swallowed, 2c's
+    /// deferred minor) while no row inside it is hit.
+    var settlingTouchTarget: ((CGPoint) -> UIView?)?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if event?.type == .touches, !self.isHidden, self.isUserInteractionEnabled, self.point(inside: point, with: event), let isSettling = self.isSettling, isSettling() {
-            return self
+            return self.settlingTouchTarget?(point) ?? self
         }
         return super.hitTest(point, with: event)
     }

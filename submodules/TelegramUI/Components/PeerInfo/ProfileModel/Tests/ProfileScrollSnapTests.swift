@@ -77,6 +77,21 @@ final class ProfileScrollSnapTests: XCTestCase {
         XCTAssertEqual(self.snap(offset: 60.0, pinnedOffset: 250.0, maxOffset: 250.0), .settle(0.0))
     }
 
+    /// Tabs that pin before the hidden stop end the page there: a fling whose projection reaches the pin glides to it on
+    /// UIKit's deceleration, whose end hands the fling on to the tab (2c's deferred minor: the spring lost it).
+    func test_snap_pinBeforeHidden_flingReachingThePin_decelerates() {
+        XCTAssertEqual(self.snap(offset: 150.0, velocity: 1000.0, proposedTarget: 250.0, pinnedOffset: 250.0, maxOffset: 250.0), .decelerate(250.0))
+        XCTAssertEqual(self.snap(offset: 240.0, velocity: 100.0, proposedTarget: 250.0, pinnedOffset: 250.0, maxOffset: 250.0), .decelerate(250.0))
+        // The pin at the hidden stop itself.
+        XCTAssertEqual(self.snap(offset: 100.0, velocity: 1200.0, proposedTarget: 265.0, pinnedOffset: 265.0, maxOffset: 265.0), .decelerate(265.0))
+    }
+
+    /// A release whose projection stops short of the pin still settles on the spring, so the header's morph shows.
+    func test_snap_pinBeforeHidden_slowRelease_settles() {
+        XCTAssertEqual(self.snap(offset: 150.0, velocity: 200.0, proposedTarget: 190.0, pinnedOffset: 250.0, maxOffset: 250.0), .settle(250.0))
+        XCTAssertEqual(self.snap(offset: 150.0, velocity: -600.0, proposedTarget: 30.0, pinnedOffset: 250.0, maxOffset: 250.0), .settle(0.0))
+    }
+
     func test_snap_upwardFlickFromInsideTheRange_nearThePin_pins() {
         // From 250 at 750 pt/s the projection (400) is at the pin: UIKit decelerates there, for the fling hand-off.
         XCTAssertEqual(self.snap(offset: 250.0, velocity: 750.0, proposedTarget: 625.0), .decelerate(400.0))

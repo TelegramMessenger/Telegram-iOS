@@ -129,5 +129,7 @@ final class ProfileMusicIslandTests: XCTestCase {
         XCTAssertNil(profileMusicPositionText(fraction: 0.5, duration: .infinity))
         XCTAssertNil(profileMusicPositionText(fraction: 0.5, duration: .nan))
         XCTAssertEqual(profileMusicFraction(timestamp: 10.0, isPlaying: true, generationTimestamp: 0.0, baseRate: 1.0, duration: .infinity, now: 5.0), 0.0)
+        // A NaN position (a status without one) is no position: the start, never NaN into a seek or a frame.
+        XCTAssertEqual(profileMusicFraction(timestamp: .nan, isPlaying: false, generationTimestamp: 0.0, baseRate: 1.0, duration: 120.0, now: 5.0), 0.0)
     }
 }

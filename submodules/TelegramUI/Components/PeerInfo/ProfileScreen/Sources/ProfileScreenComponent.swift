@@ -618,6 +618,8 @@ final class ProfileScreenComponent: Component {
 
         /// The chat's expansion has the header's views: the page's layout is held until they come back.
         private var isLentToExpansion = false
+        /// The loan stopped a release's motion (a settle, a stretch's or an end overscroll's return) where it was.
+        private var loanStoppedHeldMotion = false
         /// The page's offset when its header views were lent: the header cannot follow the page while they are away, so
         /// the page waits there until they come back (as today's `contentOffsetWhenLent`).
         private var contentOffsetWhenLent: CGFloat?
@@ -827,6 +829,15 @@ final class ProfileScreenComponent: Component {
             // reaches a row or a button sliding under it; lifted without a drag, the page settles again from there.
             self.scrollView.isSettling = { [weak self] in
                 return self?.isSettlingVisibly ?? false
+            }
+            // On the tabs a touch lands on their container: its sideways pan can switch tabs while the settle runs, and
+            // still no row is hit.
+            self.scrollView.settlingTouchTarget = { [weak self] point in
+                guard let self, let paneContainer = self.paneContainer, paneContainer.isNodeLoaded, !paneContainer.view.isHidden, paneContainer.view.window != nil else {
+                    return nil
+                }
+                let local = self.scrollView.convert(point, to: paneContainer.view)
+                return paneContainer.view.bounds.contains(local) ? paneContainer.view : nil
             }
             let touchRecognizer = ProfilePageTouchRecognizer(target: nil, action: nil)
             touchRecognizer.onTouchDown = { [weak self] in
@@ -5202,7 +5213,9 @@ final class ProfileScreenComponent: Component {
             guard !self.isLentToExpansion, self.snapshot != nil, !self.headerView.isHidden, let restColors = self.restColors else {
                 return nil
             }
-            // A release's motion still holding the page stops where it is, so the page does not move under the loan.
+            // A release's motion still holding the page stops where it is, so the page does not move under the loan; it goes
+            // on if the loan comes back with the page still the profile's (`resumeMotionAfterLoan`).
+            self.loanStoppedHeldMotion = self.pull == nil && self.scrollView.heldOffsetY != nil
             self.endHeldMotion()
             // A scrolled page is lent as it stands (spec §4.5): the title where it is in the bar, the avatar where the
             // scroll drew it; the suction's overlay and soft copy are the scroll's own and stay out of it. The soft edge
@@ -5356,6 +5369,48 @@ final class ProfileScreenComponent: Component {
             self.isLentToExpansion = false
             self.contentOffsetWhenLent = nil
             self.state?.updated(transition: .immediate)
+            self.resumeMotionAfterLoan()
+        }
+
+        /// The loan stopped a release's motion where it was (`endHeldMotion`); a swipe back that is cancelled leaves the page
+        /// with the profile there, half-settled or stretched (2c's deferred minor). It goes on from where it stands: a
+        /// stretch or an end overscroll back to its bound, inside the header's range to its stop.
+        private func resumeMotionAfterLoan() {
+            // Only a motion the loan stopped; never a media-only page, which keeps its own stop; not under a finger, whose
+            // drag or lift decides (the wave's review).
+            let stoppedMotion = self.loanStoppedHeldMotion
+            self.loanStoppedHeldMotion = false
+            guard stoppedMotion, self.snapshot?.isMediaOnly != true, !self.scrollView.isTracking, self.pull == nil, self.scrollView.heldOffsetY == nil, !self.isEditing, self.headerView.restGeometry != nil, !(self.controller?.search.isActive ?? false), !self.isShowingPaneNavigationContent else {
+                return
+            }
+            let offset = self.scrollView.contentOffset.y
+            let maxOffset = max(0.0, self.scrollView.contentSize.height - self.scrollView.bounds.height)
+            if offset < -0.5 {
+                self.heldMotion = .stretch
+                self.scrollView.heldOffsetY = offset
+                self.motion.set(.stretch, -offset)
+                self.motion.animate(.stretch, to: 0.0, .smooth(0.42), completion: { [weak self] in
+                    guard let self, self.pull == nil, self.heldMotion == .stretch else {
+                        return
+                    }
+                    self.scrollView.heldOffsetY = nil
+                })
+            } else if offset > maxOffset + 0.5 {
+                self.motion.set(.stretch, 0.0)
+                self.motion.set(.overscroll, offset - maxOffset)
+                self.pullMaxOffset = maxOffset
+                self.heldMotion = .overscroll
+                self.scrollView.heldOffsetY = offset
+                self.motion.animate(.overscroll, to: 0.0, .smooth(0.42), completion: { [weak self] in
+                    guard let self, self.pull == nil, self.heldMotion == .overscroll else {
+                        return
+                    }
+                    self.heldMotion = .stretch
+                    self.scrollView.heldOffsetY = nil
+                })
+            } else if case let .settle(target) = profileScrollSnap(offset: offset, velocity: 0.0, proposedTarget: offset, collapsedScroll: self.collapsedScroll, hiddenScroll: self.hiddenScroll, pinnedOffset: self.pinnedOffset(), maxOffset: maxOffset), abs(target - offset) > 0.5 {
+                self.settle(to: target, velocity: 0.0)
+            }
         }
     }
 

@@ -64,6 +64,8 @@ final class ProfileHeaderView: UIView {
     /// The avatar's soft copy (blurred 12 pt, 45 % black; F §3.7's `Art.avatarSoft`), crossfaded in as it is drawn into
     /// the island. Rendered once per avatar, when the suction first needs it.
     private let softCopyView = UIImageView()
+    /// The soft copy's fade-in when the round avatar takes over from the closing photo; its own alpha follows the scroll.
+    private let softCopyRevealView = UIView()
     private var softCopyPeer: EnginePeer?
     private var softCopyIsValid = false
     /// The island's black bridge and the photo's darkening (`ProfileSuctionView`), over the avatar.
@@ -109,7 +111,18 @@ final class ProfileHeaderView: UIView {
     /// as today's search hides the title.
     var hidesTitleForSearch = false
     /// The expanded photo is drawn instead of the round avatar (slice 2b).
-    var hidesAvatarForPhoto = false
+    var hidesAvatarForPhoto = false {
+        didSet {
+            if oldValue && !self.hidesAvatarForPhoto {
+                // The round avatar takes over from the photo closing on a scrolled page, its soft copy already at the
+                // scroll's alpha: it fades in rather than pops, as the island's suction does over the photo's last quarter
+                // (2b's deferred hand-over, between 27 and 135 pt). An explicit animation: this is set inside the header's
+                // pass, whose transaction disables actions, and a block animation there adds none (the wave's review).
+                self.softCopyRevealView.alpha = 1.0
+                self.softCopyRevealView.layer.animateAlpha(from: 0.0, to: 1.0, duration: 0.2)
+            }
+        }
+    }
     /// The story viewer has the avatar while it flies (slice 2c).
     var hidesAvatarForStories = false
     /// The peer's story ring (slice 2c): `AvatarStoryIndicatorComponent` inside the avatar's square, the photo shrunk
@@ -243,7 +256,11 @@ final class ProfileHeaderView: UIView {
         }
         self.softCopyView.alpha = 0.0
         self.softCopyView.isUserInteractionEnabled = false
-        self.avatarContainer.addSubview(self.softCopyView)
+        // A zero frame at the container's origin: the copy keeps the container's coordinates; only the reveal's alpha is
+        // added.
+        self.softCopyRevealView.isUserInteractionEnabled = false
+        self.softCopyRevealView.addSubview(self.softCopyView)
+        self.avatarContainer.addSubview(self.softCopyRevealView)
         self.suctionView.isHidden = true
         self.addSubview(self.suctionView)
         self.nameContainer.isUserInteractionEnabled = false

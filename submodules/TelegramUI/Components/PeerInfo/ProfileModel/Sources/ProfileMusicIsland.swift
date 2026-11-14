@@ -66,6 +66,9 @@ public func profileMusicFraction(timestamp: Double, isPlaying: Bool, generationT
     if isPlaying {
         position += (now - generationTimestamp) * baseRate
     }
+    guard position.isFinite else {
+        return 0.0
+    }
     return min(max(position / duration, 0.0), 1.0)
 }
 

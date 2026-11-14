@@ -32,7 +32,13 @@ public func profileScrollSnap(offset: CGFloat, velocity: CGFloat, proposedTarget
         return nil
     }
     if offset < hiddenScroll {
-        return snap(offset + 0.2 * velocity, settles: true) ?? snap(proposedTarget, settles: true)
+        let projection = offset + 0.2 * velocity
+        // Tabs that pin before the hidden stop end the page at the pin: a release whose projection reaches it glides there
+        // on UIKit's deceleration, whose end hands the fling on to the tab (today's, C §3.4); a spring would lose it.
+        if let pinnedOffset, pinnedOffset < hiddenScroll, offset < pinnedOffset, projection >= pinnedOffset {
+            return .decelerate(min(pinnedOffset, maxOffset))
+        }
+        return snap(projection, settles: true) ?? snap(proposedTarget, settles: true)
     }
     return snap(proposedTarget, settles: false)
 }

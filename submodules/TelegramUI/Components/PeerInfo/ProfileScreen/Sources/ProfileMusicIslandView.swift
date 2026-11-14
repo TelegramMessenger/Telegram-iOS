@@ -413,7 +413,8 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func seek(by seconds: Double) {
-        guard let status = self.status, self.session?.isThisPeer == true else {
+        // A stream's unknown duration has nowhere to seek to (0·∞ would send NaN).
+        guard let status = self.status, self.session?.isThisPeer == true, status.duration.isFinite, status.duration > 0.0 else {
             return
         }
         self.onSeek?(min(max(self.currentFraction * status.duration + seconds, 0.0), status.duration))
