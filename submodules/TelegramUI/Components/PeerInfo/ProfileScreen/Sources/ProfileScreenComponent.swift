@@ -4934,148 +4934,6 @@ final class ProfileScreenComponent: Component {
         /// The tabs pinned or unpinned: a coloured profile animates to the colour-less look or back (0.3 s), on the next
         /// main-queue turn (this runs inside the layout). Colours animate as properties, never by a cross-fade (the user's
         /// rule): the backdrop's gradient, the pocket, the bar's glass, the page's and the tabs' backgrounds.
-        #if DEBUG
-        /// The look switch's gate (the plan's Task 7): every animation the switch left on the page's layers, as one log
-        /// line. Colours, opacity and geometry may animate; a CATransition (a cross-fade), a contents animation or any
-        /// other key is named with its layer's class. `log stream --predicate 'eventMessage CONTAINS "ProfileLookSwitch"'`.
-        static func logLookSwitchAnimations(_ root: CALayer) {
-            let colorKeys: Set<String> = ["contentsMultiplyColor", "backgroundColor", "colors", "borderColor", "lookSwitch"]
-            let allowed: Set<String> = colorKeys.union(["opacity", "position", "bounds", "bounds.size", "bounds.origin", "transform", "transform.scale", "sublayerTransform", "cornerRadius", "shadowOpacity"])
-            var systemGlass = 0
-            var crossFades: [String: Int] = [:]
-            var contents: [String: Int] = [:]
-            var others: [String: Int] = [:]
-            var colorAnimations = 0
-            var stack: [CALayer] = [root]
-            while let layer = stack.popLast() {
-                let name = layer.delegate.map { String(describing: type(of: $0)) } ?? String(describing: type(of: layer))
-                for key in layer.animationKeys() ?? [] {
-                    let animation = layer.animation(forKey: key)
-                    if name.hasPrefix("UISDF") || key.hasPrefix("_UILiquidLens") {
-                        // UIKit's glass adapting to what is under it, and the lens.
-                        systemGlass += 1
-                    } else if animation is CATransition {
-                        crossFades[name, default: 0] += 1
-                    } else if key.hasPrefix("contents") && key != "contentsMultiplyColor" {
-                        contents[name, default: 0] += 1
-                    } else if allowed.contains(key) {
-                        if colorKeys.contains(key) {
-                            colorAnimations += 1
-                        }
-                    } else {
-                        others["\(name):\(key)", default: 0] += 1
-                    }
-                }
-                stack.append(contentsOf: layer.sublayers ?? [])
-            }
-            func describe(_ counts: [String: Int]) -> String {
-                return counts.isEmpty ? "none" : counts.sorted(by: { $0.value > $1.value }).map { "\($0.key)×\($0.value)" }.joined(separator: ", ")
-            }
-            NSLog("ProfileLookSwitch gate: colour animations %d; system glass %d; cross-fades: %@; contents: %@; other keys: %@", colorAnimations, systemGlass, describe(crossFades), describe(contents), describe(others))
-        }
-
-        /// A layer's colours and contents, before a look switch (`logLookSwitchSnaps`).
-        struct LookSwitchLayerRecord {
-            weak var layer: CALayer?
-            let backgroundColor: CGColor?
-            let multiplyColor: CGColor?
-            let borderColor: CGColor?
-            let contents: AnyObject?
-        }
-
-        /// Every layer's colours and contents, just before a look switch.
-        static func recordLookSwitchLayers(_ root: CALayer) -> [ObjectIdentifier: LookSwitchLayerRecord] {
-            var result: [ObjectIdentifier: LookSwitchLayerRecord] = [:]
-            var stack: [CALayer] = [root]
-            while let layer = stack.popLast() {
-                result[ObjectIdentifier(layer)] = LookSwitchLayerRecord(layer: layer, backgroundColor: layer.backgroundColor, multiplyColor: layer.layerTintColor, borderColor: layer.borderColor, contents: layer.contents as AnyObject?)
-                stack.append(contentsOf: layer.sublayers ?? [])
-            }
-            return result
-        }
-
-        /// The gate's other half: a colour or contents changed by the switch with no animation for it (and no cross-fade
-        /// over it) snaps, which the animation counts cannot show. Logged with the layer's owner and the property. A layer
-        /// that changes by itself (animated content: stickers, emoji, video) is left out: `control` is a record taken after
-        /// the switch, and what differs from it a moment later changes with no switch at all.
-        static func logLookSwitchSnaps(_ root: CALayer, before: [ObjectIdentifier: LookSwitchLayerRecord], control: [ObjectIdentifier: LookSwitchLayerRecord]) {
-            let generic: Set<String> = ["UIImageView", "UIView", "View", "_ASDisplayView", "SimpleLayer", "CALayer", "_ASDisplayLayer", "ASWeakProxy"]
-            // The layer's owner, with the nearest specific owner above it when its own is generic.
-            func describe(_ layer: CALayer) -> String {
-                let own = layer.delegate.map { String(describing: type(of: $0)) } ?? String(describing: type(of: layer))
-                if !generic.contains(own) {
-                    return own
-                }
-                var current = layer.superlayer
-                while let ancestor = current {
-                    if let delegate = ancestor.delegate {
-                        let name = String(describing: type(of: delegate))
-                        if !generic.contains(name) {
-                            return "\(name)>\(own)"
-                        }
-                    }
-                    current = ancestor.superlayer
-                }
-                return own
-            }
-            func changesByItself(_ layer: CALayer) -> Bool {
-                guard let record = control[ObjectIdentifier(layer)], record.layer === layer else {
-                    return false
-                }
-                return record.backgroundColor != layer.backgroundColor || record.multiplyColor != layer.layerTintColor || record.borderColor != layer.borderColor || record.contents !== (layer.contents as AnyObject?)
-            }
-            var examples: [String: CGRect] = [:]
-            func isAnimating(_ layer: CALayer, _ key: String) -> Bool {
-                for animationKey in layer.animationKeys() ?? [] {
-                    if animationKey == key || (layer.animation(forKey: animationKey) as? CAPropertyAnimation)?.keyPath == key {
-                        return true
-                    }
-                }
-                return false
-            }
-            var snaps: [String: Int] = [:]
-            var stack: [(CALayer, Bool)] = [(root, false)]
-            while let (layer, underCrossFade) = stack.popLast() {
-                if layer.isHidden || layer.opacity < 0.01 {
-                    continue
-                }
-                let crossFaded = underCrossFade || (layer.animationKeys() ?? []).contains(where: { layer.animation(forKey: $0) is CATransition })
-                let name = describe(layer)
-                if !crossFaded, !name.hasPrefix("UISDF"), let record = before[ObjectIdentifier(layer)], record.layer === layer, !changesByItself(layer) {
-                    var keys: [String] = []
-                    if record.backgroundColor != layer.backgroundColor && !isAnimating(layer, "backgroundColor") {
-                        keys.append("backgroundColor")
-                    }
-                    if record.multiplyColor != layer.layerTintColor && !isAnimating(layer, "contentsMultiplyColor") {
-                        keys.append("contentsMultiplyColor")
-                    }
-                    if record.borderColor != layer.borderColor && !isAnimating(layer, "borderColor") {
-                        keys.append("borderColor")
-                    }
-                    if record.contents !== (layer.contents as AnyObject?) && !isAnimating(layer, "contents") {
-                        keys.append("contents")
-                    }
-                    // Only what is on screen: rows a list lays out beyond its visible area change unseen.
-                    let frameInRoot = layer.convert(layer.bounds, to: root)
-                    for key in keys where frameInRoot.intersects(root.bounds) {
-                        snaps["\(name):\(key)", default: 0] += 1
-                        if examples["\(name):\(key)"] == nil {
-                            examples["\(name):\(key)"] = frameInRoot
-                        }
-                    }
-                }
-                for sublayer in layer.sublayers ?? [] {
-                    stack.append((sublayer, crossFaded))
-                }
-            }
-            let described = snaps.isEmpty ? "none" : snaps.sorted(by: { $0.value > $1.value }).map { item -> String in
-                let frame = examples[item.key] ?? .zero
-                return "\(item.key)×\(item.value) (e.g. \(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height)))"
-            }.joined(separator: ", ")
-            NSLog("ProfileLookSwitch gate: snaps: %@", described)
-        }
-        #endif
-
         private func updateColorlessLook(pinnedFraction: CGFloat) {
             let isColorless = self.colorlessLatch.update(fraction: pinnedFraction)
             guard isColorless != self.isTabsPinnedColorless else {
@@ -5091,9 +4949,6 @@ final class ProfileScreenComponent: Component {
                     return
                 }
                 let switchTransition: ComponentTransition = animated ? ComponentTransition(animation: .curve(duration: ProfileScreenComponent.lookSwitchDuration, curve: .easeInOut)) : .immediate
-                #if DEBUG
-                let layersBefore = animated ? ProfileScreenComponent.View.recordLookSwitchLayers(self.layer) : [:]
-                #endif
                 // Any profile: the content the bar now covers fades out, so the bar shows nothing through it (the user's
                 // decision of 2026-11-12); back as the tabs unpin.
                 self.applyPinnedContentAlpha(transition: switchTransition)
@@ -5104,25 +4959,6 @@ final class ProfileScreenComponent: Component {
                 self.isSwitchingLook = true
                 self.state?.updated(transition: switchTransition)
                 self.isSwitchingLook = false
-                #if DEBUG
-                if animated {
-                    ProfileScreenComponent.View.logLookSwitchAnimations(self.layer)
-                    // A moment later, so the panes' list rows (applied after the page's update) are in; then a control record,
-                    // compared a moment after that, for what changes by itself.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: { [weak self] in
-                        guard let self else {
-                            return
-                        }
-                        let control = ProfileScreenComponent.View.recordLookSwitchLayers(self.layer)
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: { [weak self] in
-                            guard let self else {
-                                return
-                            }
-                            ProfileScreenComponent.View.logLookSwitchSnaps(self.layer, before: layersBefore, control: control)
-                        })
-                    })
-                }
-                #endif
             }
         }
 
