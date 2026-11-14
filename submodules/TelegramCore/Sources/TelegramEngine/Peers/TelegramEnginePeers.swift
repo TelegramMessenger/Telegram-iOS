@@ -386,6 +386,10 @@ public extension TelegramEngine {
             return _internal_updateChannelSlowModeInteractively(postbox: self.account.postbox, network: self.account.network, accountStateManager: self.account.stateManager, peerId: peerId, timeout: timeout)
         }
 
+        public func reportBotInvitationSpam(botPeerId: PeerId) -> Signal<Bool, NoError> {
+            return _internal_reportBotInvitationSpam(account: self.account, botPeerId: botPeerId)
+        }
+
         public func reportPeer(peerId: PeerId, sourceMessageId: MessageId? = nil) -> Signal<Void, NoError> {
             return _internal_reportPeer(account: self.account, peerId: peerId, sourceMessageId: sourceMessageId)
         }

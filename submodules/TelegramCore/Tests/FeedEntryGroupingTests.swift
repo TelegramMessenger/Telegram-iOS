@@ -118,6 +118,34 @@ final class FeedEntryGroupingTests: XCTestCase {
         XCTAssertEqual(prependingForYouBatch(list, batch).map(forYouTestDescription), ["3", "10,11"])
     }
 
+    func testRefreshReplacesRepeatedPostAndAlbumMemberAttribution() {
+        let post = self.message(self.channelA, 1, date: 1)
+        let first = self.message(self.channelA, 10, date: 300, group: 7)
+        let second = self.message(self.channelA, 11, date: 300, group: 7)
+        let list = forYouItems(from: [.message(post), .interests, .group([first, second])], recommendations: [
+            post.id: .init(messageId: post.id, id: 551, rank: 1),
+            first.id: .init(messageId: first.id, id: 551, rank: 2),
+            second.id: .init(messageId: second.id, id: 551, rank: 3),
+        ])
+        let batch = forYouItems(from: [.message(second), .message(post)], recommendations: [
+            second.id: .init(messageId: second.id, id: 552, rank: 1),
+            post.id: .init(messageId: post.id, id: 552, rank: 2),
+        ])
+
+        let refreshed = prependingForYouBatch(list, batch)
+        XCTAssertEqual(refreshed.map(forYouTestDescription), ["1", "interests", "10,11"])
+        let attribution = refreshed.flatMap { item -> [EngineFeedRecommendation] in
+            guard case let .post(entry) = item else { return [] }
+            return entry.recommendations ?? []
+        }
+        XCTAssertEqual(Set(attribution), Set([
+            EngineFeedRecommendation(messageId: post.id, id: 552, rank: 2),
+            EngineFeedRecommendation(messageId: first.id, id: 551, rank: 2),
+            EngineFeedRecommendation(messageId: second.id, id: 552, rank: 1),
+        ]))
+        XCTAssertEqual(appendingForYouBatch(list, batch), list)
+    }
+
     func testPrependPutsTheBatchOnTop() {
         let list = forYouItems(from: [.message(self.message(self.channelA, 1, date: 1))])
         let batch = forYouItems(from: [.message(self.message(self.channelB, 3, date: 3))])

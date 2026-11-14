@@ -230,9 +230,22 @@ func appendingForYouBatch(_ list: [EngineForYouItem], _ batch: [EngineForYouItem
     return mergingForYouBatch(into: list, batch: batch, atTop: false)
 }
 
-/// Puts a `refresh()` batch on top, with the same rules as `appendingForYouBatch`.
+/// Puts new posts on top and uses the fresh response attribution for repeated posts.
 func prependingForYouBatch(_ list: [EngineForYouItem], _ batch: [EngineForYouItem]) -> [EngineForYouItem] {
-    return mergingForYouBatch(into: list, batch: batch, atTop: true)
+    var incoming: [MessageId: EngineFeedRecommendation] = [:]
+    for case let .post(entry) in batch {
+        for recommendation in entry.recommendations ?? [] {
+            incoming[recommendation.messageId] = recommendation
+        }
+    }
+    let merged = mergingForYouBatch(into: list, batch: batch, atTop: true)
+    guard !incoming.isEmpty else { return merged }
+    return merged.map { item in
+        guard case let .post(entry) = item, entry.messageIds.contains(where: { incoming[$0] != nil }) else { return item }
+        let previous = Dictionary(uniqueKeysWithValues: (entry.recommendations ?? []).map { ($0.messageId, $0) })
+        let recommendations = entry.messageIds.compactMap { incoming[$0] ?? previous[$0] }
+        return .post(EngineFeedEntry(position: entry.position, messageIds: entry.messageIds, groupingKey: entry.groupingKey, recommendations: recommendations))
+    }
 }
 
 func forYouPostCount(_ items: [EngineForYouItem]) -> Int {

@@ -42,6 +42,8 @@ public struct PeerStatusSettings: PostboxCoding, Equatable {
     public var phoneCountry: String?
     public var nameChangeDate: Int32?
     public var photoChangeDate: Int32?
+    public var botInviterId: PeerId?
+    public var botOwnerId: PeerId?
     
     public init() {
         self.flags = PeerStatusSettings.Flags()
@@ -53,6 +55,8 @@ public struct PeerStatusSettings: PostboxCoding, Equatable {
         self.phoneCountry = nil
         self.nameChangeDate = nil
         self.photoChangeDate = nil
+        self.botInviterId = nil
+        self.botOwnerId = nil
     }
     
     public init(
@@ -65,7 +69,9 @@ public struct PeerStatusSettings: PostboxCoding, Equatable {
         registrationDate: String? = nil,
         phoneCountry: String? = nil,
         nameChangeDate: Int32? = nil,
-        photoChangeDate: Int32? = nil
+        photoChangeDate: Int32? = nil,
+        botInviterId: PeerId? = nil,
+        botOwnerId: PeerId? = nil
     ) {
         self.flags = flags
         self.requestChatTitle = requestChatTitle
@@ -77,6 +83,8 @@ public struct PeerStatusSettings: PostboxCoding, Equatable {
         self.phoneCountry = phoneCountry
         self.nameChangeDate = nameChangeDate
         self.photoChangeDate = photoChangeDate
+        self.botInviterId = botInviterId
+        self.botOwnerId = botOwnerId
     }
     
     public init(decoder: PostboxDecoder) {
@@ -90,6 +98,8 @@ public struct PeerStatusSettings: PostboxCoding, Equatable {
         self.phoneCountry = decoder.decodeOptionalStringForKey("phoneCountry")
         self.nameChangeDate = decoder.decodeOptionalInt32ForKey("nameChangeDate")
         self.photoChangeDate = decoder.decodeOptionalInt32ForKey("photoChangeDate")
+        self.botInviterId = decoder.decodeOptionalInt64ForKey("botInviterId").map(PeerId.init)
+        self.botOwnerId = decoder.decodeOptionalInt64ForKey("botOwnerId").map(PeerId.init)
     }
     
     public func encode(_ encoder: PostboxEncoder) {
@@ -139,8 +149,14 @@ public struct PeerStatusSettings: PostboxCoding, Equatable {
         } else {
             encoder.encodeNil(forKey: "photoChangeDate")
         }
+        if let botInviterId = self.botInviterId {
+            encoder.encodeInt64(botInviterId.toInt64(), forKey: "botInviterId")
+        }
+        if let botOwnerId = self.botOwnerId {
+            encoder.encodeInt64(botOwnerId.toInt64(), forKey: "botOwnerId")
+        }
     }
-    
+
     public func contains(_ member: PeerStatusSettings.Flags) -> Bool {
         return self.flags.contains(member)
     }

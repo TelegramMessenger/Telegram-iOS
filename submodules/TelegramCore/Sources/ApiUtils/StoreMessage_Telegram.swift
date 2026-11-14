@@ -292,6 +292,8 @@ func apiMessagePeerIds(_ message: Api.Message) -> [PeerId] {
                     break
                 case .messageActionStarGiftOnchainOffer:
                     break
+                case .messageActionBotInvite:
+                    break
                 case let .messageActionManagedBotCreated(messageActionManagedBotCreated):
                     let botId = messageActionManagedBotCreated.botId
                     result.append(PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(botId)))

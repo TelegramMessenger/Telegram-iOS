@@ -477,4 +477,26 @@ def bothDroppedEnded := quiesceHolds 200 bothDropped
   (indexOf bothDroppedEnded.2 ck).version == (indexOf bothDropped ck).version &&
   (chatOf bothDroppedEnded.2 ck).excused == [10, 25]
 
+-- A confirmed key wrong with nothing to ask it again (the map's Open issues, "confirmed does not yet mean exact": the
+-- target is a confirmed key always exact, and one the client cannot keep exact unconfirmed and asked again). The
+-- account reset counts 10 and 20 in the hole; 12 is counted, then not counted, the second push applied first; an equal
+-- count confirms, naming 12 (its first push still in flight). 5 is learned inside the hole (taken as one it counted) and
+-- 12's older push counts 12 again: 3 (5, 12 and one in the hole) against the server's 3 (10, 20, 5), though the server
+-- does not count 12 and counts both 10 and 20; a page confirms it. Then 12 is counted on the server (lost), read and
+-- acknowledged here, and counted again (lost): confirmed at 2 against 4, nothing in flight or read locally, 12 the one
+-- excused id. The seeded sessions do not reach this order. Once the gap is closed the last guard turns: the key ends
+-- unconfirmed (and is asked again) or at the server's count.
+def wrongWhileConfirmedPath : List CtChoice :=
+  [.member ck 12 true, .seen ck 12 true, .push 1, .page ck, .member ck 5 true, .push 1, .push 0, .page ck,
+    .member ck 12 false, .readLocal ck 12, .ack ck 12, .member ck 12 false]
+#guard allHold (start.resetListed testListed) wrongWhileConfirmedPath
+def wrongWhileConfirmedEqual := go (start.resetListed testListed) (wrongWhileConfirmedPath.take 8)
+#guard (indexOf wrongWhileConfirmedEqual ck).confirmed && (indexOf wrongWhileConfirmedEqual ck).count == 3 &&
+  (indexOf wrongWhileConfirmedEqual ck).members == [5, 12] && (chatOf wrongWhileConfirmedEqual ck).server == [10, 20, 5] &&
+  (chatOf wrongWhileConfirmedEqual ck).excused == [12]
+def wrongWhileConfirmed := go (start.resetListed testListed) wrongWhileConfirmedPath
+#guard (indexOf wrongWhileConfirmed ck).confirmed && (chatOf wrongWhileConfirmed ck).readAll.isNone && wrongWhileConfirmed.inFlight ck == [] &&
+  (chatOf wrongWhileConfirmed ck).pendingReads == [] && (chatOf wrongWhileConfirmed ck).excused == [12] &&
+  (indexOf wrongWhileConfirmed ck).count == 2 && (chatOf wrongWhileConfirmed ck).server.length == 4
+
 end Model.Tests.CounterWorldTests

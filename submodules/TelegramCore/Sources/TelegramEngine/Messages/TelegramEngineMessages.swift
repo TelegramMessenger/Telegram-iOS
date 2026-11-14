@@ -411,6 +411,10 @@ public extension TelegramEngine {
         }
         #endif
 
+        public func inviteUsersToBot(botPeerId: PeerId, userPeerIds: [PeerId]) -> Signal<Void, InviteUsersToBotError> {
+            return _internal_inviteUsersToBot(account: self.account, botPeerId: botPeerId, userPeerIds: userPeerIds)
+        }
+
         public func requestStartBot(botPeerId: PeerId, payload: String?) -> Signal<Void, NoError> {
             return _internal_requestStartBot(account: self.account, botPeerId: botPeerId, payload: payload)
         }

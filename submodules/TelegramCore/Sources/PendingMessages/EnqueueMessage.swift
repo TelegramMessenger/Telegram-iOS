@@ -918,7 +918,7 @@ func enqueueMessages(transaction: Transaction, account: Account, peerId: PeerId,
     // offer stays. A scheduled message reaches no one yet and changes nothing.
     if peerId.namespace == Namespaces.Peer.CloudUser, messages.contains(where: { !$0.1.attributes.contains(where: { $0 is OutgoingScheduleInfoMessageAttribute }) }) {
         transaction.updatePeerCachedData(peerIds: Set([peerId]), update: { _, current in
-            guard let current = current as? CachedUserData, current.isSuspiciousPeer, var peerStatusSettings = current.peerStatusSettings else {
+            guard let current = current as? CachedUserData, current.isSuspiciousPeer, var peerStatusSettings = current.peerStatusSettings, peerStatusSettings.botInviterId == nil else {
                 return current
             }
             peerStatusSettings.flags.subtract(.suspiciousPeer)

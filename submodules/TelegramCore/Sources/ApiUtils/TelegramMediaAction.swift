@@ -410,6 +410,9 @@ func telegramMediaActionFromApiAction(_ action: Api.MessageAction) -> TelegramMe
         return TelegramMediaAction(action: .copyProtectionToggle(previousValue: messageActionNoForwardsToggleData.prevValue == .boolTrue, newValue: messageActionNoForwardsToggleData.newValue == .boolTrue))
     case let .messageActionNoForwardsRequest(messageActionNoForwardsRequestData):
         return TelegramMediaAction(action: .copyProtectionRequest(hasExpired: (messageActionNoForwardsRequestData.flags & (1 << 0)) != 0, previousValue: messageActionNoForwardsRequestData.prevValue == .boolTrue, newValue: messageActionNoForwardsRequestData.newValue == .boolTrue))
+    case let .messageActionBotInvite(data):
+        let inviterId = PeerId(namespace: Namespaces.Peer.CloudUser, id: ._internalFromInt64Value(data.inviterId))
+        return TelegramMediaAction(action: .botInvite(inviterId: inviterId))
     case let .messageActionManagedBotCreated(messageActionManagedBotCreatedData):
         return TelegramMediaAction(action: .managedBotCreated(botId: PeerId(namespace: Namespaces.Peer.CloudUser, id: PeerId.Id._internalFromInt64Value(messageActionManagedBotCreatedData.botId))))
     case let .messageActionPollAppendAnswer(messageActionPollAppendAnswerData):
