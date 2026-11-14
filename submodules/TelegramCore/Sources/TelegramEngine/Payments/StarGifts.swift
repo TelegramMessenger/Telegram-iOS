@@ -2236,6 +2236,12 @@ private final class ProfileGiftsContextImpl {
                     flags |= (1 << 4)
                 }
             }
+            if filter.contains(.excludeTonSale) {
+                flags |= (1 << 11)
+            }
+            if filter.contains(.excludeNotTonSale) {
+                flags |= (1 << 12)
+            }
             return network.request(Api.functions.payments.getSavedStarGifts(flags: flags, peer: inputPeer, collectionId: collectionId, offset: initialNextOffset ?? "", limit: limit))
             |> map(Optional.init)
             |> `catch` { _ -> Signal<Api.payments.SavedStarGifts?, NoError> in
@@ -2901,6 +2907,8 @@ public final class ProfileGiftsContext {
         public static let displayed = Filters(rawValue: 1 << 4)
         public static let hidden = Filters(rawValue: 1 << 5)
         public static let peerColor = Filters(rawValue: 1 << 6)
+        public static let excludeTonSale = Filters(rawValue: 1 << 7)
+        public static let excludeNotTonSale = Filters(rawValue: 1 << 8)
         
         public static var All: Filters {
             return [.unlimited, .limitedUpgradable, .limitedNonUpgradable, .unique, .displayed, .hidden]
