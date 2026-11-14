@@ -407,14 +407,15 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
         guard let componentView = self.node.hostView.componentView as? RichTextAttachmentScreenComponent.View else {
             return
         }
-        if !componentView.isSendRichFormattingLocked {
+        if !componentView.requiresTextFallback && !componentView.isSendRichFormattingLocked {
             self.complete(withoutFormatting: false)
             return
         }
 
         let strings = self.context.sharedContext.currentPresentationData.with { $0 }.strings
-        let controller = textAlertController(context: self.context, title: strings.RichText_RemoveFormattingTitle, text: strings.RichText_RemoveFormattingText, actions: [
-            TextAlertAction(type: .defaultAction, title: strings.RichText_SubscribeToPremium, action: { [weak self] in
+        var actions: [TextAlertAction] = []
+        if !componentView.isSecretChat {
+            actions.append(TextAlertAction(type: .defaultAction, title: strings.RichText_SubscribeToPremium, action: { [weak self] in
                 guard let self else {
                     return
                 }
@@ -424,13 +425,16 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
                 } else {
                     self.push(premiumController)
                 }
-            }),
+            }))
+        }
+        actions.append(contentsOf: [
             TextAlertAction(type: .genericAction, title: strings.RichText_SendWithoutFormatting, action: { [weak self] in
                 self?.complete(withoutFormatting: true)
             }),
-            TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {
-            })
-        ], actionLayout: .vertical)
+            TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {})
+        ])
+        let explanation = componentView.isSecretChat ? "Secret Chats can send text and inline formatting from this message." : strings.RichText_RemoveFormattingText //TODOLANG
+        let controller = textAlertController(context: self.context, title: strings.RichText_RemoveFormattingTitle, text: explanation, actions: actions, actionLayout: .vertical)
         self.present(controller, in: .window(.root))
     }
 
@@ -438,6 +442,13 @@ public class RichTextAttachmentScreen: ViewControllerComponentContainer, Attachm
         guard let componentView = self.node.hostView.componentView as? RichTextAttachmentScreenComponent.View else {
             self.dismiss()
             return
+        }
+        if componentView.isSecretChat {
+            let content = chatInputContent(fromDocument: componentView.currentDocument, media: componentView.currentMedia, emojiFiles: componentView.currentEmojiFiles)
+            let inputText = entityPreservingFallbackAttributedString(from: content, preserveCustomEmoji: { _, _ in false })
+            guard !inputText.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return
+            }
         }
         self.sendMessage(componentView.currentDocument, componentView.currentMedia, componentView.currentEmojiFiles, withoutFormatting)
         self.dismiss()
@@ -770,8 +781,20 @@ final class RichTextAttachmentScreenComponent: Component {
             return self.emojiKeyboard?.currentEmojiFiles ?? [:]
         }
 
+        var isSecretChat: Bool {
+            return self.component?.preuploadPeerId?.namespace == Namespaces.Peer.SecretChat
+        }
+
+        var requiresTextFallback: Bool {
+            guard self.isSecretChat else {
+                return false
+            }
+            let content = chatInputContent(fromDocument: self.currentDocument, media: self.currentMedia, emojiFiles: self.currentEmojiFiles)
+            return !content.isEmpty && !content.isEntityExpressible()
+        }
+
         var isSendRichFormattingLocked: Bool {
-            guard let component = self.component, !component.context.isPremium else {
+            guard let component = self.component, !self.isSecretChat, !component.context.isPremium else {
                 return false
             }
             let content = chatInputContent(fromDocument: self.currentDocument, media: self.currentMedia, emojiFiles: self.currentEmojiFiles)

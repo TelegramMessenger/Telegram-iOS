@@ -1086,10 +1086,11 @@ extension ChatControllerImpl {
                         })
                         return true
                     case .richText:
+                        let isSecretChat = strongSelf.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
                         let buildRichTextContent: (ChatControllerImpl, RichTextAttachmentScreen.Document, [String: EngineMedia], [Int64: TelegramMediaFile], Bool) -> (text: String, attributes: [EngineMessage.Attribute])? = { strongSelf, document, media, emojiFiles, sendWithoutFormatting in
                             let text: String
                             let attributes: [EngineMessage.Attribute]
-                            if sendWithoutFormatting {
+                            if sendWithoutFormatting || isSecretChat {
                                 let peerSpecificEmojiPack = (strongSelf.contentData?.state.peerView?.cachedData as? CachedChannelData)?.emojiPack
                                 let content = chatInputContent(fromDocument: document, media: media, emojiFiles: emojiFiles)
                                 let inputText = trimChatInputText(entityPreservingFallbackAttributedString(from: content, preserveCustomEmoji: { _, file in
@@ -1156,13 +1157,12 @@ extension ChatControllerImpl {
                                     return
                                 }
 
+                                guard let (text, attributes) = buildRichTextContent(strongSelf, document, media, emojiFiles, sendWithoutFormatting) else {
+                                    return
+                                }
                                 richTextDraft = nil
                                 if let richTextDraftKey {
                                     let _ = strongSelf.context.engine.itemCache.remove(collectionId: Namespaces.CachedItemCollection.richTextComposerDrafts, id: richTextDraftKey).start()
-                                }
-
-                                guard let (text, attributes) = buildRichTextContent(strongSelf, document, media, emojiFiles, sendWithoutFormatting) else {
-                                    return
                                 }
                                 let replyMessageSubject = strongSelf.presentationInterfaceState.interfaceState.replyMessageSubject
                                 let message: EnqueueMessage = .message(text: text, attributes: attributes, inlineStickers: [:], mediaReference: nil, threadId: strongSelf.chatLocation.threadId, replyToMessageId: replyMessageSubject?.subjectModel, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])
@@ -1178,7 +1178,7 @@ extension ChatControllerImpl {
                                     let _ = self.context.engine.itemCache.put(collectionId: Namespaces.CachedItemCollection.richTextComposerDrafts, id: richTextDraftKey, item: draft).start()
                                 }
                             },
-                            sendContextActions: (strongSelf.presentationInterfaceState.interfaceState.editMessage == nil ? strongSelf.chatLocation.peerId.flatMap { peerId in
+                            sendContextActions: (!isSecretChat && strongSelf.presentationInterfaceState.interfaceState.editMessage == nil ? strongSelf.chatLocation.peerId.flatMap { peerId in
                                 return RichTextAttachmentScreenSendContextActions(
                                     peerId: peerId,
                                     send: { [weak self] document, media, emojiFiles, sendWithoutFormatting, mode, _ in
@@ -1234,7 +1234,7 @@ extension ChatControllerImpl {
                                 )
                             } : nil),
                             preuploadPeerId: strongSelf.chatLocation.peerId,
-                            presentAttachmentMenu: { [weak self] request, completion in
+                            presentAttachmentMenu: isSecretChat ? nil : { [weak self] request, completion in
                                 guard let self else {
                                     return
                                 }
