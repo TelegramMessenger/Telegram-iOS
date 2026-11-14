@@ -10424,9 +10424,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let strongSelf = self, !imageItems.isEmpty else {
                 return
             }
-            // A dropped photo keeps its EXIF orientation in `imageOrientation`; the media editor reads `cgImage`
-            // (bugs.telegram.org c/67904).
-            let images = (imageItems as! [UIImage]).map { $0.fixedOrientation() }
+            let images = imageItems as! [UIImage]
             
             strongSelf.chatDisplayNode.updateDropInteraction(isActive: false)
             if images.count == 1, let image = images.first {
@@ -10436,12 +10434,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 }
                 let aspectRatio = min(image.size.width, image.size.height) / maxSide
                 if (imageHasTransparency(image) && aspectRatio > 0.2) {
-                    strongSelf.enqueueStickerImage(image, isMemoji: false)
+                    strongSelf.enqueueStickerImage(image.fixedOrientation(), isMemoji: false)
                     return
                 }
             }
             strongSelf.chatDisplayNode.updateDropInteraction(isActive: false)
-            strongSelf.displayPasteMenu(images.map { .image($0) })
+            // A dropped photo keeps its EXIF orientation in `imageOrientation`; the media editor reads `cgImage`
+            // (bugs.telegram.org c/67904).
+            strongSelf.displayPasteMenu(images.map { .image($0.fixedOrientation()) })
         }
     }
     
