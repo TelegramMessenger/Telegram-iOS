@@ -222,14 +222,8 @@ public final class SoftwareVideoSource {
                     let pts = CMTimeMake(value: packetPts, timescale: videoStream.timebase.timescale)
                     let dts = CMTimeMake(value: packet.dts, timescale: videoStream.timebase.timescale)
                     
-                    let duration: CMTime
-                    
-                    let frameDuration = packet.duration
-                    if frameDuration != 0 {
-                        duration = CMTimeMake(value: frameDuration * videoStream.timebase.value, timescale: videoStream.timebase.timescale)
-                    } else {
-                        duration = videoStream.fps
-                    }
+                    let duration = ffmpegPacketDuration(packet.duration, timebase: videoStream.timebase)
+                        ?? videoStream.fps
                     
                     let frame = MediaTrackDecodableFrame(type: .video, packet: packet, pts: pts, dts: dts, duration: duration)
                     frames.append(frame)
@@ -563,14 +557,8 @@ public final class SoftwareAudioSource {
                     let pts = CMTimeMake(value: packetPts, timescale: audioStream.timebase.timescale)
                     let dts = CMTimeMake(value: packet.dts, timescale: audioStream.timebase.timescale)
                     
-                    let duration: CMTime
-                    
-                    let frameDuration = packet.duration
-                    if frameDuration != 0 {
-                        duration = CMTimeMake(value: frameDuration * audioStream.timebase.value, timescale: audioStream.timebase.timescale)
-                    } else {
-                        duration = audioStream.fps
-                    }
+                    let duration = ffmpegPacketDuration(packet.duration, timebase: audioStream.timebase)
+                        ?? audioStream.fps
                     
                     let frame = MediaTrackDecodableFrame(type: .audio, packet: packet, pts: pts, dts: dts, duration: duration)
                     frames.append(frame)
@@ -817,14 +805,8 @@ final class SoftwareVideoReader {
                     let pts = CMTimeMake(value: packetPts, timescale: videoStream.timebase.timescale)
                     let dts = CMTimeMake(value: packet.dts, timescale: videoStream.timebase.timescale)
                     
-                    let duration: CMTime
-                    
-                    let frameDuration = packet.duration
-                    if frameDuration != 0 {
-                        duration = CMTimeMake(value: frameDuration * videoStream.timebase.value, timescale: videoStream.timebase.timescale)
-                    } else {
-                        duration = videoStream.fps
-                    }
+                    let duration = ffmpegPacketDuration(packet.duration, timebase: videoStream.timebase)
+                        ?? videoStream.fps
                     
                     let frame = MediaTrackDecodableFrame(type: .video, packet: packet, pts: pts, dts: dts, duration: duration)
                     return frame

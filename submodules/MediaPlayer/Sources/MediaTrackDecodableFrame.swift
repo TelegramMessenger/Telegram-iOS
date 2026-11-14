@@ -2,6 +2,14 @@ import Foundation
 import CoreMedia
 import FFMpegBinding
 
+func ffmpegPacketDuration(_ duration: Int64, timebase: CMTime) -> CMTime? {
+    guard duration > 0, timebase.value > 0, timebase.timescale > 0 else {
+        return nil
+    }
+    let (value, overflow) = duration.multipliedReportingOverflow(by: timebase.value)
+    return overflow ? nil : CMTimeMake(value: value, timescale: timebase.timescale)
+}
+
 public enum MediaTrackFrameType {
     case video
     case audio

@@ -625,14 +625,8 @@ final class FFMpegMediaFrameSourceContext: NSObject {
                     let pts = CMTimeMake(value: packetPts, timescale: audioStream.timebase.timescale)
                     let dts = CMTimeMake(value: packet.dts, timescale: audioStream.timebase.timescale)
                     
-                    let duration: CMTime
-                    
-                    let frameDuration = packet.duration
-                    if frameDuration != 0 {
-                        duration = CMTimeMake(value: frameDuration * audioStream.timebase.value, timescale: audioStream.timebase.timescale)
-                    } else {
-                        duration = audioStream.fps
-                    }
+                    let duration = ffmpegPacketDuration(packet.duration, timebase: audioStream.timebase)
+                        ?? audioStream.fps
                     
                     let frame = MediaTrackDecodableFrame(type: .audio, packet: packet, pts: pts, dts: dts, duration: duration)
                     frames.append(frame)
@@ -790,14 +784,8 @@ private func videoFrameFromPacket(_ packet: FFMpegPacket, videoStream: StreamCon
     let pts = CMTimeMake(value: packetPts, timescale: videoStream.timebase.timescale)
     let dts = CMTimeMake(value: packet.dts, timescale: videoStream.timebase.timescale)
     
-    let duration: CMTime
-    
-    let frameDuration = packet.duration
-    if frameDuration != 0 {
-        duration = CMTimeMake(value: frameDuration * videoStream.timebase.value, timescale: videoStream.timebase.timescale)
-    } else {
-        duration = CMTimeMake(value: Int64(videoStream.fps.timescale), timescale: Int32(videoStream.fps.value))
-    }
+    let duration = ffmpegPacketDuration(packet.duration, timebase: videoStream.timebase)
+        ?? CMTimeMake(value: Int64(videoStream.fps.timescale), timescale: Int32(videoStream.fps.value))
     
     return MediaTrackDecodableFrame(type: .video, packet: packet, pts: pts, dts: dts, duration: duration)
 }

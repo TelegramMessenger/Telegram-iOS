@@ -255,14 +255,8 @@ private final class UniversalSoftwareVideoSourceImpl {
                     let pts = CMTimeMake(value: packetPts, timescale: videoStream.timebase.timescale)
                     let dts = CMTimeMake(value: packet.dts, timescale: videoStream.timebase.timescale)
                     
-                    let duration: CMTime
-                    
-                    let frameDuration = packet.duration
-                    if frameDuration != 0 {
-                        duration = CMTimeMake(value: frameDuration * videoStream.timebase.value, timescale: videoStream.timebase.timescale)
-                    } else {
-                        duration = videoStream.fps
-                    }
+                    let duration = ffmpegPacketDuration(packet.duration, timebase: videoStream.timebase)
+                        ?? videoStream.fps
                     
                     let frame = MediaTrackDecodableFrame(type: .video, packet: packet, pts: pts, dts: dts, duration: duration)
                     frames.append(frame)
