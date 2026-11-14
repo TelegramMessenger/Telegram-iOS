@@ -53,7 +53,7 @@ final class Layer234WireTests: XCTestCase {
         let (_, recipientPayload, response) = Api.functions.payments.buyStarGiftOnchain(
             flags: 1, slug: "lot", expectedAmount: 42, peer: .inputPeerUser(.init(userId: 5, accessHash: 7))
         )
-        XCTAssertEqual(recipientPayload.makeData(), bytes("31 a5 e8 f6 01 00 00 00 03 6c 6f 74 2a 00 00 00 00 00 00 00 4c 8a e8 dd 05 00 00 00 00 00 00 00 07 00 00 00 00 00 00 00"))
+        XCTAssertEqual(recipientPayload.makeData(), bytes("31 a5 e8 f6 01 00 00 00 03 6c 6f 74 2a 00 00 00 00 00 00 00 4c a5 e8 dd 05 00 00 00 00 00 00 00 07 00 00 00 00 00 00 00"))
 
         let reply = try XCTUnwrap(response.parse(Buffer(data: bytes("b7 c2 f9 82 01 00 00 00 03 6c 6f 74 15 c4 b5 1c 00 00 00 00 15 c4 b5 1c 00 00 00 00"))))
         guard case let .starGiftOnchainFixedSalePayload(payload) = reply else {
