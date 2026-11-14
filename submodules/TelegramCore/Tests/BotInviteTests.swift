@@ -1,7 +1,7 @@
 import XCTest
 import Postbox
 import SwiftSignalKit
-internal import TelegramApi
+import TelegramApi
 @testable import TelegramCore
 
 final class BotInviteTests: XCTestCase {
