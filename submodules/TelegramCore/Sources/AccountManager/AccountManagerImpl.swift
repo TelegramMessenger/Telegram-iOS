@@ -108,7 +108,16 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         }
     }
     
-    fileprivate init?(queue: Queue, basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, temporarySessionId: Int64, accessChallenge: AccountManagerAccessChallenge) {
+    static func databaseOpenParameters(isTemporary: Bool, isReadOnly: Bool, removeDatabaseOnError: Bool, encryptionParameters: ValueBoxEncryptionParameters?) -> (database: ValueBoxEncryptionParameters?, guardDatabase: ValueBoxEncryptionParameters?, guardRemoveDatabaseOnError: Bool) {
+        guard let encryptionParameters = encryptionParameters else {
+            return (nil, nil, removeDatabaseOnError && !isReadOnly)
+        }
+        let ownsDatabases = !isReadOnly && !isTemporary
+        let parameters = encryptionParameters.withForceEncryptionIfNoSet(encryptionParameters.forceEncryptionIfNoSet && ownsDatabases)
+        return (parameters, parameters, removeDatabaseOnError && ownsDatabases)
+    }
+    
+    fileprivate init?(queue: Queue, basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, temporarySessionId: Int64, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil, failGracefully: Bool = false) {
         let startTime = CFAbsoluteTimeGetCurrent()
         
         self.queue = queue
@@ -119,17 +128,20 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         self.canCleanPasscodeMetadata = !isReadOnly && !isTemporary
         self.resolveAccessChallenge = accessChallenge.resolve
         let _ = try? FileManager.default.createDirectory(atPath: basePath, withIntermediateDirectories: true, attributes: nil)
-        guard let guardValueBox = SqliteValueBox(basePath: basePath + "/guard_db", queue: queue, isTemporary: isTemporary, isReadOnly: false, useCaches: useCaches, removeDatabaseOnError: removeDatabaseOnError, encryptionParameters: nil, upgradeProgress: { _ in }) else {
+        let openParameters = AccountManagerImpl<Types>.databaseOpenParameters(isTemporary: isTemporary, isReadOnly: isReadOnly, removeDatabaseOnError: removeDatabaseOnError, encryptionParameters: encryptionParameters)
+        guard let guardValueBox = SqliteValueBox(basePath: basePath + "/guard_db", queue: queue, isTemporary: isTemporary, isReadOnly: false, useCaches: useCaches, removeDatabaseOnError: openParameters.guardRemoveDatabaseOnError, encryptionParameters: openParameters.guardDatabase, upgradeProgress: { _ in }) else {
             postboxLog("Could not open guard value box at \(basePath + "/guard_db")")
             postboxLogSync()
-            preconditionFailure()
+            if !failGracefully {
+                preconditionFailure()
+            }
             return nil
         }
         self.guardValueBox = guardValueBox
         
         var valueBox: SqliteValueBox?
         for i in 0 ..< 3 {
-            if let valueBoxValue = SqliteValueBox(basePath: basePath + "/db", queue: queue, isTemporary: isTemporary, isReadOnly: isReadOnly, useCaches: useCaches, removeDatabaseOnError: removeDatabaseOnError, encryptionParameters: nil, upgradeProgress: { _ in }) {
+            if let valueBoxValue = SqliteValueBox(basePath: basePath + "/db", queue: queue, isTemporary: isTemporary, isReadOnly: isReadOnly, useCaches: useCaches, removeDatabaseOnError: removeDatabaseOnError, encryptionParameters: openParameters.database, upgradeProgress: { _ in }) {
                 valueBox = valueBoxValue
                 break
             } else {
@@ -142,7 +154,10 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
         guard let valueBox = valueBox else {
             postboxLog("Giving up on opening value box at \(basePath + "/db")")
             postboxLogSync()
-            preconditionFailure()
+            if !failGracefully {
+                preconditionFailure()
+            }
+            return nil
         }
         self.valueBox = valueBox
         
@@ -169,7 +184,10 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
                 postboxLog("decode atomic state error: \(e)")
                 postboxLogSync()
                 
-                if removeDatabaseOnError {
+                if failGracefully {
+                    return nil
+                }
+                if removeDatabaseOnError && !isReadOnly {
                     let _ = try? FileManager.default.removeItem(atPath: self.atomicStatePath)
                 }
                 preconditionFailure()
@@ -178,6 +196,9 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
             postboxLog("load atomic state error: \(e)")
             postboxLogSync()
             
+            if failGracefully {
+                return nil
+            }
             if removeDatabaseOnError {
                 var legacyRecordDict: [AccountRecordId: AccountRecord<Types.Attribute>] = [:]
                 for record in self.legacyRecordTable.getRecords() {
@@ -197,7 +218,9 @@ final class AccountManagerImpl<Types: AccountManagerTypes> {
             }
         } else if tableAccessChallengeData != .none {
             self.currentAtomicState.accessChallengeData = tableAccessChallengeData
-            self.syncAtomicStateToFile()
+            if !isReadOnly {
+                self.syncAtomicStateToFile()
+            }
         }
         
         do {
@@ -724,7 +747,7 @@ public final class AccountManager<Types: AccountManagerTypes> {
         return AccountManagerImpl<Types>.getCurrentRecords(basePath: basePath)
     }
     
-    public init(basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, accessChallenge: AccountManagerAccessChallenge) {
+    public init(basePath: String, isTemporary: Bool, isReadOnly: Bool, useCaches: Bool, removeDatabaseOnError: Bool, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil) {
         self.queue = sharedQueue
         self.basePath = basePath
         var temporarySessionId: Int64 = 0
@@ -732,7 +755,7 @@ public final class AccountManager<Types: AccountManagerTypes> {
         self.temporarySessionId = temporarySessionId
         let queue = self.queue
         self.impl = QueueLocalObject(queue: queue, generate: {
-            if let value = AccountManagerImpl<Types>(queue: queue, basePath: basePath, isTemporary: isTemporary, isReadOnly: isReadOnly, useCaches: useCaches, removeDatabaseOnError: removeDatabaseOnError, temporarySessionId: temporarySessionId, accessChallenge: accessChallenge) {
+            if let value = AccountManagerImpl<Types>(queue: queue, basePath: basePath, isTemporary: isTemporary, isReadOnly: isReadOnly, useCaches: useCaches, removeDatabaseOnError: removeDatabaseOnError, temporarySessionId: temporarySessionId, accessChallenge: accessChallenge, encryptionParameters: encryptionParameters) {
                 return value
             } else {
                 postboxLogSync()
@@ -740,6 +763,31 @@ public final class AccountManager<Types: AccountManagerTypes> {
             }
         })
         self.mediaBox = MediaBox(basePath: basePath + "/media", isMainProcess: removeDatabaseOnError)
+    }
+    
+    private init(basePath: String, queue: Queue, temporarySessionId: Int64, removeDatabaseOnError: Bool, impl: AccountManagerImpl<Types>) {
+        self.queue = queue
+        self.basePath = basePath
+        self.temporarySessionId = temporarySessionId
+        self.impl = QueueLocalObject(queue: queue, generate: {
+            return impl
+        })
+        self.mediaBox = MediaBox(basePath: basePath + "/media", isMainProcess: removeDatabaseOnError)
+    }
+    
+    public static func openReadOnly(basePath: String, useCaches: Bool, removeDatabaseOnError: Bool, accessChallenge: AccountManagerAccessChallenge, encryptionParameters: ValueBoxEncryptionParameters? = nil) -> AccountManager<Types>? {
+        let queue = sharedQueue
+        var temporarySessionId: Int64 = 0
+        arc4random_buf(&temporarySessionId, 8)
+        var impl: AccountManagerImpl<Types>?
+        queue.sync {
+            impl = AccountManagerImpl<Types>(queue: queue, basePath: basePath, isTemporary: false, isReadOnly: true, useCaches: useCaches, removeDatabaseOnError: removeDatabaseOnError, temporarySessionId: temporarySessionId, accessChallenge: accessChallenge, encryptionParameters: encryptionParameters, failGracefully: true)
+        }
+        guard let impl = impl else {
+            postboxLog("AccountManager: the read-only account manager at \(basePath) is unavailable")
+            return nil
+        }
+        return AccountManager<Types>(basePath: basePath, queue: queue, temporarySessionId: temporarySessionId, removeDatabaseOnError: removeDatabaseOnError, impl: impl)
     }
     
     public func transaction<T>(ignoreDisabled: Bool = false, _ f: @escaping (AccountManagerModifier<Types>) -> T) -> Signal<T, NoError> {
