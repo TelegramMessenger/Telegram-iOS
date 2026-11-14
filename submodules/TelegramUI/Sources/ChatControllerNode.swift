@@ -5159,6 +5159,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             // files ride the `ChatInputContent` converters — the emoji files are required so a custom emoji
             // round-trips (the editor `Document` carries only fileIds; the file must be re-attached to render).
             let (seedDocument, seedMedia, seedEmojiFiles) = await documentMediaAndEmojiAsync(engine: self.context.engine, fromChatInputContent: textInputPanelNode.inputTextState.content)
+            let isSecretChat = self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
             let editorScreen = RichTextAttachmentScreen(
                 context: self.context,
                 mode: .edit(initialDocument: seedDocument, media: seedMedia, emojiFiles: seedEmojiFiles),
@@ -5189,7 +5190,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                         }
                     })
                 },
-                sendContextActions: (self.chatPresentationInterfaceState.interfaceState.editMessage == nil ? self.chatLocation.peerId.flatMap { peerId in
+                sendContextActions: (!isSecretChat && self.chatPresentationInterfaceState.interfaceState.editMessage == nil ? self.chatLocation.peerId.flatMap { peerId in
                     return RichTextAttachmentScreenSendContextActions(
                         peerId: peerId,
                         send: { [weak self] document, media, emojiFiles, sendWithoutFormatting, mode, parameters in
@@ -5239,7 +5240,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     )
                 } : nil),
                 preuploadPeerId: self.chatLocation.peerId,
-                presentAttachmentMenu: { [weak self] request, completion in
+                presentAttachmentMenu: isSecretChat ? nil : { [weak self] request, completion in
                     guard let self else {
                         return
                     }

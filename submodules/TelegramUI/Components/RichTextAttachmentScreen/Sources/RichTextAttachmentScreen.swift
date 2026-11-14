@@ -2224,39 +2224,86 @@ final class RichTextAttachmentScreenComponent: Component {
             
             let actionBarSpacing: CGFloat = 6.0
             
-            let aiButtonSize = self.aiButton.update(
-                transition: transition,
-                component: AnyComponent(GlassControlGroupComponent(
-                    theme: environment.theme,
-                    preferClearGlass: false,
-                    background: .panel,
-                    items: [
-                        GlassControlGroupComponent.Item(id: 0, content: .icon("Chat/Input/Text/InputAIIcon"), action: { [weak self] in
-                            Task { @MainActor in
-                                guard let self, let component = self.component, let environment = self.environment else {
-                                    return
-                                }
-                                guard let controller = environment.controller() as? RichTextAttachmentScreen else {
-                                    return
-                                }
-                                
-                                // AI edit on the current selection: seed the edit screen with only the
-                                // selected sub-document (partial table/image coverage expanded to the whole
-                                // block, both directions) and replace that same range with the result. The
-                                // gate is CONTENT-based (`ChatInputContent.isEmpty`), not text-based, so a
-                                // selection covering only an image / empty-caption still enters here.
-                                if let sel = self.editor.selectedGlobalRange() {
-                                    let doc = self.editor.document
-                                    let (lo, hi) = doc.expandingRangeOverNonTextBlocks(globalFrom: sel.from, globalTo: sel.to)
-                                    let subDoc = doc.extractFragment(globalFrom: lo, globalTo: hi, carryingNonTextBlocks: true)
-                                    let subContent = chatInputContent(fromDocument: subDoc, media: self.currentMedia, emojiFiles: self.currentEmojiFiles)
-                                    if !subContent.isEmpty {
-                                        let initialText = ComposedRichMessage.rich(instantPage: instantPage(from: subContent))
+            let aiButtonSize: CGSize
+            if self.isSecretChat {
+                self.aiButton.view?.removeFromSuperview()
+                aiButtonSize = .zero
+            } else {
+                aiButtonSize = self.aiButton.update(
+                    transition: transition,
+                    component: AnyComponent(GlassControlGroupComponent(
+                        theme: environment.theme,
+                        preferClearGlass: false,
+                        background: .panel,
+                        items: [
+                            GlassControlGroupComponent.Item(id: 0, content: .icon("Chat/Input/Text/InputAIIcon"), action: { [weak self] in
+                                Task { @MainActor in
+                                    guard let self, let component = self.component, let environment = self.environment else {
+                                        return
+                                    }
+                                    guard let controller = environment.controller() as? RichTextAttachmentScreen else {
+                                        return
+                                    }
+
+                                    // AI edit on the current selection: seed the edit screen with only the
+                                    // selected sub-document (partial table/image coverage expanded to the whole
+                                    // block, both directions) and replace that same range with the result. The
+                                    // gate is CONTENT-based (`ChatInputContent.isEmpty`), not text-based, so a
+                                    // selection covering only an image / empty-caption still enters here.
+                                    if let sel = self.editor.selectedGlobalRange() {
+                                        let doc = self.editor.document
+                                        let (lo, hi) = doc.expandingRangeOverNonTextBlocks(globalFrom: sel.from, globalTo: sel.to)
+                                        let subDoc = doc.extractFragment(globalFrom: lo, globalTo: hi, carryingNonTextBlocks: true)
+                                        let subContent = chatInputContent(fromDocument: subDoc, media: self.currentMedia, emojiFiles: self.currentEmojiFiles)
+                                        if !subContent.isEmpty {
+                                            let initialText = ComposedRichMessage.rich(instantPage: instantPage(from: subContent))
+                                            let textProcessingScreen = await component.context.sharedContext.makeTextProcessingScreen(
+                                                context: component.context,
+                                                theme: environment.theme,
+                                                mode: .edit(
+                                                    saveRestoreStateId: nil,
+                                                    completion: { [weak self] result in
+                                                        guard let self else {
+                                                            return
+                                                        }
+                                                        let content: ChatInputContent
+                                                        switch result {
+                                                        case let .rich(instantPage):
+                                                            content = chatInputContent(fromInstantPage: instantPage)
+                                                        case let .plain(text, entities):
+                                                            content = chatInputContent(from: chatInputStateStringWithAppliedEntities(text, entities: entities))
+                                                        case .empty:
+                                                            // An empty result deletes the (expanded) selection.
+                                                            self.editor.replaceRange(from: lo, to: hi, with: Document(blocks: []))
+                                                            return
+                                                        }
+                                                        let (document, media, emojiFiles) = documentMediaAndEmoji(fromChatInputContent: content)
+                                                        self.emojiKeyboard?.seedEmojiFiles(emojiFiles)
+                                                        self.attachedMedia.merge(media) { _, new in new }
+                                                        self.editor.replaceRange(from: lo, to: hi, with: document)
+                                                    },
+                                                    send: nil,
+                                                    sendContextActions: nil
+                                                ),
+                                                inputText: initialText,
+                                                copyResult: nil,
+                                                translateChat: nil
+                                            )
+                                            if let parentController = controller.parentController() {
+                                                parentController.push(textProcessingScreen)
+                                            } else {
+                                                controller.push(textProcessingScreen)
+                                            }
+                                            return
+                                        }
+                                    }
+
+                                    // No usable selection → generate content and insert it at the caret.
+                                    do {
                                         let textProcessingScreen = await component.context.sharedContext.makeTextProcessingScreen(
                                             context: component.context,
                                             theme: environment.theme,
-                                            mode: .edit(
-                                                saveRestoreStateId: nil,
+                                            mode: .generate(
                                                 completion: { [weak self] result in
                                                     guard let self else {
                                                         return
@@ -2268,19 +2315,15 @@ final class RichTextAttachmentScreenComponent: Component {
                                                     case let .plain(text, entities):
                                                         content = chatInputContent(from: chatInputStateStringWithAppliedEntities(text, entities: entities))
                                                     case .empty:
-                                                        // An empty result deletes the (expanded) selection.
-                                                        self.editor.replaceRange(from: lo, to: hi, with: Document(blocks: []))
                                                         return
                                                     }
                                                     let (document, media, emojiFiles) = documentMediaAndEmoji(fromChatInputContent: content)
                                                     self.emojiKeyboard?.seedEmojiFiles(emojiFiles)
                                                     self.attachedMedia.merge(media) { _, new in new }
-                                                    self.editor.replaceRange(from: lo, to: hi, with: document)
-                                                },
-                                                send: nil,
-                                                sendContextActions: nil
+                                                    self.editor.insertDocument(document)
+                                                }
                                             ),
-                                            inputText: initialText,
+                                            inputText: .plain(text: "", entities: []),
                                             copyResult: nil,
                                             translateChat: nil
                                         )
@@ -2289,53 +2332,18 @@ final class RichTextAttachmentScreenComponent: Component {
                                         } else {
                                             controller.push(textProcessingScreen)
                                         }
-                                        return
                                     }
                                 }
+                            })
+                        ], minWidth: 44.0)
+                    ),
+                    environment: {},
+                    containerSize: CGSize(width: 44.0, height: 44.0)
+                )
 
-                                // No usable selection → generate content and insert it at the caret.
-                                do {
-                                    let textProcessingScreen = await component.context.sharedContext.makeTextProcessingScreen(
-                                        context: component.context,
-                                        theme: environment.theme,
-                                        mode: .generate(
-                                            completion: { [weak self] result in
-                                                guard let self else {
-                                                    return
-                                                }
-                                                let content: ChatInputContent
-                                                switch result {
-                                                case let .rich(instantPage):
-                                                    content = chatInputContent(fromInstantPage: instantPage)
-                                                case let .plain(text, entities):
-                                                    content = chatInputContent(from: chatInputStateStringWithAppliedEntities(text, entities: entities))
-                                                case .empty:
-                                                    return
-                                                }
-                                                let (document, media, emojiFiles) = documentMediaAndEmoji(fromChatInputContent: content)
-                                                self.emojiKeyboard?.seedEmojiFiles(emojiFiles)
-                                                self.attachedMedia.merge(media) { _, new in new }
-                                                self.editor.insertDocument(document)
-                                            }
-                                        ),
-                                        inputText: .plain(text: "", entities: []),
-                                        copyResult: nil,
-                                        translateChat: nil
-                                    )
-                                    if let parentController = controller.parentController() {
-                                        parentController.push(textProcessingScreen)
-                                    } else {
-                                        controller.push(textProcessingScreen)
-                                    }
-                                }
-                            }
-                        })
-                    ], minWidth: 44.0)
-                ),
-                environment: {},
-                containerSize: CGSize(width: 44.0, height: 44.0)
-            )
-            
+            }
+            let aiButtonWidth = aiButtonSize.width > 0 ? aiButtonSize.width + actionBarSpacing : 0
+
             var isSendEnabled = true
             let content = chatInputContent(fromDocument: self.currentDocument, media: self.currentMedia, emojiFiles: self.currentEmojiFiles)
             if content.isEmptyWhitespaceTrimmed {
@@ -2376,13 +2384,13 @@ final class RichTextAttachmentScreenComponent: Component {
                     actions: barActions
                 )),
                 environment: {},
-                containerSize: CGSize(width: availableSize.width - sideInset * 2.0 - bottomRowInsets.left - bottomRowInsets.right - actionBarSpacing * 2.0 - aiButtonSize.width - sendButtonSize.width, height: 44.0)
+                containerSize: CGSize(width: availableSize.width - sideInset * 2.0 - bottomRowInsets.left - bottomRowInsets.right - actionBarSpacing - aiButtonWidth - sendButtonSize.width, height: 44.0)
             )
             
             var bottomInset = max(environment.inputHeight, emojiPanelHeight, environment.safeInsets.bottom)
             
             let aiButtonFrame = CGRect(origin: CGPoint(x: sideInset + bottomRowInsets.left, y: availableSize.height - bottomInset - 6.0 - aiButtonSize.height), size: aiButtonSize)
-            if let aiButtonView = self.aiButton.view {
+            if !self.isSecretChat, let aiButtonView = self.aiButton.view {
                 if aiButtonView.superview == nil {
                     self.addSubview(aiButtonView)
                 }
@@ -2404,7 +2412,7 @@ final class RichTextAttachmentScreenComponent: Component {
             transition.setPosition(view: self.sendButtonExtractedContainer.contentView, position: CGPoint(x: sendButtonFrame.width * 0.5, y: sendButtonFrame.height * 0.5))
             transition.setBounds(view: self.sendButtonExtractedContainer.contentView, bounds: CGRect(origin: CGPoint(), size: sendButtonFrame.size))
             
-            let actionBarFrame = CGRect(origin: CGPoint(x: sideInset + bottomRowInsets.left + aiButtonSize.width + actionBarSpacing, y: availableSize.height - bottomInset - 6.0 - actionBarSize.height), size: actionBarSize)
+            let actionBarFrame = CGRect(origin: CGPoint(x: sideInset + bottomRowInsets.left + aiButtonWidth, y: availableSize.height - bottomInset - 6.0 - actionBarSize.height), size: actionBarSize)
             if let actionBarView = self.actionBar.view {
                 if actionBarView.superview == nil {
                     self.addSubview(actionBarView)
