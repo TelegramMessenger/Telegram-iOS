@@ -36,6 +36,12 @@ final class MediaBoxResourceSuspensionTests: XCTestCase {
 
     override func tearDownWithError() throws {
         mediaBox.dataQueue.sync {}
+        for storageBox in [mediaBox.storageBox, mediaBox.cacheStorageBox] {
+            let semaphore = DispatchSemaphore(value: 0)
+            let disposable = storageBox.get(ids: []).start(completed: { semaphore.signal() })
+            let _ = semaphore.wait(timeout: .now() + 10.0)
+            disposable.dispose()
+        }
         mediaBox = nil
         try FileManager.default.removeItem(at: directory)
     }
