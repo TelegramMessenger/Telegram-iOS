@@ -5159,6 +5159,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             // files ride the `ChatInputContent` converters — the emoji files are required so a custom emoji
             // round-trips (the editor `Document` carries only fileIds; the file must be re-attached to render).
             let (seedDocument, seedMedia, seedEmojiFiles) = await documentMediaAndEmojiAsync(engine: self.context.engine, fromChatInputContent: textInputPanelNode.inputTextState.content)
+            let isSecretChat = self.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
             let editorScreen = RichTextAttachmentScreen(
                 context: self.context,
                 mode: .edit(initialDocument: seedDocument, media: seedMedia, emojiFiles: seedEmojiFiles),
@@ -5189,7 +5190,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                         }
                     })
                 },
-                sendContextActions: (self.chatPresentationInterfaceState.interfaceState.editMessage == nil ? self.chatLocation.peerId.flatMap { peerId in
+                sendContextActions: (!isSecretChat && self.chatPresentationInterfaceState.interfaceState.editMessage == nil ? self.chatLocation.peerId.flatMap { peerId in
                     return RichTextAttachmentScreenSendContextActions(
                         peerId: peerId,
                         send: { [weak self] document, media, emojiFiles, sendWithoutFormatting, mode, parameters in
@@ -5239,7 +5240,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                     )
                 } : nil),
                 preuploadPeerId: self.chatLocation.peerId,
-                presentAttachmentMenu: { [weak self] request, completion in
+                presentAttachmentMenu: isSecretChat ? nil : { [weak self] request, completion in
                     guard let self else {
                         return
                     }
@@ -5496,29 +5497,31 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             let effectiveInputText: NSAttributedString
             let composeContent = effectivePresentationInterfaceState.interfaceState.composeInputState.content
             let isNewMessage = effectivePresentationInterfaceState.interfaceState.editMessage == nil
-            let requiresPremiumRichContent = isNewMessage
-                && !self.context.isPremium
-                && !composeContent.isEmpty
-                && !composeContent.isEntityExpressible(options: [])
+            let isSecretChat = effectivePresentationInterfaceState.chatLocation.peerId?.namespace == Namespaces.Peer.SecretChat
+            let requiresRichContent = isNewMessage && !composeContent.isEmpty && !composeContent.isEntityExpressible(options: [])
             let peerSpecificEmojiPack = (self.controller?.contentData?.state.peerView?.cachedData as? CachedChannelData)?.emojiPack
 
-            if requiresPremiumRichContent && !sendWithoutFormatting {
+            if requiresRichContent && (isSecretChat || !self.context.isPremium) && !sendWithoutFormatting {
                 if let controller = self.controller {
                     let strings = controller.presentationData.strings
-                    controller.present(textAlertController(context: self.context, title: strings.RichText_RemoveFormattingTitle, text: strings.RichText_RemoveFormattingText, actions: [
-                        TextAlertAction(type: .defaultAction, title: strings.RichText_SubscribeToPremium, action: { [weak self] in
+                    var actions: [TextAlertAction] = []
+                    if !isSecretChat {
+                        actions.append(TextAlertAction(type: .defaultAction, title: strings.RichText_SubscribeToPremium, action: { [weak self] in
                             guard let self else {
                                 return
                             }
                             let premiumController = self.context.sharedContext.makePremiumIntroController(context: self.context, source: .richText, forceDark: false, dismissed: nil)
                             self.controller?.push(premiumController)
-                        }),
+                        }))
+                    }
+                    actions.append(contentsOf: [
                         TextAlertAction(type: .genericAction, title: strings.RichText_SendWithoutFormatting, action: { [weak self] in
                             self?.sendCurrentMessage(silentPosting: silentPosting, scheduleTime: scheduleTime, repeatPeriod: repeatPeriod, postpone: postpone, messageEffect: messageEffect, sendWithoutFormatting: true, completion: completion)
                         }),
-                        TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {
-                        })
-                    ], actionLayout: .vertical), in: .window(.root))
+                        TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {})
+                    ])
+                    let explanation = isSecretChat ? "Secret Chats can send text and inline formatting from this message." : strings.RichText_RemoveFormattingText //TODOLANG
+                    controller.present(textAlertController(context: self.context, title: strings.RichText_RemoveFormattingTitle, text: explanation, actions: actions, actionLayout: .vertical), in: .window(.root))
                 }
                 return
             }
@@ -5550,11 +5553,15 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 effectiveInputText = expandedInputStateAttributedString(effectivePresentationInterfaceState.interfaceState.composeInputState.inputText)
             }
 
+            if isSecretChat && sendWithoutFormatting && trimChatInputText(effectiveInputText).length == 0 {
+                return
+            }
+
             // Rich-message routing: new messages only (editMessage == nil), structural content the entity
             // set can't express (heading/list/table/media), and non-empty. Entity-expressible content
             // (text/quote/code/collapsed-quote/mention/date/custom-emoji-in-body) keeps the text+entities path.
             // `chatComposerSendRoute` (TextFormat), shared with the composer harness's send-path oracle.
-            let sendAsRichMessage = chatComposerSendRoute(
+            let sendAsRichMessage = !isSecretChat && chatComposerSendRoute(
                 content: composeContent,
                 isNewMessage: effectivePresentationInterfaceState.interfaceState.editMessage == nil,
                 sendWithoutFormatting: sendWithoutFormatting) == .rich

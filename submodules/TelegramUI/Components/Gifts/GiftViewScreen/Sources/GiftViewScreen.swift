@@ -6538,7 +6538,17 @@ private final class GiftViewSheetContentContainer: Component {
                 view.layer.transform = CATransform3DMakeScale(0.001, 0.001, 1.0)
                 self.addSubview(view)
             }
-            transition.setFrame(view: view, frame: frame)
+            // The view is scaled while it appears and disappears, and `frame` is undefined under a transform:
+            // setting it at scale 0.001 inflates the bounds 1000x and the content ends up off screen.
+            let bounds = CGRect(origin: .zero, size: frame.size)
+            let position = CGPoint(x: frame.midX, y: frame.midY)
+            if animateIn {
+                view.bounds = bounds
+                view.center = position
+            } else {
+                transition.setBounds(view: view, bounds: bounds)
+                transition.setPosition(view: view, position: position)
+            }
             transition.setAlpha(view: view, alpha: 1.0)
             transition.setScale(layer: view.layer, scale: 1.0)
         }

@@ -981,6 +981,24 @@ public extension TelegramEngine {
         }
         #endif
 
+        public struct TranscriptionModel: Equatable {
+            public let document: TelegramMediaFile
+            public let languages: [String]
+            public let version: Int32
+        }
+
+        public func getTranscriptionModels(version: Int32) -> Signal<[TranscriptionModel], MTRpcError> {
+            return self.account.network.request(Api.functions.messages.getTranscriptionModels(version: version), automaticFloodWait: false)
+            |> map { models in
+                return models.compactMap { model in
+                    guard case let .transcriptionModel(data) = model, let document = telegramMediaFileFromApiDocument(data.document, altDocuments: nil) else {
+                        return nil
+                    }
+                    return TranscriptionModel(document: document, languages: data.languages, version: data.version)
+                }
+            }
+        }
+
         public func transcribeAudio(messageId: MessageId) -> Signal<EngineAudioTranscriptionResult, NoError> {
             return _internal_transcribeAudio(postbox: self.account.postbox, network: self.account.network, messageId: messageId)
         }
