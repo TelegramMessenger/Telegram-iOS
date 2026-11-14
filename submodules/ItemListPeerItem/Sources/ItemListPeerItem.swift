@@ -1612,7 +1612,8 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                             content: verifiedIcon,
                             isVisibleForAnimations: strongSelf.visibilityStatus,
                             action: nil,
-                            emojiFileUpdated: nil
+                            emojiFileUpdated: nil,
+                            tintsColors: item.tintsText
                         )
                         strongSelf.verifiedIconComponent = verifiedIconComponent
                                                 
@@ -1664,7 +1665,8 @@ public class ItemListPeerItemNode: ItemListRevealOptionsItemNode, ItemListItemNo
                             particleColor: credibilityParticleColor,
                             isVisibleForAnimations: strongSelf.visibilityStatus,
                             action: nil,
-                            emojiFileUpdated: nil
+                            emojiFileUpdated: nil,
+                            tintsColors: item.tintsText
                         )
                         strongSelf.credibilityIconComponent = credibilityIconComponent
                         let iconSize = credibilityIconView.update(
