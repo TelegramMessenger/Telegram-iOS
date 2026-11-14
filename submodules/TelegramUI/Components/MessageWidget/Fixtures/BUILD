@@ -5,7 +5,10 @@ filegroup(
     name = "WidgetFixtures",
     testonly = True,
     srcs = glob(["*.html"]),
-    visibility = ["//submodules/TelegramUI/Components/MessageWidget:__subpackages__"],
+    visibility = [
+        "//submodules/TelegramUI/Components/MessageWidget:__subpackages__",
+        "//Tests/WidgetHarness:__pkg__",
+    ],
 )
 
 # Single files, so a cc_test can name one in `$(location …)` and derive the directory from it.

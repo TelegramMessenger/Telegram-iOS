@@ -152,6 +152,24 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+# The layer-tree codec (the Enhanced Security extension's M3): its own target, a few seconds, apart from
+# WidgetRuntimeTests' minutes.
+cc_test(
+    name = "WidgetRuntimeCodecTests",
+    srcs = [
+        "Tests/FakeRenderHost.cpp",
+        "Tests/FakeRenderHost.h",
+        "Tests/LayerTreeCodecLimitsTests.cpp",
+        "Tests/LayerTreeCodecTests.cpp",
+        "Tests/TreeEquality.h",
+    ],
+    copts = WR_COPTS,
+    deps = [
+        ":WidgetRuntime",
+        ":WidgetRuntimeTestSupport",
+    ],
+)
+
 cc_test(
     name = "WidgetRuntimeTests",
     # About 250 s on an idle machine (the randomized oracles), past the default 300 s timeout under load.
@@ -172,6 +190,10 @@ cc_test(
         "Tests/URLDataTests.cpp",
         "Tests/IntlCasesTests.cpp",
         "Tests/BidiTests.cpp",
+        "Tests/LayerTreeCodecLimitsTests.cpp",
+        "Tests/LayerTreeCodecTests.cpp",
+        "Tests/CorpusCodecTests.cpp",
+        "Tests/CodecFuzzTests.cpp",
     ]) + [
         "Tests/DOMHarness.cpp",
         "Tests/DOMHarness.h",
@@ -458,6 +480,72 @@ cc_test(
         "Tests/RenderHarness.h",
         "Tests/VirtualTime.cpp",
         "Tests/VirtualTime.h",
+    ],
+    copts = WR_COPTS,
+    data = [
+        "//third-party/widget-sandbox:CorpusFiles",
+        "//submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures",
+    ],
+    env = {
+        "WR_CORPUS_FILES": "$(locations //third-party/widget-sandbox:CorpusFiles)",
+        "WR_FIXTURES": "$(locations //submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures)",
+    },
+    deps = [
+        ":WidgetRuntime",
+        ":WidgetRuntimeTestSupport",
+    ],
+)
+
+# Every corpus document's and client fixture's publishes round-trip through the layer-tree codec.
+cc_test(
+    name = "WidgetRuntimeCorpusCodecTests",
+    size = "large",
+    srcs = [
+        "Tests/DOMHarness.cpp",
+        "Tests/DOMHarness.h",
+        "Tests/FakeRenderHost.cpp",
+        "Tests/FakeRenderHost.h",
+        "Tests/HostHarness.cpp",
+        "Tests/HostHarness.h",
+        "Tests/RenderHarness.cpp",
+        "Tests/RenderHarness.h",
+        "Tests/TreeEquality.h",
+        "Tests/VirtualTime.cpp",
+        "Tests/VirtualTime.h",
+        "Tests/CorpusCodecTests.cpp",
+    ],
+    copts = WR_COPTS,
+    data = [
+        "//third-party/widget-sandbox:CorpusFiles",
+        "//submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures",
+    ],
+    env = {
+        "WR_CORPUS_FILES": "$(locations //third-party/widget-sandbox:CorpusFiles)",
+        "WR_FIXTURES": "$(locations //submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures)",
+    },
+    deps = [
+        ":WidgetRuntime",
+        ":WidgetRuntimeTestSupport",
+    ],
+)
+
+# The layer-tree decoder, fuzzed: run it with the sanitizer flags its source's header gives.
+cc_test(
+    name = "WidgetRuntimeCodecFuzzTests",
+    size = "large",
+    srcs = [
+        "Tests/DOMHarness.cpp",
+        "Tests/DOMHarness.h",
+        "Tests/FakeRenderHost.cpp",
+        "Tests/FakeRenderHost.h",
+        "Tests/HostHarness.cpp",
+        "Tests/HostHarness.h",
+        "Tests/RenderHarness.cpp",
+        "Tests/RenderHarness.h",
+        "Tests/TreeEquality.h",
+        "Tests/VirtualTime.cpp",
+        "Tests/VirtualTime.h",
+        "Tests/CodecFuzzTests.cpp",
     ],
     copts = WR_COPTS,
     data = [

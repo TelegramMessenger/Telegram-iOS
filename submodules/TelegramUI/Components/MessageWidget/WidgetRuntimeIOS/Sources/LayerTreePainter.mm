@@ -14,6 +14,12 @@ namespace {
 
 constexpr size_t kMaxSide = 4096;
 
+// Transparency layers open at once (Groups below opacity 1, each a CGContextBeginTransparencyLayer the size of its clip):
+// deeper Groups paint without a layer of their own, at full opacity, or not at all at opacity 0. 16 is the runtime's
+// heavy boxes, so no HTML tree it lets draw its effects nests more; an SVG's shapes count nothing there, and each level
+// inside an <svg> composites the SVG's whole raster (240 nested `<g opacity>` took 4.1 s a tile). The corpus nests 2.
+constexpr int kMaxTransparencyLayers = 16;
+
 CGContextRef createBitmap(size_t width, size_t height) {
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(nullptr, width, height, 8, 0, space,
@@ -32,43 +38,68 @@ public:
 
     bool stopped() const { return m_stopped; }
 
+    // Paints `layer`'s entries. Root, Group and (without effects) Filter layers are entered on an explicit stack, so that
+    // nesting costs no stack per level: a decoded tree can nest 1,024 layers, and a tile is painted on a 512 KB pool
+    // thread, where 576 B a level of recursion ran out (M3b). A filter drawn with its effects and an Isolated layer paint
+    // their contents inside the container's callback, each a walk of its own; the decoder bounds how deep those nest
+    // (CodecLimits::heavy, isolatedDepth). A stop (`stopAt`) ends every open group on the way out, innermost first.
     void layer(const Layer& layer, CGContextRef ctx) {
-        for (const auto& entry : layer.entries) {
-            if (m_stopped) {
-                return;
+        struct Frame {
+            const Layer* layer;
+            size_t next;
+            bool endsGroup;
+            bool transparent = false;   // it opened one of the kMaxTransparencyLayers
+        };
+        const litehtml::uint_ptr hdc = reinterpret_cast<litehtml::uint_ptr>(ctx);
+        std::vector<Frame> stack{{&layer, 0, false}};
+        while (!stack.empty()) {
+            Frame& frame = stack.back();
+            if (m_stopped || frame.next == frame.layer->entries.size()) {
+                if (frame.endsGroup) {
+                    m_container.end_group(hdc);
+                }
+                if (frame.transparent) {
+                    m_transparencyLayers--;
+                }
+                stack.pop_back();
+                continue;
             }
+            const auto& entry = frame.layer->entries[frame.next++];
             if (const PaintItem* item = std::get_if<PaintItem>(&entry)) {
                 this->item(*item, ctx);
                 continue;
             }
+            // `frame` is not used past here: a push invalidates it.
             const Layer& child = *std::get<std::unique_ptr<Layer>>(entry);
-            const litehtml::uint_ptr hdc = reinterpret_cast<litehtml::uint_ptr>(ctx);
             switch (child.kind) {
             case Layer::Kind::Root:
-                this->layer(child, ctx);
+                stack.push_back({&child, 0, false});
                 break;
-            case Layer::Kind::Group:
-                if (!m_effects) {
-                    // Without effects (widget-sandbox v0.6.0's paint limit): no transparency. A box at opacity 0 stays
-                    // invisible, as upstream makes it `visibility: hidden`.
+            case Layer::Kind::Group: {
+                const bool transparent = child.group.opacity < 1;
+                if (!m_effects || (transparent && m_transparencyLayers >= kMaxTransparencyLayers)) {
+                    // Without effects (widget-sandbox v0.6.0's paint limit), or past the transparency layers open at
+                    // once: no transparency. A box at opacity 0 stays invisible, as upstream makes it `visibility: hidden`.
                     if (child.group.opacity <= 0) {
                         break;
                     }
                     litehtml::paint_group opaque = child.group;
                     opaque.opacity = 1;
                     m_container.begin_group(hdc, opaque);
-                    this->layer(child, ctx);
-                    m_container.end_group(hdc);
+                    stack.push_back({&child, 0, true, false});
                     break;
                 }
                 m_container.begin_group(hdc, child.group);
-                this->layer(child, ctx);
-                m_container.end_group(hdc);
+                if (transparent) {
+                    m_transparencyLayers++;
+                }
+                stack.push_back({&child, 0, true, transparent});
                 break;
+            }
             case Layer::Kind::Filter: {
                 if (!m_effects) {
                     // Without effects: the contents unfiltered.
-                    this->layer(child, ctx);
+                    stack.push_back({&child, 0, false});
                     break;
                 }
                 // The filter's bitmap spans what litehtml's ink hands LHDocument's draw_filtered: the contents grown by
@@ -213,21 +244,30 @@ private:
     const PaintItem* m_stopAt;
     const bool m_effects;
     bool m_stopped = false;
+    /// Transparency layers open now, across the callbacks' walks too (they share this Walk).
+    int m_transparencyLayers = 0;
 };
 
 void paintWith(const LayerTree& tree, CGContextRef context, const PaintItem* stopAt, int depth, LHEffectStore* effects,
                bool drawsEffects);
 
-// The tree's backdrops in paint order.
+// The tree's backdrops in paint order, on an explicit stack (a tree nests up to 1,024 layers).
 void collectBackdrops(const Layer& layer, std::vector<const void*>& owners) {
-    for (const auto& entry : layer.entries) {
+    std::vector<std::pair<const Layer*, size_t>> stack{{&layer, 0}};
+    while (!stack.empty()) {
+        auto& [current, next] = stack.back();
+        if (next == current->entries.size()) {
+            stack.pop_back();
+            continue;
+        }
+        const auto& entry = current->entries[next++];
         if (const PaintItem* item = std::get_if<PaintItem>(&entry)) {
             if (item->kind == PaintItem::Kind::Backdrop) {
                 owners.push_back(item);
             }
             continue;
         }
-        collectBackdrops(*std::get<std::unique_ptr<Layer>>(entry), owners);
+        stack.push_back({std::get<std::unique_ptr<Layer>>(entry).get(), 0});
     }
 }
 

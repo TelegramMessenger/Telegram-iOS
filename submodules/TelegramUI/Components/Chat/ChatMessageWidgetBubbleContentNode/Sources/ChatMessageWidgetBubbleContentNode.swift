@@ -23,7 +23,7 @@ import UndoUI
 /// default since 2026-10-22, when the debug flag went). Off, a widget message shows as unsupported media with its
 /// caption.
 public func chatMessageWidgetRenderingEnabled() -> Bool {
-    return !MessageWidgetKillSwitch.isEngaged
+    return MessageWidgetAvailability.renderingEnabled
 }
 
 /// One subscription for the whole process, started by the first pass that lays a widget out (on main): every widget
@@ -93,6 +93,8 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
     private var timeCorner: CGRect?
     /// What `chatMessageWidgetRenderingEnabled` answered in the last applied layout; nil before the first.
     private var laidOutEnabled: Bool?
+    /// Where the last main-thread pass's widget ran (`MessageWidgetIsolation.placement`).
+    private var laidOutPlacement: MessageWidgetIsolation.Placement?
     /// Whether the last applied layout passed the wallet in the widget's context (widget-sandbox v0.5.0); nil before it.
     private var laidOutWallet: Bool?
     /// What the last applied layout showed, for the resize anchor of the next height change (`resizeAnchor`), and the
@@ -168,8 +170,9 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
             guard let self, let item = self.item, let laidOutEnabled = self.laidOutEnabled else {
                 return
             }
-            // widget-sandbox v0.5.0: the wallet set up or removed changes the context, which re-boots the widget with it.
-            if chatMessageWidgetRenderingEnabled() != laidOutEnabled || (self.laidOutWallet.map { $0 != MessageWidgetWalletAvailability.isReady(accountId: item.context.account.peerId.id._internalGetInt64Value()) } ?? false) {
+            // widget-sandbox v0.5.0: the wallet set up or removed changes the context, which re-boots the widget with it; the
+            // isolation switch moving the widget between the app and the runtime extension re-boots it there (M7).
+            if chatMessageWidgetRenderingEnabled() != laidOutEnabled || (self.laidOutWallet.map { $0 != MessageWidgetWalletAvailability.isReady(accountId: item.context.account.peerId.id._internalGetInt64Value()) } ?? false) || (self.laidOutPlacement.map { $0 != MessageWidgetIsolation.placement } ?? false) {
                 item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
             }
         })
@@ -335,6 +338,7 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
             let source = widget?.html() ?? ""
             // Whether the widget may run at all: the client's flag, and a payload that decodes to some HTML.
             let enabled = chatMessageWidgetRenderingEnabled()
+            let placement = MessageWidgetIsolation.placement
             let renderable = enabled && !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let heightKey = AnyHashable(item.message.stableId)
             // A standalone preview of a message not sent yet (a Mini App's Share Message sheet): the widget runs as an
@@ -610,6 +614,10 @@ public final class ChatMessageWidgetBubbleContentNode: ChatMessageBubbleContentN
                         self.item = item
                         self.updatePublicDataPolling()
                         self.laidOutEnabled = enabled
+                        if isMainThreadPass {
+                            // Only a main-thread pass makes widgets: an off-main one would record a placement no widget runs under.
+                            self.laidOutPlacement = placement
+                        }
                         // The pill's own box (its margins on both sides) within the widget: the box the widget is told, when the
                         // widget fills the bubble; in a wider bubble only the part of the widget the pill is near.
                         self.timeCorner = statusApply == nil ? nil : statusFrame.insetBy(dx: -marginRight, dy: -marginBottom).intersection(widgetFrame)

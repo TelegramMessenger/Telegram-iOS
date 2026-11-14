@@ -27,6 +27,8 @@ BINARY_PATTERNS = (
     re.compile(r'^Payload/[^/]+\.app/([^/.]+)$'),
     re.compile(r'^Payload/[^/]+\.app/Frameworks/([^/]+)\.framework/\1$'),
     re.compile(r'^Payload/[^/]+\.app/PlugIns/([^/]+)\.appex/\1$'),
+    # ExtensionKit extensions (the message widget runtime) live in Extensions/.
+    re.compile(r'^Payload/[^/]+\.app/Extensions/([^/]+)\.appex/\1$'),
 )
 
 IMPORT_LINE = re.compile(r'^\s*0x[0-9A-Fa-f]+\s+_?(\S+?)(?:\s+\[[^\]]*\])*\s+\(from libicucore\)\s*$')

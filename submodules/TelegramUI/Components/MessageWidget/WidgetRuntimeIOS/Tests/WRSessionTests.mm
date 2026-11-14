@@ -806,6 +806,52 @@ static WRSelectableText* selectable(WRSession* session, NSString* body) {
     XCTAssertEqualObjects([session evaluateForTesting:@"String(s)"], @"44999850000");
 }
 
+// M8: a widget in the runtime extension holds a share of its 35 MiB: canvases of 777,600 pixels together (1080×720,
+// a full-width 240 pt canvas at 3x) and 4 MiB of decoded images, where the app allows 2048² and 24 MiB. A canvas past
+// its share stops the widget as the strict canvas limit does; an image past it is not decoded.
+- (WRSession*)sessionWithPolicy:(WRLimitPolicy)policy {
+    return [[WRSession alloc] initWithWidth:300 dark:NO themeParams:@{} buttonTokens:@{} textTokens:@{} scale:2
+                                   delegate:[WRRecordingDelegate new] policy:policy];
+}
+
+- (void)testAnExtensionWidgetsCanvasesStopPastTheirShare {
+    NSString* (^canvas)(int, int) = ^NSString*(int width, int height) {
+        return [NSString stringWithFormat:@"<!doctype html><html><body style=\"margin:0\"><canvas id=c width=%d height=%d></canvas>"
+                                           "<script>document.getElementById('c').getContext('2d').fillRect(0, 0, 10, 10);</script></body></html>",
+                                           width, height];
+    };
+    WRSession* within = [self sessionWithPolicy:WRLimitPolicyExtension];
+    XCTAssertTrue([within bootWithSource:canvas(1080, 720)]);
+    XCTAssertEqual(within.stopReason, WRStopReasonNone);
+    WRSession* past = [self sessionWithPolicy:WRLimitPolicyExtension];
+    XCTAssertFalse([past bootWithSource:canvas(1100, 720)], @"stopped in its boot");
+    XCTAssertEqual(past.stopReason, WRStopReasonLimit);
+    XCTAssertEqualObjects(past.stopDetail, @"Canvas limit exceeded: canvases of 792000 pixels together (max 777600)");
+    WRSession* inTheApp = [self sessionWithPolicy:WRLimitPolicyStrict];
+    XCTAssertTrue([inTheApp bootWithSource:canvas(1100, 720)]);
+    XCTAssertEqual(inTheApp.stopReason, WRStopReasonNone);
+}
+
+- (void)testAnExtensionWidgetsImagesStayWithinTheirShare {
+    // Five 512² images, 1 MiB each decoded (a 512² PNG stays within the 8,192-unit attribute): within the app's 24 MiB;
+    // in the extension the fifth passes the 4 MiB share.
+    NSMutableString* images = [NSMutableString string];
+    for (int n = 0; n < 5; n++) {
+        [images appendFormat:@"<img src=\"%@\" style=\"position:absolute;left:%dpx;top:0;width:50px;height:50px\">",
+                             solidPngURL(512, uint8_t(100 + 20 * n)), 50 * n];
+    }
+    NSString* source = [NSString stringWithFormat:@"<!doctype html><html><body style=\"margin:0\">%@</body></html>", images];
+    WRSession* inTheApp = [self sessionWithPolicy:WRLimitPolicyStrict];
+    XCTAssertTrue([inTheApp bootWithSource:source], @"%@", inTheApp.stopDetail);
+    XCTAssertEqualWithAccuracy(colourAt([inTheApp tree], 25, 25)[0], 100, 2);
+    XCTAssertEqualWithAccuracy(colourAt([inTheApp tree], 225, 25)[0], 180, 2);
+    WRSession* inTheExtension = [self sessionWithPolicy:WRLimitPolicyExtension];
+    XCTAssertTrue([inTheExtension bootWithSource:source], @"%@", inTheExtension.stopDetail);
+    XCTAssertEqualWithAccuracy(colourAt([inTheExtension tree], 25, 25)[0], 100, 2, @"the first fits its share");
+    XCTAssertEqualWithAccuracy(colourAt([inTheExtension tree], 175, 25)[0], 160, 2, @"the fourth fills it");
+    XCTAssertNotEqualWithAccuracy(colourAt([inTheExtension tree], 225, 25)[0], 180, 2, @"the fifth does not fit");
+}
+
 /// The container's caches follow the document at every flush (Step 4d of the incremental render): an <img> whose source
 /// takes 200 different 512×512 PNGs, a flush each, keeps alive no more decoded pixels than it shows, so the last still
 /// decodes within the session's 24 MiB: it is drawn, and no load is refused.

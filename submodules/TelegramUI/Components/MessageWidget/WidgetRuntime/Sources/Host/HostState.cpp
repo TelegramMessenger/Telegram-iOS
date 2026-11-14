@@ -35,6 +35,11 @@ Window& globalWindow(JSContext* ctx) {
 
 } // namespace
 
+void HostState::rebaseTimeOriginForTesting() {
+    m_timeOrigin = Runtime::from(m_ctx).host().monotonicNow();
+    m_wallTimeOrigin = Runtime::from(m_ctx).host().wallClockNow();
+}
+
 HostState::HostState(JSContext* ctx)
     : m_ctx(ctx), m_window(&globalWindow(ctx)), m_timeOrigin(Runtime::from(ctx).host().monotonicNow()),
       m_wallTimeOrigin(Runtime::from(ctx).host().wallClockNow()), m_loop(ctx), m_eventHandlerAttributes(ctx) {

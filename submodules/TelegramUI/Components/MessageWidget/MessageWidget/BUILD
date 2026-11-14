@@ -7,7 +7,14 @@ swift_library(
     module_name = "MessageWidget",
     srcs = glob(["Sources/**/*.swift"]),
     copts = ["-warnings-as-errors"],
+    # The runtime extension's host (MessageWidgetExtensionHost) uses ExtensionFoundation and XPC's Swift overlay, which
+    # iOS 15 lacks: weak, so the app still launches there.
+    linkopts = ["-Wl,-weak_framework,ExtensionFoundation", "-Wl,-weak-lswiftXPC"],
     deps = [
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetExtensionProtocol",
+        # The core and its values (re-exported: MessageWidgetCoreExports.swift), shared with the runtime extension.
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetCoreKit",
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetCoreValues",
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetRendering",
         "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeIOS",
         # Intl's locale data: widget-sandbox's iOS glue answers the runtime's `intl` requests.
@@ -22,6 +29,9 @@ swift_library(
     srcs = glob(["Tests/**/*.swift"]),
     deps = [
         ":MessageWidget",
+        # The runtime extension's service in this process (ExtensionTestSupport.swift's in-memory channel).
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetExtensionProtocol",
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension:WidgetRuntimeExtensionLib",
         # InstanceTests reads the instance's renderer.
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetRendering",
         # SnapshotTests feeds the tree renderer a session's trees.
@@ -53,10 +63,13 @@ ios_unit_test(
 swift_library(
     name = "MessageWidgetCorpusTestsLib",
     testonly = True,
-    srcs = glob(["CorpusTests/*.swift"]) + ["Tests/TestSupport.swift", "Tests/WidgetCorpus.swift"],
+    srcs = glob(["CorpusTests/*.swift"]) + ["Tests/TestSupport.swift", "Tests/WidgetCorpus.swift", "Tests/ExtensionTestSupport.swift"],
     deps = [
         ":MessageWidget",
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetRendering",
+        # The transports' equality gate runs the runtime extension's service in this process.
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetExtensionProtocol",
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension:WidgetRuntimeExtensionLib",
     ],
 )
 

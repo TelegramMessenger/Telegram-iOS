@@ -28,6 +28,9 @@ typedef NS_ENUM(NSInteger, WRStopReason) {
 typedef NS_ENUM(NSInteger, WRLimitPolicy) {
     WRLimitPolicyStrict,
     WRLimitPolicyCompat,
+    /// Strict, with a widget's share of the runtime extension's memory: canvases of 777,600 pixels together, 4 MiB of
+    /// decoded images (`wr::Limits::extensionShare`).
+    WRLimitPolicyExtension,
 };
 
 typedef NS_ENUM(NSInteger, WRStepResult) {
@@ -120,6 +123,12 @@ typedef NS_ENUM(NSInteger, WRRequestFailure) {
 /// NO once the widget stopped at widget-sandbox v0.6.0's paint limit: the tree then draws without transparency, filters,
 /// backdrop filters or blurred box shadows (a box at opacity 0 not at all), so its frozen frame costs nothing extra.
 @property (nonatomic, readonly) BOOL drawsEffects;
+/// The paint limit stopped the widget: from now on the tree draws without its effects (`drawsEffects` NO). The session
+/// does it to its last tree; the app does it to a decoded tree when the runtime extension says so.
+- (void)dropEffects;
+/// The layer tree's text dump (`LayerTree::dump`): the runtime extension's self-test compares two trees by it. Empty if
+/// the dump throws.
+@property (nonatomic, readonly, copy) NSString *dump;
 /// The tree's `rect` (CSS px) painted at `scale`: a premultiplied BGRA image of ceil(size × scale) pixels, at most
 /// 4096 a side; nil past that or for an empty rect. The tiles of one draw pass one `effects`.
 - (nullable CGImageRef)copyImageOfRect:(CGRect)rect scale:(CGFloat)scale effects:(nullable WREffectStore *)effects CF_RETURNS_RETAINED;
@@ -172,6 +181,30 @@ typedef struct {
 @end
 
 /// What the stress kit's runner reads of a session (widget-sandbox v0.3.0, packages/stress): statistics, never a decision.
+/// A publish the app decoded (WRTreeDecoder).
+@interface WRDecodedPublish : NSObject
+/// nil: unchanged since the last message.
+@property (nonatomic, readonly, nullable) WRTree *tree;
+/// nil: everything changed.
+@property (nonatomic, readonly, nullable) NSArray<NSValue *> *changedRects;
+@property (nonatomic, readonly) CGSize contentSize;
+/// The new pixels the message brought.
+@property (nonatomic, readonly) NSUInteger pixelBytes;
+/// Whether the widget's tree, this one or the one held when this is unchanged, draws its effects: NO once the paint
+/// limit stopped it, which can come without a new tree, and with `overPaintLimit`.
+@property (nonatomic, readonly) BOOL drawsEffects;
+/// A tree of this widget passed the paint limit the app applies again (twice the runtime's: 32 heavy boxes, 4 backdrops),
+/// this message's or an earlier one's: the tree draws without effects, and the widget is to be stopped as the runtime
+/// stops its own.
+@property (nonatomic, readonly) BOOL overPaintLimit;
+@end
+
+/// The layer-tree codec, the app's half: one per widget, with a CoreText host of its own that makes the fonts again from
+/// their descriptions and the images from their pixels. A message that breaks the format or a limit is refused whole.
+@interface WRTreeDecoder : NSObject
+- (nullable WRDecodedPublish *)decode:(NSData *)data error:(NSError **)error;
+@end
+
 @interface WRSessionStats : NSObject
 /// widget-sandbox's operations since the runtime began, and the largest batch (Limits::opsPerBatch's count).
 @property (nonatomic, readonly) uint64_t totalOps;
@@ -262,8 +295,24 @@ typedef struct {
 /// task, and past its slice whichever core task drains next. The core exempts them from demotion for their first two
 /// slices of CPU in all (`MessageWidgetCore.bootDemotionExemptionSlices`), the boot task's own included.
 @property (nonatomic, readonly) double bootCpuMilliseconds;
+/// The runtime extension's self-test only, before the boot: the page's clock (`Date`) reads `epochMs` and `Math.random`
+/// starts from `seed`, so two boots of one document publish the same tree.
+- (void)pinClockForSelfTest:(double)epochMs seed:(uint64_t)seed;
+/// Tests only: the monotonic clock in milliseconds (timers, performance.now), so that two sessions run in step on one
+/// virtual clock (the transports' equality gate).
+- (void)setMonotonicClockForTesting:(double (^)(void))now;
 /// Tests only, between steps: the session's CPU and wall clocks (milliseconds) from now on; the thread's otherwise.
 - (void)setCpuClockForTesting:(double (^)(void))cpu wall:(double (^)(void))wall;
+/// Empties the renderer's process-wide caches (fonts no session holds, the text line and width caches): the runtime
+/// extension calls it when a close leaves its footprint high, since nothing else empties them there (twidget edit 207).
++ (void)purgeSharedCaches;
+/// Tests only: the fonts the renderer's process-wide cache holds.
++ (NSUInteger)sharedCachedFontCount;
+/// The runtime extension's limits: the uptime clock as the CPU clock too (the thread's CPU clock reads 0 there on a
+/// device), so every slice, quota and window is wall time. Before the boot.
+- (void)useUptimeClockForCpu;
+/// Whether the session's limits run on the uptime clock (`useUptimeClockForCpu`, and no test clock since).
+@property (nonatomic, readonly) BOOL usesUptimeClockForCpu;
 
 /// A width or theme change rebuilds and flushes now; a theme change also queues the TelegramWidget.onTheme callbacks.
 - (void)setWidth:(CGFloat)width;
@@ -333,6 +382,14 @@ typedef struct {
 /// layout width and the document's height, or the content where it is larger); nil when everything did (the first
 /// publish, a size change).
 - (nullable NSArray<NSValue *> *)changedRects;
+/// The layer-tree codec (WidgetRuntime's LayerTreeCodec.h), the runtime extension's half: what changed since the last
+/// call as bytes the app's WRTreeDecoder takes. The tree (or "unchanged" when it is the one sent last), the changed rects
+/// (which this takes, as `changedRects` does) and the content size. nil, with `error`, when the tree passes a codec
+/// limit: it is not sent.
+- (nullable NSData *)encodePublish:(NSError **)error;
+/// `encodePublish:` with the changed rects a caller already took from `changedRects` (nil: everything), which the
+/// runtime extension's core reads once for its own renderer.
+- (nullable NSData *)encodePublishWithChangedRects:(nullable NSArray<NSValue *> *)rects error:(NSError **)error;
 /// Drops the runtime. Trees already handed out stay valid.
 - (void)teardown;
 /// The selectable text of the current layout (sdk-v1 §5.10): no script runs, nothing is flushed, and nothing the widget

@@ -58,7 +58,9 @@ load(
     "telegram_team_id",
     "telegram_enable_icloud",
     "telegram_enable_siri",
+    "telegram_has_widget_runtime_extension",
 )
+load("//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension:extension.bzl", "widget_runtime_extension")
 
 load("@build_bazel_rules_apple//apple:resources.bzl",
     "swift_intent_library",
@@ -871,6 +873,72 @@ ios_framework(
 )
 
 plist_fragment(
+    name = "WidgetRuntimeFrameworkInfoPlist",
+    extension = "plist",
+    template =
+    """
+    <key>CFBundleIdentifier</key>
+    <string>{telegram_bundle_id}.WidgetRuntimeFramework</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleName</key>
+    <string>WidgetRuntimeFramework</string>
+    <key>CFBundlePackageType</key>
+    <string>FMWK</string>
+    """.format(
+        telegram_bundle_id = telegram_bundle_id,
+    )
+)
+
+# WidgetRuntimeFramework exports only what TelegramUI uses (the in-app widgets), plus the runtime extension's two
+# modules below. See framework_exported_symbols.bzl.
+framework_exported_symbols(
+    name = "WidgetRuntimeFrameworkExportedSymbols",
+    framework_deps = [
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension:WidgetRuntimeExtensionLib",
+    ],
+    provided_by_frameworks = [],
+    clients = [
+        "//submodules/TelegramUI:TelegramUI",
+    ],
+)
+
+# The message widget runtime: QuickJS, the DOM, litehtml and the renderer (all of WidgetRuntimeExtensionLib's closure,
+# which only widget code uses). One copy for the app's widgets (through TelegramUIFramework) and for the runtime
+# extension, which links nothing else of Telegram: TelegramUIFramework's data alone would take ~7 MB of the extension's
+# ~35 MB memory limit.
+ios_framework(
+    name = "WidgetRuntimeFramework",
+    # Not `.WidgetRuntime`: that is the extension's bundle ID.
+    bundle_id = "{telegram_bundle_id}.WidgetRuntimeFramework".format(
+        telegram_bundle_id = telegram_bundle_id,
+    ),
+    families = [
+        "iphone",
+        "ipad",
+    ],
+    infoplists = [
+        ":WidgetRuntimeFrameworkInfoPlist",
+        ":BuildNumberInfoPlist",
+        ":VersionInfoPlist",
+        ":RequiredDeviceCapabilitiesPlist",
+    ],
+    minimum_os_version = minimum_os_version,
+    extension_safe = True,
+    ipa_post_processor = strip_framework,
+    # Release only: debug keeps every symbol exported (debugger, faster edit-build cycle).
+    exported_symbols_lists = select({
+        ":debug": [],
+        # The runtime extension's entry point needs iOS 26 and cannot be a client above (clients compile for the app's
+        # iOS 15): the two modules it calls are exported whole.
+        "//conditions:default": [":WidgetRuntimeFrameworkExportedSymbols", "WidgetRuntimeExtensionExportedSymbols.txt"],
+    }),
+    deps = [
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension:WidgetRuntimeExtensionLib",
+    ],
+)
+
+plist_fragment(
     name = "AsyncDisplayKitInfoPlist",
     extension = "plist",
     template =
@@ -979,6 +1047,7 @@ framework_exported_symbols(
         "//submodules/SSignalKit/SwiftSignalKit:SwiftSignalKit",
         "//submodules/Postbox:Postbox",
         "//submodules/TelegramCore:TelegramCore",
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension:WidgetRuntimeExtensionLib",
     ],
     clients = [
         ":Main",
@@ -1013,6 +1082,7 @@ ios_framework(
         ":SwiftSignalKitFramework",
         ":PostboxFramework",
         ":TelegramCoreFramework",
+        ":WidgetRuntimeFramework",
     ],
     minimum_os_version = minimum_os_version,
     extension_safe = True,
@@ -1941,6 +2011,23 @@ apple_prebuilt_watchos_application(
     tags = ["manual"],
 )
 
+# The message widget runtime extension (Enhanced Security; docs/superpowers/specs/2026-11-12-message-widgets-enhanced-
+# security-extension-design.md). Embedded only when the build configuration has its profile
+# (`telegram_has_widget_runtime_extension`, Make.py); widgets run in the app either way until the server's switch.
+widget_runtime_extension(
+    name = "WidgetRuntimeExtension",
+    host_bundle_id = telegram_bundle_id,
+    host_executable = "Telegram",
+    version_infoplists = [":VersionInfoPlist", ":BuildNumberInfoPlist"],
+    # The runtime comes from its framework, as the app's does: only the entry point is the extension's own.
+    frameworks = [":WidgetRuntimeFramework"],
+    tags = ["manual"],
+    provisioning_profile = select({
+        ":disableProvisioningProfilesSetting": None,
+        "//conditions:default": "@build_configuration//provisioning:WidgetRuntime.mobileprovision",
+    }) if telegram_has_widget_runtime_extension else None,
+)
+
 ios_application(
     name = "Telegram",
     bundle_id = "{telegram_bundle_id}".format(
@@ -1967,12 +2054,13 @@ ios_application(
     resources = [
         ":LaunchScreen",
         #":DefaultAppIcon",
-    ],
+    ] + ([":WidgetRuntimeExtension_ExtensionPoint"] if telegram_has_widget_runtime_extension else []),
     frameworks = [
         ":MtProtoKitFramework",
         ":SwiftSignalKitFramework",
         ":PostboxFramework",
         ":TelegramCoreFramework",
+        ":WidgetRuntimeFramework",
         ":TelegramUIFramework",
     ],
     strings = [
@@ -1987,7 +2075,7 @@ ios_application(
             ":IntentsExtension",
             ":WidgetExtension",
             ":BroadcastUploadExtension",
-        ],
+        ] + ([":WidgetRuntimeExtension"] if telegram_has_widget_runtime_extension else []),
     }),
     # Embed the in-repo tgwatch watch app (Telegram/WatchApp) under Watch/ only when
     # --//Telegram:embedWatchApp is set (Make.py sets it for device configs when

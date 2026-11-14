@@ -146,6 +146,71 @@ class RegistryTests: MessageWidgetTestCase {
         return (registry.view(path: path, source: source) as? MessageWidgetView)?.instance
     }
 
+    // MARK: M7: the isolation switch
+
+    private func pass(_ registry: MessageWidgetRegistry, _ source: String) -> CGSize? {
+        registry.beginPass(ownerId: 1, theme: .light)
+        let size = registry.size(path: [], source: source, width: 300.0)
+        registry.endPass()
+        return size
+    }
+
+    private func resetIsolation() {
+        MessageWidgetIsolation.serverMode = .off
+        MessageWidgetIsolation.channelForTesting = nil
+    }
+
+    /// A change of placement boots a running widget again once, under the new one, and ends the old one; passes under
+    /// the same placement keep it (master Review Focus 3).
+    func testAChangeOfPlacementBootsTheWidgetAgainOnce() throws {
+        MessageWidgetIsolation.channelForTesting = InMemoryWidgetExtensionChannel()
+        defer {
+            self.resetIsolation()
+        }
+        let registry = self.makeRegistry()
+        let source = "<!doctype html><p>x</p>"
+        XCTAssertNotNil(self.pass(registry, source))
+        let inApp = try XCTUnwrap(self.instance(in: registry, path: [], source: source))
+        XCTAssertFalse(inApp.runsInExtensionForTesting)
+        MessageWidgetIsolation.serverMode = .isolate
+        XCTAssertNotNil(self.pass(registry, source))
+        let isolated = try XCTUnwrap(self.instance(in: registry, path: [], source: source))
+        XCTAssertTrue(isolated.runsInExtensionForTesting)
+        XCTAssertTrue(inApp.isDestroyedForTesting, "the old one ended")
+        XCTAssertNotNil(self.pass(registry, source))
+        XCTAssertTrue(self.instance(in: registry, path: [], source: source) === isolated, "once")
+        MessageWidgetIsolation.serverMode = .off
+        XCTAssertNotNil(self.pass(registry, source))
+        XCTAssertFalse(try XCTUnwrap(self.instance(in: registry, path: [], source: source)).runsInExtensionForTesting)
+        XCTAssertTrue(isolated.isDestroyedForTesting)
+        registry.destroyAll()
+    }
+
+    /// No fallback while isolation is on: an extension that cannot be reached gives the widget the pill, and no widget is
+    /// made in the app instead.
+    func testUnderIsolationAnUnreachableExtensionIsThePill() {
+        let channel = InMemoryWidgetExtensionChannel()
+        channel.rewrite = { _, _ in .failure(.unavailable) }
+        MessageWidgetIsolation.channelForTesting = channel
+        MessageWidgetIsolation.serverMode = .isolate
+        defer {
+            self.resetIsolation()
+        }
+        var made: [MessageWidgetInstance] = []
+        let pool = self.pool!, turn = self.turn!
+        let registry = MessageWidgetRegistry(factory: { source, theme, label, max, locale, storage, context, state, _ in
+            let instance = MessageWidgetInstance(source: source, theme: theme, stoppedLabel: label, maxMessageLength: max, locale: locale, storage: storage, context: context, state: state, pool: pool, waitPolicy: .unbounded, turn: turn, scale: 1.0)
+            instance.map { made.append($0) }
+            return instance
+        })
+        let source = "<!doctype html><p>x</p>"
+        XCTAssertNil(self.pass(registry, source), "the pill")
+        XCTAssertNil(self.pass(registry, source))
+        XCTAssertEqual(made.count, 1, "never made again, in the app or anywhere")
+        XCTAssertTrue(made.first?.runsInExtensionForTesting ?? false)
+        registry.destroyAll()
+    }
+
     /// A widget bubble in auto height uses the height the widget reported, and the placeholder until it has (widget-sandbox
     /// v0.1.0, integration.md "Bubble sizing"): the registry tells the two apart.
     func testTheReportedHeightIsNilUntilTheWidgetRenders() {

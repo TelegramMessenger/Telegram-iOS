@@ -116,7 +116,20 @@ private final class DeviceSpecificContactImportContexts {
     }
 }
 
+/// One account's widget switches from its app configuration (read once per configuration: `getAppConfigValue` is
+/// expensive).
+private func messageWidgetSwitches(_ data: JSON?) -> MessageWidgetAppConfiguration.Switches {
+    return MessageWidgetAppConfiguration.Switches(
+        killSwitch: data?[MessageWidgetKillSwitch.appConfigurationKey] != nil,
+        isolation: MessageWidgetIsolation.Mode(configurationValue: data?[MessageWidgetIsolation.appConfigurationKey]),
+        log: data?[MessageWidgetIsolationLog.appConfigurationKey] != nil
+    )
+}
+
 public final class AccountContextImpl: AccountContext {
+    /// This context's entry in the process-wide widget switches (`MessageWidgetAppConfiguration`).
+    private let messageWidgetSwitchesOwner = AnyHashable(UUID())
+
     public let sharedContextImpl: SharedAccountContextImpl
     public var sharedContext: SharedAccountContext {
         return self.sharedContextImpl
@@ -387,6 +400,7 @@ public final class AccountContextImpl: AccountContext {
         })
         self.animationRenderer = DCTMultiAnimationRendererImpl()
         (self.animationRenderer as? DCTMultiAnimationRendererImpl)?.useYuvA = sharedContext.immediateExperimentalUISettings.compressedEmojiCache
+        MessageWidgetIsolation.usesExtension = sharedContext.immediateExperimentalUISettings.widgetsInExtension
         
         let updatedLimitsConfiguration = self.engine.data.subscribe(TelegramEngine.EngineData.Item.Configuration.ApplicationSpecificPreference(key: PreferencesKeys.limitsConfiguration))
         |> map { preferences -> LimitsConfiguration in
@@ -415,7 +429,15 @@ public final class AccountContextImpl: AccountContext {
         let updatedAppConfiguration = getAppConfiguration(engine: self.engine)
         self.currentAppConfiguration = Atomic(value: appConfiguration)
         self._appConfiguration.set(.single(appConfiguration) |> then(updatedAppConfiguration))
-        MessageWidgetKillSwitch.isEngaged = appConfiguration.data?[MessageWidgetKillSwitch.appConfigurationKey] != nil
+        // The widget switches are process-wide and the configuration is this account's: each live account sets its own,
+        // the strictest applies, and a temporary context sets none (its default configuration turned isolation off).
+        MessageWidgetIsolationLog.appLogger = { line in
+            Logger.shared.log("MessageWidget", line)
+        }
+        let messageWidgetSwitchesOwner = self.messageWidgetSwitchesOwner
+        if !temp {
+            MessageWidgetAppConfiguration.set(messageWidgetSwitches(appConfiguration.data), owner: messageWidgetSwitchesOwner)
+        }
                 
         let currentAppConfiguration = self.currentAppConfiguration
         self.appConfigurationDisposable = (self._appConfiguration.get()
@@ -426,8 +448,10 @@ public final class AccountContextImpl: AccountContext {
             // is removed); pipelines are then compiled on first use as before.
             MetalEngine.shared.pipelineCache.setArchiveDisabled(value.data?["ios_killswitch_disable_metal_pipeline_cache"] != nil)
             
-            // Read here once per configuration: bubble layout reads the flag on every pass, on any thread.
-            MessageWidgetKillSwitch.isEngaged = value.data?[MessageWidgetKillSwitch.appConfigurationKey] != nil
+            // Read here once per configuration: bubble layout reads the flags on every pass, on any thread.
+            if !temp {
+                MessageWidgetAppConfiguration.set(messageWidgetSwitches(value.data), owner: messageWidgetSwitchesOwner)
+            }
             
             guard let data = appConfiguration.data else {
                 return
@@ -624,6 +648,8 @@ public final class AccountContextImpl: AccountContext {
                 return
             }
             (self.animationRenderer as? DCTMultiAnimationRendererImpl)?.useYuvA = settings.compressedEmojiCache
+            // Debug Settings ▸ "Widgets in the runtime extension": widgets booted from now on.
+            MessageWidgetIsolation.usesExtension = settings.widgetsInExtension
         })
 
         self.twoStepAuthData.set(
@@ -683,6 +709,7 @@ public final class AccountContextImpl: AccountContext {
     }
 
     deinit {
+        MessageWidgetAppConfiguration.set(nil, owner: self.messageWidgetSwitchesOwner)
         if self.walletContext != nil {
             self.account.walletTransferTasksRunning.set(.single(false))
         }

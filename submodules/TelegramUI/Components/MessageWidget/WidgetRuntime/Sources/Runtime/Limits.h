@@ -47,6 +47,15 @@ struct Limits {
     size_t memoryBytes = size_t(8) << 20;
 
     static Limits strict() { return Limits{}; }
+    /// A widget in the runtime extension (M8): strict, with its canvases' share of the process's 35 MiB. A canvas there
+    /// costs about three times its pixels held (its bitmap, its snapshot and the encoder's copy) and two more while a
+    /// publish crosses XPC, so the app's 2048² was a death of the extension: 1080×720 together, a full-width 240 pt
+    /// canvas at 3x (the corpus's largest honest canvases, its charts, are 0.73 Mpx). The decoded images' share is the host's (`CoreTextRenderHost`).
+    static Limits extensionShare() {
+        Limits limits;
+        limits.canvasPixels = 777600;
+        return limits;
+    }
     static Limits compat() {
         Limits limits;
         limits.stops = false;

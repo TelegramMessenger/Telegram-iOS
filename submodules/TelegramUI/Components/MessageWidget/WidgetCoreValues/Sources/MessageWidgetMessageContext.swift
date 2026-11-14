@@ -128,3 +128,12 @@ public enum MessageWidgetWalletCall: Equatable {
         }
     }
 }
+
+// The runtime extension's protocol carries these (WidgetExtensionProtocol).
+extension MessageWidgetChatType: Codable {}
+extension MessageWidgetViewer: Codable {}
+extension MessageWidgetContext: Codable {}
+extension MessageWidgetState: Codable {}
+extension MessageWidgetContentSafeArea: Codable {}
+extension MessageWidgetRequestOutcome: Codable {}
+extension MessageWidgetWalletCall: Codable {}

@@ -87,6 +87,9 @@ public struct ExperimentalUISettings: Codable, Equatable {
     public var forceClearGlass: Bool
     public var debugRipple: Bool
     public var useInputDecEngine: Bool
+    /// Debug Settings ▸ "Widgets in the runtime extension": message widgets booted from now on run in the Enhanced
+    /// Security extension (iOS 26 and later, a build that embeds it), not in the app.
+    public var widgetsInExtension: Bool
     public var coreListChatBackend: Bool
     public var coreListScrollTrace: Bool
     public var chatMediaEditorLegacy: Bool
@@ -157,6 +160,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
             forceClearGlass: false,
             debugRipple: false,
             useInputDecEngine: false,
+            widgetsInExtension: false,
             coreListChatBackend: false,
             coreListScrollTrace: false,
             chatMediaEditorLegacy: false,
@@ -225,6 +229,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         forceClearGlass: Bool,
         debugRipple: Bool,
         useInputDecEngine: Bool,
+        widgetsInExtension: Bool,
         coreListChatBackend: Bool,
         coreListScrollTrace: Bool,
         chatMediaEditorLegacy: Bool,
@@ -291,6 +296,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         self.forceClearGlass = forceClearGlass
         self.debugRipple = debugRipple
         self.useInputDecEngine = useInputDecEngine
+        self.widgetsInExtension = widgetsInExtension
         self.coreListChatBackend = coreListChatBackend
         self.coreListScrollTrace = coreListScrollTrace
         self.chatMediaEditorLegacy = chatMediaEditorLegacy
@@ -363,6 +369,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         // `?? false` like its neighbours: an existing settings blob predates this key, and a
         // decode failure here would reset every other experimental flag the user has set.
         self.useInputDecEngine = try container.decodeIfPresent(Bool.self, forKey: "useInputDecEngine") ?? false
+        self.widgetsInExtension = try container.decodeIfPresent(Bool.self, forKey: "widgetsInExtension") ?? false
         self.coreListChatBackend = try container.decodeIfPresent(Bool.self, forKey: "coreListChatBackend") ?? false
         self.coreListScrollTrace = try container.decodeIfPresent(Bool.self, forKey: "coreListScrollTrace") ?? false
         self.chatMediaEditorLegacy = try container.decodeIfPresent(Bool.self, forKey: "chatMediaEditorLegacy") ?? false
@@ -433,6 +440,7 @@ public struct ExperimentalUISettings: Codable, Equatable {
         try container.encodeIfPresent(self.forceClearGlass, forKey: "forceClearGlass")
         try container.encodeIfPresent(self.debugRipple, forKey: "debugRipple")
         try container.encodeIfPresent(self.useInputDecEngine, forKey: "useInputDecEngine")
+        try container.encodeIfPresent(self.widgetsInExtension, forKey: "widgetsInExtension")
         try container.encodeIfPresent(self.coreListChatBackend, forKey: "coreListChatBackend")
         try container.encodeIfPresent(self.coreListScrollTrace, forKey: "coreListScrollTrace")
         try container.encodeIfPresent(self.chatMediaEditorLegacy, forKey: "chatMediaEditorLegacy")

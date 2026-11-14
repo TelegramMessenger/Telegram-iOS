@@ -2,6 +2,7 @@ import Foundation
 import MessageWidgetRendering
 import QuartzCore
 import WidgetRuntimeIOS
+import WidgetCoreValues
 import WidgetSandboxIntl
 
 /// One message widget, the worker half (spec 2026-10-15 D2), on WidgetRuntime (M1d plan, Task 8): its session
@@ -9,32 +10,55 @@ import WidgetSandboxIntl
 /// calls into it: each method runs inside one of the widget's tasks (`MessageWidgetInstance.perform` → `run`), on the
 /// thread running that task, and nothing here calls the host back — bridge calls, the size, the tiles and the state
 /// leave in the task's `WidgetSnapshot`.
-final class MessageWidgetCore {
+/// The clock a core's CPU limits read: the widget thread's CPU clock in the app; the uptime clock in the runtime extension,
+/// where the thread's CPU clock reads 0 on a device (every slice, quota and window is then wall time). The runtime
+/// extension's cores also take a widget's share of its memory (`WRLimitPolicyExtension`: canvases of 777,600 pixels
+/// together, 4 MiB of decoded images) where the strict policy applies.
+public enum MessageWidgetCpuClock {
+    case thread
+    case uptime
+}
+
+public final class MessageWidgetCore {
     /// The most runtime steps one core task runs: a wake right after it runs the rest, so a widget that keeps a task
     /// runnable cannot hold its queue. Each step has its own CPU slice (widget-sandbox's limits, `MessageWidgetCpuLimits`).
-    static let maximumStepsPerTask = 256
+    public static let maximumStepsPerTask = 256
     /// The boot's own steps (its scripts and its load) never demote the widget for its first this many slices of CPU in
     /// all: a run of heavy scripts past them would keep main waiting for its wakes for as long as it lasted (the fourth
     /// fix-wave review).
-    static let bootDemotionExemptionSlices = 2.0
+    public static let bootDemotionExemptionSlices = 2.0
     /// Tests only: the CPU and wall clocks (milliseconds) of every session made while set; the widget thread's otherwise.
-    static var cpuClockForTesting: (cpu: () -> Double, wall: () -> Double)?
+    public static var cpuClockForTesting: (cpu: () -> Double, wall: () -> Double)?
+    /// Tests only: a CPU and wall clock (milliseconds) made for each session, so that what one session reads moves no
+    /// other's (`cpuClockForTesting` hands every session the same two).
+    public static var cpuClockFactoryForTesting: (() -> (cpu: () -> Double, wall: () -> Double))?
+    /// Tests only: the media time (seconds) the core's event loop and wakes read, for a test that runs two cores in step
+    /// (the transports' equality gate); `CACurrentMediaTime()` otherwise. Step and draw durations stay on the real clock.
+    public static var mediaTimeForTesting: (() -> Double)?
+    /// The core's "now" (seconds on `CACurrentMediaTime()`'s clock, which the app and the runtime extension read alike).
+    public static func mediaTime() -> Double {
+        return MessageWidgetCore.mediaTimeForTesting?() ?? CACurrentMediaTime()
+    }
     /// Tests only: a source this answers true for fails to start, as when no session can be made (the pill).
-    static var startFailureForTesting: ((String) -> Bool)?
+    public static var startFailureForTesting: ((String) -> Bool)?
     /// The longest bridge method name; a longer one is ignored.
-    static let maximumBridgeMethodLength = 64
+    public static let maximumBridgeMethodLength = 64
     private let source: String
     private let stoppedLabel: String
     private let maxMessageLength: Int
     /// SDK v1 §2.9: navigator.language.
     private let locale: String
-    private let timers: MessageWidgetTimers
+    private let timers: WidgetWakeScheduling
     /// The tiles' scale: the session records its drawing pixel-snapped at it.
     private let scale: CGFloat
     private let drawer: WidgetTileDrawer
 
-    private(set) var renderer: WidgetTreeRenderer?
-    private(set) var session: WRSession?
+    public private(set) var renderer: WidgetTreeRenderer?
+    public private(set) var session: WRSession?
+    /// Called in each task's publish while the session lives, after the renderer took its tree and before a stop drops the
+    /// session, with the changed rects the core took for its renderer (`changedRects` takes them: nil, everything): the
+    /// runtime extension encodes the publish for the app here (`-[WRSession encodePublishWithChangedRects:error:]`).
+    public var onPublish: ((WRSession, [NSValue]?) -> Void)?
     /// The session's delegate, which it holds weakly.
     private var sessionDelegate: SessionDelegate?
     private var width: CGFloat = 0.0
@@ -43,11 +67,11 @@ final class MessageWidgetCore {
     private var visible = true
     private var state: WidgetSnapshot.State = .live
     private var tornDown = false
-    private var bridgeCalls: [MessageWidgetInstance.BridgeCall] = []
-    private var storageCommits: [MessageWidgetInstance.StorageCommit] = []
+    private var bridgeCalls: [MessageWidgetBridgeCall] = []
+    private var storageCommits: [MessageWidgetStorageCommit] = []
     /// Where the commits go: posted to main by the task itself, so the commits of a task running when its widget was
     /// destroyed and released still arrive (an area the widget reached is kept; spec D5 drops its presentation only).
-    private let commitSink: MessageWidgetInstance.StorageCommitSink
+    private let commitSink: MessageWidgetStorageCommitSink
     /// The stored areas the session reads at the widget's first touch of each (SDK v1 §3.1).
     private let storage: MessageWidgetStorage
     /// The message's context, fixed for the widget's life (sdk-v1 §2.14), set on the session before its boot.
@@ -63,28 +87,33 @@ final class MessageWidgetCore {
     private var exportedSelection: (text: MessageWidgetSelectableText?, done: Bool) = (nil, false)
     private var sequence = 0
     /// The main-run-loop wake for the session's next runnable task or timer, and when it fires (CACurrentMediaTime s).
-    private var wake: MessageWidgetTimerHandle?
+    private var wake: WidgetWakeHandle?
     private var wakeAt = Double.infinity
 
     /// Tests only: the most CPU milliseconds a task of each kind spent in its runtime steps (its snapshot's).
-    private(set) var largestTaskCpuMilliseconds: [WidgetSnapshot.Kind: Double] = [:]
+    public private(set) var largestTaskCpuMilliseconds: [WidgetSnapshot.Kind: Double] = [:]
     /// The request number of the draw task running now (MessageWidgetInstance's).
     private var drawRequest = 0
     /// Tests only: the wall time of the last task's runtime work (its steps, publish included) and of its tile drawing.
-    private(set) var lastStepMilliseconds: Double = 0.0
-    private(set) var lastDrawMilliseconds: Double = 0.0
+    public private(set) var lastStepMilliseconds: Double = 0.0
+    public private(set) var lastDrawMilliseconds: Double = 0.0
     /// The stress kit's runner (MessageWidgetStressStats): every task's step and draw time, and the frame and draw tasks.
     private var totalStepMilliseconds: Double = 0.0
     private var totalDrawMilliseconds: Double = 0.0
     private var frameTasks = 0
     private var drawTasks = 0
     /// Tests only: the loads the renderer refused (it fetches nothing), as of the last task; -1 without a session.
-    private(set) var refusedLoads = -1
+    public private(set) var refusedLoads = -1
     /// The counted caps the session runs under (widget-sandbox v0.3.0), and its CPU limits.
     private let limits: MessageWidgetLimitPolicy
     private let cpuLimits: MessageWidgetCpuLimits
+    private let cpuClock: MessageWidgetCpuClock
+    /// Tests only: the page clock and Math.random's seed, fixed (WidgetCoreSetup.pinnedPageClock).
+    private let pinnedPageClock: WidgetPinnedClock?
 
-    init(source: String, stoppedLabel: String, maxMessageLength: Int, locale: String = "en-US", storage: MessageWidgetStorage = .empty, context: MessageWidgetContext = MessageWidgetContext(), startsStopped: Bool = false, commitSink: MessageWidgetInstance.StorageCommitSink = MessageWidgetInstance.StorageCommitSink(), timers: MessageWidgetTimers, scale: CGFloat, limits: MessageWidgetLimitPolicy = .strict, cpuLimits: MessageWidgetCpuLimits = .product) {
+    public init(source: String, stoppedLabel: String, maxMessageLength: Int, locale: String = "en-US", storage: MessageWidgetStorage = .empty, context: MessageWidgetContext = MessageWidgetContext(), startsStopped: Bool = false, commitSink: MessageWidgetStorageCommitSink = MessageWidgetStorageCommitSink(), timers: WidgetWakeScheduling, scale: CGFloat, limits: MessageWidgetLimitPolicy = .strict, cpuLimits: MessageWidgetCpuLimits = .product, cpuClock: MessageWidgetCpuClock = .thread, pinnedPageClock: WidgetPinnedClock? = nil) {
+        self.cpuClock = cpuClock
+        self.pinnedPageClock = pinnedPageClock
         self.limits = limits
         self.cpuLimits = cpuLimits
         self.source = source
@@ -104,7 +133,7 @@ final class MessageWidgetCore {
 
     /// One task: `body`, then the tree it published and the next wake, then its snapshot. Tiles are drawn only by a `.draw` task (the user, 2026-10-19: drawing may be async; only the size is
     /// critical), which main queues after a snapshot whose tree changed.
-    func run(_ kind: WidgetSnapshot.Kind, _ body: () -> Void) -> WidgetSnapshot {
+    public func run(_ kind: WidgetSnapshot.Kind, _ body: () -> Void) -> WidgetSnapshot {
         // The task's CPU: its steps', each measured on this thread (a boot's session is made inside it).
         let cpuBefore = self.session?.stepCpuMilliseconds ?? 0.0
         // Of it, the boot lifecycle's own steps (its scripts and its load), wherever they run: no demotion within their
@@ -149,23 +178,92 @@ final class MessageWidgetCore {
         self.bridgeCalls.removeAll()
         if !self.storageCommits.isEmpty {
             // Posted before the snapshot is handed over, so they reach main ahead of the snapshot's bridge calls.
-            let commits = self.storageCommits
-            let sink = self.commitSink
-            DispatchQueue.main.async {
-                for commit in commits {
-                    sink.callback?(commit)
-                }
-            }
+            self.commitSink.post(self.storageCommits)
             self.storageCommits.removeAll()
         }
         self.diagnostics.removeAll()
         return snapshot
     }
 
+    /// One task of the transport's (`WidgetCoreTask`), run with this core's calls for it. `wakeBody` hands a `.wake`
+    /// task the body of the wake it names (nil once it ran or was cancelled: the task then runs nothing).
+    public func execute(_ task: WidgetCoreTask, wakeBody: (_ key: String, _ token: Int) -> (() -> Void)?) -> WidgetSnapshot {
+        switch task {
+        case let .boot(boot):
+            return self.run(task.kind) {
+                self.setState(boot.state)
+                self.boot(width: boot.width, maximumHeight: boot.maximumHeight, theme: boot.theme, visible: boot.visible, reducedMotion: boot.reducedMotion, contentSafeArea: boot.contentSafeArea)
+            }
+        case let .setWidth(width, fill):
+            return self.run(task.kind) {
+                self.setWidth(width, fill: fill)
+            }
+        case let .setMaximumHeight(maximumHeight):
+            return self.run(task.kind) {
+                self.setMaximumHeight(maximumHeight)
+            }
+        case let .setContentSafeArea(area):
+            return self.run(task.kind) {
+                self.setContentSafeArea(area)
+            }
+        case let .setTheme(theme):
+            return self.run(task.kind) {
+                self.setTheme(theme)
+            }
+        case let .setReducedMotion(reduced):
+            return self.run(task.kind) {
+                self.setReducedMotion(reduced)
+            }
+        case let .setState(state):
+            return self.run(task.kind) {
+                self.setState(state)
+            }
+        case let .completeRequest(id, outcome):
+            return self.run(task.kind) {
+                self.completeRequest(id: id, outcome: outcome)
+            }
+        case let .setVisible(visible):
+            return self.run(task.kind) {
+                self.setVisible(visible)
+            }
+        case let .touch(touch):
+            var press: MessageWidgetPress = .none
+            var snapshot = self.run(task.kind) {
+                press = self.touch(action: touch.action, at: touch.point, pointer: touch.pointer, primary: touch.primary, mouse: touch.mouse, button: touch.button)
+            }
+            snapshot.press = press
+            return snapshot
+        case let .frame(time):
+            return self.run(task.kind) {
+                self.frame(time: time)
+            }
+        case let .wake(key, token):
+            let body = wakeBody(key, token)
+            return self.run(task.kind) {
+                body?()
+            }
+        case let .exportSelection(visibleHeight):
+            return self.run(task.kind) {
+                self.exportSelection(visibleHeight: visibleHeight)
+            }
+        case let .draw(request):
+            return self.run(task.kind) {
+                self.draw(request: request)
+            }
+        case let .evaluate(code):
+            var result: String?
+            var snapshot = self.run(task.kind) {
+                result = self.evaluate(code)
+            }
+            snapshot.evaluation = result
+            return snapshot
+        }
+    }
+
     /// Creates the session and runs the widget's parse and boot. A session that cannot be made or a boot that does not
     /// start (a C++ failure, nothing published) is `.failedToStart`, but for markup past a count cap, which is `.frozen`
     /// with the badge alone; a boot its scripts stopped is `.frozen`, as at any other time, with its parsed markup.
-    func boot(width: CGFloat, maximumHeight: CGFloat = WidgetTreeRenderer.maximumHeight, theme: MessageWidgetInstance.Theme, visible: Bool, reducedMotion: Bool = false, contentSafeArea: MessageWidgetContentSafeArea = .none) {
+    public func boot(width: CGFloat, maximumHeight: CGFloat = WidgetTreeRenderer.maximumHeight, theme: MessageWidgetTheme, visible: Bool, reducedMotion: Bool = false, contentSafeArea: MessageWidgetContentSafeArea = .none) {
         self.width = width
         self.visible = visible
         if self.startsStopped {
@@ -182,14 +280,28 @@ final class MessageWidgetCore {
             return
         }
         let delegate = SessionDelegate(core: self)
-        guard let session = WRSession(width: width, dark: theme.isDark, themeParams: theme.params, buttonTokens: theme.button.dictionary, textTokens: theme.text.dictionary, scale: self.scale, delegate: delegate, policy: self.limits == .compat ? .compat : .strict, cpuLimits: self.cpuLimits.session) else {
+        guard let session = WRSession(width: width, dark: theme.isDark, themeParams: theme.params, buttonTokens: theme.button.dictionary, textTokens: theme.text.dictionary, scale: self.scale, delegate: delegate, policy: self.limits == .compat ? .compat : (self.cpuClock == .uptime ? .extension : .strict), cpuLimits: self.cpuLimits.session) else {
             self.appendDiag("core-error", "the widget runtime could not be created")
             self.state = .failedToStart
             return
         }
         self.sessionDelegate = delegate
-        if let clock = MessageWidgetCore.cpuClockForTesting {
+        if self.cpuClock == .uptime {
+            session.useUptimeClockForCpu()
+        }
+        if let make = MessageWidgetCore.cpuClockFactoryForTesting {
+            let clock = make()
             session.setCpuClockForTesting(clock.cpu, wall: clock.wall)
+        } else if let clock = MessageWidgetCore.cpuClockForTesting {
+            session.setCpuClockForTesting(clock.cpu, wall: clock.wall)
+        }
+        if let clock = self.pinnedPageClock {
+            session.pinClock(forSelfTest: clock.epochMs, seed: clock.seed)
+        }
+        if let media = MessageWidgetCore.mediaTimeForTesting {
+            session.setMonotonicClockForTesting {
+                return media() * 1000.0
+            }
         }
         session.setLocale(self.locale)
         // The first layout's prefers-reduced-motion: the render tree exists already, the boot builds it.
@@ -226,7 +338,7 @@ final class MessageWidgetCore {
 
     /// A new width (`fill`: exactly that width, for a bubble wider than the widget's own; the session lays out at the
     /// width either way). A frozen widget keeps its last tree, clipped to the new width.
-    func setWidth(_ width: CGFloat, fill: Bool) {
+    public func setWidth(_ width: CGFloat, fill: Bool) {
         self.width = width
         self.renderer?.setWidth(width)
         guard self.state == .live, let session = self.session else {
@@ -234,11 +346,11 @@ final class MessageWidgetCore {
         }
         session.setWidth(width)
         // The width change's rendering update (media changes, ResizeObserver, IntersectionObserver) is a task.
-        self.drain(at: CACurrentMediaTime() * 1000.0)
+        self.drain(at: MessageWidgetCore.mediaTime() * 1000.0)
     }
 
     /// The stress kit's statistics now (widget-sandbox v0.3.0, packages/stress); nil without a session.
-    func stressStats() -> MessageWidgetStressStats? {
+    public func stressStats() -> MessageWidgetStressStats? {
         guard let session = self.session, let stats = session.stats() else {
             return nil
         }
@@ -246,18 +358,18 @@ final class MessageWidgetCore {
     }
 
     /// The live document's `<html>` attribute `name` (`WRSession.documentElementAttribute`).
-    func documentElementAttribute(_ name: String) -> String? {
+    public func documentElementAttribute(_ name: String) -> String? {
         return self.session?.documentElementAttribute(name)
     }
 
     /// The most the document may be tall (`WidgetTreeRenderer.setMaximumHeight`): the next snapshot carries the new size.
-    func setMaximumHeight(_ maximumHeight: CGFloat) {
+    public func setMaximumHeight(_ maximumHeight: CGFloat) {
         self.renderer?.setMaximumHeight(maximumHeight)
     }
 
     /// What the bubble draws over the widget changed (sdk-v1 §2.17, §5.12): the session lays out now and gives the widget
     /// its contentSafeAreaChanged in a task, which runs in this one. An equal value is nothing.
-    func setContentSafeArea(_ area: MessageWidgetContentSafeArea) {
+    public func setContentSafeArea(_ area: MessageWidgetContentSafeArea) {
         guard area != self.contentSafeArea else {
             return
         }
@@ -266,31 +378,31 @@ final class MessageWidgetCore {
             return
         }
         session.setContentSafeAreaTop(Double(area.top), right: Double(area.right), bottom: Double(area.bottom), left: Double(area.left), cornerLeft: Double(area.cornerLeft), cornerRight: Double(area.cornerRight))
-        self.drain(at: CACurrentMediaTime() * 1000.0)
+        self.drain(at: MessageWidgetCore.mediaTime() * 1000.0)
     }
 
     /// The theme: the session rebuilds now and queues the TelegramWidget.onTheme callbacks, which run in this task.
-    func setTheme(_ theme: MessageWidgetInstance.Theme) {
+    public func setTheme(_ theme: MessageWidgetTheme) {
         guard self.state == .live, let session = self.session else {
             return
         }
         session.setDark(theme.isDark, themeParams: theme.params, buttonTokens: theme.button.dictionary, textTokens: theme.text.dictionary)
-        self.drain(at: CACurrentMediaTime() * 1000.0)
+        self.drain(at: MessageWidgetCore.mediaTime() * 1000.0)
     }
 
     /// The bot's state (sdk-v1 §2.13). Before the boot it is the state the boot starts with; after it, a change the
     /// session puts in place with its events, which run in this task.
-    func setState(_ state: MessageWidgetState) {
+    public func setState(_ state: MessageWidgetState) {
         self.widgetState = state
         guard self.state == .live, let session = self.session else {
             return
         }
         session.setChatData(state.chatData, publicData: state.publicData)
-        self.drain(at: CACurrentMediaTime() * 1000.0)
+        self.drain(at: MessageWidgetCore.mediaTime() * 1000.0)
     }
 
     /// The client's outcome for the widget's request or wallet call `id` (sdk-v1 §2.14, §2.18), settled in this task.
-    func completeRequest(id: Int64, outcome: MessageWidgetRequestOutcome) {
+    public func completeRequest(id: Int64, outcome: MessageWidgetRequestOutcome) {
         guard self.state == .live, let session = self.session else {
             return
         }
@@ -308,24 +420,24 @@ final class MessageWidgetCore {
         case .badRequest:
             session.completeRequest(id, result: nil, failure: .badRequest)
         }
-        self.drain(at: CACurrentMediaTime() * 1000.0)
+        self.drain(at: MessageWidgetCore.mediaTime() * 1000.0)
     }
 
     /// The system's Reduce Motion changed: prefers-reduced-motion follows, and the media query lists whose answer flipped
     /// report a change.
-    func setReducedMotion(_ reduced: Bool) {
+    public func setReducedMotion(_ reduced: Bool) {
         guard self.state == .live, let session = self.session else {
             return
         }
         session.setReducedMotion(reduced)
-        self.drain(at: CACurrentMediaTime() * 1000.0)
+        self.drain(at: MessageWidgetCore.mediaTime() * 1000.0)
     }
 
     /// One touch phase, queued as the session's task and run with whatever else is runnable, after what was runnable
     /// before it. The press's permission for a link call is the runtime's (SDK v1 §2.5: one call per press, from the
     /// press's own events only). A press's down answers what the press is to the widget (SDK v1 §5.5).
     @discardableResult
-    func touch(action: Int32, at point: CGPoint, pointer: Int32, primary: Bool, mouse: Bool = false, button: Int = 0) -> MessageWidgetPress {
+    public func touch(action: Int32, at point: CGPoint, pointer: Int32, primary: Bool, mouse: Bool = false, button: Int = 0) -> MessageWidgetPress {
         guard self.state == .live, let session = self.session else {
             return .none
         }
@@ -342,7 +454,7 @@ final class MessageWidgetCore {
         default:
             phase = .cancel
         }
-        let now = CACurrentMediaTime() * 1000.0
+        let now = MessageWidgetCore.mediaTime() * 1000.0
         self.drain(at: now)
         guard self.state == .live, !self.isStopped(session) else {
             return .none
@@ -376,7 +488,7 @@ final class MessageWidgetCore {
     }
 
     /// One animation frame, while the widget is visible and wants one.
-    func frame(time: Double) {
+    public func frame(time: Double) {
         guard self.state == .live, self.visible, let session = self.session, session.wantsAnimationFrame() else {
             return
         }
@@ -385,18 +497,18 @@ final class MessageWidgetCore {
 
     /// Hidden, the widget gets no frames and its wakes come at most once a second; the visibility change itself is a
     /// task of the session's, which runs now.
-    func setVisible(_ visible: Bool) {
+    public func setVisible(_ visible: Bool) {
         self.visible = visible
         guard self.state == .live, let session = self.session else {
             return
         }
         session.setVisible(visible)
-        self.drain(at: CACurrentMediaTime() * 1000.0)
+        self.drain(at: MessageWidgetCore.mediaTime() * 1000.0)
     }
 
     /// A `.selection` task's body: the selectable text of the current layout, text wholly below `visibleHeight` left out
     /// (sdk-v1 §5.10). The host's work: it runs no script and never reaches the widget's limits.
-    func exportSelection(visibleHeight: CGFloat) {
+    public func exportSelection(visibleHeight: CGFloat) {
         var text: MessageWidgetSelectableText?
         if self.state == .live, let session = self.session {
             text = session.selectableText(withVisibleHeight: visibleHeight).map(MessageWidgetSelectableText.init)
@@ -405,12 +517,12 @@ final class MessageWidgetCore {
     }
 
     /// A `.draw` task's body: `run` draws the tiles; this records the request it answers.
-    func draw(request: Int) {
+    public func draw(request: Int) {
         self.drawRequest = request
     }
 
     /// Tests only: `code` in the widget's context as one event-kind task.
-    func evaluate(_ code: String) -> String? {
+    public func evaluate(_ code: String) -> String? {
         guard self.state == .live, let session = self.session else {
             return nil
         }
@@ -418,7 +530,7 @@ final class MessageWidgetCore {
     }
 
     /// Tests only: the border box of the first element `selector` matches, at the current layout.
-    func borderBox(_ selector: String) -> CGRect? {
+    public func borderBox(_ selector: String) -> CGRect? {
         guard self.state == .live, let session = self.session else {
             return nil
         }
@@ -427,7 +539,7 @@ final class MessageWidgetCore {
     }
 
     /// After the widget's last task (spec D5): the session goes (main keeps the frame).
-    func teardown() {
+    public func teardown() {
         self.tornDown = true
         self.cancelWake()
         self.dropSession()
@@ -464,7 +576,7 @@ final class MessageWidgetCore {
         guard self.state == .live else {
             return
         }
-        self.drain(at: CACurrentMediaTime() * 1000.0)
+        self.drain(at: MessageWidgetCore.mediaTime() * 1000.0)
     }
 
     /// One main-run-loop wake for the session's next runnable task or timer deadline; hidden, no sooner than a second
@@ -474,7 +586,7 @@ final class MessageWidgetCore {
             self.cancelWake()
             return
         }
-        let now = CACurrentMediaTime()
+        let now = MessageWidgetCore.mediaTime()
         var delay: Double
         if session.hasRunnableTask(at: now * 1000.0) {
             delay = 0.0
@@ -511,14 +623,18 @@ final class MessageWidgetCore {
         guard let session = self.session, let renderer = self.renderer else {
             return
         }
+        // Taken once: `changedRects` takes them, and the runtime extension's encoder needs the same ones.
+        var taken: [NSValue]?
         if self.state == .live, let tree = session.tree() {
-            let rects = session.changedRects()?.map { value -> CGRect in
+            taken = session.changedRects()
+            let rects = taken?.map { value -> CGRect in
                 var rect = CGRect.zero
                 value.getValue(&rect, size: MemoryLayout<CGRect>.size)
                 return rect
             }
             renderer.publish(tree, changed: rects, contentSize: session.contentSize)
         }
+        self.onPublish?(session, taken)
         self.refusedLoads = Int(clamping: session.refusedLoads)
         guard self.state == .live, self.isStopped(session) else {
             return
@@ -577,7 +693,7 @@ final class MessageWidgetCore {
         guard let area = MessageWidgetStorageArea(rawValue: area) else {
             return
         }
-        self.storageCommits.append(MessageWidgetInstance.StorageCommit(area: area, entries: entries.compactMap { pair in
+        self.storageCommits.append(MessageWidgetStorageCommit(area: area, entries: entries.compactMap { pair in
             pair.count == 2 ? MessageWidgetStorage.Entry(key: pair[0], value: pair[1]) : nil
         }))
     }
@@ -598,8 +714,8 @@ final class MessageWidgetCore {
             guard !first.isEmpty else {
                 return
             }
-            guard first.utf8.count <= MessageWidgetInstance.maximumLinkLength else {
-                self.appendDiag("bridge-refused", "\(method): URL longer than \(MessageWidgetInstance.maximumLinkLength) bytes")
+            guard first.utf8.count <= MessageWidgetBridgeCall.maximumLinkLength else {
+                self.appendDiag("bridge-refused", "\(method): URL longer than \(MessageWidgetBridgeCall.maximumLinkLength) bytes")
                 return
             }
             self.bridgeCalls.append(method == "openLink" ? .openLink(first) : .openTelegramLink(first))
@@ -647,29 +763,29 @@ final class MessageWidgetCore {
 
 /// The session's delegate: forwards to the core, which owns the session (the session holds its delegate weakly).
 private final class SessionDelegate: NSObject, WRSessionDelegate {
-    weak var core: MessageWidgetCore?
+    public weak var core: MessageWidgetCore?
 
-    init(core: MessageWidgetCore) {
+    public init(core: MessageWidgetCore) {
         self.core = core
         super.init()
     }
 
-    func session(_ session: WRSession, diagnostic kind: String, detail: String) {
+    public func session(_ session: WRSession, diagnostic kind: String, detail: String) {
         self.core?.diagnostic(kind, detail: detail)
     }
 
-    func session(_ session: WRSession, log level: Int, text: String) {
+    public func session(_ session: WRSession, log level: Int, text: String) {
     }
 
-    func session(_ session: WRSession, bridge method: String, args argsJson: String) {
+    public func session(_ session: WRSession, bridge method: String, args argsJson: String) {
         self.core?.bridge(method, argsJson: argsJson)
     }
 
-    func session(_ session: WRSession, storageCommit area: String, entries: [[String]]) {
+    public func session(_ session: WRSession, storageCommit area: String, entries: [[String]]) {
         self.core?.storageCommit(area, entries: entries)
     }
 
-    func session(_ session: WRSession, intl requestJson: String) -> String {
+    public func session(_ session: WRSession, intl requestJson: String) -> String {
         return WidgetSandboxIntl.answer(requestJson)
     }
 }

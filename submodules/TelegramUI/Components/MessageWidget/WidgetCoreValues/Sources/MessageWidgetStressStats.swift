@@ -25,4 +25,23 @@ public struct MessageWidgetStressStats {
     public let queryMilliseconds: Double
     public let largestStepMilliseconds: Double
     public let throttledSteps: UInt64
+
+    public init(stepMilliseconds: Double, drawMilliseconds: Double, flushMilliseconds: Double, frameTasks: Int, drawTasks: Int, totalOps: UInt64, maxBatchOps: UInt64, layoutQueries: UInt64, heapBytes: UInt64, nodes: UInt64, jsMilliseconds: Double, queryMilliseconds: Double, largestStepMilliseconds: Double, throttledSteps: UInt64) {
+        self.stepMilliseconds = stepMilliseconds
+        self.drawMilliseconds = drawMilliseconds
+        self.flushMilliseconds = flushMilliseconds
+        self.frameTasks = frameTasks
+        self.drawTasks = drawTasks
+        self.totalOps = totalOps
+        self.maxBatchOps = maxBatchOps
+        self.layoutQueries = layoutQueries
+        self.heapBytes = heapBytes
+        self.nodes = nodes
+        self.jsMilliseconds = jsMilliseconds
+        self.queryMilliseconds = queryMilliseconds
+        self.largestStepMilliseconds = largestStepMilliseconds
+        self.throttledSteps = throttledSteps
+    }
 }
+
+extension MessageWidgetStressStats: Codable, Equatable {}

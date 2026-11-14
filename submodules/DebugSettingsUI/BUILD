@@ -27,6 +27,9 @@ swift_library(
         "//submodules/AccountContext:AccountContext",
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidget",
         "//submodules/TelegramUI/Components/MessageWidget/MessageWidgetStress",
+        # Debug Settings ▸ "Widget extension self-test".
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetExtensionProtocol",
+        "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension:WidgetRuntimeExtensionLib",
         "//submodules/AppBundle:AppBundle",
         "//submodules/GZip:GZip",
         "//third-party/ZipArchive:ZipArchive",

@@ -1,75 +1,33 @@
 import CoreGraphics
 import Foundation
 import MessageWidgetRendering
+import WidgetCoreValues
 import WidgetRuntimeIOS
-
-/// A widget's pixels as 128 pt tiles (spec 2026-10-15 D4), each a CGImage the renderer rasterized into a bitmap context
-/// of its own at `scale`. As a task's result it holds the tiles the task changed; as main's frame, every tile.
-struct WidgetFrame {
-    static let tileSize: CGFloat = 128.0
-
-    /// The document size the tiles cover.
-    var size: CGSize
-    var scale: CGFloat
-    /// Keyed by `key(row:column:)`.
-    var tiles: [Int: CGImage]
-    /// WidgetTreeRenderer.canvas as the tiles were drawn: the view paints the colour from `canvasTop` down.
-    var canvasColor: CGColor? = nil
-    var canvasTop: CGFloat = 0.0
-    /// The colour of the drawn widget's bottom-left and bottom-right pixel (1 pt square, unpremultiplied; nil where
-    /// transparent): what a bubble's tail continues, as a photo's tail continues the photo.
-    var bottomLeftColor: CGColor? = nil
-    var bottomRightColor: CGColor? = nil
-
-    static func key(row: Int, column: Int) -> Int {
-        return row << 16 | column
-    }
-
-    /// The tile's rect in document coordinates: 128 pt, cut to `size` at the right and bottom edges.
-    static func rect(forKey key: Int, size: CGSize) -> CGRect {
-        let row = key >> 16, column = key & 0xffff
-        let tile = CGRect(x: CGFloat(column) * WidgetFrame.tileSize, y: CGFloat(row) * WidgetFrame.tileSize, width: WidgetFrame.tileSize, height: WidgetFrame.tileSize)
-        return tile.intersection(CGRect(origin: .zero, size: size))
-    }
-
-    /// Every tile key that covers `size`.
-    static func grid(for size: CGSize) -> [Int] {
-        let columns = max(0, Int(ceil(size.width / WidgetFrame.tileSize)))
-        let rows = max(0, Int(ceil(size.height / WidgetFrame.tileSize)))
-        var keys: [Int] = []
-        for row in 0 ..< rows {
-            for column in 0 ..< columns {
-                keys.append(WidgetFrame.key(row: row, column: column))
-            }
-        }
-        return keys
-    }
-}
 
 /// Draws a renderer's changes since its last draw as tiles. Where the widget's work runs, never on main (spec D2).
 /// Nothing draws in `CALayer.draw(in:)`: LiteHTML's shadow code assumes an identity base CTM, which a layer's backing
 /// context does not have at 2x/3x. Memory follows the widget's area (at most 900 pt high), not its CSS.
-final class WidgetTileDrawer {
-    let scale: CGFloat
+public final class WidgetTileDrawer {
+    public let scale: CGFloat
     /// What the last draw was of: the renderer's generation and the document size.
     private var drawnGeneration: UInt64 = .max
     private var drawnSize: CGSize = .zero
     private var drawnCanvas: (color: CGColor, top: CGFloat)?
     private var drawnCorners: (left: CGColor?, right: CGColor?) = (nil, nil)
 
-    init(scale: CGFloat) {
+    public init(scale: CGFloat) {
         self.scale = scale
     }
 
     /// Whether `renderer` changed since the last draw (or was never drawn).
-    func needsDraw(_ renderer: WidgetTreeRenderer) -> Bool {
+    public func needsDraw(_ renderer: WidgetTreeRenderer) -> Bool {
         return renderer.generation != self.drawnGeneration || renderer.documentSize != self.drawnSize
     }
 
     /// The tiles that changed since the last draw: every tile when the size changed (or on the first draw), else those
     /// the renderer's changed rects touch; none when nothing changed. A tile that cannot be drawn (nothing published
     /// yet) draws nothing: the result is the last size with no tiles, so main keeps the last frame.
-    func draw(_ renderer: WidgetTreeRenderer) -> WidgetFrame {
+    public func draw(_ renderer: WidgetTreeRenderer) -> WidgetFrame {
         let unchanged = WidgetFrame(size: self.drawnSize, scale: self.scale, tiles: [:], canvasColor: self.drawnCanvas?.color, canvasTop: self.drawnCanvas?.top ?? 0.0, bottomLeftColor: self.drawnCorners.left, bottomRightColor: self.drawnCorners.right)
         let size = renderer.documentSize
         let generation = renderer.generation
@@ -131,7 +89,7 @@ final class WidgetTileDrawer {
 
     /// The colour of the 1 pt square at `point` (document coordinates) in `image`, the tile drawn of `tile` at `scale`:
     /// its pixels averaged (8 bits a channel), unpremultiplied; nil where it is transparent.
-    static func color(of image: CGImage, tile: CGRect, at point: CGPoint, scale: CGFloat) -> CGColor? {
+    public static func color(of image: CGImage, tile: CGRect, at point: CGPoint, scale: CGFloat) -> CGColor? {
         let x0 = max(0, Int(floor((point.x - tile.minX) * scale))), x1 = min(image.width, Int(ceil((point.x + 1.0 - tile.minX) * scale)))
         let y0 = max(0, Int(floor((point.y - tile.minY) * scale))), y1 = min(image.height, Int(ceil((point.y + 1.0 - tile.minY) * scale)))
         guard x1 > x0, y1 > y0, let block = image.cropping(to: CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0)) else {

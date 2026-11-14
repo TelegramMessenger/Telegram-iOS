@@ -1,7 +1,8 @@
 import Foundation
+import WidgetCoreKit
 
 /// A timer the engine set. Cancelled from the core's thread (`clearTimeout`, a kill); fired on main.
-final class MessageWidgetTimerHandle {
+final class MessageWidgetTimerHandle: WidgetWakeHandle {
     private let lock = NSLock()
     private var cancelled = false
     private var timer: Timer?
@@ -38,7 +39,7 @@ final class MessageWidgetTimerHandle {
 /// Where a widget's engine timers fire (spec 2026-10-15 D6): main's run loop, in the common modes, so they keep firing
 /// while a list scrolls. A fire is handed to `fire` with its key (`timer-<id>`, `wake`), which queues it as a task of
 /// the widget's; the block itself runs in that task, and not at all if the timer was cancelled by then.
-final class MessageWidgetTimers {
+final class MessageWidgetTimers: WidgetWakeScheduling {
     /// Main: set once by the owner, before any timer can be scheduled.
     var fire: ((_ key: String, _ body: @escaping () -> Void) -> Void)?
 
@@ -46,7 +47,7 @@ final class MessageWidgetTimers {
     }
 
     /// Callable from any thread (CFRunLoopAddTimer is thread-safe).
-    func schedule(after delay: TimeInterval, key: String, _ block: @escaping () -> Void) -> MessageWidgetTimerHandle {
+    func schedule(after delay: TimeInterval, key: String, _ block: @escaping () -> Void) -> WidgetWakeHandle {
         let handle = MessageWidgetTimerHandle()
         let timer = Timer(timeInterval: max(0.0, delay), repeats: false, block: { [weak self] _ in
             handle.setTimer(nil)

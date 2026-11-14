@@ -57,6 +57,9 @@ public:
     double timeOrigin() const { return m_timeOrigin; }
     /// The same instant in milliseconds since the epoch: performance.timeOrigin.
     double wallTimeOrigin() const { return m_wallTimeOrigin; }
+    /// Tests only, before any script ran: both origins read again, from clocks a test has just pinned (made with the
+    /// session, they were read from the real ones, so two runs on one pinned clock sat milliseconds apart).
+    void rebaseTimeOriginForTesting();
     EventLoop& loop() { return m_loop; }
     /// The event handler content attributes' change steps on the main document, and the handler names as atoms.
     EventHandlerAttributes& eventHandlerAttributes() { return m_eventHandlerAttributes; }

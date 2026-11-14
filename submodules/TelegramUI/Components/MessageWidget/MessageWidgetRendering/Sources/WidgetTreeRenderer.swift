@@ -16,6 +16,11 @@ public final class WidgetTreeRenderer {
     public private(set) var generation: UInt64 = 0
     private var tree: WRTree?
     /// Whether a tree was published (a widget made stopped draws its badge alone).
+    /// The tree's text dump (`-[WRTree dump]`); nil without a tree. The transports' equality gate compares it.
+    public var treeDump: String? {
+        return self.tree?.dump
+    }
+
     public var hasTree: Bool {
         return self.tree != nil
     }
@@ -59,6 +64,19 @@ public final class WidgetTreeRenderer {
         self.tree = tree
         self.height = height
         self.note(rects)
+    }
+
+    /// The tree it holds, published again: the runtime extension's "unchanged" message (`rects` nil: everything, as after
+    /// a paint stop), as the in-process core hands the renderer the session's same tree each task. `drawsEffects` false
+    /// drops the held tree's effects, as the session drops its own tree's at a paint stop.
+    public func republish(changed rects: [CGRect]?, contentSize: CGSize, drawsEffects: Bool) {
+        guard let tree = self.tree else {
+            return
+        }
+        if !drawsEffects && tree.drawsEffects {
+            tree.dropEffects()
+        }
+        self.publish(tree, changed: rects, contentSize: contentSize)
     }
 
     /// The width laid out at. A frozen widget keeps its last tree, drawn at its own layout and clipped to the new width.

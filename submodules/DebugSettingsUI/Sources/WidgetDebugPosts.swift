@@ -2,6 +2,8 @@ import Foundation
 import UIKit
 import TelegramCore
 import MessageWidget
+import WidgetExtensionProtocol
+import WidgetRuntimeExtensionLib
 
 private final class WidgetDebugBundleAnchor {}
 
@@ -54,3 +56,42 @@ func widgetGamesDebugPosts() -> [EngineLocalWidgetPost] {
     }
 }
 
+
+/// Debug Settings ▸ "Widget extension self-test" (DEBUG builds): pings the message widget runtime extension, then boots
+/// each widget game (`WidgetGames.bundle`) in it and in this process, and compares their sizes and tree dumps.
+@available(iOS 26.0, *)
+public func widgetExtensionDebugSelfTest() async -> String {
+    let started = Date()
+    let host = MessageWidgetExtensionHost.shared
+    let ping: WidgetExtensionReply
+    do {
+        ping = try await host.send(.ping)
+    } catch {
+        return "The extension did not answer: \(error)"
+    }
+    guard let root = widgetDebugBundleRoot("WidgetGames"), let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else {
+        return "pid \(ping.pid): no WidgetGames.bundle to compare"
+    }
+    let documents = names.filter { $0.hasSuffix(".html") }.sorted()
+    let local = WidgetExtensionService()
+    var matches = 0
+    var lines: [String] = []
+    for name in documents {
+        guard let html = try? Data(contentsOf: root.appendingPathComponent(name)) else {
+            continue
+        }
+        let expected = local.handle(.selfTest(html: html, width: 360))
+        do {
+            let remote = try await host.send(.selfTest(html: html, width: 360), timeout: 10.0)
+            if remote.failure == nil, remote.width == expected.width, remote.height == expected.height, remote.treeDumpHash == expected.treeDumpHash {
+                matches += 1
+            } else {
+                lines.append("\(name): \(remote.failure ?? "differs")")
+            }
+        } catch {
+            lines.append("\(name): \(error)")
+        }
+    }
+    let ms = Int(Date().timeIntervalSince(started) * 1000.0)
+    return (["\(matches)/\(documents.count) match, pid \(ping.pid), \(ms) ms"] + lines).joined(separator: "\n")
+}

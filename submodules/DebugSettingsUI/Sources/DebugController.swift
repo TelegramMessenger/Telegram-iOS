@@ -747,6 +747,8 @@ private enum DebugControllerEntry: ItemListNodeEntry {
     case sharedMediaGridLegacy(Bool)
     case runWidgetStressKit(production: Bool)
     case showWidgetWalletWindow
+    case widgetExtensionSelfTest
+    case widgetsInExtension(Bool)
     case storyLegacyVideoWriter(Bool)
     case chatLegacyVideoWriter(Bool)
     case chatSideListLegacy(Bool)
@@ -805,7 +807,7 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return DebugControllerSection.experiments.rawValue
         case .crash, .resetBiometricsData, .photoPreview, .knockoutWallpaper, .compressedEmojiCache, .storiesJpegExperiment, .checkSerializedData, .enableQuickReactionSwitch, .experimentalCompatibility, .enableDebugDataDisplay, .fakeGlass, .forceClearGlass, .debugRipple, .inputDecEngineEditor, .coreListChatBackend, .coreListScrollTrace, .respectSystemMicrophone, .useModernVideoMessagePipeline, .videoMessageCameraMode, .browserExperiment, .allForumsHaveTabs, .enableReactionOverrides, .disableReloginTokens, .experimentalCallMute, .groupCallReferenceEngine, .callVideoDebugControls, .groupCallScreenShareAsCamera, .playerV2, .devRequests, .enableUpdates, .pwa, .enableLocalTranslation, .testPasscodeMigration:
             return DebugControllerSection.experiments.rawValue
-        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow:
+        case .inputDecTextBackend, .springSendAnimation, .chatCompanion, .fakeWalletTransfers, .chatMediaEditorLegacy, .insertWidgetConformanceSet, .insertWidgetGames, .mediaGridLegacy, .sharedMediaGridLegacy, .storyLegacyVideoWriter, .chatLegacyVideoWriter, .chatSideListLegacy, .runWidgetStressKit, .showWidgetWalletWindow, .widgetExtensionSelfTest, .widgetsInExtension:
             return DebugControllerSection.experiments.rawValue
         case .logTranslationRecognition, .resetTranslationStates:
             return DebugControllerSection.translation.rawValue
@@ -991,6 +993,10 @@ private enum DebugControllerEntry: ItemListNodeEntry {
             return production ? 85 : 84
         case .showWidgetWalletWindow:
             return 86
+        case .widgetExtensionSelfTest:
+            return 87
+        case .widgetsInExtension:
+            return 88
         case .disableVideoAspectScaling:
             return 104
         case .enableNetworkFramework:
@@ -1464,6 +1470,18 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     })
                 }).start()
             })
+        case let .widgetsInExtension(value):
+            // The message widget runtime extension (design 2026-11-12, M4): widgets booted from now on run in it, for
+            // comparison with the in-app path on one device. iOS 26 and later, a build that embeds it.
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Widgets in the runtime extension", value: value, sectionId: self.section, style: .blocks, updated: { value in
+                let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
+                    transaction.updateSharedData(ApplicationSpecificSharedDataKeys.experimentalUISettings, { settings in
+                        var settings = settings?.get(ExperimentalUISettings.self) ?? ExperimentalUISettings.defaultSettings
+                        settings.widgetsInExtension = value
+                        return EnginePreferencesEntry(settings)
+                    })
+                }).start()
+            })
         case let .inputDecEngineEditor(value):
             return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: "Input V3", value: value, sectionId: self.section, style: .blocks, updated: { value in
                 let _ = arguments.sharedContext.accountManager.transaction ({ transaction in
@@ -1640,6 +1658,25 @@ private enum DebugControllerEntry: ItemListNodeEntry {
                     controller?.present(share, animated: true)
                 }
                 presenter.present(controller, animated: true)
+            })
+        case .widgetExtensionSelfTest:
+            // The message widget runtime extension (design 2026-11-12, M1): launches it, boots the widget games in it and
+            // in this process, and shows whether they match. iOS 26 and later, and only in a build that embeds it.
+            return ItemListActionItem(presentationData: presentationData, systemStyle: .glass, title: "Widget extension self-test", kind: .generic, alignment: .natural, sectionId: self.section, style: .blocks, action: {
+                let present: (String) -> Void = { text in
+                    let controller = textAlertController(sharedContext: arguments.sharedContext, title: "Widget extension", text: text, actions: [TextAlertAction(type: .genericAction, title: "OK", action: {})])
+                    arguments.presentController(controller, nil)
+                }
+                guard #available(iOS 26.0, *) else {
+                    present("Needs iOS 26 or later")
+                    return
+                }
+                Task {
+                    let text = await widgetExtensionDebugSelfTest()
+                    await MainActor.run {
+                        present(text)
+                    }
+                }
             })
         case .showWidgetWalletWindow:
             // widget-sandbox v0.5.0: the wallet window a message widget opens, with a bot of the account's in its header
@@ -2321,7 +2358,9 @@ private func debugControllerEntries(context: AccountContext?, sharedContext: Sha
         entries.append(.runWidgetStressKit(production: true))
         #if DEBUG
         entries.append(.showWidgetWalletWindow)
+        entries.append(.widgetExtensionSelfTest)
         #endif
+        entries.append(.widgetsInExtension(experimentalSettings.widgetsInExtension))
         // Rows are appended in stable-id order (ItemListControllerNode asserts it): 114 and 115 are the highest.
         entries.append(.callVideoDebugControls(experimentalSettings.callVideoDebugControls))
         entries.append(.groupCallScreenShareAsCamera(experimentalSettings.groupCallScreenShareAsCamera))

@@ -30,6 +30,7 @@ import AccountUtils
 import CoreSpotlight
 import TelegramAudio
 import DebugSettingsUI
+import MessageWidget
 import CrashReporting
 import BackgroundTasks
 import UIKitRuntimeUtils
@@ -1189,6 +1190,42 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             if CommandLine.arguments.contains("--context-menu-morph-gallery") {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
                     self?.mainWindow.present(ContextMenuMorphDebugController(), on: .root)
+                }
+            }
+            #endif
+            #if DEBUG
+            // The message widget runtime extension's self-test (Debug Settings ▸ "Widget extension self-test"), run at
+            // launch and printed, for a check from the command line: `simctl launch --console-pty … -widget-extension-self-test`.
+            if CommandLine.arguments.contains("-widget-extension-self-test"), #available(iOS 26.0, *) {
+                Task {
+                    let text = await widgetExtensionDebugSelfTest()
+                    print("widget extension self-test (app pid \(ProcessInfo.processInfo.processIdentifier)): \(text)")
+                }
+            }
+            // The extension's release check (M8): every widget document under Documents/widget-corpus (copied in with
+            // `devicectl device copy to --domain-type appDataContainer`) through the runtime extension, then the budget and
+            // (on a device) the tag-fault control; each outcome and the report printed (`devicectl device process launch
+            // --console … -- -widget-extension-release-check`) and the report written to Documents/widget-release-check.json.
+            if CommandLine.arguments.contains("-widget-extension-release-check"), #available(iOS 26.0, *) {
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let documentsUrl = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                    let reportUrl = documentsUrl.appendingPathComponent("widget-release-check.json")
+                    try? FileManager.default.removeItem(at: reportUrl)
+                    let found = MessageWidgetExtensionReleaseCheck.documents(in: documentsUrl.appendingPathComponent("widget-corpus", isDirectory: true))
+                    print("widget extension release check: \(found.documents.count) documents, \(found.unreadable.count) unreadable")
+                    var options = MessageWidgetExtensionReleaseCheck.Options()
+                    #if !targetEnvironment(simulator)
+                    options.tagFaultControl = true
+                    #endif
+                    let report = MessageWidgetExtensionReleaseCheck.runInTheExtension(documents: found.documents, unreadable: found.unreadable, options: options, log: { line in
+                        print("widget extension release check: \(line)")
+                    })
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+                    if let data = try? encoder.encode(report) {
+                        try? data.write(to: reportUrl)
+                        print("widget extension release check report (\(report.passed ? "passed" : "FAILED")): \(String(decoding: data, as: UTF8.self))")
+                    }
                 }
             }
             #endif

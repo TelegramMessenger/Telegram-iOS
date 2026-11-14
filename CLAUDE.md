@@ -291,9 +291,10 @@ subsystem from elsewhere.
   tests): [`Tests/ComposerHarness/CLAUDE.md`](Tests/ComposerHarness/CLAUDE.md).
 - **MediaGrid** (`submodules/TelegramUI/Components/MediaGrid`, the layer-based photo grid on CoreList's scroll engine,
   with its demo app): `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md`.
-- **Framework export lists** (`TelegramUIFramework` and `TelegramCoreFramework` export only what their clients use, in
-  release builds only): `Telegram/CLAUDE.md`. A new extension, app library or framework must be added to the rule's
-  lists or the *release* link fails; nothing may look up the app's own symbols by name at runtime (`dlsym`).
+- **Framework export lists** (`TelegramUIFramework`, `TelegramCoreFramework` and `WidgetRuntimeFramework` export only
+  what their clients use, in release builds only): `Telegram/CLAUDE.md`. A new extension, app library or framework
+  must be added to the rule's lists or the *release* link fails; nothing may look up the app's own symbols by name at
+  runtime (`dlsym`).
 - **Screen sharing in calls** (ScreenCaptureKit on iOS 27, ReplayKit before; device-only framework, weakly linked):
   `submodules/TelegramCallsUI/CLAUDE.md`.
 - **Photo picker grid (MediaGrid v2)**: the layer grid `submodules/TelegramUI/Components/MediaGrid/CLAUDE.md` (its

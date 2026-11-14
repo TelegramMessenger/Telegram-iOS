@@ -3171,8 +3171,11 @@ void LHContainer::for_each_tile(const lh::background_layer& layer, CGSize tile,
         startY -= std::ceil((startY - CGRectGetMinY(clip)) / tile.height) * tile.height;
         endY = CGRectGetMaxY(clip);
     }
+    // At most 10,000 tiles, and (edit 206) at most 10,000 rows: a row that draws nothing (an empty clip across, or an x so
+    // large that adding the width does not move it) never counted a tile, and a clip 3e38 tall went on forever.
     int guard = 0;
-    for(CGFloat y = startY; y < endY && guard < 10000; y += tile.height)
+    int rows  = 0;
+    for(CGFloat y = startY; y < endY && guard < 10000 && rows < 10000; y += tile.height, ++rows)
         for(CGFloat x = startX; x < endX && guard < 10000; x += tile.width, ++guard)
             fn(CGRectMake(x, y, tile.width, tile.height));
 }
@@ -5075,6 +5078,17 @@ void LHHostContainer::drawListMarkerImage(CGContextRef ctx, const lh::list_marke
     c.apply_clips(ctx, r);
     DrawCGImage(ctx, image, r);
     CGContextRestoreGState(ctx);
+}
+
+// Telegram (VENDOR.md edit 207).
+void LHHostContainer::purgeSharedCaches()
+{
+    LHContainer::purge_caches();
+}
+
+size_t LHHostContainer::sharedCachedFontCount()
+{
+    return LHContainer::cached_font_count();
 }
 
 void LHHostContainer::setBackdropSource(std::function<CGImageRef(const void*, CGRect, CGFloat, CGFloat, bool)> source)

@@ -21,9 +21,11 @@ state, the message context, requests) is `docs/superpowers/specs/2026-10-26-mess
 `submodules/TelegramUI/Components/MessageWidget/{MessageWidget,MessageWidgetRendering,WidgetRuntimeIOS,WidgetRuntime}`
 and `…/Chat/ChatMessageWidgetBubbleContentNode`.
 
-On by default, by user decision, with no Debug Settings flag. `chatMessageWidgetRenderingEnabled()` is false only
-while the app config carries `ios_killswitch_disable_message_widgets` (`MessageWidgetKillSwitch.isEngaged`, set once
-per app configuration by `AccountContextImpl`, because `getAppConfigValue` is expensive). Then, or when the payload
+On by default, by user decision, with no Debug Settings flag. `chatMessageWidgetRenderingEnabled()`
+(`MessageWidgetAvailability.renderingEnabled`) is false only while the app config carries
+`ios_killswitch_disable_message_widgets` (`MessageWidgetKillSwitch.isEngaged`, set once per app configuration by
+`AccountContextImpl`, because `getAppConfigValue` is expensive), or carries `ios_widgets_isolation` =
+`isolate-or-disable` where the runtime extension is missing (below). Then, or when the payload
 does not decode or the widget fails to start, the bubble shows the shared "please update" pill
 (`UnsupportedContentPill`) inside a normal bubble (so the caption keeps its bubble) and no date. When the kill switch
 flips with a chat open, its setter posts `MessageWidgetAvailability`'s change and a bubble whose last pass answered
@@ -165,6 +167,165 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   queued, and one frame task is in flight at a time. Tests run each widget on a pool of its
   own with `.unbounded` (each wait ends with its task); background-path tests pass a capped policy and hold a task
   with `gateNextTaskForTesting()` (never with `.unbounded`: main would wait for a task that waits for main).
+- **The layer-tree codec** (`WidgetRuntime/Sources/Render/LayerTreeCodec.h`; the runtime extension's wire format for
+  what a session publishes, which `ExtensionWidgetCoreTransport` decodes). One `TreeEncoder` per session
+  (`-[WRSession encodePublishWithChangedRects:error:]`, given the rects the core took: `changedRects` takes them)
+  and one `TreeDecoder` per widget (`WRTreeDecoder`). A message carries the flattened tree whole, or "unchanged"; text as
+  UTF-8 with its `font_description` (the decoder makes the font again after `css::policy::reduceFontFamilyText`); the
+  glyph runs as recorded (only the dump and `samePaint` read them); `calc()` lengths as their trees; images and canvas
+  snapshots as BGRA pixels, sent once (both sides hold exactly the images the last tree referred to). **The decoder is
+  the trust boundary**: every read is bounded by `CodecLimits`, any violation refuses the whole message, and numbers are
+  finite except a rect's ±infinity, never NaN. It also bounds what a tree costs the painter, the paint cost the runtime
+  bounds in the app: the pixels a widget's images hold across messages (`heldPixelBytes`, 112 MiB), Isolated layers
+  nested (`isolatedDepth`, 4), a `calc()`'s largest value (`calcMagnitude`, 10⁷ px), and the paint limit, at twice the
+  runtime's, each category against its own count (`filters` 32, `blurredShadows` 256, `backdrops` 4; Groups are not
+  counted: a disabled button's dimming and an SVG shape's opacity are Groups the runtime does not count), which a tree
+  past is decoded without its effects, `DecodedPublish::overPaintLimit` / `WRDecodedPublish.overPaintLimit` set for good
+  (the app is to stop the widget, as the runtime stops its own). A new field in the tree goes into the writer, the
+  reader and `Tests/TreeEquality.h`, and a new count gets a limit with its test in `LayerTreeCodecLimitsTests`. Tests:
+  `WidgetRuntime:WidgetRuntimeCodecTests` (every kind, every limit), `:WidgetRuntimeCorpusCodecTests` (every corpus
+  publish round-trips exactly), `:WidgetRuntimeCodecFuzzTests` (run it with its header's sanitizer flags) and
+  `WidgetRuntimeIOS`'s `LayerTreeCodecIOSTests` (decoded trees paint identical pixels) and `HostileTreeTests` (trees
+  a compromised extension could send, painted).
+- **The core's transport.** `MessageWidgetInstance` reaches its core only through `WidgetCoreTransport`
+  (`WidgetCoreTransport.swift`): a `WidgetCoreTask` value per task and a `WidgetSnapshot` back, with a touch's press and
+  a test's evaluation in it. A read with no snapshot (`documentElementAttribute`, `documentImage`, `stressStats`) is a
+  protocol query. The core's wakes arrive on main as a key and a token (`onWakeDue`) and run as `.wake` tasks. A task's
+  storage commits are posted to the transport's `commitSink` before its snapshot is returned, so they reach the host
+  ahead of the snapshot's bridge calls. Something new the instance asks of the core is a new task case or protocol
+  query, never a closure, and a value that crosses is `Codable` in `WidgetCoreValues`.
+  - **The core lives outside this module**, in two UIKit-free modules of `WidgetRuntimeFramework` that the runtime
+    extension links too: `WidgetCoreValues` (the tasks, setup, snapshot, theme, context, state, storage, bridge calls,
+    press: Foundation and CoreGraphics only, so the protocol's host test builds on macOS) and `WidgetCoreKit`
+    (`MessageWidgetCore` with its task switch, `execute`, the drawer, the pool, `WidgetWakeScheduling`).
+    `MessageWidget` re-exports both (`MessageWidgetCoreExports.swift`) and keeps the old names as typealiases
+    (`MessageWidgetInstance.Theme`, `BridgeCall`, `StorageCommit`).
+  - **Two transports.** `InProcessWidgetCoreTransport` runs the core on the pool; `ExtensionWidgetCoreTransport` runs
+    it in the runtime extension over a `WidgetExtensionChannel` (`XPCWidgetExtensionChannel`: the host's session,
+    awaited on the widget's pool queue, never main) and keeps what main needs itself: the tree decoded from each reply's
+    publish into its own `WidgetTreeRenderer` (an "unchanged" message republishes the held tree, dropping its effects at a
+    paint stop), the tiles its own drawer makes, the size, `needsDraw`, the frozen badge, the kind and sequence, and the
+    core's wakes timed on main's run loop from the reply's list (at most one, keyed `wake`: anything else ends the
+    widget). The width and the frame are the app's; the height is the publish's content height, clamped as in the app.
+    A live reply without a publish (the extension could not encode its tree) ends the widget (`render-internal`), and main
+    waits at most 2 s for a query's answer from the extension (`extensionQueryTimeout`). A widget ends on the app's side
+    (frozen with its badge, failed to start before its first publish) when a publish is refused (`render-internal`) or
+    the decoder's paint limit is passed on a widget the extension calls live.
+  - **Where a widget runs is the server's** (`MessageWidgetIsolation.placement`, any thread): the app configuration's
+    `ios_widgets_isolation`. The widget switches are process-wide and each account has its own configuration, so every
+    live non-temporary `AccountContextImpl` sets its own (`MessageWidgetAppConfiguration`, removed with the context) and
+    the strictest applies: the kill switch if any account engages it, the strictest mode, the log if any asks; a
+    temporary context's default configuration set them all off. `off`, absent or a value this build does not know, the
+    app; `isolate`, the extension where there is one, else the app; `isolate-or-disable`, the
+    extension where there is one, else the pill. There is one on iOS 26 and later when the app embeds
+    `<bundle id>.WidgetRuntime` (`Extensions/*.appex`), and not for an iPhone app on a Mac or (from iOS 26.1) on
+    visionOS. Debug Settings ▸ "Widgets in the runtime extension" (`usesExtension`) puts widgets there whatever the
+    server says, only where it exists. Under `extension` nothing falls back to the app: an extension that cannot start
+    or is stopped for the session shows the pill; under `disabled` a widget's transport never starts
+    (`UnavailableWidgetExtensionChannel`), whoever makes it. The registry's key holds the placement (read once per pass),
+    so a change boots each running widget again once under the new one; the bubble lays out again when its last
+    main-thread pass's placement is not the current one (`laidOutPlacement`), and an inline result's preview
+    (`MessageWidgetPreviewNode`) runs its pass again and checks the gate. `MessageWidgetAvailability.noteChange` always
+    posts on a later main-queue turn, so a configuration's settings all land before any bubble lays out (a pass between
+    the kill switch and the mode booted widgets in the app). **Telemetry**: while the configuration carries `ios_widgets_isolation_log`, the extension
+    path's deaths and verdicts, hangs, held boots, evictions, failed starts and refusals go to the app's log
+    (`MessageWidgetIsolationLog.sink`, `Logger` tag "MessageWidget"): a held boot once a hold, refusals as one line a
+    reply, the extension's own text cut at 200 UTF-16 units. Tests: `IsolationTests`, `RegistryTests`' flips,
+    `ExtensionLogTests`, the harness's `WidgetHarnessIsolationTests`.
+  - **The extension's limits, budget and deaths** (`MessageWidgetExtensionSupervisor`, a lock-guarded state machine the
+    transports consult on their queues; it never waits). The extension's cores run every slice, quota and window on
+    `CLOCK_UPTIME_RAW` (`MessageWidgetCore`'s `cpuClock: .uptime`, `-[WRSession useUptimeClockForCpu]`: the thread's
+    CPU clock reads 0 there on a device), and the app's demotion reads a task's round trip as it measured it, the boot's
+    claimed exemption capped at that and at two slices in all. **The budget**: every reply carries the extension's
+    `phys_footprint` (a close's once its widget is gone and its pages returned; clamped to 2⁴⁰ on arrival, so a forged
+    one cannot overflow the sums); a boot goes when the footprint, plus
+    8 MB for each admitted boot whose widget has not reported yet and 8 MB for it, fits 28 MB, else it is held (the
+    bubble keeps its placeholder) until a close or a report makes room; past 28 MB the off-screen widget seen longest ago
+    whose extension widget runs is evicted, one at a time (an eviction that cannot act, or whose widget goes, is over),
+    never one on screen. **A death** is the session ending under a request (that widget is the death's
+    suspect: the host resends only `ping`, `selfTest` and `open` to a new process) or a reply from another process than
+    the widget's; each dead pid counts once, and a new one wakes every widget. A process last heard from before the app
+    last became active may have died while it was not: found after, it is counted for nothing and blames no one. An open
+    that finds no process that answers (`interrupted`, `timedOut`) is a failed launch, counted as a death is, so an
+    extension that cannot start ends in the pill after the third. **A hang** is a task past 5 s
+    (`taskTimeout`): the app sends `.exit` (answered on the session's queue; the extension `_exit`s after the reply) and
+    pings until another process answers (`exitTimeout`, 3 s); the hung widget is the suspect. Verdicts: innocents reboot
+    at once; suspects one at a time, on probation until their first reply (a later death meanwhile is the suspect's
+    alone); a suspect a second time is frozen with "The widget stopped the widget runtime"; three deaths in 60 s of
+    activity, or an extension that ignored `.exit`, give every widget the pill for the session and launch nothing again; a
+    death while the app is inactive blames no one and boots nothing until it is active
+    (`MessageWidgetApplicationState.isActiveOnAnyThread`). A death empties the budget. A reboot always runs on a wake of
+    the transport's own, never inside the task that found the death. A widget its runtime stopped (or that failed to
+    start) is ended for good, its extension widget closed: no death or eviction boots it again. The host never launches
+    the extension for a `.close`, an `.exit` or a query. **While held, evicted or dead a
+    transport is parked**: it answers every task itself, `.live` (never `.frozen`, which the instance latches with the
+    badge), its tiles stay, and it boots again on a wake of its own (`extension-boot`; `extension-evict` closes),
+    replaying the boot with the current width, theme, visibility, reduced motion, safe area, state and maximum height and
+    the storage as committed, under a new extension widget id with a fresh decoder, drawer and call guard. Tests:
+    `ExtensionSupervisorTests`, `ExtensionBudgetTests`, `ExtensionDeathTests` (the in-memory channel's `kill`, `footprint`,
+    its replies' pids), the harness's `WidgetRuntimeExtensionTests` on the real extension (DEBUG probes: a widget whose
+    source holds `WidgetExtensionService.abortWidgetMarker` or `hangWidgetMarker` aborts or hangs it at a touch;
+    `ignoreExitInput` as a self-test makes it ignore `.exit`). Measured on the simulator: 14–19 MB with the harness's
+    widgets. **The renderer's process-wide caches outlive every widget** (LiteHTML's fonts with up to 4,096 laid-out
+    lines a size and weight, its raster cache): the fork empties them on memory pressure or a second after its last
+    container goes, neither of which comes in the extension, where widgets close and open one after another, so they
+    grew with every widget it ever laid out (10.8 MB idle to 30 MB with one widget at a time over the corpus). A close
+    that leaves the footprint past 9 MB empties them (`WRSession.purgeSharedCaches`, twidget edit 207); the corpus then
+    stays at 15–19 MB. **Each widget in the extension holds a share of its 35 MiB** (`WRLimitPolicyExtension`, which the
+    extension's cores take: `MessageWidgetCore`'s `cpuClock: .uptime`): canvases of 777,600 pixels together
+    (`wr::Limits::extensionShare`: 1080×720, a full-width 240 pt canvas at 3x, the corpus's charts included; past it the widget stops, "Canvas limit
+    exceeded", as the app's strict 2048² does) and 4 MiB of decoded images (`CoreTextRenderHost`'s cap; past it an image
+    is not decoded), where the app allows 2048² and 24 MiB. A canvas costs the extension about three times its pixels
+    (its bitmap, its snapshot, the encoder's copy) and two more while a publish crosses XPC, so one 2048² canvas was far
+    past the limit, and two 1024² ones killed it on a device. The equality gate takes the same canvas stop at either max
+    as one outcome. **The release check** (`MessageWidgetExtensionReleaseCheck`), through the real extension: (1)
+    every document booted (its hold waited out), drawn, run for real frames and timers, tapped on a 3×3 grid, drawn
+    again and hidden, eight alive, a sample also in the app for the cost; (2) more 1024²-canvas widgets than the budget
+    holds, which must evict and boot again when shown; (3) on a device, a write through a freed block that must end the
+    process (`WidgetExtensionProtocol.useAfterFreeWidgetMarker`, hard mode's positive control). It passes with every
+    document read and run, one process from first to last (a closing ping included), no death under any request, none
+    failed to start, never booted or stopped by the app, evictions made and undone, and the tag fault seen when asked;
+    a document its own runtime stopped is reported, not failed. `ExtensionReleaseCheckTests` (the in-memory extension,
+    killed or forged) show it can fail; the harness runs it over its corpus (`WidgetExtensionReleaseCheckTests`); a
+    DEBUG build runs it at launch over a corpus copied into Documents, with widgets in the app (it shares the
+    extension): `xcrun devicectl device copy to --device <udid> --domain-type appDataContainer --domain-identifier
+    ph.telegra.Telegraph --source third-party/widget-sandbox/corpus --destination Documents/widget-corpus`, then
+    `xcrun devicectl device process launch --console --terminate-existing --device <udid> ph.telegra.Telegraph --
+    -widget-extension-release-check` (the `--`: devicectl reads a dash argument before it as its own); the report is
+    printed and written to `Documents/widget-release-check.json`. Keep the phone unlocked and its screen on for the ~8
+    minutes it takes: a locked screen suspends the app, and the check with it, until the phone is unlocked again. It is
+    DEBUG-only: a release candidate is checked with a debug build of its commit.
+  - **The app checks every reply again** (`WidgetCallGuard`; the runtime's own checks through `WRPolicy`, widget-sandbox's
+    vendored `sdk_policy.h`): a privileged call (`openLink`, `openTelegramLink`, `copyText`, a request or wallet call on
+    a press) spends one press the app delivered (a finger's at its release, a mouse's at its down) within 10 s; requests
+    and wallet calls pass the request gate as the policy decides on what the app knows, timed at the start of the task
+    that made them, as the runtime times them (slack for the XPC trip: 4.5 s for the background interval, 11 s for the
+    wallet grant); a hide applies after that task's own calls (the runtime hides in a task of its own behind what it had
+    queued), and a background request that could also take a press leaves the press to a call that needs one. Links
+    (as the runtime normalised them), request data, a wallet call's JSON and label, copy text, haptics, storage commits
+    (4 KB, every byte counted, no key twice) and the selection (runs inside the text, `length + 1` carets, node offsets
+    bounded, every coordinate, caret and transform component finite and within 10⁷) keep their shapes, each string checked whole (`WRPolicy` takes its UTF-8 bytes: a NUL
+    inside does not end it); a preview passes no call; diagnostics are cut at 8,192 UTF-16 units, above the runtime's own.
+    What fails is dropped with an `extension-refused` diagnostic, and a refused request or wallet call is answered to the
+    extension at once (failed, a wallet call rejected), since the runtime holds every later one of the widget's until it
+    is. A reply with more than one request or wallet call ends the widget (`extension-error`): the runtime's gate keeps one
+    in flight until its answer task. `ExtensionGuardTests` plays a forging extension; the equality gate counts the honest
+    calls it passes.
+  - **The equality gate**, `MessageWidgetCorpusTests`' `TransportEqualityTests`: every corpus document through both
+    transports (the in-memory channel, `ExtensionTestSupport.swift`) on one virtual clock
+    (`MessageWidgetCore.mediaTimeForTesting`, which a session's timers follow too; a pinned page clock,
+    `WidgetCoreSetup.pinnedPageClock`; `cpuClockFactoryForTesting`, a clock per session) gives the same snapshots,
+    trees, tiles (with the frame's colours), wakes and storage commits, over a script of 30 frames, 4 finger taps and a
+    mouse click, a background poll's interval, hiding, a width, the theme, the safe area, reduced motion, a maximum
+    height, a state change and a request's outcome, with every gate of the context open and each request and wallet call
+    answered (24 cross the guard, none refused). A tile drawn differently is painted again serially from each side's tree,
+    and those must be equal: a draw paints its tiles in parallel, and a tile so drawn was seen to differ from the same
+    tree painted serially (the cause is open; the tiles share process-wide caches such as LiteHTML's raster cache). The tree
+    dump prints numbers to 6 significant digits (`%g`), so equal dumps are not exactly equal trees; the serial paints are
+    the comparison. A pinned clock pins the time origins too (`HostState::rebaseTimeOriginForTesting`, from
+    `setMonotonicClockForTesting:` and `pinClockForSelfTest:`): read with the session from the real clocks, they put two
+    runs' `performance.now()`, animations, canvases and countdowns milliseconds apart. A difference prints the first tree
+    line that differs, with the control's.
 - **A hostile message must not crash, freeze or exhaust the app, and its limits are widget-sandbox's, on the widget
   thread's CPU clock** (the user, 2026-10-30: "move closer to the upstream", exact parity; the spec is
   `docs/superpowers/specs/2026-10-29-message-widgets-cpu-clock-limits-design.md`). The values are upstream's
@@ -352,7 +513,13 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   base CTM, which a layer backing context at 2x/3x lacks (shadows vanish). Tile memory follows the widget's area
   (≤ ~8 MB for 360×600 pt at 3x), whatever the CSS. The view's own layer has transparent 1x1 contents so touches
   arrive on iOS 26/27 (see "iOS 26/27 windows and touch delivery" in the root `CLAUDE.md`).
-  A tile paints the whole tree clipped to its rect. **A draw's tiles share one `WREffectStore`** (twidget edit 64):
+  A tile paints the whole tree clipped to its rect, on a GCD worker (`concurrentPerform`), whose stack is 512 KB:
+  `LayerTreePainter` enters nested layers on an explicit stack, recursing only into a filter drawn with its effects and an
+  Isolated layer (the container's callbacks), so a tree 1,024 layers deep paints (`testADepth1024TreePaintsOnASmallStack`);
+  a recursion per layer is 576 B or more in a debug build. It opens at most 16 transparency layers at once
+  (`kMaxTransparencyLayers`, the runtime's heavy boxes): deeper Groups paint at full opacity, or not at all at 0, since
+  an SVG's `<g opacity>` counts nothing against the paint limit and each level inside an `<svg>` composites its whole
+  raster. A background's tiles stop at 10,000, and at 10,000 rows (twidget edit 206). **A draw's tiles share one `WREffectStore`** (twidget edit 64):
   each filter and backdrop result is made once per draw, only for the tiles it touches, and the bottom corners'
   colours are read from the drawn tiles (`WidgetTileDrawer.draw`); a store kept past its draw keeps its images. A box
   shadow with a blur past 24 device pixels is one low-resolution raster, whatever its sub-pixel position or rotation
@@ -688,7 +855,7 @@ the gate differently asks for its own relayout, because nothing else lays out a 
     that never ends still leaves the parsed markup laid out. Its only script is the style-change step's (a `then` a
     widget defined, read as animations' promises settle), run in the step's slice (above).
 - **Lifetime.** A widget lives as long as its bubble shows the same message (`MessageWidgetRegistry`, keyed by path +
-  source + the message context, never its state; a new message stable id destroys it; a widget that failed to start
+  source + the message context + where it runs, never its state; a new message stable id destroys it; a widget that failed to start
   is remembered, not re-booted). Height changes ride the layout (`reportedHeight`, then the height cache) and
   `requestMessageUpdate`.
 - **Touches** follow widget-sandbox's shared gesture policy (sdk-v1 §5.5; the C++ copy, `twidget/gesture_policy.h`
@@ -840,6 +1007,37 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   pictures are tagged like sent ones). "Insert widget games" posts the client's game examples
   (`Fixtures/11-tetris` to `14-pacman`, `WidgetGamesBundle`), to play with several fingers. Replying to or forwarding
   such a message is not supported (its local id and local media mean nothing to the server).
+- **The runtime extension (iOS 26+; runs widgets while the server's switch or Debug Settings' says so).** `WidgetRuntimeExtension/` is an ExtensionKit
+  extension, `<app bundle id>.WidgetRuntime`, with the Enhanced Security entitlements (memory tagging enforced: no
+  `soft-mode`, which only reports) that boots widgets in a sandboxed process of its own (design:
+  `docs/superpowers/specs/2026-11-12-message-widgets-enhanced-security-extension-design.md`). The app reaches it through
+  `MessageWidgetExtensionHost` (async, never waited on from main: launched on first use, one XPC session; after the
+  extension dies a `ping`, `selfTest` or `open` is resent once to a new process, any other request fails `interrupted`)
+  with the requests of `WidgetExtensionProtocol`. `widget_runtime_extension`
+  (`extension.bzl`) makes it for a host: the bundle, its entry point bound to `<host>.widgetRuntime`, and the host's
+  `Extensions/<app>.appexpt`, a structured resource the host lists in `resources` (Xcode's extension-point generator is
+  not used; the extension's Info.plist names the point by hand). The extension is arm64 (no pointer authentication).
+  **In Telegram the runtime is `WidgetRuntimeFramework`** (`Telegram/BUILD`): `TelegramUIFramework` links it for the
+  in-app widgets and the extension links it and nothing else of Telegram, since `TelegramUIFramework`'s data alone would
+  take ~7 MB of the extension's ~35 MB limit. Its export list and the extension's pattern list: `Telegram/CLAUDE.md`.
+  The widget harness's extension carries its own copy (`widget_runtime_extension` without `frameworks`). Telegram embeds
+  the extension only when the build configuration has `WidgetRuntime.mobileprovision`
+  (`telegram_has_widget_runtime_extension`, written by Make.py); the match repository has it (development, ad hoc, App
+  Store), the enterprise and open-source configurations do not, and their builds are the in-app path. The harness always
+  embeds it. ExtensionFoundation and XPC's Swift overlay are weak-linked (`MessageWidget`'s `linkopts`), so iOS 15 still
+  launches. Its service (`WidgetExtensionService`, protocol version 3) hosts widgets by id (`open`, `task`, `wake`,
+  `close`, two queries, and `exit`, which ends the process): each the app's `MessageWidgetCore` on its own queue in the extension's pool (two 8 MB threads),
+  answered from that queue (the entry point accepts `XPCReceivedMessage`s and replies later), with its wakes recorded
+  for the app to time and its storage commits collected into the reply. Debug Settings ▸ "Widgets in the runtime
+  extension", `WidgetRuntimeExtensionTests` (harness, Tier 1: fixtures through the real XPC, a boot while it starts) and
+  DEBUG Debug Settings ▸ "Widget extension self-test" (or the DEBUG launch argument `-widget-extension-self-test`, which
+  prints its result) use it; widgets run in the app unless the server's switch says otherwise. To build without the extension where the profile exists: set
+  `telegram_has_widget_runtime_extension = False` in `build-input/configuration-repository/variables.bzl` (put it back
+  after) and run bazel with Make.py's command line, since Make.py rewrites that file. The self-test pins the page's
+  clock and `Math.random` (`WRSession.pinClockForSelfTest:seed:`), so the extension's boot and the app's compare equal.
+  Traps: rules_apple writes `<name>_entitlements.entitlements`, so an entitlements target named `<name>_Entitlements`
+  is the same file on APFS; the simulator neither sandboxes the extension nor enforces its ~35 MB memory limit, and
+  its CPU clocks read 0 only on a device: check those on hardware.
 - **The widget harness** (`Tests/WidgetHarness`, its own [`CLAUDE.md`](../../../../Tests/WidgetHarness/CLAUDE.md))
   hosts the real chat bubbles (`ChatMessageItemImpl` → `ChatMessageWidgetBubbleContentNode`) over the composer
   harness's loginless app context, with the conformance set, the corpus or its fixtures, and a readout

@@ -89,6 +89,22 @@ public:
         (void)height;
         return nullptr;
     }
+    /// The layer-tree codec (LayerTreeCodec.h): `image`'s pixels, 8-bit BGRA premultiplied, rows packed, and its size in
+    /// pixels. false when the host cannot read them (the tree is then not sent).
+    virtual bool copyPixels(const HostImage& image, std::vector<uint8_t>& pixels, int& width, int& height) const {
+        (void)image;
+        (void)pixels;
+        (void)width;
+        (void)height;
+        return false;
+    }
+    /// An image of `pixels` (as copyPixels gives them), self-contained; nullptr when the host cannot make one.
+    virtual std::shared_ptr<const HostImage> makeImage(const uint8_t* pixels, int width, int height) {
+        (void)pixels;
+        (void)width;
+        (void)height;
+        return nullptr;
+    }
 };
 
 /// What a widget is laid out with. The viewport is (width, viewportHeight); its height is 0 by default, as today

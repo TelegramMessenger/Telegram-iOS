@@ -7,3 +7,5 @@ public enum MessageWidgetLimitPolicy {
     case strict
     case compat
 }
+
+extension MessageWidgetLimitPolicy: Codable {}

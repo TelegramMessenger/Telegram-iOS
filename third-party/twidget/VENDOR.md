@@ -3507,6 +3507,19 @@ renderer: v0.6.3's (200 to 203) and v0.6.4's (204, 205; numbered from 200, apart
      parent's weight, and the root has no parent, a null dereference (widget-sandbox v0.6.4's
      `render-root-font-weight-bolder`; the fork test crashes without the edit). `fork_test.cpp` checks the page's
      weights (root and `#b` 700, `#n` 400) and `lighter` on the root (100).
+206. **A background's tile loop stops after 10,000 rows** (`LHContainer.mm`, `for_each_tile`), beside its 10,000 tiles: the
+     tile guard counted only tiles drawn, so a row that draws nothing never moved it. A repeating gradient across a clip
+     of no width, or an image repeated down from an x so large that adding its width does not change it (1e17 + 1 ==
+     1e17), down a clip 3e38 tall, looped forever in the tile thread. A tree from the Enhanced Security runtime extension
+     can carry such boxes (`WidgetRuntimeIOS`'s `HostileTreeTests`); an honest repeat is unchanged, since every row that
+     draws counts a tile already (`testAnHonestRepeatIsNotCut`: 10 × 1,000 tiles, the last one drawn).
+207. **A host can empty the process-wide caches** (`LHHostSupport.h`, `LHHostContainer::purgeSharedCaches`, which calls
+     `LHContainer::purge_caches`): the fonts no container holds, every font's line and width caches (up to 4,096
+     `CTLine`s a font size and weight) and the raster cache. The fork purges on a memory-pressure event and a second after
+     its last container goes; in the Enhanced Security runtime extension containers come and go one after another, so
+     neither came and the caches grew with every widget the process ever laid out (10.8 MB idle to 30 MB with one widget
+     at a time, 279 corpus documents, on the simulator), past the extension's budget. The extension purges when a widget's
+     close leaves it above a third of its budget (`WidgetExtensionService`).
 
 ## The iOS font resolver
 

@@ -24,6 +24,8 @@ objc_library(
     deps = [
         "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntime",
         "//third-party/twidget:LiteHTML",
+        # WRPolicy: the SDK policy's checks, run by the app on what the runtime extension sends.
+        "//third-party/widget-sandbox:SdkPolicy",
     ],
     visibility = ["//visibility:public"],
 )
@@ -45,6 +47,9 @@ objc_library(
     data = [
         "//third-party/widget-sandbox:IntlCases",
         "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntime:IntlCasesSupport",
+        # The layer-tree codec's documents (LayerTreeCodecIOSTests): the client fixtures and the corpus.
+        "//submodules/TelegramUI/Components/MessageWidget/Fixtures:WidgetFixtures",
+        "//third-party/widget-sandbox:WidgetCorpus",
     ],
     sdk_frameworks = ["XCTest"],
     deps = [":WidgetRuntimeIOS"],

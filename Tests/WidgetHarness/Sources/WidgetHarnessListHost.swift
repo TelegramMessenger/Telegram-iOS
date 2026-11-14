@@ -203,7 +203,9 @@ public final class WidgetHarnessListHost {
 
         var messages: [EngineRawMessage] = []
         var paths: [EngineMessage.Id: String] = [:]
-        var timestamp = Int32(Date().timeIntervalSince1970) - 10_000
+        // On a whole hour two hours back, a second a post: a few posts' times are then one minute's, so tests that compare
+        // two posts' date pills (the time over the widget) never see a minute's digit change between them.
+        var timestamp = Int32(Date().timeIntervalSince1970) / 3600 * 3600 - 7200
         var takenIds = Set<Int32>()
         func append(text: String, media: EngineRawMedia, path: String, captionAbove: Bool = false, forwarded: Bool = false) {
             let stableId = WidgetHarnessListHost.nextStableId

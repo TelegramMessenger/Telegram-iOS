@@ -1,6 +1,5 @@
 import CoreGraphics
 import Foundation
-import WidgetRuntimeIOS
 
 /// The text a widget lets the reader select (sdk-v1 §2.4, §5.10), as the runtime exported it for one layout
 /// (`WRSession.selectableText`): the selectable text in document order, and where each run of it is drawn, in the widget
@@ -36,16 +35,27 @@ public struct MessageWidgetSelectableText: Equatable {
         public let x: CGFloat
         public let y: CGFloat
         public let height: CGFloat
+
+        public init(x: CGFloat, y: CGFloat, height: CGFloat) {
+            self.x = x
+            self.y = y
+            self.height = height
+        }
     }
 
     /// A boundary as the runtime names it: a Text node, and an offset in its drawn text. It survives a new layout.
     public struct Position: Equatable {
         public let node: UInt64
         public let offset: Int
+
+        public init(node: UInt64, offset: Int) {
+            self.node = node
+            self.offset = offset
+        }
     }
 
     /// How far off its glyphs, above or below, a point still hits a run (at most half the run's height).
-    static let reach: CGFloat = 4.0
+    public static let reach: CGFloat = 4.0
 
     public let text: NSString
     /// In `text` order; separators between runs belong to none.
@@ -54,27 +64,6 @@ public struct MessageWidgetSelectableText: Equatable {
     public init(text: NSString, runs: [Run]) {
         self.text = text
         self.runs = runs
-    }
-
-    init(_ exported: WRSelectableText) {
-        let count = exported.runs.count / MemoryLayout<WRSelectableRun>.stride
-        var records = [WRSelectableRun](repeating: WRSelectableRun(), count: count)
-        records.withUnsafeMutableBufferPointer { buffer in
-            _ = exported.runs.copyBytes(to: buffer)
-        }
-        var carets = [Float](repeating: 0.0, count: exported.carets.count / MemoryLayout<Float>.stride)
-        carets.withUnsafeMutableBufferPointer { buffer in
-            _ = exported.carets.copyBytes(to: buffer)
-        }
-        self.text = exported.text as NSString
-        self.runs = records.compactMap { record in
-            let first = Int(record.caretIndex)
-            let end = first + Int(record.length) + 1
-            guard end <= carets.count else {
-                return nil
-            }
-            return Run(start: Int(record.start), length: Int(record.length), box: record.box, carets: carets[first ..< end].map { CGFloat($0) }, transform: record.transform, node: record.node, nodeOffset: Int(record.nodeOffset))
-        }
     }
 
     public var isEmpty: Bool {
@@ -222,5 +211,25 @@ public struct MessageWidgetSelectableText: Equatable {
         let top = CGPoint(x: run.box.minX + caret, y: run.box.minY).applying(run.transform)
         let bottom = CGPoint(x: run.box.minX + caret, y: run.box.maxY).applying(run.transform)
         return Edge(x: top.x, y: min(top.y, bottom.y), height: abs(bottom.y - top.y))
+    }
+}
+
+extension MessageWidgetSelectableText.Run: Codable {}
+
+extension MessageWidgetSelectableText: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case text
+        case runs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(text: try container.decode(String.self, forKey: .text) as NSString, runs: try container.decode([Run].self, forKey: .runs))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(self.text as String, forKey: .text)
+        try container.encode(self.runs, forKey: .runs)
     }
 }
