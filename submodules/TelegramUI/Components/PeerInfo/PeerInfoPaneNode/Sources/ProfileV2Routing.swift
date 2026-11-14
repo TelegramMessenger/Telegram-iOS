@@ -1,6 +1,18 @@
 import Foundation
 import TelegramCore
 
+/// The server switch that brings back today's profile screen (`PeerInfoScreenImpl`) for every profile in case Profile
+/// v2 misbehaves: any value under this app configuration key, as with the app's other killswitches (`false` too). The
+/// factory reads it at every profile open, so it takes effect at the next open; a profile already open stays as it is.
+public enum ProfileV2Killswitch {
+    public static let appConfigurationKey = "ios_killswitch_disable_profile_v2"
+
+    /// `appConfigurationValue` looks a key up in the app configuration.
+    public static func isActive(appConfigurationValue: (String) -> Any?) -> Bool {
+        return appConfigurationValue(ProfileV2Killswitch.appConfigurationKey) != nil
+    }
+}
+
 /// The kinds of profile (spec `2026-11-10-profile-v2-design.md`, §5.2): each honours its own entries (`profileEntry`).
 /// Every kind opens the v2 screen since slice 10; the branch's routing table is gone.
 public enum ProfileV2Kind: Hashable, CaseIterable {

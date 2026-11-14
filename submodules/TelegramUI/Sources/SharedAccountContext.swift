@@ -2138,6 +2138,9 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     
     @MainActor
     public func makePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, fromChat: Bool, requestsContext: PeerInvitationImportersContext?) async -> ViewController? {
+        if profileV2IsSwitchedOff(context: context) {
+            return self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext)
+        }
         // A community has no profile.
         guard let entry = profileEntryForPeer(context: context, peer: peer, mode: mode) else {
             return nil
@@ -2158,6 +2161,13 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         self.profileOpenTask?.cancel()
         self.profileOpenTask = nil
         let token = self.profileOpenGate.begin()
+        if profileV2IsSwitchedOff(context: context) {
+            // Today's screen is built and pushed in this turn, with today's timing; an open in flight is superseded.
+            if let controller = self.immediatePeerInfoController(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: fromChat, requestsContext: requestsContext) {
+                push(controller)
+            }
+            return
+        }
         // A community has no profile; an open in flight is superseded all the same.
         guard let entry = profileEntryForPeer(context: context, peer: peer, mode: mode) else {
             return
@@ -2179,6 +2189,13 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             }
             push(controller)
         }
+    }
+
+    /// Today's screen (`PeerInfoScreenImpl`) while the server switches Profile v2 off, built at once as before v2.
+    private func immediatePeerInfoController(context: AccountContext, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext?) -> ViewController? {
+        let controller = peerInfoControllerImpl(context: context, updatedPresentationData: updatedPresentationData, peer: peer, mode: mode, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, requestsContext: requestsContext)
+        controller?.navigationPresentation = .modalInLargeLayout
+        return controller
     }
 
     /// The profile once its local data is read (`ProfileScreen`'s async init). `isCurrent`, asked then, false
@@ -5384,6 +5401,125 @@ private func profileV2Entry(mode: PeerInfoControllerMode) -> ProfileEntry {
     case .myProfileGifts:
         return .myProfileGifts
     }
+}
+
+/// The server's switch back to today's profile screen (`ProfileV2Killswitch`), read at every open.
+private func profileV2IsSwitchedOff(context: AccountContext) -> Bool {
+    return ProfileV2Killswitch.isActive(appConfigurationValue: { key in
+        return context.getAppConfigValue(key)
+    })
+}
+
+/// Today's screen for a profile, as the factory built it before Profile v2: only while the server switches v2 off
+/// (`profileV2IsSwitchedOff`).
+private func peerInfoControllerImpl(context: AccountContext, updatedPresentationData: (PresentationData, Signal<PresentationData, NoError>)?, peer: EnginePeer, mode: PeerInfoControllerMode, avatarInitiallyExpanded: Bool, isOpenedFromChat: Bool, requestsContext: PeerInvitationImportersContext? = nil) -> ViewController? {
+    // A community has no profile screen (`peerHasInfoController`).
+    guard profilePeerHasInfoScreen(peer) else {
+        return nil
+    }
+    var switchToMediaTarget: PeerInfoSwitchToMediaTarget?
+    switch mode {
+    case let .media(kind, index):
+        let mappedKind: PeerInfoSwitchToMediaTarget.Kind
+        switch kind {
+        case .photoVideo:
+            mappedKind = .photoVideo
+        case .file:
+            mappedKind = .file
+        }
+        switchToMediaTarget = PeerInfoSwitchToMediaTarget(kind: mappedKind, messageIndex: index)
+    default:
+        break
+    }
+
+    if case .legacyGroup = peer {
+        return PeerInfoScreenImpl(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, reactionSourceMessageId: nil, callMessages: [], switchToMediaTarget: switchToMediaTarget)
+    } else if case .channel = peer {
+        var sourceMessageId: EngineMessage.Id?
+        var forumTopicThread: ChatReplyThreadMessage?
+        var switchToRecommendedChannels = false
+        var switchToGiftsTarget: PeerInfoSwitchToGiftsTarget?
+        var switchToGroupsInCommon = false
+        var switchToStoryFolder: Int64?
+        switch mode {
+        case let .group(messageId):
+            sourceMessageId = messageId
+        case let .forumTopic(thread):
+            forumTopicThread = thread
+        case .recommendedChannels:
+            switchToRecommendedChannels = true
+        case .gifts:
+            switchToGiftsTarget = .generic
+        case .upgradableGifts:
+            switchToGiftsTarget = .upgradable
+        case .groupsInCommon:
+            switchToGroupsInCommon = true
+        case let .storyAlbum(id):
+            switchToStoryFolder = id
+        default:
+            break
+        }
+        return PeerInfoScreenImpl(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, reactionSourceMessageId: nil, sourceMessageId: sourceMessageId, callMessages: [], forumTopicThread: forumTopicThread, switchToRecommendedChannels: switchToRecommendedChannels, switchToGiftsTarget: switchToGiftsTarget, switchToGroupsInCommon: switchToGroupsInCommon, switchToStoryFolder: switchToStoryFolder, switchToMediaTarget: switchToMediaTarget)
+    } else if case .user = peer {
+        var reactionSourceMessageId: EngineMessage.Id?
+        var sourceMessageId: EngineMessage.Id?
+        var callMessages: [EngineMessage] = []
+        var hintGroupInCommon: EnginePeer.Id?
+        var forumTopicThread: ChatReplyThreadMessage?
+        var sharedMediaFromForumTopic: (EnginePeer.Id, Int64)?
+        var isMyProfile = false
+        var switchToGiftsTarget: PeerInfoSwitchToGiftsTarget?
+        var switchToGroupsInCommon = false
+        var switchToStoryFolder: Int64?
+        var hidesSavedMessagesChats = false
+
+        switch mode {
+        case let .calls(messages):
+            callMessages = messages
+        case .generic:
+            break
+        case let .group(messageId):
+            hintGroupInCommon = messageId.peerId
+            sourceMessageId = messageId
+        case let .reaction(messageId):
+            reactionSourceMessageId = messageId
+            sourceMessageId = messageId
+        case let .forumTopic(thread):
+            forumTopicThread = thread
+        case .myProfile:
+            isMyProfile = true
+        case .gifts:
+            switchToGiftsTarget = .generic
+        case .upgradableGifts:
+            isMyProfile = true
+            switchToGiftsTarget = .upgradable
+        case .myProfileGifts:
+            isMyProfile = true
+            switchToGiftsTarget = .generic
+        case .groupsInCommon:
+            switchToGroupsInCommon = true
+        case let .monoforum(peerId):
+            sharedMediaFromForumTopic = (peerId, peer.id.toInt64())
+        case let .storyAlbum(id):
+            switchToStoryFolder = id
+            if peer.id == context.account.peerId {
+                isMyProfile = true
+            }
+        case let .giftCollection(id):
+            switchToGiftsTarget = .collection(id)
+            if peer.id == context.account.peerId {
+                isMyProfile = true
+            }
+        case .chatSideList:
+            hidesSavedMessagesChats = true
+        default:
+            break
+        }
+        return PeerInfoScreenImpl(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, reactionSourceMessageId: reactionSourceMessageId, sourceMessageId: sourceMessageId, callMessages: callMessages, isMyProfile: isMyProfile, hintGroupInCommon: hintGroupInCommon, forumTopicThread: forumTopicThread, sharedMediaFromForumTopic: sharedMediaFromForumTopic, switchToGiftsTarget: switchToGiftsTarget, switchToGroupsInCommon: switchToGroupsInCommon, switchToStoryFolder: switchToStoryFolder, switchToMediaTarget: switchToMediaTarget, hidesSavedMessagesChats: hidesSavedMessagesChats)
+    } else if case .secretChat = peer {
+        return PeerInfoScreenImpl(context: context, updatedPresentationData: updatedPresentationData, peerId: peer.id, avatarInitiallyExpanded: avatarInitiallyExpanded, isOpenedFromChat: isOpenedFromChat, reactionSourceMessageId: nil, callMessages: [], switchToMediaTarget: switchToMediaTarget)
+    }
+    return nil
 }
 
 private func useFlatModalCallsPresentation(context: AccountContext) -> Bool {
