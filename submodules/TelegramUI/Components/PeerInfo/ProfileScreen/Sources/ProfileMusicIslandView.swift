@@ -172,13 +172,6 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
             return
         }
         self.accessibilityLabel = content.title + " " + content.artist
-        // The position on this peer's music, so a ±15 s seek is heard ("1:23").
-        if self.session?.isThisPeer == true, let status = self.status, status.duration > 0.0 {
-            let seconds = Int(self.currentFraction * status.duration)
-            self.accessibilityValue = String(format: "%d:%02d", seconds / 60, seconds % 60)
-        } else {
-            self.accessibilityValue = nil
-        }
         self.accessibilityHint = self.isPlaying ? self.pauseLabel : self.playLabel
         var traits: UIAccessibilityTraits = .button
         if self.session?.isThisPeer == true {
@@ -196,19 +189,32 @@ final class ProfileMusicIslandView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: - The progress
 
+    /// The position on this peer's music, so a ±15 s seek is heard ("1:23"): read when VoiceOver asks, so it moves on while
+    /// playing (8b review: it was the last status's).
+    override var accessibilityValue: String? {
+        get {
+            guard self.session?.isThisPeer == true, let status = self.status else {
+                return nil
+            }
+            return profileMusicPositionText(fraction: self.currentFraction, duration: status.duration)
+        }
+        set {
+        }
+    }
+
     /// The position now: the status's timestamp moved on by its rate while playing.
     private var currentFraction: Double {
         if let scrubFraction = self.scrubFraction {
             return scrubFraction
         }
-        guard let session = self.session, session.isThisPeer, let status = self.status, status.duration > 0.0 else {
+        guard let session = self.session, session.isThisPeer, let status = self.status else {
             return 0.0
         }
-        var position = status.timestamp
+        var isPlaying = false
         if case .playing = status.status {
-            position += (CACurrentMediaTime() - status.generationTimestamp) * status.baseRate
+            isPlaying = true
         }
-        return min(max(position / status.duration, 0.0), 1.0)
+        return profileMusicFraction(timestamp: status.timestamp, isPlaying: isPlaying, generationTimestamp: status.generationTimestamp, baseRate: status.baseRate, duration: status.duration, now: CACurrentMediaTime())
     }
 
     /// The island fills with light left to right as the track plays; while playing, one linear animation to the end.

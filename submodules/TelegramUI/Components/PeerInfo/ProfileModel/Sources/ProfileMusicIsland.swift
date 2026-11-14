@@ -56,6 +56,28 @@ public func profileMusicTapAction(session: ProfileMusicSession?, justScrubbed: B
     return .start
 }
 
+/// The position now, as a fraction of the track: the status's timestamp moved on by its rate since the status while
+/// playing (`generationTimestamp` and `now` on one clock), within the track.
+public func profileMusicFraction(timestamp: Double, isPlaying: Bool, generationTimestamp: Double, baseRate: Double, duration: Double, now: Double) -> Double {
+    guard duration > 0.0, duration.isFinite else {
+        return 0.0
+    }
+    var position = timestamp
+    if isPlaying {
+        position += (now - generationTimestamp) * baseRate
+    }
+    return min(max(position / duration, 0.0), 1.0)
+}
+
+/// The island's VoiceOver value: the position as "m:ss", so a ±15 s seek is heard; none without a finite duration.
+public func profileMusicPositionText(fraction: Double, duration: Double) -> String? {
+    guard duration > 0.0, duration.isFinite, fraction.isFinite else {
+        return nil
+    }
+    let seconds = Int(min(max(fraction, 0.0), 1.0) * duration)
+    return String(format: "%d:%02d", seconds / 60, seconds % 60)
+}
+
 /// The scrub (F §2.7): the island is the whole track, so a drag across its width runs through the whole duration.
 public func profileMusicSeek(startFraction: Double, translation: CGFloat, islandWidth: CGFloat, duration: Double) -> Double {
     let fraction = islandWidth > 0.0 ? startFraction + Double(translation / islandWidth) : startFraction

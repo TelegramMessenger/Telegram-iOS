@@ -95,4 +95,39 @@ final class ProfileMusicIslandTests: XCTestCase {
         XCTAssertFalse(profileMusicNeedsRelayout(from: elsewhere, to: elsewhereTick))
         XCTAssertFalse(profileMusicNeedsRelayout(from: nil, to: elsewhere))
     }
+
+    /// The position now: the status's timestamp, moved on by its rate since the status while playing (8b review: the
+    /// VoiceOver value is read live, not kept from the last status).
+    func test_fraction_advancesWhilePlaying() {
+        let fraction = profileMusicFraction(timestamp: 30.0, isPlaying: true, generationTimestamp: 100.0, baseRate: 1.0, duration: 120.0, now: 110.0)
+        XCTAssertEqual(fraction, 40.0 / 120.0, accuracy: 0.0001)
+        let faster = profileMusicFraction(timestamp: 30.0, isPlaying: true, generationTimestamp: 100.0, baseRate: 2.0, duration: 120.0, now: 110.0)
+        XCTAssertEqual(faster, 50.0 / 120.0, accuracy: 0.0001)
+    }
+
+    func test_fraction_holdsWhilePaused() {
+        let fraction = profileMusicFraction(timestamp: 30.0, isPlaying: false, generationTimestamp: 100.0, baseRate: 1.0, duration: 120.0, now: 110.0)
+        XCTAssertEqual(fraction, 30.0 / 120.0, accuracy: 0.0001)
+    }
+
+    func test_fraction_clamped() {
+        XCTAssertEqual(profileMusicFraction(timestamp: 115.0, isPlaying: true, generationTimestamp: 0.0, baseRate: 1.0, duration: 120.0, now: 60.0), 1.0)
+        XCTAssertEqual(profileMusicFraction(timestamp: -5.0, isPlaying: false, generationTimestamp: 0.0, baseRate: 1.0, duration: 120.0, now: 0.0), 0.0)
+        XCTAssertEqual(profileMusicFraction(timestamp: 10.0, isPlaying: true, generationTimestamp: 0.0, baseRate: 1.0, duration: 0.0, now: 5.0), 0.0)
+    }
+
+    /// The value VoiceOver reads: the position as "m:ss"; none without a duration.
+    func test_positionText() {
+        XCTAssertEqual(profileMusicPositionText(fraction: 0.5, duration: 125.0), "1:02")
+        XCTAssertEqual(profileMusicPositionText(fraction: 0.0, duration: 125.0), "0:00")
+        XCTAssertEqual(profileMusicPositionText(fraction: 1.0, duration: 3600.0), "60:00")
+        XCTAssertNil(profileMusicPositionText(fraction: 0.5, duration: 0.0))
+    }
+
+    /// A stream's unknown duration (infinite or NaN) has no position to read, and must not trap.
+    func test_positionText_nonFiniteDuration() {
+        XCTAssertNil(profileMusicPositionText(fraction: 0.5, duration: .infinity))
+        XCTAssertNil(profileMusicPositionText(fraction: 0.5, duration: .nan))
+        XCTAssertEqual(profileMusicFraction(timestamp: 10.0, isPlaying: true, generationTimestamp: 0.0, baseRate: 1.0, duration: .infinity, now: 5.0), 0.0)
+    }
 }

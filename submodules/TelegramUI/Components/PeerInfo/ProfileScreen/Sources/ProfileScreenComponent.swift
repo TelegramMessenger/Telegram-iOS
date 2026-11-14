@@ -1782,6 +1782,9 @@ final class ProfileScreenComponent: Component {
         }
 
         private var musicIslandView: ProfileMusicIslandView?
+        /// The island fading out after its music left (0.2 s), until it is removed or comes back.
+        private var departingMusicIslandView: ProfileMusicIslandView?
+        private var musicIslandFadeGeneration = 0
 
         private var contentShiftSnapshot: (views: [(view: UIView, superview: UIView?, minY: CGFloat)], offset: CGFloat)?
 
@@ -2021,9 +2024,19 @@ final class ProfileScreenComponent: Component {
                     self.musicIslandView = nil
                     // Today's strip leaves with a 0.2 s fade (P §2.2).
                     island.isUserInteractionEnabled = false
+                    self.departingMusicIslandView = island
+                    // Each fade has its own generation: an interrupted fade's completion that arrives late cannot end a
+                    // later one (the wave's review).
+                    self.musicIslandFadeGeneration += 1
+                    let generation = self.musicIslandFadeGeneration
                     UIView.animate(withDuration: 0.2, animations: {
                         island.alpha = 0.0
-                    }, completion: { _ in
+                    }, completion: { [weak self, weak island] _ in
+                        // Removed only while still leaving: one that came back meanwhile is the page's island again.
+                        guard let self, let island, self.departingMusicIslandView === island, self.musicIslandFadeGeneration == generation else {
+                            return
+                        }
+                        self.departingMusicIslandView = nil
                         island.removeFromSuperview()
                     })
                 }
@@ -2033,6 +2046,18 @@ final class ProfileScreenComponent: Component {
             let island: ProfileMusicIslandView
             if let current = self.musicIslandView {
                 island = current
+            } else if let departing = self.departingMusicIslandView {
+                // An island coming back during the previous one's fade-out is that one, fading back in from where its fade
+                // stands: two islands showed for that moment (8b review).
+                self.departingMusicIslandView = nil
+                self.musicIslandFadeGeneration += 1
+                island = departing
+                self.musicIslandView = island
+                island.isUserInteractionEnabled = true
+                islandTransition = .immediate
+                UIView.animate(withDuration: 0.2, delay: 0.0, options: [.beginFromCurrentState], animations: {
+                    island.alpha = 1.0
+                })
             } else {
                 island = ProfileMusicIslandView(frame: frame)
                 island.onTap = { [weak handler] justScrubbed in
