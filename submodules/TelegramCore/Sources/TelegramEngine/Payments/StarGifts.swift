@@ -4375,6 +4375,7 @@ private final class ResaleGiftsContextImpl {
     private var attributeCount: [ResaleGiftsContext.Attribute: Int32] = [:]
     private var attributesHash: Int64?
  
+    private var consumedOffsets = Set<String>()
     private var count: Int32?
     private var dataState: ResaleGiftsContext.State.DataState = .ready(canLoadMore: true, nextOffset: nil)
         
@@ -4407,10 +4408,10 @@ private final class ResaleGiftsContextImpl {
     func reload() {
         self.gifts = []
         self.dataState = .ready(canLoadMore: true, nextOffset: nil)
-        self.loadMore(reload: true)
+        self.loadMore(skipLoadingUpdate: true)
     }
-    
-    func loadMore(reload: Bool = false) {
+
+    func loadMore(skipLoadingUpdate: Bool = false) {
         let giftId = self.giftId
         let accountPeerId = self.account.peerId
         let network = self.account.network
@@ -4433,8 +4434,13 @@ private final class ResaleGiftsContextImpl {
         let dataState = self.dataState
 
         if case let .ready(true, initialNextOffset) = dataState {
+            if let initialNextOffset {
+                self.consumedOffsets.insert(initialNextOffset)
+            } else {
+                self.consumedOffsets.removeAll()
+            }
             self.dataState = .loading
-            if !reload {
+            if !skipLoadingUpdate {
                 self.pushState()
             }
             
@@ -4539,12 +4545,11 @@ private final class ResaleGiftsContextImpl {
                 guard let self else {
                     return 
                 }
-                if initialNextOffset == nil || reload {
+                if initialNextOffset == nil {
                     self.gifts = gifts
                 } else {
                     self.gifts.append(contentsOf: gifts)
                 }
-                
                 let updatedCount = max(Int32(self.gifts.count), count)
                 self.count = updatedCount
                 
@@ -4554,11 +4559,13 @@ private final class ResaleGiftsContextImpl {
                     self.attributesHash = attributesHash
                 }
                 
-                self.dataState = .ready(canLoadMore: count != 0 && updatedCount > self.gifts.count && nextOffset != nil, nextOffset: nextOffset)
-            
-                self.pushState()
-                if gifts.isEmpty, case .ready(true, _) = self.dataState {
-                    self.loadMore(reload: true)
+                let canLoadMore = count > self.gifts.count && nextOffset.map { !$0.isEmpty && !self.consumedOffsets.contains($0) } == true
+                self.dataState = .ready(canLoadMore: canLoadMore, nextOffset: nextOffset)
+
+                if gifts.isEmpty && canLoadMore {
+                    self.loadMore(skipLoadingUpdate: true)
+                } else {
+                    self.pushState()
                 }
             }))
         }
