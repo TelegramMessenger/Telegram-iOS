@@ -10424,7 +10424,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let strongSelf = self, !imageItems.isEmpty else {
                 return
             }
-            let images = imageItems as! [UIImage]
+            // A dropped photo keeps its EXIF orientation in `imageOrientation`; the media editor reads `cgImage`
+            // (bugs.telegram.org c/67904).
+            let images = (imageItems as! [UIImage]).map { $0.fixedOrientation() }
             
             strongSelf.chatDisplayNode.updateDropInteraction(isActive: false)
             if images.count == 1, let image = images.first {
