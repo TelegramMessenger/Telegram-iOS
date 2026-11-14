@@ -27,6 +27,7 @@ enum SqliteValueBoxStandaloneProbe: Equatable {
 
 private let reencryptionObserversLock = NSLock()
 private var reencryptionObservers: [String: (SqliteValueBoxReencryptionStep) -> Bool] = [:]
+private var reencryptionFreeSpaceProviders: [String: () -> Int64?] = [:]
 
 final class SqliteValueBoxOwnerLock {
     private var fd: Int32
@@ -89,6 +90,39 @@ final class SqliteValueBoxOwnerLock {
 
 extension SqliteValueBox {
     static let ownerLockTimeout: Double = 300.0
+    static let reencryptionFreeSpaceMargin: Int64 = 64 * 1024 * 1024
+    public static let lowDiskSpaceFailureReason = "lowDiskSpace"
+
+    static func setReencryptionFreeSpaceProvider(databasePath: String, _ provider: (() -> Int64?)?) {
+        reencryptionObserversLock.lock()
+        reencryptionFreeSpaceProviders[databasePath] = provider
+        reencryptionObserversLock.unlock()
+    }
+
+    private static func availableSpace(databasePath: String) -> Int64? {
+        reencryptionObserversLock.lock()
+        let provider = reencryptionFreeSpaceProviders[databasePath]
+        reencryptionObserversLock.unlock()
+        if let provider = provider {
+            return provider()
+        }
+        var stats = statfs()
+        if statfs((databasePath as NSString).deletingLastPathComponent, &stats) != 0 {
+            return nil
+        }
+        return Int64(stats.f_bavail) * Int64(stats.f_bsize)
+    }
+
+    static func reencryptionSpaceShortfall(databasePath: String) -> (required: Int64, available: Int64)? {
+        let required = (self.fileLength(databasePath) ?? 0) + (self.fileLength(databasePath + "-wal") ?? 0) + self.reencryptionFreeSpaceMargin
+        guard let available = self.availableSpace(databasePath: databasePath) else {
+            return nil
+        }
+        if available < required {
+            return (required, available)
+        }
+        return nil
+    }
 
     static func setReencryptionStepObserver(databasePath: String, _ observer: ((SqliteValueBoxReencryptionStep) -> Bool)?) {
         reencryptionObserversLock.lock()
@@ -140,8 +174,9 @@ extension SqliteValueBox {
                 setUp = setUp && database.execute("PRAGMA key=\"x'\(hexKey)'\"")
             }
             if !setUp {
+                let code = sqlite3_extended_errcode(database.handle)
                 let _ = self.closeConnection(database)
-                return .failure(Database.OpenError(code: SQLITE_ERROR, systemErrno: 0))
+                return .failure(Database.OpenError(code: code == SQLITE_OK ? SQLITE_ERROR : code, systemErrno: 0))
             }
             return .success(database)
         case let .failure(error):
@@ -162,28 +197,45 @@ extension SqliteValueBox {
         return false
     }
 
-    static func probeSchema(_ database: Database) -> SqliteValueBoxStandaloneProbe {
+    static func probeSchemaCode(_ database: Database) -> Int32 {
+        var code: Int32 = SQLITE_ERROR
         for attempt in 0 ..< 2 {
             var statement: OpaquePointer? = nil
-            var code = sqlite3_prepare_v2(database.handle, "SELECT * FROM sqlite_master LIMIT 1", -1, &statement, nil)
+            code = sqlite3_prepare_v2(database.handle, "SELECT * FROM sqlite_master LIMIT 1", -1, &statement, nil)
             if code == SQLITE_OK, let statement = statement {
                 code = sqlite3_step(statement)
                 sqlite3_finalize(statement)
                 if code == SQLITE_ROW || code == SQLITE_DONE {
-                    return .readable
+                    return SQLITE_OK
                 }
             } else if let statement = statement {
                 sqlite3_finalize(statement)
             }
-            if isTransientSqliteResultCode(code) {
-                if attempt == 0 && isLockContentionSqliteResultCode(code) {
-                    continue
-                }
-                return .unavailable(code)
+            if attempt == 0 && isLockContentionSqliteResultCode(code) {
+                continue
             }
-            return .unreadable
+            return code
+        }
+        return code
+    }
+
+    static func probeSchema(_ database: Database) -> SqliteValueBoxStandaloneProbe {
+        let code = self.probeSchemaCode(database)
+        if code == SQLITE_OK {
+            return .readable
+        }
+        if isTransientSqliteResultCode(code) {
+            return .unavailable(code)
         }
         return .unreadable
+    }
+
+    public static func isKeyMismatchCode(_ code: Int32) -> Bool {
+        return code & 0xff == SQLITE_NOTADB
+    }
+
+    public static func isTransientResultCode(_ code: Int32) -> Bool {
+        return isTransientSqliteResultCode(code)
     }
 
     private static func firstRow(_ database: Database, _ sql: String) -> [String]? {
@@ -215,7 +267,7 @@ extension SqliteValueBox {
         return values
     }
 
-    private static func fileLength(_ path: String) -> Int64? {
+    static func fileLength(_ path: String) -> Int64? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else {
             return nil
         }
@@ -297,6 +349,11 @@ extension SqliteValueBox {
         let targetHexKey = self.cipherHexKey(key: target.key, salt: target.salt)
 
         let _ = try? FileManager.default.removeItem(atPath: exportDirectory)
+
+        if let shortfall = self.reencryptionSpaceShortfall(databasePath: databasePath) {
+            postboxLog("SqliteValueBox: reencryption of \(databasePath) needs \(shortfall.required) bytes free, \(shortfall.available) available; the database keeps its previous encryption")
+            return .failed(step: nil, reason: self.lowDiskSpaceFailureReason)
+        }
 
         let source: Database
         switch self.openCipherConnection(path: databasePath, readOnly: false, hexKey: sourceHexKey) {
@@ -447,9 +504,247 @@ extension SqliteValueBox {
     }
 
     public static func probeDatabaseKeyState(basePath: String, encryptionParameters: ValueBoxEncryptionParameters) -> ValueBoxDatabaseKeyState {
+        return self.probeDatabaseKeyCodes(basePath: basePath, encryptionParameters: encryptionParameters).state
+    }
+
+    static func probeMainFileCode(databasePath: String, hexKey: String?) -> Int32 {
+        guard let encodedPath = databasePath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            return SQLITE_CANTOPEN
+        }
+        let uri = "file:" + encodedPath + "?immutable=1"
+        var lastCode: Int32 = SQLITE_ERROR
+        for attempt in 0 ..< 3 {
+            if attempt != 0 {
+                usleep(50 * 1000)
+            }
+            var handle: OpaquePointer? = nil
+            var code = sqlite3_open_v2(uri, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil)
+            if code == SQLITE_OK {
+                var setUp = sqlite3_exec(handle, "PRAGMA cipher_plaintext_header_size=32", nil, nil, nil) == SQLITE_OK
+                setUp = setUp && sqlite3_exec(handle, "PRAGMA cipher_default_plaintext_header_size=32", nil, nil, nil) == SQLITE_OK
+                if let hexKey = hexKey {
+                    setUp = setUp && sqlite3_exec(handle, "PRAGMA key=\"x'\(hexKey)'\"", nil, nil, nil) == SQLITE_OK
+                }
+                if setUp {
+                    var statement: OpaquePointer? = nil
+                    code = sqlite3_prepare_v2(handle, "SELECT * FROM sqlite_master LIMIT 1", -1, &statement, nil)
+                    if code == SQLITE_OK, let statement = statement {
+                        code = sqlite3_step(statement)
+                        if code == SQLITE_ROW || code == SQLITE_DONE {
+                            code = SQLITE_OK
+                        }
+                    }
+                    if let statement = statement {
+                        sqlite3_finalize(statement)
+                    }
+                } else {
+                    code = sqlite3_errcode(handle)
+                    if code == SQLITE_OK {
+                        code = SQLITE_ERROR
+                    }
+                }
+            }
+            sqlite3_close(handle)
+            if code == SQLITE_OK {
+                return SQLITE_OK
+            }
+            lastCode = code
+            if !isTransientSqliteResultCode(code) && code & 0xff != SQLITE_CORRUPT {
+                return code
+            }
+        }
+        return lastCode
+    }
+
+    private static func readPageOneBytes(databasePath: String) -> Data? {
+        let fd = Darwin.open(databasePath, O_RDONLY)
+        if fd < 0 {
+            return nil
+        }
+        defer {
+            Darwin.close(fd)
+        }
+        var bytes = Data(count: 4096)
+        let count = bytes.withUnsafeMutableBytes { buffer -> Int in
+            return Darwin.pread(fd, buffer.baseAddress, 4096, 0)
+        }
+        if count < 0 {
+            return nil
+        }
+        return bytes.prefix(count)
+    }
+
+    private static func isPostboxPageOne(_ bytes: Data) -> Bool {
+        guard bytes.count == 4096, bytes.prefix(16) == Data("SQLite format 3\0".utf8) else {
+            return false
+        }
+        return Int(bytes[bytes.startIndex + 16]) << 8 | Int(bytes[bytes.startIndex + 17]) == 4096
+    }
+
+    static func probePageOneCode(databasePath: String, hexKey: String) -> Int32 {
+        var failedBytes: Data?
+        for _ in 0 ..< 4 {
+            guard let page = self.readPageOneBytes(databasePath: databasePath) else {
+                return SQLITE_CANTOPEN
+            }
+            if let failedBytes = failedBytes, failedBytes == page {
+                return SQLITE_NOTADB
+            }
+            if !self.isPostboxPageOne(page) {
+                if page.count >= 18 && page.prefix(16) == Data("SQLite format 3\0".utf8) && Int(page[page.startIndex + 16]) << 8 | Int(page[page.startIndex + 17]) != 4096 {
+                    return SQLITE_CORRUPT
+                }
+                failedBytes = page
+                continue
+            }
+            let directory = NSTemporaryDirectory() + "postbox-key-probe-" + UUID().uuidString
+            defer {
+                let _ = try? FileManager.default.removeItem(atPath: directory)
+            }
+            let copyPath = directory + "/db_sqlite"
+            do {
+                try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: nil)
+                try page.write(to: URL(fileURLWithPath: copyPath))
+            } catch {
+                return SQLITE_CANTOPEN
+            }
+            var handle: OpaquePointer? = nil
+            var code = sqlite3_open_v2(copyPath, &handle, SQLITE_OPEN_READONLY, nil)
+            if code == SQLITE_OK {
+                var setUp = sqlite3_exec(handle, "PRAGMA cipher_plaintext_header_size=32", nil, nil, nil) == SQLITE_OK
+                setUp = setUp && sqlite3_exec(handle, "PRAGMA cipher_default_plaintext_header_size=32", nil, nil, nil) == SQLITE_OK
+                setUp = setUp && sqlite3_exec(handle, "PRAGMA key=\"x'\(hexKey)'\"", nil, nil, nil) == SQLITE_OK
+                if setUp {
+                    var statement: OpaquePointer? = nil
+                    code = sqlite3_prepare_v2(handle, "PRAGMA cipher_integrity_check", -1, &statement, nil)
+                    if code == SQLITE_OK, let statement = statement {
+                        var failures: [String] = []
+                        code = sqlite3_step(statement)
+                        while code == SQLITE_ROW {
+                            if let text = sqlite3_column_text(statement, 0) {
+                                failures.append(String(cString: text))
+                            } else {
+                                failures.append("")
+                            }
+                            code = sqlite3_step(statement)
+                        }
+                        if code == SQLITE_DONE {
+                            if failures.isEmpty {
+                                code = SQLITE_OK
+                            } else if failures == ["HMAC verification failed for page 1"] {
+                                code = SQLITE_NOTADB
+                            } else {
+                                postboxLog("SqliteValueBox: page 1 check reported \(failures)")
+                                code = SQLITE_CORRUPT
+                            }
+                        }
+                    } else if code == SQLITE_OK {
+                        code = SQLITE_ERROR
+                    }
+                    if let statement = statement {
+                        sqlite3_finalize(statement)
+                    }
+                } else {
+                    code = sqlite3_errcode(handle)
+                    if code == SQLITE_OK {
+                        code = SQLITE_ERROR
+                    }
+                }
+            }
+            sqlite3_close(handle)
+            if code & 0xff != SQLITE_NOTADB {
+                return code
+            }
+            failedBytes = page
+        }
+        return SQLITE_NOTADB
+    }
+
+    static func probeWalAwareCode(databasePath: String, hexKey: String?) -> Int32 {
+        var handle: OpaquePointer? = nil
+        var code = sqlite3_open_v2(databasePath, &handle, SQLITE_OPEN_READONLY, nil)
+        if code == SQLITE_OK {
+            sqlite3_busy_timeout(handle, 5 * 1000)
+            var setUp = sqlite3_exec(handle, "PRAGMA cipher_plaintext_header_size=32", nil, nil, nil) == SQLITE_OK
+            setUp = setUp && sqlite3_exec(handle, "PRAGMA cipher_default_plaintext_header_size=32", nil, nil, nil) == SQLITE_OK
+            if let hexKey = hexKey {
+                setUp = setUp && sqlite3_exec(handle, "PRAGMA key=\"x'\(hexKey)'\"", nil, nil, nil) == SQLITE_OK
+            }
+            if setUp {
+                for attempt in 0 ..< 2 {
+                    var statement: OpaquePointer? = nil
+                    code = sqlite3_prepare_v2(handle, "SELECT * FROM sqlite_master LIMIT 1", -1, &statement, nil)
+                    if code == SQLITE_OK, let statement = statement {
+                        code = sqlite3_step(statement)
+                        if code == SQLITE_ROW || code == SQLITE_DONE {
+                            code = SQLITE_OK
+                        }
+                    }
+                    if let statement = statement {
+                        sqlite3_finalize(statement)
+                    }
+                    if attempt == 0 && isLockContentionSqliteResultCode(code) {
+                        continue
+                    }
+                    break
+                }
+            } else {
+                code = sqlite3_errcode(handle)
+                if code == SQLITE_OK {
+                    code = SQLITE_ERROR
+                }
+            }
+        }
+        sqlite3_close(handle)
+        return code
+    }
+
+    static func probeKeyCode(databasePath: String, hexKey: String) -> Int32 {
+        let pageOne = self.probePageOneCode(databasePath: databasePath, hexKey: hexKey)
+        if pageOne & 0xff == SQLITE_NOTADB {
+            if let walLength = self.fileLength(databasePath + "-wal"), walLength > 0 {
+                let walAware = self.probeWalAwareCode(databasePath: databasePath, hexKey: hexKey)
+                if walAware == SQLITE_OK {
+                    postboxLog("SqliteValueBox: page 1 of \(databasePath) fails its HMAC but the key reads the database through its WAL")
+                    return SQLITE_OK
+                }
+                if isTransientSqliteResultCode(walAware) {
+                    return walAware
+                }
+            }
+            return SQLITE_NOTADB
+        }
+        if pageOne != SQLITE_OK {
+            return pageOne
+        }
+        let code = self.probeMainFileCode(databasePath: databasePath, hexKey: hexKey)
+        if code == SQLITE_OK || isTransientSqliteResultCode(code) {
+            return code
+        }
+        if let walLength = self.fileLength(databasePath + "-wal"), walLength > 0 {
+            let walAware = self.probeWalAwareCode(databasePath: databasePath, hexKey: hexKey)
+            if walAware == SQLITE_OK {
+                postboxLog("SqliteValueBox: the main file of \(databasePath) fails to read (\(code)) but the key reads the database through its WAL")
+                return SQLITE_OK
+            }
+            if isTransientSqliteResultCode(walAware) {
+                return walAware
+            }
+        }
+        if code & 0xff == SQLITE_NOTADB {
+            return SQLITE_CORRUPT
+        }
+        return code
+    }
+
+
+    public static func probeDatabaseKeyCodes(basePath: String, encryptionParameters: ValueBoxEncryptionParameters) -> ValueBoxDatabaseKeyProbe {
         let databasePath = basePath + "/db_sqlite"
         if !FileManager.default.fileExists(atPath: databasePath) {
-            return .missing
+            return ValueBoxDatabaseKeyProbe(state: .missing, plaintextCode: nil, currentKeyCode: nil, previousKeyCode: nil)
+        }
+        if self.fileLength(databasePath) == 0, let walLength = self.fileLength(databasePath + "-wal"), walLength > 0 {
+            return ValueBoxDatabaseKeyProbe(state: .unavailable(SQLITE_EMPTY), plaintextCode: SQLITE_EMPTY, currentKeyCode: SQLITE_EMPTY, previousKeyCode: encryptionParameters.previous == nil ? nil : SQLITE_EMPTY)
         }
         var candidates: [(String?, ValueBoxDatabaseKeyState)] = [
             (nil, .plaintext),
@@ -458,24 +753,36 @@ extension SqliteValueBox {
         if let previous = encryptionParameters.previous {
             candidates.append((self.cipherHexKey(key: previous.key, salt: previous.salt), .previous))
         }
-        for (hexKey, state) in candidates {
-            switch self.openCipherConnection(path: databasePath, readOnly: true, hexKey: hexKey) {
-            case let .success(database):
-                let probe = self.probeSchema(database)
-                let _ = self.closeConnection(database)
-                switch probe {
-                case .readable:
-                    return state
-                case let .unavailable(code):
-                    return .unavailable(code)
-                case .unreadable:
-                    continue
-                }
-            case let .failure(error):
-                return .unavailable(error.code)
+        var codes: [Int32?] = [nil, nil, nil]
+        var state: ValueBoxDatabaseKeyState = .unreadable
+        for (index, (hexKey, candidateState)) in candidates.enumerated() {
+            let code: Int32
+            if let hexKey = hexKey {
+                code = self.probeKeyCode(databasePath: databasePath, hexKey: hexKey)
+            } else {
+                code = self.probeMainFileCode(databasePath: databasePath, hexKey: nil)
+            }
+            codes[index] = code
+            if code == SQLITE_OK {
+                state = candidateState
+                break
+            }
+            if isTransientSqliteResultCode(code) {
+                state = .unavailable(code)
+                break
             }
         }
-        return .unreadable
+        if state == .unreadable, let walLength = self.fileLength(databasePath + "-wal"), walLength > 0 {
+            let walAware = self.probeWalAwareCode(databasePath: databasePath, hexKey: nil)
+            if walAware == SQLITE_OK {
+                postboxLog("SqliteValueBox: the main file of \(databasePath) fails to read (\(codes[0] ?? SQLITE_ERROR)) but the database reads without a key through its WAL")
+                state = .plaintext
+                codes[0] = SQLITE_OK
+            } else if isTransientSqliteResultCode(walAware) {
+                state = .unavailable(walAware)
+            }
+        }
+        return ValueBoxDatabaseKeyProbe(state: state, plaintextCode: codes[0], currentKeyCode: codes[1], previousKeyCode: codes[2])
     }
 
     public static func migrateDatabaseEncryption(basePath: String, encryptionParameters: ValueBoxEncryptionParameters) -> ValueBoxDatabaseMigrationResult {
@@ -518,6 +825,9 @@ extension SqliteValueBox {
         case .reencrypted:
             return .migrated(from: state)
         case let .failed(step, reason):
+            if step == nil && reason == self.lowDiskSpaceFailureReason {
+                return .failed(from: state, reason: reason)
+            }
             return .failed(from: state, reason: "\(step?.rawValue ?? "open"): \(reason)")
         }
     }

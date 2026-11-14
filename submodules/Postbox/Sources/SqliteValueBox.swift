@@ -2588,6 +2588,11 @@ public final class SqliteValueBox: ValueBox {
 
         let targetHexKey = SqliteValueBox.cipherHexKey(key: encryptionParameters.key, salt: encryptionParameters.salt)
 
+        if let shortfall = SqliteValueBox.reencryptionSpaceShortfall(databasePath: path) {
+            postboxLog("Reencryption skipped: it needs \(shortfall.required) bytes free, \(shortfall.available) available; keeping the database's current encryption")
+            return database
+        }
+
         let reopenKeys: [String?]
         if SqliteValueBox.closeConnection(database) {
             switch SqliteValueBox.reencryptDatabaseFile(databasePath: path, sourceHexKey: sourceHexKey, target: encryptionParameters) {

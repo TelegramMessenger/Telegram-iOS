@@ -82,6 +82,20 @@ public enum ValueBoxDatabaseKeyState: Equatable {
     case unavailable(Int32)
 }
 
+public struct ValueBoxDatabaseKeyProbe: Equatable {
+    public let state: ValueBoxDatabaseKeyState
+    public let plaintextCode: Int32?
+    public let currentKeyCode: Int32?
+    public let previousKeyCode: Int32?
+    
+    public init(state: ValueBoxDatabaseKeyState, plaintextCode: Int32?, currentKeyCode: Int32?, previousKeyCode: Int32?) {
+        self.state = state
+        self.plaintextCode = plaintextCode
+        self.currentKeyCode = currentKeyCode
+        self.previousKeyCode = previousKeyCode
+    }
+}
+
 public enum ValueBoxDatabaseMigrationResult: Equatable {
     case missing
     case alreadyCurrent
