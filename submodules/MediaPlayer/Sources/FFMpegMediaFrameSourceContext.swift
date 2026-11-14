@@ -245,7 +245,10 @@ private func seekCallback(userData: UnsafeMutableRawPointer?, offset: Int64, whe
     if (whence & FFMPEG_AVSEEK_SIZE) != 0 {
         result = Int64(resourceSize == Int(Int32.max - 1) ? 0 : resourceSize)
     } else {
-        context.readingOffset = min(Int64(resourceSize), offset)
+        guard offset >= 0, offset <= resourceSize else {
+            return -Int64(EINVAL)
+        }
+        context.readingOffset = offset
         
         if context.readingOffset != context.requestedDataOffset {
             context.requestedDataOffset = context.readingOffset
