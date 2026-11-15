@@ -2833,8 +2833,10 @@ public class ChatMessageBubbleItemNode: ChatMessageItemView, ChatMessagePreviewI
                 }
             }
             if let authorVerificationIconFileId {
-                // As the chat header and the chat list draw it: a template emoji takes the accent colour (the bubble's).
-                authorVerificationIcon = .animation(content: .customEmoji(fileId: authorVerificationIconFileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: incoming ? item.presentationData.theme.theme.chat.message.incoming.mediaPlaceholderColor : item.presentationData.theme.theme.chat.message.outgoing.mediaPlaceholderColor, themeColor: incoming ? item.presentationData.theme.theme.chat.message.incoming.accentTextColor : item.presentationData.theme.theme.chat.message.outgoing.accentTextColor, loopMode: .count(2))
+                // A template emoji takes the colour the name is drawn in (the sender's name colour, the outgoing accent),
+                // as the forward header tints the source's badges with its name's.
+                let iconColor = authorNameColor ?? (incoming ? item.presentationData.theme.theme.chat.message.incoming.accentTextColor : item.presentationData.theme.theme.chat.message.outgoing.accentTextColor)
+                authorVerificationIcon = .animation(content: .customEmoji(fileId: authorVerificationIconFileId), size: CGSize(width: 32.0, height: 32.0), placeholderColor: incoming ? item.presentationData.theme.theme.chat.message.incoming.mediaPlaceholderColor : item.presentationData.theme.theme.chat.message.outgoing.mediaPlaceholderColor, themeColor: iconColor, loopMode: .count(2))
             }
         }
         

@@ -54,6 +54,29 @@ final class DuoHiddenStatusBarTests: XCTestCase {
         XCTAssertEqual(late.corners, self.corners(topRight: CGSize(width: 84.0, height: 174.0)))
     }
 
+    // A Split View pane beside the status corner (#245) keeps its block too, and before it has a shown report the
+    // inner landscape's block stands in, so the side tab bar does not drop to the bottom behind the overlay.
+
+    func test_splitViewPane_hidden_keepsTheShownBlock() {
+        let reports = IPhoneDuoShownStatusBarReports()
+        let pane = CGSize(width: 468.0, height: 669.0)
+        let insets = UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0)
+        _ = reports.updateStatusBarHidden(false, time: 10.0)
+        let shown = reports.reservedArea(windowSize: pane, orientation: .landscapeLeft, systemSafeInsets: insets, systemOcclusions: [CGRect(x: 384.0, y: 0.0, width: 84.0, height: 126.0)], isSettled: true, time: 10.0)
+        XCTAssertEqual(shown.corners, self.corners(topRight: CGSize(width: 84.0, height: 126.0)))
+
+        _ = reports.updateStatusBarHidden(true, time: 11.0)
+        let hidden = reports.reservedArea(windowSize: pane, orientation: .landscapeLeft, systemSafeInsets: insets, systemOcclusions: [CGRect(x: 384.0, y: 0.0, width: 84.0, height: 40.0)], isSettled: true, time: 11.0)
+        XCTAssertEqual(hidden.corners, self.corners(topRight: CGSize(width: 84.0, height: 126.0)))
+    }
+
+    func test_splitViewPane_hiddenBeforeAnyReport_innerLandscapeBlock() {
+        let reports = IPhoneDuoShownStatusBarReports()
+        _ = reports.updateStatusBarHidden(true, time: 10.0)
+        let hidden = reports.reservedArea(windowSize: CGSize(width: 468.0, height: 669.0), orientation: .landscapeLeft, systemSafeInsets: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 20.0, right: 84.0), systemOcclusions: [CGRect(x: 384.0, y: 0.0, width: 84.0, height: 40.0)], isSettled: true, time: 10.0)
+        XCTAssertEqual(hidden.corners, self.corners(topRight: CGSize(width: 84.0, height: 120.0)))
+    }
+
     func test_updateStatusBarHidden_asksForAReadOnlyWhenShownAgain() {
         let reports = IPhoneDuoShownStatusBarReports()
         XCTAssertFalse(reports.updateStatusBarHidden(false, time: 1.0))

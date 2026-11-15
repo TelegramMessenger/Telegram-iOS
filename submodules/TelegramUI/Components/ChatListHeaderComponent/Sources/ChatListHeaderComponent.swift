@@ -482,14 +482,16 @@ public final class ChatListHeaderComponent: Component {
 
                 let storyPeerListMaxOffset: CGFloat = availableSize.height + 2.0
 
+                // The story list draws Chats' title: an inline forum sliding in moves and fades it as the bar does the
+                // title it covers (`updateTransitionAsPrevious`), not across the bar, over the left button.
                 var storiesX: CGFloat = centeredContentFrame.minX
-                storiesX -= availableSize.width * component.secondaryTransition
+                storiesX -= NavigationBarComponent.secondarySlideTitleDrift(width: centeredContentFrame.width) * component.secondaryTransition
 
                 storyListTransition.setFrame(view: storyPeerListComponentView, frame: CGRect(origin: CGPoint(x: storiesX, y: storyPeerListMaxOffset), size: CGSize(width: centeredContentFrame.width, height: 79.0)))
 
                 let storyListNormalAlpha: CGFloat = 1.0
 
-                let storyListAlpha: CGFloat = (1.0 - component.secondaryTransition) * storyListNormalAlpha
+                let storyListAlpha: CGFloat = pow(1.0 - component.secondaryTransition, 2.0) * storyListNormalAlpha
                 storyListTransition.setAlpha(view: storyPeerListComponentView, alpha: storyListAlpha)
             }
 

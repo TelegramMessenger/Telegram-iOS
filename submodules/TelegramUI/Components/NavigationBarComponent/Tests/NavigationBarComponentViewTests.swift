@@ -26,6 +26,38 @@ private final class RowFillingTitleComponent: Component {
     }
 }
 
+/// A row-wide title that draws one tappable thing at its centre, as the chat list's title (its lock, status and proxy
+/// buttons) does.
+private final class CentredTapTargetTitleComponent: Component {
+    typealias EnvironmentType = NavigationBarTitleEnvironment
+
+    static func ==(lhs: CentredTapTargetTitleComponent, rhs: CentredTapTargetTitleComponent) -> Bool {
+        return true
+    }
+
+    final class View: UIView {
+        let target = UIView()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            self.addSubview(self.target)
+        }
+
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+    }
+
+    func makeView() -> View {
+        return View(frame: CGRect())
+    }
+
+    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<NavigationBarTitleEnvironment>, transition: ComponentTransition) -> CGSize {
+        view.target.frame = CGRect(x: floor((availableSize.width - 120.0) / 2.0), y: 0.0, width: 120.0, height: availableSize.height)
+        return availableSize
+    }
+}
+
 /// A 44pt button content that needs no bundle resources (bundle images and the "…" Lottie animation do not
 /// load in a hostless test process).
 private final class FixedButtonContentComponent: Component {
@@ -1004,6 +1036,113 @@ final class NavigationBarComponentViewTests: XCTestCase {
         XCTAssertEqual(update(nil, 0.0).appliedRightPillTint(at: 0), .accent)
         XCTAssertEqual(update(secondary, 0.2).appliedRightPillTint(at: 0), .accent)
         XCTAssertEqual(update(secondary, 0.9).appliedRightPillTint(at: 0), .accent)
+    }
+
+    // The inline forum's slide cross-fades the two titles, as a push does (the old title drifts left as it fades, the new
+    // one fades in at its place), and never carries one across the bar: the forum's title came in from the bar's right
+    // edge fully opaque, over the right buttons, and Chats' went out over the left one (#242). An animated slide is one
+    // update from 0 to 1, so the end values bound the path as much as the steps do.
+    func test_secondaryContentSlide_crossFadesTheTitlesWithoutCrossingTheBar() {
+        let bar = ComponentView<Empty>()
+        let width: CGFloat = 390.0
+        let primary = NavigationBarComponent.Content(title: .text("Chats"), back: nil, leftButton: nil, rightButtons: self.chatsButtons(), backPressed: {})
+        let secondary = NavigationBarComponent.Content(title: .text("Forum"), back: .back, leftButton: nil, rightButtons: [self.fixedButton("more")], backPressed: {})
+        func update(_ secondaryContent: NavigationBarComponent.Content?, _ fraction: CGFloat) -> NavigationBarComponent.View {
+            let size = bar.update(
+                transition: .immediate,
+                component: AnyComponent(NavigationBarComponent(theme: self.makeTheme(), strings: NavigationBarStrings(back: "Back", close: "Close", more: "More"), leftInset: 16.0, rightInset: 16.0, primaryContent: primary, secondaryContent: secondaryContent, secondaryTransition: fraction)),
+                environment: {},
+                containerSize: CGSize(width: width, height: 44.0)
+            )
+            let view = bar.view as! NavigationBarComponent.View
+            view.frame = CGRect(origin: CGPoint(), size: size)
+            return view
+        }
+        let drift = NavigationBarComponent.secondarySlideTitleDrift(width: width)
+        XCTAssertGreaterThan(drift, 0.0)
+        XCTAssertLessThanOrEqual(drift, width * 0.15)
+
+        let _ = update(nil, 0.0)
+        for fraction: CGFloat in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            let view = update(secondary, fraction)
+            guard let outgoing = view.primaryContentView?.titleOffsetContainer, let incoming = view.secondaryContentView?.titleOffsetContainer else {
+                XCTFail("no titles")
+                return
+            }
+            // A container's bounds origin moves its content the other way: -minX is how far right the title stands.
+            XCTAssertEqual(-outgoing.bounds.minX, -drift * fraction, accuracy: 0.001, "outgoing at \(fraction)")
+            XCTAssertEqual(outgoing.alpha, pow(1.0 - fraction, 2.0), accuracy: 0.001, "outgoing at \(fraction)")
+            XCTAssertEqual(incoming.bounds.minX, 0.0, accuracy: 0.001, "incoming at \(fraction)")
+            XCTAssertEqual(incoming.alpha, pow(fraction, 2.0), accuracy: 0.001, "incoming at \(fraction)")
+        }
+
+        // Back to Chats: the forum's title fades out where it stands, Chats' is back as it was.
+        let view = update(nil, 0.0)
+        XCTAssertNil(view.secondaryContentView)
+        XCTAssertEqual(view.primaryContentView?.titleOffsetContainer.bounds.minX ?? -1.0, 0.0, accuracy: 0.001)
+        XCTAssertEqual(view.primaryContentView?.titleOffsetContainer.alpha ?? 0.0, 1.0, accuracy: 0.001)
+    }
+
+    // With the forum open, Chats' title is faded out a little left of its place, still under the bar: it takes no taps
+    // (its status and proxy buttons opened from empty space beside the forum's title), as it did while it stood off the
+    // bar, and takes them again once the forum is closed.
+    func test_secondaryContentSlide_hiddenTitleTakesNoTaps() {
+        let bar = ComponentView<Empty>()
+        let primary = NavigationBarComponent.Content(title: .custom(AnyComponent(CentredTapTargetTitleComponent())), back: nil, leftButton: nil, rightButtons: self.chatsButtons(), backPressed: {})
+        let secondary = NavigationBarComponent.Content(title: .text("F"), back: .back, leftButton: nil, rightButtons: [self.fixedButton("more")], backPressed: {})
+        func update(_ secondaryContent: NavigationBarComponent.Content?, _ fraction: CGFloat) -> NavigationBarComponent.View {
+            let size = bar.update(
+                transition: .immediate,
+                component: AnyComponent(NavigationBarComponent(theme: self.makeTheme(), strings: NavigationBarStrings(back: "Back", close: "Close", more: "More"), leftInset: 16.0, rightInset: 16.0, primaryContent: primary, secondaryContent: secondaryContent, secondaryTransition: fraction)),
+                environment: {},
+                containerSize: CGSize(width: 390.0, height: 44.0)
+            )
+            let view = bar.view as! NavigationBarComponent.View
+            view.frame = CGRect(origin: CGPoint(), size: size)
+            return view
+        }
+        let closed = update(nil, 0.0)
+        guard let target = (closed.primaryTitleView as? CentredTapTargetTitleComponent.View)?.target else {
+            XCTFail("no title")
+            return
+        }
+        XCTAssertTrue(closed.hitTest(CGPoint(x: 195.0, y: 22.0), with: nil) === target)
+
+        let open = update(secondary, 1.0)
+        let point = target.convert(CGPoint(x: target.bounds.midX, y: target.bounds.midY), to: open)
+        XCTAssertFalse(open.hitTest(point, with: nil) === target)
+
+        let reclosed = update(nil, 0.0)
+        XCTAssertTrue(reclosed.hitTest(CGPoint(x: 195.0, y: 22.0), with: nil) === target)
+    }
+
+    // Closing the forum animated, its content stays until its title has faded out: the removal waited on the title's
+    // slide, which no longer moves (a transition with nothing to animate completes at once).
+    func test_secondaryContentSlide_closingKeepsTheForumUntilItsTitleFaded() {
+        let bar = ComponentView<Empty>()
+        let primary = NavigationBarComponent.Content(title: .text("Chats"), back: nil, leftButton: nil, rightButtons: self.chatsButtons(), backPressed: {})
+        let secondary = NavigationBarComponent.Content(title: .text("Forum"), back: .back, leftButton: nil, rightButtons: [self.fixedButton("more")], backPressed: {})
+        func update(_ secondaryContent: NavigationBarComponent.Content?, _ fraction: CGFloat, transition: ComponentTransition) -> NavigationBarComponent.View {
+            let size = bar.update(
+                transition: transition,
+                component: AnyComponent(NavigationBarComponent(theme: self.makeTheme(), strings: NavigationBarStrings(back: "Back", close: "Close", more: "More"), leftInset: 16.0, rightInset: 16.0, primaryContent: primary, secondaryContent: secondaryContent, secondaryTransition: fraction)),
+                environment: {},
+                containerSize: CGSize(width: 390.0, height: 44.0)
+            )
+            let view = bar.view as! NavigationBarComponent.View
+            view.frame = CGRect(origin: CGPoint(), size: size)
+            return view
+        }
+        let _ = update(nil, 0.0, transition: .immediate)
+        let opened = update(secondary, 1.0, transition: .immediate)
+        guard let forum = opened.secondaryContentView else {
+            XCTFail("no forum content")
+            return
+        }
+        let _ = update(nil, 0.0, transition: .easeInOut(duration: 0.4))
+        XCTAssertNotNil(forum.superview)
+        XCTAssertEqual(forum.titleOffsetContainer.alpha, 0.0, accuracy: 0.001)
+        XCTAssertNotNil(forum.titleOffsetContainer.layer.animation(forKey: "opacity"))
     }
 
     // A change made without animation is applied as is.

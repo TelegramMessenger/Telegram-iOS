@@ -3441,8 +3441,9 @@ These eleven are the whole edit set as of 2026-10-14; edits 12 and 13 follow the
      data member, the last of its own to be destroyed, poisons itself and every member after it, so such a read is a
      `use-after-poison` report. The vptr and the `enable_shared_from_this` base sit before it and stay readable for the
      rest of the teardown. Other builds have no such member. Pinned by WidgetRuntime's
-     `testAnSvgRestyleBesideARemovalReadsNoRemovedItem`, which fails under ASan without `LayerMirror::Update::svgsAgain`
-     skipping a re-placement's old items; the runtime record's "Tests" has the command.
+     `testAnSvgRestyleBesideARemovalReadsNoRemovedItem` and `testAnSvgRestyleBesideAnAfterThatGoesReadsNoRemovedItem`
+     (issue #247), which fail under ASan when `LayerMirror::Update::svgsAgain` reads a re-placement's old items through
+     their keys; the runtime record's "Tests" has the command.
 129. **The declaration cache has a byte budget, and an animation's samples stay out of it** (`style.h` `style::add`'s
      `cache`, `max_declaration_cache_key_bytes`, `declaration_cache_entries`, `declaration_cache_key_bytes`;
      `style.cpp`; `html_tag.cpp` `add_animated_style`). `style::add`'s text overload caches each declaration's parsed
