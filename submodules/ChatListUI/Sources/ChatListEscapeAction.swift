@@ -1,7 +1,7 @@
 import Foundation
 
-/// A screen open over or beside a chat list, as Escape sees it: a chat, which Escape closes, or another screen, which
-/// keeps Escape (it has its own, or Escape does nothing there).
+/// A screen open over or beside a chat list, as Escape sees it: a chat (a `ChatController`), which Escape closes
+/// through its Back, or another screen, which keeps Escape (it has its own, or Escape does nothing there).
 enum ChatListEscapeScreen: Equatable {
     case chat
     case other

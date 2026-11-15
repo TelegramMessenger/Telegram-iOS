@@ -59,8 +59,8 @@ final class ChatListEscapeActionTests: XCTestCase {
     }
 
     func testAnotherScreenBesideTheListKeepsEscape() {
-        // A screen in the details column that is not a chat (an attachment menu over a chat): Escape does not reach
-        // past it to leave the list or open its search.
+        // A screen in the split view's details column that is not a chat and has no Escape of its own: Escape does
+        // not reach past it to leave the list or open its search.
         XCTAssertEqual(self.action(beside: .other), .none)
         XCTAssertEqual(self.action(beside: .other, canLeave: true), .none)
         XCTAssertEqual(self.action(search: true, beside: .other), .deactivateSearch)

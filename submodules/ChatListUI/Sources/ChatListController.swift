@@ -5169,14 +5169,19 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         let above = controllers[(index + 1)...]
         let coveringController: ViewController?
         let besideController: ViewController?
-        if navigationController.isMasterDetailSplit {
-            // The details column (screens neither in the master column nor in a modal) stays beside the list.
+        if navigationController.isMasterDetailSplit && listController.navigationPresentation == .master {
+            // A list in the master column: the details column (screens neither in the master column nor in a modal)
+            // stays beside it.
             coveringController = above.last(where: { $0.navigationPresentation == .master || $0._presentedInModal })
             besideController = controllers.last(where: { $0.navigationPresentation != .master && !$0._presentedInModal })
         } else {
-            coveringController = above.last
+            // A phone's single stack, or a list pushed into a split view's details column (a forum opened from a
+            // link): what is above it in its own column covers it.
+            let isSplit = navigationController.isMasterDetailSplit
+            coveringController = above.last(where: { !isSplit || $0.navigationPresentation != .master })
             besideController = nil
         }
+        // Only a chat is closed for the list: a screen of another kind keeps Escape, its own or none.
         func screen(_ controller: ViewController?) -> ChatListEscapeScreen? {
             return controller.flatMap { $0 is ChatController ? .chat : .other }
         }
@@ -5190,7 +5195,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         switch chatListEscapeAction(state) {
         case .closeChat:
             if let chatController = coveringController ?? besideController {
-                self.closeFromEscape(chatController, navigationController: navigationController)
+                self.closeChatFromEscape(chatController, navigationController: navigationController)
             }
         case .deactivateSearch:
             self.deactivateSearch(animated: true)
@@ -5199,7 +5204,7 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
                 // A forum opened in place in the list, closed as its Back does.
                 self.setInlineChatList(location: nil)
             } else {
-                self.closeFromEscape(self, navigationController: navigationController)
+                self.navigationBackPressed()
             }
         case .activateSearch:
             self.activateSearch()
@@ -5216,8 +5221,13 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }
     }
     
-    /// As the controller's own Back does: it may hold the navigation (a voice message being recorded).
-    private func closeFromEscape(_ controller: ViewController, navigationController: NavigationController) {
+    /// Through the chat's own Back, as `TelegramBaseController`'s Escape does: a forum topic shown beside its topic
+    /// list goes back to all topics, a selection is cancelled, a voice message being recorded holds the navigation.
+    private func closeChatFromEscape(_ controller: ViewController, navigationController: NavigationController) {
+        if let navigationBar = controller.navigationBar {
+            let _ = navigationBar.executeBack()
+            return
+        }
         let close: () -> Void = { [weak navigationController, weak controller] in
             if let navigationController, let controller {
                 navigationController.filterController(controller, animated: true)
