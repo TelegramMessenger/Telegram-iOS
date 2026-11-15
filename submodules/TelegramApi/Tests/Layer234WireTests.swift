@@ -30,6 +30,52 @@ final class Layer234WireTests: XCTestCase {
         XCTAssertEqual(buffer.makeData(), Data(raw.dropFirst(8)))
     }
 
+    func testBotProfileWidgetQueryWireFormat() throws {
+        let queryType = Api.WidgetQueryType.widgetQueryTypeData(.init(flags: 1))
+        let (_, payload, response) = Api.functions.bots.getProfileWidgetQueryAnswer(
+            bot: .inputUserSelf, queryType: queryType, data: Buffer(data: Data("ask".utf8))
+        )
+        XCTAssertEqual(payload.makeData(), bytes("74 80 74 85 3f b1 c1 f7 0b cf d8 16 01 00 00 00 03 61 73 6b"))
+
+        let reply = try XCTUnwrap(response.parse(Buffer(data: bytes("23 30 b7 95 01 00 00 00 02 7b 7d 00"))))
+        guard case let .botWidgetQueryAnswer(answer) = reply else {
+            return XCTFail("Expected the widget query answer")
+        }
+        XCTAssertEqual(answer.result, "{}")
+    }
+
+    func testBotProfileWidgetPublicDataWireFormat() throws {
+        let (_, payload, response) = Api.functions.bots.getProfileWidgetPublicData(bot: .inputUserSelf, hash: 42)
+        XCTAssertEqual(payload.makeData(), bytes("73 d7 a0 72 3f b1 c1 f7 2a 00 00 00 00 00 00 00"))
+
+        let unchanged = try XCTUnwrap(response.parse(Buffer(data: bytes("57 6e 19 b9 1e 00 00 00"))))
+        guard case let .widgetPublicDataNotModified(notModified) = unchanged else {
+            return XCTFail("Expected unchanged widget public data")
+        }
+        XCTAssertEqual(notModified.period, 30)
+
+        let updated = try XCTUnwrap(response.parse(Buffer(data: bytes("ff 3b 49 04 2b 00 00 00 00 00 00 00 02 7b 7d 00 1e 00 00 00"))))
+        guard case let .widgetPublicData(data) = updated else {
+            return XCTFail("Expected updated widget public data")
+        }
+        XCTAssertEqual(data.hash, 43)
+        XCTAssertEqual(data.data, "{}")
+        XCTAssertEqual(data.period, 30)
+    }
+
+    func testBotProfileWidgetEditsWireFormat() {
+        let (_, withoutCacheTime, _) = Api.functions.bots.editProfileWidgetData(flags: 0, cacheTime: nil, publicData: "{}")
+        XCTAssertEqual(withoutCacheTime.makeData(), bytes("72 95 ff 35 00 00 00 00 02 7b 7d 00"))
+
+        let (_, withCacheTime, response) = Api.functions.bots.editProfileWidgetData(flags: 1, cacheTime: 60, publicData: "{}")
+        XCTAssertEqual(withCacheTime.makeData(), bytes("72 95 ff 35 01 00 00 00 3c 00 00 00 02 7b 7d 00"))
+        XCTAssertEqual(response.parse(Buffer(data: bytes("b5 75 72 99"))), .boolTrue)
+
+        let (_, chatData, chatResponse) = Api.functions.bots.editProfileWidgetChatData(userId: .inputUserSelf, chatData: "{}")
+        XCTAssertEqual(chatData.makeData(), bytes("59 23 c2 fc 3f b1 c1 f7 02 7b 7d 00"))
+        XCTAssertEqual(chatResponse.parse(Buffer(data: bytes("37 97 79 bc"))), .boolFalse)
+    }
+
     func testSavedGiftSaleFilters() {
         let cases: [(Int32, String)] = [
             (0, "00 00 00 00"),

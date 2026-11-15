@@ -966,7 +966,7 @@ public extension TelegramEngine {
             return _internal_requestBotProfileWidgetQueryAnswer(account: self.account, botId: botId, data: data, queryType: queryType)
         }
 
-        public func requestBotProfileWidgetPublicData(botId: PeerId, hash: Int64?) -> Signal<BotProfileWidgetPublicData, BotProfileWidgetError> {
+        public func requestBotProfileWidgetPublicData(botId: PeerId, hash: Int64? = nil) -> Signal<BotProfileWidgetPublicData, BotProfileWidgetError> {
             return _internal_requestBotProfileWidgetPublicData(account: self.account, botId: botId, hash: hash)
         }
 
@@ -974,7 +974,7 @@ public extension TelegramEngine {
             return _internal_pollBotProfileWidgetPublicData(account: self.account, botId: botId)
         }
 
-        public func editBotProfileWidgetData(publicData: String, cacheTime: Int32?) -> Signal<Never, BotProfileWidgetError> {
+        public func editBotProfileWidgetData(publicData: String, cacheTime: Int32? = nil) -> Signal<Never, BotProfileWidgetError> {
             return _internal_editBotProfileWidgetData(account: self.account, publicData: publicData, cacheTime: cacheTime)
         }
 
