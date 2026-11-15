@@ -252,15 +252,29 @@ private final class SpotlightDataContextImpl {
     private let queue: Queue
     private let appBasePath: String
     private let accountManager: AccountManager<TelegramAccountManagerTypes>
-    private let indexStorage: SpotlightIndexStorage
+    private var indexStorage: SpotlightIndexStorage?
     
     private var listDisposable: Disposable?
+    
+    /// How long after the context is made (at app launch) the Spotlight index is read and kept up to date.
+    /// Reading it back (`SpotlightIndexStorage.reload`, every item file from disk) took 130-170 ms of CPU in the
+    /// background of every cold launch (release build, iPhone 17 Pro Max), while the primary account and its chat list
+    /// were loading; the contacts in Spotlight are not needed that early.
+    private static let startDelay: Double = 5.0
     
     init(queue: Queue, appBasePath: String, accountManager: AccountManager<TelegramAccountManagerTypes>, accounts: Signal<[Account], NoError>) {
         self.queue = queue
         self.appBasePath = appBasePath
         self.accountManager = accountManager
-        self.indexStorage = SpotlightIndexStorage(appBasePath: appBasePath, basePath: accountManager.basePath + "/spotlight")
+        
+        queue.after(SpotlightDataContextImpl.startDelay, { [weak self] in
+            self?.start(accounts: accounts)
+        })
+    }
+    
+    private func start(accounts: Signal<[Account], NoError>) {
+        let appBasePath = self.appBasePath
+        self.indexStorage = SpotlightIndexStorage(appBasePath: appBasePath, basePath: self.accountManager.basePath + "/spotlight")
         
         self.listDisposable = (manageableSpotlightContacts(appBasePath: appBasePath, accounts: accounts
         |> map { accounts in
@@ -290,7 +304,7 @@ private final class SpotlightDataContextImpl {
     }
     
     private func updateContacts(items: [EnginePeer.Id: SpotlightIndexStorageItem]) {
-        self.indexStorage.update(items: items)
+        self.indexStorage?.update(items: items)
     }
 }
 

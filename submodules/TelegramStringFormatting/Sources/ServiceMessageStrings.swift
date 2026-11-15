@@ -1699,7 +1699,7 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                     text = dappName.map { "Wallet request from \($0)" } ?? "Wallet request"
                 }
                 attributedString = NSAttributedString(string: text, font: titleFont, textColor: primaryTextColor)
-            case let .gramTransfer(amount, _, _, _, _, _):
+            case let .gramTransfer(amount, _, _, _, _, onrampProviderName):
                 let amountText = formatTonAmountText(
                     amount,
                     dateTimeFormat: dateTimeFormat,
@@ -1709,7 +1709,11 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 let text: String
                 if message.effectivelyIncoming(accountPeerId) {
                     if message.id.peerId.isTelegramNotifications {
-                        text = strings.Notification_GramTransferUnknown(amountText).string
+                        if let onrampProviderName, !onrampProviderName.isEmpty {
+                            text = strings.Notification_GramTransferReceived(amountText).string
+                        } else {
+                            text = strings.Notification_GramTransferUnknown(amountText).string
+                        }
                     } else {
                         text = strings.Notification_GramTransfer(compactAuthorName, amountText).string
                     }
@@ -2002,7 +2006,23 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 } else {
                     attributedString = addAttributesToStringWithRanges(strings.Notification_NoPaidMessagesTokenUsed(peerName)._tuple, body: bodyAttributes, argumentAttributes: peerMentionsAttributes(primaryTextColor: primaryTextColor, peerIds: [(0, message.id.peerId)]))
                 }
-            case .unknown, .starGiftOnchainOffer:
+            case let .starGiftOnchainOffer(offer):
+                let priceString = formatTonAmountText(offer.amount, dateTimeFormat: dateTimeFormat, formatString: strings.Currency_Grams)
+                let giftTitle: String
+                if case let .unique(gift) = offer.gift {
+                    giftTitle = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: dateTimeFormat))"
+                } else {
+                    giftTitle = ""
+                }
+                var attributes: [Int: MarkdownAttributeSet] = [:]
+                attributes[0] = boldAttributes
+                attributes[1] = boldAttributes
+                if offer.flags.contains(.buyer) {
+                    attributedString = addAttributesToStringWithRanges(strings.Notification_StarGiftOnchainOffer_ListOfferYou(priceString, giftTitle)._tuple, body: bodyAttributes, argumentAttributes: attributes)
+                } else {
+                    attributedString = addAttributesToStringWithRanges(strings.Notification_StarGiftOnchainOffer_ListOffer(priceString, giftTitle)._tuple, body: bodyAttributes, argumentAttributes: attributes)
+                }
+            case .unknown:
                 attributedString = nil
             }
             break
@@ -2094,14 +2114,18 @@ public func incomingGramTransferPreview(message: EngineMessage, accountPeerId: E
         return nil
     }
     for media in message.media {
-        guard let media = media as? TelegramMediaAction, case let .gramTransfer(amount, _, _, _, _, _) = media.action else {
+        guard let media = media as? TelegramMediaAction, case let .gramTransfer(amount, _, _, _, _, onrampProviderName) = media.action else {
             continue
         }
         let amountText = formatTonAmountText(amount, dateTimeFormat: dateTimeFormat, maxDecimalPositions: 3, formatString: strings.Currency_Grams)
         let prefix = includeDiamond ? "💎" : ""
         let formatted: PresentationStrings.FormattedString
         if message.id.peerId.isTelegramNotifications {
-            formatted = strings.Notification_GramTransferUnknown(prefix + amountText)
+            if let onrampProviderName, !onrampProviderName.isEmpty {
+                formatted = strings.Notification_GramTransferReceived(prefix + amountText)
+            } else {
+                formatted = strings.Notification_GramTransferUnknown(prefix + amountText)
+            }
         } else {
             formatted = strings.Notification_GramTransfer_Compact(prefix + amountText)
         }

@@ -91,85 +91,192 @@ public enum WalletTransactionPeer: Equatable, @unchecked Sendable {
     case unsupported
 }
 
+/// An on-chain operation on a collectible gift (`walletTransactionPeerOnchainGift`). Amounts are in nanograms.
 public enum WalletOnchainGiftAction: Codable, Equatable, Sendable {
+    /// A direct on-chain offer's fields that every stage of it carries. `offerAddress` links the stages of one offer;
+    /// `counterpartyAddress` is the seller for the buyer and the buyer for the seller, nil when it is unknown.
+    public struct Offer: Codable, Equatable, Sendable {
+        public let offerAddress: String
+        public let counterpartyAddress: String?
+
+        public init(offerAddress: String, counterpartyAddress: String?) {
+            self.offerAddress = offerAddress
+            self.counterpartyAddress = counterpartyAddress
+        }
+    }
+
     case buy
+    /// Put on sale, price unknown: only stored before `changePrice` replaced it.
     case list
-    case changePrice(oldPrice: Int64?, newPrice: Int64)
     case delist
-    case offer(WalletOnchainGiftOffer)
+    /// Put on sale for `newPrice` (`oldPrice` nil), or re-priced from `oldPrice` to `newPrice`.
+    case changePrice(oldPrice: Int64?, newPrice: Int64)
+    /// The buyer placed an offer: `amount` (price, service fee and rent) went to escrow; the gift has not moved yet.
+    case offerCreate(Offer, price: Int64, amount: Int64, serviceFee: Int64, expiresAt: Int32?)
+    /// The offer was executed: the buyer received the gift, the seller `price`.
+    case offerAccept(Offer, isBuyer: Bool, price: Int64, serviceFee: Int64)
+    /// The buyer withdrew the offer early. `fine` nil means the fine is unknown, 0 a known zero.
+    case offerCancel(Offer, price: Int64?, refundAmount: Int64, fine: Int64?)
+    /// The owner (or the service) declined the offer.
+    case offerDecline(Offer, price: Int64?, refundAmount: Int64)
+    /// The offer ran out.
+    case offerExpire(Offer, price: Int64?, refundAmount: Int64)
+
+    public var offer: Offer? {
+        switch self {
+        case .buy, .list, .delist, .changePrice:
+            return nil
+        case let .offerCreate(offer, _, _, _, _), let .offerAccept(offer, _, _, _), let .offerCancel(offer, _, _, _), let .offerDecline(offer, _, _), let .offerExpire(offer, _, _):
+            return offer
+        }
+    }
+
+    private enum Kind: Int32, Codable {
+        case buy = 0
+        case list = 1
+        case delist = 2
+        case offerCreate = 3
+        case offerAccept = 4
+        case offerCancel = 5
+        case offerDecline = 6
+        case offerExpire = 7
+        case changePrice = 8
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case offer
+        case price
+        case amount
+        case serviceFee
+        case expiresAt
+        case isBuyer
+        case refundAmount
+        case fine
+        case oldPrice
+    }
 
     public init(from decoder: Decoder) throws {
-        let container = try decoder.singleValueContainer()
-        if let value = try? container.decode(Int32.self) {
-            switch value {
-            case 0: self = .buy
-            case 1: self = .list
-            case 2: self = .delist
-            default: throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown on-chain gift action")
+        // Stored before offers existed: a bare raw value.
+        if let container = try? decoder.singleValueContainer(), let rawValue = try? container.decode(Int32.self) {
+            switch Kind(rawValue: rawValue) {
+            case .buy:
+                self = .buy
+            case .list:
+                self = .list
+            case .delist:
+                self = .delist
+            default:
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown on-chain gift action \(rawValue)")
             }
-        } else {
-            if let price = try? container.decode(PriceChange.self) {
-                self = .changePrice(oldPrice: price.oldPrice, newPrice: price.newPrice)
-            } else {
-                self = .offer(try container.decode(WalletOnchainGiftOffer.self))
-            }
+            return
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(Kind.self, forKey: .kind)
+        switch kind {
+        case .buy:
+            self = .buy
+        case .list:
+            self = .list
+        case .delist:
+            self = .delist
+        case .offerCreate:
+            self = .offerCreate(
+                try container.decode(Offer.self, forKey: .offer),
+                price: try container.decode(Int64.self, forKey: .price),
+                amount: try container.decode(Int64.self, forKey: .amount),
+                serviceFee: try container.decode(Int64.self, forKey: .serviceFee),
+                expiresAt: try container.decodeIfPresent(Int32.self, forKey: .expiresAt)
+            )
+        case .offerAccept:
+            self = .offerAccept(
+                try container.decode(Offer.self, forKey: .offer),
+                isBuyer: try container.decode(Bool.self, forKey: .isBuyer),
+                price: try container.decode(Int64.self, forKey: .price),
+                serviceFee: try container.decode(Int64.self, forKey: .serviceFee)
+            )
+        case .offerCancel:
+            self = .offerCancel(
+                try container.decode(Offer.self, forKey: .offer),
+                price: try container.decodeIfPresent(Int64.self, forKey: .price),
+                refundAmount: try container.decode(Int64.self, forKey: .refundAmount),
+                fine: try container.decodeIfPresent(Int64.self, forKey: .fine)
+            )
+        case .offerDecline:
+            self = .offerDecline(
+                try container.decode(Offer.self, forKey: .offer),
+                price: try container.decodeIfPresent(Int64.self, forKey: .price),
+                refundAmount: try container.decode(Int64.self, forKey: .refundAmount)
+            )
+        case .offerExpire:
+            self = .offerExpire(
+                try container.decode(Offer.self, forKey: .offer),
+                price: try container.decodeIfPresent(Int64.self, forKey: .price),
+                refundAmount: try container.decode(Int64.self, forKey: .refundAmount)
+            )
+        case .changePrice:
+            self = .changePrice(
+                oldPrice: try container.decodeIfPresent(Int64.self, forKey: .oldPrice),
+                newPrice: try container.decode(Int64.self, forKey: .price)
+            )
         }
     }
 
     public func encode(to encoder: Encoder) throws {
-        var container = encoder.singleValueContainer()
         switch self {
-        case .buy: try container.encode(Int32(0))
-        case .list: try container.encode(Int32(1))
+        case .buy, .list, .delist:
+            // The bare raw value older builds stored, so they still read it.
+            var container = encoder.singleValueContainer()
+            let kind: Kind
+            switch self {
+            case .list:
+                kind = .list
+            case .delist:
+                kind = .delist
+            default:
+                kind = .buy
+            }
+            try container.encode(kind.rawValue)
         case let .changePrice(oldPrice, newPrice):
-            try container.encode(PriceChange(oldPrice: oldPrice, newPrice: newPrice))
-        case .delist: try container.encode(Int32(2))
-        case let .offer(offer): try container.encode(offer)
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(Kind.changePrice, forKey: .kind)
+            try container.encodeIfPresent(oldPrice, forKey: .oldPrice)
+            try container.encode(newPrice, forKey: .price)
+        case let .offerCreate(offer, price, amount, serviceFee, expiresAt):
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(Kind.offerCreate, forKey: .kind)
+            try container.encode(offer, forKey: .offer)
+            try container.encode(price, forKey: .price)
+            try container.encode(amount, forKey: .amount)
+            try container.encode(serviceFee, forKey: .serviceFee)
+            try container.encodeIfPresent(expiresAt, forKey: .expiresAt)
+        case let .offerAccept(offer, isBuyer, price, serviceFee):
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(Kind.offerAccept, forKey: .kind)
+            try container.encode(offer, forKey: .offer)
+            try container.encode(isBuyer, forKey: .isBuyer)
+            try container.encode(price, forKey: .price)
+            try container.encode(serviceFee, forKey: .serviceFee)
+        case let .offerCancel(offer, price, refundAmount, fine):
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(Kind.offerCancel, forKey: .kind)
+            try container.encode(offer, forKey: .offer)
+            try container.encodeIfPresent(price, forKey: .price)
+            try container.encode(refundAmount, forKey: .refundAmount)
+            try container.encodeIfPresent(fine, forKey: .fine)
+        case let .offerDecline(offer, price, refundAmount):
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(Kind.offerDecline, forKey: .kind)
+            try container.encode(offer, forKey: .offer)
+            try container.encodeIfPresent(price, forKey: .price)
+            try container.encode(refundAmount, forKey: .refundAmount)
+        case let .offerExpire(offer, price, refundAmount):
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(Kind.offerExpire, forKey: .kind)
+            try container.encode(offer, forKey: .offer)
+            try container.encodeIfPresent(price, forKey: .price)
+            try container.encode(refundAmount, forKey: .refundAmount)
         }
-    }
-
-    private struct PriceChange: Codable {
-        let oldPrice: Int64?
-        let newPrice: Int64
-    }
-
-    public var offer: WalletOnchainGiftOffer? {
-        guard case let .offer(offer) = self else { return nil }
-        return offer
-    }
-}
-
-public struct WalletOnchainGiftOffer: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable {
-        case create
-        case accept
-        case cancel
-        case decline
-        case expire
-    }
-
-    public let kind: Kind
-    public let address: String
-    public let counterpartyAddress: String?
-    public let buyer: Bool?
-    public let price: Int64?
-    public let fundedAmount: Int64?
-    public let serviceFee: Int64?
-    public let refundAmount: Int64?
-    public let fine: Int64?
-    public let expiresAt: Int32?
-
-    fileprivate init(kind: Kind, address: String, counterpartyAddress: String?, buyer: Bool? = nil, price: Int64? = nil, fundedAmount: Int64? = nil, serviceFee: Int64? = nil, refundAmount: Int64? = nil, fine: Int64? = nil, expiresAt: Int32? = nil) {
-        self.kind = kind
-        self.address = address
-        self.counterpartyAddress = counterpartyAddress
-        self.buyer = buyer
-        self.price = price
-        self.fundedAmount = fundedAmount
-        self.serviceFee = serviceFee
-        self.refundAmount = refundAmount
-        self.fine = fine
-        self.expiresAt = expiresAt
     }
 }
 
@@ -412,7 +519,14 @@ private extension WalletTransactionPeer {
             self = .address(peer.address, domain: peer.domain)
         case let .walletTransactionPeerOnramp(peer):
             self = .onramp(address: peer.address, domain: peer.domain, providerName: peer.providerName)
-        case .walletTransactionPeerUnsupported, .walletTransactionPeerOnchainGift:
+        case .walletTransactionPeerOnchainGift:
+            // An offer stage names the other side of the deal; other on-chain gift operations run on Telegram's contracts.
+            if let counterpartyAddress = WalletOnchainGiftAction(apiPeer: apiPeer)?.offer?.counterpartyAddress, !counterpartyAddress.isEmpty {
+                self = .address(counterpartyAddress, domain: nil)
+            } else {
+                self = .unsupported
+            }
+        case .walletTransactionPeerUnsupported:
             self = .unsupported
         case let .walletTransactionPeerUser(apiPeer):
             let peerId = EnginePeer.Id(
@@ -448,25 +562,44 @@ private extension WalletOnchainGiftAction {
         switch peer.action {
         case .walletOnchainGiftActionBuy:
             self = .buy
-        case let .walletOnchainGiftActionChangePrice(value):
-            self = .changePrice(oldPrice: value.oldPrice, newPrice: value.newPrice)
+        case let .walletOnchainGiftActionChangePrice(action):
+            self = .changePrice(oldPrice: action.oldPrice, newPrice: action.newPrice)
         case .walletOnchainGiftActionDelist:
             self = .delist
-        case let .walletOnchainGiftActionOfferCreate(value):
-            self = .offer(.init(kind: .create, address: value.offerAddress, counterpartyAddress: value.counterpartyAddress,
-                                price: value.price, fundedAmount: value.amount, serviceFee: value.serviceFee, expiresAt: value.expiresAt))
-        case let .walletOnchainGiftActionOfferAccept(value):
-            self = .offer(.init(kind: .accept, address: value.offerAddress, counterpartyAddress: value.counterpartyAddress,
-                                buyer: (value.flags & (1 << 0)) != 0, price: value.price, serviceFee: value.serviceFee))
-        case let .walletOnchainGiftActionOfferCancel(value):
-            self = .offer(.init(kind: .cancel, address: value.offerAddress, counterpartyAddress: value.counterpartyAddress,
-                                price: value.price, refundAmount: value.refundAmount, fine: value.fine))
-        case let .walletOnchainGiftActionOfferDecline(value):
-            self = .offer(.init(kind: .decline, address: value.offerAddress, counterpartyAddress: value.counterpartyAddress,
-                                price: value.price, refundAmount: value.refundAmount))
-        case let .walletOnchainGiftActionOfferExpire(value):
-            self = .offer(.init(kind: .expire, address: value.offerAddress, counterpartyAddress: value.counterpartyAddress,
-                                price: value.price, refundAmount: value.refundAmount))
+        case let .walletOnchainGiftActionOfferCreate(action):
+            self = .offerCreate(
+                Offer(offerAddress: action.offerAddress, counterpartyAddress: action.counterpartyAddress),
+                price: action.price,
+                amount: action.amount,
+                serviceFee: action.serviceFee,
+                expiresAt: action.expiresAt
+            )
+        case let .walletOnchainGiftActionOfferAccept(action):
+            self = .offerAccept(
+                Offer(offerAddress: action.offerAddress, counterpartyAddress: action.counterpartyAddress),
+                isBuyer: (action.flags & (1 << 0)) != 0,
+                price: action.price,
+                serviceFee: action.serviceFee
+            )
+        case let .walletOnchainGiftActionOfferCancel(action):
+            self = .offerCancel(
+                Offer(offerAddress: action.offerAddress, counterpartyAddress: action.counterpartyAddress),
+                price: action.price,
+                refundAmount: action.refundAmount,
+                fine: action.fine
+            )
+        case let .walletOnchainGiftActionOfferDecline(action):
+            self = .offerDecline(
+                Offer(offerAddress: action.offerAddress, counterpartyAddress: action.counterpartyAddress),
+                price: action.price,
+                refundAmount: action.refundAmount
+            )
+        case let .walletOnchainGiftActionOfferExpire(action):
+            self = .offerExpire(
+                Offer(offerAddress: action.offerAddress, counterpartyAddress: action.counterpartyAddress),
+                price: action.price,
+                refundAmount: action.refundAmount
+            )
         }
     }
 }

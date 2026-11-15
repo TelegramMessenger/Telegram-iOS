@@ -416,7 +416,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             case hostPeerId
             case minOfferStars
             case minOfferNanotons
-            case resaleFeeBasisPoints
+            case feeBps
             case craftChancePermille
         }
         
@@ -429,7 +429,14 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             
             public static let isThemeAvailable = Flags(rawValue: 1 << 0)
             public static let isBurned = Flags(rawValue: 1 << 1)
+            /// `onchain_sale`: the gift is sold through the on-chain methods (`listStarGiftOnchain`,
+            /// `updateStarGiftOnchainPrice`, `buyStarGiftOnchain`, …) rather than the Stars resale ones
+            /// (`updateStarGiftPrice`). This flag alone picks the methods: whether the gift is minted (`giftAddress`)
+            /// does not matter.
             public static let isOnchainSale = Flags(rawValue: 1 << 2)
+            /// `fixed_sale`: the on-chain lot changes its price in place with `updateStarGiftOnchainPrice`, without
+            /// being unlisted first. Only set together with `isOnchainSale`. While listed the NFT sits in the sale
+            /// contract's escrow, so `owner` may be that contract's address.
             public static let isFixedSale = Flags(rawValue: 1 << 3)
         }
         
@@ -811,22 +818,12 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
         public let hostPeerId: EnginePeer.Id?
         public let minOfferStars: Int64?
         public let minOfferNanotons: Int64?
-        public let resaleFeeBasisPoints: Int32?
-
-        public var usesOnchainSale: Bool {
-            return self.flags.contains(.isOnchainSale)
-        }
-
-        public var isListedOnchain: Bool {
-            return self.usesOnchainSale && self.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true
-        }
-
-        public var canChangeOnchainSalePrice: Bool {
-            return self.isListedOnchain && self.flags.contains(.isFixedSale)
-        }
+        /// The royalty of an active on-chain sale in basis points, charged on top of the base price
+        /// (`resellAmounts`): 200 for a fixed sale, the on-chain royalty (usually 500) for a Fragment listing.
+        public let feeBps: Int32?
         public let craftChancePermille: Int32?
         
-        public init(id: Int64, giftId: Int64, title: String, number: Int32, slug: String, owner: Owner?, attributes: [Attribute], availability: Availability, giftAddress: String?, resellAmounts: [CurrencyAmount]?, resellForTonOnly: Bool, releasedBy: EnginePeer.Id?, valueAmount: Int64?, valueCurrency: String?, valueUsdAmount: Int64?, flags: Flags, themePeerId: EnginePeer.Id?, peerColor: PeerCollectibleColor?, hostPeerId: EnginePeer.Id?, minOfferStars: Int64?, minOfferNanotons: Int64? = nil, craftChancePermille: Int32?, resaleFeeBasisPoints: Int32? = nil) {
+        public init(id: Int64, giftId: Int64, title: String, number: Int32, slug: String, owner: Owner?, attributes: [Attribute], availability: Availability, giftAddress: String?, resellAmounts: [CurrencyAmount]?, resellForTonOnly: Bool, releasedBy: EnginePeer.Id?, valueAmount: Int64?, valueCurrency: String?, valueUsdAmount: Int64?, flags: Flags, themePeerId: EnginePeer.Id?, peerColor: PeerCollectibleColor?, hostPeerId: EnginePeer.Id?, minOfferStars: Int64?, minOfferNanotons: Int64? = nil, feeBps: Int32? = nil, craftChancePermille: Int32?) {
             self.id = id
             self.giftId = giftId
             self.title = title
@@ -848,7 +845,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.hostPeerId = hostPeerId
             self.minOfferStars = minOfferStars
             self.minOfferNanotons = minOfferNanotons
-            self.resaleFeeBasisPoints = resaleFeeBasisPoints
+            self.feeBps = feeBps
             self.craftChancePermille = craftChancePermille
         }
         
@@ -889,7 +886,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.hostPeerId = try container.decodeIfPresent(Int64.self, forKey: .hostPeerId).flatMap { EnginePeer.Id($0) }
             self.minOfferStars = try container.decodeIfPresent(Int64.self, forKey: .minOfferStars)
             self.minOfferNanotons = try container.decodeIfPresent(Int64.self, forKey: .minOfferNanotons)
-            self.resaleFeeBasisPoints = try container.decodeIfPresent(Int32.self, forKey: .resaleFeeBasisPoints)
+            self.feeBps = try container.decodeIfPresent(Int32.self, forKey: .feeBps)
             self.craftChancePermille = try container.decodeIfPresent(Int32.self, forKey: .craftChancePermille)
         }
         
@@ -929,7 +926,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             self.hostPeerId = decoder.decodeOptionalInt64ForKey(CodingKeys.hostPeerId.rawValue).flatMap { EnginePeer.Id($0) }
             self.minOfferStars = decoder.decodeOptionalInt64ForKey(CodingKeys.minOfferStars.rawValue)
             self.minOfferNanotons = decoder.decodeOptionalInt64ForKey(CodingKeys.minOfferNanotons.rawValue)
-            self.resaleFeeBasisPoints = decoder.decodeOptionalInt32ForKey(CodingKeys.resaleFeeBasisPoints.rawValue)
+            self.feeBps = decoder.decodeOptionalInt32ForKey(CodingKeys.feeBps.rawValue)
             self.craftChancePermille = decoder.decodeOptionalInt32ForKey(CodingKeys.craftChancePermille.rawValue)
         }
         
@@ -965,7 +962,7 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             try container.encodeIfPresent(self.hostPeerId?.toInt64(), forKey: .hostPeerId)
             try container.encodeIfPresent(self.minOfferStars, forKey: .minOfferStars)
             try container.encodeIfPresent(self.minOfferNanotons, forKey: .minOfferNanotons)
-            try container.encodeIfPresent(self.resaleFeeBasisPoints, forKey: .resaleFeeBasisPoints)
+            try container.encodeIfPresent(self.feeBps, forKey: .feeBps)
             try container.encodeIfPresent(self.craftChancePermille, forKey: .craftChancePermille)
         }
         
@@ -1036,13 +1033,15 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             } else {
                 encoder.encodeNil(forKey: CodingKeys.minOfferStars.rawValue)
             }
-            if let resaleFeeBasisPoints = self.resaleFeeBasisPoints {
-                encoder.encodeInt32(resaleFeeBasisPoints, forKey: CodingKeys.resaleFeeBasisPoints.rawValue)
-            }
             if let minOfferNanotons = self.minOfferNanotons {
                 encoder.encodeInt64(minOfferNanotons, forKey: CodingKeys.minOfferNanotons.rawValue)
             } else {
                 encoder.encodeNil(forKey: CodingKeys.minOfferNanotons.rawValue)
+            }
+            if let feeBps = self.feeBps {
+                encoder.encodeInt32(feeBps, forKey: CodingKeys.feeBps.rawValue)
+            } else {
+                encoder.encodeNil(forKey: CodingKeys.feeBps.rawValue)
             }
             if let craftChancePermille = self.craftChancePermille {
                 encoder.encodeInt32(craftChancePermille, forKey: CodingKeys.craftChancePermille.rawValue)
@@ -1074,8 +1073,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
-                craftChancePermille: self.craftChancePermille,
-                resaleFeeBasisPoints: self.resaleFeeBasisPoints
+                feeBps: self.feeBps,
+                craftChancePermille: self.craftChancePermille
             )
         }
         
@@ -1102,8 +1101,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
-                craftChancePermille: self.craftChancePermille,
-                resaleFeeBasisPoints: self.resaleFeeBasisPoints
+                feeBps: self.feeBps,
+                craftChancePermille: self.craftChancePermille
             )
         }
         
@@ -1130,8 +1129,36 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
-                craftChancePermille: self.craftChancePermille,
-                resaleFeeBasisPoints: self.resaleFeeBasisPoints
+                feeBps: self.feeBps,
+                craftChancePermille: self.craftChancePermille
+            )
+        }
+        
+        public func withOwner(_ owner: Owner) -> UniqueGift {
+            return UniqueGift(
+                id: self.id,
+                giftId: self.giftId,
+                title: self.title,
+                number: self.number,
+                slug: self.slug,
+                owner: owner,
+                attributes: self.attributes,
+                availability: self.availability,
+                giftAddress: self.giftAddress,
+                resellAmounts: self.resellAmounts,
+                resellForTonOnly: self.resellForTonOnly,
+                releasedBy: self.releasedBy,
+                valueAmount: self.valueAmount,
+                valueCurrency: self.valueCurrency,
+                valueUsdAmount: self.valueUsdAmount,
+                flags: self.flags,
+                themePeerId: self.themePeerId,
+                peerColor: self.peerColor,
+                hostPeerId: self.hostPeerId,
+                minOfferStars: self.minOfferStars,
+                minOfferNanotons: self.minOfferNanotons,
+                feeBps: self.feeBps,
+                craftChancePermille: self.craftChancePermille
             )
         }
         
@@ -1158,8 +1185,8 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
                 hostPeerId: self.hostPeerId,
                 minOfferStars: self.minOfferStars,
                 minOfferNanotons: self.minOfferNanotons,
-                craftChancePermille: self.craftChancePermille,
-                resaleFeeBasisPoints: self.resaleFeeBasisPoints
+                feeBps: self.feeBps,
+                craftChancePermille: self.craftChancePermille
             )
         }
     }
@@ -1399,8 +1426,11 @@ extension StarGift {
             if (apiFlags & (1 << 17)) != 0 {
                 flags.insert(.isOnchainSale)
             }
-            if flags.contains(.isOnchainSale), (apiFlags & (1 << 19)) != 0 {
+            if (apiFlags & (1 << 19)) != 0 {
+                // `fixed_sale` is only defined for on-chain lots, but the server has sent it without `onchain_sale`;
+                // such a lot is still managed through the on-chain methods.
                 flags.insert(.isFixedSale)
+                flags.insert(.isOnchainSale)
             }
             var peerCollectibleColor: PeerCollectibleColor?
             switch peerColor {
@@ -1441,8 +1471,8 @@ extension StarGift {
                 hostPeerId: hostPeerId?.peerId,
                 minOfferStars: minOfferStars.flatMap { Int64($0) },
                 minOfferNanotons: starGiftUniqueData.offerMinAmount,
-                craftChancePermille: craftChancePermille,
-                resaleFeeBasisPoints: starGiftUniqueData.feeBps
+                feeBps: starGiftUniqueData.feeBps,
+                craftChancePermille: craftChancePermille
             ))
         }
     }
@@ -2123,6 +2153,10 @@ private final class ProfileGiftsContextImpl {
     func reload() {
         self.gifts = []
         self.dataState = .ready(canLoadMore: true, nextOffset: nil)
+        if self.filter != .All || self.sorting != .date {
+            // A filtered load reads `filteredDataState`: without this a fully loaded filtered list never reloads.
+            self.filteredDataState = .ready(canLoadMore: true, nextOffset: nil)
+        }
         self.loadMore(reload: true)
     }
     
@@ -2235,12 +2269,9 @@ private final class ProfileGiftsContextImpl {
                 if !filter.contains(.unique) {
                     flags |= (1 << 4)
                 }
-            }
-            if filter.contains(.excludeTonSale) {
-                flags |= (1 << 11)
-            }
-            if filter.contains(.excludeNotTonSale) {
-                flags |= (1 << 12)
+                if filter.contains(.onTonSale) {
+                    flags |= (1 << 12)
+                }
             }
             return network.request(Api.functions.payments.getSavedStarGifts(flags: flags, peer: inputPeer, collectionId: collectionId, offset: initialNextOffset ?? "", limit: limit))
             |> map(Optional.init)
@@ -2773,6 +2804,75 @@ private final class ProfileGiftsContextImpl {
         }
     }
     
+    func updateUniqueGiftLocally(reference: StarGiftReference, gift: StarGift.UniqueGift) {
+        let matches: (ProfileGiftsContext.State.StarGift) -> Bool = { item in
+            if item.reference == reference {
+                return true
+            }
+            if case let .unique(uniqueGift) = item.gift, uniqueGift.id == gift.id {
+                return true
+            }
+            return false
+        }
+        if let index = self.gifts.firstIndex(where: matches) {
+            self.gifts[index] = self.gifts[index].withGift(.unique(gift))
+        }
+        if let index = self.filteredGifts.firstIndex(where: matches) {
+            self.filteredGifts[index] = self.filteredGifts[index].withGift(.unique(gift))
+        }
+        self.pushState()
+    }
+    
+    func applyStarGiftResellPrice(reference: StarGiftReference, price: CurrencyAmount?, id: Int64?) {
+        if let index = self.gifts.firstIndex(where: { gift in
+            if gift.reference == reference {
+                return true
+            }
+            switch gift.gift {
+            case let .generic(gift):
+                if gift.id == id {
+                    return true
+                }
+            case let .unique(uniqueGift):
+                if uniqueGift.id == id {
+                    return true
+                }
+            }
+            return false
+        }) {
+            if case let .unique(uniqueGift) = self.gifts[index].gift {
+                let updatedUniqueGift = uniqueGift.withResellAmounts(price.flatMap { [$0] }).withResellForTonOnly(price?.currency == .ton)
+                let updatedGift = self.gifts[index].withGift(.unique(updatedUniqueGift))
+                self.gifts[index] = updatedGift
+            }
+        }
+        
+        if let index = self.filteredGifts.firstIndex(where: { gift in
+            if gift.reference == reference {
+                return true
+            }
+            switch gift.gift {
+            case let .generic(gift):
+                if gift.id == id {
+                    return true
+                }
+            case let .unique(uniqueGift):
+                if uniqueGift.id == id {
+                    return true
+                }
+            }
+            return false
+        }) {
+            if case let .unique(uniqueGift) = self.filteredGifts[index].gift {
+                let updatedUniqueGift = uniqueGift.withResellAmounts(price.flatMap { [$0] }).withResellForTonOnly(price?.currency == .ton)
+                let updatedGift = self.filteredGifts[index].withGift(.unique(updatedUniqueGift))
+                self.filteredGifts[index] = updatedGift
+            }
+        }
+        
+        self.pushState()
+    }
+    
     func updateStarGiftResellPrice(reference: StarGiftReference, price: CurrencyAmount?, id: Int64?) -> Signal<Never, UpdateStarGiftPriceError> {
         return Signal { [weak self] subscriber in
             guard let self else {
@@ -2786,53 +2886,7 @@ private final class ProfileGiftsContextImpl {
                 |> deliverOn(self.queue)).startStrict(error: { error in
                     subscriber.putError(error)
                 }, completed: {
-                    if let index = self.gifts.firstIndex(where: { gift in
-                        if gift.reference == reference {
-                            return true
-                        }
-                        switch gift.gift {
-                        case let .generic(gift):
-                            if gift.id == id {
-                                return true
-                            }
-                        case let .unique(uniqueGift):
-                            if uniqueGift.id == id {
-                                return true
-                            }
-                        }
-                        return false
-                    }) {
-                        if case let .unique(uniqueGift) = self.gifts[index].gift {
-                            let updatedUniqueGift = uniqueGift.withResellAmounts(price.flatMap { [$0] }).withResellForTonOnly(price?.currency == .ton)
-                            let updatedGift = self.gifts[index].withGift(.unique(updatedUniqueGift))
-                            self.gifts[index] = updatedGift
-                        }
-                    }
-                    
-                    if let index = self.filteredGifts.firstIndex(where: { gift in
-                        if gift.reference == reference {
-                            return true
-                        }
-                        switch gift.gift {
-                        case let .generic(gift):
-                            if gift.id == id {
-                                return true
-                            }
-                        case let .unique(uniqueGift):
-                            if uniqueGift.id == id {
-                                return true
-                            }
-                        }
-                        return false
-                    }) {
-                        if case let .unique(uniqueGift) = self.filteredGifts[index].gift {
-                            let updatedUniqueGift = uniqueGift.withResellAmounts(price.flatMap { [$0] }).withResellForTonOnly(price?.currency == .ton)
-                            let updatedGift = self.filteredGifts[index].withGift(.unique(updatedUniqueGift))
-                            self.filteredGifts[index] = updatedGift
-                        }
-                    }
-                    
-                    self.pushState()
+                    self.applyStarGiftResellPrice(reference: reference, price: price, id: id)
                     
                     subscriber.putCompletion()
                 })
@@ -2907,8 +2961,8 @@ public final class ProfileGiftsContext {
         public static let displayed = Filters(rawValue: 1 << 4)
         public static let hidden = Filters(rawValue: 1 << 5)
         public static let peerColor = Filters(rawValue: 1 << 6)
-        public static let excludeTonSale = Filters(rawValue: 1 << 7)
-        public static let excludeNotTonSale = Filters(rawValue: 1 << 8)
+        /// Only gifts listed for TON on-chain (fixed sales included); not part of `All`, it narrows whatever else is set.
+        public static let onTonSale = Filters(rawValue: 1 << 7)
         
         public static var All: Filters {
             return [.unlimited, .limitedUpgradable, .limitedNonUpgradable, .unique, .displayed, .hidden]
@@ -3420,6 +3474,14 @@ public final class ProfileGiftsContext {
                 }))
             }
             return disposable
+        }
+    }
+    
+    /// Shows a unique gift as the server will report it once a transaction confirms (an on-chain listing or
+    /// cancellation sent from the user's wallet), without asking the server; the next reload replaces it.
+    public func updateUniqueGiftLocally(reference: StarGiftReference, gift: StarGift.UniqueGift) {
+        self.impl.with { impl in
+            impl.updateUniqueGiftLocally(reference: reference, gift: gift)
         }
     }
     
@@ -4396,7 +4458,7 @@ private final class ResaleGiftsContextImpl {
         self.account = account
         self.giftId = giftId
         self.forCrafting = forCrafting
-        self.currencyFilter = currencyFilter.supported(forCrafting: forCrafting)
+        self.currencyFilter = currencyFilter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: forCrafting))
         
         self.loadMore()
     }
@@ -4422,15 +4484,6 @@ private final class ResaleGiftsContextImpl {
         let filterAttributes = self.filterAttributes
         let currentAttributesHash = self.attributesHash
         
-        if currencyFilter.contains(.noListings) {
-            self.disposable.set(nil)
-            self.gifts = []
-            self.count = 0
-            self.dataState = .ready(canLoadMore: false, nextOffset: nil)
-            self.pushState()
-            return
-        }
-
         let dataState = self.dataState
 
         if case let .ready(true, initialNextOffset) = dataState {
@@ -4529,8 +4582,18 @@ private final class ResaleGiftsContextImpl {
                             guard let mappedGift = StarGift(apiStarGift: gift), case let .unique(uniqueGift) = mappedGift else {
                                 continue
                             }
-                            guard currencyFilter.includes(uniqueGift) else {
-                                continue
+                            if uniqueGift.flags.contains(.isOnchainSale) {
+                                // On-chain lots sell for TON only; fixed sales come with `ton_only`, Fragment
+                                // listings with `fragment_only`.
+                                guard currencyFilter.isEmpty || !currencyFilter.intersection([.ton, .fragment]).isEmpty,
+                                      uniqueGift.resellAmounts?.contains(where: { $0.currency == .ton && $0.amount.value > 0 }) == true else {
+                                    continue
+                                }
+                            } else {
+                                guard currencyFilter.isEmpty || !currencyFilter.intersection([.stars, .ton]).isEmpty,
+                                      uniqueGift.resellAmounts?.first?.amount.value ?? 0 > 0 else {
+                                    continue
+                                }
                             }
                             mappedGifts.append(mappedGift)
                         }
@@ -4599,7 +4662,7 @@ private final class ResaleGiftsContextImpl {
     }
     
     func updateCurrencyFilter(_ filter: ResaleGiftsContext.CurrencyFilter) {
-        let filter = filter.supported(forCrafting: self.forCrafting)
+        let filter = filter.intersection(ResaleGiftsContext.CurrencyFilter.supported(forCrafting: self.forCrafting))
         guard self.currencyFilter != filter else {
             return
         }
@@ -4620,7 +4683,7 @@ private final class ResaleGiftsContextImpl {
             }
             return false
         }), case let .unique(uniqueGift) = gift {
-            if uniqueGift.usesOnchainSale {
+            if uniqueGift.flags.contains(.isOnchainSale) {
                 return .fail(.generic)
             }
             listingPrice = uniqueGift.resellAmounts?.first(where: { $0.currency == .stars })
@@ -4711,37 +4774,15 @@ public final class ResaleGiftsContext {
 
         public static let stars = CurrencyFilter(rawValue: 1 << 5)
         public static let ton = CurrencyFilter(rawValue: 1 << 6)
+        /// Fragment listings. On-chain fixed sales come with `.ton`.
         public static let fragment = CurrencyFilter(rawValue: 1 << 7)
-        public static let fixedSale = CurrencyFilter(rawValue: 1 << 8)
 
-        public static let noListings = CurrencyFilter(rawValue: 1 << 9)
-
-        func supported(forCrafting: Bool) -> CurrencyFilter {
-            let allowed: CurrencyFilter = forCrafting ? [.stars, .ton, .fixedSale, .noListings] : [.stars, .ton, .fragment, .noListings]
-            return self.intersection(allowed)
+        static func supported(forCrafting: Bool) -> CurrencyFilter {
+            return forCrafting ? [.stars, .ton] : [.stars, .ton, .fragment]
         }
 
         func requestFlags(forCrafting: Bool) -> Int32 {
-            let filter = self.supported(forCrafting: forCrafting)
-            var sources = filter.intersection([.stars, .ton, .fragment])
-            if filter.contains(.fixedSale) {
-                sources.insert(.ton)
-            }
-            return sources.rawValue
-        }
-
-        func includes(_ gift: StarGift.UniqueGift) -> Bool {
-            let selected: CurrencyFilter = self.isEmpty ? [.stars, .ton] : self
-            if gift.usesOnchainSale {
-                guard gift.isListedOnchain else { return false }
-                if gift.canChangeOnchainSalePrice {
-                    return selected.contains(.ton) || selected.contains(.fixedSale)
-                }
-                return selected.contains(.fragment)
-            }
-            let currency: CurrencyAmount.Currency = gift.resellForTonOnly ? .ton : .stars
-            let category: CurrencyFilter = gift.resellForTonOnly ? .ton : .stars
-            return selected.contains(category) && gift.resellAmounts?.contains(where: { $0.currency == currency && $0.amount.value > 0 }) == true
+            return self.intersection(CurrencyFilter.supported(forCrafting: forCrafting)).rawValue
         }
     }
 

@@ -7,13 +7,36 @@ import TelegramCore
 import TelegramPresentationData
 import TelegramUIPreferences
 import AccountContext
-import CounterControllerTitleView
 import WallpaperResources
 import OverlayStatusController
 import AppBundle
 import PresentationDataUtils
 import UndoUI
 import TelegramNotices
+import WallpaperGalleryScreen
+
+/// The preview's navigation bar: no edge effect over the wallpaper, and buttons on the glass of the controls below
+/// (`WallpaperControlsGlass`), whatever the previewed theme.
+private func themePreviewNavigationBarData(strings: PresentationStrings) -> NavigationBarPresentationData {
+    let foregroundColor = WallpaperControlsGlass.foregroundColor(isDark: true)
+    return NavigationBarPresentationData(
+        theme: NavigationBarTheme(
+            overallDarkAppearance: true,
+            buttonColor: foregroundColor,
+            disabledButtonColor: foregroundColor.withMultipliedAlpha(0.5),
+            primaryTextColor: foregroundColor,
+            badgeBackgroundColor: .clear,
+            badgeTextColor: .clear,
+            edgeEffectColor: .clear,
+            accentButtonColor: foregroundColor,
+            accentDisabledButtonColor: foregroundColor.withMultipliedAlpha(0.5),
+            accentForegroundColor: .black,
+            glassStyle: WallpaperControlsGlass.isClear ? .clear : .default,
+            glassTintColor: WallpaperControlsGlass.dimColor
+        ),
+        strings: NavigationBarStrings(presentationStrings: strings)
+    )
+}
 
 public enum ThemePreviewSource {
     case settings(PresentationThemeReference, TelegramWallpaper?, Bool)
@@ -43,6 +66,9 @@ public final class ThemePreviewController: ViewController {
     
     private var didPlayPresentationAnimation = false
     
+    /// The theme's name and installs count, shown in a glass capsule by the node rather than as the bar's title.
+    private var titleData: (title: String, counter: String?) = ("", nil)
+    
     private var presentationData: PresentationData
     private var presentationDataDisposable: Disposable?
     
@@ -59,7 +85,7 @@ public final class ThemePreviewController: ViewController {
         self.presentationData = context.sharedContext.currentPresentationData.with { $0 }
         self.presentationTheme.set(.single(previewTheme))
         
-        super.init(navigationBarPresentationData: NavigationBarPresentationData(presentationTheme: self.previewTheme, presentationStrings: self.presentationData.strings))
+        super.init(navigationBarPresentationData: themePreviewNavigationBarData(strings: self.presentationData.strings))
         
         self._hasGlassStyle = true
         
@@ -139,25 +165,24 @@ public final class ThemePreviewController: ViewController {
             isPreview = true
         }
         
-        let titleView = CounterControllerTitleView(theme: self.previewTheme)
-        titleView.title = CounterControllerTitle(title: themeName, counter: hasInstallsCount ? " " : "")
-        self.navigationItem.titleView = titleView
+        self.titleData = (themeName, nil)
         self.navigationItem.leftBarButtonItem = UIBarButtonItem(title: "___close", style: .plain, target: self, action: #selector(self.cancelPressed))
         
         self.statusBar.statusBarStyle = self.previewTheme.rootController.statusBarStyle.style
         self.supportedOrientations = ViewControllerSupportedOrientations(regularSize: .all, compactSize: .portrait)
         
         if !isPreview {
-            self.navigationItem.rightBarButtonItem = UIBarButtonItem(image: generateTintedImage(image: UIImage(bundleImageName: "Navigation/Share"), color: self.previewTheme.chat.inputPanel.panelControlColor), style: .plain, target: self, action: #selector(self.actionPressed))
+            self.navigationItem.rightBarButtonItem = UIBarButtonItem(image: generateTintedImage(image: UIImage(bundleImageName: "Navigation/Share"), color: WallpaperControlsGlass.foregroundColor(isDark: true)), style: .plain, target: self, action: #selector(self.actionPressed))
         }
         
         self.disposable = (combineLatest(self.theme.get(), self.presentationTheme.get())
         |> deliverOnMainQueue).start(next: { [weak self] theme, presentationTheme in
             if let strongSelf = self, let theme = theme {
-                let titleView = CounterControllerTitleView(theme: strongSelf.previewTheme)
-                titleView.title = CounterControllerTitle(title: themeName, counter: hasInstallsCount ? strongSelf.presentationData.strings.Theme_UsersCount(max(1, theme.installCount ?? 0)) : "")
-                strongSelf.navigationItem.titleView = titleView
-                strongSelf.navigationBar?.updatePresentationData(NavigationBarPresentationData(presentationTheme: presentationTheme, presentationStrings: strongSelf.presentationData.strings), transition: .immediate)
+                let _ = presentationTheme
+                strongSelf.titleData = (themeName, hasInstallsCount ? strongSelf.presentationData.strings.Theme_UsersCount(max(1, theme.installCount ?? 0)) : nil)
+                if strongSelf.isNodeLoaded {
+                    strongSelf.controllerNode.updateTitle(title: strongSelf.titleData.title, counter: strongSelf.titleData.counter)
+                }
             }
         })
         
@@ -218,6 +243,7 @@ public final class ThemePreviewController: ViewController {
             }
         }, isPreview: isPreview, forceReady: forceReady, ready: self._ready)
         self.displayNodeDidLoad()
+        self.controllerNode.updateTitle(title: self.titleData.title, counter: self.titleData.counter)
         
         let previewTheme = self.previewTheme
         if let initialWallpaper = initialWallpaper {
@@ -509,7 +535,8 @@ public final class ThemePreviewController: ViewController {
         
         self.validLayout = layout
         
-        self.controllerNode.containerLayoutUpdated(layout, navigationBarHeight: self.navigationLayout(layout: layout).navigationFrame.maxY, transition: transition)
+        let navigationLayout = self.navigationLayout(layout: layout)
+        self.controllerNode.containerLayoutUpdated(layout, navigationBarHeight: navigationLayout.navigationFrame.maxY, navigationContentHeight: navigationLayout.defaultContentHeight, transition: transition)
     }
 
     @objc private func actionPressed() {

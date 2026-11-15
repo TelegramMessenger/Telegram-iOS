@@ -529,6 +529,11 @@ public final class GiftStoreContentComponent: Component {
             } else {
                 filter.insert(item)
             }
+            // The empty filter would bring back Stars and TON listings, hidden ones included: the last checked
+            // category stays checked.
+            if filter.isEmpty {
+                return
+            }
             if filter == [.stars, .ton] {
                 filter = []
             }
@@ -579,14 +584,12 @@ public final class GiftStoreContentComponent: Component {
             
             items.append(.separator)
             let displayedFilter = displayedCurrencyFilter(component.resaleGiftsContext.currentState?.currencyFilter ?? [])
-            var filterItems: [(ResaleGiftsContext.CurrencyFilter, String)] = [
+            let offeredFilter = offeredResaleCurrencyFilter(context: component.context, forCrafting: component.resaleGiftsContext.forCrafting)
+            let filterItems: [(ResaleGiftsContext.CurrencyFilter, String)] = [
                 (.stars, presentationData.strings.Gift_Store_Filter_Stars),
-                (.ton, presentationData.strings.Gift_Store_Filter_Ton)
-            ]
-            let starsConfiguration = StarsSubscriptionConfiguration.with(appConfiguration: component.context.currentAppConfiguration.with { $0 })
-            if starsConfiguration.starGiftFragmentResaleEnabled && !component.resaleGiftsContext.forCrafting {
-                filterItems.append((.fragment, presentationData.strings.Gift_Store_Filter_Fragment))
-            }
+                (.ton, presentationData.strings.Gift_Store_Filter_Ton),
+                (.fragment, presentationData.strings.Gift_Store_Filter_Fragment)
+            ].filter { offeredFilter.contains($0.0) }
             for (item, title) in filterItems {
                 let isChecked = displayedFilter.contains(item)
                 items.append(.action(ContextMenuActionItem(text: title, icon: { theme in
@@ -1237,7 +1240,8 @@ final class GiftStoreScreenComponent: Component {
         private let starsFilter = ComponentView<Empty>()
                 
         private var starsStateDisposable: Disposable?
-        private var starsState: StarsContext.State?
+        /// The Grams balance the corner button shows (`giftGramsBalance`): the wallet plus the Gram earnings available to withdraw.
+        private var gramsBalance: Int64?
         
         private var initialCount: Int32?
         
@@ -1317,10 +1321,10 @@ final class GiftStoreScreenComponent: Component {
         }
         
         func presentBalanceMenu() {
-            guard let component = self.component, let starsContext = component.context.starsContext, let tonContext = component.context.tonContext, let controller = self.environment?.controller() else {
+            guard let component = self.component, let starsContext = component.context.starsContext, let controller = self.environment?.controller() else {
                 return
             }
-            let tonBalance = tonContext.currentState?.balance.value ?? 0
+            let tonBalance = self.gramsBalance ?? 0
             if tonBalance == 0 {
                 let starsController = component.context.sharedContext.makeStarsTransactionsScreen(context: component.context, starsContext: starsContext)
                 controller.push(starsController)
@@ -1334,12 +1338,11 @@ final class GiftStoreScreenComponent: Component {
             let items: Signal<[ContextMenuItem], NoError> = combineLatest(
                 queue: Queue.mainQueue(),
                 starsContext.state,
-                tonContext.state
+                giftGramsBalance(context: component.context)
             )
             |> take(1)
-            |> map { [weak self] starsState, tonState -> [ContextMenuItem] in
+            |> map { [weak self] starsState, tonBalance -> [ContextMenuItem] in
                 let starsBalance = starsState?.balance ?? .zero
-                let tonBalance = tonState?.balance.value ?? 0
                 
                 var items: [ContextMenuItem] = []
                 
@@ -1369,7 +1372,7 @@ final class GiftStoreScreenComponent: Component {
                             return
                         }
                         Queue.mainQueue().after(0.3) {
-                            let controller = component.context.sharedContext.makeStarsTransactionsScreen(context: component.context, starsContext: tonContext)
+                            let controller = component.context.sharedContext.makeWalletScreen(context: component.context, opensCollectibles: false)
                             environment.controller()?.push(controller)
                         }
                     }
@@ -1393,13 +1396,13 @@ final class GiftStoreScreenComponent: Component {
             self.environment = environment
             self.state = state
             
-            if self.component == nil, let tonContext = component.context.tonContext {
-                self.starsStateDisposable = (tonContext.state
-                |> deliverOnMainQueue).start(next: { [weak self] state in
+            if self.component == nil {
+                self.starsStateDisposable = (giftGramsBalance(context: component.context)
+                |> deliverOnMainQueue).start(next: { [weak self] gramsBalance in
                     guard let self else {
                         return
                     }
-                    self.starsState = state
+                    self.gramsBalance = gramsBalance
                     if !self.isUpdating {
                         self.state?.updated()
                     }
@@ -1553,7 +1556,7 @@ final class GiftStoreScreenComponent: Component {
                 transition.setFrame(view: subtitleView, frame: subtitleFrame)
             }
             
-            if let tonState = self.starsState, tonState.balance.value == 0 {
+            if let gramsBalance = self.gramsBalance, gramsBalance == 0, offeredResaleCurrencyFilter(context: component.context, forCrafting: component.resaleGiftsContext.forCrafting).contains(.stars) {
                 let starsFilterSize = self.starsFilter.update(
                     transition: transition,
                     component: AnyComponent(
@@ -1562,7 +1565,7 @@ final class GiftStoreScreenComponent: Component {
                                 return
                             }
                             if let contentView = self.content.view as? GiftStoreContentComponent.View {
-                                contentView.updateCurrencyFilter(starsOnly ? [.stars] : [])
+                                contentView.updateCurrencyFilter(starsOnly ? [.stars] : initialResaleCurrencyFilter(context: component.context))
                             }
                         })
                     ),
@@ -1630,9 +1633,7 @@ public class GiftStoreScreen: ViewControllerComponentContainer {
         self.context = context
         self.overNavigationContainer = SparseContainerView()
         
-        // With Fragment resale enabled the catalog opens with every category on, Fragment lots included.
-        let starsConfiguration = StarsSubscriptionConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-        let initialCurrencyFilter: ResaleGiftsContext.CurrencyFilter = starsConfiguration.starGiftFragmentResaleEnabled ? [.stars, .ton, .fragment] : []
+        let initialCurrencyFilter = initialResaleCurrencyFilter(context: context)
         let resaleGiftsContext = ResaleGiftsContext(account: self.context.account, giftId: gift.id, forCrafting: false, currencyFilter: initialCurrencyFilter)
         
         super.init(context: context, component: GiftStoreScreenComponent(
@@ -1694,6 +1695,52 @@ private final class GiftStoreReferenceContentSource: ContextReferenceContentSour
     func transitionInfo() -> ContextControllerReferenceViewInfo? {
         return ContextControllerReferenceViewInfo(referenceView: self.sourceView, contentAreaInScreenSpace: mainWindowScreenBounds)
     }
+}
+
+/// The listing categories the catalog's filter menu offers: Stars and TON unless the app config hides them
+/// (`stargifts_stars_resale`, `stargifts_ton_resale`), Fragment with `stargifts_fragment_resale_enabled`. Crafting
+/// offers Stars and TON only, whatever the config.
+private func offeredResaleCurrencyFilter(context: AccountContext, forCrafting: Bool) -> ResaleGiftsContext.CurrencyFilter {
+    if forCrafting {
+        return [.stars, .ton]
+    }
+    let configuration = StarsSubscriptionConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
+    var result: ResaleGiftsContext.CurrencyFilter = []
+    if configuration.starGiftStarsResaleFilter != .hidden {
+        result.insert(.stars)
+    }
+    if configuration.starGiftTonResaleFilter != .hidden {
+        result.insert(.ton)
+    }
+    if configuration.starGiftFragmentResaleEnabled {
+        result.insert(.fragment)
+    }
+    return result
+}
+
+/// The filter the catalog opens with: Stars and TON when the config makes them `default`, Fragment when it is enabled.
+/// With none of them, every offered category, so the catalog never opens empty; with nothing offered, the server
+/// default (the empty filter).
+private func initialResaleCurrencyFilter(context: AccountContext) -> ResaleGiftsContext.CurrencyFilter {
+    let configuration = StarsSubscriptionConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
+    var result: ResaleGiftsContext.CurrencyFilter = []
+    if configuration.starGiftStarsResaleFilter == .default {
+        result.insert(.stars)
+    }
+    if configuration.starGiftTonResaleFilter == .default {
+        result.insert(.ton)
+    }
+    if configuration.starGiftFragmentResaleEnabled {
+        result.insert(.fragment)
+    }
+    if result.isEmpty {
+        result = offeredResaleCurrencyFilter(context: context, forCrafting: false)
+    }
+    // The empty filter is the server default, Stars and TON, so the same request either way.
+    if result == [.stars, .ton] {
+        result = []
+    }
+    return result
 }
 
 /// The categories a filter shows checked: the empty filter is the server default, stars and TON listings.

@@ -8,22 +8,47 @@ import PresentationDataUtils
 import TelegramStringFormatting
 import UndoUI
 import WalletContext
+import StatisticsUI
 
 /// A Fragment on-chain sale step failed either at the server (the RPC that returns the transaction) or in the wallet
 /// (preparing, signing or sending it).
 public indirect enum GiftOnchainSaleFlowError {
     case server(StarGiftOnchainSaleError)
     case wallet(WalletContext.WalletError)
-    /// A Fragment lot goes to the buyer's own wallet; it cannot be bought for someone else.
-    case onlyForSelf
     /// Changing the price: the old listing was cancelled, but it did not leave the catalog in time to list again.
     case cancellationPending
     /// Changing the price: the old listing was cancelled, then listing at the new price failed.
     case relistFailed(GiftOnchainSaleFlowError)
 }
 
+/// The user's Grams as the gift screens show them: the built-in wallet's balance plus the Gram earnings available to
+/// withdraw, in nanotons. The earnings are requested on subscription, not when the signal is made.
+public func giftGramsBalance(context: AccountContext) -> Signal<Int64, NoError> {
+    return deferred {
+        let earningsContext = context.engine.payments.peerStarsRevenueContext(peerId: context.account.peerId, ton: true)
+        let earnings: Signal<Int64, NoError> = earningsContext.state
+        |> map { state -> Int64 in
+            if let balance = state.stats?.balances.availableBalance, balance.currency == .ton {
+                return max(0, balance.amount.value)
+            }
+            return 0
+        }
+        let wallet: Signal<Int64, NoError> = context.walletContext.flatMap { walletContext in
+            walletContext.state
+            |> map { $0.balance.currentValue ?? 0 }
+        } ?? .single(0)
+        return combineLatest(wallet, earnings)
+        |> map { wallet, earnings -> Int64 in
+            // Keeps the earnings context, which loads and updates the earnings, alive while the balance is observed.
+            let _ = earningsContext
+            return wallet + earnings
+        }
+        |> distinctUntilChanged
+    }
+}
+
 private enum StarGiftOnchainSaleStep {
-    case buy(expectedAmount: Int64)
+    case buy(expectedAmount: Int64, recipientPeerId: EnginePeer.Id?)
     case list(amount: Int64)
     case cancel
 }
@@ -40,8 +65,8 @@ private func performStarGiftOnchainSaleStep(
     }
     let action: StarGiftOnchainSaleAction
     switch step {
-    case let .buy(expectedAmount):
-        action = .buy(expectedAmount: expectedAmount)
+    case let .buy(expectedAmount, recipientPeerId):
+        action = .buy(expectedAmount: expectedAmount, peerId: recipientPeerId)
     case let .list(amount):
         action = .list(amount: amount)
     case .cancel:
@@ -50,26 +75,29 @@ private func performStarGiftOnchainSaleStep(
     return context.engine.payments.requestStarGiftOnchainSalePayload(slug: gift.slug, action: action)
     |> mapError { GiftOnchainSaleFlowError.server($0) }
     |> mapToSignal { payload -> Signal<WalletContext.PendingTransfer, GiftOnchainSaleFlowError> in
-        // No step moves the NFT out of the wallet: buying brings it in once the sale executes, and the lot of a listing
-        // lives in the NFT itself (`nftAddress` is the NFT), which stays the seller's. So none is a collectible leaving,
-        // and each is resolved by its message hash rather than waiting for an outgoing collectible in the history.
-        let allowsGasless: Bool
-        if case .buy = step {
-            allowsGasless = payload.gaslessAvailable
-        } else {
-            allowsGasless = false
-        }
-        let preparation: Signal<WalletContext.PreparedTransfer, WalletContext.WalletError>
+        // Every step is resolved by its message hash rather than by an outgoing collectible in the history. A Fragment
+        // step never moves the NFT out of the wallet (its lot lives in the NFT itself); a fixed-sale listing does, to
+        // the sale contract, but the lot only becomes active once the contract confirms the escrow.
+        let prepare: Signal<WalletContext.PreparedTransfer, WalletContext.WalletError>
         switch payload {
-        case let .fragment(address, amount, body, _):
-            preparation = walletContext.prepareGiftOnchainSaleTransfer(
-                collectible: nil, address: address, payload: body, amount: amount, allowsGasless: allowsGasless
+        case let .telemint(payload):
+            let allowsGasless: Bool
+            if case .buy = step {
+                allowsGasless = payload.gaslessAvailable
+            } else {
+                allowsGasless = false
+            }
+            prepare = walletContext.prepareGiftOnchainSaleTransfer(
+                collectible: nil,
+                address: payload.nftAddress,
+                payload: payload.payload,
+                amount: payload.amount,
+                allowsGasless: allowsGasless
             )
-        case .fixedSale:
-            guard let walletAddress = walletContext.stateValue.walletAddress else { return .fail(.server(.walletUnavailable)) }
-            preparation = walletContext.prepareStarGiftOnchainSaleTransfer(payload, walletAddress: walletAddress)
+        case let .fixedSale(sale):
+            prepare = walletContext.prepareGiftOnchainFixedSaleTransfer(sale)
         }
-        return preparation
+        return prepare
         |> mapToSignal { prepared in
             return walletContext.submitTransfer(prepared)
         }
@@ -122,10 +150,15 @@ public func unlistStarGiftOnchain(context: AccountContext, gift: StarGift.Unique
     |> ignoreValues
 }
 
-/// Changing an active lot's price is cancelling it and listing it again; the new listing is requested only after the
-/// cancellation is confirmed, as the server refuses it while the old sale is active.
-/// Errors after the cancellation was sent are `.cancellationPending` or `.relistFailed`: the gift is then unlisted.
+/// A fixed-sale lot changes its price in place, with one transaction. A Fragment lot's price change is cancelling it and
+/// listing it again; the new listing is requested only after the cancellation is confirmed, as the server refuses it
+/// while the old sale is active. Errors after that cancellation was sent are `.cancellationPending` or
+/// `.relistFailed`: the gift is then unlisted.
 public func changeStarGiftOnchainPrice(context: AccountContext, gift: StarGift.UniqueGift, amount: Int64) -> Signal<Never, GiftOnchainSaleFlowError> {
+    if gift.flags.contains(.isFixedSale) {
+        return performStarGiftOnchainSaleStep(context: context, gift: gift, step: .list(amount: amount))
+        |> ignoreValues
+    }
     return performStarGiftOnchainSaleStep(context: context, gift: gift, step: .cancel)
     |> mapToSignal { _ -> Signal<Never, GiftOnchainSaleFlowError> in
         return waitForOnchainSaleEnded(context: context, gift: gift)
@@ -153,8 +186,6 @@ public func giftOnchainSaleErrorAlert(context: AccountContext, error: GiftOnchai
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let strings = presentationData.strings
     switch error {
-    case .onlyForSelf:
-        return (nil, strings.Gift_Onchain_Error_OnlyForSelf, false)
     case .cancellationPending:
         return (nil, strings.Gift_Onchain_Error_CancellationPending, false)
     case let .relistFailed(underlying):
@@ -235,11 +266,13 @@ private func presentGiftOnchainSaleToast(context: AccountContext, controller: Vi
     ), in: .window(.root))
 }
 
-/// Buys a Fragment on-chain lot (`StarGift.UniqueGift.Flags.isOnchainSale`) for the user's own wallet: such lots are
-/// never bought through the resale invoice. `completion` runs once the wallet has sent the transaction.
+/// Buys an on-chain lot (`StarGift.UniqueGift.Flags.isOnchainSale`) from the user's wallet: such lots are never bought
+/// through the resale invoice. The gift goes to `recipientPeerId`'s address, or the user's own when it is nil. `price` is the lot's base price; a fixed sale
+/// charges its royalty on top, and the wallet pays whatever total the server's transaction carries. `completion` runs once the wallet has sent the transaction.
 public func buyStarGiftOnchainImpl(
     context: AccountContext,
     uniqueGift: StarGift.UniqueGift,
+    recipientPeerId: EnginePeer.Id? = nil,
     acceptedPrice: Int64? = nil,
     skipConfirmation: Bool = false,
     getController: @escaping () -> ViewController?,
@@ -257,6 +290,9 @@ public func buyStarGiftOnchainImpl(
         }
         return
     }
+    // What the wallet pays: a fixed sale's royalty comes on top of the base price. The server's transaction is final;
+    // this only checks the balance up front.
+    let payAmount = onchainSalePayAmount(gift: uniqueGift, price: price)
     if isUniqueGiftOwnedByMyWallet(context: context, gift: uniqueGift) {
         if let controller = getController() {
             presentGiftOnchainSaleError(context: context, error: .server(.selfPurchase), controller: controller)
@@ -269,18 +305,9 @@ public func buyStarGiftOnchainImpl(
         }
         return
     }
-    // The lot is paid from the built-in wallet, not the account's TON balance: compare against it before asking the
-    // server for the transaction. Fees are checked again when the transaction is prepared.
-    if let balance = walletContext.stateValue.balance.currentValue, balance < price {
-        if let controller = getController() {
-            presentGiftOnchainSaleError(context: context, error: .wallet(.insufficientBalance(required: price)), controller: controller)
-        }
-        return
-    }
-
-    let proceed: () -> Void = {
+    let performBuy: () -> Void = {
         updateProgress(true)
-        let _ = (performStarGiftOnchainSaleStep(context: context, gift: uniqueGift, step: .buy(expectedAmount: price))
+        let _ = (performStarGiftOnchainSaleStep(context: context, gift: uniqueGift, step: .buy(expectedAmount: price, recipientPeerId: recipientPeerId))
         |> deliverOnMainQueue).start(next: { _ in
             updateProgress(false)
             completion()
@@ -316,6 +343,7 @@ public func buyStarGiftOnchainImpl(
                                 buyStarGiftOnchainImpl(
                                     context: context,
                                     uniqueGift: updatedGift,
+                                    recipientPeerId: recipientPeerId,
                                     acceptedPrice: newPrice,
                                     skipConfirmation: true,
                                     getController: getController,
@@ -341,29 +369,157 @@ public func buyStarGiftOnchainImpl(
         })
     }
 
-    if skipConfirmation {
-        proceed()
-        return
-    }
-    let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
-    |> deliverOnMainQueue).start(next: { peer in
-        guard let peer, let controller = getController() else {
+    /// `earningsToUse`: the Gram earnings to move to the wallet first, when the wallet alone cannot pay.
+    let confirmAndBuy: (Int64?) -> Void = { earningsToUse in
+        let proceed: () -> Void = {
+            if let earningsToUse {
+                useGramEarningsForOnchainPurchase(context: context, walletContext: walletContext, amount: earningsToUse, price: payAmount, getController: getController, updateProgress: updateProgress, completion: performBuy)
+            } else {
+                performBuy()
+            }
+        }
+        if skipConfirmation {
+            proceed()
             return
         }
-        let alertController = giftPurchaseAlertController(
-            context: context,
-            gift: uniqueGift,
-            showAttributes: false,
-            peer: peer,
-            navigationController: controller.navigationController as? NavigationController,
-            commit: { _ in
-                proceed()
-            },
-            dismissed: {
-                updateIsBalanceVisible(true)
+        let _ = (context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: recipientPeerId ?? context.account.peerId))
+        |> deliverOnMainQueue).start(next: { peer in
+            guard let peer, let controller = getController() else {
+                return
             }
-        )
-        controller.present(alertController, in: .window(.root))
-        updateIsBalanceVisible(false)
+            let alertController = giftPurchaseAlertController(
+                context: context,
+                gift: uniqueGift,
+                showAttributes: false,
+                peer: peer,
+                tonBalance: giftGramsBalance(context: context),
+                navigationController: controller.navigationController as? NavigationController,
+                commit: { _ in
+                    proceed()
+                },
+                dismissed: {
+                    updateIsBalanceVisible(true)
+                }
+            )
+            controller.present(alertController, in: .window(.root))
+            updateIsBalanceVisible(false)
+        })
+    }
+
+    // The lot is paid from the built-in wallet, not the account's TON balance: compare against it before asking the
+    // server for the transaction. Fees are checked again when the transaction is prepared.
+    guard let balance = walletContext.stateValue.balance.currentValue, balance < payAmount else {
+        confirmAndBuy(nil)
+        return
+    }
+    // The wallet alone is short: the Gram earnings available to withdraw can make up the difference.
+    updateProgress(true)
+    let earningsContext = context.engine.payments.peerStarsRevenueContext(peerId: context.account.peerId, ton: true)
+    let _ = (earningsContext.state
+    |> map { state -> Int64? in
+        guard let stats = state.stats else {
+            return nil
+        }
+        let available = stats.balances.availableBalance
+        return available.currency == .ton ? max(0, available.amount.value) : 0
+    }
+    |> filter { $0 != nil }
+    |> take(1)
+    |> timeout(10.0, queue: Queue.mainQueue(), alternate: .single(nil))
+    |> deliverOnMainQueue).start(next: { earnings in
+        let _ = earningsContext
+        updateProgress(false)
+        if let earnings, earnings > 0, balance + earnings >= payAmount {
+            confirmAndBuy(earnings)
+        } else if let controller = getController() {
+            presentGiftOnchainSaleError(context: context, error: .wallet(.insufficientBalance(required: payAmount)), controller: controller)
+        }
     })
+}
+
+/// The amount the buyer's wallet sends for an on-chain lot of base price `price` (nanotons): a fixed sale adds its
+/// royalty (`feeBps`, 200 when the server gave none) on top; a Fragment listing is paid at its price.
+func onchainSalePayAmount(gift: StarGift.UniqueGift, price: Int64) -> Int64 {
+    guard gift.flags.contains(.isFixedSale) else {
+        return price
+    }
+    let feeBps = Int64(max(0, gift.feeBps ?? 200))
+    let (product, overflow) = price.multipliedReportingOverflow(by: feeBps)
+    let fee = overflow ? (price / 10_000) * feeBps : product / 10_000
+    let (total, totalOverflow) = price.addingReportingOverflow(fee)
+    return totalOverflow ? Int64.max : total
+}
+
+/// Moves the Gram earnings available to withdraw (`amount`, in nanotons) to the built-in wallet, as Gram Earnings'
+/// Withdraw does, once the user agrees to use them for an on-chain purchase of `price`. `completion` runs once the
+/// wallet's balance covers the price.
+private func useGramEarningsForOnchainPurchase(
+    context: AccountContext,
+    walletContext: WalletContext,
+    amount: Int64,
+    price: Int64,
+    getController: @escaping () -> ViewController?,
+    updateProgress: @escaping (Bool) -> Void,
+    completion: @escaping () -> Void
+) {
+    guard let controller = getController() else {
+        return
+    }
+    let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+    let strings = presentationData.strings
+    let amountText = formatTonAmountText(amount, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: nil, formatString: strings.Currency_Grams)
+
+    let withdraw: () -> Void = {
+        // The same steps as Gram Earnings' Withdraw after its confirmation, which the alert above replaces: the
+        // availability check leads to the 2-Step Verification password, then the withdrawal itself.
+        let _ = (context.engine.peers.checkStarsRevenueWithdrawalAvailability()
+        |> deliverOnMainQueue).start(error: { error in
+            guard let controller = getController() else {
+                return
+            }
+            let withdrawalController = tonRevenueWalletWithdrawalController(context: context, initialError: error, present: { c, a in
+                getController()?.present(c, in: .window(.root), with: a)
+            }, completion: { result in
+                switch result {
+                case .sent, .outcomeUnknown:
+                    context.tonContext?.load(force: true)
+                    // The withdrawal reaches the wallet once the network confirms it.
+                    updateProgress(true)
+                    let _ = (walletContext.state
+                    |> map { $0.balance.currentValue ?? 0 }
+                    |> filter { $0 >= price }
+                    |> take(1)
+                    |> map { _ -> Bool in true }
+                    |> timeout(120.0, queue: Queue.mainQueue(), alternate: .single(false))
+                    |> deliverOnMainQueue).start(next: { arrived in
+                        if arrived {
+                            completion()
+                        } else {
+                            updateProgress(false)
+                            getController()?.present(textAlertController(context: context, title: nil, text: strings.Gift_Onchain_UseEarnings_Pending, actions: [TextAlertAction(type: .defaultAction, title: strings.Common_OK, action: {})]), in: .window(.root))
+                        }
+                    })
+                case .unavailable:
+                    // Direct withdrawal to the wallet is not enabled for this user, so the earnings cannot pay here.
+                    if let controller = getController() {
+                        presentGiftOnchainSaleError(context: context, error: .wallet(.insufficientBalance(required: price)), controller: controller)
+                    }
+                }
+            })
+            controller.present(withdrawalController, in: .window(.root))
+        })
+    }
+
+    controller.present(textAlertController(
+        context: context,
+        title: strings.Gift_Onchain_UseEarnings_Title,
+        text: strings.Gift_Onchain_UseEarnings_Text(amountText).string,
+        actions: [
+            TextAlertAction(type: .genericAction, title: strings.Common_Cancel, action: {}),
+            TextAlertAction(type: .defaultAction, title: strings.Gift_Onchain_UseEarnings_Proceed, action: {
+                withdraw()
+            })
+        ],
+        parseMarkdown: true
+    ), in: .window(.root))
 }

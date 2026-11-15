@@ -989,6 +989,8 @@ private final class WalletTransactionContentComponent: Component {
         private let giftCompositionState = GiftCompositionComponent.ExternalState()
         private let giftTitle = ComponentView<Empty>()
         private let giftSubtitle = ComponentView<Empty>()
+        /// The capsule behind an on-chain gift action ("Purchased", …) in the gift header.
+        private let giftSubtitleBackground = UIView()
         private var accountPeer: EnginePeer?
         private var accountPeerDisposable: Disposable?
         private var gramAnimation = ComponentView<Empty>()
@@ -1455,6 +1457,78 @@ private final class WalletTransactionContentComponent: Component {
                 }
                 navigationController.pushViewController(context.sharedContext.makeWalletScreen(context: context))
             })
+        }
+
+        /// The rows an on-chain offer's stage adds above the network fee and the counterparty.
+        private func offerTableItems(
+            action: WalletOnchainGiftAction,
+            theme: PresentationTheme,
+            strings: PresentationStrings,
+            dateTimeFormat: PresentationDateTimeFormat,
+            font: UIFont
+        ) -> [TableComponent.Item] {
+            func gramValue(_ amount: Int64, suffix: String? = nil) -> AnyComponent<Empty> {
+                var items: [AnyComponentWithIdentity<Empty>] = [
+                    AnyComponentWithIdentity(id: "icon", component: AnyComponent(BundleIconComponent(
+                        name: "Wallet/TransactionGram",
+                        tintColor: nil,
+                        maxSize: CGSize(width: 20.0, height: 20.0)
+                    ))),
+                    AnyComponentWithIdentity(id: "amount", component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(
+                            string: formatTonAmountText(amount, dateTimeFormat: dateTimeFormat, maxDecimalPositions: 2),
+                            font: font,
+                            textColor: theme.list.itemPrimaryTextColor
+                        )),
+                        maximumNumberOfLines: 1
+                    )))
+                ]
+                if let suffix {
+                    items.append(AnyComponentWithIdentity(id: "suffix", component: AnyComponent(MultilineTextComponent(
+                        text: .plain(NSAttributedString(string: suffix, font: font, textColor: theme.list.itemSecondaryTextColor)),
+                        maximumNumberOfLines: 1
+                    ))))
+                }
+                return AnyComponent(HStack(items, spacing: 3.0))
+            }
+
+            var result: [TableComponent.Item] = []
+            switch action {
+            case let .offerCreate(_, _, _, _, expiresAt):
+                if let expiresAt {
+                    result.append(TableComponent.Item(
+                        id: "offerExpiration",
+                        title: strings.Wallet_Transaction_OfferExpiration,
+                        component: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: walletTransactionDateText(timestamp: expiresAt, strings: strings, dateTimeFormat: dateTimeFormat),
+                                font: font,
+                                textColor: theme.list.itemPrimaryTextColor
+                            )),
+                            maximumNumberOfLines: 1
+                        ))
+                    ))
+                }
+            case let .offerAccept(_, _, price, serviceFee):
+                result.append(TableComponent.Item(id: "offerPrice", title: strings.Wallet_Transaction_OfferPrice, component: gramValue(price)))
+                if serviceFee > 0 {
+                    var percentSuffix: String?
+                    if price > 0 {
+                        let percent = Double(serviceFee) * 100.0 / Double(price)
+                        var percentText = abs(percent - percent.rounded()) < 0.05 ? "\(Int(percent.rounded()))" : String(format: "%.1f", percent)
+                        percentText = percentText.replacingOccurrences(of: ".", with: dateTimeFormat.decimalSeparator)
+                        percentSuffix = "(\(percentText)%)"
+                    }
+                    result.append(TableComponent.Item(id: "offerServiceFee", title: strings.Wallet_Transaction_OfferPlatformFee, component: gramValue(serviceFee, suffix: percentSuffix)))
+                }
+            case let .offerCancel(_, _, _, fine):
+                if let fine {
+                    result.append(TableComponent.Item(id: "offerFine", title: strings.Wallet_Transaction_OfferCancellationFee, component: gramValue(fine)))
+                }
+            case .offerDecline, .offerExpire, .buy, .list, .delist, .changePrice:
+                break
+            }
+            return result
         }
 
         private func presentFeesAlert(transaction: WalletContext.Transaction) {
@@ -2614,6 +2688,7 @@ private final class WalletTransactionContentComponent: Component {
                 self.giftComposition.view?.alpha = 0.0
                 self.giftTitle.view?.isHidden = true
                 self.giftSubtitle.view?.isHidden = true
+                self.giftSubtitleBackground.isHidden = true
             }
             let controlsComponent = AnyComponent(GlassControlPanelComponent(
                 theme: theme,
@@ -2667,6 +2742,9 @@ private final class WalletTransactionContentComponent: Component {
             let fiatCurrency = self.latestWalletState?.fiat.selectedCurrency ?? .usd
             let fiatRate = self.latestWalletState?.fiat.selectedRate
             let isKeyChange = transaction.kind == .keyChange
+            // An on-chain gift action shows what it cost under the gift; other collectible transfers show no amount.
+            let displaysOnchainGiftAmount = transaction.onchainGiftAction != nil && headerGift != nil && transaction.amount != 0
+            let displaysAmount = !isKeyChange && (transaction.collectible == nil || displaysOnchainGiftAmount)
             let displaysGramHeader = transaction.currency == .ton && transaction.collectible == nil && !isKeyChange
             if !displaysGramHeader {
                 self.setPagerPosition(nil)
@@ -2682,7 +2760,7 @@ private final class WalletTransactionContentComponent: Component {
                 transition.setAlpha(view: headerView, alpha: 0.0)
                 (headerView as? WalletCollectibleHeaderComponent.View)?.setAnimationVisible(false)
             }
-            if isKeyChange || transaction.collectible != nil {
+            if !displaysAmount {
                 if let amountView = self.amount.view {
                     amountView.isUserInteractionEnabled = false
                     transition.setAlpha(view: amountView, alpha: 0.0)
@@ -2737,22 +2815,25 @@ private final class WalletTransactionContentComponent: Component {
                     case .list:
                         subtitleText = environment.strings.Wallet_Transaction_CollectiblePutOnSale
                     case let .changePrice(oldPrice, newPrice):
-                        let newValue = formatTonAmountText(newPrice, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: nil)
-                        if let oldPrice {
-                            let oldValue = formatTonAmountText(oldPrice, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: nil)
-                            subtitleText = "Repriced from \(oldValue) to \(newValue) Gram" //TODOLANG
-                        } else {
-                            subtitleText = "Put on sale for \(newValue) Gram" //TODOLANG
-                        }
+                        subtitleText = walletCollectiblePriceChangeText(oldPrice: oldPrice, newPrice: newPrice, strings: environment.strings, dateTimeFormat: environment.dateTimeFormat)
                     case .delist:
                         subtitleText = environment.strings.Wallet_Transaction_CollectibleRemovedFromSale
-                    case .offer:
-                        break
+                    case .offerCreate:
+                        subtitleText = environment.strings.Wallet_Transaction_CollectibleOfferSent
+                    case .offerAccept:
+                        subtitleText = environment.strings.Wallet_Transaction_CollectibleOfferAccepted
+                    case .offerCancel:
+                        subtitleText = environment.strings.Wallet_Transaction_CollectibleOfferCancelled
+                    case .offerDecline:
+                        subtitleText = environment.strings.Wallet_Transaction_CollectibleOfferDeclined
+                    case .offerExpire:
+                        subtitleText = environment.strings.Wallet_Transaction_CollectibleOfferExpired
                     }
                 } else if isOwnProfileGiftTransfer {
                     subtitleText = displayedDirection == .incoming ? environment.strings.Wallet_Transaction_MovedFromProfile : environment.strings.Wallet_Transaction_MovedToProfile
                 }
-                let titleCenterY: CGFloat = subtitleText == nil ? 200.0 : 190.0
+                let displaysSubtitleBadge = transaction.onchainGiftAction != nil
+                let titleCenterY: CGFloat = subtitleText == nil ? 200.0 : (displaysSubtitleBadge ? 182.0 : 190.0)
                 if let titleView = self.giftTitle.view {
                     if titleView.superview == nil {
                         titleView.isUserInteractionEnabled = false
@@ -2765,7 +2846,11 @@ private final class WalletTransactionContentComponent: Component {
                     let subtitleSize = self.giftSubtitle.update(
                         transition: .immediate,
                         component: AnyComponent(MultilineTextComponent(
-                            text: .plain(NSAttributedString(string: subtitleText, font: Font.regular(13.0), textColor: giftVibrantColor)),
+                            text: .plain(NSAttributedString(
+                                string: subtitleText,
+                                font: Font.regular(13.0),
+                                textColor: displaysSubtitleBadge ? .white : giftVibrantColor
+                            )),
                             horizontalAlignment: .center,
                             maximumNumberOfLines: 1
                         )),
@@ -2778,12 +2863,33 @@ private final class WalletTransactionContentComponent: Component {
                             self.addSubview(subtitleView)
                         }
                         subtitleView.isHidden = false
-                        subtitleView.frame = CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - subtitleSize.width) / 2.0), y: floorToScreenPixels(213.0 - subtitleSize.height / 2.0)), size: subtitleSize)
+                        let subtitleCenterY: CGFloat = displaysSubtitleBadge ? 209.0 : 213.0
+                        let subtitleFrame = CGRect(origin: CGPoint(x: floorToScreenPixels((availableSize.width - subtitleSize.width) / 2.0), y: floorToScreenPixels(subtitleCenterY - subtitleSize.height / 2.0)), size: subtitleSize)
+                        subtitleView.frame = subtitleFrame
+                        if displaysSubtitleBadge {
+                            if self.giftSubtitleBackground.superview == nil {
+                                self.giftSubtitleBackground.isUserInteractionEnabled = false
+                                self.giftSubtitleBackground.clipsToBounds = true
+                                self.insertSubview(self.giftSubtitleBackground, belowSubview: subtitleView)
+                            }
+                            let badgeFrame = subtitleFrame.insetBy(dx: -9.0, dy: -3.0)
+                            self.giftSubtitleBackground.isHidden = false
+                            self.giftSubtitleBackground.frame = badgeFrame
+                            self.giftSubtitleBackground.layer.cornerRadius = badgeFrame.height / 2.0
+                            // A deeper shade of the backdrop, as the design has it.
+                            self.giftSubtitleBackground.backgroundColor = self.giftCompositionState.backgroundColor?.withMultiplied(hue: 1.0, saturation: 1.15, brightness: 0.85) ?? UIColor.black.withAlphaComponent(0.2)
+                        } else {
+                            self.giftSubtitleBackground.isHidden = true
+                        }
                     }
                 } else {
                     self.giftSubtitle.view?.isHidden = true
+                    self.giftSubtitleBackground.isHidden = true
                 }
                 contentHeight = giftHeaderHeight - 6.0
+                if displaysOnchainGiftAmount {
+                    contentHeight += 20.0
+                }
             } else if let collectible = transaction.collectible {
                 let headerSize = self.collectibleHeader.update(
                     transition: transition,
@@ -2816,7 +2922,8 @@ private final class WalletTransactionContentComponent: Component {
                     (headerView as? WalletCollectibleHeaderComponent.View)?.setAnimationVisible(true)
                 }
                 contentHeight += headerSize.height
-            } else {
+            }
+            if displaysAmount {
                 if displaysGramHeader {
                     let animationSize = CGSize(width: 118.0, height: 118.0)
                     let rollsWithPager = !self.isPreview && component.pagerPosition != nil
@@ -3132,13 +3239,13 @@ private final class WalletTransactionContentComponent: Component {
                     (commentView as? TransactionCommentComponent.View)?.cancelSelection()
                     transition.setAlpha(view: commentView, alpha: 0.0)
                 }
-                contentHeight += displaysGramHeader ? 32.0 : (!isKeyChange && transaction.collectible == nil ? 44.0 : 22.0)
+                contentHeight += displaysGramHeader ? 32.0 : (!isKeyChange && transaction.collectible == nil ? 44.0 : (displaysOnchainGiftAmount ? 24.0 : 22.0))
             }
 
             let valueFont = Font.regular(15.0)
             let valueColor = theme.list.itemPrimaryTextColor
             let secondaryValueColor = theme.list.itemSecondaryTextColor
-            let counterpartyTitle: String
+            var counterpartyTitle: String
             if self.isPreview && !self.isFinishedPreview, case .address = transaction.peer {
                 counterpartyTitle = environment.strings.Wallet_Transaction_Address
             } else {
@@ -3151,6 +3258,16 @@ private final class WalletTransactionContentComponent: Component {
                     counterpartyTitle = environment.strings.Wallet_Transaction_Address
                 }
             }
+            switch transaction.onchainGiftAction {
+            case .offerCreate, .offerCancel:
+                counterpartyTitle = environment.strings.Wallet_Transaction_Recipient
+            case .offerDecline, .offerExpire:
+                counterpartyTitle = environment.strings.Wallet_Transaction_OfferSeller
+            case let .offerAccept(_, isBuyer, _, _):
+                counterpartyTitle = isBuyer ? environment.strings.Wallet_Transaction_OfferSeller : environment.strings.Wallet_Transaction_OfferBuyer
+            case .buy, .list, .delist, .changePrice, nil:
+                break
+            }
             let peerDisplayName = transaction.peer.displayName.flatMap { value -> String? in
                 let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 return value.isEmpty ? nil : value
@@ -3158,8 +3275,8 @@ private final class WalletTransactionContentComponent: Component {
             var counterpartyName = peerDisplayName ?? transaction.peer.domain
             if case .telegramGift = transaction.peer {
                 counterpartyName = environment.strings.Wallet_Transaction_Telegram
-            } else if transaction.onchainGiftAction != nil {
-                // On-chain gift operations go through Telegram's marketplace and carry no counterparty address.
+            } else if transaction.onchainGiftAction != nil && transaction.peer.address == nil {
+                // On-chain gift operations go through Telegram's marketplace; only an offer's stages name the other side.
                 counterpartyName = environment.strings.Wallet_Transaction_Telegram
             }
             let addressText: NSAttributedString?
@@ -3249,7 +3366,7 @@ private final class WalletTransactionContentComponent: Component {
                 canSendToPeer = false
             }
             let displaysSendButton: Bool
-            if !self.isPreview, transaction.kind != .keyChange, component.walletContext != nil, canSendToPeer {
+            if !self.isPreview, transaction.kind != .keyChange, transaction.onchainGiftAction == nil, component.walletContext != nil, canSendToPeer {
                 switch displayedDirection {
                 case .incoming, .outgoing:
                     displaysSendButton = true
@@ -3360,14 +3477,22 @@ private final class WalletTransactionContentComponent: Component {
                     component: addressComponent
                 ))
             }
-            if isSelfTransfer || (transaction.direction == .outgoing && !transaction.gasless), let feeComponent {
+            if transaction.onchainGiftAction != nil {
+                if transaction.fee > 0, let feeComponent {
+                    tableItems.append(TableComponent.Item(
+                        id: "fee",
+                        title: environment.strings.Wallet_Transaction_NetworkFee,
+                        component: feeComponent
+                    ))
+                }
+            } else if isSelfTransfer || (transaction.direction == .outgoing && !transaction.gasless), let feeComponent {
                 tableItems.append(TableComponent.Item(
                     id: "fee",
                     title: feeTitle,
                     component: feeComponent
                 ))
             }
-            if !self.isPreview, !isSelfTransfer, transaction.gasless && transaction.direction == .outgoing {
+            if !self.isPreview, !isSelfTransfer, transaction.onchainGiftAction == nil, transaction.gasless && transaction.direction == .outgoing {
                 tableItems.append(TableComponent.Item(
                     id: "gaslessFee",
                     title: feeTitle,
@@ -3405,6 +3530,17 @@ private final class WalletTransactionContentComponent: Component {
                         alignSendButtonToTop: false
                     ))
                 ))
+            }
+            if let onchainGiftAction = transaction.onchainGiftAction, onchainGiftAction.offer != nil, !tableItems.isEmpty {
+                // An offer's own figures lead, then the network fee, then the other side of the deal.
+                let counterpartyItem = tableItems.removeFirst()
+                tableItems = self.offerTableItems(
+                    action: onchainGiftAction,
+                    theme: theme,
+                    strings: environment.strings,
+                    dateTimeFormat: environment.dateTimeFormat,
+                    font: valueFont
+                ) + tableItems + [counterpartyItem]
             }
             tableItems.append(TableComponent.Item(
                 id: "date",

@@ -87,6 +87,9 @@ extension HarnessSharedAccountContext {
     public var activeAccountContexts : Signal<(primary: AccountContext?, accounts: [(AccountRecordId, AccountContext, Int32)], currentAuth: UnauthorizedAccount?), NoError> {
         fatalError("harness: SharedAccountContext.activeAccountContexts is not provided")
     }
+    public var launchPrimaryAccountContext : Signal<AccountContext?, NoError> {
+        fatalError("harness: SharedAccountContext.launchPrimaryAccountContext is not provided")
+    }
     public var activeAccountsWithInfo : Signal<(primary: AccountRecordId?, accounts: [AccountWithInfo]), NoError> {
         fatalError("harness: SharedAccountContext.activeAccountsWithInfo is not provided")
     }
@@ -429,11 +432,11 @@ extension HarnessSharedAccountContext {
     public func makeStickerMediaPickerScreen(context: AccountContext, getSourceRect: @escaping () -> CGRect?, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> ViewController {
         fatalError("harness: SharedAccountContext.makeStickerMediaPickerScreen is not provided")
     }
-    public func makeAvatarMediaPickerScreen(context: AccountContext, peerType: PeerType, getSourceRect: @escaping () -> CGRect?, canDelete: Bool, performDelete: @escaping () -> Void, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> (ViewController?, Any?) {
-        fatalError("harness: SharedAccountContext.makeAvatarMediaPickerScreen is not provided")
-    }
     public func makeEmojiClearGroupContextController(presentationData: PresentationData, title: String, sourceView: UIView, sourceRect: CGRect, action: @escaping () -> Void) -> ViewController {
         fatalError("harness: SharedAccountContext.makeEmojiClearGroupContextController is not provided")
+    }
+    public func makeAvatarMediaPickerScreen(context: AccountContext, peerType: PeerType, getSourceRect: @escaping () -> CGRect?, canDelete: Bool, performDelete: @escaping () -> Void, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> (ViewController?, Any?) {
+        fatalError("harness: SharedAccountContext.makeAvatarMediaPickerScreen is not provided")
     }
     public func makeStoryMediaPickerScreen(context: AccountContext, isDark: Bool, forCollage: Bool, selectionLimit: Int?, getSourceRect: @escaping () -> CGRect, completion: @escaping (Any, UIView, CGRect, UIImage?, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, multipleCompletion: @escaping ([Any], Bool) -> Void, dismissed: @escaping () -> Void, groupsPresented: @escaping () -> Void) -> ViewController {
         fatalError("harness: SharedAccountContext.makeStoryMediaPickerScreen is not provided")
@@ -580,6 +583,9 @@ extension HarnessSharedAccountContext {
         fatalError("harness: SharedAccountContext.makeGiftViewScreen is not provided")
     }
     public func makeGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, shareStory: ((StarGift.UniqueGift) -> Void)?, openChatTheme: (() -> Void)?, dismissed: (() -> Void)?) -> ViewController {
+        fatalError("harness: SharedAccountContext.makeGiftViewScreen is not provided")
+    }
+    public func makeGiftViewScreen(context: AccountContext, profileGift: ProfileGiftsContext.State.StarGift, profileGiftsContext: ProfileGiftsContext?, dismissed: (() -> Void)?) -> ViewController {
         fatalError("harness: SharedAccountContext.makeGiftViewScreen is not provided")
     }
     public func makeGiftWearPreviewScreen(context: AccountContext, gift: StarGift, attributes: [StarGift.UniqueGift.Attribute]?) -> ViewController {

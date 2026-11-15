@@ -17,6 +17,7 @@ import TextFormat
 import TelegramBaseController
 import AccountContext
 import WalletContext
+import GiftViewScreen
 import TelegramStringFormatting
 import OverlayStatusController
 import DeviceLocationManager
@@ -287,8 +288,8 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     var didSetCachedDataReady = false
     
     let navigationActionDisposable = MetaDisposable()
-    let messageIndexDisposable = MetaDisposable()
     var isRefreshingWalletAvailability = false
+    let messageIndexDisposable = MetaDisposable()
     var networkStateDisposable: Disposable?
 
     let wallpaperReady = Promise<Bool>()
@@ -1548,6 +1549,19 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                             return true
                         case .paidMessagesPriceEdited:
                             self.interfaceInteraction?.openMonoforum()
+                            return true
+                        case let .starGiftOnchainOffer(offer):
+                            // The card's button: the owner reviews an active offer, the buyer withdraws it. A finished
+                            // offer's card opens the gift.
+                            if openStarGiftOnchainOfferAction(context: self.context, messageId: message.id, offer: offer, getController: { [weak self] in
+                                return self
+                            }) {
+                                return true
+                            }
+                            if case let .unique(uniqueGift) = offer.gift {
+                                let controller = self.context.sharedContext.makeGiftViewScreen(context: self.context, gift: uniqueGift, shareStory: nil, openChatTheme: nil, dismissed: nil)
+                                self.push(controller)
+                            }
                             return true
                         case .starGiftPurchaseOffer:
                             let controller = self.context.sharedContext.makeGiftViewScreen(context: self.context, message: EngineMessage(message), shareStory: { [weak self] uniqueGift in

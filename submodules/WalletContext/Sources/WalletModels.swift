@@ -1225,3 +1225,22 @@ extension WalletContext.ActiveOperation {
         }
     }
 }
+
+public extension WalletOnchainGiftAction {
+    /// Which way the gift itself moved; nil when it stayed put (an offer being placed or refunded).
+    var movedCollectibleDirection: WalletContext.Transaction.Direction? {
+        switch self {
+        case .buy, .delist:
+            return .incoming
+        case .list:
+            return .outgoing
+        case let .changePrice(oldPrice, _):
+            // A first listing hands the gift to the sale; a new price leaves it where it is.
+            return oldPrice == nil ? .outgoing : nil
+        case let .offerAccept(_, isBuyer, _, _):
+            return isBuyer ? .incoming : .outgoing
+        case .offerCreate, .offerCancel, .offerDecline, .offerExpire:
+            return nil
+        }
+    }
+}

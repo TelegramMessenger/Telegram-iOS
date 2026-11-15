@@ -11,6 +11,7 @@ import MultilineTextComponent
 import MultilineTextWithEntitiesComponent
 import EmojiTextAttachmentView
 import TextFormat
+import TelegramStringFormatting
 import ItemShimmeringLoadingComponent
 import AvatarNode
 import PeerInfoCoverComponent
@@ -185,6 +186,7 @@ public final class GiftItemComponent: Component {
     let outline: Outline?
     let badge: String?
     let resellPrice: Int64?
+    let resellPriceCurrency: CurrencyAmount.Currency
     let isLoading: Bool
     let isHidden: Bool
     let isSoldOut: Bool
@@ -223,6 +225,7 @@ public final class GiftItemComponent: Component {
         outline: Outline? = nil,
         badge: String? = nil,
         resellPrice: Int64? = nil,
+        resellPriceCurrency: CurrencyAmount.Currency = .stars,
         isLoading: Bool = false,
         isHidden: Bool = false,
         isSoldOut: Bool = false,
@@ -257,6 +260,7 @@ public final class GiftItemComponent: Component {
         self.outline = outline
         self.badge = badge
         self.resellPrice = resellPrice
+        self.resellPriceCurrency = resellPriceCurrency
         self.isLoading = isLoading
         self.isHidden = isHidden
         self.isSoldOut = isSoldOut
@@ -319,6 +323,9 @@ public final class GiftItemComponent: Component {
             return false
         }
         if lhs.resellPrice != rhs.resellPrice {
+            return false
+        }
+        if lhs.resellPriceCurrency != rhs.resellPriceCurrency {
             return false
         }
         if lhs.isLoading != rhs.isLoading {
@@ -486,7 +493,10 @@ public final class GiftItemComponent: Component {
         private var dateLockedIcon: UIImageView?
         
         private var resellBackground: BlurredBackgroundView?
-        private let reselLabel = ComponentView<Empty>()
+        private var reselLabel = ComponentView<Empty>()
+        /// The text view keys its inline glyph layers by file id, which is 0 for both the Stars and the TON glyph, so a
+        /// label whose currency changes is made anew rather than keeping the previous currency's icon.
+        private var reselLabelCurrency: CurrencyAmount.Currency?
         
         private var giftAuctionTimer: SwiftSignalKit.Timer?
         
@@ -1676,14 +1686,27 @@ public final class GiftItemComponent: Component {
                     }
                 )
                 let dateTimeFormat = component.context.sharedContext.currentPresentationData.with { $0 }.dateTimeFormat
-                let labelText = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString("# \(presentationStringsFormattedNumber(Int32(resellPrice), dateTimeFormat.groupingSeparator))", attributes: attributes))
+                let amountText: String
+                switch component.resellPriceCurrency {
+                case .stars:
+                    amountText = presentationStringsFormattedNumber(Int32(clamping: resellPrice), dateTimeFormat.groupingSeparator)
+                case .ton:
+                    amountText = formatTonAmountText(resellPrice, dateTimeFormat: dateTimeFormat, maxDecimalPositions: 2)
+                }
+                let labelText = NSMutableAttributedString(attributedString: parseMarkdownIntoAttributedString("# \(amountText)", attributes: attributes))
                 let range = (labelText.string as NSString).range(of: "#")
                 if range.location != NSNotFound {
                     labelText.addAttribute(NSAttributedString.Key.font, value: Font.semibold(10.0), range: range)
-                    labelText.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: .stars(tinted: true)), range: range)
+                    let glyph: ChatTextInputTextCustomEmojiAttribute.Custom = component.resellPriceCurrency == .ton ? .ton(tinted: true) : .stars(tinted: true)
+                    labelText.addAttribute(ChatTextInputAttributes.customEmoji, value: ChatTextInputTextCustomEmojiAttribute(interactivelySelectedFromPackId: nil, fileId: 0, file: nil, custom: glyph), range: range)
                     labelText.addAttribute(.kern, value: -1.5, range: NSRange(location: range.upperBound, length: 1))
                 }
                 
+                if let reselLabelCurrency = self.reselLabelCurrency, reselLabelCurrency != component.resellPriceCurrency {
+                    self.reselLabel.view?.removeFromSuperview()
+                    self.reselLabel = ComponentView<Empty>()
+                }
+                self.reselLabelCurrency = component.resellPriceCurrency
                 let resellSize = self.reselLabel.update(
                     transition: transition,
                     component: AnyComponent(

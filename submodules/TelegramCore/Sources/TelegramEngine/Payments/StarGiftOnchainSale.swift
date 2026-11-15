@@ -4,25 +4,38 @@ import MtProtoKit
 import Postbox
 internal import TelegramApi
 
-public enum StarGiftOnchainSaleAction: Equatable, Sendable {
-    case buy(expectedAmount: Int64, recipientPeerId: Int64? = nil)
+public enum StarGiftOnchainSaleAction: Equatable {
+    /// `peerId` is the recipient when the gift is bought for someone else (the "Send a Gift" flow), nil for oneself:
+    /// the bought gift goes to that peer's address.
+    case buy(expectedAmount: Int64, peerId: EnginePeer.Id?)
     case list(amount: Int64)
     case changePrice(amount: Int64)
     case cancel
 }
 
+/// The transaction of an on-chain sale step. The server picks the protocol, not the client.
 public enum StarGiftOnchainSalePayload: Equatable, Sendable {
-    case fragment(nftAddress: String, amount: Int64, payload: Data, gaslessAvailable: Bool)
-    case fixedSale(saleAddress: String, messages: [StarGiftOnchainOfferTransaction.Message], gaslessMessages: [StarGiftOnchainOfferTransaction.Message]?)
-
-    public var gaslessAvailable: Bool {
-        switch self {
-        case let .fragment(_, _, _, gaslessAvailable):
-            return gaslessAvailable
-        case let .fixedSale(_, _, gaslessMessages):
-            return gaslessMessages != nil
-        }
+    /// A legacy Fragment (Telemint) step: one message of `amount` to `nftAddress` with `payload` as its body.
+    public struct Telemint: Equatable, Sendable {
+        public let nftAddress: String
+        public let amount: Int64
+        public let payload: Data
+        public let gaslessAvailable: Bool
     }
+
+    /// A standalone fixed-sale step: every message is sent, in the server's order, in one signed transfer (listing
+    /// usually deploys the sale contract and transfers the NFT to it). `gaslessMessages`, when present, replace
+    /// `messages` for gasless delivery; they are not added to them. Each message is used exactly as given.
+    public struct FixedSale: Equatable, Sendable {
+        public typealias Message = StarGiftOnchainOfferTransaction.Message
+
+        public let saleAddress: String
+        public let messages: [Message]
+        public let gaslessMessages: [Message]?
+    }
+
+    case telemint(Telemint)
+    case fixedSale(FixedSale)
 }
 
 public enum StarGiftOnchainSaleError: Error, Equatable, Sendable {
@@ -68,17 +81,23 @@ func _internal_requestStarGiftOnchainSalePayload(account: Account, slug: String,
     switch action {
     case let .buy(expectedAmount, peerId):
         guard expectedAmount > 0 else { return .fail(.priceInvalid) }
-        if let peerId = peerId.map({ PeerId($0) }), peerId != account.peerId {
-            request = account.postbox.transaction { transaction in
-                transaction.getPeer(peerId).flatMap(apiInputPeer)
+        let network = account.network
+        request = account.postbox.transaction { transaction -> Api.InputPeer?? in
+            guard let peerId else {
+                return .some(nil)
             }
-            |> castError(MTRpcError.self)
-            |> mapToSignal { peer in
-                guard let peer else { return .fail(MTRpcError(errorCode: 400, errorDescription: "PEER_ID_INVALID")) }
-                return account.network.request(Api.functions.payments.buyStarGiftOnchain(flags: 1, slug: slug, expectedAmount: expectedAmount, peer: peer), automaticFloodWait: false)
+            return transaction.getPeer(peerId).flatMap(apiInputPeer).map { .some($0) }
+        }
+        |> castError(MTRpcError.self)
+        |> mapToSignal { inputPeer -> Signal<Api.payments.StarGiftOnchainSalePayload, MTRpcError> in
+            guard let inputPeer else {
+                return .fail(MTRpcError(errorCode: 400, errorDescription: "PEER_ID_INVALID"))
             }
-        } else {
-            request = account.network.request(Api.functions.payments.buyStarGiftOnchain(flags: 0, slug: slug, expectedAmount: expectedAmount, peer: nil), automaticFloodWait: false)
+            var flags: Int32 = 0
+            if inputPeer != nil {
+                flags |= 1 << 0
+            }
+            return network.request(Api.functions.payments.buyStarGiftOnchain(flags: flags, slug: slug, expectedAmount: expectedAmount, peer: inputPeer), automaticFloodWait: false)
         }
     case let .list(amount), let .changePrice(amount):
         guard amount > 0 else { return .fail(.priceInvalid) }
@@ -102,17 +121,17 @@ func _internal_requestStarGiftOnchainSalePayload(account: Account, slug: String,
             case .list, .cancel:
                 guard !payload.isEmpty else { return .fail(.generic) }
             }
-            return .single(.fragment(nftAddress: data.nftAddress, amount: data.amount, payload: payload, gaslessAvailable: (data.flags & 1) != 0))
+            return .single(.telemint(StarGiftOnchainSalePayload.Telemint(nftAddress: data.nftAddress, amount: data.amount, payload: payload, gaslessAvailable: (data.flags & 1) != 0)))
         case let .starGiftOnchainFixedSalePayload(data):
-            guard !data.saleAddress.isEmpty, !data.messages.isEmpty else { return .fail(.transactionCreationFailed) }
+            // The buyer pays the base price plus the royalty, so the total is not checked against `expectedAmount`:
+            // the server re-checks the base price against the chain and answers STARGIFT_ONCHAIN_PRICE_CHANGED.
             let messages = data.messages.map(StarGiftOnchainOfferTransaction.Message.init)
-            let gaslessMessages: [StarGiftOnchainOfferTransaction.Message]?
-            if case .buy = action {
+            guard !data.saleAddress.isEmpty, !messages.isEmpty else { return .fail(.generic) }
+            var gaslessMessages = data.gaslessMessages.map { $0.map(StarGiftOnchainOfferTransaction.Message.init) }
+            if gaslessMessages?.isEmpty == true {
                 gaslessMessages = nil
-            } else {
-                gaslessMessages = data.gaslessMessages.flatMap { $0.isEmpty ? nil : $0.map(StarGiftOnchainOfferTransaction.Message.init) }
             }
-            return .single(.fixedSale(saleAddress: data.saleAddress, messages: messages, gaslessMessages: gaslessMessages))
+            return .single(.fixedSale(StarGiftOnchainSalePayload.FixedSale(saleAddress: data.saleAddress, messages: messages, gaslessMessages: gaslessMessages)))
         }
     }
 }

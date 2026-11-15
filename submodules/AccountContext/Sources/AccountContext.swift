@@ -1376,6 +1376,7 @@ public enum StarsWithdrawalScreenSubject {
     case postSuggestion(channel: EnginePeer, isFromAdmin: Bool, current: CurrencyAmount, timestamp: Int32?, completion: (CurrencyAmount, Int32?) -> Void)
     case postSuggestionModification(current: CurrencyAmount, timestamp: Int32?, completion: (CurrencyAmount, Int32?) -> Void)
     case starGiftOffer(peer: EnginePeer, gift: StarGift.UniqueGift, completion: (CurrencyAmount, Int32) -> Void)
+    case starGiftOnchainOffer(gift: StarGift.UniqueGift, completion: (Int64, Int32) -> Void)
 }
 
 public enum ChannelMembersSearchControllerMode {
@@ -1524,6 +1525,10 @@ public protocol SharedAccountContext: AnyObject {
     var contactDataManager: DeviceContactDataManager? { get }
     
     var activeAccountContexts: Signal<(primary: AccountContext?, accounts: [(AccountRecordId, AccountContext, Int32)], currentAuth: UnauthorizedAccount?), NoError> { get }
+    /// On a cold start with several accounts, the primary account's context as soon as it is ready, before
+    /// `activeAccountContexts` publishes it together with the others; it emits nothing in any other case, nor once
+    /// `activeAccountContexts` has been published. Use it only for what may appear before the other accounts open.
+    var launchPrimaryAccountContext: Signal<AccountContext?, NoError> { get }
     var activeAccountsWithInfo: Signal<(primary: AccountRecordId?, accounts: [AccountWithInfo]), NoError> { get }
         
     var presentGlobalController: (ViewController, Any?) -> Void { get }
@@ -1688,8 +1693,8 @@ public protocol SharedAccountContext: AnyObject {
     func makeBotPreviewEditorScreen(context: AccountContext, source: Any?, target: Stories.PendingTarget, transitionArguments: (UIView, CGRect, UIImage?)?, transitionOut: @escaping () -> BotPreviewEditorTransitionOut?, externalState: MediaEditorTransitionOutExternalState, completion: @escaping (MediaEditorScreenResult, @escaping (@escaping () -> Void) -> Void) -> Void, cancelled: @escaping () -> Void) -> ViewController
     func makeStickerEditorScreen(context: AccountContext, source: Any?, mode: StickerEditorMode, transitionArguments: (UIView, CGRect, UIImage?)?, completion: @escaping (TelegramMediaFile, [String], @escaping () -> Void) -> Void, cancelled: @escaping () -> Void) -> ViewController
     func makeStickerMediaPickerScreen(context: AccountContext, getSourceRect: @escaping () -> CGRect?, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> ViewController
-    func makeAvatarMediaPickerScreen(context: AccountContext, peerType: PeerType, getSourceRect: @escaping () -> CGRect?, canDelete: Bool, performDelete: @escaping () -> Void, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> (ViewController?, Any?)
     func makeEmojiClearGroupContextController(presentationData: PresentationData, title: String, sourceView: UIView, sourceRect: CGRect, action: @escaping () -> Void) -> ViewController
+    func makeAvatarMediaPickerScreen(context: AccountContext, peerType: PeerType, getSourceRect: @escaping () -> CGRect?, canDelete: Bool, performDelete: @escaping () -> Void, completion: @escaping (Any?, UIView?, CGRect, UIImage?, Bool, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, dismissed: @escaping () -> Void) -> (ViewController?, Any?)
     func makeStoryMediaPickerScreen(context: AccountContext, isDark: Bool, forCollage: Bool, selectionLimit: Int?, getSourceRect: @escaping () -> CGRect, completion: @escaping (Any, UIView, CGRect, UIImage?, @escaping (Bool?) -> (UIView, CGRect)?, @escaping () -> Void) -> Void, multipleCompletion: @escaping ([Any], Bool) -> Void, dismissed: @escaping () -> Void, groupsPresented: @escaping () -> Void) -> ViewController
     func makeStickerPickerScreen(context: AccountContext, inputData: Promise<StickerPickerInput>, completion: @escaping (FileMediaReference) -> Void) -> ViewController
     func makeProxySettingsController(sharedContext: SharedAccountContext, account: UnauthorizedAccount) -> ViewController
@@ -1741,6 +1746,7 @@ public protocol SharedAccountContext: AnyObject {
     func authorizeWalletAccess(context: AccountContext, completion: @escaping (Bool) -> Void)
     func makeGiftViewScreen(context: AccountContext, message: EngineMessage, shareStory: ((StarGift.UniqueGift) -> Void)?) -> ViewController
     func makeGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, shareStory: ((StarGift.UniqueGift) -> Void)?, openChatTheme: (() -> Void)?, dismissed: (() -> Void)?) -> ViewController
+    func makeGiftViewScreen(context: AccountContext, profileGift: ProfileGiftsContext.State.StarGift, profileGiftsContext: ProfileGiftsContext?, dismissed: (() -> Void)?) -> ViewController
     func makeGiftWearPreviewScreen(context: AccountContext, gift: StarGift, attributes: [StarGift.UniqueGift.Attribute]?) -> ViewController
     func makeGiftUpgradePreviewScreen(context: AccountContext, gift: StarGift.Gift, attributes: [StarGift.UniqueGift.Attribute], peerName: String) -> ViewController
     func makeGiftAuctionInfoScreen(context: AccountContext, auctionContext: GiftAuctionContext, completion: (() -> Void)?) -> ViewController
@@ -2115,6 +2121,28 @@ public struct CommunitiesConfiguration {
     }
 }
 
+/// How the resale catalog offers one listing category in its filter menu.
+public enum StarGiftResaleFilterMode: Equatable {
+    /// Shown and selected when the catalog opens.
+    case `default`
+    /// Shown, not selected when the catalog opens.
+    case visible
+    /// Not offered.
+    case hidden
+
+    /// A missing or unknown value is `default`.
+    init(configValue: Any?) {
+        switch configValue as? String {
+        case "visible":
+            self = .visible
+        case "hidden":
+            self = .hidden
+        default:
+            self = .default
+        }
+    }
+}
+
 public struct StarsSubscriptionConfiguration {
     static var defaultValue: StarsSubscriptionConfiguration {
         return StarsSubscriptionConfiguration(
@@ -2131,6 +2159,8 @@ public struct StarsSubscriptionConfiguration {
             starGiftResaleMaxTonAmount: 1000000000000000,
             starGiftCommissionTonPermille: 800,
             starGiftFragmentResaleEnabled: false,
+            starGiftStarsResaleFilter: .default,
+            starGiftTonResaleFilter: .default,
             channelMessageSuggestionStarsCommissionPermille: 850,
             channelMessageSuggestionTonCommissionPermille: 850,
             channelMessageSuggestionMaxStarsAmount: 10000,
@@ -2153,6 +2183,10 @@ public struct StarsSubscriptionConfiguration {
     public let starGiftCommissionTonPermille: Int32
     /// `stargifts_fragment_resale_enabled`: the resale catalog may offer the "From Fragment" filter.
     public let starGiftFragmentResaleEnabled: Bool
+    /// `stargifts_stars_resale`: the resale catalog's "for Stars" filter item.
+    public let starGiftStarsResaleFilter: StarGiftResaleFilterMode
+    /// `stargifts_ton_resale`: the resale catalog's "for Grams" filter item.
+    public let starGiftTonResaleFilter: StarGiftResaleFilterMode
     public let channelMessageSuggestionStarsCommissionPermille: Int32
     public let channelMessageSuggestionTonCommissionPermille: Int32
     public let channelMessageSuggestionMaxStarsAmount: Int64
@@ -2173,6 +2207,8 @@ public struct StarsSubscriptionConfiguration {
         starGiftResaleMaxTonAmount: Int64,
         starGiftCommissionTonPermille: Int32,
         starGiftFragmentResaleEnabled: Bool,
+        starGiftStarsResaleFilter: StarGiftResaleFilterMode,
+        starGiftTonResaleFilter: StarGiftResaleFilterMode,
         channelMessageSuggestionStarsCommissionPermille: Int32,
         channelMessageSuggestionTonCommissionPermille: Int32,
         channelMessageSuggestionMaxStarsAmount: Int64,
@@ -2192,6 +2228,8 @@ public struct StarsSubscriptionConfiguration {
         self.starGiftResaleMaxTonAmount = starGiftResaleMaxTonAmount
         self.starGiftCommissionTonPermille = starGiftCommissionTonPermille
         self.starGiftFragmentResaleEnabled = starGiftFragmentResaleEnabled
+        self.starGiftStarsResaleFilter = starGiftStarsResaleFilter
+        self.starGiftTonResaleFilter = starGiftTonResaleFilter
         self.channelMessageSuggestionStarsCommissionPermille = channelMessageSuggestionStarsCommissionPermille
         self.channelMessageSuggestionTonCommissionPermille = channelMessageSuggestionTonCommissionPermille
         self.channelMessageSuggestionMaxStarsAmount = channelMessageSuggestionMaxStarsAmount
@@ -2216,6 +2254,8 @@ public struct StarsSubscriptionConfiguration {
             let starGiftResaleMaxTonAmount = (data["ton_stargift_resale_amount_max"] as? Double).flatMap(Int64.init) ?? StarsSubscriptionConfiguration.defaultValue.starGiftResaleMaxTonAmount
             let starGiftCommissionTonPermille = (data["ton_stargift_resale_commission_permille"] as? Double).flatMap(Int32.init) ?? StarsSubscriptionConfiguration.defaultValue.starGiftCommissionTonPermille
             let starGiftFragmentResaleEnabled = (data["stargifts_fragment_resale_enabled"] as? Bool) ?? StarsSubscriptionConfiguration.defaultValue.starGiftFragmentResaleEnabled
+            let starGiftStarsResaleFilter = StarGiftResaleFilterMode(configValue: data["stargifts_stars_resale"])
+            let starGiftTonResaleFilter = StarGiftResaleFilterMode(configValue: data["stargifts_ton_resale"])
             
             let channelMessageSuggestionStarsCommissionPermille = (data["stars_suggested_post_commission_permille"] as? Double).flatMap(Int32.init) ?? StarsSubscriptionConfiguration.defaultValue.channelMessageSuggestionStarsCommissionPermille
             let channelMessageSuggestionTonCommissionPermille = (data["ton_suggested_post_commission_permille"] as? Double).flatMap(Int32.init) ?? StarsSubscriptionConfiguration.defaultValue.channelMessageSuggestionTonCommissionPermille
@@ -2238,6 +2278,8 @@ public struct StarsSubscriptionConfiguration {
                 starGiftResaleMaxTonAmount: starGiftResaleMaxTonAmount,
                 starGiftCommissionTonPermille: starGiftCommissionTonPermille,
                 starGiftFragmentResaleEnabled: starGiftFragmentResaleEnabled,
+                starGiftStarsResaleFilter: starGiftStarsResaleFilter,
+                starGiftTonResaleFilter: starGiftTonResaleFilter,
                 channelMessageSuggestionStarsCommissionPermille: channelMessageSuggestionStarsCommissionPermille,
                 channelMessageSuggestionTonCommissionPermille: channelMessageSuggestionTonCommissionPermille,
                 channelMessageSuggestionMaxStarsAmount: channelMessageSuggestionMaxStarsAmount,

@@ -726,7 +726,8 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
             self.colorsButtonNode.backgroundNode.enableSaturation = isColor
             self.playButtonNode.enableSaturation = isColor
 
-            let controlsGlassIsDark = self.presentationData.theme.overallDarkAppearance //!isColor
+            // Over a wallpaper the controls are always the dark glass with white text and icons, whatever the theme.
+            let controlsGlassIsDark = true
             self.controlsGlassIsDark = controlsGlassIsDark
             self.patternButtonNode.backgroundNode.isDark = controlsGlassIsDark
             self.blurButtonNode.backgroundNode.isDark = controlsGlassIsDark
@@ -1543,10 +1544,14 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
         transition.updateTransformScale(node: self.sliderNode, scale: sliderScale)
         self.sliderNode.updateLayout(size: sliderFrame.size)
         
+        // The same glass as the option and apply buttons (`WallpaperControlsGlass`).
+        let controlsForegroundColor = WallpaperControlsGlass.foregroundColor(isDark: self.controlsGlassIsDark)
+        let controlsBackground: GlassControlGroupComponent.Background = .color(self.controlsGlassIsDark ? WallpaperControlsGlass.dimColor : .clear)
         let leftControlItems: [GlassControlGroupComponent.Item] = [
             GlassControlGroupComponent.Item(
                 id: AnyHashable("close"),
                 content: .icon("Navigation/Close"),
+                foregroundColor: controlsForegroundColor,
                 action: { [weak self] in
                     self?.cancelPressed()
                 }
@@ -1557,6 +1562,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
             rightControlItems.append(GlassControlGroupComponent.Item(
                 id: AnyHashable("edit"),
                 content: .icon("Settings/WallpaperAdjustments"),
+                foregroundColor: controlsForegroundColor,
                 action: { [weak self] in
                     self?.editPressed()
                 }
@@ -1566,6 +1572,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
             rightControlItems.append(GlassControlGroupComponent.Item(
                 id: AnyHashable("dayNight"),
                 content: .animation(self.isDarkAppearance ? "anim_sun_reverse" : "anim_sun"),
+                foregroundColor: controlsForegroundColor,
                 action: { [weak self] in
                     self?.dayNightPressed()
                 },
@@ -1575,6 +1582,7 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
             rightControlItems.append(GlassControlGroupComponent.Item(
                 id: AnyHashable("share"),
                 content: .icon("Navigation/Share"),
+                foregroundColor: controlsForegroundColor,
                 action: { [weak self] in
                     self?.actionPressed()
                 },
@@ -1591,14 +1599,16 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
             transition: ComponentTransition(transition),
             component: AnyComponent(GlassControlPanelComponent(
                 theme: self.controlsGlassIsDark ? defaultDarkPresentationTheme : self.presentationData.theme,
+                preferClearGlass: WallpaperControlsGlass.isClear,
+                glassBlurRadius: WallpaperControlsGlass.blurRadius,
                 leftItem: sideColumnCloseFrame != nil ? nil : GlassControlPanelComponent.Item(
                     items: leftControlItems,
-                    background: .panel
+                    background: controlsBackground
                 ),
                 centralItem: nil,
                 rightItem: rightControlItems.isEmpty ? nil : GlassControlPanelComponent.Item(
                     items: rightControlItems,
-                    background: .panel
+                    background: controlsBackground
                 ),
                 centerAlignmentIfPossible: true,
                 isDark: self.controlsGlassIsDark
@@ -1619,9 +1629,11 @@ final class WallpaperGalleryItemNode: GalleryItemNode {
                 transition: ComponentTransition(transition),
                 component: AnyComponent(GlassControlPanelComponent(
                     theme: self.controlsGlassIsDark ? defaultDarkPresentationTheme : self.presentationData.theme,
+                    preferClearGlass: WallpaperControlsGlass.isClear,
+                    glassBlurRadius: WallpaperControlsGlass.blurRadius,
                     leftItem: GlassControlPanelComponent.Item(
                         items: leftControlItems,
-                        background: .panel
+                        background: controlsBackground
                     ),
                     centralItem: nil,
                     rightItem: nil,

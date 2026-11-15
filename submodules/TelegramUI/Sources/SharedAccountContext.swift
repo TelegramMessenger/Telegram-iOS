@@ -160,6 +160,14 @@ private enum AddedAccountResult {
     case ready(AccountRecordId, Account?, Int32, AccountInitialData)
 }
 
+/// Which accounts a batch of opened accounts holds: all that were added, or, on a cold start with several accounts,
+/// the primary one first and then the rest.
+private enum AddedAccountsStage {
+    case all
+    case primary
+    case rest
+}
+
 private enum AddedAccountsResult {
     case upgrading(Float)
     case ready([(AccountRecordId, Account?, Int32, AccountInitialData)])
@@ -201,6 +209,15 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     private let activeAccountsPromise = Promise<(primary: AccountContext?, accounts: [(AccountRecordId, AccountContext, Int32)], currentAuth: UnauthorizedAccount?)>()
     public var activeAccountContexts: Signal<(primary: AccountContext?, accounts: [(AccountRecordId, AccountContext, Int32)], currentAuth: UnauthorizedAccount?), NoError> {
         return self.activeAccountsPromise.get()
+    }
+    private var didPublishActiveAccounts = false
+    private let launchPrimaryAccountContextPromise = Promise<AccountContext?>()
+    /// The primary account's context on a cold start with several accounts, as soon as it is ready and before
+    /// `activeAccountContexts` publishes it with all the others: the app's root and the Settings tab's avatar use it.
+    /// `activeAccountContexts` still publishes every account at once, which its users that look an account up by id
+    /// (incoming calls, notifications) rely on.
+    public var launchPrimaryAccountContext: Signal<AccountContext?, NoError> {
+        return self.launchPrimaryAccountContextPromise.get()
     }
     private let managedAccountDisposables = DisposableDict<AccountRecordId>()
     private let activeAccountsWithInfoPromise = Promise<(primary: AccountRecordId?, accounts: [AccountWithInfo])>()
@@ -684,11 +701,11 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             return true
         })
         |> deliverOnMainQueue).start(next: { primaryId, records, authRecord in
-            var addedSignals: [Signal<AddedAccountResult, NoError>] = []
+            var addedSignals: [(AccountRecordId, Signal<AddedAccountResult, NoError>)] = []
             var addedAuthSignal: Signal<UnauthorizedAccount?, NoError> = .single(nil)
             for (id, attributes) in records {
                 if self.activeAccountsValue?.accounts.firstIndex(where: { $0.0 == id}) == nil {
-                    addedSignals.append(accountWithId(accountManager: accountManager, networkArguments: networkArguments, id: id, encryptionParameters: encryptionParameters, supplementary: !applicationBindings.isMainApp, isSupportUser: attributes.isSupportUser, rootPath: rootPath, beginWithTestingEnvironment: attributes.isTestingEnvironment, backupData: attributes.backupData, auxiliaryMethods: makeTelegramAccountAuxiliaryMethods(uploadInBackground: appDelegate?.uploadInBackround))
+                    addedSignals.append((id, accountWithId(accountManager: accountManager, networkArguments: networkArguments, id: id, encryptionParameters: encryptionParameters, supplementary: !applicationBindings.isMainApp, isSupportUser: attributes.isSupportUser, rootPath: rootPath, beginWithTestingEnvironment: attributes.isTestingEnvironment, backupData: attributes.backupData, auxiliaryMethods: makeTelegramAccountAuxiliaryMethods(uploadInBackground: appDelegate?.uploadInBackround))
                     |> mapToSignal { result -> Signal<AddedAccountResult, NoError> in
                         switch result {
                             case let .authorized(account):
@@ -708,7 +725,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                             default:
                                 return .single(.ready(id, nil, attributes.sortIndex, (nil, nil, nil, EngineAvailableColorOptions(hash: 0, options: []), EngineAvailableColorOptions(hash: 0, options: []))))
                         }
-                    })
+                    }))
                 }
             }
             if let authRecord = authRecord, authRecord.0 != self.activeAccountsValue?.currentAuth?.id {
@@ -725,8 +742,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
             }
             
-            let mappedAddedAccounts = combineLatest(queue: .mainQueue(), addedSignals)
-            |> map { results -> AddedAccountsResult in
+            let mapAddedResults: ([AddedAccountResult]) -> AddedAccountsResult = { results in
                 var readyAccounts: [(AccountRecordId, Account?, Int32, AccountInitialData)] = []
                 var totalProgress: Float = 0.0
                 var hasItemsWithProgress = false
@@ -746,11 +762,58 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     return .ready(readyAccounts)
                 }
             }
-            
+
+            let mappedAddedAccounts: Signal<(AddedAccountsResult, AddedAccountsStage), NoError>
+            if self.activeAccountsValue == nil, let primaryId, addedSignals.count > 1, let primarySignal = addedSignals.first(where: { $0.0 == primaryId })?.1 {
+                // Cold start with several accounts: the primary account is processed as soon as it is ready and handed
+                // to the app's root (`launchPrimaryAccountContext`), so the chat list does not wait for the slowest of
+                // the others (each opens its database and network). The others are processed together once all of them
+                // are ready, through the same code below, and only then is `activeAccountContexts` published, with all
+                // of them. A database upgrade of the primary account shows its progress; one of the others, which
+                // finishes after the app is on screen, does not. A primary account that opens unauthorized falls back
+                // to one batch.
+                let otherSignals = addedSignals.filter({ $0.0 != primaryId }).map(\.1)
+                mappedAddedAccounts = primarySignal
+                |> mapToSignal { primaryResult -> Signal<(AddedAccountsResult, AddedAccountsStage), NoError> in
+                    switch primaryResult {
+                    case let .upgrading(progress):
+                        return .single((.upgrading(progress), .primary))
+                    case let .ready(_, account, _, _):
+                        if account != nil {
+                            return .single((mapAddedResults([primaryResult]), .primary))
+                            |> then(combineLatest(queue: .mainQueue(), otherSignals)
+                            |> filter { results in
+                                return !results.contains(where: { result in
+                                    if case .upgrading = result {
+                                        return true
+                                    } else {
+                                        return false
+                                    }
+                                })
+                            }
+                            |> map { results -> (AddedAccountsResult, AddedAccountsStage) in
+                                return (mapAddedResults(results), .rest)
+                            })
+                        } else {
+                            return combineLatest(queue: .mainQueue(), otherSignals)
+                            |> map { results -> (AddedAccountsResult, AddedAccountsStage) in
+                                return (mapAddedResults([primaryResult] + results), .all)
+                            }
+                        }
+                    }
+                }
+            } else {
+                mappedAddedAccounts = combineLatest(queue: .mainQueue(), addedSignals.map(\.1))
+                |> map { results -> (AddedAccountsResult, AddedAccountsStage) in
+                    return (mapAddedResults(results), .all)
+                }
+            }
+
             differenceDisposable.set((combineLatest(queue: .mainQueue(), mappedAddedAccounts, addedAuthSignal)
-            |> deliverOnMainQueue).start(next: { mappedAddedAccounts, authAccount in
+            |> deliverOnMainQueue).start(next: { mappedAddedAccountsAndStage, authAccount in
                 print("SharedAccountContextImpl: accounts processed in \(CFAbsoluteTimeGetCurrent() - startTime)")
-                
+                let (mappedAddedAccounts, stage) = mappedAddedAccountsAndStage
+
                 var addedAccounts: [(AccountRecordId, Account?, Int32, AccountInitialData)] = []
                 switch mappedAddedAccounts {
                     case let .upgrading(progress):
@@ -774,6 +837,12 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                 }
                 
                 var existingAccountPeerKeys = Set<AccountPeerKey>()
+                if case .rest = stage {
+                    // A duplicate of the primary account's peer is removed as it would have been in one batch.
+                    for (_, context, _) in self.activeAccountsValue!.accounts {
+                        existingAccountPeerKeys.insert(AccountPeerKey(peerId: context.account.peerId, isTestingEnvironment: context.account.testingEnvironment))
+                    }
+                }
                 for accountRecord in addedAccounts {
                     if let account = accountRecord.1 {
                         if existingAccountPeerKeys.contains(AccountPeerKey(peerId: account.peerId, isTestingEnvironment: account.testingEnvironment)) {
@@ -844,7 +913,15 @@ public final class SharedAccountContextImpl: SharedAccountContext {
                     hadUpdates = true
                     self.activeAccountsValue!.currentAuth = authAccount
                 }
-                if hadUpdates {
+                if case .primary = stage {
+                    if let primary = self.activeAccountsValue!.primary {
+                        self.launchPrimaryAccountContextPromise.set(.single(primary))
+                    }
+                    return
+                }
+                if hadUpdates || !self.didPublishActiveAccounts {
+                    self.didPublishActiveAccounts = true
+                    self.launchPrimaryAccountContextPromise.set(.never())
                     self.activeAccountsValue!.accounts.sort(by: { $0.2 < $1.2 })
                     self.activeAccountsPromise.set(.single(self.activeAccountsValue!))
                     
@@ -4692,6 +4769,8 @@ public final class SharedAccountContextImpl: SharedAccountContext {
             mode = .suggestedPost(mode: .admin, price: current, timestamp: timestamp, completion: completion)
         case let .starGiftOffer(peer, gift, completion):
             mode = .starGiftOffer(peer: peer, gift: gift, completion: completion)
+        case let .starGiftOnchainOffer(gift, completion):
+            mode = .starGiftOnchainOffer(gift: gift, completion: completion)
         }
         return StarsWithdrawScreen(context: context, mode: mode)
     }
@@ -4911,6 +4990,14 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     
     public func makeGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, shareStory: ((StarGift.UniqueGift) -> Void)?, openChatTheme: (() -> Void)?, dismissed: (() -> Void)?) -> ViewController {
         let controller = GiftViewScreen(context: context, subject: .uniqueGift(gift, nil), shareStory: shareStory, openChatTheme: openChatTheme)
+        controller.disposed = {
+            dismissed?()
+        }
+        return controller
+    }
+    
+    public func makeGiftViewScreen(context: AccountContext, profileGift: ProfileGiftsContext.State.StarGift, profileGiftsContext: ProfileGiftsContext?, dismissed: (() -> Void)?) -> ViewController {
+        let controller = GiftViewScreen(context: context, subject: .profileGift(context.account.peerId, profileGift), profileGiftsContext: profileGiftsContext)
         controller.disposed = {
             dismissed?()
         }

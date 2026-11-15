@@ -67,6 +67,30 @@ func walletGiftOnchainSaleMessage(address: String, amount: Int64, payload: Data)
     return SendMessage(destination: bounceable, amount: .exact(nanograms: String(amount)), body: body, bounce: true, stateInit: nil)
 }
 
+/// The total of messages whose amounts are all exact, or nil when one is not or the total overflows.
+@available(macOS 10.15, *)
+func walletExactMessagesTotal(_ messages: [SendMessage]) -> UInt64? {
+    var total: UInt64 = 0
+    for message in messages {
+        let nanograms: String
+        switch message.amount {
+        case let .exact(value), let .exactWithMode(value, _):
+            nanograms = value
+        default:
+            return nil
+        }
+        guard let value = UInt64(nanograms) else {
+            return nil
+        }
+        let (sum, overflow) = total.addingReportingOverflow(value)
+        guard !overflow else {
+            return nil
+        }
+        total = sum
+    }
+    return total
+}
+
 @available(macOS 10.15, *)
 func walletGiftContractAmount(_ messages: [StarGiftOnchainOfferTransaction.Message]) throws -> Int64 {
     guard !messages.isEmpty else { throw WalletContext.WalletError.previewFailed }

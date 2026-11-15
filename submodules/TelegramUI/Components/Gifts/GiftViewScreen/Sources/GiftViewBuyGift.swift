@@ -25,16 +25,12 @@ public func buyStarGiftImpl(
     completion: @escaping () -> Void
 ) {
     if uniqueGift.flags.contains(.isOnchainSale) {
-        // A Fragment lot cannot go through the resale invoice; it is bought from the user's wallet, for that wallet.
-        guard recipientPeerId == context.account.peerId else {
-            if let controller = getController() {
-                presentGiftOnchainSaleError(context: context, error: .onlyForSelf, controller: controller)
-            }
-            return
-        }
+        // An on-chain lot cannot go through the resale invoice; it is paid from the user's wallet, and the gift goes
+        // to the recipient's address.
         buyStarGiftOnchainImpl(
             context: context,
             uniqueGift: uniqueGift,
+            recipientPeerId: recipientPeerId == context.account.peerId ? nil : recipientPeerId,
             acceptedPrice: acceptedPrice.flatMap { $0.currency == .ton ? $0.amount.value : nil },
             skipConfirmation: skipConfirmation,
             getController: getController,

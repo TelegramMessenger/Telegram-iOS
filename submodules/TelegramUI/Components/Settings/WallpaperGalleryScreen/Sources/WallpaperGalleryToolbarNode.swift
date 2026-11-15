@@ -126,7 +126,7 @@ public final class WallpaperGalleryToolbarNode: ASDisplayNode, WallpaperGalleryT
             // VoiceOver: the button reads its title (the title nodes are text, which VoiceOver does not reach).
             self.doneButton.accessibilityLabel = title
             self.doneButton.accessibilityElementsHidden = title.isEmpty
-            self.doneButtonTitleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(17.0), textColor: self.dark ? .white : .black)
+            self.doneButtonTitleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(17.0), textColor: WallpaperControlsGlass.foregroundColor(isDark: self.dark))
 
             self.doneButtonSolidBackgroundNode.backgroundColor = theme.list.itemCheckColors.fillColor
             self.doneButtonSolidTitleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor)
@@ -200,6 +200,9 @@ public final class WallpaperGalleryToolbarNode: ASDisplayNode, WallpaperGalleryT
             didSet {
                 if self.dark != oldValue {
                     self.doneButtonBackgroundNode.isDark = self.dark
+                    if let title = self.doneButtonTitleNode.attributedText?.string {
+                        self.doneButtonTitleNode.attributedText = NSAttributedString(string: title, font: Font.semibold(17.0), textColor: WallpaperControlsGlass.foregroundColor(isDark: self.dark))
+                    }
                 }
             }
         }

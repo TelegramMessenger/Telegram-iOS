@@ -29,6 +29,7 @@ public func giftPurchaseAlertController(
     showAttributes: Bool,
     peer: EnginePeer,
     animateBalanceOverlay: Bool = false,
+    tonBalance: Signal<Int64, NoError>? = nil,
     autoDismissOnCommit: Bool = true,
     navigationController: NavigationController?,
     commit: @escaping (CurrencyAmount.Currency) -> Void,
@@ -267,7 +268,8 @@ public func giftPurchaseAlertController(
         chatPeerId: context.account.peerId,
         showBalance: true,
         currencySignal: currencyPromise.get(),
-        animateBalanceOverlay: animateBalanceOverlay
+        animateBalanceOverlay: animateBalanceOverlay,
+        tonBalance: tonBalance
     )
     alertController.dismissed = { _ in
         dismissed()

@@ -384,6 +384,7 @@ public final class WalletTransactionItemComponent: Component {
         private let amountIcon = ComponentView<Empty>()
         private let secondaryAmount = ComponentView<Empty>()
         private let secondaryAmountIcon = ComponentView<Empty>()
+        private let secondaryCollectibleIcon = ComponentView<Empty>()
         private let collectibleBackground = ComponentView<Empty>()
         private let collectibleImage = ComponentView<Empty>()
         private let collectibleTitle = ComponentView<Empty>()
@@ -499,6 +500,7 @@ public final class WalletTransactionItemComponent: Component {
             self.amountIcon.view?.isHidden = hidden
             self.secondaryAmount.view?.isHidden = hidden
             self.secondaryAmountIcon.view?.isHidden = hidden
+            self.secondaryCollectibleIcon.view?.isHidden = hidden
             self.collectibleBackground.view?.isHidden = hidden
             self.collectibleImage.view?.isHidden = hidden
             self.collectibleTitle.view?.isHidden = hidden
@@ -734,17 +736,17 @@ public final class WalletTransactionItemComponent: Component {
             let displayedAmount = isSelfTransfer ? abs(transaction.amount) : transaction.amount
             let onchainGiftAction = transaction.onchainGiftAction
             // Which way the collectible itself went: a purchase brings the gift in while the Grams go out.
-            let collectibleDirection: WalletContext.Transaction.Direction
-            switch onchainGiftAction {
-            case .buy, .delist:
-                collectibleDirection = .incoming
-            case .list, .changePrice(oldPrice: nil, newPrice: _):
-                collectibleDirection = .outgoing
-            case .changePrice:
-                collectibleDirection = .unknown
-            case .offer, nil:
-                collectibleDirection = displayedDirection
+            let collectibleDirection: WalletContext.Transaction.Direction = onchainGiftAction?.movedCollectibleDirection ?? displayedDirection
+            // An offer being placed or refunded shows the gift's card but moves only Grams.
+            let collectibleMoves = transaction.collectible != nil && (onchainGiftAction == nil || onchainGiftAction?.movedCollectibleDirection != nil)
+            // A seller's accepted offer leads with the Grams it brought in; the gift that left goes on the second line.
+            let leadsWithGrams: Bool
+            if case .offerAccept(_, false, _, _) = onchainGiftAction, transaction.currency == .ton, transaction.amount != 0 {
+                leadsWithGrams = true
+            } else {
+                leadsWithGrams = false
             }
+            let primaryIsCollectible = collectibleMoves && !leadsWithGrams
             var subtitleText: String
             var amountValue: Int64
             var amountPrefix: String = ""
@@ -818,7 +820,7 @@ public final class WalletTransactionItemComponent: Component {
                         break
                     }
                 }
-                if transaction.collectible != nil {
+                if primaryIsCollectible {
                     switch collectibleDirection {
                     case .incoming:
                         amountColor = component.theme.list.itemDisclosureActions.constructive.fillColor
@@ -829,17 +831,20 @@ public final class WalletTransactionItemComponent: Component {
                     case .unknown:
                         break
                     }
+                } else if transaction.collectible != nil {
+                    // Grams lead: the Gram icon keeps its own color.
+                    amountIconColor = nil
                 }
                 switch onchainGiftAction {
                 case .buy:
                     avatarPeer = .transaction(.exchange)
-                case .list, .changePrice(oldPrice: nil, newPrice: _):
+                case .list, .changePrice, .offerCreate:
                     avatarPeer = .transaction(.outgoing)
-                case .changePrice:
-                    break
-                case .delist:
+                case .delist, .offerCancel, .offerDecline, .offerExpire:
                     avatarPeer = .transaction(.incoming)
-                case .offer, nil:
+                case let .offerAccept(_, isBuyer, _, _):
+                    avatarPeer = .transaction(isBuyer ? .exchange : .incomingExchange)
+                case nil:
                     break
                 }
             }
@@ -856,17 +861,19 @@ public final class WalletTransactionItemComponent: Component {
                 case .list:
                     collectibleActionText = component.strings.Wallet_Transaction_CollectiblePutOnSale
                 case let .changePrice(oldPrice, newPrice):
-                    let newValue = formatTonAmountText(newPrice, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: nil)
-                    if let oldPrice {
-                        let oldValue = formatTonAmountText(oldPrice, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: nil)
-                        collectibleActionText = "Repriced from \(oldValue) to \(newValue) Gram" //TODOLANG
-                    } else {
-                        collectibleActionText = "Put on sale for \(newValue) Gram" //TODOLANG
-                    }
+                    collectibleActionText = walletCollectiblePriceChangeText(oldPrice: oldPrice, newPrice: newPrice, strings: component.strings, dateTimeFormat: component.dateTimeFormat)
                 case .delist:
                     collectibleActionText = component.strings.Wallet_Transaction_CollectibleRemovedFromSale
-                case .offer:
-                    break
+                case .offerCreate:
+                    collectibleActionText = component.strings.Wallet_Transaction_CollectibleOfferSent
+                case .offerAccept:
+                    collectibleActionText = component.strings.Wallet_Transaction_CollectibleOfferAccepted
+                case .offerCancel:
+                    collectibleActionText = component.strings.Wallet_Transaction_CollectibleOfferCancelled
+                case .offerDecline:
+                    collectibleActionText = component.strings.Wallet_Transaction_CollectibleOfferDeclined
+                case .offerExpire:
+                    collectibleActionText = component.strings.Wallet_Transaction_CollectibleOfferExpired
                 }
             } else if transaction.collectible != nil && !isServiceTransaction {
                 let movedWithinProfile: Bool
@@ -1101,7 +1108,7 @@ public final class WalletTransactionItemComponent: Component {
 
             let amountText: String
             let amountIconName: String
-            if transaction.collectible != nil {
+            if primaryIsCollectible {
                 amountText = (collectibleDirection == .incoming ? "+" : "–") + component.strings.Wallet_Transaction_ItemCount(1)
                 amountIconName = "Wallet/TransactionCollectible"
             } else if transaction.currency == .ton {
@@ -1130,7 +1137,7 @@ public final class WalletTransactionItemComponent: Component {
                 decimalSeparator: component.dateTimeFormat.decimalSeparator
             )
             let amountIconComponent: AnyComponent<Empty>
-            if transaction.collectible == nil && transaction.currency == .ton {
+            if !primaryIsCollectible && transaction.currency == .ton {
                 amountIconComponent = AnyComponent(WalletTransactionGramIconComponent(
                     isPending: isPending && !component.animatesPendingTransfer,
                     pendingColor: component.theme.list.itemSecondaryTextColor,
@@ -1172,7 +1179,42 @@ public final class WalletTransactionItemComponent: Component {
             var secondaryAmountContentSize: CGSize?
             var secondaryAmountSize = CGSize()
             var secondaryAmountIconSize = CGSize()
-            if onchainGiftAction == .buy, transaction.collectible != nil, transaction.currency == .ton, transaction.amount != 0 {
+            var secondaryIconIsCollectible = false
+            if leadsWithGrams, transaction.collectible != nil {
+                // "–1 item" under the Grams a sold gift brought in.
+                secondaryIconIsCollectible = true
+                let secondaryAmountColor: UIColor = transaction.status == .failed ? component.theme.list.itemDestructiveColor : component.theme.list.itemPrimaryTextColor
+                secondaryAmountIconSize = self.secondaryCollectibleIcon.update(
+                    transition: transition,
+                    component: AnyComponent(BundleIconComponent(
+                        name: "Wallet/TransactionCollectible",
+                        tintColor: secondaryAmountColor,
+                        maxSize: CGSize(width: 18.0, height: 18.0)
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: 18.0, height: 18.0)
+                )
+                secondaryAmountSize = self.secondaryAmount.update(
+                    transition: transition,
+                    component: AnyComponent(MultilineTextComponent(
+                        text: .plain(tonAmountAttributedString(
+                            "–" + component.strings.Wallet_Transaction_ItemCount(1),
+                            integralFont: Font.semibold(15.0),
+                            fractionalFont: Font.semibold(12.0),
+                            color: .white,
+                            decimalSeparator: component.dateTimeFormat.decimalSeparator
+                        )),
+                        maximumNumberOfLines: 1,
+                        tintColor: secondaryAmountColor
+                    )),
+                    environment: {},
+                    containerSize: CGSize(width: max(0.0, textAvailableWidth - secondaryAmountIconSize.width - 3.0), height: 100.0)
+                )
+                secondaryAmountContentSize = CGSize(
+                    width: secondaryAmountSize.width + amountSpacing + secondaryAmountIconSize.width,
+                    height: max(secondaryAmountSize.height, secondaryAmountIconSize.height)
+                )
+            } else if onchainGiftAction == .buy, transaction.collectible != nil, transaction.currency == .ton, transaction.amount != 0 {
                 let secondaryAmountColor: UIColor
                 if transaction.status == .failed {
                     secondaryAmountColor = component.theme.list.itemDestructiveColor
@@ -1586,7 +1628,10 @@ public final class WalletTransactionItemComponent: Component {
                     secondaryAmountView.isHidden = false
                     transition.setFrame(view: secondaryAmountView, frame: CGRect(origin: secondaryAmountOrigin, size: secondaryAmountSize))
                 }
-                if let secondaryAmountIconView = self.secondaryAmountIcon.view {
+                let activeSecondaryIcon = secondaryIconIsCollectible ? self.secondaryCollectibleIcon : self.secondaryAmountIcon
+                let inactiveSecondaryIcon = secondaryIconIsCollectible ? self.secondaryAmountIcon : self.secondaryCollectibleIcon
+                inactiveSecondaryIcon.view?.isHidden = true
+                if let secondaryAmountIconView = activeSecondaryIcon.view {
                     if secondaryAmountIconView.superview == nil {
                         self.addSubview(secondaryAmountIconView)
                     }
@@ -1605,6 +1650,7 @@ public final class WalletTransactionItemComponent: Component {
             } else {
                 self.secondaryAmount.view?.isHidden = true
                 self.secondaryAmountIcon.view?.isHidden = true
+                self.secondaryCollectibleIcon.view?.isHidden = true
             }
 
             if let presentation = self.transferPresentation, component.animatesPendingTransfer {

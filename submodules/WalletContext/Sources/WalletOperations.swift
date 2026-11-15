@@ -5,10 +5,7 @@ import TelegramCore
 import WalletEngineFFI
 
 struct StarGiftContractTransfer: Sendable {
-    let address: String
-    let amount: Int64
-    let body: Data
-    let gaslessAvailable: Bool
+    let sale: StarGiftOnchainSalePayload.Telemint
     let walletAddress: String
 }
 
@@ -495,7 +492,8 @@ public extension WalletContext {
         }
     }
 
-    func prepareStarGiftOnchainSaleTransfer(_ sale: StarGiftOnchainSalePayload, walletAddress: String) -> Signal<PreparedTransfer, WalletError> {
+    func prepareStarGiftOnchainSaleTransfer(_ sale: StarGiftOnchainSalePayload.Telemint, walletAddress: String) -> Signal<PreparedTransfer, WalletError> {
+        let contract = StarGiftContractTransfer(sale: sale, walletAddress: walletAddress)
         return self.signal(
             name: "preparing_star_gift_contract_transfer",
             keepsTransferInBackground: true,
@@ -503,25 +501,10 @@ public extension WalletContext {
                 Task { await impl.discardPreparedTransfer(prepared) }
             }
         ) { impl, operationId in
-            switch sale {
-            case let .fragment(address, amount, body, gaslessAvailable):
-                let contract = StarGiftContractTransfer(address: address, amount: amount, body: body, gaslessAvailable: gaslessAvailable, walletAddress: walletAddress)
-                return try await impl.prepareTransfer(
-                    address: address, amount: amount, sendAll: false,
-                    comment: nil, commentEncrypted: false, contract: contract, operationId: operationId
-                )
-            case let .fixedSale(_, messages, gaslessMessages):
-                let amount = try walletGiftContractAmount(messages)
-                let alternative = try gaslessMessages.map { messages in
-                    try (messages: messages.map(walletStarGiftOfferMessage), amount: walletGiftContractAmount(messages))
-                }
-                let expiry = UInt64(max(0, currentWalletTimestamp())) + 300
-                return try await impl.prepareGiftContractTransfer(
-                    collectible: nil, messages: messages.map(walletStarGiftOfferMessage), amount: amount,
-                    expiration: .exact(unixTimestamp: expiry), allowsGasless: false,
-                    walletAddress: walletAddress, operationId: operationId, gaslessAlternative: alternative
-                )
-            }
+            try await impl.prepareTransfer(
+                address: sale.nftAddress, amount: sale.amount, sendAll: false,
+                comment: nil, commentEncrypted: false, contract: contract, operationId: operationId
+            )
         }
     }
 
@@ -601,6 +584,36 @@ public extension WalletContext {
         }
     }
 
+    /// The transaction for a standalone fixed-sale step (`buyStarGiftOnchain`, `updateStarGiftOnchainPrice`,
+    /// `cancelStarGiftOnchainSale` answering with a fixed-sale payload): every message in the server's order, signed as
+    /// one transfer, with the gasless set as the alternative delivery form when the server gave one.
+    func prepareGiftOnchainFixedSaleTransfer(_ sale: StarGiftOnchainSalePayload.FixedSale) -> Signal<PreparedTransfer, WalletError> {
+        self.signal(
+            name: "preparing_transfer",
+            discardResult: { [impl = self.impl] prepared in
+                Task { await impl.discardPreparedTransfer(prepared) }
+            }
+        ) { impl, operationId in
+            let messages = try sale.messages.map(walletStarGiftOfferMessage)
+            let gaslessMessages = try sale.gaslessMessages.map { try $0.map(walletStarGiftOfferMessage) }
+            guard let amount = walletExactMessagesTotal(messages), let amount = Int64(exactly: amount) else {
+                throw WalletError.invalidAmount
+            }
+            // The gasless form is chosen when the wallet cannot pay the normal one, which needs a fixed expiry.
+            let expiration: SendExpiration
+            if gaslessMessages != nil {
+                expiration = .exact(unixTimestamp: UInt64(Int64(currentWalletTimestamp()) + 300))
+            } else {
+                expiration = .engineDefault
+            }
+            return try await impl.prepareGiftContractTransfer(
+                collectible: nil, messages: messages, amount: amount,
+                expiration: expiration, allowsGasless: false,
+                walletAddress: nil, operationId: operationId, gaslessMessages: gaslessMessages
+            )
+        }
+    }
+
     func prepareStarGiftOnchainOfferTransfer(_ offer: StarGiftOnchainOfferTransaction, walletAddress: String) -> Signal<PreparedTransfer, WalletError> {
         self.signal(
             name: "preparing_star_gift_offer_transfer",
@@ -610,16 +623,14 @@ public extension WalletContext {
             }
         ) { impl, operationId in
             let message = try walletStarGiftOfferMessage(offer.message)
-            let alternative = try offer.gaslessMessage.map {
-                try (messages: [walletStarGiftOfferMessage($0)], amount: $0.value)
-            }
+            let gaslessMessages = try offer.gaslessMessage.map { [try walletStarGiftOfferMessage($0)] }
             let now = Int64(currentWalletTimestamp())
             let expiry = min(Int64(offer.expiresAt), now + 300)
             guard expiry > now else { throw WalletError.preparedTransferExpired }
             return try await impl.prepareGiftContractTransfer(
                 collectible: nil, messages: [message], amount: offer.message.value,
                 expiration: .exact(unixTimestamp: UInt64(expiry)), allowsGasless: false,
-                walletAddress: walletAddress, operationId: operationId, gaslessAlternative: alternative
+                walletAddress: walletAddress, operationId: operationId, gaslessMessages: gaslessMessages
             )
         }
     }
@@ -1661,11 +1672,11 @@ extension WalletContextImpl {
     ) async throws -> PreparedTransfer {
         let resolved: ResolvedTransferInput
         if let contract {
-            guard contract.amount > 0 else { throw WalletError.invalidAmount }
-            let destination = try WalletTransferDestination(contract.address, forceBounce: true)
-            let data = contract.body
+            guard contract.sale.amount > 0 else { throw WalletError.invalidAmount }
+            let destination = try WalletTransferDestination(contract.sale.nftAddress, forceBounce: true)
+            let data = contract.sale.payload
             let body: SendMessageBody = data.isEmpty ? .empty : .rawPayload(boc: data.base64EncodedString())
-            resolved = ResolvedTransferInput(destination: destination, amount: contract.amount, hasLinkAmount: false, body: body, comment: nil, expiration: .engineDefault)
+            resolved = ResolvedTransferInput(destination: destination, amount: contract.sale.amount, hasLinkAmount: false, body: body, comment: nil, expiration: .engineDefault)
         } else {
             resolved = try resolveTransferInput(address: address, amount: amount, comment: comment)
         }
@@ -1746,7 +1757,7 @@ extension WalletContextImpl {
             } else {
                 body = resolved.body
             }
-            let allowsGasless = contract?.gaslessAvailable ?? true
+            let allowsGasless = contract?.sale.gaslessAvailable ?? true
             let feesAreCovered = WalletContext.useWalletTransferApi && allowsGasless
                 && !WalletContext.isSelfTransfer(recipient: resolved.address, walletAddress: info.address)
                 && WalletContext.isGaslessEligible(amount: resolved.amount, gaslessInfo: self.currentState.gaslessInfo.currentValue, minimumAmount: self.transferGaslessMinAmount)
@@ -1997,6 +2008,8 @@ extension WalletContextImpl {
         )
     }
 
+    /// Prepares one signed transfer carrying `messages` in order (`amount` is their total). `gaslessMessages`, when
+    /// given, are the alternative set the internal (gasless) delivery form carries instead of `messages`.
     func prepareGiftContractTransfer(
         collectible: Collectible?,
         messages: [SendMessage],
@@ -2005,21 +2018,17 @@ extension WalletContextImpl {
         allowsGasless: Bool,
         walletAddress: String?,
         operationId: UUID,
-        gaslessAlternative: (messages: [SendMessage], amount: Int64)? = nil
+        gaslessMessages: [SendMessage]? = nil
     ) async throws -> PreparedTransfer {
-        guard let firstMessage = messages.first else { throw WalletError.previewFailed }
+        guard let message = messages.first else {
+            throw WalletError.invalidAmount
+        }
         return try await self.performOperation(.preparingTransfer, operationId: operationId) {
             guard case let .wallet(info) = self.currentState.phase, info.canSign else {
                 throw WalletError.unavailable
             }
             if let walletAddress, !walletEngineAddressesEqual(walletAddress, info.address) {
                 throw WalletError.authorizationCancelled
-            }
-            let gaslessAlternative = gaslessAlternative.flatMap { alternative in
-                if let balance = self.currentState.balance.currentValue, alternative.amount > balance {
-                    return nil as (messages: [SendMessage], amount: Int64)?
-                }
-                return alternative
             }
             let intent = SendIntent(expiration: expiration, messages: messages)
             if allowsGasless {
@@ -2029,8 +2038,10 @@ extension WalletContextImpl {
                 && WalletContext.isGaslessEligible(amount: amount, gaslessInfo: self.currentState.gaslessInfo.currentValue, minimumAmount: self.transferGaslessMinAmount)
             let previewIntent = feesAreCovered ? SendIntent(
                 expiration: expiration,
-                messages: [SendMessage(destination: firstMessage.destination, amount: .exact(nanograms: "0"),
-                                       body: firstMessage.body, bounce: firstMessage.bounce, stateInit: firstMessage.stateInit)]
+                messages: messages.map { message in
+                    SendMessage(destination: message.destination, amount: .exact(nanograms: "0"),
+                                body: message.body, bounce: message.bounce, stateInit: message.stateInit)
+                }
             ) : intent
             let activationGeneration = self.activationGeneration
             let fee: Int64
@@ -2055,9 +2066,9 @@ extension WalletContextImpl {
                 fee = previewFee
                 validUntil = preview.validUntil
             } catch let error as WalletClientError {
-                guard WalletContext.useWalletTransferApi, let gaslessAlternative,
+                guard WalletContext.useWalletTransferApi, let gaslessMessages, !gaslessMessages.isEmpty,
                       case let .exact(unixTimestamp) = expiration,
-                      let gaslessAmount = UInt64(exactly: gaslessAlternative.amount) else { throw error }
+                      let gaslessAmount = walletExactMessagesTotal(gaslessMessages) else { throw error }
                 let available: String
                 switch error {
                 case let .InsufficientBalance(availableNanograms, _),
@@ -2072,8 +2083,7 @@ extension WalletContextImpl {
             }
             try Task.checkCancellation()
             guard !self.isShutdown, self.activationGeneration == activationGeneration else { throw WalletError.unavailable }
-            if let balance = self.currentState.balance.currentValue,
-               !(WalletContext.useWalletTransferApi && gaslessAlternative.map { $0.amount <= balance } == true) {
+            if gaslessMessages == nil, let balance = self.currentState.balance.currentValue {
                 if feesAreCovered {
                     if amount > balance {
                         throw WalletError.insufficientBalance(required: amount)
@@ -2085,20 +2095,20 @@ extension WalletContextImpl {
             }
             let transfer = PreparedTransfer(
                 id: UUID().uuidString.lowercased(),
-                recipient: firstMessage.destination,
+                recipient: message.destination,
                 amount: amount,
                 comment: nil,
                 collectible: collectible,
                 fee: fee,
                 expiresAt: Int32(clamping: validUntil),
-                gaslessAmount: gaslessAlternative?.amount
+                gaslessAmount: gaslessMessages.flatMap(walletExactMessagesTotal).flatMap { Int64(exactly: $0) }
             )
             self.preparedTransfers[transfer.id] = PreparedEngineTransferRecord(
                 walletAddress: info.address,
                 transfer: transfer,
                 request: .send(intent),
                 allowsGasless: allowsGasless,
-                gaslessMessages: gaslessAlternative?.messages
+                gaslessMessages: gaslessMessages
             )
             self.removeExpiredPreparedTransfers()
             return transfer

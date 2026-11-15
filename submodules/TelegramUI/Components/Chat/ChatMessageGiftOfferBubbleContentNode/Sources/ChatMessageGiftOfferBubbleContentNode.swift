@@ -33,10 +33,19 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     private let titleNode: TextNode
     private let subtitleNode: TextNodeWithEntities
     private let giftIcon = ComponentView<Empty>()
+    
+    private let buttonNode: HighlightTrackingButtonNode
+    private let buttonStarsNode: PremiumStarsNode
+    private let buttonTitleNode: TextNode
         
     private var absoluteRect: (CGRect, CGSize)?
     
     private var isPlaying: Bool = false
+    
+    /// An active on-chain offer counts down to its expiry once a second; the status is laid out again on each tick.
+    private var countdownTimer: SwiftSignalKit.Timer?
+    private var countdownExpiresAt: Int32?
+    private var countdownTextColor: UIColor?
     
     override public var disablesClipping: Bool {
         return true
@@ -85,10 +94,38 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
         self.subtitleNode.textNode.isUserInteractionEnabled = false
         self.subtitleNode.textNode.displaysAsynchronously = false
         
+        self.buttonNode = HighlightTrackingButtonNode()
+        self.buttonNode.clipsToBounds = true
+        self.buttonNode.cornerRadius = 17.0
+        self.buttonNode.isHidden = true
+        
+        self.buttonStarsNode = PremiumStarsNode()
+        self.buttonStarsNode.isUserInteractionEnabled = false
+        
+        self.buttonTitleNode = TextNode()
+        self.buttonTitleNode.isUserInteractionEnabled = false
+        self.buttonTitleNode.displaysAsynchronously = false
+        
         super.init()
         
         self.addSubnode(self.titleNode)
         self.addSubnode(self.subtitleNode.textNode)
+        self.addSubnode(self.buttonNode)
+        self.buttonNode.addSubnode(self.buttonStarsNode)
+        self.buttonNode.addSubnode(self.buttonTitleNode)
+        
+        self.buttonNode.highligthedChanged = { [weak self] highlighted in
+            if let self {
+                if highlighted {
+                    self.buttonNode.layer.removeAnimation(forKey: "opacity")
+                    self.buttonNode.alpha = 0.4
+                } else {
+                    self.buttonNode.alpha = 1.0
+                    self.buttonNode.layer.animateAlpha(from: 0.4, to: 1.0, duration: 0.2)
+                }
+            }
+        }
+        self.buttonNode.addTarget(self, action: #selector(self.buttonPressed), forControlEvents: .touchUpInside)
     }
     
     required public init?(coder aDecoder: NSCoder) {
@@ -97,11 +134,56 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     
     deinit {
         self.fetchDisposable?.dispose()
+        self.countdownTimer?.invalidate()
+    }
+    
+    @objc private func buttonPressed() {
+        guard let item = self.item else {
+            return
+        }
+        let _ = item.controllerInteraction.openMessage(item.message, OpenMessageParams(mode: .default))
+    }
+    
+    private static func countdownString(_ value: Int32) -> String {
+        let value = max(0, value)
+        return String(format: "%02d:%02d:%02d", Int(value / 3600), Int((value % 3600) / 60), Int(value % 60))
+    }
+    
+    private static func countdownStatusString(strings: PresentationStrings, delta: Int32, textColor: UIColor) -> NSAttributedString {
+        let string = NSMutableAttributedString()
+        string.append(NSAttributedString(string: strings.Notification_StarGiftOnchainOffer_Status_Expires + "\n", font: Font.regular(13.0), textColor: textColor))
+        string.append(NSAttributedString(string: ChatMessageGiftOfferBubbleContentNode.countdownString(delta), font: Font.with(size: 13.0, weight: .semibold, traits: .monospacedNumbers), textColor: textColor))
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.alignment = .center
+        string.addAttribute(.paragraphStyle, value: paragraphStyle, range: NSRange(location: 0, length: string.length))
+        return string
+    }
+    
+    private func updateCountdown() {
+        guard let item = self.item, let expiresAt = self.countdownExpiresAt, let textColor = self.countdownTextColor else {
+            return
+        }
+        let currentTimestamp = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970)
+        let delta = expiresAt - currentTimestamp
+        if delta <= 0 {
+            self.countdownTimer?.invalidate()
+            self.countdownTimer = nil
+            self.countdownExpiresAt = nil
+            // Lay the card out again: the offer has run out locally, its final state comes with the card's update.
+            item.controllerInteraction.requestMessageUpdate(item.message.id, false, nil)
+            return
+        }
+        let previousFrame = self.titleNode.frame
+        let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
+        let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: ChatMessageGiftOfferBubbleContentNode.countdownStatusString(strings: item.presentationData.strings, delta: delta, textColor: textColor), backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: max(previousFrame.width, 200.0), height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
+        let _ = titleApply()
+        self.titleNode.frame = CGRect(origin: CGPoint(x: floorToScreenPixels(previousFrame.midX - titleLayout.size.width / 2.0), y: previousFrame.minY), size: titleLayout.size)
     }
         
     override public func asyncLayoutContent() -> (_ item: ChatMessageBubbleContentItem, _ layoutConstants: ChatMessageItemLayoutConstants, _ preparePosition: ChatMessageBubblePreparePosition, _ messageSelection: Bool?, _ constrainedSize: CGSize, _ avatarInset: CGFloat) -> (ChatMessageBubbleContentProperties, unboundSize: CGSize?, maxWidth: CGFloat, layout: (CGSize, ChatMessageBubbleContentPosition) -> (CGFloat, (CGFloat) -> (CGSize, (ListViewItemUpdateAnimation, Bool, ListViewItemApply?) -> Void))) {
         let makeTitleLayout = TextNode.asyncLayout(self.titleNode)
         let makeSubtitleLayout = TextNodeWithEntities.asyncLayout(self.subtitleNode)
+        let makeButtonTitleLayout = TextNode.asyncLayout(self.buttonTitleNode)
                             
         return { [weak self] item, layoutConstants, _, _, _, _ in
             let contentProperties = ChatMessageBubbleContentProperties(hidesSimpleAuthorHeader: true, headerSpacing: 0.0, hidesBackground: .always, forceFullCorners: false, forceAlignment: .center)
@@ -118,14 +200,17 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                 }
                 
                 let textColor = serviceMessageColorComponents(theme: item.presentationData.theme.theme, wallpaper: item.presentationData.theme.wallpaper).primaryText
+                let currentTimestamp = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970)
                 
                 let text: String
-                let additionalText: String
+                var additionalText: String = ""
+                var countdownExpiresAt: Int32?
+                var buttonTitle: String?
+                var isSold = false
+                var isOnchainOffer = false
                 
                 var hasActionButtons = false
                 if let action = item.message.media.first(where: { $0 is TelegramMediaAction }) as? TelegramMediaAction, case let .starGiftPurchaseOffer(gift, amount, expireDate, isAccepted, isDeclined) = action.action {
-                    let currentTimestamp = Int32(CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970)
-                    
                     let priceString: String
                     switch amount.currency {
                     case .stars:
@@ -173,12 +258,66 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                     } else {
                         additionalText = item.presentationData.strings.Notification_StarGiftOffer_Status_Expired
                     }
+                } else if let action = item.message.media.first(where: { $0 is TelegramMediaAction }) as? TelegramMediaAction, case let .starGiftOnchainOffer(offer) = action.action {
+                    isOnchainOffer = true
+                    giftSize.width = 220.0
+                    let strings = item.presentationData.strings
+                    let dateTimeFormat = item.presentationData.dateTimeFormat
+                    let priceString = formatTonAmountText(offer.amount, dateTimeFormat: dateTimeFormat, formatString: strings.Currency_Grams)
+                    let giftTitle: String
+                    if case let .unique(gift) = offer.gift {
+                        giftTitle = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: dateTimeFormat))"
+                        uniqueGift = gift
+                    } else {
+                        giftTitle = ""
+                    }
+                    let isBuyer = offer.flags.contains(.buyer)
+                    if isBuyer {
+                        text = strings.Notification_StarGiftOnchainOffer_OfferYou(priceString, giftTitle).string
+                    } else {
+                        let tonUsdRate = StarsSubscriptionConfiguration.with(appConfiguration: item.context.currentAppConfiguration.with { $0 }).tonUsdRate
+                        if tonUsdRate > 0.0 {
+                            let usdString = formatTonUsdValue(offer.amount, rate: tonUsdRate, maxDecimalPositions: 0, dateTimeFormat: dateTimeFormat)
+                            text = strings.Notification_StarGiftOnchainOffer_Offer(priceString, usdString, giftTitle).string
+                        } else {
+                            text = strings.Notification_StarGiftOnchainOffer_OfferNoValue(priceString, giftTitle).string
+                        }
+                    }
+                    
+                    if offer.flags.contains(.accepted) {
+                        if isBuyer {
+                            additionalText = strings.Notification_StarGiftOnchainOffer_Status_Accepted
+                        } else {
+                            isSold = true
+                        }
+                    } else if offer.flags.contains(.settled) {
+                        additionalText = strings.Notification_StarGiftOnchainOffer_Status_Settling
+                        isSold = !isBuyer
+                    } else if offer.flags.contains(.declined) {
+                        additionalText = strings.Notification_StarGiftOnchainOffer_Status_Declined
+                    } else if offer.flags.contains(.cancelled) {
+                        additionalText = strings.Notification_StarGiftOnchainOffer_Status_Withdrawn
+                    } else if offer.flags.contains(.expired) {
+                        additionalText = strings.Notification_StarGiftOnchainOffer_Status_Expired
+                    } else if offer.flags.contains(.cancelling) {
+                        additionalText = strings.Notification_StarGiftOnchainOffer_Status_Cancelling
+                    } else if offer.expiresAt > currentTimestamp {
+                        countdownExpiresAt = offer.expiresAt
+                        buttonTitle = isBuyer ? strings.Notification_StarGiftOnchainOffer_Withdraw : strings.Notification_StarGiftOnchainOffer_Review
+                    } else {
+                        // Past `expires_at` the backend still has to confirm the expiry and the refund on-chain.
+                        additionalText = strings.Notification_StarGiftOnchainOffer_Status_Expired
+                    }
                 } else {
                     text = ""
-                    additionalText = ""
                 }
                 
-                let titleAttributedString = NSMutableAttributedString(attributedString: NSAttributedString(string: additionalText, font: Font.regular(13.0), textColor: textColor, paragraphAlignment: .center))
+                let titleAttributedString: NSAttributedString
+                if let countdownExpiresAt {
+                    titleAttributedString = ChatMessageGiftOfferBubbleContentNode.countdownStatusString(strings: item.presentationData.strings, delta: countdownExpiresAt - currentTimestamp, textColor: textColor)
+                } else {
+                    titleAttributedString = NSAttributedString(string: additionalText, font: Font.regular(13.0), textColor: textColor, paragraphAlignment: .center)
+                }
               
                 let (titleLayout, titleApply) = makeTitleLayout(TextNodeLayoutArguments(attributedString: titleAttributedString, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: CGSize(width: giftSize.width - 32.0, height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
                 
@@ -193,8 +332,24 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                 
                 let textConstrainedSize = CGSize(width: giftSize.width - 32.0, height: CGFloat.greatestFiniteMagnitude)
                 let (subtitleLayout, subtitleApply) = makeSubtitleLayout(TextNodeLayoutArguments(attributedString: attributedText, backgroundColor: nil, maximumNumberOfLines: 0, truncationType: .end, constrainedSize: textConstrainedSize, alignment: .center, cutout: nil, insets: UIEdgeInsets()))
-           
-                giftSize.height = titleLayout.size.height + subtitleLayout.size.height + 162.0
+                
+                let (buttonTitleLayout, buttonTitleApply) = makeButtonTitleLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: buttonTitle ?? "", font: Font.semibold(15.0), textColor: textColor, paragraphAlignment: .center), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: giftSize.width - 32.0, height: CGFloat.greatestFiniteMagnitude), alignment: .center, cutout: nil, insets: UIEdgeInsets()))
+                let buttonSize = CGSize(width: buttonTitleLayout.size.width + 38.0, height: 34.0)
+                
+                if isOnchainOffer {
+                    // Offer text, then the status (separated by a blank line's height), then the action button.
+                    var height: CGFloat = 126.0 + subtitleLayout.size.height
+                    if titleLayout.size.height > 0.0 && !(additionalText.isEmpty && countdownExpiresAt == nil) {
+                        height += 14.0 + titleLayout.size.height
+                    }
+                    if buttonTitle != nil {
+                        height += 12.0 + buttonSize.height
+                    }
+                    height += 16.0
+                    giftSize.height = height
+                } else {
+                    giftSize.height = titleLayout.size.height + subtitleLayout.size.height + 162.0
+                }
                 
                 let backgroundSize = CGSize(width: giftSize.width, height: giftSize.height + 4.0)
                 
@@ -216,13 +371,36 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                                 placeholderColor: item.presentationData.theme.theme.chat.message.freeform.withWallpaper.reactionInactiveBackground,
                                 attemptSynchronous: synchronousLoads
                             ))
-                            
+                            let _ = buttonTitleApply()
                                                         
                             let textFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - subtitleLayout.size.width) / 2.0), y: mediaBackgroundFrame.minY + 126.0), size: subtitleLayout.size)
                             strongSelf.subtitleNode.textNode.frame = textFrame
                             
-                            let titleFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - titleLayout.size.width) / 2.0) , y: textFrame.maxY + 23.0), size: titleLayout.size)
+                            let titleFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - titleLayout.size.width) / 2.0) , y: textFrame.maxY + (isOnchainOffer ? 14.0 : 23.0)), size: titleLayout.size)
                             strongSelf.titleNode.frame = titleFrame
+                            
+                            strongSelf.countdownExpiresAt = countdownExpiresAt
+                            strongSelf.countdownTextColor = textColor
+                            if countdownExpiresAt != nil {
+                                if strongSelf.countdownTimer == nil {
+                                    let timer = SwiftSignalKit.Timer(timeout: 1.0, repeat: true, completion: { [weak strongSelf] in
+                                        strongSelf?.updateCountdown()
+                                    }, queue: Queue.mainQueue())
+                                    strongSelf.countdownTimer = timer
+                                    timer.start()
+                                }
+                            } else if let countdownTimer = strongSelf.countdownTimer {
+                                strongSelf.countdownTimer = nil
+                                countdownTimer.invalidate()
+                            }
+                            
+                            let overlayColor = item.presentationData.theme.theme.overallDarkAppearance ? UIColor(rgb: 0xffffff, alpha: 0.12) : UIColor(rgb: 0x000000, alpha: 0.12)
+                            strongSelf.buttonNode.isHidden = buttonTitle == nil
+                            strongSelf.buttonNode.backgroundColor = overlayColor
+                            let buttonFrame = CGRect(origin: CGPoint(x: mediaBackgroundFrame.minX + floorToScreenPixels((mediaBackgroundFrame.width - buttonSize.width) / 2.0), y: titleFrame.maxY + 12.0), size: buttonSize)
+                            animation.animator.updateFrame(layer: strongSelf.buttonNode.layer, frame: buttonFrame, completion: nil)
+                            strongSelf.buttonStarsNode.frame = CGRect(origin: .zero, size: buttonSize)
+                            strongSelf.buttonTitleNode.frame = CGRect(origin: CGPoint(x: 19.0, y: 8.0), size: buttonTitleLayout.size)
                             
                             if strongSelf.mediaBackgroundContent == nil, let backgroundContent = item.controllerInteraction.presentationContext.backgroundNode?.makeBubbleBackground(for: .free) {
                                 backgroundContent.clipsToBounds = true
@@ -255,6 +433,21 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                             }
                             
                             if let uniqueGift {
+                                var ribbon: GiftItemComponent.Ribbon?
+                                if isOnchainOffer {
+                                    if isSold {
+                                        ribbon = GiftItemComponent.Ribbon(text: item.presentationData.strings.Notification_StarGiftOnchainOffer_Sold, color: .red)
+                                    } else {
+                                        var ribbonColor: GiftItemComponent.Ribbon.Color = .blue
+                                        for attribute in uniqueGift.attributes {
+                                            if case let .backdrop(_, _, innerColor, outerColor, _, _, _) = attribute {
+                                                ribbonColor = .custom(outerColor, innerColor)
+                                                break
+                                            }
+                                        }
+                                        ribbon = GiftItemComponent.Ribbon(text: "#\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: item.presentationData.dateTimeFormat))", font: .monospaced, color: ribbonColor)
+                                    }
+                                }
                                 let iconSize = CGSize(width: 94.0, height: 94.0)
                                 let _ = strongSelf.giftIcon.update(
                                     transition: .immediate,
@@ -264,6 +457,7 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
                                         strings: item.presentationData.strings,
                                         peer: nil,
                                         subject: .uniqueGift(gift: uniqueGift, price: nil),
+                                        ribbon: ribbon,
                                         mode: .thumbnail
                                     )),
                                     environment: {},
@@ -307,7 +501,9 @@ public class ChatMessageGiftOfferBubbleContentNode: ChatMessageBubbleContentNode
     }
     
     override public func tapActionAtPoint(_ point: CGPoint, gesture: TapLongTapOrDoubleTapGesture, isEstimating: Bool) -> ChatMessageBubbleContentTapAction {
-        if self.mediaBackgroundContent?.frame.contains(point) == true {
+        if !self.buttonNode.isHidden && self.buttonNode.frame.contains(point) {
+            return ChatMessageBubbleContentTapAction(content: .ignore)
+        } else if self.mediaBackgroundContent?.frame.contains(point) == true {
             return ChatMessageBubbleContentTapAction(content: .openMessage)
         } else {
             return ChatMessageBubbleContentTapAction(content: .none)

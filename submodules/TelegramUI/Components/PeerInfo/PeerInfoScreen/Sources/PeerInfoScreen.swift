@@ -6811,26 +6811,66 @@ public final class PeerInfoScreenImpl: ViewController, PeerInfoScreen, KeyShortc
             }
             |> distinctUntilChanged
             
-            let accountTabBarAvatarBadge: Signal<Int32, NoError> = combineLatest(notificationsFromAllAccounts, self.accountsAndPeers.get())
-            |> map { notificationsFromAllAccounts, primaryAndOther -> Int32 in
+            // The tab bar is ready once every tab has its image, and with several accounts this tab's image is the
+            // primary account's avatar, which `accountsAndPeers` gives only once every account is open. On a cold
+            // start with several accounts the avatar therefore comes from the primary account alone until then
+            // (`launchPrimaryAccountContext` emits only in that case), and the other accounts' badge shows once they
+            // are open. In every other case both wait for `accountsAndPeers`, as before.
+            let launchAvatarPeer: Signal<(Account, EnginePeer)?, NoError> = context.sharedContext.launchPrimaryAccountContext
+            |> filter { launchPrimary in
+                return launchPrimary?.account.id == context.account.id
+            }
+            |> take(1)
+            |> mapToSignal { _ -> Signal<(Account, EnginePeer)?, NoError> in
+                return context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId))
+                |> map { peer -> (Account, EnginePeer)? in
+                    return peer.flatMap { (context.account, $0) }
+                }
+            }
+            let accountsAndPeers = self.accountsAndPeers.get()
+            let avatarPeerAndOthersBadge: Signal<((Account, EnginePeer)?, Int32?), NoError> = Signal { subscriber in
+                // The launch value is dropped once `accountsAndPeers` has emitted; both are checked and sent under one
+                // lock, so a late launch value cannot follow the accounts' one.
+                let hasAccountsAndPeers = Atomic<Bool>(value: false)
+                let disposables = DisposableSet()
+                disposables.add(launchAvatarPeer.start(next: { value in
+                    hasAccountsAndPeers.with { hasAccountsAndPeers in
+                        if !hasAccountsAndPeers {
+                            subscriber.putNext((value, nil))
+                        }
+                    }
+                }))
+                disposables.add(accountsAndPeers.start(next: { primaryAndOther in
+                    let (primary, other) = primaryAndOther
+                    var avatarPeer: (Account, EnginePeer)?
+                    var othersBadge: Int32 = 0
+                    if let primary, !other.isEmpty {
+                        avatarPeer = (primary.0.account, primary.1)
+                        othersBadge = other.reduce(into: 0, { (result, next) in
+                            result += next.2
+                        })
+                    }
+                    let _ = hasAccountsAndPeers.modify { _ in
+                        subscriber.putNext((avatarPeer, othersBadge))
+                        return true
+                    }
+                }))
+                return disposables
+            }
+            
+            let accountTabBarAvatarBadge: Signal<Int32, NoError> = combineLatest(notificationsFromAllAccounts, avatarPeerAndOthersBadge)
+            |> map { notificationsFromAllAccounts, avatarPeerAndOthersBadge -> Int32 in
                 if !notificationsFromAllAccounts {
                     return 0
                 }
-                let (primary, other) = primaryAndOther
-                if let _ = primary, !other.isEmpty {
-                    return other.reduce(into: 0, { (result, next) in
-                        result += next.2
-                    })
-                } else {
-                    return 0
-                }
+                return avatarPeerAndOthersBadge.1 ?? 0
             }
             |> distinctUntilChanged
             
-            let accountTabBarAvatar: Signal<(UIImage, UIImage)?, NoError> = combineLatest(self.accountsAndPeers.get(), context.sharedContext.presentationData)
-            |> map { primaryAndOther, presentationData -> (Account, EnginePeer, PresentationTheme)? in
-                if let primary = primaryAndOther.0, !primaryAndOther.1.isEmpty {
-                    return (primary.0.account, primary.1, presentationData.theme)
+            let accountTabBarAvatar: Signal<(UIImage, UIImage)?, NoError> = combineLatest(avatarPeerAndOthersBadge, context.sharedContext.presentationData)
+            |> map { avatarPeerAndOthersBadge, presentationData -> (Account, EnginePeer, PresentationTheme)? in
+                if let (account, peer) = avatarPeerAndOthersBadge.0 {
+                    return (account, peer, presentationData.theme)
                 } else {
                     return nil
                 }

@@ -27,6 +27,9 @@ import PresentationDataUtils
 import BalanceNeededScreen
 import GlassBarButtonComponent
 import GlassBackgroundComponent
+import WalletContext
+import PlainButtonComponent
+import PeerWalletScreen
 
 private let amountTag = GenericComponentViewTag()
 
@@ -235,6 +238,18 @@ private final class SheetContent: CombinedComponent {
                         amountLabel = "~\(formatTonUsdValue(amount.value, divide: false, rate: usdRate, dateTimeFormat: environment.dateTimeFormat))"
                     }
                 }
+            case let .starGiftOnchainOffer(gift, _):
+                titleString = environment.strings.Gift_Offer_Title
+                amountTitle = environment.strings.Gift_Offer_PriceSectionTon
+                amountPlaceholder = environment.strings.Gift_Offer_PricePlaceholder
+                // The gift's own floor (`offer_min_amount`) when the server sets one, never below the general minimum.
+                minAmount = StarsAmount(value: max(starGiftOnchainOfferMinAmount, gift.minOfferNanotons ?? 0), nanos: 0)
+                maxAmount = StarsAmount(value: starGiftOnchainOfferMaxAmount, nanos: 0)
+                
+                if let tonUsdRate = withdrawConfiguration.tonUsdRate, let amount = state.amount, amount > StarsAmount.zero {
+                    let usdRate = Double(tonUsdRate) / 1000.0 / 1000000.0
+                    amountLabel = formatTonUsdValue(amount.value, divide: false, rate: usdRate, dateTimeFormat: environment.dateTimeFormat)
+                }
             }
             
             let title = title.update(
@@ -263,6 +278,9 @@ private final class SheetContent: CombinedComponent {
             case let .withdraw(starsState, _):
                 currentBalance = starsState.balances.availableBalance.amount
                 displayBalance = true
+            case .starGiftOnchainOffer:
+                // The built-in wallet's balance shows as a glass button above the sheet instead.
+                break
             default:
                 break
             }
@@ -391,6 +409,11 @@ private final class SheetContent: CombinedComponent {
             if state.cachedChevronImage == nil || state.cachedChevronImage?.1 !== environment.theme {
                 state.cachedChevronImage = (generateTintedImage(image: UIImage(bundleImageName: "Contact List/SubtitleArrow"), color: environment.theme.list.itemAccentColor)!, environment.theme)
             }
+            var hasInsufficientWalletFunds = false
+            if case .starGiftOnchainOffer = component.mode, let walletBalance = state.walletBalance, let amount = state.amount, amount > walletBalance {
+                hasInsufficientWalletFunds = true
+            }
+            
             let amountFooter: AnyComponent<Empty>?
             switch component.mode {
             case .paidMedia:
@@ -520,6 +543,43 @@ private final class SheetContent: CombinedComponent {
                     text: .plain(amountInfoString),
                     maximumNumberOfLines: 0
                 ))
+            case let .starGiftOnchainOffer(uniqueGift, _):
+                if hasInsufficientWalletFunds {
+                    let footerString = NSMutableAttributedString()
+                    footerString.append(NSAttributedString(string: environment.strings.Gift_OnchainOffer_InsufficientFunds + " ", font: amountFont, textColor: theme.list.itemDestructiveColor))
+                    let linkString = NSMutableAttributedString(string: environment.strings.Gift_OnchainOffer_DepositFunds, font: amountFont, textColor: theme.list.itemAccentColor)
+                    linkString.addAttribute(NSAttributedString.Key(rawValue: TelegramTextAttributes.URL), value: "deposit", range: NSRange(location: 0, length: linkString.length))
+                    if let range = linkString.string.range(of: ">"), let chevronImage = state.cachedChevronImage?.0 {
+                        linkString.addAttribute(.attachment, value: chevronImage, range: NSRange(range, in: linkString.string))
+                    }
+                    footerString.append(linkString)
+                    amountFooter = AnyComponent(MultilineTextComponent(
+                        text: .plain(footerString),
+                        maximumNumberOfLines: 0,
+                        highlightColor: environment.theme.list.itemAccentColor.withAlphaComponent(0.1),
+                        highlightInset: UIEdgeInsets(top: 0.0, left: 0.0, bottom: 0.0, right: -8.0),
+                        highlightAction: { attributes in
+                            if let _ = attributes[NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)] {
+                                return NSAttributedString.Key(rawValue: TelegramTextAttributes.URL)
+                            } else {
+                                return nil
+                            }
+                        },
+                        tapAction: { _, _ in
+                            if let controller = controller() as? StarsWithdrawScreen, let navigationController = controller.navigationController as? NavigationController {
+                                controller.view.endEditing(true)
+                                navigationController.pushViewController(component.context.sharedContext.makeWalletScreen(context: component.context, opensCollectibles: false), animated: true)
+                            }
+                        }
+                    ))
+                } else {
+                    let giftTitle = "\(uniqueGift.title) #\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: environment.dateTimeFormat))"
+                    let amountInfoString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Gift_OnchainOffer_PriceDescription(giftTitle).string, attributes: amountMarkdownAttributes, textAlignment: .natural))
+                    amountFooter = AnyComponent(MultilineTextComponent(
+                        text: .plain(amountInfoString),
+                        maximumNumberOfLines: 0
+                    ))
+                }
             default:
                 amountFooter = nil
             }
@@ -756,17 +816,20 @@ private final class SheetContent: CombinedComponent {
                     .cornerRadius(10.0)
                 )
                 contentSize.height += timestampSection.size.height
-            } else if case let .starGiftOffer(peer, _, _) = component.mode {
+            } else if isStarGiftOfferMode(component.mode) {
                 contentSize.height += 24.0
                 
-                let peerName = peer.compactDisplayTitle
-                
                 let footerString: String
-                switch state.currency {
-                case .stars:
-                    footerString = environment.strings.Gift_Offer_DurationDescriptionStars(peerName).string
-                case .ton:
-                    footerString = environment.strings.Gift_Offer_DurationDescriptionTon(peerName).string
+                if case let .starGiftOffer(peer, _, _) = component.mode {
+                    let peerName = peer.compactDisplayTitle
+                    switch state.currency {
+                    case .stars:
+                        footerString = environment.strings.Gift_Offer_DurationDescriptionStars(peerName).string
+                    case .ton:
+                        footerString = environment.strings.Gift_Offer_DurationDescriptionTon(peerName).string
+                    }
+                } else {
+                    footerString = environment.strings.Gift_OnchainOffer_DurationDescription
                 }
                 
                 let periodFooterString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(footerString, attributes: amountMarkdownAttributes, textAlignment: .natural))
@@ -876,6 +939,12 @@ private final class SheetContent: CombinedComponent {
                 case .admin:
                     buttonString = environment.strings.Chat_PostSuggestion_Suggest_UpdateButton
                 }
+            } else if case .starGiftOnchainOffer = component.mode {
+                if let amount = state.amount, amount > StarsAmount.zero {
+                    buttonString = "\(environment.strings.Gift_Offer_Offer)  $ \(formatTonAmountText(amount.value, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: nil))"
+                } else {
+                    buttonString = environment.strings.Gift_Offer_Offer
+                }
             } else if case  .starGiftOffer = component.mode {
                 if let amount = state.amount {
                     let currencySymbol: String
@@ -929,6 +998,9 @@ private final class SheetContent: CombinedComponent {
                 }
             } else if case .suggestedPost = context.component.mode {
                 isButtonEnabled = true
+            }
+            if hasInsufficientWalletFunds {
+                isButtonEnabled = false
             }
             
             let buttonInsets = ContainerViewLayout.concentricInsets(bottomInset: environment.safeInsets.bottom, innerDiameter: 52.0, sideInset: 30.0)
@@ -1021,6 +1093,8 @@ private final class SheetContent: CombinedComponent {
                                     completion(CurrencyAmount(amount: amount, currency: state.currency), state.timestamp)
                                 case let .starGiftOffer(_, _, completion):
                                     completion(CurrencyAmount(amount: amount, currency: state.currency), state.duration)
+                                case let .starGiftOnchainOffer(_, completion):
+                                    completion(amount.value, state.duration)
                                 }
                                 
                                 if dismiss {
@@ -1120,6 +1194,8 @@ private final class SheetContent: CombinedComponent {
         private var starsStateDisposable: Disposable?
         fileprivate var tonBalance: StarsAmount?
         private var tonStateDisposable: Disposable?
+        fileprivate var walletBalance: StarsAmount?
+        private var walletStateDisposable: Disposable?
         
         var cachedStarImage: (UIImage, PresentationTheme)?
         var cachedTonImage: (UIImage, PresentationTheme)?
@@ -1153,6 +1229,9 @@ private final class SheetContent: CombinedComponent {
                 self.timestamp = initialTimestamp
             case .starGiftOffer:
                 amount = nil
+            case .starGiftOnchainOffer:
+                amount = nil
+                currency = .ton
             }
             
             self.currency = currency
@@ -1193,6 +1272,22 @@ private final class SheetContent: CombinedComponent {
                         }
                     })
                 }
+            }
+            
+            if case .starGiftOnchainOffer = self.mode, let walletContext = component.context.walletContext {
+                self.walletBalance = walletContext.stateValue.balance.currentValue.flatMap { StarsAmount(value: $0, nanos: 0) }
+                self.walletStateDisposable = (walletContext.state
+                |> map { state -> Int64? in
+                    return state.balance.currentValue
+                }
+                |> distinctUntilChanged
+                |> deliverOnMainQueue).startStrict(next: { [weak self] balance in
+                    guard let self else {
+                        return
+                    }
+                    self.walletBalance = balance.flatMap { StarsAmount(value: $0, nanos: 0) }
+                    self.updated()
+                })
             }
             
             if case let .starGiftResell(giftToMatch, update, _) = self.mode {
@@ -1243,6 +1338,7 @@ private final class SheetContent: CombinedComponent {
         deinit {
             self.starsStateDisposable?.dispose()
             self.tonStateDisposable?.dispose()
+            self.walletStateDisposable?.dispose()
         }
     }
     
@@ -1268,6 +1364,40 @@ private final class StarsWithdrawSheetComponent: CombinedComponent {
     static func ==(lhs: StarsWithdrawSheetComponent, rhs: StarsWithdrawSheetComponent) -> Bool {
         return true
     }
+    
+    final class State: ComponentState {
+        /// The built-in wallet's balance, shown above the sheet for an on-chain offer (paid from that wallet).
+        fileprivate private(set) var walletBalance: Int64?
+        private var walletStateDisposable: Disposable?
+        
+        init(context: AccountContext, mode: StarsWithdrawScreen.Mode) {
+            super.init()
+            
+            if case .starGiftOnchainOffer = mode, let walletContext = context.walletContext {
+                self.walletBalance = walletContext.stateValue.balance.currentValue
+                self.walletStateDisposable = (walletContext.state
+                |> map { state -> Int64? in
+                    return state.balance.currentValue
+                }
+                |> distinctUntilChanged
+                |> deliverOnMainQueue).startStrict(next: { [weak self] balance in
+                    guard let self else {
+                        return
+                    }
+                    self.walletBalance = balance
+                    self.updated(transition: .immediate)
+                })
+            }
+        }
+        
+        deinit {
+            self.walletStateDisposable?.dispose()
+        }
+    }
+    
+    func makeState() -> State {
+        return State(context: self.context, mode: self.mode)
+    }
         
     static var body: Body {
         let sheet = Child(SheetComponent<(EnvironmentType)>.self)
@@ -1279,6 +1409,19 @@ private final class StarsWithdrawSheetComponent: CombinedComponent {
             let environment = context.environment[EnvironmentType.self]
             
             let controller = environment.controller
+            
+            var headerContent: AnyComponent<Empty>?
+            if case .starGiftOnchainOffer = context.component.mode, let walletBalance = context.state.walletBalance {
+                headerContent = AnyComponent(WalletBalanceHeaderButtonComponent(
+                    theme: environment.theme,
+                    strings: environment.strings,
+                    dateTimeFormat: environment.dateTimeFormat,
+                    balance: walletBalance,
+                    action: { sourceView in
+                        (controller() as? StarsWithdrawScreen)?.openWallet(sourceView: sourceView)
+                    }
+                ))
+            }
             
             let sheet = sheet.update(
                 component: SheetComponent<EnvironmentType>(
@@ -1296,6 +1439,7 @@ private final class StarsWithdrawSheetComponent: CombinedComponent {
                             })
                         }
                     )),
+                    headerContent: headerContent,
                     style: .glass,
                     backgroundColor: .color(environment.theme.list.modalBlocksBackgroundColor),
                     followContentSizeChanges: false,
@@ -1382,6 +1526,8 @@ public final class StarsWithdrawScreen: ViewControllerComponentContainer {
         case paidMessages(current: Int64, minValue: Int64, fractionAfterCommission: Int, kind: StarsWithdrawalScreenSubject.PaidMessageKind, completion: (Int64) -> Void)
         case suggestedPost(mode: SuggestedPostMode, price: CurrencyAmount, timestamp: Int32?, completion: (CurrencyAmount, Int32?) -> Void)
         case starGiftOffer(peer: EnginePeer, gift: StarGift.UniqueGift, completion: (CurrencyAmount, Int32) -> Void)
+        /// A direct on-chain offer from the built-in wallet: the amount (nanotons) and the duration (seconds).
+        case starGiftOnchainOffer(gift: StarGift.UniqueGift, completion: (Int64, Int32) -> Void)
     }
     
     private let context: AccountContext
@@ -1425,6 +1571,24 @@ public final class StarsWithdrawScreen: ViewControllerComponentContainer {
         }
     }
     
+    /// Opens the user's wallet card out of the balance button above the sheet, as the profile's balance does.
+    fileprivate func openWallet(sourceView: UIView?) {
+        let context = self.context
+        let _ = (combineLatest(
+            context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId)),
+            context.engine.wallet.card() |> take(1)
+        )
+        |> deliverOnMainQueue).startStandalone(next: { [weak self, weak sourceView] peer, card in
+            guard let self, let peer else {
+                return
+            }
+            let screen = PeerWalletScreen(context: context, peer: peer, card: card, sourceView: sourceView, sendMoney: { peerWalletScreen in
+                peerWalletScreen.openScreen(context.sharedContext.makeWalletScreen(context: context))
+            })
+            self.push(screen)
+        })
+    }
+    
     func presentMinAmountTooltip(_ minAmount: Int64, currency: CurrencyAmount.Currency) {
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
         var text = presentationData.strings.Stars_Withdraw_Withdraw_ErrorMinimum(presentationData.strings.Stars_Withdraw_Withdraw_ErrorMinimum_Stars(Int32(clamping: minAmount))).string
@@ -1453,6 +1617,9 @@ public final class StarsWithdrawScreen: ViewControllerComponentContainer {
             case .ton:
                 break
             }
+        } else if case .starGiftOnchainOffer = self.mode {
+            let amountString = formatTonAmountText(minAmount, dateTimeFormat: presentationData.dateTimeFormat, formatString: presentationData.strings.Currency_Grams)
+            text = presentationData.strings.Gift_OnchainOffer_MinAmountToast(amountString).string
         } else if case .starGiftOffer = self.mode {
             switch currency {
             case .stars:
@@ -2768,4 +2935,151 @@ private func starGiftResellRequiresTon(_ mode: StarsWithdrawScreen.Mode) -> Bool
         return true
     }
     return false
+}
+
+/// The bounds of a direct on-chain gift offer, in nanotons (1 to 1,000,000 Gram).
+private let starGiftOnchainOfferMinAmount: Int64 = 1_000_000_000
+private let starGiftOnchainOfferMaxAmount: Int64 = 1_000_000 * 1_000_000_000
+
+private func isStarGiftOfferMode(_ mode: StarsWithdrawScreen.Mode) -> Bool {
+    switch mode {
+    case .starGiftOffer, .starGiftOnchainOffer:
+        return true
+    default:
+        return false
+    }
+}
+
+/// The built-in wallet's balance on a glass button above the sheet ("Balance: 💎 1,434.45 >"), laid out as the profile's.
+private final class WalletBalanceHeaderButtonComponent: Component {
+    let theme: PresentationTheme
+    let strings: PresentationStrings
+    let dateTimeFormat: PresentationDateTimeFormat
+    let balance: Int64
+    let action: (UIView?) -> Void
+    
+    init(theme: PresentationTheme, strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat, balance: Int64, action: @escaping (UIView?) -> Void) {
+        self.theme = theme
+        self.strings = strings
+        self.dateTimeFormat = dateTimeFormat
+        self.balance = balance
+        self.action = action
+    }
+    
+    static func ==(lhs: WalletBalanceHeaderButtonComponent, rhs: WalletBalanceHeaderButtonComponent) -> Bool {
+        if lhs.theme !== rhs.theme {
+            return false
+        }
+        if lhs.strings !== rhs.strings {
+            return false
+        }
+        if lhs.dateTimeFormat != rhs.dateTimeFormat {
+            return false
+        }
+        if lhs.balance != rhs.balance {
+            return false
+        }
+        return true
+    }
+    
+    final class View: UIView {
+        private let button = ComponentView<Empty>()
+        private var component: WalletBalanceHeaderButtonComponent?
+        
+        func update(component: WalletBalanceHeaderButtonComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            self.component = component
+            
+            let primaryColor = component.theme.list.itemPrimaryTextColor
+            let formattedBalance = formatTonAmountText(component.balance, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: 2)
+            let title = component.strings.Wallet_Send_Balance("").string.trimmingCharacters(in: .whitespacesAndNewlines)
+            let amountText = tonAmountAttributedString(formattedBalance, integralFont: Font.semibold(12.0), fractionalFont: Font.semibold(9.0), color: primaryColor, decimalSeparator: component.dateTimeFormat.decimalSeparator)
+            
+            let size = self.button.update(
+                transition: transition,
+                component: AnyComponent(PlainButtonComponent(
+                    content: AnyComponent(HStack([
+                        AnyComponentWithIdentity(id: "title", component: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(string: title, font: Font.regular(12.0), textColor: primaryColor))
+                        ))),
+                        AnyComponentWithIdentity(id: "icon", component: AnyComponent(ZStack([
+                            AnyComponentWithIdentity(id: "base", component: AnyComponent(BundleIconComponent(name: "Wallet/TopGram", tintColor: component.theme.list.itemAccentColor, maxSize: CGSize(width: 14.0, height: 14.0)))),
+                            AnyComponentWithIdentity(id: "star", component: AnyComponent(BundleIconComponent(name: "Wallet/TransactionGramHighlight", tintColor: .white, maxSize: CGSize(width: 14.0, height: 14.0))))
+                        ]))),
+                        AnyComponentWithIdentity(id: "amount", component: AnyComponent(MultilineTextComponent(text: .plain(amountText)))),
+                        AnyComponentWithIdentity(id: "arrow", component: AnyComponent(BundleIconComponent(name: "Item List/InlineTextRightArrow", tintColor: component.theme.list.itemSecondaryTextColor)))
+                    ], spacing: 4.0)),
+                    background: AnyComponent(GlassFillBackgroundComponent(isDark: component.theme.overallDarkAppearance)),
+                    minSize: CGSize(width: 0.0, height: 20.0),
+                    contentInsets: UIEdgeInsets(top: 1.0, left: 8.0, bottom: 1.0, right: 8.0),
+                    action: { [weak self] in
+                        guard let self, let component = self.component else {
+                            return
+                        }
+                        component.action(self.button.view)
+                    }
+                )),
+                environment: {},
+                containerSize: availableSize
+            )
+            if let buttonView = self.button.view {
+                if buttonView.superview == nil {
+                    self.addSubview(buttonView)
+                }
+                buttonView.isAccessibilityElement = true
+                buttonView.accessibilityLabel = component.strings.Wallet_Send_Balance(formattedBalance).string
+                buttonView.accessibilityTraits = .button
+                transition.setFrame(view: buttonView, frame: CGRect(origin: .zero, size: size))
+            }
+            return size
+        }
+    }
+    
+    func makeView() -> View {
+        return View(frame: CGRect())
+    }
+    
+    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+        return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
+    }
+}
+
+/// A glass capsule filling whatever size it is given.
+private final class GlassFillBackgroundComponent: Component {
+    let isDark: Bool
+    
+    init(isDark: Bool) {
+        self.isDark = isDark
+    }
+    
+    static func ==(lhs: GlassFillBackgroundComponent, rhs: GlassFillBackgroundComponent) -> Bool {
+        return lhs.isDark == rhs.isDark
+    }
+    
+    final class View: UIView {
+        private let backgroundView = GlassBackgroundView()
+        
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            self.backgroundView.isUserInteractionEnabled = false
+            self.addSubview(self.backgroundView)
+        }
+        
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) has not been implemented")
+        }
+        
+        func update(component: GlassFillBackgroundComponent, availableSize: CGSize, transition: ComponentTransition) -> CGSize {
+            self.backgroundView.update(size: availableSize, cornerRadius: availableSize.height * 0.5, isDark: component.isDark, tintColor: .init(kind: .panel), transition: transition)
+            transition.setFrame(view: self.backgroundView, frame: CGRect(origin: .zero, size: availableSize))
+            return availableSize
+        }
+    }
+    
+    func makeView() -> View {
+        return View(frame: CGRect())
+    }
+    
+    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+        return view.update(component: self, availableSize: availableSize, transition: transition)
+    }
 }

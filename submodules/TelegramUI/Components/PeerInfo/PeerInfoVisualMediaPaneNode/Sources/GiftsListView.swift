@@ -555,7 +555,6 @@ final class GiftsListView: UIView {
                 var ribbonText: String?
                 var ribbonColor: GiftItemComponent.Ribbon.Color = .blue
                 var ribbonFont: GiftItemComponent.Ribbon.Font = .generic
-                var ribbonOutline: UIColor?
                 
                 let peer: GiftItemComponent.Peer?
                 let subject: GiftItemComponent.Subject
@@ -578,13 +577,13 @@ final class GiftsListView: UIView {
                     } else {
                         peer = nil
                     }
-                    resellAmount = gift.resellAmounts?.first(where: { $0.currency == .stars })
+                    // An on-chain listing sent from here carries only its TON price until the server reports the lot.
+                    resellAmount = gift.resellAmounts?.first(where: { $0.currency == .stars }) ?? gift.resellAmounts?.first(where: { $0.currency == .ton })
                     
                     if !(gift.resellAmounts ?? []).isEmpty {
                         ribbonText = params.presentationData.strings.PeerInfo_Gifts_Sale
                         ribbonFont = .larger
                         ribbonColor = .green
-                        ribbonOutline = self.pageColor ?? params.presentationData.theme.list.blocksBackgroundColor
                     } else {
                         ribbonFont = .monospaced
                         ribbonText = "#\(gift.number)"
@@ -619,8 +618,9 @@ final class GiftsListView: UIView {
                             strings: params.presentationData.strings,
                             peer: peer,
                             subject: subject,
-                            ribbon: ribbonText.flatMap { GiftItemComponent.Ribbon(text: $0, font: ribbonFont, color: ribbonColor, outline: ribbonOutline) },
+                            ribbon: ribbonText.flatMap { GiftItemComponent.Ribbon(text: $0, font: ribbonFont, color: ribbonColor) },
                             resellPrice: resellAmount?.amount.value,
+                            resellPriceCurrency: resellAmount?.currency ?? .stars,
                             isHidden: !product.savedToProfile,
                             isSelected: self.selectedItemIds.contains(itemReferenceId),
                             isPinned: !self.canSelect && product.pinnedToTop,
@@ -731,6 +731,9 @@ final class GiftsListView: UIView {
                                                 return .never()
                                             }
                                             return self.profileGifts.updateStarGiftResellPrice(reference: reference, price: price)
+                                        },
+                                        updateGiftLocally: { [weak self] reference, gift in
+                                            self?.profileGifts.updateUniqueGiftLocally(reference: reference, gift: gift)
                                         },
                                         togglePinnedToTop: { [weak self] reference, pinnedToTop in
                                             guard let self else {

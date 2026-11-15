@@ -817,6 +817,13 @@ private final class WalletScreenComponent: Component {
         private var walletStateDisposable: Disposable?
         private var suppressedCollectibleAddresses = Set<String>()
         private var suppressedCollectiblesWalletAddress: String?
+        /// The account's gifts listed for TON on-chain: the market contract holds them, so the wallet's own
+        /// collectibles miss them; they are shown first in Collectibles.
+        private var onSaleGiftsContext: ProfileGiftsContext?
+        private weak var onSaleGiftsAccountContext: AccountContext?
+        private let onSaleGiftsDisposable = MetaDisposable()
+        private var onSaleGifts: [ProfileGiftsContext.State.StarGift] = []
+        private var onSaleGiftsCollectiblesGeneration: UInt64?
         private let loadMoreDisposable = MetaDisposable()
         private var nextLoadMoreRequestId: Int = 0
         private var loadMoreRequestId: Int?
@@ -997,6 +1004,7 @@ private final class WalletScreenComponent: Component {
             self.signingAccessDisposable.dispose()
             self.tonConnectAccessDisposable.dispose()
             self.peerAddressDisposable.dispose()
+            self.onSaleGiftsDisposable.dispose()
         }
 
         func refreshTwoStepAuth() {
@@ -2807,8 +2815,89 @@ private final class WalletScreenComponent: Component {
             ))
         }
 
+        private func updateOnSaleGiftsContext(context: AccountContext) {
+            guard self.onSaleGiftsAccountContext !== context || self.onSaleGiftsContext == nil else {
+                return
+            }
+            self.onSaleGiftsAccountContext = context
+            self.onSaleGifts = []
+            let giftsContext = ProfileGiftsContext(account: context.account, peerId: context.account.peerId, filter: ProfileGiftsContext.Filters.All.union(.onTonSale), limit: 100)
+            self.onSaleGiftsContext = giftsContext
+            self.onSaleGiftsDisposable.set((giftsContext.state
+            |> deliverOnMainQueue).start(next: { [weak self, weak giftsContext] state in
+                guard let self, let giftsContext, self.onSaleGiftsContext === giftsContext else {
+                    return
+                }
+                if case .loading = state.dataState, state.filteredGifts.isEmpty, !self.onSaleGifts.isEmpty {
+                    // The first load starts empty: keep the previous gifts until its first page arrives.
+                    return
+                }
+                // `gifts` is the unfiltered list; a filtered context's results are `filteredGifts`.
+                let gifts = state.filteredGifts.filter { gift in
+                    if case .unique = gift.gift {
+                        return true
+                    }
+                    return false
+                }
+                if case .ready(true, _) = state.dataState {
+                    giftsContext.loadMore()
+                }
+                if gifts != self.onSaleGifts {
+                    self.onSaleGifts = gifts
+                    if !self.isUpdating {
+                        self.componentState?.updated(transition: .easeInOut(duration: 0.25))
+                    }
+                }
+            }))
+        }
+
+        private static func onSaleCollectibleAddress(_ gift: StarGift.UniqueGift) -> String {
+            return gift.giftAddress ?? "telegram-gift:\(gift.slug)"
+        }
+
+        private func onSaleCollectibles(strings: PresentationStrings, dateTimeFormat: PresentationDateTimeFormat) -> [WalletContext.Collectible] {
+            var result: [WalletContext.Collectible] = []
+            var seen = Set<String>()
+            for gift in self.onSaleGifts {
+                guard case let .unique(uniqueGift) = gift.gift else {
+                    continue
+                }
+                let address = Self.onSaleCollectibleAddress(uniqueGift)
+                guard seen.insert(address).inserted else {
+                    continue
+                }
+                let name = "\(uniqueGift.title) #\(uniqueGift.number)"
+                var subtitle = name
+                if let price = uniqueGift.resellAmounts?.first(where: { $0.currency == .ton }), price.amount.value > 0 {
+                    subtitle = strings.Gift_View_OnSale(formatTonAmountText(price.amount.value, dateTimeFormat: dateTimeFormat, maxDecimalPositions: 2, formatString: strings.Currency_Grams)).string
+                }
+                result.append(WalletContext.Collectible(
+                    address: address,
+                    name: name,
+                    subtitle: subtitle,
+                    kind: .gift,
+                    giftSlug: uniqueGift.slug,
+                    nft: WalletNftItem(collectionAddress: nil, address: address, ownerAddress: "", index: "\(uniqueGift.number)", name: name, description: nil, image: nil, imageSmall: nil, contentUrl: nil, lottie: nil, attributes: nil, extra: nil, gift: uniqueGift)
+                ))
+            }
+            return result
+        }
+
         private func openCollectible(_ collectible: WalletContext.Collectible) {
             guard let component = self.component, let controller = self.environment?.controller() else {
+                return
+            }
+            if let profileGift = self.onSaleGifts.first(where: { gift in
+                if case let .unique(uniqueGift) = gift.gift {
+                    return Self.onSaleCollectibleAddress(uniqueGift) == collectible.address
+                }
+                return false
+            }) {
+                // A listed gift is managed from its gift page (reprice, unlist), not as a wallet NFT.
+                let giftsContext = self.onSaleGiftsContext
+                controller.push(component.context.sharedContext.makeGiftViewScreen(context: component.context, profileGift: profileGift, profileGiftsContext: giftsContext, dismissed: { [weak giftsContext] in
+                    giftsContext?.reload()
+                }))
                 return
             }
             let walletContext = component.walletContext
@@ -3198,6 +3287,7 @@ private final class WalletScreenComponent: Component {
             self.component = component
             self.environment = environment
             self.componentState = state
+            self.updateOnSaleGiftsContext(context: component.context)
             let previousContentOffset = self.scrollView.contentOffset
             let clippingFrame = CGRect(origin: .zero, size: availableSize)
             ComponentTransition.immediate.setFrame(view: self.cardBalanceClippingView, frame: clippingFrame)
@@ -3247,6 +3337,12 @@ private final class WalletScreenComponent: Component {
                     }
                     self.updateSuppressedCollectibles(walletState)
                     self.observePendingTransfers(walletState)
+                    if self.onSaleGiftsCollectiblesGeneration != walletState.collectibles.generation {
+                        if self.onSaleGiftsCollectiblesGeneration != nil {
+                            self.onSaleGiftsContext?.reload()
+                        }
+                        self.onSaleGiftsCollectiblesGeneration = walletState.collectibles.generation
+                    }
                     let newCardError = walletState.cardStickerSaveError != self.walletState?.cardStickerSaveError
                     self.walletState = walletState
                     if newCardError, let error = walletState.cardStickerSaveError { self.presentCardSaveError(error) }
@@ -3343,8 +3439,18 @@ private final class WalletScreenComponent: Component {
             let transactions = (self.walletState?.transactions.items ?? []).filter {
                 $0.isVisibleInWalletHistory && $0.kind != .deployContract
             }
-            let collectibles = (self.walletState?.collectibles.items ?? []).filter {
-                !self.suppressedCollectibleAddresses.contains($0.address)
+            var isWalletPhase = false
+            if case .wallet? = self.walletState?.phase {
+                isWalletPhase = true
+            }
+            let onSaleCollectibles = isWalletPhase ? self.onSaleCollectibles(strings: environment.strings, dateTimeFormat: environment.dateTimeFormat) : []
+            let listedAddresses = Set(onSaleCollectibles.map(\.address))
+            var listedPrices: [String: Int64] = [:]
+            for collectible in onSaleCollectibles {
+                listedPrices[collectible.address] = collectible.nft?.gift?.resellAmounts?.first(where: { $0.currency == .ton })?.amount.value ?? 0
+            }
+            let collectibles = onSaleCollectibles + (self.walletState?.collectibles.items ?? []).filter {
+                !self.suppressedCollectibleAddresses.contains($0.address) && !listedAddresses.contains($0.address)
             }
             if self.pendingCollectiblesSection && !collectibles.isEmpty {
                 self.pendingCollectiblesSection = false
@@ -3632,6 +3738,7 @@ private final class WalletScreenComponent: Component {
                     context: component.context,
                     theme: environment.theme,
                     items: collectibles,
+                    listedPrices: listedPrices,
                     width: cardWidth,
                     visibleBounds: self.collectiblesVisibleBounds(for: collectiblesFrame, viewportSize: availableSize),
                     transition: .immediate,
@@ -3732,6 +3839,7 @@ private final class WalletScreenComponent: Component {
                     context: component.context,
                     theme: environment.theme,
                     items: collectibles,
+                    listedPrices: listedPrices,
                     width: cardWidth,
                     visibleBounds: self.collectiblesVisibleBounds(for: collectiblesFrame, viewportSize: availableSize),
                     transition: gridTransition,

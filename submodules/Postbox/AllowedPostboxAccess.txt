@@ -96,7 +96,6 @@ submodules/SettingsUI/Sources/ReactionNotificationSettingsController.swift
 submodules/SettingsUI/Sources/Search/SettingsSearchableItems.swift
 submodules/SettingsUI/Sources/Text Size/TextSizeSelectionController.swift
 submodules/SettingsUI/Sources/ThemePickerGridItem.swift
-submodules/SettingsUI/Sources/Themes/ThemePreviewControllerNode.swift
 submodules/SettingsUI/Sources/Themes/ThemeSettingsController.swift
 submodules/StatisticsUI/Sources/ChannelStatsController.swift
 submodules/StatisticsUI/Sources/GroupStatsController.swift

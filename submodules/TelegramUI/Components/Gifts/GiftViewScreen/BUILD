@@ -70,6 +70,7 @@ swift_library(
         "//submodules/TelegramUI/Components/AlertComponent/AlertTransferHeaderComponent",
         "//submodules/TelegramUI/Components/AlertComponent/AlertTableComponent",
         "//submodules/TelegramUI/Components/AlertComponent/AlertInputFieldComponent",
+        "//submodules/StatisticsUI",
         "//submodules/WalletContext",
         "//submodules/PhoneNumberFormat",
         "//submodules/TelegramUI/Components/GlassControls",

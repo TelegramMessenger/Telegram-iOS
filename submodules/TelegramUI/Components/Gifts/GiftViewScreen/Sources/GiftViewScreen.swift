@@ -966,7 +966,23 @@ private final class GiftViewSheetContent: CombinedComponent {
         /// `stargifts_fragment_resale_enabled` gates only the catalog's "From Fragment" filter; when selling is off the
         /// server answers STARGIFT_ONCHAIN_SALE_DISABLED.
         func canSellOnchain(_ gift: StarGift.UniqueGift) -> Bool {
-            return self.isMyWalletGift(gift)
+            return self.isMyWalletGift(gift) || self.isMyListedOnchainSale(gift)
+        }
+
+        /// An on-chain lot (`onchain_sale`) of the user's (or of a channel they show it on): it is managed only through the
+        /// on-chain methods, `cancelStarGiftOnchainSale` / `updateStarGiftOnchainPrice`. While a fixed sale is listed
+        /// the NFT sits in escrow, so `owner` is the sale contract rather than the wallet.
+        func isMyListedOnchainSale(_ gift: StarGift.UniqueGift) -> Bool {
+            guard gift.flags.contains(.isOnchainSale), gift.resellAmounts?.contains(where: { $0.amount.value > 0 }) == true, let hostPeerId = gift.hostPeerId else {
+                return false
+            }
+            if hostPeerId == self.context.account.peerId {
+                return true
+            }
+            if let reference = self.subject.arguments?.reference, case let .peer(peerId, _) = reference, peerId.namespace == Namespaces.Peer.CloudChannel, hostPeerId == peerId {
+                return true
+            }
+            return false
         }
         
         func onchainProfileDisplayState(_ gift: StarGift.UniqueGift) -> Bool? {
@@ -1665,6 +1681,22 @@ private final class GiftViewSheetContent: CombinedComponent {
             }
             let context = self.context
             let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            if self.isMyListedOnchainSale(gift) {
+                let alertController = textAlertController(
+                    context: context,
+                    title: presentationData.strings.Gift_UnavailableAction_Title,
+                    text: presentationData.strings.Gift_UnavailableAction_UnlistText,
+                    actions: [
+                        TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_View_Resale_Unlist_Unlist, action: { [weak self] in
+                            self?.unlistGiftOnchain(gift)
+                        }),
+                        TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
+                    ],
+                    actionLayout: .vertical
+                )
+                controller.present(alertController, in: .window(.root))
+                return
+            }
             if self.isMyWalletGift(gift) {
                 let alertController = textAlertController(
                     context: context,
@@ -2062,7 +2094,15 @@ private final class GiftViewSheetContent: CombinedComponent {
         }
         
         private func updateLocalResellAmounts(_ gift: StarGift.UniqueGift, price: CurrencyAmount?) {
-            let updatedGift = gift.withResellAmounts(price.flatMap { [$0] }).withResellForTonOnly(price != nil)
+            var updatedGift = gift.withResellAmounts(price.flatMap { [$0] }).withResellForTonOnly(price != nil)
+            // A cancelled fixed sale returns the NFT from the sale contract to the wallet; without this the gift would
+            // be neither a listed lot of the user's nor in their wallet, and its actions would stay locked.
+            if price == nil, gift.flags.contains(.isOnchainSale), let walletAddress = self.context.walletContext?.stateValue.walletAddress {
+                updatedGift = updatedGift.withOwner(.address(walletAddress))
+            }
+            if let controller = self.getController() as? GiftViewScreen {
+                controller.updateGiftLocally?(self.subject.arguments?.reference ?? .slug(slug: gift.slug), updatedGift)
+            }
             switch self.subject {
             case let .profileGift(peerId, currentSubject):
                 self.subject = .profileGift(peerId, currentSubject.withGift(.unique(updatedGift)))
@@ -2072,6 +2112,48 @@ private final class GiftViewSheetContent: CombinedComponent {
                 break
             }
             self.updated(transition: .easeInOut(duration: 0.2))
+        }
+        
+        /// Takes an on-chain lot off sale (`cancelStarGiftOnchainSale`), without asking first.
+        func unlistGiftOnchain(_ gift: StarGift.UniqueGift) {
+            guard let controller = self.getController() as? GiftViewScreen else {
+                return
+            }
+            let context = self.context
+            let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+            let giftTitle = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: presentationData.dateTimeFormat))"
+            
+            self.inProgress = true
+            self.updated()
+            let _ = (unlistStarGiftOnchain(context: context, gift: gift)
+            |> deliverOnMainQueue).start(error: { [weak self, weak controller] error in
+                guard let self else {
+                    return
+                }
+                self.inProgress = false
+                self.updated()
+                if let controller {
+                    presentGiftOnchainSaleError(context: context, error: error, controller: controller)
+                }
+            }, completed: { [weak self, weak controller] in
+                guard let self else {
+                    return
+                }
+                self.inProgress = false
+                self.updateLocalResellAmounts(gift, price: nil)
+                guard let controller else {
+                    return
+                }
+                let isTablet = controller.validLayout?.metrics.isTablet ?? false
+                controller.present(UndoOverlayController(
+                    presentationData: presentationData,
+                    content: .universalImage(image: generateTintedImage(image: UIImage(bundleImageName: "Premium/Collectible/Unlist"), color: .white)!, size: nil, title: nil, text: presentationData.strings.Gift_Onchain_Unlist_Sent(giftTitle).string, customUndoText: nil, timeout: 4.0),
+                    position: .bottom,
+                    animateInAsReplacement: false,
+                    appearance: isTablet ? nil : UndoOverlayController.Appearance(sideInset: 16.0, bottomInset: 62.0),
+                    action: { _ in return false }
+                ), in: isTablet ? .current : .window(.root))
+            })
         }
         
         /// Lists, re-prices or unlists a gift held in the user's wallet as a Fragment on-chain lot: each step is a
@@ -2108,30 +2190,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                     title: presentationData.strings.Gift_View_Resale_Unlist_Title,
                     text: presentationData.strings.Gift_View_Resale_Unlist_Text,
                     actions: [
-                        TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_View_Resale_Unlist_Unlist, action: { [weak self, weak controller] in
-                            guard let self else {
-                                return
-                            }
-                            self.inProgress = true
-                            self.updated()
-                            let _ = (unlistStarGiftOnchain(context: context, gift: gift)
-                            |> deliverOnMainQueue).start(error: { [weak self, weak controller] error in
-                                guard let self else {
-                                    return
-                                }
-                                self.inProgress = false
-                                self.updated()
-                                if let controller {
-                                    presentGiftOnchainSaleError(context: context, error: error, controller: controller)
-                                }
-                            }, completed: { [weak self] in
-                                guard let self else {
-                                    return
-                                }
-                                self.inProgress = false
-                                self.updateLocalResellAmounts(gift, price: nil)
-                                presentToast("Premium/Collectible/Unlist", presentationData.strings.Gift_Onchain_Unlist_Sent(giftTitle).string)
-                            })
+                        TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_View_Resale_Unlist_Unlist, action: { [weak self] in
+                            self?.unlistGiftOnchain(gift)
                         }),
                         TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
                     ],
@@ -2380,6 +2440,16 @@ private final class GiftViewSheetContent: CombinedComponent {
                         c?.dismiss(completion: nil)
                         
                         self?.craftGift()
+                    })))
+                }
+                
+                if case let .unique(uniqueGift) = arguments.gift, canMakeStarGiftOnchainOffer(context: self.context, gift: uniqueGift) {
+                    items.append(.action(ContextMenuActionItem(text: presentationData.strings.Gift_View_Context_BuyOffer, icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Media Grid/Paid"), color: theme.contextMenu.primaryColor)
+                    }, action: { [weak self] c, _ in
+                        c?.dismiss(completion: nil)
+                        
+                        self?.openGiftOnchainBuyOffer()
                     })))
                 }
                 
@@ -3128,6 +3198,16 @@ private final class GiftViewSheetContent: CombinedComponent {
             if let controller = self.getController() as? GiftViewScreen {
                 controller.switchToNextUpgradable()
             }
+        }
+        
+        /// A gift held in a wallet: a direct on-chain offer to its owner, paid from the built-in wallet.
+        func openGiftOnchainBuyOffer() {
+            guard let gift = self.subject.arguments?.gift, case let .unique(uniqueGift) = gift else {
+                return
+            }
+            openStarGiftOnchainOfferScreen(context: self.context, gift: uniqueGift, getController: { [weak self] in
+                return self?.getController()
+            })
         }
         
         func openGiftBuyOffer() {
@@ -6164,6 +6244,20 @@ private final class GiftViewSheetContent: CombinedComponent {
                         action: { [weak state] in
                             state?.updateSavedToProfile(!savedToProfile)
                         })
+            } else if !incoming, resellAmount != nil, let uniqueGift, isMyOwnedUniqueGift || isMyWalletGift || state.isMyListedOnchainSale(uniqueGift) {
+                // The user's own listing, opened from the store: it can only be taken off sale.
+                buttonComponent = ButtonComponent(
+                    background: buttonBackground,
+                    content: AnyComponentWithIdentity(
+                        id: AnyHashable("unlist"),
+                        component: AnyComponent(MultilineTextComponent(text: .plain(NSAttributedString(string: strings.Gift_View_Resale_Unlist_Unlist, font: Font.semibold(17.0), textColor: theme.list.itemCheckColors.foregroundColor, paragraphAlignment: .center))))
+                    ),
+                    isEnabled: true,
+                    displaysProgress: state.inProgress,
+                    action: { [weak state] in
+                        state?.resellGift()
+                    }
+                )
             } else if !incoming, let resellAmount, !isMyOwnedUniqueGift, !isMyWalletGift {
                 if state.cachedStarImage == nil || state.cachedStarImage?.1 !== theme {
                     state.cachedStarImage = (generateTintedImage(image: UIImage(bundleImageName: "Item List/PremiumIcon"), color: theme.list.itemCheckColors.foregroundColor)!, theme)
@@ -7144,6 +7238,8 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     fileprivate let upgradeGift: ((Int64?, StarGiftReference, Bool) -> Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError>)?
     fileprivate let buyGift: ((String, EnginePeer.Id, CurrencyAmount?, Bool, String?, [MessageTextEntity]?) -> Signal<Never, BuyStarGiftError>)?
     fileprivate let updateResellStars: ((StarGiftReference, CurrencyAmount?) -> Signal<Never, UpdateStarGiftPriceError>)?
+    /// Shows an on-chain listing or cancellation on the screen that opened this one, before the server reports it.
+    fileprivate let updateGiftLocally: ((StarGiftReference, StarGift.UniqueGift) -> Void)?
     fileprivate let togglePinnedToTop: ((StarGiftReference, Bool) -> Bool)?
     fileprivate let shareStory: ((StarGift.UniqueGift) -> Void)?
     fileprivate let openChatTheme: (() -> Void)?
@@ -7166,6 +7262,7 @@ public class GiftViewScreen: ViewControllerComponentContainer {
         upgradeGift: ((Int64?, StarGiftReference, Bool) -> Signal<ProfileGiftsContext.State.StarGift, UpgradeStarGiftError>)? = nil,
         buyGift: ((String, EnginePeer.Id, CurrencyAmount?, Bool, String?, [MessageTextEntity]?) -> Signal<Never, BuyStarGiftError>)? = nil,
         updateResellStars: ((StarGiftReference, CurrencyAmount?) -> Signal<Never, UpdateStarGiftPriceError>)? = nil,
+        updateGiftLocally: ((StarGiftReference, StarGift.UniqueGift) -> Void)? = nil,
         togglePinnedToTop: ((StarGiftReference, Bool) -> Bool)? = nil,
         shareStory: ((StarGift.UniqueGift) -> Void)? = nil,
         openChatTheme: (() -> Void)? = nil,
@@ -7183,6 +7280,7 @@ public class GiftViewScreen: ViewControllerComponentContainer {
         self.upgradeGift = upgradeGift
         self.buyGift = buyGift
         self.updateResellStars = updateResellStars
+        self.updateGiftLocally = updateGiftLocally
         self.togglePinnedToTop = togglePinnedToTop
         self.shareStory = shareStory
         self.openChatTheme = openChatTheme
@@ -7395,16 +7493,12 @@ public class GiftViewScreen: ViewControllerComponentContainer {
         if self.showBalance {
             let context = self.context
             let insets = layout.insets(options: .statusBar)
-            // A Fragment lot is paid from the built-in wallet, so its balance is the one that matters here.
+            // A Fragment lot shows the Grams balance: the built-in wallet plus the Gram earnings available to withdraw.
             var isOnchainSale = false
             if case let .unique(uniqueGift) = self.subject.arguments?.gift, uniqueGift.flags.contains(.isOnchainSale) {
                 isOnchainSale = true
             }
-            let walletBalance: Signal<Int64, NoError>? = isOnchainSale ? context.walletContext.flatMap { walletContext in
-                walletContext.state
-                |> map { $0.balance.currentValue ?? 0 }
-                |> distinctUntilChanged
-            } : nil
+            let walletBalance: Signal<Int64, NoError>? = isOnchainSale ? giftGramsBalance(context: context) : nil
             let balanceSize = self.balanceOverlay.update(
                 transition: .immediate,
                 component: AnyComponent(

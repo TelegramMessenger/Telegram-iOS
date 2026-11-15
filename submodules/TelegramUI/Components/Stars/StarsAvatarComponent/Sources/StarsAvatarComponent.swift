@@ -35,6 +35,8 @@ public final class StarsAvatarComponent: Component {
         case outgoing
         /// Value went both ways, e.g. an on-chain gift purchase (Grams out, the gift in).
         case exchange
+        /// Value went both ways with Grams coming in, e.g. a gift sold through an accepted offer.
+        case incomingExchange
     }
 
     public enum Peer: Equatable {
@@ -457,7 +459,7 @@ public final class StarsAvatarComponent: Component {
             case let .transaction(direction):
                 iconInset = 6.0
                 switch direction {
-                case .incoming:
+                case .incoming, .incomingExchange:
                     self.backgroundView.image = generateGradientFilledCircleImage(
                         diameter: size.width,
                         colors: [
@@ -466,7 +468,9 @@ public final class StarsAvatarComponent: Component {
                         ],
                         direction: .vertical
                     )
-                    iconRotation = .pi
+                    if case .incoming = direction {
+                        iconRotation = .pi
+                    }
                 case .outgoing, .exchange:
                     self.backgroundView.image = generateGradientFilledCircleImage(
                         diameter: size.width,
@@ -480,7 +484,7 @@ public final class StarsAvatarComponent: Component {
                 self.backgroundView.isHidden = false
                 self.iconView.isHidden = false
                 self.avatarNode.isHidden = true
-                if case .exchange = direction {
+                if direction == .exchange || direction == .incomingExchange {
                     self.iconView.image = exchangeTransactionIcon
                 } else {
                     self.iconView.image = UIImage(bundleImageName: "Wallet/TransactionArrow")
