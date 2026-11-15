@@ -44,7 +44,8 @@ let package = Package(
                       "MediaPlayerFramePreview.swift",
                       "VideoPlayerProxy.swift",
                       "ChunkMediaPlayerV2.swift",
-                      "ChunkMediaPlayerDirectFetchSourceImpl.swift"
+                      "ChunkMediaPlayerDirectFetchSourceImpl.swift",
+                      "MediaPlayerAudioFeatureTap.swift"
                      ]),
     ]
 )
