@@ -418,6 +418,7 @@ final class PeerInfoScreenNode: ViewControllerTracingNode, PeerInfoScreenNodePro
     
     let cachedFaq = Promise<ResolvedUrl?>(nil)
     var didSetCachedFaq = false
+    var isRefreshingWalletAvailability = false
     
     weak var copyProtectionTooltipController: TooltipController?
     weak var emojiStatusSelectionController: ViewController?
