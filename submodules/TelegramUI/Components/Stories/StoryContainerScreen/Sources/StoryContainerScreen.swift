@@ -379,6 +379,11 @@ private final class StoryContainerScreenComponent: Component {
         
         private let backgroundLayer: SimpleLayer
         private let backgroundEffectView: BlurredBackgroundView
+        /// iPhone Duo: takes the touches in the side strip beside the stories' band, which only the backdrop layer
+        /// covers, and taps there as the card layout's backdrop does (#258).
+        private let sideStripView: UIView
+        /// The stories' band when they keep to one (iPhone Duo's folded screen), else nil.
+        private var itemSetsBand: CGRect?
         
         private let focusedItem = ValuePromise<EngineStoryId?>(nil, ignoreRepeated: true)
         private var stateValue: StoryContentContextState?
@@ -455,6 +460,12 @@ private final class StoryContainerScreenComponent: Component {
             
             self.backgroundEffectView = BlurredBackgroundView(color: UIColor(rgb: 0x000000, alpha: 0.9), enableBlur: true)
             self.backgroundEffectView.layer.zPosition = -1001.0
+            
+            self.sideStripView = UIView()
+            // A layer that renders nothing gets no real touches (docs/ios27-windows-and-touches.md).
+            self.sideStripView.layer.contents = generateImage(CGSize(width: 1.0, height: 1.0), opaque: false, rotatedContext: { size, context in
+                context.clear(CGRect(origin: CGPoint(), size: size))
+            })?.cgImage
             
             let transitionCloneMasterView = UIView()
             transitionCloneMasterView.isHidden = true
@@ -651,6 +662,7 @@ private final class StoryContainerScreenComponent: Component {
             
             let tapGestureRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:)))
             self.backgroundEffectView.addGestureRecognizer(tapGestureRecognizer)
+            self.sideStripView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(self.tapGesture(_:))))
             
             let muteMonitor = MuteMonitor(updated: { [weak self] isMuteSwitchOn in
                 Queue.mainQueue().async {
@@ -986,6 +998,9 @@ private final class StoryContainerScreenComponent: Component {
                 if !subview.isUserInteractionEnabled || subview.isHidden || subview.alpha == 0.0 {
                     continue
                 }
+                if subview === self.sideStripView {
+                    continue
+                }
                 
                 if subview === self.itemSetsContainerView {
                     if let stateValue = self.stateValue, let slice = stateValue.slice, let itemSetView = self.visibleItemSetViews[slice.peer.id], itemSetView.isUserInteractionEnabled, !itemSetView.isHidden, itemSetView.alpha != 0.0 {
@@ -1008,6 +1023,10 @@ private final class StoryContainerScreenComponent: Component {
                         return result
                     }
                 }
+            }
+            
+            if !self.isAnimatingOut, self.sideStripView.superview === self, storyViewerSideStripTakesTouch(point: point, bounds: self.bounds, band: self.itemSetsBand) {
+                return self.sideStripView
             }
             
             return nil
@@ -1632,6 +1651,17 @@ private final class StoryContainerScreenComponent: Component {
             self.itemSetsContainerView.center = itemSetsContainerFrame.center
             self.itemSetsContainerView.bounds = itemSetsContainerFrame
             self.itemSetsContainerView.clipsToBounds = isItemSetsContainerBand && self.didAnimateIn && !self.isAnimatingOut
+            
+            self.itemSetsBand = isItemSetsContainerBand ? itemSetsContainerFrame : nil
+            if isItemSetsContainerBand {
+                // Full size, as the card layout's backdrop: the tap compares its location with the story's frame.
+                self.sideStripView.frame = CGRect(origin: CGPoint(), size: availableSize)
+                if self.sideStripView.superview !== self {
+                    self.insertSubview(self.sideStripView, belowSubview: self.itemSetsContainerView)
+                }
+            } else if self.sideStripView.superview != nil {
+                self.sideStripView.removeFromSuperview()
+            }
             
             var presentationContextInsets = UIEdgeInsets()
             if !currentSlices.isEmpty, let focusedIndex {
