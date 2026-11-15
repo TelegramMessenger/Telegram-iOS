@@ -40,6 +40,7 @@ swift_library(
     ]),
     deps = [
         ":UniversalMediaPlayer",
+        "//submodules/TelegramCore:TelegramCore",
         "//submodules/HLSPlayback:HLSPlayback",
         "//submodules/AudioFeatureExtraction",
         "//submodules/Postbox:Postbox",
