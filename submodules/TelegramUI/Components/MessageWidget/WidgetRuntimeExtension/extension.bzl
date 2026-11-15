@@ -41,6 +41,8 @@ def widget_runtime_extension(name, host_bundle_id, host_executable, version_info
         ],
     )
 
+    # App Store validation refuses a bundle with a 64-bit slice whose Info.plist lacks `UIRequiredDeviceCapabilities`
+    # with `arm64` (Telegram's other bundles take it from `:RequiredDeviceCapabilitiesPlist`).
     plist_fragment(
         name = name + "_InfoPlist",
         tags = tags,
@@ -59,6 +61,10 @@ def widget_runtime_extension(name, host_bundle_id, host_executable, version_info
     <key>EXExtensionPointIdentifier</key>
     <string>""" + extension_point + """</string>
 </dict>
+<key>UIRequiredDeviceCapabilities</key>
+<array>
+    <string>arm64</string>
+</array>
 """,
     )
 
