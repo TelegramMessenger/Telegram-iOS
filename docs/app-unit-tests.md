@@ -266,6 +266,10 @@ sender to name whose peer is not stored would leave the sheet with two: `chatSen
 which stores the response's users and chats, as the throttled poll of visible messages does) before building the list.
 No test covers that networked path.
 
+`//submodules/TelegramUI/Components/Stories/StoryContainerScreen:StoryContainerScreenTests` covers when the ••• menu of
+a channel's or group's story offers "Live Settings" (`storyContextMenuOffersLiveSettings`): only for a live stream, and
+only to an admin who can post stories. A photo or video story has no stream call to configure, so the item did nothing.
+
 `//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests` covers the taps of a
 channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behaves as a text field: a tap places the
 caret, a tap on the shown caret opens the Select / Select All menu (a tap that closes the menu does not reopen it), and

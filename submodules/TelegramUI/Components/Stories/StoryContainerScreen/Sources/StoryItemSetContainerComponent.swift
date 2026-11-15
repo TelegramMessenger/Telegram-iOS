@@ -7176,7 +7176,7 @@ public final class StoryItemSetContainerComponent: Component {
                     component.controller()?.present(tooltipScreen, in: .current)
                 })))
                 
-                if channel.hasPermission(.postStories) {
+                if storyContextMenuOffersLiveSettings(media: component.slice.item.storyItem.media, canPostStories: channel.hasPermission(.postStories)) {
                     items.append(.action(ContextMenuActionItem(text: component.strings.Story_ContextMenuLiveSettings, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Settings"), color: theme.contextMenu.primaryColor)
                     }, action: { [weak self] _, a in
