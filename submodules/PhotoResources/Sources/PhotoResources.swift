@@ -3168,17 +3168,20 @@ public func playerAlbumArt(engine: TelegramEngine, fileReference: FileMediaRefer
                 return nil
             }
             
-            var sourceImage: UIImage?
-            if let fileArtworkData = fileArtworkData, let image = UIImage(data: fileArtworkData) {
+            // Artwork comes from the sender's file or a remote source: decoded with its dimensions checked, and only
+            // as large as the drawing needs.
+            let fillingPixelSize = CGSize(width: arguments.drawingRect.size.width * context.scale, height: arguments.drawingRect.size.height * context.scale)
+            var sourceImage: CGImage?
+            if let fileArtworkData = fileArtworkData, let image = decodeUntrustedImage(fileArtworkData, fillingPixelSize: fillingPixelSize) {
                 sourceImage = image
-            } else if remoteFullSizeComplete, let fullSizeData = remoteFullSizeData, let image = UIImage(data: fullSizeData) {
+            } else if remoteFullSizeComplete, let fullSizeData = remoteFullSizeData, let image = decodeUntrustedImage(fullSizeData, fillingPixelSize: fillingPixelSize) {
                 sourceImage = image
-            } else if let thumbnailData = remoteThumbnailData, let image = UIImage(data: thumbnailData) {
+            } else if let thumbnailData = remoteThumbnailData, let image = decodeUntrustedImage(thumbnailData, fillingPixelSize: fillingPixelSize) {
                 sourceImage = image
             }
             
-            if let sourceImage = sourceImage, let cgImage = sourceImage.cgImage {
-                let imageSize = sourceImage.size.aspectFilled(arguments.drawingRect.size)
+            if let cgImage = sourceImage {
+                let imageSize = CGSize(width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)).aspectFilled(arguments.drawingRect.size)
                 context.withFlippedContext { c in
                     c.draw(cgImage, in: CGRect(origin: CGPoint(x: floor((arguments.drawingRect.size.width - imageSize.width) / 2.0), y: floor((arguments.drawingRect.size.height - imageSize.height) / 2.0)), size: imageSize))
                     if let overlayColor = overlayColor {
