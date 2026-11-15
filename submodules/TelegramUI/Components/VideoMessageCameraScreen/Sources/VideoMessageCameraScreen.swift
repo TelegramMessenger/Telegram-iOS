@@ -451,13 +451,14 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             controller.updateCameraState({ $0.updatedRecording(pressing ? .holding : .handsFree).updatedDuration(initialDuration) }, transition: .spring(duration: 0.4))
         
             controller.updatePreviewState({ _ in return nil }, transition: .spring(duration: 0.4))
-
+            
             self.startRecordingStartWatchdog(isFirstRecording: isFirstRecording)
             controller.node.withReadyCamera(isFirstTime: !controller.node.cameraIsActive) { [weak self] in
                 Queue.mainQueue().after(0.15) {
                     guard let self else {
                         return
                     }
+                    self.recordingStartWatchdog?.recorderRequested(timestamp: CACurrentMediaTime())
                     self.resultDisposable.set((camera.startRecording()
                     |> deliverOnMainQueue).startStrict(next: { [weak self] recordingData in
                         let duration = initialDuration + recordingData.duration
@@ -543,10 +544,10 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
         private func startRecordingStartWatchdog(isFirstRecording: Bool) {
             self.recordingStartWatchdogTimer?.invalidate()
             self.recordingSegmentDuration = 0.0
-            self.recordingStartWatchdog = VideoMessageRecordingStartWatchdog(startTimestamp: CACurrentMediaTime())
+            self.recordingStartWatchdog = VideoMessageRecordingStartWatchdog(startTimestamp: CACurrentMediaTime(), isResumedSegment: !isFirstRecording)
             
             let timer = SwiftSignalKit.Timer(timeout: 0.25, repeat: true, completion: { [weak self] in
-                self?.checkRecordingStart(isFirstRecording: isFirstRecording)
+                self?.checkRecordingStart()
             }, queue: Queue.mainQueue())
             self.recordingStartWatchdogTimer = timer
             timer.start()
@@ -558,31 +559,31 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             self.recordingStartWatchdog = nil
         }
         
-        private func checkRecordingStart(isFirstRecording: Bool) {
+        private func checkRecordingStart() {
             guard var watchdog = self.recordingStartWatchdog, let controller = self.getController() else {
                 self.stopRecordingStartWatchdog()
                 return
             }
-            let action = watchdog.update(timestamp: CACurrentMediaTime(), duration: self.recordingSegmentDuration)
+            let timestamp = CACurrentMediaTime()
+            let action = watchdog.update(timestamp: timestamp, duration: self.recordingSegmentDuration)
             self.recordingStartWatchdog = watchdog
             if watchdog.isFinished {
                 self.stopRecordingStartWatchdog()
             }
             
+            let elapsed = String(format: "%.2f", timestamp - watchdog.startTimestamp)
+            let stage = watchdog.recorderRequestTimestamp.flatMap { String(format: "recorder requested at %.2fs", $0 - watchdog.startTimestamp) } ?? "recorder not requested (no camera preview)"
             switch action {
             case .none:
                 break
             case .reacquireAudioSession:
-                Logger.shared.log("VideoMessageCamera", "nothing recorded \(VideoMessageRecordingStartWatchdog.reacquireAudioSessionTimeout)s after the start (no microphone samples?), reacquiring the audio session")
+                Logger.shared.log("VideoMessageCamera", "nothing recorded \(elapsed)s after the press, \(stage): no microphone samples? reacquiring the audio session")
                 controller.reacquireAudioSession()
             case .giveUp:
-                if isFirstRecording {
-                    Logger.shared.log("VideoMessageCamera", "nothing recorded after reacquiring the audio session, giving the recording up")
-                    controller.completion(nil, nil, nil, nil)
-                } else {
-                    // Closing would discard the segments recorded before the pause.
-                    Logger.shared.log("VideoMessageCamera", "nothing recorded after reacquiring the audio session, keeping the earlier segments")
-                }
+                Logger.shared.log("VideoMessageCamera", "nothing recorded \(elapsed)s after the press, \(stage): giving the recording up")
+                controller.completion(nil, nil, nil, nil)
+            case .stopWatching:
+                Logger.shared.log("VideoMessageCamera", "nothing recorded \(elapsed)s after the press, \(stage): keeping the segments recorded before the pause")
             }
         }
         
@@ -1819,6 +1820,7 @@ public class VideoMessageCameraScreen: ViewController {
     fileprivate let completion: (EnqueueMessage?, Bool?, Int32?, Int32?) -> Void
     
     private var audioSessionDisposable: Disposable?
+    private var audioSessionType: ManagedAudioSessionType?
     
     private let hapticFeedback = HapticFeedback()
     
@@ -2299,11 +2301,15 @@ public class VideoMessageCameraScreen: ViewController {
     
     private func requestAudioSession() {
         let audioSessionType: ManagedAudioSessionType
-        if self.context.sharedContext.currentMediaInputSettings.with({ $0 }).pauseMusicOnRecording { 
+        if let current = self.audioSessionType {
+            // A reacquired session keeps the type the screen opened with, so the capture's category does not change.
+            audioSessionType = current
+        } else if self.context.sharedContext.currentMediaInputSettings.with({ $0 }).pauseMusicOnRecording { 
             audioSessionType = .record(speaker: false, video: false, withOthers: false)
         } else {
             audioSessionType = .record(speaker: false, video: false, withOthers: true)
         }
+        self.audioSessionType = audioSessionType
       
         self.audioSessionDisposable = self.context.sharedContext.mediaManager.audioSession.push(audioSessionType: audioSessionType, activate: { [weak self] _ in
             Logger.shared.log("VideoMessageCamera", "audio session activated")
@@ -2319,8 +2325,9 @@ public class VideoMessageCameraScreen: ViewController {
         })
     }
     
-    /// Pushes the audio session again: on top of a holder that took it, and with a new activation where the last one
-    /// failed. The new holder is queued before the old one goes, so the session is never left with none.
+    /// Pushes the audio session again: on top of a holder that took it, and with another `setActive(true)` where the last
+    /// one failed (the category is set again only if another type took the session). The new holder is queued before the
+    /// old one goes, so the session is never left with none; the old one logs a deactivation.
     fileprivate func reacquireAudioSession() {
         let previousAudioSessionDisposable = self.audioSessionDisposable
         self.requestAudioSession()
