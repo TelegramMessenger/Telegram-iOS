@@ -275,6 +275,9 @@ No test covers that networked path.
 `//submodules/TelegramUI/Components/Stories/StoryContainerScreen:StoryContainerScreenTests` covers when the ••• menu of
 a channel's or group's story offers "Live Settings" (`storyContextMenuOffersLiveSettings`): only for a live stream, and
 only to an admin who can post stories. A photo or video story has no stream call to configure, so the item did nothing.
+It also covers which touches the story viewer takes in iPhone Duo's side strip beside its band
+(`storyViewerSideStripTakesTouch`, #258): every one in the strip, so none reaches the chat list behind it, and none
+inside the band or without one.
 
 `//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests` covers the taps of a
 channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behaves as a text field: a tap places the

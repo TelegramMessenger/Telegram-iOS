@@ -969,7 +969,7 @@ private final class StoryContainerScreenComponent: Component {
         }
         
         @objc private func tapGesture(_ recognizer: UITapGestureRecognizer) {
-            guard case .recognized = recognizer.state else {
+            guard case .recognized = recognizer.state, !self.isAnimatingOut else {
                 return
             }
             let location = recognizer.location(in: recognizer.view)
@@ -1025,7 +1025,9 @@ private final class StoryContainerScreenComponent: Component {
                 }
             }
             
-            if !self.isAnimatingOut, self.sideStripView.superview === self, storyViewerSideStripTakesTouch(point: point, bounds: self.bounds, band: self.itemSetsBand) {
+            // Also while the viewer closes, when a tap there does nothing (`tapGesture`): the chat list behind it must not
+            // take it either.
+            if self.sideStripView.superview === self, storyViewerSideStripTakesTouch(point: point, bounds: self.bounds, band: self.itemSetsBand) {
                 return self.sideStripView
             }
             
