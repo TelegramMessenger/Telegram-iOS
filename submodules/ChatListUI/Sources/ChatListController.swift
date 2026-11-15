@@ -5221,11 +5221,12 @@ public class ChatListControllerImpl: TelegramBaseController, ChatListController 
         }
     }
     
-    /// Through the chat's own Back, as `TelegramBaseController`'s Escape does: a forum topic shown beside its topic
-    /// list goes back to all topics, a selection is cancelled, a voice message being recorded holds the navigation.
+    /// Through the chat's own Back action: a forum topic shown beside its topic list goes back to all topics, a voice
+    /// message being recorded holds the navigation. Not `executeBack()`, which without a back button runs the left
+    /// item, in selection mode the chat's Clear All.
     private func closeChatFromEscape(_ controller: ViewController, navigationController: NavigationController) {
         if let navigationBar = controller.navigationBar {
-            let _ = navigationBar.executeBack()
+            navigationBar.backPressed()
             return
         }
         let close: () -> Void = { [weak navigationController, weak controller] in
