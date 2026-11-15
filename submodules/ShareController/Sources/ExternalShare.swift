@@ -340,8 +340,9 @@ private final class DeinitWatcher: NSObject {
 }
 
 /// Hands the subject to the system's share sheet. Media that is not downloaded yet is fetched first, behind a
-/// loading indicator the user can cancel.
-public func presentExternalShare(context: AccountContext, subject: ShareControllerSubject, shareAsLink: Bool = false) {
+/// loading indicator the user can cancel. `completion` gets the system sheet's result: the activity chosen, if any, and
+/// whether it completed.
+public func presentExternalShare(context: AccountContext, subject: ShareControllerSubject, shareAsLink: Bool = false, completion: ((UIActivity.ActivityType?, Bool) -> Void)? = nil) {
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
     let (collectableItems, messageUrl) = collectableExternalShareItems(context: context, subject: subject)
     if collectableItems.isEmpty {
@@ -393,6 +394,11 @@ public func presentExternalShare(context: AccountContext, subject: ShareControll
                 }
 
                 let activityController = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+                if let completion {
+                    activityController.completionWithItemsHandler = { activityType, completed, _, _ in
+                        completion(activityType, completed)
+                    }
+                }
                 if let sourceView = context.sharedContext.mainWindow?.hostView.containerView {
                     activityController.popoverPresentationController?.sourceView = sourceView
                     activityController.popoverPresentationController?.sourceRect = CGRect(origin: CGPoint(x: sourceView.bounds.width / 2.0, y: sourceView.bounds.height - 1.0), size: CGSize(width: 1.0, height: 1.0))
@@ -431,8 +437,13 @@ public func presentExternalShare(context: AccountContext, subject: ShareControll
     }))
 }
 
-public func presentExternalShare(context: AccountContext, text: String, parentController: ViewController) {
+public func presentExternalShare(context: AccountContext, text: String, parentController: ViewController, completion: ((UIActivity.ActivityType?, Bool) -> Void)? = nil) {
     let activityController = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+    if let completion {
+        activityController.completionWithItemsHandler = { activityType, completed, _, _ in
+            completion(activityType, completed)
+        }
+    }
     if let window = parentController.view.window {
         activityController.popoverPresentationController?.sourceView = window
         activityController.popoverPresentationController?.sourceRect = CGRect(origin: CGPoint(x: window.bounds.width / 2.0, y: window.bounds.size.height - 1.0), size: CGSize(width: 1.0, height: 1.0))

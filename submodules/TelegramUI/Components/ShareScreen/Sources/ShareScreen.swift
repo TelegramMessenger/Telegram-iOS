@@ -742,15 +742,25 @@ public final class ShareScreen: ViewControllerComponentContainer {
         }, completed: { [weak self] in self?.isSaving = false }))
     }
 
+    /// Content that went to another app through the system's share sheet is shared, so the sheet closes behind it; a
+    /// system sheet the user cancelled leaves it open.
+    static func closesAfterExternalShare(activityType: UIActivity.ActivityType?, completed: Bool) -> Bool {
+        return completed && activityType != nil
+    }
+
     fileprivate func externalShare() {
         guard !self.sender.isSending else { return }
         if self.externalShareSubject != nil || self.effectiveCopyText != nil {
             self.externalShareStarted?()
         }
+        let completion: (UIActivity.ActivityType?, Bool) -> Void = { [weak self] activityType, completed in
+            guard let self, ShareScreen.closesAfterExternalShare(activityType: activityType, completed: completed) else { return }
+            self.close()
+        }
         if let subject = self.externalShareSubject {
-            presentExternalShare(context: self.context, subject: subject, shareAsLink: self.shareAsLink)
+            presentExternalShare(context: self.context, subject: subject, shareAsLink: self.shareAsLink, completion: completion)
         } else if let text = self.effectiveCopyText {
-            presentExternalShare(context: self.context, text: text, parentController: self)
+            presentExternalShare(context: self.context, text: text, parentController: self, completion: completion)
         }
     }
 
