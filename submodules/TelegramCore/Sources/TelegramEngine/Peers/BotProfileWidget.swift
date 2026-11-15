@@ -112,51 +112,6 @@ func _internal_requestBotProfileWidgetPublicData(account: Account, botId: PeerId
     }
 }
 
-private let botProfileWidgetMinimumPollPeriod: Double = 5.0
-private let botProfileWidgetMaximumPollPeriod: Double = 3600.0
-private let botProfileWidgetFailedPollPeriod: Double = 30.0
-
-func botProfileWidgetPollDelay(period: Int32) -> Double {
-    return min(max(Double(period), botProfileWidgetMinimumPollPeriod), botProfileWidgetMaximumPollPeriod)
-}
-
-private func botProfileWidgetPollLoop(account: Account, botId: PeerId, hash: Int64?) -> Signal<Never, NoError> {
-    return _internal_requestBotProfileWidgetPublicData(account: account, botId: botId, hash: hash)
-    |> map { value -> BotProfileWidgetPublicData? in
-        return value
-    }
-    |> `catch` { _ -> Signal<BotProfileWidgetPublicData?, NoError> in
-        return .single(nil)
-    }
-    |> mapToSignal { result -> Signal<Never, NoError> in
-        var nextHash = hash
-        var waitSeconds = botProfileWidgetFailedPollPeriod
-        switch result {
-        case let .notModified(period):
-            waitSeconds = botProfileWidgetPollDelay(period: period)
-        case let .updated(updatedHash, _, period):
-            nextHash = updatedHash
-            waitSeconds = botProfileWidgetPollDelay(period: period)
-        case .none:
-            break
-        }
-        return Signal<Void, NoError>.single(Void())
-        |> delay(waitSeconds, queue: Queue.concurrentDefaultQueue())
-        |> mapToSignal { _ -> Signal<Never, NoError> in
-            return botProfileWidgetPollLoop(account: account, botId: botId, hash: nextHash)
-        }
-    }
-}
-
-func _internal_pollBotProfileWidgetPublicData(account: Account, botId: PeerId) -> Signal<Never, NoError> {
-    return account.postbox.transaction { transaction -> Int64? in
-        return (transaction.getPeerCachedData(peerId: botId) as? CachedUserData)?.botProfileWidget?.publicDataHash
-    }
-    |> mapToSignal { storedHash -> Signal<Never, NoError> in
-        return botProfileWidgetPollLoop(account: account, botId: botId, hash: storedHash)
-    }
-}
-
 func _internal_editBotProfileWidgetData(account: Account, publicData: String, cacheTime: Int32?) -> Signal<Never, BotProfileWidgetError> {
     var flags: Int32 = 0
     if cacheTime != nil {
