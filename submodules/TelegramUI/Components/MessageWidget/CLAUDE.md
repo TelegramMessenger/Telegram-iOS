@@ -1017,8 +1017,8 @@ the gate differently asks for its own relayout, because nothing else lays out a 
   (`extension.bzl`) makes it for a host: the bundle, its entry point bound to `<host>.widgetRuntime`, and the host's
   `Extensions/<app>.appexpt`, a structured resource the host lists in `resources` (Xcode's extension-point generator is
   not used; the extension's Info.plist names the point by hand). The extension is arm64 (no pointer authentication), and
-  its Info.plist must say so (`UIRequiredDeviceCapabilities` `arm64`, in `extension.bzl`), or App Store validation
-  refuses the whole upload.
+  its Info.plist must say so (`UIRequiredDeviceCapabilities` `arm64`, in `extension.bzl`) and carry a
+  `CFBundleDisplayName` (`display_name`; Telegram's is "Telegram"), or App Store validation refuses the whole upload.
   **In Telegram the runtime is `WidgetRuntimeFramework`** (`Telegram/BUILD`): `TelegramUIFramework` links it for the
   in-app widgets and the extension links it and nothing else of Telegram, since `TelegramUIFramework`'s data alone would
   take ~7 MB of the extension's ~35 MB limit. Its export list and the extension's pattern list: `Telegram/CLAUDE.md`.
