@@ -695,7 +695,7 @@ public class ChatMessageForwardInfoNode: ASDisplayNode {
                     case .standalone:
                         placeholderColor = titleColor.withMultipliedAlpha(0.2)
                     }
-                    // A template emoji takes the header's colour (the author line tints it with the bubble's accent).
+                    // A template emoji takes the header's colour, as the author line tints it with the sender's name colour.
                     let _ = verificationIconView.update(
                         transition: .immediate,
                         component: AnyComponent(EmojiStatusComponent(
