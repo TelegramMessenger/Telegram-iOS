@@ -225,9 +225,9 @@ above `preserveVisibleContent`). Keyed by identity, never index.
   edge and arrivals push content up; not arming is the whole mechanism (the landing scroll already released
   earlier holds and zeroed `holdSlack`). Elsewhere it arms normally, and gives way on the first later pass whose held
   placement would rest on the newest edge or leave a gap under the newest row (`buildWindow` builds that pass unheld,
-  so the underfill alignment closes the gap, and the hold ends): the top inset dropping under it (#249 suspects a
-  keyboard up when a chat opened at its unread line, gone afterwards), rows under it leaving. Held, the gap became
-  slack and the newest rows stood above the input panel with nothing under them.
+  so the underfill alignment closes the gap, and the hold ends): the top inset dropping under it, rows under it
+  leaving. Held, the gap would become slack and the newest rows would stand above the input panel with nothing under
+  them.
 - Released by: a drag beginning (`onWillBeginDragging`; physics: `.began` after hysteresis, or at once on
   moving content — a tap keeps it), any later `scrollTo`, the identity leaving, a full replace,
   `rebuildFromScratch`, `releaseScrollHold()`, a `scroll(by:)` that can move at the presented position.
