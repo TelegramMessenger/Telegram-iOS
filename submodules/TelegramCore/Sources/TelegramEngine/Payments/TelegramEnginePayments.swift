@@ -244,6 +244,10 @@ public extension TelegramEngine {
             return _internal_cancelStarGiftOnchainOffer(account: self.account, offerMessageId: offerMessageId)
         }
 
+        public func markStarGiftOnchainOfferLocally(messageId: EngineMessage.Id, flags: StarGiftOnchainOffer.Flags) -> Signal<Never, NoError> {
+            return _internal_markStarGiftOnchainOfferLocally(account: self.account, messageId: messageId, flags: flags)
+        }
+
         public func cachedUniqueStarGift(slug: String) -> Signal<StarGift.UniqueGift?, NoError> {
             return _internal_cachedUniqueStarGift(account: self.account, slug: slug)
         }

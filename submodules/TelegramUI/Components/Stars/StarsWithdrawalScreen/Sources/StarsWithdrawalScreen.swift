@@ -1017,9 +1017,9 @@ private final class SheetContent: CombinedComponent {
                         component: AnyComponent(MultilineTextComponent(text: .plain(buttonAttributedString)))
                     ),
                     isEnabled: isButtonEnabled,
-                    displaysProgress: false,
+                    displaysProgress: state.inProgress,
                     action: { [weak state] in
-                        if let controller = controller() as? StarsWithdrawScreen, let state {
+                        if let controller = controller() as? StarsWithdrawScreen, let state, !state.inProgress {
                             let amount = state.amount ?? StarsAmount.zero
                             
                             if let minAmount, amount < minAmount, (!allowZero || amount != .zero) {
@@ -1094,7 +1094,17 @@ private final class SheetContent: CombinedComponent {
                                 case let .starGiftOffer(_, _, completion):
                                     completion(CurrencyAmount(amount: amount, currency: state.currency), state.duration)
                                 case let .starGiftOnchainOffer(_, completion):
-                                    completion(amount.value, state.duration)
+                                    dismiss = false
+                                    state.inProgress = true
+                                    state.updated(transition: .immediate)
+                                    completion(amount.value, state.duration, { [weak state, weak controller] success in
+                                        if success {
+                                            controller?.dismissAnimated()
+                                        } else if let state {
+                                            state.inProgress = false
+                                            state.updated(transition: .immediate)
+                                        }
+                                    })
                                 }
                                 
                                 if dismiss {
@@ -1189,6 +1199,8 @@ private final class SheetContent: CombinedComponent {
         fileprivate var currency: CurrencyAmount.Currency = .stars
         fileprivate var timestamp: Int32?
         fileprivate var duration: Int32 = 172800
+        /// An on-chain offer's next step is being prepared: the button shows progress and ignores taps.
+        fileprivate var inProgress = false
         
         fileprivate var starsBalance: StarsAmount?
         private var starsStateDisposable: Disposable?
@@ -1527,7 +1539,7 @@ public final class StarsWithdrawScreen: ViewControllerComponentContainer {
         case suggestedPost(mode: SuggestedPostMode, price: CurrencyAmount, timestamp: Int32?, completion: (CurrencyAmount, Int32?) -> Void)
         case starGiftOffer(peer: EnginePeer, gift: StarGift.UniqueGift, completion: (CurrencyAmount, Int32) -> Void)
         /// A direct on-chain offer from the built-in wallet: the amount (nanotons) and the duration (seconds).
-        case starGiftOnchainOffer(gift: StarGift.UniqueGift, completion: (Int64, Int32) -> Void)
+        case starGiftOnchainOffer(gift: StarGift.UniqueGift, completion: (Int64, Int32, @escaping (Bool) -> Void) -> Void)
     }
     
     private let context: AccountContext

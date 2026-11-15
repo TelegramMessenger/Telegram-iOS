@@ -1,5 +1,6 @@
 import Foundation
 import SwiftSignalKit
+import Postbox
 internal import TelegramApi
 
 public struct StarGiftOnchainOfferTransaction: Equatable, Sendable {
@@ -84,4 +85,34 @@ func _internal_cancelStarGiftOnchainOffer(account: Account, offerMessageId: Int3
     return account.network.request(Api.functions.payments.cancelStarGiftOnchainOffer(offerMsgId: offerMessageId), automaticFloodWait: false)
     |> map { StarGiftOnchainOfferTransaction(apiTransaction: $0) }
     |> mapError(tonApiRequestError)
+}
+
+/// Marks an on-chain offer card with the outcome the user just brought about (accepted, declined, withdrawn), so the
+/// message shows it at once; the server's own edit of the message replaces it once the chain confirms.
+func _internal_markStarGiftOnchainOfferLocally(account: Account, messageId: EngineMessage.Id, flags: StarGiftOnchainOffer.Flags) -> Signal<Never, NoError> {
+    return account.postbox.transaction { transaction -> Void in
+        transaction.updateMessage(messageId, update: { currentMessage in
+            var media = currentMessage.media
+            guard let index = media.firstIndex(where: { $0 is TelegramMediaAction }), let action = media[index] as? TelegramMediaAction, case let .starGiftOnchainOffer(offer) = action.action, !offer.flags.isSuperset(of: flags) else {
+                return .skip
+            }
+            media[index] = TelegramMediaAction(action: .starGiftOnchainOffer(StarGiftOnchainOffer(
+                flags: offer.flags.union(flags),
+                offerId: offer.offerId,
+                gift: offer.gift,
+                amount: offer.amount,
+                feeBps: offer.feeBps,
+                expiresAt: offer.expiresAt,
+                offerAddress: offer.offerAddress,
+                buyerRefund: offer.buyerRefund,
+                fine: offer.fine
+            )))
+            var storeForwardInfo: StoreMessageForwardInfo?
+            if let forwardInfo = currentMessage.forwardInfo {
+                storeForwardInfo = StoreMessageForwardInfo(authorId: forwardInfo.author?.id, sourceId: forwardInfo.source?.id, sourceMessageId: forwardInfo.sourceMessageId, date: forwardInfo.date, authorSignature: forwardInfo.authorSignature, psaType: forwardInfo.psaType, flags: forwardInfo.flags)
+            }
+            return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: currentMessage.attributes, media: media))
+        })
+    }
+    |> ignoreValues
 }

@@ -1376,7 +1376,9 @@ public enum StarsWithdrawalScreenSubject {
     case postSuggestion(channel: EnginePeer, isFromAdmin: Bool, current: CurrencyAmount, timestamp: Int32?, completion: (CurrencyAmount, Int32?) -> Void)
     case postSuggestionModification(current: CurrencyAmount, timestamp: Int32?, completion: (CurrencyAmount, Int32?) -> Void)
     case starGiftOffer(peer: EnginePeer, gift: StarGift.UniqueGift, completion: (CurrencyAmount, Int32) -> Void)
-    case starGiftOnchainOffer(gift: StarGift.UniqueGift, completion: (Int64, Int32) -> Void)
+    /// `completion` gets the amount, the duration and `done`, which the caller calls once the next step is ready
+    /// (`true`: the screen closes) or has failed (`false`: it stays, for another attempt); the button shows progress until then.
+    case starGiftOnchainOffer(gift: StarGift.UniqueGift, completion: (Int64, Int32, @escaping (Bool) -> Void) -> Void)
 }
 
 public enum ChannelMembersSearchControllerMode {

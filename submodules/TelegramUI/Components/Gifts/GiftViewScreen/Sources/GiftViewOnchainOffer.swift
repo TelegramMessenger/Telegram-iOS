@@ -187,11 +187,26 @@ public func openStarGiftOnchainOfferScreen(context: AccountContext, gift: StarGi
         presentGiftOnchainOfferError(context: context, error: .walletUnavailable, controller: controller)
         return
     }
-    let offerController = context.sharedContext.makeStarsWithdrawalScreen(context: context, subject: .starGiftOnchainOffer(gift: gift, completion: { amount, duration in
-        Queue.mainQueue().after(0.35) {
-            presentStarGiftOnchainOfferConfirmation(context: context, gift: gift, amount: amount, duration: duration, getController: getController, completion: completion)
-        }
+    var offerControllerImpl: (() -> ViewController?)?
+    let offerController = context.sharedContext.makeStarsWithdrawalScreen(context: context, subject: .starGiftOnchainOffer(gift: gift, completion: { amount, duration, done in
+        // The offer screen shows progress while the deployment is requested and prepared; it closes and "Confirm
+        // Offer" opens only once the confirmation has all its data.
+        prepareStarGiftOnchainOfferConfirmation(context: context, gift: gift, amount: amount, duration: duration, isCancelled: {
+            return offerControllerImpl?()?.view.window == nil
+        }, result: { prepared in
+            switch prepared {
+            case let .success(prepared):
+                done(true)
+                presentStarGiftOnchainOfferConfirmation(context: context, gift: gift, amount: amount, duration: duration, prepared: prepared, getController: getController, completion: completion)
+            case let .failure(error):
+                done(false)
+                presentGiftOnchainOfferError(context: context, error: error, controller: offerControllerImpl?() ?? getController())
+            }
+        })
     }))
+    offerControllerImpl = { [weak offerController] in
+        return offerController
+    }
     if let navigationController = controller.navigationController as? NavigationController {
         navigationController.pushViewController(offerController, animated: true)
     } else {
@@ -266,10 +281,41 @@ private struct PreparedStarGiftOnchainOffer {
     let prepared: WalletContext.PreparedTransfer
 }
 
-/// "Confirm Offer": requests the offer's deployment (the same `random_id` returns the same operation while the intent is
-/// valid) and prepares it to read the network fee, then signs and sends it on Confirm.
-private func presentStarGiftOnchainOfferConfirmation(context: AccountContext, gift: StarGift.UniqueGift, amount: Int64, duration: Int32, getController: @escaping () -> ViewController?, completion: @escaping () -> Void) {
+private enum PreparedStarGiftOnchainOfferResult {
+    case success(PreparedStarGiftOnchainOffer)
+    case failure(GiftOnchainOfferFlowError)
+}
+
+/// Requests the offer's deployment (the same `random_id` returns the same operation while the intent is valid) and
+/// prepares it to read the network fee. A result that arrives after `isCancelled` turned true is discarded.
+private func prepareStarGiftOnchainOfferConfirmation(context: AccountContext, gift: StarGift.UniqueGift, amount: Int64, duration: Int32, isCancelled: @escaping () -> Bool, result: @escaping (PreparedStarGiftOnchainOfferResult) -> Void) {
+    let _ = (sendStarGiftOnchainOfferRemembered(context: context, slug: gift.slug, amount: amount, duration: duration)
+    |> mapError { GiftOnchainOfferFlowError.server($0) }
+    |> mapToSignal { transaction -> Signal<PreparedStarGiftOnchainOffer, GiftOnchainOfferFlowError> in
+        return prepareStarGiftOnchainOfferTransfer(context: context, transaction: transaction)
+        |> map { prepared in
+            return PreparedStarGiftOnchainOffer(transaction: transaction, prepared: prepared)
+        }
+    }
+    |> take(1)
+    |> deliverOnMainQueue).startStandalone(next: { prepared in
+        if isCancelled() {
+            discardStarGiftOnchainOfferTransfer(context: context, prepared: prepared.prepared)
+            return
+        }
+        result(.success(prepared))
+    }, error: { error in
+        if isCancelled() {
+            return
+        }
+        result(.failure(error))
+    })
+}
+
+/// "Confirm Offer" for a prepared deployment: shows its fees, then signs and sends it on Confirm.
+private func presentStarGiftOnchainOfferConfirmation(context: AccountContext, gift: StarGift.UniqueGift, amount: Int64, duration: Int32, prepared initialPrepared: PreparedStarGiftOnchainOffer, getController: @escaping () -> ViewController?, completion: @escaping () -> Void) {
     guard let controller = getController() else {
+        discardStarGiftOnchainOfferTransfer(context: context, prepared: initialPrepared.prepared)
         return
     }
     let presentationData = context.sharedContext.currentPresentationData.with { $0 }
@@ -279,28 +325,11 @@ private func presentStarGiftOnchainOfferConfirmation(context: AccountContext, gi
     let expiresAt = Int32(Date().timeIntervalSince1970) + duration
     let expiresString = stringForFullDate(timestamp: expiresAt, strings: strings, dateTimeFormat: presentationData.dateTimeFormat)
     
-    let preparedPromise = Promise<PreparedStarGiftOnchainOffer?>(nil)
-    let preparedValue = Atomic<PreparedStarGiftOnchainOffer?>(value: nil)
+    let preparedPromise = Promise<PreparedStarGiftOnchainOffer?>(initialPrepared)
+    let preparedValue = Atomic<PreparedStarGiftOnchainOffer?>(value: initialPrepared)
     var isSubmitted = false
     var preparedIsStale = false
     var screenImpl: (() -> GiftOnchainOfferConfirmScreen?)?
-    
-    let prepareDisposable = (sendStarGiftOnchainOfferRemembered(context: context, slug: gift.slug, amount: amount, duration: duration)
-    |> mapError { GiftOnchainOfferFlowError.server($0) }
-    |> mapToSignal { transaction -> Signal<PreparedStarGiftOnchainOffer, GiftOnchainOfferFlowError> in
-        return prepareStarGiftOnchainOfferTransfer(context: context, transaction: transaction)
-        |> map { prepared in
-            return PreparedStarGiftOnchainOffer(transaction: transaction, prepared: prepared)
-        }
-    }
-    |> take(1)
-    |> deliverOnMainQueue).startStandalone(next: { result in
-        let _ = preparedValue.swap(result)
-        preparedPromise.set(.single(result))
-    }, error: { error in
-        screenImpl?()?.dismissAnimated()
-        presentGiftOnchainOfferError(context: context, error: error, controller: getController())
-    })
     
     let contentSignal = preparedPromise.get()
     |> map { prepared -> GiftOnchainOfferConfirmScreen.Content in
@@ -390,7 +419,6 @@ private func presentStarGiftOnchainOfferConfirmation(context: AccountContext, gi
         }
     )
     screen.dismissed = {
-        prepareDisposable.dispose()
         if !isSubmitted, !preparedIsStale, let prepared = preparedValue.with({ $0 }) {
             discardStarGiftOnchainOfferTransfer(context: context, prepared: prepared.prepared)
         }
@@ -591,6 +619,7 @@ public func presentStarGiftOnchainOfferSale(context: AccountContext, messageId: 
                 screenImpl?()?.setInProgress(false)
                 presentGiftOnchainOfferError(context: context, error: error, controller: screenImpl?() ?? getController())
             }, completed: {
+                let _ = context.engine.payments.markStarGiftOnchainOfferLocally(messageId: messageId, flags: .accepted).startStandalone()
                 screenImpl?()?.setInProgress(false)
                 screenImpl?()?.dismissAnimated()
                 presentGiftOnchainOfferToast(context: context, controller: getController(), title: nil, text: strings.Gift_OnchainOffer_Sale_Sent(amountString).string)
@@ -648,6 +677,8 @@ private func presentStarGiftOnchainOfferDecline(context: AccountContext, message
                 let _ = (context.engine.payments.declineStarGiftOnchainOffer(offerMessageId: messageId.id)
                 |> deliverOnMainQueue).startStandalone(error: { error in
                     presentGiftOnchainOfferError(context: context, error: .server(error), controller: getController())
+                }, completed: {
+                    let _ = context.engine.payments.markStarGiftOnchainOfferLocally(messageId: messageId, flags: .declined).startStandalone()
                 })
             })
         ]
@@ -717,6 +748,7 @@ public func presentStarGiftOnchainOfferWithdraw(context: AccountContext, message
                     dismissImpl?()
                     presentGiftOnchainOfferError(context: context, error: error, controller: getController())
                 }, completed: {
+                    let _ = context.engine.payments.markStarGiftOnchainOfferLocally(messageId: messageId, flags: .cancelled).startStandalone()
                     dismissImpl?()
                     presentGiftOnchainOfferToast(context: context, controller: getController(), title: nil, text: strings.Gift_OnchainOffer_Withdraw_Sent)
                 })
