@@ -6353,12 +6353,14 @@ public class ChatTextInputPanelNode: ChatInputPanelNode, ASEditableTextNodeDeleg
                 if maxSide.isZero { return true }
                 let aspectRatio = min(image.size.width, image.size.height) / maxSide
                 if isMemoji || (imageHasTransparency(image) && aspectRatio > 0.2) {
-                    if perform { self.paste(.sticker(image, isMemoji)) }
+                    if perform { self.paste(.sticker(image.fixedOrientation(), isMemoji)) }
                     return true
                 }
             }
             if !images.isEmpty {
-                if perform { self.paste(.images(images)) }
+                // A photo copied in Photos decodes with its EXIF orientation in `imageOrientation` over unrotated
+                // pixels; the media editor reads `cgImage`, so hand it upright pixels (bugs.telegram.org c/67904).
+                if perform { self.paste(.images(images.map { $0.fixedOrientation() })) }
                 return true
             }
         }

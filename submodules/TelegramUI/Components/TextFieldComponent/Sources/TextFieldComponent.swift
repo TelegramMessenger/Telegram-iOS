@@ -590,13 +590,14 @@ public final class TextFieldComponent: Component {
                     }
                     let aspectRatio = min(image.size.width, image.size.height) / maxSide
                     if isMemoji || (imageHasTransparency(image) && aspectRatio > 0.2) {
-                        component.paste(.sticker(image: image, isMemoji: isMemoji))
+                        component.paste(.sticker(image: image.fixedOrientation(), isMemoji: isMemoji))
                         return false
                     }
                 }
                 
                 if !images.isEmpty {
-                    component.paste(.images(images))
+                    // Upright pixels for the media editor, which reads `cgImage` (bugs.telegram.org c/67904).
+                    component.paste(.images(images.map { $0.fixedOrientation() }))
                     return false
                 }
             }

@@ -3318,7 +3318,8 @@ public class DrawingScreen: ViewController, TGPhotoDrawingInterfaceController, U
             }
             let images = imageItems as! [UIImage]
             if images.count == 1, let image = images.first, max(image.size.width, image.size.height) > 1.0 {
-                let entity = DrawingStickerEntity(content: .image(image, .sticker))
+                // Upright pixels for the export, which reads `cgImage` (bugs.telegram.org c/67904).
+                let entity = DrawingStickerEntity(content: .image(image.fixedOrientation(), .sticker))
                 strongSelf.node.insertEntity.invoke(entity)
             }
         }
