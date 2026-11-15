@@ -69,16 +69,46 @@ func messageCounterKeptKinds(peerId: PeerId, peer: Peer?, threadId: Int64?) -> [
 /// carried, which its counts covered (its top alone when nil).
 /// `pageMark`: a page's `Transaction.messageCounterChangeMark` from when its request went out (a key changed since takes
 /// nothing from it).
-func writeServerMessageCounters(transaction: Transaction, peerId: PeerId, threadId: Int64?, topMessageId: MessageId.Id, counters: ServerMessageCounters, kind: ServerCounterWriteKind, answerMessageIds: [MessageId.Id]? = nil, pageMark: Int64? = nil) {
+func writeServerMessageCounters(transaction: Transaction, peerId: PeerId, threadId: Int64?, topMessageId: MessageId.Id, counters: ServerMessageCounters, kind: ServerCounterWriteKind, answerMessageIds: [MessageId.Id]? = nil, pageMark: Int64? = nil, aheadPts: Int32? = nil) {
     for counterKind in serverMessageCounterKinds(transaction: transaction, peerId: peerId, threadId: threadId) {
-        writeServerMessageCounter(transaction: transaction, key: MessageCounterKey(peerId: peerId, threadId: threadId, kind: counterKind), topMessageId: topMessageId, count: counters.count(counterKind), kind: kind, answerMessageIds: answerMessageIds, pageMark: pageMark)
+        writeServerMessageCounter(transaction: transaction, key: MessageCounterKey(peerId: peerId, threadId: threadId, kind: counterKind), topMessageId: topMessageId, count: counters.count(counterKind), kind: kind, answerMessageIds: answerMessageIds, pageMark: pageMark, aheadPts: aheadPts)
     }
 }
 
-/// Writes one kind's count, if the chat or thread keeps it.
-func writeServerMessageCounter(transaction: Transaction, peerId: PeerId, threadId: Int64?, counterKind: MessageCounterKind, topMessageId: MessageId.Id, count: Int32, kind: ServerCounterWriteKind, pageMark: Int64? = nil) {
+/// Writes one kind's count, if the chat or thread keeps it. `aheadPts`: the answer's pts when it counts updates the store
+/// has not applied yet (`messageCounterAheadPts`).
+func writeServerMessageCounter(transaction: Transaction, peerId: PeerId, threadId: Int64?, counterKind: MessageCounterKind, topMessageId: MessageId.Id, count: Int32, kind: ServerCounterWriteKind, pageMark: Int64? = nil, aheadPts: Int32? = nil) {
     if serverMessageCounterKinds(transaction: transaction, peerId: peerId, threadId: threadId).contains(counterKind) {
-        writeServerMessageCounter(transaction: transaction, key: MessageCounterKey(peerId: peerId, threadId: threadId, kind: counterKind), topMessageId: topMessageId, count: count, kind: kind, pageMark: pageMark)
+        writeServerMessageCounter(transaction: transaction, key: MessageCounterKey(peerId: peerId, threadId: threadId, kind: counterKind), topMessageId: topMessageId, count: count, kind: kind, pageMark: pageMark, aheadPts: aheadPts)
+    }
+}
+
+/// A channel's answer's pts when it is ahead of the channel's stored state (it then counts updates the store has not
+/// applied, still on their way; unread counters, "confirmed means exact", D5); nil for another chat, an answer without a
+/// pts, or a channel with no stored state.
+func messageCounterAheadPts(transaction: Transaction, peerId: PeerId, answerPts: Int32?) -> Int32? {
+    guard peerId.namespace == Namespaces.Peer.CloudChannel, let answerPts else {
+        return nil
+    }
+    guard let state = transaction.getPeerChatState(peerId) as? ChannelState, answerPts > state.pts else {
+        return nil
+    }
+    return answerPts
+}
+
+/// The keys written by an answer ahead of the store (`noteMessageCounterWriteAhead`) that changed before the store caught
+/// up with the answer's pts are forgotten: by pts order such a change came from an update at or below the answer's pts,
+/// which the answer had already counted, or from an update without a pts of unknown age (confirmed means exact, D5). A
+/// note whose channel caught up first goes. Run at the end of every replay.
+func forgetMessageCountersMovedBeforeCatchingUp(transaction: Transaction) {
+    let moved = transaction.takeMessageCounterKeysMovedBeforeCatchingUp(caughtUp: { key, answerPts in
+        guard let state = transaction.getPeerChatState(key.peerId) as? ChannelState else {
+            return true
+        }
+        return state.pts >= answerPts
+    })
+    for key in moved {
+        forgetMessageCounter(transaction: transaction, key: key, reason: .olderThanServerWrite)
     }
 }
 
@@ -87,8 +117,11 @@ func writeServerMessageCounter(transaction: Transaction, peerId: PeerId, threadI
 /// after). A page whose count is the key's confirms it and keeps what it knew. A key with a local read the server has not
 /// acknowledged takes nothing (its count already has the read) and is left unconfirmed, to be confirmed after the
 /// acknowledgement (the spec's "Local reads first", for resets too). A chat without messages (top 0) counts nothing: its
-/// key is 0 with no hole; a count with no top is not believed.
-private func writeServerMessageCounter(transaction: Transaction, key: MessageCounterKey, topMessageId: MessageId.Id, count: Int32, kind: ServerCounterWriteKind, answerMessageIds: [MessageId.Id]? = nil, pageMark: Int64? = nil) {
+/// key is 0 with no hole; a count with no top is not believed. An answer ahead of the store (`aheadPts`, a channel's) is
+/// written as any other and noted: a change of the key before the store catches up forgets it
+/// (`forgetMessageCountersMovedBeforeCatchingUp`). Any other write drops the key's note: its count is the server's at a
+/// pts the store has reached.
+private func writeServerMessageCounter(transaction: Transaction, key: MessageCounterKey, topMessageId: MessageId.Id, count: Int32, kind: ServerCounterWriteKind, answerMessageIds: [MessageId.Id]? = nil, pageMark: Int64? = nil, aheadPts: Int32? = nil) {
     guard topMessageId > 0 || count == 0 else {
         return
     }
@@ -103,13 +136,104 @@ private func writeServerMessageCounter(transaction: Transaction, key: MessageCou
     }
     if case .page = kind, let stats = transaction.getMessageCounterStats(key), stats.count == count {
         transaction.setMessageCounterConfirmed(key, confirmed: true)
+    } else {
+        var answer = answerMessageIds ?? []
+        if topMessageId > 0 && !answer.contains(topMessageId) {
+            answer.append(topMessageId)
+        }
+        transaction.resetMessageCounter(key, holeUpperBound: topMessageId, count: count, confirmed: true, answerMessageIds: answer)
+    }
+    if let aheadPts {
+        transaction.noteMessageCounterWriteAhead(key, answerPts: aheadPts)
+    } else {
+        transaction.dropMessageCounterWriteAhead(key)
+    }
+}
+
+/// Why a key was forgotten (`forgetMessageCounter`; the log names it).
+enum MessageCounterForgetReason: String {
+    /// A delete or read of contents by global id named a message not stored here: its chat is unknown.
+    case unattributed
+    /// A new MTProto session: a channel's updates without a pts sent before it may be lost.
+    case sessionReset
+    /// A change of a key written from a channel's answer ahead of the store, before the store caught up with the answer:
+    /// an update the answer already counted, or one without a pts of unknown age.
+    case olderThanServerWrite
+    /// An update of the key shortly after a clear (a read-all's commit, a local read's acknowledgement) that may predate
+    /// the clear.
+    case afterClear
+    /// One message's counter state arrived both with and without a pts in one batch, in an order the client cannot tell.
+    case batchOrder
+}
+
+/// The key's members forgotten when the client cannot vouch for them (unread counters, "confirmed means exact"): one
+/// hole up to the key's top, its count kept, unconfirmed, its version moved (an answer in flight is raced), so its next
+/// answer re-learns it (a different count resets it; an equal one confirms a key that knows nothing it could have
+/// wrong). The top covers every id the key may count: its holes, its members and the chat's newest stored message; one
+/// left above it would be a known non-member whose later change moves nothing. A key with a local read the server has
+/// not acknowledged, or a read-all still queued, is forgotten too: its count already leaves the read out (a read-all's
+/// zero stays zero), the read's guards do not rest on what the key knows (a stored copy is kept out by the message
+/// table, a server count is not taken while the read is pending), and a read-all's commit then finds the version moved,
+/// so the key stays unconfirmed and is asked again after it. `logged`: false for a bulk forget that logs one line.
+func forgetMessageCounter(transaction: Transaction, key: MessageCounterKey, reason: MessageCounterForgetReason, logged: Bool = true) {
+    guard let stats = transaction.getMessageCounterStats(key) else {
         return
     }
-    var answer = answerMessageIds ?? []
-    if topMessageId > 0 && !answer.contains(topMessageId) {
-        answer.append(topMessageId)
+    var top: MessageId.Id = 0
+    for hole in transaction.getMessageCounterHoles(key) {
+        top = max(top, hole.upperBound)
     }
-    transaction.resetMessageCounter(key, holeUpperBound: topMessageId, count: count, confirmed: true, answerMessageIds: answer)
+    if let highest = transaction.getMessageCounterMembers(key, from: 0, limit: 0).last {
+        top = max(top, highest)
+    }
+    if let newest = transaction.getTopPeerMessageIndex(peerId: key.peerId, namespace: Namespaces.Message.Cloud) {
+        top = max(top, newest.id.id)
+    }
+    if logged {
+        Logger.shared.log("MessageCounterForget", "\(key): \(reason.rawValue), count \(stats.count)")
+    }
+    transaction.resetMessageCounter(key, holeUpperBound: top, count: stats.count, confirmed: false, answerMessageIds: [])
+}
+
+/// A delete or read of contents by global id (the account's common box: private chats, basic groups, a bot's forum
+/// topics) named messages not stored here: no chat is known, so no key can take those ids out. Every key of those chats
+/// that could count one is forgotten (asked again): its count above its known members (its holes count something), or a
+/// known member whose message is not stored. A key that could not count one stays as it is.
+func forgetMessageCountersOfUnattributedIds(transaction: Transaction) {
+    let keys = transaction.getMessageCounterKeys(where: { key in
+        return key.peerId.namespace == Namespaces.Peer.CloudUser || key.peerId.namespace == Namespaces.Peer.CloudGroup
+    })
+    for key in keys {
+        guard let stats = transaction.getMessageCounterStats(key) else {
+            continue
+        }
+        var couldCount = stats.count > stats.knownMembers
+        if !couldCount && stats.knownMembers > 0 {
+            for id in transaction.getMessageCounterMembers(key, from: 0, limit: 0) {
+                if !transaction.messageExists(id: MessageId(peerId: key.peerId, namespace: Namespaces.Message.Cloud, id: id)) {
+                    couldCount = true
+                    break
+                }
+            }
+        }
+        if couldCount {
+            forgetMessageCounter(transaction: transaction, key: key, reason: .unattributed)
+        }
+    }
+}
+
+/// A new MTProto session (or `updatesTooLong`, the same `.reset`): a channel's updates without a pts sent before it may be
+/// lost, and a channel difference carries none of them, so every channel key is forgotten (a channel's read of contents
+/// moves all three kinds). A private chat's or basic group's are left: the account difference carries their updates
+/// without a pts (the owner, 2026-11-14) (confirmed means exact, D4).
+func forgetChannelMessageCountersAfterSessionReset(transaction: Transaction) {
+    let keys = transaction.getMessageCounterKeys(where: { $0.peerId.namespace == Namespaces.Peer.CloudChannel })
+    for key in keys {
+        forgetMessageCounter(transaction: transaction, key: key, reason: .sessionReset, logged: false)
+    }
+    if !keys.isEmpty {
+        Logger.shared.log("MessageCounterForget", "\(MessageCounterForgetReason.sessionReset.rawValue): \(keys.count) channel keys")
+    }
 }
 
 /// A confirmed key's count that a confirmation's answer contradicts (unread counters plan 5, the drift log): drift the

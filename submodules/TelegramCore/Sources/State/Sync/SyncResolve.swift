@@ -363,7 +363,7 @@ func storeFetchedForumThreads(transaction: Transaction, accountPeerId: PeerId, r
             for item in result.items {
                 switch item {
                 case let .forum(topic):
-                    storeFetchedForumTopic(transaction: transaction, peerId: peerId, topic: topic)
+                    storeFetchedForumTopic(transaction: transaction, peerId: peerId, topic: topic, answerPts: result.pts)
                 case let .savedDialog(savedDialog):
                     switch savedDialog {
                     case let .monoForumDialog(monoForumDialogData):
@@ -1083,8 +1083,9 @@ func resolveMissingPeerChatInfos(accountPeerId: PeerId, network: Network, state:
 
 /// Stores a forum topic fetched from the server: its thread info (keeping a local read ahead of the server's,
 /// `messageHistoryThreadDataKeepingLocalRead`) and its unread mention, reaction and poll-vote summaries. A deleted topic
-/// stores nothing.
-func storeFetchedForumTopic(transaction: Transaction, peerId: PeerId, topic: Api.ForumTopic) {
+/// stores nothing. `answerPts`: the answer's pts for the channel, when it has one (an answer ahead of the store notes the
+/// keys, confirmed means exact, D5).
+func storeFetchedForumTopic(transaction: Transaction, peerId: PeerId, topic: Api.ForumTopic, answerPts: Int32?) {
     switch topic {
     case let .forumTopic(forumTopicData):
         let threadId = Int64(forumTopicData.id)
@@ -1093,7 +1094,7 @@ func storeFetchedForumTopic(transaction: Transaction, peerId: PeerId, topic: Api
             transaction.setMessageHistoryThreadInfo(peerId: peerId, threadId: threadId, info: entry)
         }
         
-        writeServerMessageCounters(transaction: transaction, peerId: peerId, threadId: threadId, topMessageId: thread.topMessageId, counters: ServerMessageCounters(mentions: thread.unreadMentionCount, reactions: thread.unreadReactionCount, pollVotes: thread.unreadPollVoteCount), kind: .page)
+        writeServerMessageCounters(transaction: transaction, peerId: peerId, threadId: threadId, topMessageId: thread.topMessageId, counters: ServerMessageCounters(mentions: thread.unreadMentionCount, reactions: thread.unreadReactionCount, pollVotes: thread.unreadPollVoteCount), kind: .page, aheadPts: messageCounterAheadPts(transaction: transaction, peerId: peerId, answerPts: answerPts))
     case .forumTopicDeleted:
         break
     }

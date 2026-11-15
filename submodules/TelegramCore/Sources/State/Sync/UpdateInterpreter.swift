@@ -159,7 +159,12 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
     for update in sortedUpdates(updates) {
         interpreter.apply(update)
     }
-    let updatedState = interpreter.updatedState
+    var updatedState = interpreter.updatedState
+    let counterStateBothWays = messageCounterStateBothWays(updates)
+    if !counterStateBothWays.isEmpty {
+        // After the batch's own changes: its pts updates went first, so which counter state is newer is lost.
+        updatedState.forgetMessageCounters(counterStateBothWays)
+    }
     var channelRecovery = interpreter.channelRecovery
     if let channelPolls = channelPolls, !shouldResetChannels, !channelRecovery.isEmpty {
         channelPolls(channelRecovery.channelIds)
@@ -167,6 +172,54 @@ private func finalStateWithUpdatesAndServerTime(accountPeerId: PeerId, postbox: 
     }
     
     return finalStateWithChannelRecovery(accountPeerId: accountPeerId, postbox: postbox, network: network, state: updatedState, channelRecovery: channelRecovery, shouldPoll: shouldPoll, missingUpdates: missingUpdates, shouldResetChannels: shouldResetChannels, asyncResetChannels: asyncResetChannels, references: references, raisesTooLongChannels: raisesTooLongChannels)
+}
+
+/// The messages one batch gives counter state both with a pts (a new or edited message, which carries its mention,
+/// reactions and poll; a channel's deletion) and without one (a reactions or poll update, a channel's read of contents).
+/// `sortedUpdates` puts the batch's pts updates first and arrival order is gone by then, so which state is newer is lost:
+/// their keys are forgotten (unread counters, "confirmed means exact", D7). On the core path a channel's pts updates are
+/// the channel machine's commit, apart from its pts-less ones, and never meet them here.
+func messageCounterStateBothWays(_ updates: [Api.Update]) -> [MessageId] {
+    var withoutPts = Set<MessageId>()
+    var withPts = Set<MessageId>()
+    let channel: (Int64) -> PeerId = { PeerId(namespace: Namespaces.Peer.CloudChannel, id: PeerId.Id._internalFromInt64Value($0)) }
+    for update in updates {
+        switch update {
+        case let .updateMessageReactions(data):
+            withoutPts.insert(MessageId(peerId: data.peer.peerId, namespace: Namespaces.Message.Cloud, id: data.msgId))
+        case let .updateMessagePoll(data):
+            if let peer = data.peer, let msgId = data.msgId {
+                withoutPts.insert(MessageId(peerId: peer.peerId, namespace: Namespaces.Message.Cloud, id: msgId))
+            }
+        case let .updateChannelReadMessagesContents(data):
+            for id in data.messages {
+                withoutPts.insert(MessageId(peerId: channel(data.channelId), namespace: Namespaces.Message.Cloud, id: id))
+            }
+        case let .updateNewMessage(data):
+            if let id = data.message.id() {
+                withPts.insert(id)
+            }
+        case let .updateEditMessage(data):
+            if let id = data.message.id() {
+                withPts.insert(id)
+            }
+        case let .updateNewChannelMessage(data):
+            if let id = data.message.id() {
+                withPts.insert(id)
+            }
+        case let .updateEditChannelMessage(data):
+            if let id = data.message.id() {
+                withPts.insert(id)
+            }
+        case let .updateDeleteChannelMessages(data):
+            for id in data.messages {
+                withPts.insert(MessageId(peerId: channel(data.channelId), namespace: Namespaces.Message.Cloud, id: id))
+            }
+        default:
+            break
+        }
+    }
+    return Array(withoutPts.intersection(withPts))
 }
 
 /// One batch of updates (a pushed batch, or the other updates of a difference) interpreted into

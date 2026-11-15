@@ -77,6 +77,14 @@ None of these shows up as a build error:
   asked together once they settle, and a key on screen that becomes unconfirmed is asked again with a backoff
   (`MessageCounterConfirmations`). Which chats and threads keep which kinds is `serverMessageCounterKinds` alone (the
   seed's `messageCounterKeptKinds` for Postbox's conversion): the chat screen reads only those.
+- **A confirmed counter means exact** (the owner: in sync, or re-synced where the client lacks the information; never
+  "wrong by at most N"). A key whose count may take a change the client cannot place is forgotten
+  (`forgetMessageCounter`: one hole to the top, the count kept, unconfirmed, asked again on screen), never left
+  confirmed: an unattributed delete or read by global id, a new session (channel keys), a channel answer ahead of the
+  store whose key moves before the store catches up, a move within 30 s of a clear, one batch giving a message's counter
+  state both ways (`MessageCounterForgetReason`; the map's "Unread counters"). A new writer of a channel's count passes
+  the answer's pts (`aheadPts: messageCounterAheadPts(…)`), and a new path that drops or reorders updates without a pts
+  forgets the keys they could move.
 - **Every change to state sync runs `Make.py test --suite sync`** (a change under `Sources/State/`,
   `TelegramCore/SyncCore/`, `Tests/StateSync/` or `third-party/lean-runtime/`): both TelegramCore targets below, the Lean
   core's proofs (`ModelProofsTest`; every app build checks them too) and `#guard`s, and the runtime's tests, in one

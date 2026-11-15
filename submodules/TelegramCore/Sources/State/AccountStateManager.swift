@@ -524,6 +524,12 @@ public final class AccountStateManager {
                     self.audioFileTranscriptionUpdatesPipe.putNext(result)
                 }
                 #endif
+                if groups.contains(where: { if case .reset = $0 { return true } else { return false } }) {
+                    // Both paths: a channel's counters may have missed updates without a pts (confirmed means exact).
+                    let _ = self.postbox.transaction { transaction -> Void in
+                        forgetChannelMessageCountersAfterSessionReset(transaction: transaction)
+                    }.start()
+                }
                 if let core = self.core {
                     core.pushed(groups)
                 } else if self.operations.absorbUpdateGroups(groups) {

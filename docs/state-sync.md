@@ -1514,7 +1514,8 @@ TelegramCore's, the same on both paths:
 - **Updates about messages that are not stored** move by id, in the chat's key and the topic's
   (`updateUnstoredMessageCounters`): a channel's read of contents clears all three kinds, a reaction update sets the
   reaction kind, a poll update (which names its message) the vote kind; min reactions and min poll results say nothing.
-  The common box's read of contents names no chat: an id that is not stored is dropped.
+  The common box's read of contents names no chat: an id that is not stored is dropped, and forgets the keys that could
+  count it (below).
 - **A read here not acknowledged keeps its message out** (unread counters plan 5): while a read of a message here is
   pending (`consumeUnseenPersonalMessage` for mentions, `readReactionOrPollVote` for reactions and votes: Postbox's
   `SeedConfiguration.messageCounterPendingReads`), a stored copy that counts it (a server copy from before the server
@@ -1527,6 +1528,38 @@ TelegramCore's, the same on both paths:
   consumed pending, the reactions seen, the poll's votes seen). A copy the server sent after it had the read (a
   reaction new since) cannot be told from one sent before: it is kept out too, and the key, unconfirmed, is asked again
   whenever it is on screen.
+- **What the client cannot vouch for, it forgets** (`forgetMessageCounter`, `MessageCounterWrites.swift`): a confirmed
+  key means exact, so a key whose count may take a change the client cannot place is reset to one hole up to the
+  chat's top (the highest hole bound, member or stored message), its count kept, unconfirmed, and asked again while on
+  screen. A key with a local read pending or a read-all queued is forgotten too: its count already leaves the read out,
+  the read's guards do not rest on what the key knows, and the read-all's commit finds the version moved and leaves it
+  unconfirmed, asked again after. The reasons (`MessageCounterForgetReason`):
+  - `unattributed`: a delete or read of contents by global id of a message not stored here forgets every private
+    chat's and basic group's key that could count it, one counting more than it knows or knowing an unstored member
+    (`forgetMessageCountersOfUnattributedIds`, from the replay's `applyDeleteMessagesWithGlobalIds` and
+    `applyReadMessageContents`; `Transaction.getMessageCounterKeys(where:)`).
+  - `sessionReset`: a new MTProto session (an update group `.reset`) forgets every channel key, logged as one line
+    (`forgetChannelMessageCountersAfterSessionReset`, `AccountStateManager.addUpdateGroups`): a channel's updates
+    without a pts sent before it may be lost, and a channel difference does not carry them. The account difference
+    carries the account's (the owner, 2026-11-14), so the other keys keep.
+  - `olderThanServerWrite`: a channel's answer above the channel's stored pts (a confirmation, a fill, a chat-list,
+    chat-folder or topic page, a fetched topic; `messageCounterAheadPts`) counts updates the store has not applied. It is written as any other and
+    noted in memory with the key's version as its transaction commits (`Transaction.noteMessageCounterWriteAhead`); at
+    the end of every replay a noted key whose version moved before the channel's stored pts reached the answer's is
+    forgotten (`forgetMessageCountersMovedBeforeCatchingUp`): by pts order the change came from an update the answer
+    already counted, or one without a pts of unknown age. A note whose channel caught up goes, and so does one a later
+    write not ahead replaces (a reset at the store's pts). Waiting for the store
+    instead never ends for a channel nobody polls, whose stored pts can lag indefinitely.
+  - `afterClear`: a clear (a read-all's acknowledgement, one message's read acknowledged:
+    `confirmMessageCounterReadAll`, `acknowledgeMessageCounterRead`) is noted in memory with the key's version
+    (`Transaction.noteMessageCounterClear`); a key whose version moves within 30 s of it (`messageCounterClearWindow`,
+    on the uptime clock) is forgotten at the end of the replay that moved it (`forgetMessageCountersMovedAfterClears`):
+    an update the server sent before it had the read may land after it. Every chat's keys.
+  - `batchOrder`: one batch giving a message's counter state both with a pts and without
+    (`messageCounterStateBothWays`, `UpdateInterpreter.swift`) forgets that message's chat and thread keys
+    (`.ForgetMessageCounters`): the replay applies pts updates before date groups, so their order is lost.
+  Each forget costs a request while its key is on screen (the confirmation's backoff); a busy chat's reactions within
+  30 s of a read keep it asking.
 - **Reads here** decide from the messages' attributes: the history's read marking, `markMentionsSeenInteractively`, the
   reactions' and votes' reads. **Read-all** (`MessageCounterReadAll.swift`) reads the key's known stored members, zeroes
   the key, unconfirmed, and queues its server read with the key's version when the key counted any, was unconfirmed or
@@ -1578,8 +1611,9 @@ TelegramCore's, the same on both paths:
 - **The drift log**: a confirmation's answer that contradicts a confirmed key (no read pending) is logged as
   `MessageCounterDrift` with the answer's pts and the store's (`messageCounterDrift`, read before the answer's top
   messages are stored): drift the index did not see, unless the answer is ahead of the store (a pts-carrying update
-  still on its way). The truth gate cannot see such drift; the log is how it is measured, and whether a time-to-live or
-  unconfirming on every push without a pts is worth its requests is decided from it.
+  still on its way). Every forget is logged beside it as `MessageCounterForget` with its key, reason and count: how
+  often each reason fires is the rules' request cost, and a drift logged is one no rule saw (Open issues, "confirmed
+  means exact: what is left").
 - **Confirmation** (the old path's `MessageCounterConfirmations`; the core path's counters machine, "The core path"
   above), fed by `MessageCounterScreens` (`routeVisibleMessageCounters`); the jump's fill likewise (`_internal_nextUnseenMessage` with the state
   manager: the machine's `fillMessageCounter` on the core path): a key that comes on screen is asked (`messages.getPeerDialogs` in
@@ -1602,7 +1636,8 @@ TelegramCore's, the same on both paths:
   (`counters_consistent_always`); while no read-all is stored, every id a key's index knows and that is not exempt
   (excused, in flight, read locally) is a member exactly when the server counts it (`counters_agree_always`); a
   confirmed key with nothing exempt and no read-all stored counts exactly the server's ids (`counters_confirmed_exact`;
-  with an id excused it can be wrong while confirmed, Open issues, "confirmed does not yet mean exact");
+  with an id excused it can be wrong while confirmed: the model does not take the forget rules yet, Open issues,
+  "confirmed means exact: what is left");
   and from every reachable world quiescent steps reach a synced world with nothing of the counters' in flight, where
   every key on screen is confirmed and, with nothing excused, counts exactly the server's ids
   (`counters_visible_confirmed`). What they excuse is named in the world's ghost `excused` (Open issues, "two drifts").
@@ -2242,18 +2277,25 @@ Left for the optimization task; each checked in the current code except where ma
   steps and 500 of 150 keep the safety invariant after every step, and `uncovered` never names an id another excuse had
   not named already (an equal count needs a change that offsets the push, itself lost or in flight). Taking them out of
   the model needs the proofs to show it (the D5 and agreement steps that use them); not done.
-- **Unread counters, confirmed does not yet mean exact**: the target (the owner, 2026-11-14) is a client that, working
-  as it should, stays in sync by itself, and where it lacks the information to, unconfirms the key and asks again; not
-  a count allowed to be wrong by some bound. Today a key keeps its confirmation through what the counters world excuses
-  (its ghost `excused`, which the client cannot see): a push without a pts (a reaction, a vote, a channel's read of
-  contents) lost while the session stays unbroken, a delete or read of contents by global id of a message never stored
-  (above), a stale push, `uncovered`, `writePage` (above), a read-all's answer clearing ids still in flight. Such a key
-  stays wrong and confirmed while it stays on screen; it is asked again only when it next comes on screen or a
-  getDifference cycle ends, and a channel's own gap (its channel difference) asks nothing again. The world row
-  `wrongWhileConfirmed` (`Model/Tests/CounterWorldTests.lean`) ends confirmed at 2 against the server's 4 with one
-  excused id and nothing in flight. Each excuse needs a signal the client sees that unconfirms the key (the drop itself
-  for an unattributed id; a session reset covers only the pushes lost with a broken session), or, where there is none,
-  a time-to-live on a shown key's confirmation, each a request cost; the next design.
+- **Unread counters, confirmed means exact: what is left**: the target (the owner, 2026-11-14) is a client that,
+  working as it should, stays in sync by itself, and where it lacks the information to, unconfirms the key and asks
+  again; not a count allowed to be wrong by some bound. The forget rules (Unread counters, above) cover the losses the
+  client can see. Left:
+  - A push without a pts the server never delivered while the session stays unbroken: nothing signals it, and there
+    is no time-to-live (the owner, 2026-11-14); the key is asked again when it next comes on screen or a getDifference
+    cycle ends.
+  - Losses that cancel (an increment and a decrement of one key, both lost): accepted (the owner, 2026-11-14).
+  - The client's own drops of a channel's update without a pts (a gap wait, a replaced or discarded batch) forget
+    nothing yet.
+  - On the core path a channel's pts updates go to the channel machine's commit, so one batch giving a channel
+    message's counter state both ways is not seen there (`batchOrder` sees the account's and the old path's).
+  - The truth server still excuses a reorder across pushes (`reorderedCounterChats`, its swap fault): updates without a
+    pts arrive in order within a session (the owner, 2026-11-14), so the fault models what the server does not do;
+    turning it into a session reset is left.
+  - The Lean counters world does not take the forget rules yet: its ghost `excused` still names what they cover, the
+    row `wrongWhileConfirmed` (`Model/Tests/CounterWorldTests.lean`) still ends confirmed at 2 against the server's 4,
+    and `counters_confirmed_exact` holds only with nothing excused. The model's next step: ordered pushes per key, a
+    session-reset move, lost events by kind, and "confirmed, nothing on its way and nothing unseen ⇒ exact".
 - **Unread counters, the UI half of "on screen" is checked on the simulator only**: a chat list's context follows its
   node's window (the navigation container and the tab bar remove a covered screen's node; split view keeps the list in
   the window, as it is on screen), a chat's its viewDidAppear and viewDidDisappear. On the simulator a launch asks the

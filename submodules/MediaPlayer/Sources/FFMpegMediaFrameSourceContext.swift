@@ -245,10 +245,11 @@ private func seekCallback(userData: UnsafeMutableRawPointer?, offset: Int64, whe
     if (whence & FFMPEG_AVSEEK_SIZE) != 0 {
         result = Int64(resourceSize == Int(Int32.max - 1) ? 0 : resourceSize)
     } else {
-        guard offset >= 0, offset <= resourceSize else {
+        guard let target = ffmpegIOSeekTarget(offset: offset, whence: whence, position: context.readingOffset, size: resourceSize) else {
             return -Int64(EINVAL)
         }
-        context.readingOffset = offset
+        context.readingOffset = target
+        result = target
         
         if context.readingOffset != context.requestedDataOffset {
             context.requestedDataOffset = context.readingOffset

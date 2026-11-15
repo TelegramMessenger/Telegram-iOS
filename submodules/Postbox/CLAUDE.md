@@ -112,6 +112,12 @@ holes (id ranges of unknown membership) and `MessageCounterStats` (count, known 
   `Transaction.messageCounterChangeMark()` when its request goes out and asks `messageCounterChanged(_:since:)` when it
   writes; its own stores in the writing transaction are not a race. In memory only. A read here the server
   acknowledged moves the key's version and is seen as a change, its stats as they are (`touchMessageCounter`).
+- **TelegramCore's forget rules keep two records in memory**: a clear (`noteMessageCounterClear`,
+  `takeMessageCounterKeysMovedAfterClear(since:)`) and a write from an answer ahead of the store
+  (`noteMessageCounterWriteAhead`, `takeMessageCounterKeysMovedBeforeCatchingUp(caughtUp:)`), each with the key's
+  version, and hand back the keys whose version moved since. A write ahead takes the version its transaction commits
+  with: `finishTransaction` dropping a reset's holes moves it, and is part of the write. `getMessageCounterKeys(where:)`
+  lists the keys whose stats a filter takes.
 - **The views carry the stats** of the kinds they ask for (`ChatListEntrySummaryComponents.counterKinds`): a chat list
   row its chat's keys, a thread index item its thread's (`messageCounters`); a folder's counter test
   (`ChatListFilterPredicate.messageCounterKind`) reads the chat's key and is re-checked on a stats change alone.

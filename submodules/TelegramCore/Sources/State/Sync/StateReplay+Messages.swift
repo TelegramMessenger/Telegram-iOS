@@ -314,6 +314,8 @@ extension ReplayContext {
     }
     
     func applyDeleteMessagesWithGlobalIds(_ ids: [Int32]) {
+        // An id that names no stored message names no chat: the counters that could count it are forgotten.
+        let attributed = transaction.messageIdsForGlobalIds(ids).count
         var resourceIds: [MediaResourceId] = []
         transaction.deleteMessagesWithGlobalIds(ids, forEachMedia: { media in
             addMessageMediaResourceIdsToRemove(media: media, resourceIds: &resourceIds)
@@ -322,6 +324,9 @@ extension ReplayContext {
             let _ = mediaBox.removeCachedResources(Array(Set(resourceIds)), force: true).start()
         }
         deletedMessageIds.append(contentsOf: ids.map { .global($0) })
+        if attributed < Set(ids).count {
+            forgetMessageCountersOfUnattributedIds(transaction: transaction)
+        }
     }
     
     func applyDeleteMessages(_ ids: [MessageId]) {

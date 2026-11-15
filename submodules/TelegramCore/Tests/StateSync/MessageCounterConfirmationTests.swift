@@ -350,6 +350,70 @@ final class MessageCounterConfirmationTests: StateSyncTestCase {
         XCTAssertEqual(self.stats(topic5)?.confirmed, true)
     }
 
+    // MARK: - A channel's answer ahead of the store (confirmed means exact, D5)
+
+    /// A channel whose stored state is at `pts`, with a key knowing member 15 and counting it.
+    private func seedChannelKnowing15(_ id: Int64, pts: Int32) -> MessageCounterKey {
+        let peerId = StateSyncFixture.channelPeerId(id)
+        let channel = StateSyncFixture.makeChannel(id: peerId, accessHash: 1, title: "C\(id)", isBroadcast: true)
+        self.fixture.seedChannel(channel, state: ChannelState(pts: pts, invalidatedPts: nil, synchronizedUntilMessageId: nil))
+        self.fixture.seedChat(peerId: peerId)
+        let key = self.key(peerId, .mention)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 0, count: 0, confirmed: false, answerMessageIds: [])
+            transaction.setUnstoredMessageCounterMembership(key, id: 15, isMember: true)
+        }
+        return key
+    }
+
+    private func channelDialogs(_ id: Int64, top: Int32, pts: Int32, mentions: Int32) -> ScriptedAnswer {
+        return .result(StateSyncApi.peerDialogs(
+            dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(id), topMessage: top, pts: pts, unreadMentionsCount: mentions)],
+            messages: [StateSyncApi.channelPost(id: top, channelId: id, date: self.baseDate + top)],
+            chats: [StateSyncApi.broadcastChannel(id: id)],
+            state: StateSyncApi.state(pts: 100, date: self.baseDate, seq: 10)
+        ))
+    }
+
+    /// A channel's answer at pts 55 while the store is at 50 counts updates 51...55 the client has not applied yet. It is
+    /// written as any other (an equal count confirms and keeps what the key knew), and noted: a change of the key before
+    /// the store reaches 55 comes from one of those updates, which the answer already counted (or from an update without
+    /// a pts of unknown age), so the key is forgotten then, not confirmed at a count off by it (confirmed means exact,
+    /// D5). A store that never catches up (a channel nobody polls) keeps the confirmation.
+    func testAChannelConfirmationAheadOfTheStoreForgetsOnAnOlderChange() {
+        self.launchIdle()
+        let key = self.seedChannelKnowing15(801, pts: 50)
+        self.server.always(self.getPeerDialogs, { _ in self.channelDialogs(801, top: 20, pts: 55, mentions: 1) })
+        let confirmations = self.makeConfirmations()
+
+        confirmations.update(context: 1, keys: [key])
+
+        self.fixture.eventually { self.stats(key)?.confirmed == true }
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 15, confirmed: true))
+
+        self.server.push(StateSyncApi.updates([
+            .updateDeleteChannelMessages(.init(channelId: 801, messages: [15], pts: 51, ptsCount: 1))
+        ], chats: [StateSyncApi.broadcastChannel(id: 801)], date: self.baseDate + 30, seq: 0))
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.fixture.channelState(key.peerId)?.pts, 51, "the deletion was not applied")
+        XCTAssertEqual(self.stats(key)?.confirmed, false, "a change before the store caught up with the answer left the key confirmed")
+        XCTAssertEqual(self.stats(key)?.knownMembers, 0)
+    }
+
+    /// A channel's answer at the store's pts confirms an equal key and keeps what it knew.
+    func testAChannelConfirmationAtTheStoresPtsKeepsWhatItKnows() {
+        self.launchIdle()
+        let key = self.seedChannelKnowing15(802, pts: 50)
+        self.server.always(self.getPeerDialogs, { _ in self.channelDialogs(802, top: 20, pts: 50, mentions: 1) })
+        let confirmations = self.makeConfirmations()
+
+        confirmations.update(context: 1, keys: [key])
+
+        self.fixture.eventually { self.stats(key)?.confirmed == true }
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 15, confirmed: true))
+    }
+
     // MARK: - Asked again
 
     /// A confirmed key on screen that becomes unconfirmed (a mention learned inside its hole) is asked again.

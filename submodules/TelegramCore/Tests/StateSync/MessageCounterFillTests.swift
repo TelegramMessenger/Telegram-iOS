@@ -241,6 +241,25 @@ final class MessageCounterFillTests: StateSyncTestCase {
         self.fixture.eventually { done.with { $0 } }
     }
 
+    /// A channel's page at pts 55 while the store is at 50 (a channel nobody polls may stay behind indefinitely) fills the
+    /// hole at once, as any page: the jump it serves completes. It is noted (confirmed means exact, D5): a change of the
+    /// key before the store catches up forgets it, which the confirmation tests pin.
+    func testAChannelPageAheadOfTheStoreFillsAtOnce() {
+        self.launchIdle()
+        let (_, key) = self.seedKey(top: 20, count: 3)
+        self.server.always(self.getUnreadMentions, { _ in .result(Api.messages.Messages.channelMessages(.init(flags: 0, pts: 55, count: 2, offsetIdOffset: nil, messages: [self.mention(15), self.mention(12)], topics: [], chats: [], users: [StateSyncApi.user(id: self.authorId, firstName: "Author")]))) })
+
+        self.fill(key, limit: 100)
+
+        XCTAssertEqual(self.server.requests.filter { $0.name == self.getUnreadMentions }.count, 1, "the page ahead of the store was asked again")
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 2, knownMembers: 2, lowest: 12, confirmed: true))
+        let noted = self.fixture.transaction { transaction -> [MessageCounterKey] in
+            transaction.setUnstoredMessageCounterMembership(key, id: 18, isMember: true)
+            return transaction.takeMessageCounterKeysMovedBeforeCatchingUp(caughtUp: { _, _ in false })
+        } ?? []
+        XCTAssertEqual(noted, [key], "the page ahead of the store was not noted")
+    }
+
     /// The hole filled is the one below the lowest known member, the next unseen's: here [1, 9] below 10, not the
     /// higher [11, 20].
     func testTheHoleBelowTheLowestMemberIsFilledFirst() {

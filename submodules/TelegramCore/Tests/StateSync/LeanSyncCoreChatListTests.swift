@@ -36,6 +36,37 @@ final class LeanSyncCoreChatListTests: StateSyncTestCase {
         self.stateManager.showChatListHoles([ChatListHolesEntry(groupId: .root, hole: self.rootHole)])
     }
 
+    /// A page lists a channel above its stored pts (the core path leaves the channel's pts to its machine), so the page's
+    /// counts take updates the store has not applied yet: the channel's keys are written as any page's (an equal count
+    /// confirms and keeps what they knew) and noted, so a change before the store catches up forgets them (confirmed
+    /// means exact, D5).
+    func testAPageAheadOfAChannelsStoreIsNoted() {
+        let channel = self.seedChannel(301, pts: 50, storedMessageId: 20)
+        let key = MessageCounterKey(peerId: channel, threadId: nil, kind: .mention)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 0, count: 0, confirmed: false, answerMessageIds: [])
+            transaction.setUnstoredMessageCounterMembership(key, id: 15, isMember: true)
+        }
+        self.launchIdle()
+        self.pinnedNothing()
+        self.server.on(Name.getDialogs, .result(StateSyncApi.dialogs(
+            dialogs: [StateSyncApi.dialog(peer: StateSyncApi.peerChannel(301), topMessage: 20, pts: 70, unreadMentionsCount: 1)],
+            messages: [StateSyncApi.channelPost(id: 20, channelId: 301, date: self.baseDate)],
+            chats: [StateSyncApi.broadcastChannel(id: 301, title: "C301")])))
+        self.server.on(Name.getChannelDifference, .hold)
+
+        self.show()
+        XCTAssertTrue(self.server.waitForRequest(Name.getChannelDifference))
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.fixture.transaction { $0.getMessageCounterStats(key) } ?? nil, MessageCounterStats(count: 1, knownMembers: 1, lowest: 15, confirmed: true))
+        let noted = self.fixture.transaction { transaction -> [MessageCounterKey] in
+            transaction.setUnstoredMessageCounterMembership(key, id: 16, isMember: true)
+            return transaction.takeMessageCounterKeysMovedBeforeCatchingUp(caughtUp: { _, _ in false })
+        } ?? []
+        XCTAssertEqual(noted, [key], "the page ahead of the store was not noted")
+    }
+
     /// A shown hole is filled by the core: its page stores the chat's top and closes the hole. A channel the page lists
     /// above its stored pts is not moved by the page: the channel machine polls it (here held, so the store still has
     /// the old pts and no `invalidatedPts`), and its own commit moves it.

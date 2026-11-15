@@ -158,7 +158,10 @@ public enum CoreListAnchorMode: Equatable {
 /// A hold that `yieldsToNewestEdge` is not armed at all by a landing resting on the newest edge: the
 /// list follows that edge from then on, exactly as it does when no scroll ran, so a row arriving there
 /// pushes the content away from it and a row under the landing grows away from it. Held instead, the
-/// arrival would land under the top inset and the growth would sink the newest rows under it.
+/// arrival would land under the top inset and the growth would sink the newest rows under it. Armed
+/// off that edge, it gives way on the first later pass whose held placement would rest on the edge or
+/// leave a gap under the newest row (the top inset dropping under it, rows under it leaving): that
+/// pass places the list on the newest edge and the hold ends.
 ///
 /// Released when a drag begins (`ScrollEngine.onWillBeginDragging`: under `PhysicsScrollEngine` the
 /// pan's `.began` — after its movement hysteresis, or at once for a finger landing on moving content —
@@ -1808,15 +1811,22 @@ public final class CoreVirtualListView: UIView {
                 guard case .fixed = resolvedAnchor.offset else { return nil }
                 return updatedPinSlack
             }()
+            var heldAnchorYielded = false
             newWindow = buildWindow(anchoredAt: resolvedAnchor.index,
                                     resolveY: resolveY,
                                     pinsLoadedTop: pinsLoadedTop,
                                     pinSlackBaseline: pinSlackBaseline,
                                     holdsAnchor: resolvedAnchor.isHeld,
+                                    heldAnchorYieldsToNewestEdge: heldRow?.hold.yieldsToNewestEdge ?? false,
+                                    heldAnchorDidYield: { heldAnchorYielded = true },
                                     sourceWindow: oldWindow,
                                     survivorMapNewToOld: survivorMapNewToOld,
                                     moveReuseNewToOld: moveReuseNewToOld)
-            if resolvedAnchor.isHeld {
+            if heldAnchorYielded {
+                // Placed on the newest edge as an unheld build: the hold is over, and any slack it had
+                // retires at the end of the pass like a released hold's.
+                heldRow = nil
+            } else if resolvedAnchor.isHeld {
                 // Before `render()` and the settle clamp below: both read `loadedEdgeRange`, which must
                 // already carry the room this placement needs.
                 holdSlack = heldWindowSlack(newWindow)
@@ -3636,6 +3646,8 @@ public final class CoreVirtualListView: UIView {
                              pinsLoadedTop: Bool = false,
                              pinSlackBaseline: CGFloat? = nil,
                              holdsAnchor: Bool = false,
+                             heldAnchorYieldsToNewestEdge: Bool = false,
+                             heldAnchorDidYield: () -> Void = {},
                              sourceWindow: Window?,
                              survivorMapNewToOld: [Int: Int]? = nil,
                              moveReuseNewToOld: [Int: Int]? = nil) -> Window {
@@ -3756,6 +3768,17 @@ public final class CoreVirtualListView: UIView {
         // it before building. `heldWindowSlack` measures against its own edge without this addend, or
         // the slack would feed itself.
         topEdge = viewportInsets.top + pinSlack + holdSlack.min
+        // A hold that yields to the newest edge (`CoreListScrollHold.yieldsToNewestEdge`) gives way on
+        // any pass whose held placement would rest on that edge or leave a gap under the newest row, as
+        // its landing does: the input edge dropping under it (a keyboard going away after the chat
+        // opened at its unread line), or rows under it leaving. Built unheld from here on, so the
+        // underfill alignment puts the newest row on the edge and the rows the band needs past the
+        // other end are loaded for that placement.
+        var holdsAnchor = holdsAnchor
+        if holdsAnchor, heldAnchorYieldsToNewestEdge, window.startIndex == 0, window.minY >= topEdge - 1e-6 {
+            holdsAnchor = false
+            heldAnchorDidYield()
+        }
         if pinsLoadedTop, window.startIndex == 0 {
             translate(&window, by: topEdge - window.minY)
         } else {

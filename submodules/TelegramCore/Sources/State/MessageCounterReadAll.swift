@@ -116,10 +116,13 @@ private func messageCounterReadAllMaxId(transaction: Transaction, peerId: PeerId
 /// and votes alike on the server; so an answer the server gave before it had the read, written after the
 /// acknowledgement ended the pending-read guard, takes nothing and the key is asked again (unread counters plan 3: a
 /// race the counters world found).
+/// The clear's window is noted too (`messageCounterClearWindow`).
 func acknowledgeMessageCounterRead(transaction: Transaction, id: MessageId) {
     let threadId = transaction.getMessage(id)?.threadId
+    let now = messageCounterClearClock()
     for key in transaction.getMessageCounterKeys(peerId: id.peerId) where key.threadId == nil || key.threadId == threadId {
         transaction.touchMessageCounter(key)
+        transaction.noteMessageCounterClear(key, at: now)
     }
 }
 
@@ -130,9 +133,30 @@ func confirmMessageCounterReadAll(transaction: Transaction, key: MessageCounterK
     // As a message's read acknowledged: an answer taken before the server read all is raced, of this key and of the keys
     // its local read moved (`zeroMessageCounterForReadAll`): a thread's read-all left the chat's key unconfirmed, a
     // chat's zeroed its threads' keys. Otherwise the chat's equal pre-read count confirmed it (plan 3's final review).
+    // Each is a clear (`messageCounterClearWindow`).
+    let now = messageCounterClearClock()
     transaction.touchMessageCounter(key)
+    transaction.noteMessageCounterClear(key, at: now)
     for other in transaction.getMessageCounterKeys(peerId: key.peerId) where other != key && other.kind == key.kind && (key.threadId == nil || other.threadId == nil) {
         transaction.touchMessageCounter(other)
+        transaction.noteMessageCounterClear(other, at: now)
+    }
+}
+
+/// How long after a clear (a read-all's commit, a read's acknowledgement: the server changed the key without an update the
+/// client will see) a change of the key cannot be told from one made before the clear: an update made before it and
+/// delivered after counts again. A key moved within the window is forgotten instead (`forgetMessageCountersMovedAfterClears`;
+/// unread counters, "confirmed means exact", D5 and D6 at clears; the owner, 2026-11-14: 30 s).
+let messageCounterClearWindow: Double = 30.0
+
+/// The clear window's clock: the system uptime, monotonic. Tests replace it.
+nonisolated(unsafe) var messageCounterClearClock: () -> Double = { ProcessInfo.processInfo.systemUptime }
+
+/// The keys cleared within the window that a replay moved are forgotten (asked again) instead of left confirmed.
+func forgetMessageCountersMovedAfterClears(transaction: Transaction) {
+    let since = messageCounterClearClock() - messageCounterClearWindow
+    for key in transaction.takeMessageCounterKeysMovedAfterClear(since: since) {
+        forgetMessageCounter(transaction: transaction, key: key, reason: .afterClear)
     }
 }
 

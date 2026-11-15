@@ -399,7 +399,7 @@ final class MessageCounterWritesTests: StateSyncTestCase {
         let forum = self.seedForum(self.forumChannelId, flags: [.isForum])
         let topic = StateSyncApi.forumTopic(id: 3, peer: StateSyncApi.peerChannel(self.forumChannelId), title: "three", topMessage: 12, unreadMentionsCount: 2, unreadPollVotesCount: 1)
         self.fixture.transaction { transaction -> Void in
-            storeFetchedForumTopic(transaction: transaction, peerId: forum, topic: topic)
+            storeFetchedForumTopic(transaction: transaction, peerId: forum, topic: topic, answerPts: nil)
         }
 
         XCTAssertEqual(self.stats(self.key(forum, 3, .mention)), MessageCounterStats(count: 2, knownMembers: 0, lowest: nil, confirmed: true))
@@ -415,6 +415,86 @@ final class MessageCounterWritesTests: StateSyncTestCase {
 
         XCTAssertEqual(self.stats(self.key(forum, 5, .mention)), MessageCounterStats(count: 4, knownMembers: 0, lowest: nil, confirmed: true))
         XCTAssertEqual(self.holes(self.key(forum, 5, .mention)), [1 ... 20])
+    }
+
+    /// A write not ahead of the store (a page at its pts, whose other count resets the key) drops the key's note from an
+    /// earlier page ahead: the count is the server's at a pts the store has reached, so its own move forgets nothing.
+    func testAWriteNotAheadDropsTheKeysNote() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let forum = self.seedForum(self.forumChannelId, flags: [.isForum])
+        let key = self.key(forum, 5, .mention)
+        func page(mentions: Int32, pts: Int32) -> LoadMessageHistoryThreadsResult {
+            let item = LoadMessageHistoryThreadsResult.Item(threadId: 5, data: self.topicData(top: 20), topMessage: 20, unreadMentionsCount: mentions, unreadReactionsCount: 0, unreadPollVoteCount: 0, index: StoredPeerThreadCombinedState.Index(timestamp: self.baseDate, threadId: 5, messageId: 20), threadPeer: nil)
+            return LoadMessageHistoryThreadsResult(peerId: forum, items: [item], messages: [], pinnedThreadIds: nil, combinedState: PeerThreadCombinedState(validIndexBoundary: nil), users: [], chats: [], pts: pts)
+        }
+        self.fixture.transaction { transaction -> Void in
+            applyLoadMessageHistoryThreadsResults(accountPeerId: StateSyncFixture.accountPeerId, transaction: transaction, results: [page(mentions: 1, pts: 60)], counterWrite: .page)
+        }
+        self.fixture.transaction { transaction -> Void in
+            applyLoadMessageHistoryThreadsResults(accountPeerId: StateSyncFixture.accountPeerId, transaction: transaction, results: [page(mentions: 2, pts: 50)], counterWrite: .page)
+        }
+
+        let taken = self.fixture.transaction { transaction -> [MessageCounterKey] in
+            return transaction.takeMessageCounterKeysMovedBeforeCatchingUp(caughtUp: { _, _ in false })
+        } ?? []
+
+        XCTAssertEqual(self.stats(key)?.count, 2)
+        XCTAssertEqual(taken, [], "a write not ahead left the earlier note, which its own move then forgets")
+    }
+
+    /// A topic fetched by id (`getForumTopicsByID`, `storeFetchedForumThreads`) at pts 60 while the forum's store is at 50
+    /// is noted (confirmed means exact, D5).
+    func testAFetchedTopicAheadOfTheStoreIsNoted() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let forum = self.seedForum(self.forumChannelId, flags: [.isForum])
+        let key = self.key(forum, 5, .mention)
+        let topic = StateSyncApi.forumTopic(id: 5, peer: StateSyncApi.peerChannel(self.forumChannelId), title: "T", topMessage: 20, unreadMentionsCount: 1)
+        self.fixture.transaction { transaction -> Void in
+            let peer = transaction.getPeer(forum)!
+            storeFetchedForumThreads(transaction: transaction, accountPeerId: StateSyncFixture.accountPeerId, results: [(peer, FetchedForumThreads(forumTopics: StateSyncApi.forumTopics(pts: 60, [topic])))])
+        }
+        XCTAssertEqual(self.stats(key)?.count, 1)
+
+        let noted = self.fixture.transaction { transaction -> [MessageCounterKey] in
+            transaction.setUnstoredMessageCounterMembership(key, id: 16, isMember: true)
+            return transaction.takeMessageCounterKeysMovedBeforeCatchingUp(caughtUp: { _, _ in false })
+        } ?? []
+        XCTAssertEqual(noted, [key], "the fetched topic ahead of the store was not noted")
+    }
+
+    /// A topic-list page at pts 60 while the forum's store is at 50 counts updates still on their way: its topic keys are
+    /// written as any page's (an equal count confirms and keeps what they knew) and noted, so a change before the store
+    /// catches up forgets them (confirmed means exact, D5); a page at the store's pts is not noted.
+    func testATopicPageAheadOfTheStoreIsNoted() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let forum = self.seedForum(self.forumChannelId, flags: [.isForum])
+        let key = self.key(forum, 5, .mention)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 0, count: 0, confirmed: false, answerMessageIds: [])
+            transaction.setUnstoredMessageCounterMembership(key, id: 15, isMember: true)
+        }
+        let item = LoadMessageHistoryThreadsResult.Item(threadId: 5, data: self.topicData(top: 20), topMessage: 20, unreadMentionsCount: 1, unreadReactionsCount: 0, unreadPollVoteCount: 0, index: StoredPeerThreadCombinedState.Index(timestamp: self.baseDate, threadId: 5, messageId: 20), threadPeer: nil)
+        let ahead = LoadMessageHistoryThreadsResult(peerId: forum, items: [item], messages: [], pinnedThreadIds: nil, combinedState: PeerThreadCombinedState(validIndexBoundary: nil), users: [], chats: [], pts: 60)
+        self.fixture.transaction { transaction -> Void in
+            applyLoadMessageHistoryThreadsResults(accountPeerId: StateSyncFixture.accountPeerId, transaction: transaction, results: [ahead], counterWrite: .page)
+        }
+
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 15, confirmed: true))
+        let noted = self.fixture.transaction { transaction -> [MessageCounterKey] in
+            transaction.setUnstoredMessageCounterMembership(key, id: 16, isMember: true)
+            return transaction.takeMessageCounterKeysMovedBeforeCatchingUp(caughtUp: { _, _ in false })
+        } ?? []
+        XCTAssertEqual(noted, [key], "the page ahead of the store was not noted")
+
+        let caughtUp = LoadMessageHistoryThreadsResult(peerId: forum, items: [item], messages: [], pinnedThreadIds: nil, combinedState: PeerThreadCombinedState(validIndexBoundary: nil), users: [], chats: [], pts: 50)
+        self.fixture.transaction { transaction -> Void in
+            applyLoadMessageHistoryThreadsResults(accountPeerId: StateSyncFixture.accountPeerId, transaction: transaction, results: [caughtUp], counterWrite: .page)
+        }
+        let notedAgain = self.fixture.transaction { transaction -> [MessageCounterKey] in
+            transaction.setUnstoredMessageCounterMembership(key, id: 17, isMember: true)
+            return transaction.takeMessageCounterKeysMovedBeforeCatchingUp(caughtUp: { _, _ in false })
+        } ?? []
+        XCTAssertEqual(notedAgain, [], "a page at the store's pts was noted")
     }
 
     /// A monoforum thread keeps a reaction key only: its dialog carries no other count.
@@ -455,23 +535,132 @@ final class MessageCounterWritesTests: StateSyncTestCase {
     }
 
     /// A delete by global id (`updateDeleteMessages`, a private chat's or basic group's) of a message not stored here names
-    /// no chat, so it cannot take that id out of its key (as a read of contents by global id, the owner's ruling,
-    /// `MessageCounterEventsTests.testAnAccountReadOfAnUnstoredIdIsDropped`): the member stays counted until the key's
-    /// next confirmation (owner, 2026-11-13: "Keep dropping; excuse it"; the truth server excuses such chats).
-    func testADeleteByGlobalIdOfAnUnstoredIdIsDropped() {
-        self.launchIdle()
+    /// no chat, so it cannot take that id out of its key (as a read of contents by global id,
+    /// `MessageCounterEventsTests.testAnAccountReadOfAnUnstoredIdForgetsItsCandidateKeys`): every key that could count it
+    /// (an unstored member, or a count above its known members) is forgotten, to be asked again; a key that could not
+    /// stays confirmed.
+    func testADeleteByGlobalIdOfAnUnstoredIdForgetsItsCandidateKeys() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
         let user = self.seedUserChat(201)
+        let quiet = self.seedUserChat(203)
         let key = self.key(user, .reaction)
         self.fixture.transaction { transaction -> Void in
             transaction.resetMessageCounter(key, holeUpperBound: 0, count: 0, confirmed: true, answerMessageIds: [])
             transaction.setUnstoredMessageCounterMembership(key, id: 14, isMember: true)
+            transaction.resetMessageCounter(self.key(quiet, .reaction), holeUpperBound: 0, count: 0, confirmed: true, answerMessageIds: [])
         }
         XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 14, confirmed: true))
+        self.launchIdle()
 
+        self.server.push(StateSyncApi.updates([.updateDeleteMessages(.init(messages: [14], pts: 101, ptsCount: 1))], date: self.baseDate + 10, seq: 0))
+        self.drainOperationQueue()
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 101, "the update was not applied")
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 0, lowest: nil, confirmed: false))
+        XCTAssertEqual(self.stats(self.key(quiet, .reaction)), MessageCounterStats(count: 0, knownMembers: 0, lowest: nil, confirmed: true))
+    }
+
+    // MARK: - Forgetting a key (`forgetMessageCounter`: the client cannot vouch for its members)
+
+    /// A plain incoming message of the chat with `peerId`, counted by no key.
+    private func storePlainMessage(_ peerId: PeerId, _ id: Int32) {
+        let message = StoreMessage(id: self.messageId(peerId, id), customStableId: nil, globallyUniqueId: nil, groupingKey: nil, threadId: nil, timestamp: self.baseDate - 100 + id, flags: [.Incoming], tags: [], globalTags: [], localTags: [], forwardInfo: nil, authorId: peerId, text: "plain", attributes: [], media: [])
         self.fixture.transaction { transaction -> Void in
-            transaction.deleteMessagesWithGlobalIds([14], forEachMedia: nil)
+            let _ = transaction.addMessages([message], location: .Random)
+        }
+    }
+
+    private func version(_ key: MessageCounterKey) -> Int32? {
+        return self.fixture.transaction { transaction -> Int32? in
+            return transaction.getMessageCounterVersion(key)
+        } ?? nil
+    }
+
+    private func forget(_ key: MessageCounterKey) {
+        self.fixture.transaction { transaction -> Void in
+            forgetMessageCounter(transaction: transaction, key: key, reason: .unattributed)
+        }
+    }
+
+    /// A key forgotten keeps its count but knows no member: one hole up to its top, unconfirmed, its version moved (an
+    /// answer in flight is raced), so its next answer re-learns it (a different count resets it, an equal one confirms a
+    /// key that knows nothing it could have wrong).
+    func testAForgottenKeyKeepsItsCountUnconfirmedOverOneHole() {
+        self.launchIdle()
+        let user = self.seedUserChat(210)
+        let key = self.key(user, .reaction)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 5, count: 1, confirmed: true, answerMessageIds: [])
+            transaction.setUnstoredMessageCounterMembership(key, id: 10, isMember: true)
+            transaction.setUnstoredMessageCounterMembership(key, id: 20, isMember: true)
+        }
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 3, knownMembers: 2, lowest: 10, confirmed: true), "precondition")
+        let before = self.version(key)
+
+        self.forget(key)
+
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 3, knownMembers: 0, lowest: nil, confirmed: false))
+        XCTAssertEqual(self.holes(key), [1 ... 20])
+        XCTAssertNotEqual(self.version(key), before, "an answer taken before the forget is raced")
+    }
+
+    /// The forgotten key's hole reaches the chat's newest stored message when that is above every member and hole: an id
+    /// counted up there must stay inside the hole, or it would be a known non-member whose later change moves nothing.
+    func testAForgottenKeysTopCoversItsNewestStoredMessage() {
+        self.launchIdle()
+        let user = self.seedUserChat(211)
+        let key = self.key(user, .reaction)
+        self.storePlainMessage(user, 40)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 10, count: 1, confirmed: true, answerMessageIds: [])
+            transaction.setUnstoredMessageCounterMembership(key, id: 20, isMember: true)
         }
 
-        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 14, confirmed: true))
+        self.forget(key)
+
+        XCTAssertEqual(self.holes(key), [1 ... 40])
+        XCTAssertEqual(self.stats(key)?.count, 2)
+    }
+
+    /// A key with a local read the server has not acknowledged is forgotten too (a local read leaves it confirmed): its
+    /// count already leaves the read out, and a copy of the read message stored meanwhile is still kept out.
+    func testForgettingUnderAPendingReadKeepsItOut() {
+        self.launchIdle()
+        let user = self.seedUserChat(212)
+        self.storeMention(user, 9)
+        let key = self.key(user, .mention)
+        self.seedCounter(key, top: 10, count: 2, confirmed: true)
+        self.fixture.transaction { transaction -> Void in
+            transaction.setPendingMessageAction(type: .consumeUnseenPersonalMessage, id: self.messageId(user, 9), action: ConsumePersonalMessageAction())
+        }
+        let beforeVersion = self.version(key)
+
+        self.forget(key)
+
+        XCTAssertEqual(self.stats(key)?.confirmed, false, "a pending read kept the key confirmed through a forget")
+        XCTAssertEqual(self.stats(key)?.count, 2)
+        XCTAssertNotEqual(self.version(key), beforeVersion)
+        self.storeMention(user, 9)
+        XCTAssertEqual(self.stats(key)?.knownMembers, 0, "the pending read's message counts again")
+        XCTAssertEqual(self.stats(key)?.count, 2)
+    }
+
+    /// A key whose read-all is still queued is forgotten too: its zero stays, and the version moves, so the read-all's
+    /// commit leaves it unconfirmed, to be asked again.
+    func testForgettingUnderAQueuedReadAllKeepsItsZero() {
+        self.launchIdle()
+        let user = self.seedUserChat(213)
+        let key = self.key(user, .reaction)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 0, count: 0, confirmed: false, answerMessageIds: [])
+            transaction.operationLogAddEntry(peerId: user, tag: OperationLogTags.SynchronizeMarkAllUnseenReactions, tagLocalIndex: .automatic, tagMergedIndex: .none, contents: SynchronizeMarkAllUnseenReactionsOperation(threadId: nil, maxId: 10))
+        }
+        let beforeVersion = self.version(key)
+
+        self.forget(key)
+
+        XCTAssertEqual(self.stats(key)?.count, 0)
+        XCTAssertEqual(self.stats(key)?.confirmed, false)
+        XCTAssertNotEqual(self.version(key), beforeVersion, "a queued read-all kept the key from being forgotten")
     }
 }

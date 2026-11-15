@@ -643,7 +643,7 @@ func applyLoadMessageHistoryThreadsResultMerging(accountPeerId: PeerId, transact
         
         transaction.setMessageHistoryThreadInfo(peerId: result.peerId, threadId: item.threadId, info: info)
         
-        writeServerMessageCounters(transaction: transaction, peerId: result.peerId, threadId: item.threadId, topMessageId: item.topMessage, counters: ServerMessageCounters(mentions: item.unreadMentionsCount, reactions: item.unreadReactionsCount, pollVotes: item.unreadPollVoteCount), kind: .page, pageMark: counterMark)
+        writeServerMessageCounters(transaction: transaction, peerId: result.peerId, threadId: item.threadId, topMessageId: item.topMessage, counters: ServerMessageCounters(mentions: item.unreadMentionsCount, reactions: item.unreadReactionsCount, pollVotes: item.unreadPollVoteCount), kind: .page, pageMark: counterMark, aheadPts: messageCounterAheadPts(transaction: transaction, peerId: result.peerId, answerPts: result.pts))
         
         for message in messages {
             if message.id.peerId == result.peerId && message.threadId == item.threadId {
@@ -1397,7 +1397,9 @@ func applyLoadMessageHistoryThreadsResults(accountPeerId: PeerId, transaction: T
             
             transaction.setMessageHistoryThreadInfo(peerId: result.peerId, threadId: item.threadId, info: info)
             
-            writeServerMessageCounters(transaction: transaction, peerId: result.peerId, threadId: item.threadId, topMessageId: item.topMessage, counters: ServerMessageCounters(mentions: item.unreadMentionsCount, reactions: item.unreadReactionsCount, pollVotes: item.unreadPollVoteCount), kind: counterWrite, pageMark: counterMark)
+            // A page above the forum's stored pts counts updates still on their way: its topic keys are noted
+            // (confirmed means exact, D5).
+            writeServerMessageCounters(transaction: transaction, peerId: result.peerId, threadId: item.threadId, topMessageId: item.topMessage, counters: ServerMessageCounters(mentions: item.unreadMentionsCount, reactions: item.unreadReactionsCount, pollVotes: item.unreadPollVoteCount), kind: counterWrite, pageMark: counterMark, aheadPts: messageCounterAheadPts(transaction: transaction, peerId: result.peerId, answerPts: result.pts))
             
             if item.topMessage != 0 {
                 //transaction.removeHole(peerId: result.peerId, threadId: item.threadId, namespace: Namespaces.Message.Cloud, space: .everywhere, range: item.topMessage ... (Int32.max - 1))

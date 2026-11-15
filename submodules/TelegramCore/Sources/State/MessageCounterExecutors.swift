@@ -231,10 +231,11 @@ func writeMessageCounterConfirmation(postbox: Postbox, network: Network, account
                     }
                 }
                 let _ = transaction.addMessages(fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: parsed.topMessages + additionalMessages, logTag: "MessageCounterConfirmation", logPrefix: "confirmation, top messages"), since: answer.sentAt, logTag: "MessageCounterConfirmation", logPrefix: "confirmation, top messages"), location: .Random)
-                // A chat the answer lists no dialog for (no message left) has nothing unseen.
+                // A chat the answer lists no dialog for (no message left) has nothing unseen. A channel's answer ahead of
+                // its stored state is noted (D5).
                 for key in answered {
                     let count = parsed.counts[key.peerId] ?? (top: 0, counters: ServerMessageCounters(mentions: 0, reactions: 0, pollVotes: 0))
-                    writeServerMessageCounter(transaction: transaction, peerId: key.peerId, threadId: nil, counterKind: key.kind, topMessageId: count.top, count: count.counters.count(key.kind), kind: .page)
+                    writeServerMessageCounter(transaction: transaction, peerId: key.peerId, threadId: nil, counterKind: key.kind, topMessageId: count.top, count: count.counters.count(key.kind), kind: .page, aheadPts: messageCounterAheadPts(transaction: transaction, peerId: key.peerId, answerPts: parsed.channelPts[key.peerId]))
                 }
                 return raced + messageCounterUnconfirmed(transaction: transaction, keys: answered)
             })
@@ -270,11 +271,13 @@ func writeMessageCounterConfirmation(postbox: Postbox, network: Network, account
                     }
                 }
                 let _ = transaction.addMessages(fetchedMessagesWithRecentEdits(transaction: transaction, messages: fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: topMessages + additionalMessages, logTag: "MessageCounterConfirmation", logPrefix: "topic confirmation, top messages"), since: answer.sentAt, logTag: "MessageCounterConfirmation", logPrefix: "topic confirmation, top messages"), location: .Random)
-                // A topic the answer does not list (deleted) has nothing unseen.
+                // A topic the answer does not list (deleted) has nothing unseen. An answer ahead of the channel's stored
+                // state is noted (D5).
+                let aheadPts = messageCounterAheadPts(transaction: transaction, peerId: peerId, answerPts: result.payload.pts)
                 for key in answered {
                     if let threadId = key.threadId {
                         let count = counts[threadId] ?? (top: 0, counters: ServerMessageCounters(mentions: 0, reactions: 0, pollVotes: 0))
-                        writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: threadId, counterKind: key.kind, topMessageId: count.top, count: count.counters.count(key.kind), kind: .page)
+                        writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: threadId, counterKind: key.kind, topMessageId: count.top, count: count.counters.count(key.kind), kind: .page, aheadPts: aheadPts)
                     }
                 }
                 return raced + messageCounterUnconfirmed(transaction: transaction, keys: answered)
@@ -399,6 +402,7 @@ func writeMessageCounterFill(postbox: Postbox, network: Network, accountPeerId: 
     let chats: [Api.Chat]
     let users: [Api.User]
     let count: Int32
+    var answerPts: Int32?
     switch answer.result {
     case let .messages(messagesData):
         apiMessages = messagesData.messages
@@ -415,6 +419,7 @@ func writeMessageCounterFill(postbox: Postbox, network: Network, accountPeerId: 
         chats = channelMessagesData.chats
         users = channelMessagesData.users
         count = channelMessagesData.count
+        answerPts = channelMessagesData.pts
     case .messagesNotModified:
         return .single(false)
     }
@@ -465,6 +470,11 @@ func writeMessageCounterFill(postbox: Postbox, network: Network, accountPeerId: 
             }
             let holeLeft = transaction.getMessageCounterHoles(key).contains { $0.lowerBound < covered.lowerBound || $0.upperBound > covered.upperBound }
             fillMessageCounterPage(transaction: transaction, key: key, range: covered, pageIds: pageIds, count: holeLeft || messageCounterHasPendingLocalRead(transaction: transaction, key: key) ? nil : count)
+            // A channel's page ahead of its stored state counts updates still on their way: a change of the key before the
+            // store catches up forgets it (confirmed means exact, D5).
+            if let aheadPts = messageCounterAheadPts(transaction: transaction, peerId: key.peerId, answerPts: answerPts) {
+                transaction.noteMessageCounterWriteAhead(key, answerPts: aheadPts)
+            }
             return false
         })
     }
