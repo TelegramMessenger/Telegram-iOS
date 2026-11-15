@@ -133,7 +133,7 @@ final class ForumTopicReadFixesTests: StateSyncTestCase {
 
         let topic: Api.ForumTopic = .forumTopic(.init(flags: 0, id: 12, date: 1, peer: StateSyncApi.peerChannel(self.forumId), title: "server", iconColor: 0, iconEmojiId: nil, topMessage: 12, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 1, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, fromId: StateSyncApi.peerChannel(self.forumId), notifySettings: StateSyncApi.emptyNotifySettings(), draft: nil))
         self.fixture.transaction { transaction -> Void in
-            storeFetchedForumTopic(transaction: transaction, peerId: self.forum, topic: topic)
+            storeFetchedForumTopic(transaction: transaction, peerId: self.forum, topic: topic, answerPts: nil)
         }
 
         self.assertTopic(12, read: 12, unread: 0, title: "server", "the fetched topic lowered the local read")

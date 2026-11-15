@@ -986,7 +986,7 @@ private func loadAndStorePeerChatInfos(accountPeerId: PeerId, postbox: Postbox, 
                             resetIncomingReadStatesKeepingLocalMarks(transaction: transaction, [peerId: [Namespaces.Message.Cloud: .idBased(maxIncomingReadId: readInboxMaxId, maxOutgoingReadId: readOutboxMaxId, maxKnownId: topMessage, count: unreadCount, markedUnread: false)]], context: "chat filter dialogs")
                         }
                         
-                        writeServerMessageCounters(transaction: transaction, peerId: peerId, threadId: nil, topMessageId: topMessage, counters: ServerMessageCounters(mentions: unreadMentionsCount, reactions: unreadReactionsCount, pollVotes: unreadPollVoteCount), kind: .page, pageMark: counterMark.with { $0 })
+                        writeServerMessageCounters(transaction: transaction, peerId: peerId, threadId: nil, topMessageId: topMessage, counters: ServerMessageCounters(mentions: unreadMentionsCount, reactions: unreadReactionsCount, pollVotes: unreadPollVoteCount), kind: .page, pageMark: counterMark.with { $0 }, aheadPts: messageCounterAheadPts(transaction: transaction, peerId: peerId, answerPts: pts))
                         
                         if let pts = pts {
                             if transaction.getPeerChatState(peerId) == nil {

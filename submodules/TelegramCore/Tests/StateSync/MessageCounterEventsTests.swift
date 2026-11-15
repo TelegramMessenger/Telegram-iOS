@@ -348,17 +348,166 @@ final class MessageCounterEventsTests: StateSyncTestCase {
         XCTAssertEqual(self.stats(self.key(channel, .pollVote)), MessageCounterStats(count: 0, knownMembers: 0, lowest: nil, confirmed: false))
     }
 
+    // MARK: - After a clear (confirmed means exact: D5 and D6 at a read-all's commit or a read's acknowledgement)
+
+    /// An unread 👍 on `msgId` of the private chat with `userId`, as `updateMessageReactions` carries it (no pts).
+    private func userReaction(userId: Int64, msgId: Int32) -> Api.Update {
+        let reaction: Api.Reaction = .reactionEmoji(.init(emoticon: "👍"))
+        let recent: Api.MessagePeerReaction = .messagePeerReaction(.init(flags: 1 << 1, peerId: StateSyncApi.peerUser(userId), date: self.baseDate + 5, reaction: reaction))
+        let messageReactions: Api.MessageReactions = .messageReactions(.init(flags: 1 << 1, results: [.reactionCount(.init(flags: 0, chosenOrder: nil, reaction: reaction, count: 1))], recentReactions: [recent], topReactors: nil))
+        return .updateMessageReactions(.init(flags: 0, peer: StateSyncApi.peerUser(userId), msgId: msgId, topMsgId: nil, savedPeerId: nil, reactions: messageReactions))
+    }
+
+    /// The key zeroed by a read-all here and confirmed by its commit (`confirmMessageCounterReadAll`), as the server
+    /// acknowledged it.
+    private func readAllCommitted(_ key: MessageCounterKey) {
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 0, count: 0, confirmed: false, answerMessageIds: [])
+            confirmMessageCounterReadAll(transaction: transaction, key: key, version: transaction.getMessageCounterVersion(key))
+        }
+    }
+
+    /// A reaction made before a read-all, its update delivered after the read-all's commit: the server's clear already
+    /// took it out, so it would count again on a confirmed key. Within the window after the clear the key is forgotten
+    /// (asked again) instead of moved.
+    func testAReactionLandingAfterAReadAllCommitForgetsTheKey() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let user = self.seedUserChat(300)
+        let key = self.key(user, .reaction)
+        self.seedKnownMembers(key, [5])
+        self.launchIdle()
+        self.readAllCommitted(key)
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 0, knownMembers: 0, lowest: nil, confirmed: true), "precondition")
+
+        self.push([self.userReaction(userId: 300, msgId: 7)])
+
+        XCTAssertEqual(self.stats(key)?.confirmed, false, "a reaction after the read-all's commit counted on a confirmed key")
+        XCTAssertEqual(self.stats(key)?.knownMembers, 0)
+    }
+
+    /// A reaction on 7 made before a read of 7 here, its update delivered after the read's acknowledgement (which erased 7
+    /// on the server): it would count 7 again. Within the window after the acknowledgement the key is forgotten.
+    func testAReactionLandingAfterAnAcknowledgedReadForgetsTheKey() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let user = self.seedUserChat(301)
+        let key = self.key(user, .reaction)
+        self.seedKnownMembers(key, [5, 7])
+        self.launchIdle()
+        self.fixture.transaction { transaction -> Void in
+            transaction.setUnstoredMessageCounterMembership(key, id: 7, isMember: false)
+            acknowledgeMessageCounterRead(transaction: transaction, id: self.messageId(user, 7))
+        }
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 5, confirmed: true), "precondition")
+
+        self.push([self.userReaction(userId: 301, msgId: 7)])
+
+        XCTAssertEqual(self.stats(key)?.confirmed, false, "a reaction after the read's acknowledgement counted 7 again on a confirmed key")
+        XCTAssertEqual(self.stats(key)?.knownMembers, 0)
+    }
+
+    /// A private chat's mention (pts-carrying) made before a read-all, delivered after its commit: the read-all's answer
+    /// already cleared it, so it would count again. Within the window the key is forgotten.
+    func testAMentionLandingAfterItsChatsReadAllForgetsTheKey() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let user = self.seedUserChat(302)
+        let key = self.key(user, .mention)
+        self.seedKnownMembers(key, [5])
+        self.launchIdle()
+        self.readAllCommitted(key)
+
+        self.push([.updateNewMessage(.init(message: StateSyncApi.privateMessage(id: 9, peerUserId: 302, fromUserId: 302, date: self.baseDate + 9, mentioned: true), pts: 101, ptsCount: 1))])
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 101, "the update was not applied")
+        XCTAssertEqual(self.stats(key)?.confirmed, false, "a mention after the read-all's commit counted on a confirmed key")
+    }
+
+    /// One batch gives message 7 its counter state both without a pts (a reaction update) and with one (an edit, which
+    /// carries the message's reactions): the interpreter applies the pts update first and the pts-less one last, so an
+    /// older reaction update would overwrite the edit's newer state, and the batch's arrival order is lost by then. The
+    /// client cannot tell which is newer, so the message's keys are forgotten (confirmed means exact, D7).
+    func testOneBatchGivingAMessageCounterStateBothWaysForgetsItsKeys() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let user = self.seedUserChat(304)
+        let key = self.key(user, .reaction)
+        self.seedKnownMembers(key, [5])
+        self.launchIdle()
+
+        self.push([
+            self.userReaction(userId: 304, msgId: 7),
+            .updateEditMessage(.init(message: StateSyncApi.privateMessage(id: 7, peerUserId: 304, fromUserId: 304, date: self.baseDate + 7, text: "edited"), pts: 101, ptsCount: 1))
+        ])
+
+        XCTAssertEqual(self.fixture.accountState()?.state?.pts, 101, "the batch was not applied")
+        XCTAssertEqual(self.stats(key)?.confirmed, false, "a message given counter state both ways in one batch left its key confirmed")
+        XCTAssertEqual(self.stats(key)?.knownMembers, 0)
+    }
+
+    /// A new MTProto session (`networkSessionDidReset`, a `.reset` group): a channel's updates without a pts sent before it
+    /// may be lost, and a channel difference carries none of them, so every channel key is forgotten (reactions, votes and
+    /// mentions: a channel's read of contents moves all three); a private chat's stays (the account difference carries
+    /// its updates without a pts) (confirmed means exact, D4).
+    func testASessionResetForgetsAChannelsKeys() {
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let user = self.seedUserChat(305)
+        let channel = self.seedChannel(306, pts: 50, storedMessageId: nil)
+        let channelKey = self.key(channel, .reaction)
+        let userKey = self.key(user, .reaction)
+        self.seedKnownMembers(channelKey, [5])
+        self.seedKnownMembers(userKey, [5])
+        self.server.always(Name.getDifference, { _ in .result(StateSyncApi.differenceEmpty(date: self.baseDate + 1, seq: 10)) })
+        self.launchIdle()
+
+        self.server.pushSessionReset()
+        self.drainOperationQueue()
+
+        self.fixture.eventually { self.stats(channelKey)?.confirmed == false }
+        XCTAssertEqual(self.stats(channelKey), MessageCounterStats(count: 1, knownMembers: 0, lowest: nil, confirmed: false))
+        XCTAssertEqual(self.stats(userKey), MessageCounterStats(count: 1, knownMembers: 1, lowest: 5, confirmed: true))
+    }
+
+    /// After the window a change of the key is trusted again: a reaction delivered later than `messageCounterClearWindow`
+    /// after the read-all's commit counts, and the key stays confirmed.
+    func testAnUpdateAfterTheClearWindowCounts() {
+        var now = 1000.0
+        let saved = messageCounterClearClock
+        messageCounterClearClock = { now }
+        self.addTeardownBlock {
+            messageCounterClearClock = saved
+        }
+        self.fixture.seedAccount(state: self.state(pts: 100))
+        let user = self.seedUserChat(303)
+        let key = self.key(user, .reaction)
+        self.seedKnownMembers(key, [5])
+        self.launchIdle()
+        self.readAllCommitted(key)
+        now += messageCounterClearWindow + 1
+
+        self.push([self.userReaction(userId: 303, msgId: 7)])
+
+        XCTAssertEqual(self.stats(key), MessageCounterStats(count: 1, knownMembers: 1, lowest: 7, confirmed: true))
+    }
+
     /// `updateReadMessagesContents` names ids of the account's common box without a chat: one that is not stored cannot
-    /// be attributed and is dropped (the owner).
-    func testAnAccountReadOfAnUnstoredIdIsDropped() {
+    /// be attributed (the owner: dropped), so the client cannot vouch for any key that could count it: every key of a
+    /// private chat or basic group whose count is above its known members, or that knows a member whose message is not
+    /// stored, is forgotten (asked again); a key that could not count it stays confirmed.
+    func testAnAccountReadOfAnUnstoredIdForgetsItsCandidateKeys() {
         self.fixture.seedAccount(state: self.state(pts: 100))
         let user = self.seedUserChat(200)
+        let quiet = self.seedUserChat(201)
+        let holed = self.seedUserChat(202)
         self.seedKnownMembers(self.key(user, .mention), [15, 17])
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(self.key(quiet, .mention), holeUpperBound: 0, count: 0, confirmed: true, answerMessageIds: [])
+            transaction.resetMessageCounter(self.key(holed, .reaction), holeUpperBound: 10, count: 2, confirmed: true, answerMessageIds: [])
+        }
         self.launchIdle()
 
         self.push([.updateReadMessagesContents(.init(flags: 0, messages: [15], pts: 101, ptsCount: 1, date: nil))])
 
         XCTAssertEqual(self.fixture.accountState()?.state?.pts, 101, "the update was not applied")
-        XCTAssertEqual(self.stats(self.key(user, .mention)), MessageCounterStats(count: 2, knownMembers: 2, lowest: 15, confirmed: true))
+        XCTAssertEqual(self.stats(self.key(user, .mention)), MessageCounterStats(count: 2, knownMembers: 0, lowest: nil, confirmed: false), "unstored members: forgotten")
+        XCTAssertEqual(self.stats(self.key(holed, .reaction)), MessageCounterStats(count: 2, knownMembers: 0, lowest: nil, confirmed: false), "a hole that counts: forgotten")
+        XCTAssertEqual(self.stats(self.key(quiet, .mention)), MessageCounterStats(count: 0, knownMembers: 0, lowest: nil, confirmed: true), "nothing it could count: kept")
     }
 }

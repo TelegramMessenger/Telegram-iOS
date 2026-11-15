@@ -139,9 +139,14 @@ extension ReplayContext {
                 }
             }
         } else {
-            // The common box's ids name no chat: one that is not stored cannot be attributed, and is dropped.
-            for messageId in transaction.messageIdsForGlobalIds(messageIds) {
+            // The common box's ids name no chat: one that is not stored cannot be attributed (the owner: dropped), so the
+            // counters that could count it are forgotten.
+            let attributed = transaction.messageIdsForGlobalIds(messageIds)
+            for messageId in attributed {
                 markMessageContentAsConsumedRemotely(transaction: transaction, messageId: messageId, consumeDate: date)
+            }
+            if attributed.count < Set(messageIds).count {
+                forgetMessageCountersOfUnattributedIds(transaction: transaction)
             }
         }
     }

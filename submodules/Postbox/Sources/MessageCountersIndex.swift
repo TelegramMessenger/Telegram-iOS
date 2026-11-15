@@ -335,6 +335,16 @@ final class MessageCountersIndex {
     /// count was taken with, so it moves the membership, not the count; the key's holes stay until the commit.
     private var resetAnswerIds: [MessageCounterKey: Set<MessageId.Id>] = [:]
     private var updatedStats: [MessageCounterKey: MessageCounterStats?] = [:]
+    /// The clears of the last moments (a read-all's commit, a read's acknowledgement: the server changed the key without
+    /// an update the client will see), each key's time and its version right after; in memory only, per Postbox, as
+    /// `RecentlyDeletedMessages` (unread counters, "confirmed means exact").
+    private var clears: [MessageCounterKey: (time: Double, version: Int32?)] = [:]
+    /// Writes from an answer ahead of the store (a channel's answer above its stored pts), each key's version as the
+    /// write's transaction committed and the answer's pts, until the store catches up; in memory only (unread counters,
+    /// "confirmed means exact", D5). Noted in `pendingWritesAhead` until that commit: a reset's holes dropped at the
+    /// commit (`finishTransaction`) move the version, which is part of the write, not a change after it.
+    private var writesAhead: [MessageCounterKey: (version: Int32?, answerPts: Int32)] = [:]
+    private var pendingWritesAhead: [MessageCounterKey: Int32] = [:]
 
     init(statsTable: MessageCounterStatsTable, idsTable: MessageCounterIdsTable, holesTable: MessageCounterHolesTable) {
         self.statsTable = statsTable
@@ -349,6 +359,53 @@ final class MessageCountersIndex {
     /// Moves with every change of the key's membership or count, not with confirmation; nil without stats.
     func version(_ key: MessageCounterKey) -> Int32? {
         return self.statsTable.get(key) == nil ? nil : self.statsTable.version(key)
+    }
+
+    /// A clear of `key` at `time`, its version as it is now (a clear noted again replaces the earlier one).
+    func noteClear(_ key: MessageCounterKey, at time: Double) {
+        self.clears[key] = (time, self.version(key))
+    }
+
+    /// A write of `key` from an answer at `answerPts`, ahead of the store; its version as this transaction commits (a newer
+    /// note replaces an older one).
+    func noteWriteAhead(_ key: MessageCounterKey, answerPts: Int32) {
+        self.pendingWritesAhead[key] = answerPts
+    }
+
+    /// The key's write-ahead note dropped: a later write not ahead of the store superseded it.
+    func dropWriteAhead(_ key: MessageCounterKey) {
+        self.pendingWritesAhead.removeValue(forKey: key)
+        self.writesAhead.removeValue(forKey: key)
+    }
+
+    /// The noted keys whose version moved since their write, taken; a note whose store `caughtUp` with its answer's pts
+    /// (and did not move the key) is dropped.
+    func takeKeysMovedBeforeCatchingUp(caughtUp: (MessageCounterKey, Int32) -> Bool) -> [MessageCounterKey] {
+        var result: [MessageCounterKey] = []
+        for (key, note) in self.writesAhead {
+            if self.version(key) != note.version {
+                self.writesAhead.removeValue(forKey: key)
+                result.append(key)
+            } else if caughtUp(key, note.answerPts) {
+                self.writesAhead.removeValue(forKey: key)
+            }
+        }
+        return result
+    }
+
+    /// The keys cleared at or after `since` whose version moved since their clear, each taken once; clears before `since`
+    /// are dropped.
+    func takeKeysMovedAfterClear(since: Double) -> [MessageCounterKey] {
+        var result: [MessageCounterKey] = []
+        for (key, clear) in self.clears {
+            if clear.time < since {
+                self.clears.removeValue(forKey: key)
+            } else if self.version(key) != clear.version {
+                self.clears.removeValue(forKey: key)
+                result.append(key)
+            }
+        }
+        return result
     }
 
     func holes(_ key: MessageCounterKey) -> [ClosedRange<MessageId.Id>] {
@@ -368,6 +425,11 @@ final class MessageCountersIndex {
         return Array(self.statsTable.keys(peerId: peerId))
     }
 
+    /// Every key with stats, of every peer, that `filter` takes (a full scan, as `unconfirmAll`'s).
+    func keysWithStats(where filter: (MessageCounterKey) -> Bool) -> [MessageCounterKey] {
+        return self.statsTable.allKeys().filter(filter)
+    }
+
     func takeUpdatedStats() -> [MessageCounterKey: MessageCounterStats?] {
         let result = self.updatedStats
         self.updatedStats.removeAll()
@@ -384,6 +446,10 @@ final class MessageCountersIndex {
                 self.write(key, count: stats.count, knownMembers: stats.knownMembers, lowest: stats.lowest, confirmed: true, changesMembership: false, dropsHolesAtKnownMembers: true)
             }
         }
+        for (key, answerPts) in self.pendingWritesAhead {
+            self.writesAhead[key] = (self.version(key), answerPts)
+        }
+        self.pendingWritesAhead.removeAll()
     }
 
     func endTransaction() {
@@ -391,6 +457,7 @@ final class MessageCountersIndex {
         self.answerMessageIds.removeAll()
         self.resetAnswerIds.removeAll()
         self.updatedStats.removeAll()
+        self.pendingWritesAhead.removeAll()
     }
 
     func reset(_ key: MessageCounterKey, holeUpperBound: MessageId.Id, count: Int32, confirmed: Bool, answerMessageIds: [MessageId.Id]) {

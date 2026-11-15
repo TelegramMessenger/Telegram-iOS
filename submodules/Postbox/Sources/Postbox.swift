@@ -1305,6 +1305,45 @@ public final class Transaction {
         return self.postbox?.messageCountersIndex.keysWithStats(peerId: peerId) ?? []
     }
 
+    /// Every key with stats, of every peer, that `filter` takes (a full scan).
+    public func getMessageCounterKeys(where filter: (MessageCounterKey) -> Bool) -> [MessageCounterKey] {
+        assert(!self.disposed)
+        return self.postbox?.messageCountersIndex.keysWithStats(where: filter) ?? []
+    }
+
+    /// Notes a clear of `key` at `time` (a read-all's commit, a read's acknowledgement), in memory, with the key's version
+    /// as it is now.
+    public func noteMessageCounterClear(_ key: MessageCounterKey, at time: Double) {
+        assert(!self.disposed)
+        self.postbox?.messageCountersIndex.noteClear(key, at: time)
+    }
+
+    /// Notes a write of `key` from an answer at `answerPts` ahead of the store, in memory, with the key's version as this
+    /// transaction commits.
+    public func noteMessageCounterWriteAhead(_ key: MessageCounterKey, answerPts: Int32) {
+        assert(!self.disposed)
+        self.postbox?.messageCountersIndex.noteWriteAhead(key, answerPts: answerPts)
+    }
+
+    /// Drops `key`'s note (`noteMessageCounterWriteAhead`): a later write not ahead of the store superseded it.
+    public func dropMessageCounterWriteAhead(_ key: MessageCounterKey) {
+        assert(!self.disposed)
+        self.postbox?.messageCountersIndex.dropWriteAhead(key)
+    }
+
+    /// The keys noted by `noteMessageCounterWriteAhead` whose version moved since, each taken once; a note whose store
+    /// `caughtUp` with its answer's pts is dropped.
+    public func takeMessageCounterKeysMovedBeforeCatchingUp(caughtUp: (MessageCounterKey, Int32) -> Bool) -> [MessageCounterKey] {
+        assert(!self.disposed)
+        return self.postbox?.messageCountersIndex.takeKeysMovedBeforeCatchingUp(caughtUp: caughtUp) ?? []
+    }
+
+    /// The keys cleared at or after `since` whose version moved since their clear, each taken once.
+    public func takeMessageCounterKeysMovedAfterClear(since: Double) -> [MessageCounterKey] {
+        assert(!self.disposed)
+        return self.postbox?.messageCountersIndex.takeKeysMovedAfterClear(since: since) ?? []
+    }
+
     public func getMessageCounterHoles(_ key: MessageCounterKey) -> [ClosedRange<MessageId.Id>] {
         assert(!self.disposed)
         return self.postbox?.messageCountersIndex.holes(key) ?? []

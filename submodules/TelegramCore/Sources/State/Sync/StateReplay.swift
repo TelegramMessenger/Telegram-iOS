@@ -447,6 +447,13 @@ final class ReplayContext {
                     self.applyUpdatePeerChatUnreadMark(peerId, threadId, namespace, value)
                 case let .ResetMessageCounters(peerId, threadId, topMessageId, counters, answerMessageIds):
                     writeServerMessageCounters(transaction: transaction, peerId: peerId, threadId: threadId, topMessageId: topMessageId, counters: counters, kind: .reset, answerMessageIds: answerMessageIds)
+                case let .ForgetMessageCounters(ids):
+                    for id in ids {
+                        let threadId = transaction.getMessage(id)?.threadId
+                        for key in transaction.getMessageCounterKeys(peerId: id.peerId) where key.threadId == nil || key.threadId == threadId {
+                            forgetMessageCounter(transaction: transaction, key: key, reason: .batchOrder)
+                        }
+                    }
                 // Never reached: batchContentAndDeferStateOperations keeps the four state operations out of the content
                 // operations, and applyStateAdvance applies them. The cases keep the switch exhaustive.
                 case let .UpdateState(innerState):
@@ -613,6 +620,11 @@ final class ReplayContext {
     /// `applyUpdateSecretChat` (a discarded chat whose history is removed) and, here, by `processAddedSecretMessages`
     /// (a decrypted deletion or history clear).
     func finalize() {
+        // A counter key cleared moments ago that this batch moved is forgotten (an update made before the clear cannot be
+        // told from a newer one; confirmed means exact).
+        forgetMessageCountersMovedAfterClears(transaction: transaction)
+        // Likewise one written by a channel's answer ahead of the store and changed before the store caught up.
+        forgetMessageCountersMovedBeforeCatchingUp(transaction: transaction)
         self.addHolesFromPreviousState()
         self.applyForumTopicListResets()
         self.applyMessageThreadStatsDifferences()

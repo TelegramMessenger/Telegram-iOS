@@ -477,8 +477,9 @@ def bothDroppedEnded := quiesceHolds 200 bothDropped
   (indexOf bothDroppedEnded.2 ck).version == (indexOf bothDropped ck).version &&
   (chatOf bothDroppedEnded.2 ck).excused == [10, 25]
 
--- A confirmed key wrong with nothing to ask it again (the map's Open issues, "confirmed does not yet mean exact": the
--- target is a confirmed key always exact, and one the client cannot keep exact unconfirmed and asked again). The
+-- A confirmed key wrong with nothing to ask it again (the map's Open issues, "confirmed means exact: what is left": the
+-- target is a confirmed key always exact, and one the client cannot keep exact unconfirmed and asked again; the model
+-- does not take Swift's forget rules yet). The
 -- account reset counts 10 and 20 in the hole; 12 is counted, then not counted, the second push applied first; an equal
 -- count confirms, naming 12 (its first push still in flight). 5 is learned inside the hole (taken as one it counted) and
 -- 12's older push counts 12 again: 3 (5, 12 and one in the hole) against the server's 3 (10, 20, 5), though the server

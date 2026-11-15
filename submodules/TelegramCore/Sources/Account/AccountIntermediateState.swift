@@ -107,6 +107,9 @@ enum AccountStateMutationOperation {
     /// The unread counters of a chat (or a thread) an answer resets (`writeServerMessageCounters`, `.reset`): its top
     /// message, its counts and every message of it the answer carried, which the reset learns.
     case ResetMessageCounters(PeerId, Int64?, MessageId.Id, ServerMessageCounters, [MessageId.Id])
+    /// The counter keys of these messages' chats and threads forgotten (`forgetMessageCounter`): one batch gave each its
+    /// counter state both with and without a pts, so which one is newer is lost (confirmed means exact, D7).
+    case ForgetMessageCounters([MessageId])
     case UpdateState(AuthorizedAccountState.State)
     case UpdateChannelState(PeerId, Int32)
     case UpdateChannelInvalidationPts(PeerId, Int32)
@@ -506,6 +509,10 @@ struct AccountMutableState {
     
     mutating func resetMessageCounters(_ peerId: PeerId, threadId: Int64?, topMessageId: MessageId.Id, counters: ServerMessageCounters, answerMessageIds: [MessageId.Id]) {
         self.addOperation(.ResetMessageCounters(peerId, threadId, topMessageId, counters, answerMessageIds))
+    }
+
+    mutating func forgetMessageCounters(_ ids: [MessageId]) {
+        self.addOperation(.ForgetMessageCounters(ids))
     }
     
     mutating func updateState(_ state: AuthorizedAccountState.State) {
@@ -946,7 +953,7 @@ struct AccountMutableState {
                         self.readInboxMaxIds[peerId] = MessageId(peerId: peerId, namespace: namespace, id: maxIncomingReadId)
                     }
                 }
-            case .ResetMessageCounters:
+            case .ResetMessageCounters, .ForgetMessageCounters:
                 break
         }
         

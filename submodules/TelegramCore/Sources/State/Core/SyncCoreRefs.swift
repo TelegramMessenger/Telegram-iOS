@@ -528,7 +528,7 @@ private func syncCoreRefsWrite(transaction: Transaction, accountPeerId: PeerId, 
         // A target of a topic the store does not know is stored with its topic's info, which the answer carries.
         for (peerId, topic) in topics {
             if case let .forumTopic(data) = topic, transaction.getMessageHistoryThreadInfo(peerId: peerId, threadId: Int64(data.id)) == nil {
-                storeFetchedForumTopic(transaction: transaction, peerId: peerId, topic: topic)
+                storeFetchedForumTopic(transaction: transaction, peerId: peerId, topic: topic, answerPts: nil)
             }
         }
         let notDeleted = fetchedMessagesWithoutRecentDeletions(transaction: transaction, messages: storeMessages, logTag: "State", logPrefix: "follow-up")

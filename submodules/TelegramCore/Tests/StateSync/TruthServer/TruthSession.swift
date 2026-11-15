@@ -5138,7 +5138,9 @@ final class TruthSessionDriver {
             guard let stats = self.counterStats(item.key), stats.confirmed else {
                 continue
             }
-            if self.withWorld({ self.world.counterUntold(item.chat) }) || inFlight.contains(item.chat) || pendingHere(item.chat) || self.unattributedCounterChats.contains(item.chat) || refused.contains(item.chat) || self.reorderedCounterChats.contains(item.chat) {
+            // A chat whose delete or read by global id the app could not attribute is not excused: the app forgets every key
+            // that could count such an id (confirmed means exact), so a key still confirmed must be exact.
+            if self.withWorld({ self.world.counterUntold(item.chat) }) || inFlight.contains(item.chat) || pendingHere(item.chat) || refused.contains(item.chat) || self.reorderedCounterChats.contains(item.chat) {
                 continue
             }
             let server = self.serverCount(item.chat, topic: item.topic, kind: item.key.kind)

@@ -54,6 +54,52 @@ final class MessageCountersIndexTests: XCTestCase {
         return self.fixture.transaction { transaction in transaction.messageCounterChanged(key, since: mark) } ?? false
     }
 
+    /// Every key with stats that a filter takes, of every peer, a key written in the same transaction among them (a rule
+    /// that forgets keys it cannot attribute reads them all; unread counters, "confirmed means exact").
+    func testKeysWhereListsEveryKeyWithStatsTheFilterTakes() {
+        let other = MessageCounterKey(peerId: MessageHistoryTableFixture.peerId(2), threadId: nil, kind: .reaction)
+        let thread = MessageCounterKey(peerId: MessageHistoryTableFixture.peerId(2), threadId: 7, kind: .pollVote)
+        let key = self.key
+        self.fixture.transaction { transaction in
+            transaction.resetMessageCounter(key, holeUpperBound: 10, count: 1, confirmed: true, answerMessageIds: [])
+            transaction.resetMessageCounter(other, holeUpperBound: 0, count: 0, confirmed: true, answerMessageIds: [])
+        }
+        let listed = self.fixture.transaction { transaction -> Set<MessageCounterKey> in
+            transaction.resetMessageCounter(thread, holeUpperBound: 5, count: 2, confirmed: false, answerMessageIds: [])
+            return Set(transaction.getMessageCounterKeys(where: { _ in true }))
+        } ?? []
+        XCTAssertEqual(listed, [key, other, thread])
+
+        let reactions = self.fixture.transaction { transaction -> [MessageCounterKey] in
+            return transaction.getMessageCounterKeys(where: { $0.kind == .reaction })
+        } ?? []
+        XCTAssertEqual(reactions, [other])
+    }
+
+    /// A write noted ahead of the store takes the key's version as its transaction commits: a reset counting nothing drops
+    /// its holes at the commit, which is part of the write, not a move after it. The key is taken once it moves later; a
+    /// note whose store caught up first is dropped and never taken (unread counters, "confirmed means exact", D5).
+    func testAWriteAheadIsTakenWhenItsKeyMovesBeforeCatchingUp() {
+        let key = self.key
+        let other = MessageCounterKey(peerId: MessageHistoryTableFixture.peerId(2), threadId: nil, kind: .reaction)
+        self.fixture.transaction { transaction -> Void in
+            transaction.resetMessageCounter(key, holeUpperBound: 10, count: 0, confirmed: true, answerMessageIds: [])
+            transaction.resetMessageCounter(other, holeUpperBound: 10, count: 1, confirmed: true, answerMessageIds: [])
+            transaction.noteMessageCounterWriteAhead(key, answerPts: 55)
+            transaction.noteMessageCounterWriteAhead(other, answerPts: 55)
+        }
+        let unmoved = self.fixture.transaction { transaction -> [MessageCounterKey] in
+            return transaction.takeMessageCounterKeysMovedBeforeCatchingUp(caughtUp: { k, _ in k == other })
+        } ?? []
+        let moved = self.fixture.transaction { transaction -> [MessageCounterKey] in
+            transaction.setUnstoredMessageCounterMembership(key, id: 12, isMember: true)
+            transaction.setUnstoredMessageCounterMembership(other, id: 12, isMember: true)
+            return transaction.takeMessageCounterKeysMovedBeforeCatchingUp(caughtUp: { _, _ in false })
+        } ?? []
+        XCTAssertEqual(unmoved, [], "a key that did not move after its write's commit was taken")
+        XCTAssertEqual(moved, [key], "the moved key was not taken, or the caught-up note was")
+    }
+
     /// A page takes the mark when its request goes out: a change of a key after it is seen, another key's is not.
     func testAChangeAfterTheMarkIsSeen() {
         let other = MessageCounterKey(peerId: MessageHistoryTableFixture.peerId(2), threadId: nil, kind: .mention)

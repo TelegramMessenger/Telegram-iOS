@@ -950,7 +950,7 @@ func historyFillStore(transaction: Transaction, postbox: Postbox, source: FetchM
             }
             var storedAnswerTopics = 0
             for (threadId, topic) in answerTopics where transaction.getMessageHistoryThreadInfo(peerId: peer.id, threadId: threadId) == nil {
-                storeFetchedForumTopic(transaction: transaction, peerId: peer.id, topic: topic)
+                storeFetchedForumTopic(transaction: transaction, peerId: peer.id, topic: topic, answerPts: nil)
                 storedAnswerTopics += 1
             }
             if let registerReferences {
@@ -1591,7 +1591,8 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
         if let entry = StoredMessageHistoryThreadInfo(messageHistoryThreadDataKeepingLocalRead(stored: storedMessageHistoryThreadData(transaction: transaction, peerId: threadMessageId.peerId, threadId: threadMessageId.threadId), server: data.data)) {
             transaction.setMessageHistoryThreadInfo(peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, info: entry)
         }
-        writeServerMessageCounters(transaction: transaction, peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, topMessageId: data.topMessageId, counters: ServerMessageCounters(mentions: data.unreadMentionCount, reactions: data.unreadReactionCount, pollVotes: data.unreadPollVoteCount), kind: .page, pageMark: counterMark)
+        // Ahead of the store by the page's pts for the channel (a topic resolved by a later request is at least as new).
+        writeServerMessageCounters(transaction: transaction, peerId: threadMessageId.peerId, threadId: threadMessageId.threadId, topMessageId: data.topMessageId, counters: ServerMessageCounters(mentions: data.unreadMentionCount, reactions: data.unreadReactionCount, pollVotes: data.unreadPollVoteCount), kind: .page, pageMark: counterMark, aheadPts: messageCounterAheadPts(transaction: transaction, peerId: threadMessageId.peerId, answerPts: fetchedChats.channelStates[threadMessageId.peerId]))
     }
     
     transaction.updateCurrentPeerNotificationSettings(fetchedChats.notificationSettings)
@@ -1704,14 +1705,16 @@ func writeFetchedChatListPage(transaction: Transaction, accountPeerId: PeerId, g
         setServerPinnedItemIds(transaction: transaction, groupId: groupId, server: replacePinnedItemIds.map(PinnedItemId.peer), since: pinnedWriteMark)
     }
     
+    // A channel's dialog above its stored pts (the core path leaves the pts to the channel machine) counts updates still on
+    // their way: its keys are noted (confirmed means exact, D5).
     for (peerId, summary) in fetchedChats.mentionTagSummaries {
-        writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .mention, topMessageId: summary.range.maxId, count: summary.count, kind: .page, pageMark: counterMark)
+        writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .mention, topMessageId: summary.range.maxId, count: summary.count, kind: .page, pageMark: counterMark, aheadPts: messageCounterAheadPts(transaction: transaction, peerId: peerId, answerPts: fetchedChats.channelStates[peerId]))
     }
     for (peerId, summary) in fetchedChats.reactionTagSummaries {
-        writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .reaction, topMessageId: summary.range.maxId, count: summary.count, kind: .page, pageMark: counterMark)
+        writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .reaction, topMessageId: summary.range.maxId, count: summary.count, kind: .page, pageMark: counterMark, aheadPts: messageCounterAheadPts(transaction: transaction, peerId: peerId, answerPts: fetchedChats.channelStates[peerId]))
     }
     for (peerId, summary) in fetchedChats.pollVoteTagSummaries {
-        writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .pollVote, topMessageId: summary.range.maxId, count: summary.count, kind: .page, pageMark: counterMark)
+        writeServerMessageCounter(transaction: transaction, peerId: peerId, threadId: nil, counterKind: .pollVote, topMessageId: summary.range.maxId, count: summary.count, kind: .page, pageMark: counterMark, aheadPts: messageCounterAheadPts(transaction: transaction, peerId: peerId, answerPts: fetchedChats.channelStates[peerId]))
     }
     
     for (groupId, summary) in fetchedChats.folderSummaries {

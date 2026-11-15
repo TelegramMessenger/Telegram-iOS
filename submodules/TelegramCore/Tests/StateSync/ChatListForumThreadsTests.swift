@@ -60,7 +60,7 @@ final class ChatListForumThreadsTests: StateSyncTestCase {
         let short: Api.ForumTopic = .forumTopic(.init(flags: (1 << 5) | (1 << 2), id: 7, date: 2, peer: botPeer, title: "Fresh", iconColor: 42, iconEmojiId: nil, topMessage: 0, readInboxMaxId: 0, readOutboxMaxId: 0, unreadCount: 0, unreadMentionsCount: 0, unreadReactionsCount: 0, unreadPollVotesCount: 0, fromId: botPeer, notifySettings: StateSyncApi.emptyNotifySettings(), draft: nil))
         self.fixture.transaction { transaction in
             let _ = transaction.addMessages([message], location: .UpperHistoryBlock)
-            storeFetchedForumTopic(transaction: transaction, peerId: botId, topic: full)
+            storeFetchedForumTopic(transaction: transaction, peerId: botId, topic: full, answerPts: nil)
         }
         self.fixture.transaction { transaction in
             refreshStoredForumTopics(transaction: transaction, topics: [short], messages: [message])
@@ -103,7 +103,7 @@ final class ChatListForumThreadsTests: StateSyncTestCase {
         XCTAssertNil(unstored)
 
         self.fixture.transaction { transaction in
-            storeFetchedForumTopic(transaction: transaction, peerId: botId, topic: ChatListForumApi.forumTopic(id: 7, peer: botPeer, title: "Old", topMessage: 20, unreadCount: 9))
+            storeFetchedForumTopic(transaction: transaction, peerId: botId, topic: ChatListForumApi.forumTopic(id: 7, peer: botPeer, title: "Old", topMessage: 20, unreadCount: 9), answerPts: nil)
         }
         self.fixture.transaction { transaction in
             refreshStoredForumTopics(transaction: transaction, topics: [ChatListForumApi.forumTopic(id: 7, peer: botPeer, title: "Renamed", topMessage: 20, unreadCount: 0)], messages: [message])
@@ -127,8 +127,8 @@ final class ChatListForumThreadsTests: StateSyncTestCase {
         XCTAssertEqual(messages.count, 2)
         self.fixture.transaction { transaction in
             let _ = transaction.addMessages(messages, location: .UpperHistoryBlock)
-            storeFetchedForumTopic(transaction: transaction, peerId: firstPeerId, topic: first)
-            storeFetchedForumTopic(transaction: transaction, peerId: otherPeerId, topic: other)
+            storeFetchedForumTopic(transaction: transaction, peerId: firstPeerId, topic: first, answerPts: nil)
+            storeFetchedForumTopic(transaction: transaction, peerId: otherPeerId, topic: other, answerPts: nil)
             refreshStoredForumTopics(transaction: transaction, topics: [.forumTopicDeleted(.init(id: 7))], messages: [], peerId: firstPeerId)
         }
         let titles = self.fixture.transaction { transaction in
