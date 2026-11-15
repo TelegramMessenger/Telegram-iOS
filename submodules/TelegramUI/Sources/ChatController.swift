@@ -288,6 +288,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     let navigationActionDisposable = MetaDisposable()
     let messageIndexDisposable = MetaDisposable()
+    var isRefreshingWalletAvailability = false
     var networkStateDisposable: Disposable?
 
     let wallpaperReady = Promise<Bool>()
@@ -945,7 +946,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             
             if let request = walletTonConnectRequestRoute(message: EngineMessage(message), accountPeerId: self.context.account.peerId) {
                 guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
-                    self.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: self.presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .window(.root))
+                    self.refreshWalletAvailability(available: { [weak self] in
+                        let _ = self?.controllerInteraction?.openMessage(message, params)
+                    })
                     return true
                 }
                 openWalletTonConnect(context: self.context) { $0.openTonConnectRequest(sessionId: request.sessionId, messageId: request.messageId) }
@@ -1227,7 +1230,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                             return true
                         case let .gramTransfer(amount, peerAddress, transactionId, messageComment, commentEncrypted, _):
                             guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
-                                self.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: self.presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .window(.root))
+                                self.refreshWalletAvailability(available: { [weak self] in
+                                    let _ = self?.controllerInteraction?.openMessage(message, params)
+                                })
                                 return true
                             }
                             let pendingTransfer = message.attributes.compactMap { $0 as? PendingWalletTransferMessageAttribute }.first
@@ -10436,12 +10441,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                 }
                 let aspectRatio = min(image.size.width, image.size.height) / maxSide
                 if (imageHasTransparency(image) && aspectRatio > 0.2) {
-                    strongSelf.enqueueStickerImage(image, isMemoji: false)
+                    strongSelf.enqueueStickerImage(image.fixedOrientation(), isMemoji: false)
                     return
                 }
             }
             strongSelf.chatDisplayNode.updateDropInteraction(isActive: false)
-            strongSelf.displayPasteMenu(images.map { .image($0) })
+            // A dropped photo keeps its EXIF orientation in `imageOrientation`; the media editor reads `cgImage`
+            // (bugs.telegram.org c/67904).
+            strongSelf.displayPasteMenu(images.map { .image($0.fixedOrientation()) })
         }
     }
     
@@ -11743,5 +11750,33 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     
     public var contentContainerNode: ASDisplayNode {
         return self.chatDisplayNode.contentContainerNode
+    }
+}
+
+extension ChatControllerImpl {
+    /// A tap found the wallet unavailable. `wallet_available` can be stale: the `updateConfig` that turns it on
+    /// (the first incoming transfer) is not replayed to an app that was offline, and the periodic refresh is hourly.
+    /// So the server is asked once before saying so; `available` runs if the wallet turned out to be available.
+    func refreshWalletAvailability(available: @escaping () -> Void) {
+        if self.isRefreshingWalletAvailability {
+            return
+        }
+        self.isRefreshingWalletAvailability = true
+        let _ = (self.context.engine.accountData.refreshedAppConfiguration()
+        |> map(Optional.init)
+        |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))
+        |> deliverOnMainQueue).start(next: { [weak self] appConfiguration in
+            guard let self else {
+                return
+            }
+            self.isRefreshingWalletAvailability = false
+            if let appConfiguration, WalletConfiguration.with(appConfiguration: appConfiguration).isAvailable {
+                // The context's own copy follows the stored one asynchronously; the retried tap reads it now.
+                let _ = self.context.currentAppConfiguration.swap(appConfiguration)
+                available()
+            } else {
+                self.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: self.presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .window(.root))
+            }
+        })
     }
 }

@@ -1667,7 +1667,8 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                     content: verifiedIcon,
                                     isVisibleForAnimations: strongSelf.visibilityStatus,
                                     action: nil,
-                                    emojiFileUpdated: nil
+                                    emojiFileUpdated: nil,
+                                    tintsColors: item.tintsText
                                 )
                                 strongSelf.verifiedIconComponent = verifiedIconComponent
                                                                 
@@ -1754,7 +1755,8 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                     particleColor: nil,
                                     isVisibleForAnimations: strongSelf.visibilityStatus,
                                     action: nil,
-                                    emojiFileUpdated: nil
+                                    emojiFileUpdated: nil,
+                                    tintsColors: item.tintsText
                                 )
                                 strongSelf.credibilityIconComponent = credibilityIconComponent
                                 
@@ -1795,7 +1797,8 @@ public class ContactsPeerItemNode: ItemListRevealOptionsItemNode {
                                     particleColor: emojiStatusParticleColor,
                                     isVisibleForAnimations: strongSelf.visibilityStatus,
                                     action: nil,
-                                    emojiFileUpdated: nil
+                                    emojiFileUpdated: nil,
+                                    tintsColors: item.tintsText
                                 )
                                 strongSelf.emojiStatusIconComponent = emojiStatusIconComponent
                                 

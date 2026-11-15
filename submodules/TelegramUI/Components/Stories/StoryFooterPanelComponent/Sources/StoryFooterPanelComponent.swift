@@ -14,6 +14,11 @@ import TelegramPresentationData
 import AnimatedCountLabelNode
 import MessageInputActionButtonComponent
 
+// Every counter of the footer (views, reactions, reposts) reads in the same compact form, "151.1K" or "1.2M".
+func storyFooterCountSegment(_ count: Int) -> AnimatedCountLabelView.Segment {
+    return .number(count, NSAttributedString(string: countString(Int64(count)), font: Font.with(size: 15.0, traits: .monospacedNumbers), textColor: .white))
+}
+
 public final class StoryFooterPanelComponent: Component {
     public final class AnimationHint {
         public let synchronousLoad: Bool
@@ -419,7 +424,7 @@ public final class StoryFooterPanelComponent: Component {
             
             var regularSegments: [AnimatedCountLabelView.Segment] = []
             if viewCount != 0 {
-                regularSegments.append(.number(viewCount, NSAttributedString(string: countString(Int64(viewCount)), font: Font.with(size: 15.0, traits: .monospacedNumbers), textColor: .white)))
+                regularSegments.append(storyFooterCountSegment(viewCount))
             }
             
             let viewPart: String
@@ -487,7 +492,7 @@ public final class StoryFooterPanelComponent: Component {
                 let reactionStatsLayout = reactionStatsText.update(
                     size: CGSize(width: availableSize.width, height: size.height),
                     segments: [
-                        .number(reactionCount, NSAttributedString(string: "\(reactionCount)", font: Font.with(size: 15.0, traits: .monospacedNumbers), textColor: .white))
+                        storyFooterCountSegment(reactionCount)
                     ],
                     reducedLetterSpacing: true,
                     transition: (isFirstTime || reactionsTransition.animation.isImmediate) ? .immediate : ContainedViewLayoutTransition.animated(duration: 0.25, curve: .easeInOut)
@@ -541,7 +546,7 @@ public final class StoryFooterPanelComponent: Component {
                 let repostStatsLayout = repostStatsText.update(
                     size: CGSize(width: availableSize.width, height: size.height),
                     segments: [
-                        .number(forwardCount, NSAttributedString(string: "\(forwardCount)", font: Font.with(size: 15.0, traits: .monospacedNumbers), textColor: .white))
+                        storyFooterCountSegment(forwardCount)
                     ],
                     reducedLetterSpacing: true,
                     transition: (isFirstTime || repostTransition.animation.isImmediate) ? .immediate : ContainedViewLayoutTransition.animated(duration: 0.25, curve: .easeInOut)
@@ -729,7 +734,7 @@ public final class StoryFooterPanelComponent: Component {
                 let reactionStatsLayout = likeStatsText.update(
                     size: CGSize(width: availableSize.width, height: size.height),
                     segments: [
-                        .number(reactionCount, NSAttributedString(string: "\(reactionCount)", font: Font.with(size: 15.0, traits: .monospacedNumbers), textColor: .white))
+                        storyFooterCountSegment(reactionCount)
                     ],
                     transition: (isFirstTime || likeStatsTransition.animation.isImmediate) ? .immediate : ContainedViewLayoutTransition.animated(duration: 0.25, curve: .easeInOut)
                 )
@@ -836,7 +841,7 @@ public final class StoryFooterPanelComponent: Component {
                     let forwardStatsLayout = forwardStatsText.update(
                         size: CGSize(width: availableSize.width, height: size.height),
                         segments: [
-                            .number(forwardCount, NSAttributedString(string: "\(forwardCount)", font: Font.with(size: 15.0, traits: .monospacedNumbers), textColor: .white))
+                            storyFooterCountSegment(forwardCount)
                         ],
                         transition: (isFirstTime || likeStatsTransition.animation.isImmediate) ? .immediate : ContainedViewLayoutTransition.animated(duration: 0.25, curve: .easeInOut)
                     )

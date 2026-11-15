@@ -7,15 +7,17 @@ load("//build-system/bazel-utils:plist_fragment.bzl", "plist_fragment")
 
 _PACKAGE = "//submodules/TelegramUI/Components/MessageWidget/WidgetRuntimeExtension"
 
-def widget_runtime_extension(name, host_bundle_id, host_executable, version_infoplists = None, provisioning_profile = None, frameworks = [], tags = None, visibility = None):
+def widget_runtime_extension(name, host_bundle_id, host_executable, display_name = "WidgetRuntime", version_infoplists = None, provisioning_profile = None, frameworks = [], tags = None, visibility = None):
     """The Enhanced Security extension `<host_bundle_id>.WidgetRuntime` and the host's extension point.
 
     Makes `name` (the ios_extension, ExtensionKit), `name + "_Main"` (its entry point, bound to the host) and
     `name + "_ExtensionPoint"` (the host's `Extensions/<host_executable>.appexpt`, a resource of the host app).
-    `version_infoplists` carry CFBundleVersion and CFBundleShortVersionString, which must be the host's; without them
-    the extension is version 1.0 (1). `frameworks` are the host's frameworks the extension links instead of its own copy
-    of what they contain (Telegram: TelegramUIFramework, which holds the runtime; rules_apple leaves out every library a
-    framework already has). `tags` go on every target (Telegram's are `manual`: built only when the app embeds them).
+    `display_name` is its CFBundleDisplayName, which App Store validation requires (Telegram's: the app's name, as
+    its other extensions have). `version_infoplists` carry CFBundleVersion and CFBundleShortVersionString, which must
+    be the host's; without them the extension is version 1.0 (1). `frameworks` are the host's frameworks the extension
+    links instead of its own copy of what they contain (Telegram: TelegramUIFramework, which holds the runtime;
+    rules_apple leaves out every library a framework already has). `tags` go on every target (Telegram's are `manual`:
+    built only when the app embeds them).
     """
     extension_point = host_bundle_id + ".widgetRuntime"
     bundle_id = host_bundle_id + ".WidgetRuntime"
@@ -41,6 +43,9 @@ def widget_runtime_extension(name, host_bundle_id, host_executable, version_info
         ],
     )
 
+    # App Store validation refuses a bundle without a CFBundleDisplayName, and one with a 64-bit slice whose Info.plist
+    # lacks `UIRequiredDeviceCapabilities` with `arm64` (Telegram's other bundles take them from `:AppNameInfoPlist` and
+    # `:RequiredDeviceCapabilitiesPlist`).
     plist_fragment(
         name = name + "_InfoPlist",
         tags = tags,
@@ -50,6 +55,8 @@ def widget_runtime_extension(name, host_bundle_id, host_executable, version_info
 <string>""" + bundle_id + """</string>
 <key>CFBundleDevelopmentRegion</key>
 <string>en</string>
+<key>CFBundleDisplayName</key>
+<string>""" + display_name + """</string>
 <key>CFBundleName</key>
 <string>WidgetRuntime</string>
 <key>CFBundlePackageType</key>
@@ -59,6 +66,10 @@ def widget_runtime_extension(name, host_bundle_id, host_executable, version_info
     <key>EXExtensionPointIdentifier</key>
     <string>""" + extension_point + """</string>
 </dict>
+<key>UIRequiredDeviceCapabilities</key>
+<array>
+    <string>arm64</string>
+</array>
 """,
     )
 

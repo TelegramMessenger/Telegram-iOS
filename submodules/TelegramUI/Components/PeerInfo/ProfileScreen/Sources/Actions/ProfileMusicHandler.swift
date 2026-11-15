@@ -124,6 +124,14 @@ final class ProfileMusicHandler {
                         self.updateSession(state)
                     }
                     self.lastLoadingState = accountStateAndType
+                    // The island holds its look, but the club no longer follows the old track: its frames stopped at the
+                    // switch, and its analysis sampled at a position running on would dance to it for the hold (8c M4).
+                    if self.playingItem != nil {
+                        self.playingItem = nil
+                        if notify {
+                            self.onStatus?()
+                        }
+                    }
                     return
                 }
             }
@@ -160,8 +168,14 @@ final class ProfileMusicHandler {
                 playingItem = (state.playlistId, state.item.id)
             }
         }
+        // Held through a track switch, the club follows no track until it lands: a reread meanwhile would bring the old one
+        // back.
+        if self.loadingSince != nil {
+            playingItem = nil
+        }
         let needsRelayout = profileMusicNeedsRelayout(from: self.session, to: session)
         let statusChanged = status != self.status
+        let itemChanged = !ProfileMusicHandler.isSameItem(playingItem, self.playingItem)
         self.session = session
         self.status = status
         self.playingItem = playingItem
@@ -170,8 +184,20 @@ final class ProfileMusicHandler {
         }
         if needsRelayout {
             self.onUpdate?()
-        } else if statusChanged {
+        } else if statusChanged || itemChanged {
+            // The item alone changing (the end of a switch's hold) still reaches the club's pulse.
             self.onStatus?()
+        }
+    }
+
+    private static func isSameItem(_ lhs: (playlistId: SharedMediaPlaylistId, itemId: SharedMediaPlaylistItemId)?, _ rhs: (playlistId: SharedMediaPlaylistId, itemId: SharedMediaPlaylistItemId)?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case let (lhs?, rhs?):
+            return lhs.playlistId.isEqual(to: rhs.playlistId) && lhs.itemId.isEqual(to: rhs.itemId)
+        default:
+            return false
         }
     }
 

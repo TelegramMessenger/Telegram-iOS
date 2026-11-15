@@ -940,7 +940,10 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             
             let edgeEffectFrame = CGRect(x: 0.0, y: 0.0, width: size.width, height: bottomPanelHeight)
             panelTransition.setFrame(view: panelEdgeEffectView, frame: edgeEffectFrame)
-            panelEdgeEffectView.update(content: self.pageColor ?? presentationData.theme.list.blocksBackgroundColor, blur: false, rect: edgeEffectFrame, edge: .bottom, edgeSize: 40.0, transition: panelTransition)
+            // v2's page colour reaches the edge in `update`, by the pane background's rule and with its transition (a look
+            // switch set it at once here); this sets it only as the edge is made.
+            let edgeContent: UIColor? = (self.receivesPageColor && panelEdgeEffectView.colorLayer.backgroundColor != nil) ? nil : (self.pageColor ?? presentationData.theme.list.blocksBackgroundColor)
+            panelEdgeEffectView.update(content: edgeContent, blur: false, rect: edgeEffectFrame, edge: .bottom, edgeSize: 40.0, transition: panelTransition)
             
             ComponentTransition.spring(duration: 0.4).setSublayerTransform(view: panelContentContainer, transform: CATransform3DMakeTranslation(0.0, bottomPanelHeight * (1.0 - panelVisibility), 0.0))
             
@@ -1530,8 +1533,17 @@ public final class PeerInfoGiftsPaneNode: ASDisplayNode, PeerInfoPaneNode, PeerI
             self.scrollNode.view.contentOffset = .zero
         }
         self.scrollNode.view.isScrollEnabled = !isScrollingLockedAtTop
-        
+
         self.updateScrolling(transition: ComponentTransition(transition))
+
+        // The bottom panel's edge fades the pane's background over the gifts: its colour follows the background's, so a
+        // look switch neither shows it at once over the fading page nor ahead of it.
+        if self.receivesPageColor, let panelEdgeEffectView = self.panelEdgeEffectView {
+            let colorLayer = panelEdgeEffectView.colorLayer
+            peerInfoApplyPageColor(layer: colorLayer, keyPath: "backgroundColor", previous: colorLayer.backgroundColor, color: backgroundColor, transition: transition, set: {
+                panelEdgeEffectView.updateColor(color: backgroundColor, transition: .immediate)
+            })
+        }
     }
     
     public func findLoadedMessage(id: EngineMessage.Id) -> EngineMessage? {

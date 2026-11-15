@@ -810,7 +810,13 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     var nextChannelToRead: (peer: EnginePeer, threadData: (id: Int64, data: MessageHistoryThreadData)?, unreadCount: Int, location: TelegramEngine.NextUnreadChannelLocation)?
     var offerNextChannelToRead: Bool = false
     var nextChannelToReadDisplayName: Bool = false
-    private var currentOverscrollExpandProgress: CGFloat = 0.0
+    private var currentOverscrollExpandProgress: CGFloat = 0.0 {
+        didSet {
+            if self.isDraggingForOverscrollAction {
+                self.overscrollActionDrag?.observe(expandProgress: self.currentOverscrollExpandProgress)
+            }
+        }
+    }
     private var freezeOverscrollControl: Bool = false
     private var freezeOverscrollControlProgress: Bool = false
     private var feedback: HapticFeedback?
@@ -834,6 +840,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
     // finger lifts the release branches own it, and a flight-sampler emission must not reach in and
     // undo it mid-spring.
     private var isDraggingForOverscrollAction: Bool = false
+    // The drag in progress, for whether its release carries out the overscroll action and whether it holds the newest
+    // edge open at full: not until it has pulled the control to full from below, as content standing past the newest
+    // edge with no finger down reports the control at full too (`ChatOverscrollActionDrag`).
+    private var overscrollActionDrag: ChatOverscrollActionDrag?
 
     private let adMessagesContext: AdMessagesHistoryContext?
     private var adMessagesDisposable: Disposable?
@@ -1286,6 +1296,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 return
             }
             self.isDraggingForOverscrollAction = true
+            self.overscrollActionDrag = ChatOverscrollActionDrag(
+                expandProgressAtBegin: self.currentOverscrollExpandProgress,
+                isLanding: self.overscrollActionDwell != nil || self.overscrollActionReleaseAnimator != nil
+            )
             self.isInteractivelyScrollingValue = true
             self.isInteractivelyScrollingPromise.set(true)
             //self.pinToTopStableId = nil
@@ -1296,18 +1310,19 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             guard let strongSelf = self else {
                 return
             }
-            // One-shot: the expansion belongs to the gesture that produced it, so consume it here
-            // rather than leaving it for the next release to find. `maybeUpdateOverscrollAction`
-            // only ever WRITES this value in its create branch — the removal branch leaves it
-            // standing — so a swipe that reached full expansion and then stopped being reported as
-            // overscrolled (the control is dismissed, the offset goes non-negative, the chat stops
-            // offering the action) parks it at 1.0 permanently, and the next unrelated drag release
-            // anywhere in the chat fires this action. Reading it into a local keeps the reset
-            // unconditional without changing what THIS release does.
+            // Only a drag that pulled the control to full carries the action out
+            // (`ChatOverscrollActionDrag`); a value left standing once the control is gone is reset where
+            // it goes (`maybeUpdateOverscrollAction`), so it cannot fire an unrelated release. A firing
+            // release consumes the expansion. One that does not keeps it until the next report: reset under
+            // a control still standing at full, the spring-back's next report would read as a new pull to
+            // full and play its haptic, and a drag begun before that report would start armed.
             strongSelf.isDraggingForOverscrollAction = false
+            let overscrollActionDrag = strongSelf.overscrollActionDrag
+            strongSelf.overscrollActionDrag = nil
             let expandProgress = strongSelf.currentOverscrollExpandProgress
-            strongSelf.currentOverscrollExpandProgress = 0.0
-            if strongSelf.offerNextChannelToRead, expandProgress >= 0.99 {
+            let firesOverscrollAction = strongSelf.offerNextChannelToRead && overscrollActionDrag?.firesOnRelease(expandProgress: expandProgress) == true
+            if firesOverscrollAction {
+                strongSelf.currentOverscrollExpandProgress = 0.0
                 if let nextChannelToRead = strongSelf.nextChannelToRead {
                     // A landing may already be running from an earlier release — the control stays at
                     // full expansion for its whole duration, so a second qualifying release inside it
@@ -2960,7 +2975,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             if self.isDraggingForOverscrollAction, self.listView.holdsOverscrollActionDuringDrag,
                !self.freezeOverscrollControlProgress {
                 self.listView.holdOverscrollAction(
-                    distance: expandProgress >= 1.0 ? ChatHistoryListNodeImpl.overscrollActionHoldDistance : 0.0,
+                    distance: expandProgress >= 1.0 && self.overscrollActionDrag?.isArmed == true ? ChatHistoryListNodeImpl.overscrollActionHoldDistance : 0.0,
                     movesContent: false
                 )
             }
@@ -2997,13 +3012,18 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 environment: {},
                 containerSize: CGSize(width: self.bounds.width, height: 200.0)
             )
-        } else if let overscrollView = self.overscrollView {
-            if self.isDraggingForOverscrollAction, self.listView.holdsOverscrollActionDuringDrag,
-               !self.freezeOverscrollControlProgress {
-                self.listView.holdOverscrollAction(distance: 0.0, movesContent: false)
+        } else {
+            if let overscrollView = self.overscrollView {
+                if self.isDraggingForOverscrollAction, self.listView.holdsOverscrollActionDuringDrag,
+                   !self.freezeOverscrollControlProgress {
+                    self.listView.holdOverscrollAction(distance: 0.0, movesContent: false)
+                }
+                self.overscrollView = nil
+                overscrollView.removeFromSuperview()
             }
-            self.overscrollView = nil
-            overscrollView.removeFromSuperview()
+            // Nothing is offered here any more, so nothing is expanded: a value left standing would read as the control
+            // at full to the next drag's begin (and to this drag's release).
+            self.currentOverscrollExpandProgress = 0.0
         }
     }
     
@@ -3056,7 +3076,7 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
         if self.isDraggingForOverscrollAction, self.listView.holdsOverscrollActionDuringDrag,
            !self.freezeOverscrollControlProgress {
             self.listView.holdOverscrollAction(
-                distance: expandProgress >= 1.0 ? ChatHistoryListNodeImpl.overscrollActionHoldDistance : 0.0,
+                distance: expandProgress >= 1.0 && self.overscrollActionDrag?.isArmed == true ? ChatHistoryListNodeImpl.overscrollActionHoldDistance : 0.0,
                 movesContent: false
             )
         }

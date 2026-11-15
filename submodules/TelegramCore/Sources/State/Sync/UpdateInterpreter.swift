@@ -400,6 +400,10 @@ struct UpdateInterpreter {
                 self.applyMessageExtendedMedia(updateMessageExtendedMediaData)
             case let .updateMessageWidgetData(updateMessageWidgetDataData):
                 self.applyMessageWidgetData(updateMessageWidgetDataData)
+            case let .updateBotProfileWidget(updateBotProfileWidgetData):
+                self.applyBotProfileWidget(updateBotProfileWidgetData)
+            case let .updateBotProfileWidgetData(updateBotProfileWidgetDataData):
+                self.applyBotProfileWidgetData(updateBotProfileWidgetDataData)
             case let .updateStory(updateStoryData):
                 self.applyStory(updateStoryData)
             case let .updateReadStories(updateReadStoriesData):

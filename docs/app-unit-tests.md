@@ -256,6 +256,12 @@ copies the chosen photo's downloaded sizes to the returned photo's files (the re
 `TelegramUser.photo` from the returned photo, because the result's user list does not carry it for the account itself;
 otherwise every avatar downloads the photo again.
 
+`//submodules/GalleryUI:GalleryUITests` covers `UniversalVideoGalleryItemControls`, the buttons a gallery video shows
+beside its scrubber. Secret media (view-once and timer media, which `SecretMediaPreviewController` shows with
+`isSecret`) gets neither picture-in-picture nor the settings menu, as on Android; the item node also never sets up
+native picture-in-picture for it, which closes the other ways in (the swipe that dismisses into PiP, ⌘P, a caption
+link, automatic PiP on leaving the app).
+
 `//submodules/TelegramUI/Components/Chat/ChatSendStarsScreen:ChatSendStarsScreenTests` covers the paid-reaction sheet's
 "Top Senders" (`ChatSendStarsTopPeers.swift`): the message's top reactors, most Stars first, with the account's own entry
 merged in and only then cut to three (`chatSendStarsLeaderboard`, the view's merge). Cutting before the merge lost a row
@@ -265,6 +271,10 @@ sender to name whose peer is not stored would leave the sheet with two: `chatSen
 `ChatSendStarsScreen.initialData` then refetches the message's reactions (`TelegramEngine.Messages.refreshMessageReactions`,
 which stores the response's users and chats, as the throttled poll of visible messages does) before building the list.
 No test covers that networked path.
+
+`//submodules/TelegramUI/Components/Stories/StoryContainerScreen:StoryContainerScreenTests` covers when the ••• menu of
+a channel's or group's story offers "Live Settings" (`storyContextMenuOffersLiveSettings`): only for a live stream, and
+only to an admin who can post stories. A photo or video story has no stream call to configure, so the item did nothing.
 
 `//submodules/TelegramUI/Components/PeerAllowedReactionsScreen:PeerAllowedReactionsScreenTests` covers the taps of a
 channel's "Available reactions" field (`EmojiListCaretMenu.swift`), which behaves as a text field: a tap places the
@@ -289,6 +299,10 @@ and that no-op `seek` re-runs the end check synchronously until the stack overfl
 chat's presentation context carries its history list's side insets (the safe insets, left and right swapped), so the
 context's left inset widens the toast's margin less the Duo's side strip; with equal side insets the metrics are the
 previous ones.
+
+`//submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent:StoryFooterPanelComponentTests` covers
+`storyFooterCountSegment`, the one segment every counter of the story footer (views, reactions, reposts) is drawn with:
+`countString`'s compact form, "151.1K" and "1.2M", never the full integer.
 
 `//submodules/SearchBarNode:SearchBarNodeTests` covers `SearchBarTokenFieldLayout`, where a search field's tokens (a
 forum's avatar, a filter) stand against its field editor. UIKit keeps an empty field's caret 8 pt clear of the editor's

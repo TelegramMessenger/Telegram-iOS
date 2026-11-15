@@ -2018,6 +2018,7 @@ widget_runtime_extension(
     name = "WidgetRuntimeExtension",
     host_bundle_id = telegram_bundle_id,
     host_executable = "Telegram",
+    display_name = "Telegram",
     version_infoplists = [":VersionInfoPlist", ":BuildNumberInfoPlist"],
     # The runtime comes from its framework, as the app's does: only the entry point is the extension's own.
     frameworks = [":WidgetRuntimeFramework"],

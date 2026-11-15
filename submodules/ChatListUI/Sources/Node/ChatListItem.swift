@@ -770,6 +770,41 @@ enum RevealOptionKey: Int32 {
     case edit
 }
 
+/// `tintsText`: an icon drawn in one colour of alpha `sourceAlpha`, as white at full alpha (its coverage kept), for a
+/// layer tint that carries the colour's alpha itself: whitening the drawn icon kept the colour's alpha, which the tint
+/// then applied again (a translucent mute colour drew at its square; wave 3's review I1).
+func chatListOpaqueWhiteIcon(_ image: UIImage, sourceAlpha: CGFloat) -> UIImage? {
+    guard let cgImage = image.cgImage else {
+        return nil
+    }
+    let width = cgImage.width
+    let height = cgImage.height
+    let bytesPerRow = width * 4
+    let alphaScale: CGFloat = sourceAlpha > 0.01 ? 1.0 / sourceAlpha : 1.0
+    var data = [UInt8](repeating: 0, count: bytesPerRow * height)
+    let output: CGImage? = data.withUnsafeMutableBytes { bytes -> CGImage? in
+        guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: bytesPerRow, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            return nil
+        }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var index = 0
+        while index < bytes.count {
+            // Premultiplied white: every component is the alpha.
+            let alpha = UInt8(min(255.0, (CGFloat(bytes[index + 3]) * alphaScale).rounded()))
+            bytes[index] = alpha
+            bytes[index + 1] = alpha
+            bytes[index + 2] = alpha
+            bytes[index + 3] = alpha
+            index += 4
+        }
+        return context.makeImage()
+    }
+    guard let output else {
+        return nil
+    }
+    return UIImage(cgImage: output, scale: image.scale, orientation: image.imageOrientation)
+}
+
 private func canArchivePeer(id: EnginePeer.Id, accountPeerId: EnginePeer.Id) -> Bool {
     if id.isTelegramNotifications {
         return false
@@ -1542,6 +1577,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
     private let titleTint = TextNodeTint()
     private let textTint = TextNodeTint()
     private let dateTint = TextNodeTint()
+    /// The direct messages' title badge's text (a new node, a new state).
+    private var titleBadgeTint = TextNodeTint()
     /// The transition the next update applies a change of the tints with (`ChatListItem.tintsText`); used once.
     public var pendingTintTransition: ComponentTransition?
     /// `tintsText`: the forward arrow drawn white, for the image it came from, and whether its layer holds a tint.
@@ -2727,7 +2764,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             var currentSecretIconImage: UIImage?
             var currentMessageTypeIcon: UIImage?
             var currentMessageTypeIconOffset: CGPoint = .zero
-            var currentMessageTypeIconIsForwarded = false
+            /// `tintsText`: the icon from the theme of every look, drawn white and tinted.
+            var currentMessageTypeIconTintSource: UIImage?
             
             var selectableControlSizeAndApply: (CGFloat, (CGSize, Bool) -> ItemListSelectableControlNode)?
             var reorderControlSizeAndApply: (CGFloat, (CGFloat, Bool, ContainedViewLayoutTransition) -> ItemListEditableReorderControlNode)?
@@ -3482,53 +3520,65 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     attributedText = textString
             }
             
-            switch messageTypeIcon {
-            case let .call(type, direction):
-                switch type {
-                case .voice:
-                    switch direction {
-                    case .incoming:
-                        currentMessageTypeIcon = PresentationResourcesChatList.callIncomingIcon(item.presentationData.theme)
-                    case .outgoing:
-                        currentMessageTypeIcon = PresentationResourcesChatList.callOutgoingIcon(item.presentationData.theme)
+            // The icon for a theme: every one is the mute colour's template, so in `tintsText` the theme of every look draws it
+            // (white, its colour the layer's tint below).
+            func messageTypeIconFor(_ theme: PresentationTheme) -> (icon: UIImage?, offset: CGPoint) {
+                var icon: UIImage?
+                var offset = CGPoint()
+                switch messageTypeIcon {
+                case let .call(type, direction):
+                    switch type {
+                    case .voice:
+                        switch direction {
+                        case .incoming:
+                            icon = PresentationResourcesChatList.callIncomingIcon(theme)
+                        case .outgoing:
+                            icon = PresentationResourcesChatList.callOutgoingIcon(theme)
+                        }
+                    case .video:
+                        switch direction {
+                        case .incoming:
+                            icon = PresentationResourcesChatList.callVideoIncomingIcon(theme)
+                        case .outgoing:
+                            icon = PresentationResourcesChatList.callVideoOutgoingIcon(theme)
+                        }
                     }
-                case .video:
-                    switch direction {
-                    case .incoming:
-                        currentMessageTypeIcon = PresentationResourcesChatList.callVideoIncomingIcon(item.presentationData.theme)
-                    case .outgoing:
-                        currentMessageTypeIcon = PresentationResourcesChatList.callVideoOutgoingIcon(item.presentationData.theme)
-                    }
+                case .forward:
+                    icon = PresentationResourcesChatList.forwardedIcon(theme)
+                    offset.y = 3.0
+                case .story:
+                    icon = PresentationResourcesChatList.storyReplyIcon(theme)
+                case .gift:
+                    icon = PresentationResourcesChatList.giftIcon(theme)
+                    offset.y = -2.0 - UIScreenPixel
+                case .location:
+                    icon = PresentationResourcesChatList.locationIcon(theme)
+                    offset.y = -1.0 - UIScreenPixel
+                case .poll:
+                    icon = PresentationResourcesChatList.pollIcon(theme)
+                    offset.y = -1.0
+                case .todo:
+                    icon = PresentationResourcesChatList.todoIcon(theme)
+                    offset.y = -1.0
+                case .game:
+                    icon = PresentationResourcesChatList.gameIcon(theme)
+                    offset.y = -1.0
+                case .voiceMessage:
+                    icon = PresentationResourcesChatList.voiceMessageIcon(theme)
+                    offset.y = -1.0
+                case .audio:
+                    icon = PresentationResourcesChatList.audioIcon(theme)
+                    offset.y = -1.0
+                default:
+                    break
                 }
-            case .forward:
-                currentMessageTypeIcon = PresentationResourcesChatList.forwardedIcon(item.presentationData.theme)
-                currentMessageTypeIconOffset.y = 3.0
-                currentMessageTypeIconIsForwarded = true
-            case .story:
-                currentMessageTypeIcon = PresentationResourcesChatList.storyReplyIcon(item.presentationData.theme)
-            case .gift:
-                currentMessageTypeIcon = PresentationResourcesChatList.giftIcon(item.presentationData.theme)
-                currentMessageTypeIconOffset.y = -2.0 - UIScreenPixel
-            case .location:
-                currentMessageTypeIcon = PresentationResourcesChatList.locationIcon(item.presentationData.theme)
-                currentMessageTypeIconOffset.y = -1.0 - UIScreenPixel
-            case .poll:
-                currentMessageTypeIcon = PresentationResourcesChatList.pollIcon(item.presentationData.theme)
-                currentMessageTypeIconOffset.y = -1.0
-            case .todo:
-                currentMessageTypeIcon = PresentationResourcesChatList.todoIcon(item.presentationData.theme)
-                currentMessageTypeIconOffset.y = -1.0
-            case .game:
-                currentMessageTypeIcon = PresentationResourcesChatList.gameIcon(item.presentationData.theme)
-                currentMessageTypeIconOffset.y = -1.0
-            case .voiceMessage:
-                currentMessageTypeIcon = PresentationResourcesChatList.voiceMessageIcon(item.presentationData.theme)
-                currentMessageTypeIconOffset.y = -1.0
-            case .audio:
-                currentMessageTypeIcon = PresentationResourcesChatList.audioIcon(item.presentationData.theme)
-                currentMessageTypeIconOffset.y = -1.0
-            default:
-                break
+                return (icon, offset)
+            }
+            let messageTypeIconValue = messageTypeIconFor(item.presentationData.theme)
+            currentMessageTypeIcon = messageTypeIconValue.icon
+            currentMessageTypeIconOffset = messageTypeIconValue.offset
+            if item.tintsText, currentMessageTypeIcon != nil {
+                currentMessageTypeIconTintSource = messageTypeIconFor(item.baseTheme ?? item.presentationData.theme).icon
             }
             let messageTypeIconScale = min(1.0, item.presentationData.fontSize.itemListBaseFontSize / 17.0)
             
@@ -4143,8 +4193,12 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
             }
             
             var titleBadgeLayoutAndApply: (TextNodeLayout, () -> TextNode)?
+            var titleBadgeTintColor: UIColor?
             if let titleBadgeText {
-                let titleBadgeLayoutAndApplyValue = titleBadgeLayout(TextNodeLayoutArguments(attributedString: NSAttributedString(string: titleBadgeText, font: Font.semibold(11.0), textColor: theme.titleColor.withMultipliedAlpha(0.4)), backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: titleRectWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
+                // `tintsText`: white, its colour the layer's tint (`TextNodeTint`), as the title's.
+                let tintedTitleBadge = TextNodeTint.white(NSAttributedString(string: titleBadgeText, font: Font.semibold(11.0), textColor: theme.titleColor.withMultipliedAlpha(0.4)), enabled: item.tintsText)
+                titleBadgeTintColor = tintedTitleBadge.tint
+                let titleBadgeLayoutAndApplyValue = titleBadgeLayout(TextNodeLayoutArguments(attributedString: tintedTitleBadge.text, backgroundColor: nil, maximumNumberOfLines: 1, truncationType: .end, constrainedSize: CGSize(width: titleRectWidth, height: CGFloat.greatestFiniteMagnitude), alignment: .natural, cutout: nil, insets: UIEdgeInsets()))
                 titleBadgeLayoutAndApply = titleBadgeLayoutAndApplyValue
                 titleRectWidth = max(10.0, titleRectWidth - titleBadgeLayoutAndApplyValue.0.size.width - 8.0)
             }
@@ -4858,7 +4912,10 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         cache: item.interaction.animationCache,
                         renderer: item.interaction.animationRenderer,
                         placeholderColor: item.presentationData.theme.list.mediaPlaceholderColor,
-                        attemptSynchronous: synchronousLoads
+                        attemptSynchronous: synchronousLoads,
+                        // `tintsText`: a template custom emoji's colour (the text's, `TextNode.embeddedItemColorKey`) through
+                        // the tint transition, as the text's own tint.
+                        colorTransition: item.tintsText ? tintTransition : .immediate
                     ))
                     let textTwin = textTwinApply?(nil)
                     strongSelf.textTint.apply(node: strongSelf.textNode.textNode, twin: textTwin, twinTextNode: textTwin?.textNode, enabled: item.tintsText, tint: tintedText.tint, size: textLayout.size, transition: tintTransition)
@@ -5351,7 +5408,9 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                             
                             strongSelf.textNode.textNode.supernode?.insertSubnode(dustNode, aboveSubnode: strongSelf.textNode.textNode)
                         }
-                        dustNode.update(size: textNodeFrame.size, color: theme.messageTextColor, textColor: theme.messageTextColor, rects: textLayout.spoilers.map { $0.1.offsetBy(dx: 3.0, dy: 3.0).insetBy(dx: 0.0, dy: 1.0) }, wordRects: textLayout.spoilerWords.map { $0.1.offsetBy(dx: 3.0, dy: 3.0).insetBy(dx: 0.0, dy: 1.0) })
+                        // `tintsText`: the dust's colour animates with the text's (`InvisibleInkDustNode.tintsColor`).
+                        dustNode.tintsColor = item.tintsText
+                        dustNode.update(size: textNodeFrame.size, color: theme.messageTextColor, textColor: theme.messageTextColor, rects: textLayout.spoilers.map { $0.1.offsetBy(dx: 3.0, dy: 3.0).insetBy(dx: 0.0, dy: 1.0) }, wordRects: textLayout.spoilerWords.map { $0.1.offsetBy(dx: 3.0, dy: 3.0).insetBy(dx: 0.0, dy: 1.0) }, colorTransition: item.tintsText ? tintTransition : .immediate)
                         dustNode.frame = textNodeFrame.insetBy(dx: -3.0, dy: -3.0).offsetBy(dx: 0.0, dy: 3.0)
                      
                     } else if let dustNode = strongSelf.dustNode {
@@ -5433,12 +5492,12 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     let messageTypeIconOffset = CGPoint(x: mediaPreviewOffset.x + currentMessageTypeIconOffset.x, y: mediaPreviewOffset.y + currentMessageTypeIconOffset.y)
                     
                     if let messageTypeIconImage {
-                        if item.tintsText && currentMessageTypeIconIsForwarded {
-                            // `tintsText`: the forward arrow white (from the theme of every look, so it is not drawn again),
-                            // its colour the layer's tint.
-                            let source = PresentationResourcesChatList.forwardedIcon(item.baseTheme ?? item.presentationData.theme)
-                            if let source, strongSelf.forwardedIconWhite?.source !== source {
-                                strongSelf.forwardedIconWhite = (source, generateTintedImage(image: source, color: .white) ?? source)
+                        if item.tintsText, let source = currentMessageTypeIconTintSource {
+                            // `tintsText`: the icon (a forward arrow, a call, a story reply, a gift…) white, from the theme
+                            // of every look so it is not drawn again; its colour, the mute colour of each, the layer's tint.
+                            if strongSelf.forwardedIconWhite?.source !== source {
+                                let sourceAlpha = (item.baseTheme ?? item.presentationData.theme).chatList.muteIconColor.cgColor.alpha
+                                strongSelf.forwardedIconWhite = (source, chatListOpaqueWhiteIcon(source, sourceAlpha: sourceAlpha) ?? source)
                             }
                             strongSelf.forwardedIconNode.image = strongSelf.forwardedIconWhite?.white ?? messageTypeIconImage
                             (strongSelf.forwardedIconHasTint ? tintTransition : .immediate).setTintColor(layer: strongSelf.forwardedIconNode.layer, color: item.presentationData.theme.chatList.muteIconColor)
@@ -5575,6 +5634,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                                         
                     if let currentStatusIconContent {
                         let statusIconView: ComponentHostView<Empty>
+                        let statusIconIsNew = strongSelf.statusIconView == nil
                         if let current = strongSelf.statusIconView {
                             statusIconView = current
                         } else {
@@ -5590,14 +5650,16 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                             content: currentStatusIconContent,
                             particleColor: currentStatusIconParticleColor,
                             isVisibleForAnimations: strongSelf.visibilityStatus && item.context.sharedContext.energyUsageSettings.loopEmoji,
-                            action: nil
+                            action: nil,
+                            tintsColors: item.tintsText
                         )
                         strongSelf.statusIconComponent = statusIconComponent
                         
                         let iconOrigin: CGFloat = nextTitleIconOrigin
                         let containerSize = CGSize(width: 20.0, height: 20.0)
                         let iconSize = statusIconView.update(
-                            transition: .immediate,
+                            // `tintsText`: its colours through the tint transition (a mark made now at once).
+                            transition: item.tintsText && !statusIconIsNew ? tintTransition : .immediate,
                             component: AnyComponent(statusIconComponent),
                             environment: {},
                             containerSize: containerSize
@@ -5611,6 +5673,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     
                     if let currentCredibilityIconContent {
                         let credibilityIconView: ComponentHostView<Empty>
+                        let credibilityIconIsNew = strongSelf.credibilityIconView == nil
                         if let current = strongSelf.credibilityIconView {
                             credibilityIconView = current
                         } else {
@@ -5625,7 +5688,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                             animationRenderer: item.interaction.animationRenderer,
                             content: currentCredibilityIconContent,
                             isVisibleForAnimations: strongSelf.visibilityStatus && item.context.sharedContext.energyUsageSettings.loopEmoji,
-                            action: nil
+                            action: nil,
+                            tintsColors: item.tintsText
                         )
                         strongSelf.credibilityIconComponent = credibilityIconComponent
                         
@@ -5637,7 +5701,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                             containerSize = CGSize(width: 20.0, height: 20.0)
                         }
                         let iconSize = credibilityIconView.update(
-                            transition: .immediate,
+                            // `tintsText`: its colours through the tint transition (a mark made now at once).
+                            transition: item.tintsText && !credibilityIconIsNew ? tintTransition : .immediate,
                             component: AnyComponent(credibilityIconComponent),
                             environment: {},
                             containerSize: containerSize
@@ -5651,6 +5716,7 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                     
                     if let currentVerifiedIconContent {
                         let verifiedIconView: ComponentHostView<Empty>
+                        let verifiedIconIsNew = strongSelf.verifiedIconView == nil
                         if let current = strongSelf.verifiedIconView {
                             verifiedIconView = current
                         } else {
@@ -5665,7 +5731,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                             animationRenderer: item.interaction.animationRenderer,
                             content: currentVerifiedIconContent,
                             isVisibleForAnimations: strongSelf.visibilityStatus && item.context.sharedContext.energyUsageSettings.loopEmoji,
-                            action: nil
+                            action: nil,
+                            tintsColors: item.tintsText
                         )
                         strongSelf.verifiedIconComponent = verifiedIconComponent
                         
@@ -5679,7 +5746,8 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         let containerSize = CGSize(width: 16.0, height: 16.0)
                         
                         let iconSize = verifiedIconView.update(
-                            transition: .immediate,
+                            // `tintsText`: its colours through the tint transition (a mark made now at once).
+                            transition: item.tintsText && !verifiedIconIsNew ? tintTransition : .immediate,
                             component: AnyComponent(verifiedIconComponent),
                             environment: {},
                             containerSize: containerSize
@@ -5720,10 +5788,12 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         } else {
                             backgroundView = UIImageView(image: generateStretchableFilledCircleImage(radius: 4.0, color: .white)?.withRenderingMode(.alwaysTemplate))
                             strongSelf.titleBadge = (backgroundView, titleBadgeNode)
-                            
+                            strongSelf.titleBadgeTint = TextNodeTint()
+
                             strongSelf.mainContentContainerNode.view.addSubview(backgroundView)
                             strongSelf.mainContentContainerNode.addSubnode(titleBadgeNode)
                         }
+                        strongSelf.titleBadgeTint.apply(node: titleBadgeNode, twin: nil, twinTextNode: nil, enabled: item.tintsText, tint: titleBadgeTintColor, size: titleBadgeLayout.size, transition: tintTransition)
                         if currentHiddenIconImage != nil || currentMutedIconImage != nil {
                             nextTitleIconOrigin -= 7.0
                         }
@@ -5735,15 +5805,29 @@ public class ChatListItemNode: ItemListRevealOptionsItemNode {
                         var titleBadgeBackgroundFrame = titleBadgeFrame.insetBy(dx: -4.0, dy: -2.0)
                         titleBadgeBackgroundFrame.size.height -= 1.0
                         transition.updateFrame(view: backgroundView, frame: titleBadgeBackgroundFrame)
-                        if item.presentationData.theme.overallDarkAppearance {
-                            backgroundView.tintColor = theme.titleColor.withMultipliedAlpha(0.1)
+                        let titleBadgeBackgroundColor = item.presentationData.theme.overallDarkAppearance ? theme.titleColor.withMultipliedAlpha(0.1) : theme.titleColor.withMultipliedAlpha(0.05)
+                        if item.tintsText {
+                            // `tintsText`: the fill as the layer's own colour, animating (a template image's tint is
+                            // redrawn at once, and a multiply colour loses its alpha on nine-sliced contents).
+                            if backgroundView.image != nil {
+                                backgroundView.image = nil
+                                backgroundView.layer.cornerRadius = 4.0
+                            }
+                            (backgroundView.layer.backgroundColor == nil ? .immediate : tintTransition).setBackgroundColor(layer: backgroundView.layer, color: titleBadgeBackgroundColor)
                         } else {
-                            backgroundView.tintColor = theme.titleColor.withMultipliedAlpha(0.05)
+                            if backgroundView.image == nil {
+                                backgroundView.layer.removeAnimation(forKey: "backgroundColor")
+                                backgroundView.layer.backgroundColor = nil
+                                backgroundView.layer.cornerRadius = 0.0
+                                backgroundView.image = generateStretchableFilledCircleImage(radius: 4.0, color: .white)?.withRenderingMode(.alwaysTemplate)
+                            }
+                            backgroundView.tintColor = titleBadgeBackgroundColor
                         }
                     } else if let titleBadge = strongSelf.titleBadge {
                         strongSelf.titleBadge = nil
                         titleBadge.backgroundView.removeFromSuperview()
                         titleBadge.textNode.removeFromSupernode()
+                        strongSelf.titleBadgeTint = TextNodeTint()
                     }
                     
                     let leftSeparatorInset: CGFloat

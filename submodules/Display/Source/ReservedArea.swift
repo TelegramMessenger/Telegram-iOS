@@ -47,9 +47,10 @@ private func matchesSize(_ lhs: CGSize, _ rhs: CGSize) -> Bool {
 ///
 /// The table names the posture: which corner holds the block. Its sizes are what a layout gets only while the system's
 /// own report does not fit that posture (`iPhoneDuoReservedArea`), which happens for up to 0.6s after every rotation
-/// and fold. The screen is identified by the window's own size: only a window that fills a screen gets corners, and
-/// during an unfold the scene still reports the cover screen when `updateSize` runs. Anything else gets `.none`, which
-/// is safe because `safeInsets` already keeps content clear of the status corner along a full edge.
+/// and fold. The screen is identified by the window's own size: the table lists only windows that fill a screen, and
+/// during an unfold the scene still reports the cover screen when `updateSize` runs. Anything else gets `.none` here,
+/// which is safe because `safeInsets` already keeps content clear of the status corner along a full edge; a Split View
+/// pane's block is `iPhoneDuoPaneReservedArea`'s.
 func iPhoneDuoReservedCorners(windowSize: CGSize, orientation: UIInterfaceOrientation) -> ContainerViewLayoutCorners {
     // The size decides portrait vs landscape; the orientation only tells the two landscapes apart.
     // It can be stale (the window layout keeps the orientation of its last size change, and a
@@ -182,10 +183,14 @@ func activeOcclusionFrames(in view: UIView) -> [CGRect] {
 /// previous posture's block or insets, a stray block, none), and the table's sizes stand in. Most such reports do not
 /// fit the posture; one that does (folded landscape's 84x82 block in folded portrait's corner, beside portrait's inset)
 /// is kept out by not passing the system's report until it has settled (`iPhoneDuoSystemReportIsSettled`). The safe
-/// insets are nil where the table does not know the posture (the live insets apply, with the table's corners).
+/// insets are nil where the table does not know the posture (the live insets apply, with the table's corners). A window
+/// that does not fill a screen (Split View) is a pane: `iPhoneDuoPaneReservedArea`.
 func iPhoneDuoReservedArea(windowSize: CGSize, orientation: UIInterfaceOrientation, systemSafeInsets: UIEdgeInsets, systemOcclusions: [CGRect]) -> (safeInsets: UIEdgeInsets?, corners: ContainerViewLayoutCorners) {
     let tableCorners = iPhoneDuoReservedCorners(windowSize: windowSize, orientation: orientation)
     guard let tableInsets = iPhoneDuoSafeInsets(windowSize: windowSize, orientation: orientation) else {
+        if !iPhoneDuoWindowFillsAScreen(windowSize: windowSize) {
+            return iPhoneDuoPaneReservedArea(windowSize: windowSize, systemSafeInsets: systemSafeInsets, systemOcclusions: systemOcclusions)
+        }
         return (nil, tableCorners)
     }
     let tolerance = reservedAreaEdgeTolerance
@@ -259,6 +264,63 @@ func iPhoneDuoReservedArea(windowSize: CGSize, orientation: UIInterfaceOrientati
         corners = ContainerViewLayoutCorners(topLeft: nil, topRight: nil, bottomLeft: nil, bottomRight: size)
     }
     return (UIEdgeInsets(top: systemSafeInsets.top, left: systemSafeInsets.left, bottom: 0.0, right: systemSafeInsets.right), corners)
+}
+
+/// iPhone Duo: whether a window of `windowSize` fills the cover or the inner screen, in either orientation.
+private func iPhoneDuoWindowFillsAScreen(windowSize: CGSize) -> Bool {
+    let window = portraitSize(windowSize)
+    return matchesSize(window, CGSize(width: 466.0, height: 678.0)) || matchesSize(window, CGSize(width: 669.0, height: 951.0))
+}
+
+/// iPhone Duo (iPhone19,4): the status block of a window that shares the screen with another app (Split View), which
+/// the table does not list. A pane that reaches the block's edge gets the system's side inset there (unfolded
+/// landscape: the right pane's right 84pt), and the block in that edge's corner leaves the rest of the inset a side
+/// strip, as on the full screen, so the tab bar stays vertical in it (#245). The block is the system's when it reports
+/// one in a corner on the inset's edge, as wide as the inset; otherwise (a report that has not settled, or before
+/// iOS 27.1) a pane as tall as the inner screen in landscape takes that posture's block from the table. A pane with no
+/// side inset (the one away from the block), with a top inset (the inner screen in portrait, whose block is a top
+/// inset with no strip) or with insets on both sides gets no block, and the live insets apply. Unlike a full-screen
+/// posture, a pane has no table to stand in for the insets themselves (which pane it is shows only in them), so while
+/// the system's insets lag behind a rotation it can lose its strip until the report is read again after it settles.
+private func iPhoneDuoPaneReservedArea(windowSize: CGSize, systemSafeInsets: UIEdgeInsets, systemOcclusions: [CGRect]) -> (safeInsets: UIEdgeInsets?, corners: ContainerViewLayoutCorners) {
+    let tolerance = reservedAreaEdgeTolerance
+    let hasLeft = systemSafeInsets.left > tolerance
+    let hasRight = systemSafeInsets.right > tolerance
+    if systemSafeInsets.top > tolerance || hasLeft == hasRight {
+        return (nil, .none)
+    }
+    let inset = hasRight ? systemSafeInsets.right : systemSafeInsets.left
+    let safeInsets = UIEdgeInsets(top: 0.0, left: systemSafeInsets.left, bottom: 0.0, right: systemSafeInsets.right)
+
+    for frame in systemOcclusions {
+        if frame.height <= 0.0 || frame.height >= windowSize.height - tolerance || abs(frame.width - inset) > tolerance {
+            continue
+        }
+        let isOnEdge = hasRight ? abs(frame.maxX - windowSize.width) <= tolerance : abs(frame.minX) <= tolerance
+        if !isOnEdge {
+            continue
+        }
+        let isTop = abs(frame.minY) <= tolerance
+        let isBottom = abs(frame.maxY - windowSize.height) <= tolerance
+        if !isTop && !isBottom {
+            continue
+        }
+        let size = frame.size
+        let corners = ContainerViewLayoutCorners(
+            topLeft: isTop && hasLeft ? size : nil,
+            topRight: isTop && hasRight ? size : nil,
+            bottomLeft: isBottom && hasLeft ? size : nil,
+            bottomRight: isBottom && hasRight ? size : nil
+        )
+        return (safeInsets, corners)
+    }
+
+    // Both landscapes of the inner screen put the block in the top-right corner.
+    let innerLandscape = CGSize(width: 951.0, height: 669.0)
+    if hasRight && abs(windowSize.height - innerLandscape.height) <= 1.0, let block = iPhoneDuoReservedCorners(windowSize: innerLandscape, orientation: .landscapeLeft).topRight, abs(block.width - inset) <= 1.0 {
+        return (safeInsets, ContainerViewLayoutCorners(topLeft: nil, topRight: block, bottomLeft: nil, bottomRight: nil))
+    }
+    return (nil, .none)
 }
 
 /// iPhone Duo (iPhone19,4): the safe insets per posture, as the simulator settled on them (bottom 0: the home

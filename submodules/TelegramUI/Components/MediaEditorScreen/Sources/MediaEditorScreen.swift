@@ -8645,7 +8645,8 @@ public final class MediaEditorScreenImpl: ViewController, MediaEditorScreen, UID
             }
             let images = imageItems as! [UIImage]
             if images.count == 1, let image = images.first, max(image.size.width, image.size.height) > 1.0 {
-                self.node.interaction?.insertEntity(DrawingStickerEntity(content: .image(image, .sticker)), scale: 2.5)
+                // Upright pixels for the export, which reads `cgImage` (bugs.telegram.org c/67904).
+                self.node.interaction?.insertEntity(DrawingStickerEntity(content: .image(image.fixedOrientation(), .sticker)), scale: 2.5)
             }
         }
     }

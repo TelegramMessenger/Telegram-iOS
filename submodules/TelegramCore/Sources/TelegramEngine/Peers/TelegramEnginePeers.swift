@@ -961,6 +961,22 @@ public extension TelegramEngine {
         public func toggleBotEmojiStatusAccess(peerId: PeerId, enabled: Bool) -> Signal<Never, ToggleBotEmojiStatusAccessError> {
             return _internal_toggleBotEmojiStatusAccess(account: self.account, peerId: peerId, enabled: enabled)
         }
+
+        public func requestBotProfileWidgetQueryAnswer(botId: PeerId, data: Data, queryType: BotWidgetQueryType = .data(withWallet: false)) -> Signal<Data?, BotWidgetQueryError> {
+            return _internal_requestBotProfileWidgetQueryAnswer(account: self.account, botId: botId, data: data, queryType: queryType)
+        }
+
+        public func requestBotProfileWidgetPublicData(botId: PeerId, hash: Int64?) -> Signal<BotProfileWidgetPublicData, BotProfileWidgetError> {
+            return _internal_requestBotProfileWidgetPublicData(account: self.account, botId: botId, hash: hash)
+        }
+
+        public func editBotProfileWidgetData(publicData: String, cacheTime: Int32?) -> Signal<Never, BotProfileWidgetError> {
+            return _internal_editBotProfileWidgetData(account: self.account, publicData: publicData, cacheTime: cacheTime)
+        }
+
+        public func editBotProfileWidgetChatData(userId: PeerId, chatData: String) -> Signal<Never, BotProfileWidgetError> {
+            return _internal_editBotProfileWidgetChatData(account: self.account, userId: userId, chatData: chatData)
+        }
         
         public func updateCustomVerification(botId: PeerId, peerId: PeerId, value: UpdateCustomVerificationValue) -> Signal<Never, UpdateCustomVerificationError> {
             return _internal_updateCustomVerification(account: self.account, botId: botId, peerId: peerId, value: value)

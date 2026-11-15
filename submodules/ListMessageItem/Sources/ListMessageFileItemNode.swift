@@ -1455,9 +1455,14 @@ public final class ListMessageFileItemNode: ListMessageNode {
                             }
                         }))*/
                     }
-                                        
+
+                    // A row reused for an item with no voice file (or no media) leaves the voice button's tint circle
+                    // now: the status update below waits for a media and its status, and kept the circle until then.
+                    if (strongSelf.currentMedia as? TelegramMediaFile)?.isVoice != true {
+                        strongSelf.removeIconStatusTint()
+                    }
                     strongSelf.updateStatus(transition: transition, tintTransition: tintTransition)
-                    
+
                     if item.message == nil {
                         let shimmerNode: ShimmerEffectNode
                         if let current = strongSelf.placeholderNode {
@@ -1531,7 +1536,9 @@ public final class ListMessageFileItemNode: ListMessageNode {
         }
         
         if item.tintsText {
-            if isVoice {
+            // An icon colour that is not opaque is cut out of the circle (a custom theme's): drawn white and tinted it
+            // would vanish, so such a row keeps its own drawing (its colours then change at once in a look switch).
+            if isVoice, iconStatusForegroundColor.cgColor.alpha > 0.99 {
                 // A circle under the node, its colour animating; the node draws its icon white, its layer tinted.
                 let backgroundLayer: SimpleLayer
                 if let current = self.iconStatusBackgroundLayer {
@@ -1550,7 +1557,7 @@ public final class ListMessageFileItemNode: ListMessageNode {
                 iconStatusForegroundColor = .white
             } else {
                 self.removeIconStatusTint()
-                if isAudio, let baseTheme = item.baseTheme {
+                if isAudio, !isVoice, let baseTheme = item.baseTheme {
                     // Music draws its album art, not these colours: the theme of every look, so a switch does not
                     // redraw it.
                     iconStatusBackgroundColor = baseTheme.list.itemAccentColor

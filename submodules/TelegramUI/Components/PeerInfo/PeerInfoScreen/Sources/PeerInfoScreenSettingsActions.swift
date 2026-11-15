@@ -309,7 +309,28 @@ extension PeerInfoScreenNode {
             }
         case .wallet:
             guard WalletConfiguration.with(appConfiguration: self.context.currentAppConfiguration.with { $0 }).isAvailable else {
-                self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: self.presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .window(.root))
+                // `wallet_available` can be stale (the `updateConfig` that turns it on is not replayed to an app that
+                // was offline, and the periodic refresh is hourly), so the server is asked once before saying so.
+                if self.isRefreshingWalletAvailability {
+                    return
+                }
+                self.isRefreshingWalletAvailability = true
+                let _ = (self.context.engine.accountData.refreshedAppConfiguration()
+                |> map(Optional.init)
+                |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))
+                |> deliverOnMainQueue).start(next: { [weak self] appConfiguration in
+                    guard let self else {
+                        return
+                    }
+                    self.isRefreshingWalletAvailability = false
+                    if let appConfiguration, WalletConfiguration.with(appConfiguration: appConfiguration).isAvailable {
+                        // The context's own copy follows the stored one asynchronously.
+                        let _ = self.context.currentAppConfiguration.swap(appConfiguration)
+                        push(self.context.sharedContext.makeWalletScreen(context: self.context))
+                    } else {
+                        self.controller?.present(UndoOverlayController(presentationData: self.presentationData, content: .info(title: nil, text: self.presentationData.strings.Wallet_Unavailable, timeout: nil, customUndoText: nil), action: { _ in return false }), in: .window(.root))
+                    }
+                })
                 return
             }
             push(self.context.sharedContext.makeWalletScreen(context: self.context))

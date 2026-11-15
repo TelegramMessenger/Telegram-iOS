@@ -74,14 +74,19 @@ private func FFMpegFileReader_seekCallback(userData: UnsafeMutableRawPointer?, o
         case let .resource(resource):
             return resource.size
         }
-    } else {
-        switch context.source {
-        case let .file(file):
-            let _ = file.seek(position: offset)
-        case let .resource(resource):
-            resource.readingPosition = offset
+    }
+    switch context.source {
+    case let .file(file):
+        guard let size = file.getSize(), let target = ffmpegIOSeekTarget(offset: offset, whence: whence, position: file.position(), size: size), file.seek(position: target) else {
+            return -Int64(EINVAL)
         }
-        return offset
+        return target
+    case let .resource(resource):
+        guard let target = ffmpegIOSeekTarget(offset: offset, whence: whence, position: resource.readingPosition, size: resource.size) else {
+            return -Int64(EINVAL)
+        }
+        resource.readingPosition = target
+        return target
     }
 }
 

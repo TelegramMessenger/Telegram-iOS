@@ -36,7 +36,17 @@ final class ProfileGiftDropView: UIView {
     let gift: ProfileGiftOrbitsView.Gift
     /// The backdrop refracted through the drop, under its body (slice 8d); nil without the filters or under Reduce
     /// Transparency.
-    private let lens: ProfileGiftLensLayers?
+    private var lens: ProfileGiftLensLayers?
+    /// The lens's inputs as the drop was last laid out, for a lens made after it.
+    private struct LensInputs {
+        var center: CGPoint
+        var radius: CGFloat
+        var bodyFrame: CGRect
+        var params: ProfileGiftDropShaderParams
+        var alpha: CGFloat
+    }
+    private var lensInputs: LensInputs?
+    private var reduceTransparencyObserver: NSObjectProtocol?
     private let bodyLayer = ProfileGiftDropMetalLayer(kind: .body)
     private let stickerLayer: InlineStickerItemLayer
     private let frontLayer = ProfileGiftDropMetalLayer(kind: .front)
@@ -67,15 +77,15 @@ final class ProfileGiftDropView: UIView {
             pointSize: CGSize(width: 128.0, height: 128.0),
             loopCount: 1
         )
-        self.lens = UIAccessibility.isReduceTransparencyEnabled ? nil : ProfileGiftLensLayers()
         super.init(frame: CGRect())
         self.isUserInteractionEnabled = false
         // The drop fades as a whole (`alpha`): a backdrop and its displacement map under a fading layer need the fade
         // applied to the group, or the inherited opacity scales the map (the blob's lesson; 8d review I4).
         self.layer.allowsGroupOpacity = true
-        if let lens = self.lens {
-            self.layer.addSublayer(lens.containerLayer)
-        }
+        self.updateLensPresence()
+        self.reduceTransparencyObserver = NotificationCenter.default.addObserver(forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil, queue: .main, using: { [weak self] _ in
+            self?.updateLensPresence()
+        })
         self.bodyLayer.contentsScale = UIScreenScale
         self.frontLayer.contentsScale = UIScreenScale
         self.layer.addSublayer(self.bodyLayer)
@@ -99,6 +109,47 @@ final class ProfileGiftDropView: UIView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        if let reduceTransparencyObserver = self.reduceTransparencyObserver {
+            NotificationCenter.default.removeObserver(reduceTransparencyObserver)
+        }
+    }
+
+    /// A hidden drop (melted, drawn in) keeps no lens: its backdrop and the map's and the mask's surfaces go with it, and
+    /// come back with the drop (8d review).
+    override var isHidden: Bool {
+        didSet {
+            if self.isHidden != oldValue {
+                self.updateLensPresence()
+            }
+        }
+    }
+
+    /// The lens while the drop shows and Reduce Transparency is off, followed as either changes (8d review: the setting
+    /// was read once, when the drop was made). A lens made later starts from the drop's last layout.
+    private func updateLensPresence() {
+        let wantsLens = !self.isHidden && !UIAccessibility.isReduceTransparencyEnabled
+        if wantsLens, self.lens == nil, let lens = ProfileGiftLensLayers() {
+            self.lens = lens
+            // Under the body, the sticker and the front, as it was made first.
+            self.layer.insertSublayer(lens.containerLayer, at: 0)
+            self.applyLensInputs()
+        } else if !wantsLens, let lens = self.lens {
+            lens.containerLayer.removeFromSuperlayer()
+            self.lens = nil
+        }
+    }
+
+    private func applyLensInputs() {
+        guard let lens = self.lens, let inputs = self.lensInputs else {
+            return
+        }
+        lens.containerLayer.isHidden = inputs.radius < 0.5 || inputs.alpha <= 0.01
+        if !lens.containerLayer.isHidden {
+            lens.update(center: inputs.center, radius: inputs.radius, bodyFrame: inputs.bodyFrame, params: inputs.params)
+        }
     }
 
     func update(_ parameters: Parameters) {
@@ -137,12 +188,8 @@ final class ProfileGiftDropView: UIView {
         self.frontLayer.params = params
 
         // The lens, hidden while the drop is all but gone.
-        if let lens = self.lens {
-            lens.containerLayer.isHidden = radius < 0.5 || parameters.alpha <= 0.01
-            if !lens.containerLayer.isHidden {
-                lens.update(center: center, radius: radius, bodyFrame: bounds, params: params)
-            }
-        }
+        self.lensInputs = LensInputs(center: center, radius: radius, bodyFrame: bounds, params: params, alpha: parameters.alpha)
+        self.applyLensInputs()
 
         // The gift floats in the liquid as its middle does (0.45 of the pull): about its width, a fifth larger held, swaying
         // ±5° (`Gift.swift:233-236`).
