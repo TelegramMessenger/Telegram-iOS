@@ -85,4 +85,17 @@ final class VideoMessageRecordingStartWatchdogTests: XCTestCase {
         XCTAssertEqual(watchdog.update(timestamp: 105.0, duration: 0.0), .stopWatching)
         XCTAssertTrue(watchdog.isFinished)
     }
+
+    func testKeepsTheEarlierSegmentsWhenAResumedSegmentNeverRequestsTheRecorder() {
+        var watchdog = VideoMessageRecordingStartWatchdog(startTimestamp: 100.0, isResumedSegment: true)
+        XCTAssertEqual(watchdog.update(timestamp: 108.0, duration: 0.0), .stopWatching)
+        XCTAssertTrue(watchdog.isFinished)
+    }
+
+    /// A late second request (a camera block that fires again) does not move the microphone's deadlines.
+    func testIgnoresASecondRecorderRequest() {
+        var watchdog = self.requestedWatchdog()
+        watchdog.recorderRequested(timestamp: 101.5)
+        XCTAssertEqual(watchdog.update(timestamp: 102.0, duration: 0.0), .reacquireAudioSession)
+    }
 }

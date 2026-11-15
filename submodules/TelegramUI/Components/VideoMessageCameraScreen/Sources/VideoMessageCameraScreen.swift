@@ -452,7 +452,8 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
         
             controller.updatePreviewState({ _ in return nil }, transition: .spring(duration: 0.4))
             
-            self.startRecordingStartWatchdog(isFirstRecording: isFirstRecording)
+            controller.isAwaitingFirstRecordedFrame = true
+            self.startRecordingStartWatchdog(isResumedSegment: !controller.node.results.isEmpty)
             controller.node.withReadyCamera(isFirstTime: !controller.node.cameraIsActive) { [weak self] in
                 Queue.mainQueue().after(0.15) {
                     guard let self else {
@@ -464,6 +465,9 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                         let duration = initialDuration + recordingData.duration
                         self?.recordingSegmentDuration = recordingData.duration
                         if let self, let controller = self.getController() {
+                            if recordingData.duration > 0.0 {
+                                controller.isAwaitingFirstRecordedFrame = false
+                            }
                             controller.updateCameraState({ $0.updatedDuration(duration) }, transition: .easeInOut(duration: 0.1))
                             if isFirstRecording {
                                 controller.node.setupLiveUpload(filePath: recordingData.filePath)
@@ -475,6 +479,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                     }, error: { [weak self] _ in
                         self?.stopRecordingStartWatchdog()
                         if let self, let controller = self.getController() {
+                            controller.isAwaitingFirstRecordedFrame = false
                             controller.completion(nil, nil, nil, nil)
                         }
                     }))
@@ -501,20 +506,29 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             controller.lastActionTimestamp = currentTimestamp
             
             self.stopRecordingStartWatchdog()
-            self.resultDisposable.set((camera.stopRecording()
-            |> deliverOnMainQueue).startStrict(next: { [weak self] result in
-                if let self, let controller = self.getController(), case let .finished(mainResult, _, duration, _, _) = result {
-                    self.completion.invoke(
-                        .video(VideoMessageCameraScreen.CaptureResult.Video(
-                            videoPath: mainResult.path,
-                            dimensions: PixelDimensions(mainResult.dimensions),
-                            duration: duration,
-                            thumbnail: mainResult.thumbnail
-                        ))
-                    )
-                    controller.updateCameraState({ $0.updatedRecording(.none) }, transition: .spring(duration: 0.4))
-                }
-            }))
+            if controller.isAwaitingFirstRecordedFrame {
+                // The segment recorded nothing, and its recorder would deliver no result to wait for (#256).
+                Logger.shared.log("VideoMessageCamera", "stopping a segment that recorded nothing")
+                controller.isAwaitingFirstRecordedFrame = false
+                self.resultDisposable.set(camera.stopRecording().startStrict())
+                controller.updateCameraState({ $0.updatedRecording(.none) }, transition: .spring(duration: 0.4))
+                controller.node.restoreRecordedSegments()
+            } else {
+                self.resultDisposable.set((camera.stopRecording()
+                |> deliverOnMainQueue).startStrict(next: { [weak self] result in
+                    if let self, let controller = self.getController(), case let .finished(mainResult, _, duration, _, _) = result {
+                        self.completion.invoke(
+                            .video(VideoMessageCameraScreen.CaptureResult.Video(
+                                videoPath: mainResult.path,
+                                dimensions: PixelDimensions(mainResult.dimensions),
+                                duration: duration,
+                                thumbnail: mainResult.thumbnail
+                            ))
+                        )
+                        controller.updateCameraState({ $0.updatedRecording(.none) }, transition: .spring(duration: 0.4))
+                    }
+                }))
+            }
             
             if let initialBrightness = self.initialBrightness {
                 self.initialBrightness = nil
@@ -541,10 +555,10 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
         
         /// The recorders write nothing until the microphone delivers, so a silent microphone left the camera
         /// previewing with the timer at 0:00 for good (#256). See `VideoMessageRecordingStartWatchdog`.
-        private func startRecordingStartWatchdog(isFirstRecording: Bool) {
+        private func startRecordingStartWatchdog(isResumedSegment: Bool) {
             self.recordingStartWatchdogTimer?.invalidate()
             self.recordingSegmentDuration = 0.0
-            self.recordingStartWatchdog = VideoMessageRecordingStartWatchdog(startTimestamp: CACurrentMediaTime(), isResumedSegment: !isFirstRecording)
+            self.recordingStartWatchdog = VideoMessageRecordingStartWatchdog(startTimestamp: CACurrentMediaTime(), isResumedSegment: isResumedSegment)
             
             let timer = SwiftSignalKit.Timer(timeout: 0.25, repeat: true, completion: { [weak self] in
                 self?.checkRecordingStart()
@@ -572,7 +586,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             }
             
             let elapsed = String(format: "%.2f", timestamp - watchdog.startTimestamp)
-            let stage = watchdog.recorderRequestTimestamp.flatMap { String(format: "recorder requested at %.2fs", $0 - watchdog.startTimestamp) } ?? "recorder not requested (no camera preview)"
+            let stage = watchdog.recorderRequestTimestamp.flatMap { String(format: "recorder requested %.2fs ago", timestamp - $0) } ?? "recorder not requested (no camera preview)"
             switch action {
             case .none:
                 break
@@ -583,7 +597,9 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
                 Logger.shared.log("VideoMessageCamera", "nothing recorded \(elapsed)s after the press, \(stage): giving the recording up")
                 controller.completion(nil, nil, nil, nil)
             case .stopWatching:
-                Logger.shared.log("VideoMessageCamera", "nothing recorded \(elapsed)s after the press, \(stage): keeping the segments recorded before the pause")
+                // The chat's pause, as at the length limit: the segment ends without a result, back to the earlier ones.
+                Logger.shared.log("VideoMessageCamera", "nothing recorded \(elapsed)s after the press, \(stage): back to the segments recorded before the pause")
+                controller.onStop()
             }
         }
         
@@ -1393,6 +1409,28 @@ public class VideoMessageCameraScreen: ViewController {
             
             self.transitioningToPreview = false
             
+            if !controller.isSendingImmediately {
+                let composition = composition(with: self.results)
+                controller.updatePreviewState({ _ in
+                    return PreviewState(composition: composition, trimRange: nil, isMuted: true)
+                }, transition: .spring(duration: 0.4))
+            }
+        }
+        
+        /// A segment that recorded nothing ends without a result (#256): the screen goes back to the segments recorded
+        /// before it, and a send or the chat's pause takes those. With none it closes, as a recording too short to send does.
+        func restoreRecordedSegments() {
+            guard let controller = self.controller else {
+                return
+            }
+            controller.waitingForNextResult = false
+            self.transitioningToPreview = false
+            if self.results.isEmpty {
+                controller.completion(nil, nil, nil, nil)
+                return
+            }
+            
+            self.pauseCameraCapture()
             if !controller.isSendingImmediately {
                 let composition = composition(with: self.results)
                 controller.updatePreviewState({ _ in
@@ -2243,9 +2281,19 @@ public class VideoMessageCameraScreen: ViewController {
         })
     }
     
-    private var waitingForNextResult = false
+    fileprivate var waitingForNextResult = false
+    /// From a press until its segment's recorder has written something.
+    fileprivate var isAwaitingFirstRecordedFrame = false
     public func stopVideoRecording() -> Bool {
         guard !self.didSend else {
+            return false
+        }
+        
+        if self.isAwaitingFirstRecordedFrame && self.node.results.isEmpty {
+            // Nothing recorded, and its recorder would deliver no result (#256): it closes, as a send of under half a
+            // second does, and the chat waits for no recorded data.
+            Logger.shared.log("VideoMessageCamera", "stopped before anything was recorded, closing")
+            self.completion(nil, nil, nil, nil)
             return false
         }
         

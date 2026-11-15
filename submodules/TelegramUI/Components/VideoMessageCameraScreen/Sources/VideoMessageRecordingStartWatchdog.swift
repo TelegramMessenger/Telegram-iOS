@@ -8,14 +8,14 @@ import Foundation
 ///
 /// The recorder is requested once the camera's preview runs. From that request the watchdog first asks for the audio
 /// session again, then gives the recording up; the camera's start-up does not count against the microphone. A camera
-/// that never gets as far as the request is given up later, counted from the press. A resumed segment is never given
-/// up: closing the screen would discard the segments recorded before the pause.
+/// that never gets as far as the request is given up later, counted from the press. A resumed segment is not given up,
+/// which would close the screen and discard the segments recorded before the pause: it ends, back to those.
 struct VideoMessageRecordingStartWatchdog {
     enum Action: Equatable {
         case none
         case reacquireAudioSession
         case giveUp
-        /// A resumed segment's deadline passed: the watchdog stops, the earlier segments stay.
+        /// A resumed segment's deadline passed: the segment ends without a result, back to the earlier ones.
         case stopWatching
     }
 
