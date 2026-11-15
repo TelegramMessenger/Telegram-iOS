@@ -264,6 +264,7 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
         private var resultDisposable = MetaDisposable()
         
         private var recordingSegmentDuration: Double = 0.0
+        private var recordingSegmentId = 0
         private var recordingStartWatchdog: VideoMessageRecordingStartWatchdog?
         private var recordingStartWatchdogTimer: SwiftSignalKit.Timer?
                 
@@ -454,9 +455,15 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             
             controller.isAwaitingFirstRecordedFrame = true
             self.startRecordingStartWatchdog(isResumedSegment: !controller.node.results.isEmpty)
+            self.recordingSegmentId += 1
+            let recordingSegmentId = self.recordingSegmentId
             controller.node.withReadyCamera(isFirstTime: !controller.node.cameraIsActive) { [weak self] in
                 Queue.mainQueue().after(0.15) {
-                    guard let self else {
+                    // A segment that ended before its preview was ready must not start a recorder in a later one.
+                    guard let self, self.recordingSegmentId == recordingSegmentId, let controller = self.getController() else {
+                        return
+                    }
+                    if case .none = controller.cameraState.recording {
                         return
                     }
                     self.recordingStartWatchdog?.recorderRequested(timestamp: CACurrentMediaTime())
@@ -507,10 +514,12 @@ private final class VideoMessageCameraScreenComponent: CombinedComponent {
             
             self.stopRecordingStartWatchdog()
             if controller.isAwaitingFirstRecordedFrame {
-                // The segment recorded nothing, and its recorder would deliver no result to wait for (#256).
+                // The segment recorded nothing, and its recorder would deliver no result to wait for (#256). (Up to the
+                // first duration report it may have written a few frames: under half a second, too short to send.)
                 Logger.shared.log("VideoMessageCamera", "stopping a segment that recorded nothing")
                 controller.isAwaitingFirstRecordedFrame = false
-                self.resultDisposable.set(camera.stopRecording().startStrict())
+                self.resultDisposable.set(nil)
+                camera.stopRecording().startStandalone().dispose()
                 controller.updateCameraState({ $0.updatedRecording(.none) }, transition: .spring(duration: 0.4))
                 controller.node.restoreRecordedSegments()
             } else {
