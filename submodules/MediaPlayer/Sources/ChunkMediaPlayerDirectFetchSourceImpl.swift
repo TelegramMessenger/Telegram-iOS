@@ -53,11 +53,11 @@ private func FFMpegLookaheadReader_seekCallback(userData: UnsafeMutableRawPointe
     if (whence & FFMPEG_AVSEEK_SIZE) != 0 {
         return context.params.size
     }
-    guard offset >= 0, offset <= context.params.size else {
+    guard let target = ffmpegIOSeekTarget(offset: offset, whence: whence, position: context.readingOffset, size: context.params.size) else {
         return -Int64(EINVAL)
     }
-    context.setReadingOffset(offset: offset)
-    return offset
+    context.setReadingOffset(offset: target)
+    return target
 }
 
 private func range(_ outer: Range<Int64>, fullyContains inner: Range<Int64>) -> Bool {
