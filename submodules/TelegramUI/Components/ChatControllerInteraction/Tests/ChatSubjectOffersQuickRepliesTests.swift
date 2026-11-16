@@ -3,7 +3,7 @@ import AccountContext
 @testable import ChatControllerInteraction
 
 final class ChatSubjectOffersQuickRepliesTests: XCTestCase {
-    // A quick reply is sent at once, so the scheduled messages of a chat must not offer one (bugs.telegram.org c/67961).
+    // A quick reply is sent at once, so the scheduled messages of a chat must not offer one (#259, bugs.telegram.org c/67961).
     func testScheduledMessagesOfferNoQuickReplies() {
         XCTAssertFalse(chatSubjectOffersQuickReplies(.scheduledMessages))
     }
