@@ -181,6 +181,8 @@ final class ProfileScreenComponent: Component {
             return "permissions"
         case .affiliate:
             return "affiliate"
+        case .botInvite:
+            return "botInvite"
         case .peerSettings:
             return "peerSettings"
         case .members:
@@ -1239,7 +1241,7 @@ final class ProfileScreenComponent: Component {
                                     infoInteractions[item.id] = interaction
                                 }
                             }
-                        case .addToGroup, .agentProvider, .agentAddProvider, .permission, .affiliate, .botSettings, .balanceTon, .balanceStars, .peerBalance, .groupSettings, .addMembers, .member, .channelAdmins, .channelSubscribers, .memberRequests, .channelSettings:
+                        case .addToGroup, .inviteToBot, .agentProvider, .agentAddProvider, .permission, .affiliate, .botSettings, .balanceTon, .balanceStars, .peerBalance, .groupSettings, .addMembers, .member, .channelAdmins, .channelSubscribers, .memberRequests, .channelSettings:
                             if let item = ProfileScreenComponent.botSectionRow(row, rowsContext: botRowsContext, contents: &botRowContents, onToggle: { [weak self] kind, isOn in
                                 self?.controller?.actionRouter.perform(.setBotPermission(kind, isOn: isOn), source: .none)
                             }) {

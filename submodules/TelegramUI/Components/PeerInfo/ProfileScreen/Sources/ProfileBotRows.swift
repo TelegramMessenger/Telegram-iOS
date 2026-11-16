@@ -60,6 +60,10 @@ extension ProfileScreenComponent {
         case .addToGroup:
             let title = strings.Bot_AddToChat
             return (ProfileInfoCardView.Row(id: "addToGroup", label: "", value: NSAttributedString(string: title, font: Font.regular(c.fontSize), textColor: ProfileInfoCardView.textSentinels.accentAction), isAction: true, hasTap: true, accessibilityLabel: title), interaction)
+        case .inviteToBot:
+            let title = strings.PeerInfo_InviteToBot
+            let icon = generateTintedImage(image: UIImage(bundleImageName: "Contact List/AddMemberIcon"), color: .white)
+            return (ProfileInfoCardView.Row(id: "inviteToBot", label: "", value: NSAttributedString(string: title, font: Font.regular(c.fontSize), textColor: ProfileInfoCardView.textSentinels.accentAction), icon: icon.flatMap { .leadingWide($0) }, iconTint: .accent, isAction: true, hasTap: true, accessibilityLabel: title, separatorInset: ProfileInfoRowView.wideIconTextX), interaction)
         case .agentAddProvider:
             let title = strings.Agent_AddAnotherProvider
             let icon = generateTintedImage(image: UIImage(bundleImageName: "Chat/Input/Text/InputAIIcon"), color: .white)

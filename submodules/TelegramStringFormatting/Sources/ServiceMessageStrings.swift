@@ -1858,13 +1858,14 @@ public func universalServiceMessageString(presentationData: (PresentationTheme, 
                 }
             case let .botInvite(inviterId):
                 let inviter = message.peers[inviterId].map { EnginePeer($0).compactDisplayTitle }
-                let text: String
-                if (message.peers[message.id.peerId] as? TelegramUser)?.botInfo != nil {
-                    text = inviter.map { "\($0) invited you to this bot." } ?? "You were invited to this bot." //TODOLANG
+                let isBotChat = (message.peers[message.id.peerId] as? TelegramUser)?.botInfo != nil
+                if let inviter {
+                    let attributes = peerMentionsAttributes(primaryTextColor: primaryTextColor, peerIds: [(0, inviterId)])
+                    let resultString = isBotChat ? strings.Notification_BotInvite_Invited(inviter) : strings.Notification_BotInvite_UserInvited(inviter)
+                    attributedString = addAttributesToStringWithRanges(resultString._tuple, body: bodyAttributes, argumentAttributes: attributes)
                 } else {
-                    text = inviter.map { "\($0) invited this user to the bot." } ?? "This user was invited to the bot." //TODOLANG
+                    attributedString = NSAttributedString(string: isBotChat ? strings.Notification_BotInvite_InvitedUnknown : strings.Notification_BotInvite_UserInvitedUnknown, font: titleFont, textColor: primaryTextColor)
                 }
-                attributedString = NSAttributedString(string: text, font: titleFont, textColor: primaryTextColor)
             case let .managedBotCreated(botId):
                 let peerName = message.peers[botId].flatMap { EnginePeer($0) }?.compactDisplayTitle ?? ""
                 let peerIds: [(Int, EnginePeer.Id?)] = [(0, botId)]

@@ -45,6 +45,8 @@ final class ProfileBotHandler: ProfileActionHandler {
             self.setPermission(kind, isOn: isOn)
         case .addBotToGroup:
             self.addToGroup()
+        case .inviteUsersToBot:
+            self.inviteUsers()
         case .openManagingBot:
             self.openManagingBot()
         case let .openAppFooterLink(url):
@@ -332,6 +334,27 @@ final class ProfileBotHandler: ProfileActionHandler {
             return
         }
         context.sharedContext.openResolvedUrl(.groupBotStart(peerId: user.id, payload: "", adminRights: nil, peerType: nil), context: context, urlContext: .generic, navigationController: controller.navigationController as? NavigationController, forceExternal: false, forceUpdate: false, openPeer: { _, _ in
+        },
+        sendFile: nil,
+        sendSticker: nil,
+        sendEmoji: nil,
+        requestMessageActionUrlAuth: nil,
+        joinVoiceChat: nil,
+        present: { [weak controller] c, a in
+            controller?.present(c, in: .window(.root), with: a)
+        }, dismissInput: { [weak controller] in
+            controller?.view.endEditing(true)
+        }, contentContext: nil, progress: nil, completion: nil)
+    }
+
+    /// The owner's user picker for the bot (`openResolvedUrl(.botInvite)`, the `t.me/botinvite` link's flow).
+    private func inviteUsers() {
+        let environment = self.environment
+        let context = environment.context
+        guard let controller = environment.controller, let user = self.botUser else {
+            return
+        }
+        context.sharedContext.openResolvedUrl(.botInvite(peerId: user.id), context: context, urlContext: .generic, navigationController: controller.navigationController as? NavigationController, forceExternal: false, forceUpdate: false, openPeer: { _, _ in
         },
         sendFile: nil,
         sendSticker: nil,

@@ -719,6 +719,10 @@ private func openCheckedExternalUrl(context: AccountContext, urlContext: OpenURL
                             handleResolvedUrl(.createBot(parentBot: peer.id, username: params["username"], title: params["name"]))
                         })
                     }
+                case "botinvite":
+                    if let username = params["username"] {
+                        convertedUrl = makeTelegramUrl("/botinvite/\(username)")
+                    }
                 case "textStyle":
                     if let slug = params["slug"] {
                         convertedUrl = makeTelegramUrl("/addstyle/\(slug)")

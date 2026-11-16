@@ -27,6 +27,8 @@ public enum ProfileSectionId: Equatable {
     case balances
     case permissions
     case affiliate
+    /// An own bot's Invite to Bot card, after its other cards.
+    case botInvite
     /// A group's or channel's settings card for its admins (`.peerSettings`, slice 5a): Balance, Group Settings.
     case peerSettings
     /// A group's short member list (`.peerMembers`): Add Members and up to five members.
@@ -50,6 +52,8 @@ public enum ProfileSectionRow: Equatable {
     case action(ProfileActionRow)
     /// `Bot_AddToChat` (accent).
     case addToGroup
+    /// `PeerInfo_InviteToBot` (accent, an own bot): the owner invites users to a chat with the bot.
+    case inviteToBot
     case agentProvider(ProfileAgentProviderRow)
     /// `Agent_AddAnotherProvider`.
     case agentAddProvider

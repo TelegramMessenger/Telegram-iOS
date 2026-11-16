@@ -39,6 +39,7 @@ final class ProfileBotRowInteractionTests: XCTestCase {
         XCTAssertEqual(profileSectionRowInteraction(.agentAddProvider)?.tap, .perform(.connectAgent))
         XCTAssertEqual(profileSectionRowInteraction(.affiliate(permille: 100))?.tap, .perform(.openAffiliateProgram))
         XCTAssertEqual(profileSectionRowInteraction(.addToGroup)?.tap, .perform(.addBotToGroup))
+        XCTAssertEqual(profileSectionRowInteraction(.inviteToBot)?.tap, .perform(.inviteUsersToBot))
         // The switch takes the tap; the row has none and no menu.
         let permission = profileSectionRowInteraction(.permission(.camera, isOn: true))
         XCTAssertEqual(permission?.tap, ProfileRowTap.none)

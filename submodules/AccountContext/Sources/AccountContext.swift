@@ -384,6 +384,8 @@ public enum ResolvedUrl {
     case unknownDeepLink(path: String)
     case oauth(url: String)
     case createBot(parentBot: EnginePeer.Id, username: String?, title: String?)
+    /// `t.me/botinvite/<username>`: the bot's owner picks users to invite; anyone else gets the bot's chat.
+    case botInvite(peerId: EnginePeer.Id)
     case textStyle(style: TelegramComposeAIMessageMode.CloudStyle.Custom, initialPreview: AIMessageStylePreview?)
     
     public enum ResolvedCollectible {
