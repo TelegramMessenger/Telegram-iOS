@@ -2824,7 +2824,8 @@ private final class WalletTransactionContentComponent: Component {
                     case .list:
                         subtitleText = environment.strings.Wallet_Transaction_CollectiblePutOnSale
                     case let .changePrice(oldPrice, newPrice):
-                        subtitleText = walletCollectiblePriceChangeText(oldPrice: oldPrice, newPrice: newPrice, strings: environment.strings, dateTimeFormat: environment.dateTimeFormat)
+                        // A first listing reads "Put on sale"; its price is in the table.
+                        subtitleText = oldPrice == nil ? environment.strings.Wallet_Transaction_CollectiblePutOnSale : walletCollectiblePriceChangeText(oldPrice: oldPrice, newPrice: newPrice, strings: environment.strings, dateTimeFormat: environment.dateTimeFormat)
                     case .delist:
                         subtitleText = environment.strings.Wallet_Transaction_CollectibleRemovedFromSale
                     case .offerCreate:
@@ -3568,6 +3569,57 @@ private final class WalletTransactionContentComponent: Component {
                     dateTimeFormat: environment.dateTimeFormat,
                     font: valueFont
                 ) + tableItems + [counterpartyItem]
+            }
+            switch transaction.onchainGiftAction {
+            case .list, .changePrice, .delist:
+                // Sale management: the price it was listed at and the seller (this wallet), then the date.
+                var saleItems: [TableComponent.Item] = []
+                if case let .changePrice(_, newPrice) = transaction.onchainGiftAction {
+                    saleItems.append(TableComponent.Item(
+                        id: "salePrice",
+                        title: environment.strings.Wallet_Transaction_OfferPrice,
+                        component: AnyComponent(HStack([
+                            AnyComponentWithIdentity(id: "icon", component: AnyComponent(BundleIconComponent(
+                                name: "Wallet/TransactionGram",
+                                tintColor: nil,
+                                maxSize: CGSize(width: 20.0, height: 20.0)
+                            ))),
+                            AnyComponentWithIdentity(id: "amount", component: AnyComponent(MultilineTextComponent(
+                                text: .plain(NSAttributedString(
+                                    string: formatTonAmountText(newPrice, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 2),
+                                    font: valueFont,
+                                    textColor: theme.list.itemPrimaryTextColor
+                                )),
+                                maximumNumberOfLines: 1
+                            )))
+                        ], spacing: 3.0))
+                    ))
+                }
+                if let walletAddress = self.latestWalletState?.walletAddress {
+                    let address = WalletContext.transferAddress(from: walletAddress, preserveBounce: true) ?? walletAddress
+                    saleItems.append(TableComponent.Item(
+                        id: "saleSeller",
+                        title: environment.strings.Wallet_Transaction_OfferSeller,
+                        component: AnyComponent(Button(
+                            content: AnyComponent(MultilineTextComponent(
+                                text: .plain(walletTransactionFormattedAddress(
+                                    address,
+                                    font: Font.monospace(15.0),
+                                    primaryTextColor: valueColor,
+                                    secondaryTextColor: theme.actionSheet.secondaryTextColor
+                                )),
+                                maximumNumberOfLines: 0,
+                                lineSpacing: 0.12
+                            )),
+                            action: { [weak self] in
+                                self?.copyAddress(address)
+                            }
+                        ))
+                    ))
+                }
+                tableItems = saleItems
+            default:
+                break
             }
             tableItems.append(TableComponent.Item(
                 id: "date",

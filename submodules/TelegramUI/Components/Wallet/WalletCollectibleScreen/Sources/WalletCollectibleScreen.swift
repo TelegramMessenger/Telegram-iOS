@@ -833,6 +833,26 @@ private final class WalletCollectibleContentComponent: Component {
             ), in: .window(.root))
         }
 
+        /// The gift page's confirmation before taking a lot off sale.
+        private func confirmUnlistGift() {
+            guard let component = self.component, let controller = self.environment?.controller() else {
+                return
+            }
+            let presentationData = component.context.sharedContext.currentPresentationData.with { $0 }
+            controller.present(textAlertController(
+                context: component.context,
+                title: presentationData.strings.Gift_View_Resale_Unlist_Title,
+                text: presentationData.strings.Gift_View_Resale_Unlist_Text,
+                actions: [
+                    TextAlertAction(type: .defaultAction, title: presentationData.strings.Gift_View_Resale_Unlist_Unlist, action: { [weak self] in
+                        self?.unlistGift()
+                    }),
+                    TextAlertAction(type: .genericAction, title: presentationData.strings.Common_Cancel, action: {})
+                ],
+                actionLayout: .vertical
+            ), in: .window(.root))
+        }
+
         /// Takes the listed lot off sale; once sent, the wallet shows the gift unlisted (with its toast) and this closes.
         private func unlistGift() {
             guard let component = self.component, let gift = self.listedGift(), !self.isUnlisting else {
@@ -1533,8 +1553,16 @@ private final class WalletCollectibleContentComponent: Component {
                         }
                     }))
                 }
-                headerButtons.append((self.giftSellButton, environment.strings.Gift_View_Sell, "Premium/Collectible/Sell", true, { [weak self] in
-                    self?.sellGift()
+                // A listed lot offers "unlist" here, as the gift page does; otherwise "sell" lists it.
+                headerButtons.append((self.giftSellButton, isListed ? environment.strings.Gift_View_Unlist : environment.strings.Gift_View_Sell, isListed ? "Premium/Collectible/Unlist" : "Premium/Collectible/Sell", true, { [weak self] in
+                    guard let self else {
+                        return
+                    }
+                    if self.listedGift() != nil {
+                        self.confirmUnlistGift()
+                    } else {
+                        self.sellGift()
+                    }
                 }))
                 for view in [self.giftSellButton, self.giftAddToCardButton] where !headerButtons.contains(where: { $0.0 === view }) {
                     view.view?.isHidden = true
