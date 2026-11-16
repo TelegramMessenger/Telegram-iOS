@@ -662,7 +662,8 @@ private final class SheetContent: CombinedComponent {
             }
             
             var durationFrame = CGRect()
-            if case .starGiftResell = component.mode {
+            // A Fragment (on-chain) listing sells for Grams only, so it has no "Only Accept Grams" choice.
+            if case .starGiftResell = component.mode, !starGiftResellRequiresTon(component.mode) {
                 contentSize.height += 24.0
                 
                 let onlyTonFooterString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Stars_SellGift_OnlyTonInfo, attributes: amountMarkdownAttributes, textAlignment: .natural))

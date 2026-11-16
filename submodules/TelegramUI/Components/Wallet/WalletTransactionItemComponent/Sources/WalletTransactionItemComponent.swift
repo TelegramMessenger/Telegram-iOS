@@ -864,7 +864,7 @@ public final class WalletTransactionItemComponent: Component {
                     collectibleActionText = component.strings.Wallet_Transaction_CollectiblePutOnSale
                 case let .changePrice(oldPrice, newPrice):
                     if transaction.collectible != nil {
-                        let price = "#\u{2009}" + formatTonAmountText(newPrice, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: 2)
+                        let price = "#" + formatTonAmountText(newPrice, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: 2)
                         collectibleActionText = oldPrice != nil ? component.strings.Wallet_Transaction_CollectibleRepriced(price).string : component.strings.Wallet_Transaction_CollectiblePutOnSaleFor(price).string
                         collectibleActionHasGramIcon = true
                     } else {
@@ -1444,8 +1444,11 @@ public final class WalletTransactionItemComponent: Component {
                     )
                     if collectibleActionHasGramIcon, let range = string.string.range(of: "#"), let icon = collectibleGramIcon {
                         let nsRange = NSRange(range, in: string.string)
+                        // The icon is drawn centered over the `#` glyph: kern sets the glyph's advance to the icon's width
+                        // less its transparent margins, so it sits tight against the amount like the mockup.
+                        let glyphWidth = ("#" as NSString).size(withAttributes: [.font: Font.semibold(14.0)]).width
                         string.addAttribute(.attachment, value: icon, range: nsRange)
-                        string.addAttribute(.baselineOffset, value: 1.0, range: nsRange)
+                        string.addAttribute(.kern, value: icon.size.width - 2.0 - glyphWidth, range: nsRange)
                     }
                     collectibleSubtitleString = string
                 } else {
@@ -1752,9 +1755,10 @@ private let collectibleGramIcon: UIImage? = {
     guard let image = UIImage(bundleImageName: "Wallet/TransactionGram") else {
         return nil
     }
-    let size = CGSize(width: 14.0, height: 14.0)
-    // `.alwaysOriginal`: the text renderer tints any other attachment with the text color.
-    return UIGraphicsImageRenderer(size: size).image { _ in
-        image.draw(in: CGRect(origin: .zero, size: size))
+    let iconSize = CGSize(width: 16.0, height: 16.0)
+    // The text renderer centers an attachment on the line: 2pt of transparent space below the icon raises it by 1pt,
+    // onto the text's optical center. `.alwaysOriginal`: the renderer tints any other attachment with the text color.
+    return UIGraphicsImageRenderer(size: CGSize(width: iconSize.width, height: iconSize.height + 2.0)).image { _ in
+        image.draw(in: CGRect(origin: .zero, size: iconSize))
     }.withRenderingMode(.alwaysOriginal)
 }()
