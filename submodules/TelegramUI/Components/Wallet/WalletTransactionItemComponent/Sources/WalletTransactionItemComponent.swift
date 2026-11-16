@@ -865,7 +865,7 @@ public final class WalletTransactionItemComponent: Component {
                 case let .changePrice(oldPrice, newPrice):
                     if transaction.collectible != nil {
                         let price = "#" + formatTonAmountText(newPrice, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: 2)
-                        collectibleActionText = oldPrice != nil ? component.strings.Wallet_Transaction_CollectibleRepriced(price).string : component.strings.Wallet_Transaction_CollectiblePutOnSaleFor(price).string
+                        collectibleActionText = oldPrice != nil ? component.strings.Wallet_Transaction_CollectibleRepricedTo(price).string : component.strings.Wallet_Transaction_CollectiblePutOnSaleFor(price).string
                         collectibleActionHasGramIcon = true
                     } else {
                         collectibleActionText = walletCollectiblePriceChangeText(oldPrice: oldPrice, newPrice: newPrice, strings: component.strings, dateTimeFormat: component.dateTimeFormat)

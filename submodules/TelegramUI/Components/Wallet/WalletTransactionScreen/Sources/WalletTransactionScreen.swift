@@ -2823,9 +2823,9 @@ private final class WalletTransactionContentComponent: Component {
                         subtitleText = environment.strings.Wallet_Transaction_CollectiblePurchased
                     case .list:
                         subtitleText = environment.strings.Wallet_Transaction_CollectiblePutOnSale
-                    case let .changePrice(oldPrice, newPrice):
-                        // A first listing reads "Put on sale"; its price is in the table.
-                        subtitleText = oldPrice == nil ? environment.strings.Wallet_Transaction_CollectiblePutOnSale : walletCollectiblePriceChangeText(oldPrice: oldPrice, newPrice: newPrice, strings: environment.strings, dateTimeFormat: environment.dateTimeFormat)
+                    case let .changePrice(oldPrice, _):
+                        // "Put on sale" for a first listing, "Repriced" after; the prices are in the table.
+                        subtitleText = oldPrice == nil ? environment.strings.Wallet_Transaction_CollectiblePutOnSale : environment.strings.Wallet_Transaction_CollectibleRepricedTitle
                     case .delist:
                         subtitleText = environment.strings.Wallet_Transaction_CollectibleRemovedFromSale
                     case .offerCreate:
@@ -3574,26 +3574,34 @@ private final class WalletTransactionContentComponent: Component {
             case .list, .changePrice, .delist:
                 // Sale management: the price it was listed at and the seller (this wallet), then the date.
                 var saleItems: [TableComponent.Item] = []
-                if case let .changePrice(_, newPrice) = transaction.onchainGiftAction {
-                    saleItems.append(TableComponent.Item(
-                        id: "salePrice",
-                        title: environment.strings.Wallet_Transaction_OfferPrice,
-                        component: AnyComponent(HStack([
-                            AnyComponentWithIdentity(id: "icon", component: AnyComponent(BundleIconComponent(
-                                name: "Wallet/TransactionGram",
-                                tintColor: nil,
-                                maxSize: CGSize(width: 20.0, height: 20.0)
-                            ))),
-                            AnyComponentWithIdentity(id: "amount", component: AnyComponent(MultilineTextComponent(
-                                text: .plain(NSAttributedString(
-                                    string: formatTonAmountText(newPrice, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 2),
-                                    font: valueFont,
-                                    textColor: theme.list.itemPrimaryTextColor
-                                )),
-                                maximumNumberOfLines: 1
-                            )))
-                        ], spacing: 3.0))
-                    ))
+                // The Gram icon and an amount; an old price is struck through.
+                func salePrice(_ amount: Int64, struckThrough: Bool) -> AnyComponent<Empty> {
+                    var attributes: [NSAttributedString.Key: Any] = [.font: valueFont, .foregroundColor: theme.list.itemPrimaryTextColor]
+                    if struckThrough {
+                        attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
+                    }
+                    return AnyComponent(HStack([
+                        AnyComponentWithIdentity(id: "icon", component: AnyComponent(BundleIconComponent(
+                            name: "Wallet/TransactionGram",
+                            tintColor: nil,
+                            maxSize: CGSize(width: 20.0, height: 20.0)
+                        ))),
+                        AnyComponentWithIdentity(id: "amount", component: AnyComponent(MultilineTextComponent(
+                            text: .plain(NSAttributedString(
+                                string: formatTonAmountText(amount, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 2),
+                                attributes: attributes
+                            )),
+                            maximumNumberOfLines: 1
+                        )))
+                    ], spacing: 3.0))
+                }
+                if case let .changePrice(oldPrice, newPrice) = transaction.onchainGiftAction {
+                    if let oldPrice {
+                        saleItems.append(TableComponent.Item(id: "saleNewPrice", title: environment.strings.Wallet_Transaction_NewPrice, component: salePrice(newPrice, struckThrough: false)))
+                        saleItems.append(TableComponent.Item(id: "saleOldPrice", title: environment.strings.Wallet_Transaction_OldPrice, component: salePrice(oldPrice, struckThrough: true)))
+                    } else {
+                        saleItems.append(TableComponent.Item(id: "salePrice", title: environment.strings.Wallet_Transaction_OfferPrice, component: salePrice(newPrice, struckThrough: false)))
+                    }
                 }
                 if let walletAddress = self.latestWalletState?.walletAddress {
                     let address = WalletContext.transferAddress(from: walletAddress, preserveBounce: true) ?? walletAddress
