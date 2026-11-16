@@ -2,6 +2,7 @@
 // toward the widget's memory limit (Global Constraints).
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <new>
 #include <type_traits>
 #include <utility>
@@ -14,7 +15,7 @@ namespace wr {
 class TaskBody {
 public:
     virtual ~TaskBody() = default;
-    virtual void run(JSContext* ctx) = 0;
+    virtual void run(Cx* ctx) = 0;
 };
 
 /// Destroying a Task destroys its body and what the body captured. Tasks are destroyed by the loop, after they run or
@@ -39,7 +40,7 @@ public:
     ~Task() { this->reset(); }
 
     explicit operator bool() const { return m_body != nullptr; }
-    void run(JSContext* ctx) { m_body->run(ctx); }
+    void run(Cx* ctx) { m_body->run(ctx); }
 
 private:
     void reset() noexcept {
@@ -56,14 +57,14 @@ private:
 
 /// A task that calls `f(ctx)`. Throws Thrown at the memory limit.
 template <class F>
-Task makeTask(JSContext* ctx, F&& f) {
+Task makeTask(Cx* ctx, F&& f) {
     using Fn = std::decay_t<F>;
     struct Body final : TaskBody {
         explicit Body(Fn&& fn) : fn(std::move(fn)) {}
-        void run(JSContext* ctx) override { fn(ctx); }
+        void run(Cx* ctx) override { fn(ctx); }
         Fn fn;
     };
-    void* memory = js_malloc(ctx, sizeof(Body));
+    void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(Body));
     if (!memory) {
         throw Thrown{};
     }
@@ -71,10 +72,10 @@ Task makeTask(JSContext* ctx, F&& f) {
     try {
         body = new (memory) Body(Fn(std::forward<F>(f)));
     } catch (...) {
-        js_free(ctx, memory);
+        js_free(wr::qjs::raw(ctx), memory);
         throw;
     }
-    return Task(JS_GetRuntime(ctx), body);
+    return Task(JS_GetRuntime(wr::qjs::raw(ctx)), body);
 }
 
 } // namespace wr

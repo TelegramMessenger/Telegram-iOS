@@ -38,6 +38,7 @@
 // `<style>`.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -195,7 +196,7 @@ using RenderString = std::basic_string<char, std::char_traits<char>, JSAllocator
 /// One build's output. RenderTree keeps the published one; a build in progress is another, swapped in only when it
 /// has succeeded. The maps and the render input go through QuickJS's allocator (Global Constraints, "Memory").
 struct RenderBuild {
-    explicit RenderBuild(JSContext* ctx);
+    explicit RenderBuild(Cx* ctx);
     RenderBuild(const RenderBuild&) = delete;
     RenderBuild& operator=(const RenderBuild&) = delete;
     /// Exchanges everything with `other`; never throws.
@@ -288,7 +289,7 @@ struct RenderSubtreeTotals : RenderCutState {
 /// endBuild after layout and recording (Ruling E10), so what they ask for counts for this build. Fills `build`, which
 /// must be empty. Throws Thrown (a name's conversion at the memory limit), std::bad_alloc, or Aborted (a strict cap);
 /// `build` is then to be dropped.
-void buildDocument(JSContext* ctx, WidgetContainer& container, RenderBuild& build);
+void buildDocument(Cx* ctx, WidgetContainer& container, RenderBuild& build);
 
 /// `node`'s subtree as the build makes it (Task 9), for document::insert_subtree: the same walk, names, attributes,
 /// text pieces (made with make_text_pieces, which asks the cap nothing: the fork's predicate counts them) and render
@@ -303,7 +304,7 @@ void buildDocument(JSContext* ctx, WidgetContainer& container, RenderBuild& buil
 /// holds before the subtree, litehtml's element and piece caps included, and notes the limits in `staging.limits`: only a
 /// document-level element refuses. Throws Thrown (a name's conversion at the memory limit), std::bad_alloc or
 /// Aborted (a strict cap).
-bool buildRenderSubtree(JSContext* ctx, WidgetContainer& container, const RenderSubtreePlace& place, Node& node,
+bool buildRenderSubtree(Cx* ctx, WidgetContainer& container, const RenderSubtreePlace& place, Node& node,
                         RenderBuild& staging, RenderSubtreeTotals& totals, std::vector<litehtml::element::ptr>& roots,
                         bool applyCut = false);
 /// Twidget edit 82: the document element's subtree as a build makes it (an empty `<html>` when there is none, or none
@@ -311,7 +312,7 @@ bool buildRenderSubtree(JSContext* ctx, WidgetContainer& container, const Render
 /// the document's limits counted from nothing (everything else goes), cutting at every cap as a build does and noting the
 /// limits in `staging.limits` (its walk's), its serialization after the doctype in `staging.input`. Throws Thrown (a
 /// name's conversion at the memory limit), std::bad_alloc or Aborted (a strict cap).
-bool buildRenderRoot(JSContext* ctx, WidgetContainer& container, litehtml::document& document, RenderBuild& staging,
+bool buildRenderRoot(Cx* ctx, WidgetContainer& container, litehtml::document& document, RenderBuild& staging,
                      RenderSubtreeTotals& totals, litehtml::element::ptr& root);
 /// Twidget edit 83: whether `parent`'s own append takes the element litehtml makes for the rendered tag `tag`. One it
 /// refuses renders nothing and counts toward no limit (only what renders counts).
@@ -325,11 +326,11 @@ bool renderIsFormControl(const char* tag);
 bool renderUtf8AtMost(const String& s, size_t maxBytes, std::string& out);
 /// Twidget edit 81: `style`'s sheet as a build reads it with `room` bytes of `<style>` text left (Ruling 7); false when
 /// it does not fit the room (the build posts `css`). Throws Thrown (a conversion at the memory limit) or std::bad_alloc.
-bool renderStyleSheet(JSContext* ctx, Element& style, size_t room, RenderSheet& sheet);
+bool renderStyleSheet(Cx* ctx, Element& style, size_t room, RenderSheet& sheet);
 /// limit.css-rules (widget-sandbox v0.3.0): adds `sheet`'s style rules and @keyframes, as upstream's validator counts them
 /// over a sheet as written, to `rules` and `keyframes`, the counts of the sheets before it in tree order; past
 /// Limits::cssRules or Limits::cssKeyframes the widget stops (strict only). Throws Aborted then.
-void renderCountCssRules(JSContext* ctx, const Limits& limits, const std::string& sheet, size_t& rules, size_t& keyframes);
+void renderCountCssRules(Cx* ctx, const Limits& limits, const std::string& sheet, size_t& rules, size_t& keyframes);
 /// Whether CSS text names a user-action pseudo-class (RenderBuild::usesUserActionPseudo).
 bool renderMentionsUserActionPseudo(const std::string& css);
 /// HTML's escaping of text, as the render input carries it (a raw-text parent's text is not escaped).
@@ -339,14 +340,14 @@ std::string renderEscapedText(std::string_view utf8);
 /// the render input carries it. `usedBefore` and `unitsBefore` are the byte budget and the text units the rest of the
 /// document uses. Throws Thrown (a name's conversion at the memory limit), std::bad_alloc or Aborted (the strict
 /// attribute cap).
-RenderAttributes renderElementAttributes(JSContext* ctx, Element& element, size_t usedBefore, TextUnits unitsBefore,
+RenderAttributes renderElementAttributes(Cx* ctx, Element& element, size_t usedBefore, TextUnits unitsBefore,
                                          bool keepInput, std::string* startTag);
 /// What the renderer's copy of `element` is (V4 plan, Task 4): profile 1's one decision (MarkupPolicy.h), read by the
 /// build, both patches and the render input. Converts the name.
-markup::RenderTag renderTagOf(JSContext* ctx, const Element& element);
+markup::RenderTag renderTagOf(Cx* ctx, const Element& element);
 /// Whether the profile leaves `element` out of the rendered tree: such an element, and its subtree, are never in the
 /// build, so a change to them is never rendered. Converts the name.
-bool renderElementIsUnrendered(JSContext* ctx, const Element& element);
+bool renderElementIsUnrendered(Cx* ctx, const Element& element);
 
 /// Adds the kinds `container` reported since its beginBuild that `limits` does not have yet, by Ruling 7's names
 /// (litehtml's "text" is `text-pieces`, its "table" `table-cells`).

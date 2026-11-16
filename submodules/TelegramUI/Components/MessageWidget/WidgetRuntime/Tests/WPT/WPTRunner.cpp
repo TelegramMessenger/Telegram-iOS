@@ -17,6 +17,7 @@
 // A page that crashes the process is named by the last "RUN" line printed. Under a page whose harness status is not
 // OK, the runner prints what the host was told (script-skipped, uncaught-exception, …) and the srcs the loader
 // refused, so a helper that failed to load states why.
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -80,25 +81,25 @@ struct Report {
 };
 Report* g_report = nullptr;
 
-std::string stringArg(JSContext* ctx, int argc, JSValueConst* argv, int i) {
+std::string stringArg(wr::Cx* ctx, int argc, JSValueConst* argv, int i) {
     if (i >= argc) {
         return {};
     }
-    const char* s = JS_ToCString(ctx, argv[i]);
+    const char* s = JS_ToCString(wr::qjs::raw(ctx), argv[i]);
     std::string out = s ? s : "";
-    JS_FreeCString(ctx, s);
+    JS_FreeCString(wr::qjs::raw(ctx), s);
     return out;
 }
 
-int intArg(JSContext* ctx, int argc, JSValueConst* argv, int i) {
+int intArg(wr::Cx* ctx, int argc, JSValueConst* argv, int i) {
     int32_t v = -1;
     if (i < argc) {
-        JS_ToInt32(ctx, &v, argv[i]);
+        JS_ToInt32(wr::qjs::raw(ctx), &v, argv[i]);
     }
     return v;
 }
 
-JSValue wptSubtest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+JSValue wptSubtest(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     if (g_report && !g_report->done) {
         g_report->subtests.emplace_back(stringArg(ctx, argc, argv, 0), intArg(ctx, argc, argv, 1));
         g_report->messages.push_back(stringArg(ctx, argc, argv, 2));
@@ -106,7 +107,7 @@ JSValue wptSubtest(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_UNDEFINED;
 }
 
-JSValue wptDone(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+JSValue wptDone(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     if (g_report && !g_report->done) {
         g_report->harness = intArg(ctx, argc, argv, 0);
         g_report->harnessMessage = stringArg(ctx, argc, argv, 1);
@@ -184,10 +185,10 @@ PageResult runPage(const wr_wpt::Page& page, wr_wpt::WPTLoader& loader, const Op
     boot.url = page.url;
     const double start = wr_test::threadCpuMs();
     std::unique_ptr<wr_test::HostEnv> env = wr_test::HostEnv::booted(boot, 1, [&](wr_test::HostEnv& e) {
-        JSContext* ctx = e.ctx();
+        wr::Cx* ctx = e.ctx();
         e.host().loader = &loader;
-        e.runtime().setGlobal("__wptSubtest", JS_NewCFunction(ctx, wptSubtest, "__wptSubtest", 3));
-        e.runtime().setGlobal("__wptDone", JS_NewCFunction(ctx, wptDone, "__wptDone", 2));
+        e.runtime().setGlobal("__wptSubtest", JS_NewCFunction(wr::qjs::raw(ctx), wptSubtest, "__wptSubtest", 3));
+        e.runtime().setGlobal("__wptDone", JS_NewCFunction(wr::qjs::raw(ctx), wptDone, "__wptDone", 2));
     });
     double limit = (page.longTimeout ? kLongTimeoutMs : kNormalTimeoutMs) + kGraceMs;
     wr_test::DriveEnd end = wr_test::driveVirtualTime(*env, limit, [&] { return report.done; }, kMaxSteps);

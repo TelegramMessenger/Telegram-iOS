@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Tests/RenderHarness.h"
 
 #include <algorithm>
@@ -250,7 +251,7 @@ const wr::TextItem* findText(const wr::LayerTree& tree, const std::string& text)
     return nullptr;
 }
 
-std::string readsDump(wr::RenderTree& tree, JSContext* ctx) {
+std::string readsDump(wr::RenderTree& tree, wr::Cx* ctx) {
     wr::Document& document = wr::DOMState::of(ctx).document();
     std::vector<const wr::Node*> order;
     std::unordered_map<const wr::Node*, size_t> position;

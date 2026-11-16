@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Geometry.h"
 
 #include <algorithm>
@@ -23,7 +24,7 @@ int32_t rounded(double value) {
 }
 
 /// The window's document's root element: its client and scroll sizes are the viewport's.
-bool isRootElement(JSContext* ctx, const Element& element) {
+bool isRootElement(Cx* ctx, const Element& element) {
     DOMState* state = DOMState::find(ctx);
     return state && state->hasDocument() && state->document().documentElementNode() == &element;
 }
@@ -39,7 +40,7 @@ std::optional<RenderBox> borderBoxOf(const RenderTree& render, const Node& node)
 
 /// CSSOM View's offsetParent: null for an element with no box, a fixed one, the body and the root; otherwise the
 /// nearest positioned ancestor, else the body.
-Element* offsetParentOf(JSContext* ctx, RenderTree& render, Element& element) {
+Element* offsetParentOf(Cx* ctx, RenderTree& render, Element& element) {
     DOMState* state = DOMState::find(ctx);
     if (!state || !state->hasDocument()) {
         return nullptr;
@@ -63,7 +64,7 @@ Element* offsetParentOf(JSContext* ctx, RenderTree& render, Element& element) {
 }
 
 /// The far edges (right, bottom) of `element`'s descendants' border boxes, at least `right` and `bottom`.
-void extendByDescendants(JSContext* ctx, const RenderTree& render, const Element& element, double& right, double& bottom) {
+void extendByDescendants(Cx* ctx, const RenderTree& render, const Element& element, double& right, double& bottom) {
     Node* node = element.firstChildNode();
     while (node) {
         if (node->isElement()) {
@@ -85,7 +86,7 @@ void extendByDescendants(JSContext* ctx, const RenderTree& render, const Element
 
 /// The scrollable overflow from the padding box's origin: the padding box, and the descendants' boxes with the end
 /// padding after them (CSS Overflow: the content's extent includes the end padding).
-RenderBox scrollExtent(JSContext* ctx, const RenderTree& render, const Element& element, const RenderBox& padding) {
+RenderBox scrollExtent(Cx* ctx, const RenderTree& render, const Element& element, const RenderBox& padding) {
     double right = -std::numeric_limits<double>::infinity(), bottom = -std::numeric_limits<double>::infinity();
     extendByDescendants(ctx, render, element, right, bottom);
     std::optional<RenderTree::BoxMetrics> metrics = render.boxMetrics(element);
@@ -100,7 +101,7 @@ RenderBox scrollExtent(JSContext* ctx, const RenderTree& render, const Element& 
 }
 
 /// The padding box of a rendered, non-inline element, and its metrics.
-std::optional<RenderBox> paddingBox(JSContext* ctx, const RenderTree& render, const Element& element) {
+std::optional<RenderBox> paddingBox(Cx* ctx, const RenderTree& render, const Element& element) {
     std::optional<RenderTree::BoxMetrics> metrics = render.boxMetrics(element);
     std::optional<RenderBox> box = borderBoxOf(render, element);
     if (!metrics || !box || metrics->inlineLevel) {
@@ -113,7 +114,7 @@ std::optional<RenderBox> paddingBox(JSContext* ctx, const RenderTree& render, co
 
 } // namespace
 
-std::optional<QueryKey> elementQuery(JSContext* ctx, const Element& element, QueryKind kind, uint64_t args) {
+std::optional<QueryKey> elementQuery(Cx* ctx, const Element& element, QueryKind kind, uint64_t args) {
     if (!const_cast<Element&>(element).isConnected(ctx)) {
         return std::nullopt;
     }
@@ -127,7 +128,7 @@ uint64_t pointArgs(double x, double y) {
     return bits[0] * 0x9e3779b97f4a7c15ULL ^ bits[1];
 }
 
-RenderTree* layoutForQuery(JSContext* ctx, std::optional<QueryKey> query) {
+RenderTree* layoutForQuery(Cx* ctx, std::optional<QueryKey> query) {
     HostState* host = HostState::find(ctx);
     RenderTree* render = host ? host->render() : nullptr;
     if (!render) {
@@ -149,56 +150,56 @@ RenderTree* layoutForQuery(JSContext* ctx, std::optional<QueryKey> query) {
 
 // MARK: DOMRectReadOnly, DOMRect
 
-double DOMRectReadOnly::top(JSContext*) const {
+double DOMRectReadOnly::top(Cx*) const {
     return std::min(m_box.y, m_box.y + m_box.height);
 }
 
-double DOMRectReadOnly::right(JSContext*) const {
+double DOMRectReadOnly::right(Cx*) const {
     return std::max(m_box.x, m_box.x + m_box.width);
 }
 
-double DOMRectReadOnly::bottom(JSContext*) const {
+double DOMRectReadOnly::bottom(Cx*) const {
     return std::max(m_box.y, m_box.y + m_box.height);
 }
 
-double DOMRectReadOnly::left(JSContext*) const {
+double DOMRectReadOnly::left(Cx*) const {
     return std::min(m_box.x, m_box.x + m_box.width);
 }
 
-Object DOMRectReadOnly::toJSON(JSContext* ctx) {
-    Value object = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+Object DOMRectReadOnly::toJSON(Cx* ctx) {
+    Value object = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
     const std::pair<const char*, double> fields[] = {
         {"x", this->x(ctx)}, {"y", this->y(ctx)}, {"width", this->width(ctx)}, {"height", this->height(ctx)},
         {"top", this->top(ctx)}, {"right", this->right(ctx)}, {"bottom", this->bottom(ctx)}, {"left", this->left(ctx)},
     };
     for (const auto& field : fields) {
-        check(ctx, JS_DefinePropertyValueStr(ctx, object.get(), field.first, JS_NewFloat64(ctx, field.second), JS_PROP_C_W_E));
+        check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object.get(), field.first, JS_NewFloat64(wr::qjs::raw(ctx), field.second), JS_PROP_C_W_E));
     }
     return Object(std::move(object));
 }
 
-Ref<DOMRect> DOMRectReadOnly::make(JSContext* ctx, const RenderBox& box) {
+Ref<DOMRect> DOMRectReadOnly::make(Cx* ctx, const RenderBox& box) {
     return create<DOMRect>(ctx, idl::kDOMRect, box);
 }
 
 // MARK: DOMPointReadOnly
 
-Object DOMPointReadOnly::toJSON(JSContext* ctx) {
-    Value object = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+Object DOMPointReadOnly::toJSON(Cx* ctx) {
+    Value object = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
     const std::pair<const char*, double> fields[] = {{"x", m_x}, {"y", m_y}, {"z", 0}, {"w", 1}};
     for (const auto& field : fields) {
-        check(ctx, JS_DefinePropertyValueStr(ctx, object.get(), field.first, JS_NewFloat64(ctx, field.second), JS_PROP_C_W_E));
+        check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object.get(), field.first, JS_NewFloat64(wr::qjs::raw(ctx), field.second), JS_PROP_C_W_E));
     }
     return Object(std::move(object));
 }
 
-Ref<DOMPoint> DOMPointReadOnly::make(JSContext* ctx, double x, double y) {
+Ref<DOMPoint> DOMPointReadOnly::make(Cx* ctx, double x, double y) {
     return create<DOMPoint>(ctx, idl::kDOMPoint, x, y);
 }
 
 // MARK: DOMRectList
 
-Ref<DOMRectList> DOMRectList::make(JSContext* ctx, const std::vector<RenderBox>& boxes) {
+Ref<DOMRectList> DOMRectList::make(Cx* ctx, const std::vector<RenderBox>& boxes) {
     Ref<DOMRectList> list = create<DOMRectList>(ctx, idl::kDOMRectList, ctx);
     // Room first: growing can fail at the memory limit, and then nothing is held yet.
     list->m_items.reserve(boxes.size());
@@ -209,12 +210,12 @@ Ref<DOMRectList> DOMRectList::make(JSContext* ctx, const std::vector<RenderBox>&
     return list;
 }
 
-DOMRect* DOMRectList::item(JSContext*, uint32_t index) {
+DOMRect* DOMRectList::item(Cx*, uint32_t index) {
     return index < m_items.size() ? static_cast<DOMRect*>(payloadOfKnown(m_items[index].value)) : nullptr;
 }
 
-JSValue DOMRectList::indexedValue(JSContext* ctx, uint32_t index) {
-    return index < m_items.size() ? JS_DupValue(ctx, m_items[index].value) : JS_UNDEFINED;
+JSValue DOMRectList::indexedValue(Cx* ctx, uint32_t index) {
+    return index < m_items.size() ? JS_DupValue(wr::qjs::raw(ctx), m_items[index].value) : JS_UNDEFINED;
 }
 
 void DOMRectList::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
@@ -233,13 +234,13 @@ void DOMRectList::dispose(JSRuntime* rt) {
 // MARK: Element
 
 // getClientRects and getBoundingClientRect report where the boxes are drawn: transformed (RenderTree::visualRects).
-Ref<DOMRectList> Element::getClientRects(JSContext* ctx) {
+Ref<DOMRectList> Element::getClientRects(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Rects));
     return DOMRectList::make(ctx, render ? render->visualRects(*this, render->clientRects(*this))
                                          : std::vector<RenderBox>());
 }
 
-Ref<DOMRect> Element::getBoundingClientRect(JSContext* ctx) {
+Ref<DOMRect> Element::getBoundingClientRect(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Rect));
     RenderBox box;
     if (!render || !unionOfRects(render->visualRects(*this, render->clientRects(*this)), box)) {
@@ -248,19 +249,19 @@ Ref<DOMRect> Element::getBoundingClientRect(JSContext* ctx) {
     return DOMRectReadOnly::make(ctx, box);
 }
 
-int32_t Element::clientTop(JSContext* ctx) {
+int32_t Element::clientTop(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Box));
     std::optional<RenderTree::BoxMetrics> metrics = render ? render->boxMetrics(*this) : std::nullopt;
     return metrics && !metrics->inlineLevel ? rounded(metrics->borderTop) : 0;
 }
 
-int32_t Element::clientLeft(JSContext* ctx) {
+int32_t Element::clientLeft(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Box));
     std::optional<RenderTree::BoxMetrics> metrics = render ? render->boxMetrics(*this) : std::nullopt;
     return metrics && !metrics->inlineLevel ? rounded(metrics->borderLeft) : 0;
 }
 
-int32_t Element::clientWidth(JSContext* ctx) {
+int32_t Element::clientWidth(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Box));
     if (!render) {
         return 0;
@@ -272,7 +273,7 @@ int32_t Element::clientWidth(JSContext* ctx) {
     return box ? rounded(box->width) : 0;
 }
 
-int32_t Element::clientHeight(JSContext* ctx) {
+int32_t Element::clientHeight(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Box));
     if (!render) {
         return 0;
@@ -284,7 +285,7 @@ int32_t Element::clientHeight(JSContext* ctx) {
     return box ? rounded(box->height) : 0;
 }
 
-int32_t Element::scrollWidth(JSContext* ctx) {
+int32_t Element::scrollWidth(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Box));
     if (!render) {
         return 0;
@@ -299,7 +300,7 @@ int32_t Element::scrollWidth(JSContext* ctx) {
     return rounded(scrollExtent(ctx, *render, *this, *box).width);
 }
 
-int32_t Element::scrollHeight(JSContext* ctx) {
+int32_t Element::scrollHeight(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Box));
     if (!render) {
         return 0;
@@ -316,12 +317,12 @@ int32_t Element::scrollHeight(JSContext* ctx) {
 
 // MARK: HTMLElement
 
-Element* HTMLElement::offsetParent(JSContext* ctx) {
+Element* HTMLElement::offsetParent(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Box));
     return render ? offsetParentOf(ctx, *render, *this) : nullptr;
 }
 
-int32_t HTMLElement::offsetTop(JSContext* ctx) {
+int32_t HTMLElement::offsetTop(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Box));
     std::optional<RenderBox> box = render ? borderBoxOf(*render, *this) : std::nullopt;
     if (!box) {
@@ -340,7 +341,7 @@ int32_t HTMLElement::offsetTop(JSContext* ctx) {
     return rounded(box->y - parentBox->y - parentMetrics->borderTop);
 }
 
-int32_t HTMLElement::offsetLeft(JSContext* ctx) {
+int32_t HTMLElement::offsetLeft(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Box));
     std::optional<RenderBox> box = render ? borderBoxOf(*render, *this) : std::nullopt;
     if (!box) {
@@ -359,7 +360,7 @@ int32_t HTMLElement::offsetLeft(JSContext* ctx) {
     return rounded(box->x - parentBox->x - parentMetrics->borderLeft);
 }
 
-std::optional<RenderedContentSize> renderedContentSize(JSContext* ctx, const Element& element) {
+std::optional<RenderedContentSize> renderedContentSize(Cx* ctx, const Element& element) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, element, QueryKind::Box));
     if (!render) {
         return std::nullopt;
@@ -378,13 +379,13 @@ std::optional<RenderedContentSize> renderedContentSize(JSContext* ctx, const Ele
     return RenderedContentSize{std::max(0.0, width), std::max(0.0, height), metrics->autoWidth, metrics->autoHeight};
 }
 
-int32_t HTMLElement::offsetWidth(JSContext* ctx) {
+int32_t HTMLElement::offsetWidth(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Box));
     std::optional<RenderBox> box = render ? borderBoxOf(*render, *this) : std::nullopt;
     return box ? rounded(box->width) : 0;
 }
 
-int32_t HTMLElement::offsetHeight(JSContext* ctx) {
+int32_t HTMLElement::offsetHeight(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, elementQuery(ctx, *this, QueryKind::Box));
     std::optional<RenderBox> box = render ? borderBoxOf(*render, *this) : std::nullopt;
     return box ? rounded(box->height) : 0;
@@ -392,7 +393,7 @@ int32_t HTMLElement::offsetHeight(JSContext* ctx) {
 
 // MARK: Document, Window
 
-Element* Document::elementFromPoint(JSContext* ctx, double x, double y) {
+Element* Document::elementFromPoint(Cx* ctx, double x, double y) {
     DOMState* state = DOMState::find(ctx);
     if (!state || !state->hasDocument() || &state->document() != this) {
         return nullptr;
@@ -406,17 +407,17 @@ Element* Document::elementFromPoint(JSContext* ctx, double x, double y) {
     return node && node->isElement() ? static_cast<Element*>(node) : nullptr;
 }
 
-int32_t Window::innerWidth(JSContext* ctx) {
+int32_t Window::innerWidth(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, std::nullopt);
     return render ? rounded(render->layoutWidth()) : 0;
 }
 
-int32_t Window::innerHeight(JSContext* ctx) {
+int32_t Window::innerHeight(Cx* ctx) {
     RenderTree* render = layoutForQuery(ctx, std::nullopt);
     return render ? rounded(render->documentHeight()) : 0;
 }
 
-double Window::devicePixelRatio(JSContext* ctx) {
+double Window::devicePixelRatio(Cx* ctx) {
     HostState* host = HostState::find(ctx);
     RenderTree* render = host ? host->render() : nullptr;
     return render ? render->options().pixelSnapScale : 1.0;

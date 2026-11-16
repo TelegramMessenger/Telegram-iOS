@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Parser.h"
 
 #include <algorithm>
@@ -48,7 +49,7 @@ std::string nameFromSource(const char* data, size_t length) {
 class Builder {
 public:
     /// `inTemplateContents`: the nodes go into a template's contents, which are not connected.
-    Builder(JSContext* ctx, Document& document, const ParseLimits& limits, bool fragment, bool inTemplateContents = false)
+    Builder(Cx* ctx, Document& document, const ParseLimits& limits, bool fragment, bool inTemplateContents = false)
         : m_ctx(ctx), m_document(document), m_limits(limits), m_fragment(fragment), m_inTemplateContents(inTemplateContents) {}
 
     /// Appends `children` to `parent`; `depth` is the depth of the children (the document's children are at 1).
@@ -181,7 +182,7 @@ private:
         return Ref<Node>(std::move(element));
     }
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     Document& m_document;
     const ParseLimits& m_limits;
     bool m_fragment;
@@ -203,7 +204,7 @@ size_t longestGumboTagName() {
 /// gumbo's tag for an element's local name. Only an ASCII name no longer than gumbo's longest can be one of its tags,
 /// so any other is unknown without being read past that length: a local name can be megabytes long (Task 18, fix
 /// round 1).
-GumboTag tagOfLocalName(JSContext* ctx, JSAtom localName) {
+GumboTag tagOfLocalName(Cx* ctx, JSAtom localName) {
     String name = String::fromAtom(ctx, localName);
     JSStringView v = name.view();
     char ascii[32];
@@ -220,7 +221,7 @@ GumboTag tagOfLocalName(JSContext* ctx, JSAtom localName) {
     return gumbo_tagn_enum(ascii, v.length);
 }
 
-GumboTag contextTag(JSContext* ctx, Element& context) {
+GumboTag contextTag(Cx* ctx, Element& context) {
     GumboTag tag = tagOfLocalName(ctx, context.localNameAtom());
     if (tag == GUMBO_TAG_UNKNOWN) {
         // An unknown HTML element parses its content like a <div>; foreign content like its namespace's root.
@@ -303,7 +304,7 @@ TransientHeapTerms transientHeapTerms(const ParseLimits& limits, size_t decodedI
     return terms;
 }
 
-ParseOutcome parseDocumentInto(JSContext* ctx, Document& document, std::string_view html, const ParseLimits& limits) {
+ParseOutcome parseDocumentInto(Cx* ctx, Document& document, std::string_view html, const ParseLimits& limits) {
     GumboOptions options = optionsFor(limits);
     GumboOutput* output = gumbo_parse_with_options(&options, html.data(), html.size());
     GumboOutputGuard guard(options, output);
@@ -331,7 +332,7 @@ ParseOutcome parseDocumentInto(JSContext* ctx, Document& document, std::string_v
     return ParseOutcome{output->stopped_at_node_limit, output->stopped_at_attribute_limit};
 }
 
-Ref<DocumentFragment> parseFragment(JSContext* ctx, Element& context, std::string_view html, const ParseLimits& limits) {
+Ref<DocumentFragment> parseFragment(Cx* ctx, Element& context, std::string_view html, const ParseLimits& limits) {
     GumboOptions options = optionsFor(limits);
     options.fragment_context = contextTag(ctx, context);
     options.fragment_namespace = context.ns() == Namespace::SVG ? GUMBO_NAMESPACE_SVG : context.ns() == Namespace::MathML ? GUMBO_NAMESPACE_MATHML : GUMBO_NAMESPACE_HTML;

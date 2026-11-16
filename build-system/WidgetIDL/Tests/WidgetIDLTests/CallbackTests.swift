@@ -42,7 +42,7 @@ final class CallbackTests: XCTestCase {
 
     func testUnionsTryACallableBeforeAString() throws {
         let out = try emit("callback Fn = any (); interface S { undefined f((DOMString or Fn) handler); };")
-        let callable = try XCTUnwrap(out.source.range(of: "if (JS_IsFunction(ctx, v)) return std::variant<wr::String, wr::Callback>(wr::Callback(wr::Value::dup(ctx, v)));"), out.source)
+        let callable = try XCTUnwrap(out.source.range(of: "if (JS_IsFunction(wr::qjs::raw(ctx), v)) return std::variant<wr::String, wr::Callback>(wr::Callback(wr::Value::dup(ctx, v)));"), out.source)
         let string = try XCTUnwrap(out.source.range(of: "return std::variant<wr::String, wr::Callback>(wr::Converter<wr::String>::from(ctx, v, info));"), out.source)
         XCTAssertTrue(callable.lowerBound < string.lowerBound)
     }

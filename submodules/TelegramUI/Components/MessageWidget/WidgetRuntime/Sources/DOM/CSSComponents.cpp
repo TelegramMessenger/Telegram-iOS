@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/CSSComponents.h"
 
 #include <algorithm>
@@ -81,7 +82,7 @@ BlockShape blockShape(const litehtml::css_token_vector& tokens) {
     return shape;
 }
 
-std::optional<litehtml::css_token_vector> componentValues(JSContext* ctx, const String& text) {
+std::optional<litehtml::css_token_vector> componentValues(Cx* ctx, const String& text) {
     if (text.length() > kMaxSelectorUnits) {
         return std::nullopt;
     }

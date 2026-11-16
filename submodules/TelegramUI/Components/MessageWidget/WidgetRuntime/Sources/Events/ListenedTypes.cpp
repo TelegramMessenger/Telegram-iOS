@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Events/ListenedTypes.h"
 
 #include <new>
@@ -13,11 +14,11 @@ namespace {
 
 /// The UTF-8 text of `type`. An atom's string is made without running script, so a failure can only be a stop (out of
 /// memory, QuickJS's or the C++ string's): Aborted, after the runtime latched it.
-std::string textOf(JSContext* ctx, JSAtom type) {
+std::string textOf(Cx* ctx, JSAtom type) {
     try {
         return String::fromAtom(ctx, type).utf8();
     } catch (const Thrown&) {
-        Value failure = Value::adopt(ctx, JS_GetException(ctx));
+        Value failure = Value::adopt(ctx, JS_GetException(wr::qjs::raw(ctx)));
         throwIfFatal(ctx, failure.get());
         Runtime::from(ctx).stop(StopReason::Internal);
         throw Aborted{};
@@ -38,27 +39,27 @@ ListenedTypes::~ListenedTypes() {
     }
 }
 
-void ListenedTypes::note(JSContext* ctx, JSAtom type) {
+void ListenedTypes::note(Cx* ctx, JSAtom type) {
     if (m_set.count(type)) {
         return;
     }
-    JSAtom held = JS_DupAtom(ctx, type);
+    JSAtom held = JS_DupAtom(wr::qjs::raw(ctx), type);
     try {
         m_order.push_back(held);
     } catch (...) {
-        JS_FreeAtom(ctx, held);
+        JS_FreeAtom(wr::qjs::raw(ctx), held);
         throw;
     }
     try {
         m_set.insert(type);
     } catch (...) {
         m_order.pop_back();
-        JS_FreeAtom(ctx, held);
+        JS_FreeAtom(wr::qjs::raw(ctx), held);
         throw;
     }
 }
 
-std::vector<std::string> ListenedTypes::takeIfChanged(JSContext* ctx) {
+std::vector<std::string> ListenedTypes::takeIfChanged(Cx* ctx) {
     std::vector<std::string> out;
     if (!this->changed()) {
         return out;

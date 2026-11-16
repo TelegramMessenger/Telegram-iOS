@@ -2,6 +2,7 @@
 // WHATWG one): enough for about:srcdoc and the WPT runner's http: URLs.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <string>
 #include <string_view>
 
@@ -29,19 +30,19 @@ URLParts splitURL(std::string_view url);
 class Location : public PlatformObject {
 public:
     Location() = default;
-    String href(JSContext* ctx);
-    String origin(JSContext* ctx);
-    String protocol(JSContext* ctx);
-    String host(JSContext* ctx);
-    String hostname(JSContext* ctx);
-    String port(JSContext* ctx);
-    String pathname(JSContext* ctx);
-    String search(JSContext* ctx);
-    String hash(JSContext* ctx);
+    String href(Cx* ctx);
+    String origin(Cx* ctx);
+    String protocol(Cx* ctx);
+    String host(Cx* ctx);
+    String hostname(Cx* ctx);
+    String port(Cx* ctx);
+    String pathname(Cx* ctx);
+    String search(Cx* ctx);
+    String hash(Cx* ctx);
 
 private:
     /// The document's URL, split.
-    URLParts parts(JSContext* ctx);
+    URLParts parts(Cx* ctx);
 };
 
 } // namespace wr

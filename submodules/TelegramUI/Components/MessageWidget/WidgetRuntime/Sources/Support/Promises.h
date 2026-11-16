@@ -4,6 +4,7 @@
 // making the exception can run the widget's Error.prepareStackTrace. A slot whose settling is queued counts as settled.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "quickjs.h"
 #include "Sources/Support/Values.h"
 
@@ -29,15 +30,15 @@ struct PromiseSlot {
 };
 
 /// A new pending promise in `slot`, marked handled when `handled` (a rejection is then never reported).
-void makePending(JSContext* ctx, PromiseSlot& slot, bool handled);
+void makePending(Cx* ctx, PromiseSlot& slot, bool handled);
 /// A new promise in `slot`, resolved with `value` now (resolveNow).
-void makeResolved(JSContext* ctx, PromiseSlot& slot, JSValueConst value);
+void makeResolved(Cx* ctx, PromiseSlot& slot, JSValueConst value);
 /// Resolves the slot with `value` now, where a standard resolves synchronously at the end of an algorithm (Web
 /// Animations' finish notification steps): reading `value`'s `then` can run script, so the caller does nothing after
 /// it that depends on its own state. The slot is marked settled first; nothing when it already is.
-void resolveNow(JSContext* ctx, PromiseSlot& slot, JSValueConst value);
+void resolveNow(Cx* ctx, PromiseSlot& slot, JSValueConst value);
 /// Queues the slot's rejection with a new DOMException `name` / `message` (made in the job, where its construction may
 /// run the widget's Error.prepareStackTrace); the promise is marked handled now. Nothing when it is already settled.
-void queueRejectWithDOMException(JSContext* ctx, PromiseSlot& slot, const char* name, const char* message);
+void queueRejectWithDOMException(Cx* ctx, PromiseSlot& slot, const char* name, const char* message);
 
 } // namespace wr

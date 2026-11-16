@@ -7,6 +7,7 @@
 // the run until it is removed. A .dat that gives no case, or a total other than 1,792 cases in 57 files, fails it too.
 //
 // Usage: WidgetRuntimeBuilderHtml5libTests <expected-failures.txt> <file.dat>...
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <memory>
 #include <string>
 
@@ -18,7 +19,7 @@
 namespace {
 
 /// Our DOM's tree of the case, or "THREW" when the parse threw.
-std::string ourTree(JSContext* ctx, const gumbo_test::Case& c) {
+std::string ourTree(wr::Cx* ctx, const gumbo_test::Case& c) {
     try {
         wr::Ref<wr::Document> document = wr::Document::createHTML(ctx);
         if (c.fragmentContext.empty()) {
@@ -32,7 +33,7 @@ std::string ourTree(JSContext* ctx, const gumbo_test::Case& c) {
         wr::Ref<wr::DocumentFragment> fragment = wr::parseFragment(ctx, *element, c.data);
         return wr_test::html5libDumpChildren(ctx, *fragment);
     } catch (...) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(wr::qjs::raw(ctx), JS_GetException(wr::qjs::raw(ctx)));
         return "THREW\n";
     }
 }
@@ -41,7 +42,7 @@ std::string ourTree(JSContext* ctx, const gumbo_test::Case& c) {
 
 int main(int argc, char** argv) {
     std::unique_ptr<wr::Runtime> runtime = wr::Runtime::create({.interfaces = &wr::idl::kTable});
-    JSContext* ctx = runtime->context();
+    wr::Cx* ctx = runtime->context();
     // Before the first parse: the element factory and the Builder read the DOM state's names.
     wr::installDOM(ctx, wr::Document::createHTML(ctx));
     int parsed = 0;

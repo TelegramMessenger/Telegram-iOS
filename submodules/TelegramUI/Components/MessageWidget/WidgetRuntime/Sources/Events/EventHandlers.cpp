@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Events/EventHandlers.h"
 
 #include <optional>
@@ -14,7 +15,7 @@
 
 namespace wr {
 
-EventHandlerEntry* EventHandlerMap::find(JSContext* ctx, JSAtom type) {
+EventHandlerEntry* EventHandlerMap::find(Cx* ctx, JSAtom type) {
     for (EventHandlerEntry& entry : m_entries) {
         if (entry.type.atom == type) {
             return &entry;
@@ -23,14 +24,14 @@ EventHandlerEntry* EventHandlerMap::find(JSContext* ctx, JSAtom type) {
     return nullptr;
 }
 
-EventHandlerEntry& EventHandlerMap::findOrAdd(JSContext* ctx, JSAtom type) {
+EventHandlerEntry& EventHandlerMap::findOrAdd(Cx* ctx, JSAtom type) {
     if (EventHandlerEntry* entry = this->find(ctx, type)) {
         return *entry;
     }
     // The entry first: growing the list can fail at the memory limit, and then nothing is held yet.
     m_entries.emplace_back();
     EventHandlerEntry& entry = m_entries.back();
-    entry.type.atom = JS_DupAtom(ctx, type);
+    entry.type.atom = JS_DupAtom(wr::qjs::raw(ctx), type);
     return entry;
 }
 
@@ -55,12 +56,12 @@ void EventHandlerMap::dispose(JSRuntime* rt) {
 namespace {
 
 // The host state's answers, which a runtime without one (DOM-only: no Window) does not have (Ruling R4).
-JSAtom errorAtom(JSContext* ctx) {
+JSAtom errorAtom(Cx* ctx) {
     HostState* host = HostState::find(ctx);
     return host ? host->eventHandlerAttributes().errorType() : JS_ATOM_NULL;
 }
 
-bool isWindow(JSContext* ctx, const EventTarget& target) {
+bool isWindow(Cx* ctx, const EventTarget& target) {
     HostState* host = HostState::find(ctx);
     return host && &target == static_cast<const EventTarget*>(&host->window());
 }
@@ -71,7 +72,7 @@ void clearValue(JSRuntime* rt, EventHandlerEntry& entry) {
     entry.scopeElement.clear(rt);
 }
 
-Value nullValue(JSContext* ctx) {
+Value nullValue(Cx* ctx) {
     return Value::adopt(ctx, JS_NULL);
 }
 
@@ -86,12 +87,12 @@ bool holdsBody(const EventHandlerEntry* entry, JSValueConst body) {
 /// exception through the fatal check (a stop throws Aborted there) and the cleanup after it when it is the outermost.
 /// The one place compiling a body enters JS other than through callFunction, so it opens its own ScriptBoundary: a body
 /// that closes the function early runs its code at native depth 0, as any script does, not inside the getter's frame.
-CallResult evaluateFactory(JSContext* ctx, const std::string& source, const std::string& filename) {
+CallResult evaluateFactory(Cx* ctx, const std::string& source, const std::string& filename) {
     Runtime& runtime = Runtime::from(ctx);
     Runtime::ScriptBoundary boundary(runtime);
     runtime.throwIfStopped();
     runtime.enterScript();
-    return runtime.leaveScript(ctx, JS_Eval(ctx, source.c_str(), source.size(), filename.c_str(), JS_EVAL_TYPE_GLOBAL));
+    return runtime.leaveScript(ctx, JS_Eval(wr::qjs::raw(ctx), source.c_str(), source.size(), filename.c_str(), JS_EVAL_TYPE_GLOBAL));
 }
 
 /// HTML "getting the current value of the event handler", step 1: compiles `entry`'s uncompiled body (the entry is
@@ -106,8 +107,8 @@ CallResult evaluateFactory(JSContext* ctx, const std::string& source, const std:
 ///   exception passes the fatal check before it is reported, so a stop inside them stays a stop (Aborted).
 /// - On a failure the value becomes null (the handler stays activated), then the error is reported, once: the next
 ///   read finds null.
-Value compile(JSContext* ctx, EventTarget& owner, JSAtom type, const EventHandlerEntry& entry) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+Value compile(Cx* ctx, EventTarget& owner, JSAtom type, const EventHandlerEntry& entry) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     // Counted for the whole compilation: script that runs while it compiles cannot free what is read after it.
     Value ownerObject = Value::dup(ctx, owner.object());
     Value bodyValue = Value::dup(ctx, entry.value.value);
@@ -147,10 +148,10 @@ Value compile(JSContext* ctx, EventTarget& owner, JSAtom type, const EventHandle
         // callFunction ran the fatal check.
         return fail(std::move(made.value));
     }
-    if (!JS_IsFunction(ctx, made.value.get())) {
+    if (!JS_IsFunction(wr::qjs::raw(ctx), made.value.get())) {
         // What HTML's parse of such a body would have reported.
-        JS_ThrowSyntaxError(ctx, "The event handler's body is not a function body.");
-        Value error = Value::adopt(ctx, JS_GetException(ctx));
+        JS_ThrowSyntaxError(wr::qjs::raw(ctx), "The event handler's body is not a function body.");
+        Value error = Value::adopt(ctx, JS_GetException(wr::qjs::raw(ctx)));
         throwIfFatal(ctx, error.get());
         return fail(std::move(error));
     }
@@ -167,7 +168,7 @@ Value compile(JSContext* ctx, EventTarget& owner, JSAtom type, const EventHandle
 }
 
 /// The current value: null, the callback object, or a just-compiled body.
-Value currentValue(JSContext* ctx, EventTarget& owner, JSAtom type) {
+Value currentValue(Cx* ctx, EventTarget& owner, JSAtom type) {
     EventHandlerMap* map = owner.eventHandlers();
     EventHandlerEntry* entry = map ? map->find(ctx, type) : nullptr;
     if (!entry || entry->value.isUndefined()) {
@@ -181,7 +182,7 @@ Value currentValue(JSContext* ctx, EventTarget& owner, JSAtom type) {
 
 /// HTML's event handler processing algorithm, as the listener's callback: `this` is the event's current target (the
 /// handler's owner, where the listener is), the one argument the event, the one datum the handler's type.
-JSValue processEventHandler(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
+JSValue processEventHandler(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic, JSValueConst* data) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         auto* target = unwrap<EventTarget>(ctx, thisVal, idl::kEventTarget);
         auto* event = argc > 0 ? unwrap<Event>(ctx, argv[0], idl::kEvent) : nullptr;
@@ -191,13 +192,13 @@ JSValue processEventHandler(JSContext* ctx, JSValueConst thisVal, int argc, JSVa
         // Held for the whole call: script the handler (or compiling it) runs cannot free them.
         Value targetObject = Value::dup(ctx, thisVal);
         Value eventObject = Value::dup(ctx, argv[0]);
-        Atom type = Atom::adopt(ctx, JS_ValueToAtom(ctx, data[0]));
+        Atom type = Atom::adopt(ctx, JS_ValueToAtom(wr::qjs::raw(ctx), data[0]));
         if (type.get() == JS_ATOM_NULL) {
             throw Thrown{};
         }
         Value callback = currentValue(ctx, *target, type.get());
         // A non-callable object from [LegacyTreatNonObjectAsNull]: invoking it returns undefined (WebIDL).
-        if (!JS_IsObject(callback.get()) || !JS_IsFunction(ctx, callback.get())) {
+        if (!JS_IsObject(callback.get()) || !JS_IsFunction(wr::qjs::raw(ctx), callback.get())) {
             return JS_UNDEFINED;
         }
         // "special error event handling": an ErrorEvent whose type is error, at the window.
@@ -219,11 +220,11 @@ JSValue processEventHandler(JSContext* ctx, JSValueConst thisVal, int argc, JSVa
         }
         if (result.status == CallStatus::Threw) {
             // "rethrow": the listener's invocation reports it.
-            return JS_Throw(ctx, result.value.release());
+            return JS_Throw(wr::qjs::raw(ctx), result.value.release());
         }
         // The window's onerror cancels with true, every other handler with false.
         JSValueConst returned = result.value.get();
-        if (JS_IsBool(returned) && (JS_ToBool(ctx, returned) == 1) == special) {
+        if (JS_IsBool(returned) && (JS_ToBool(wr::qjs::raw(ctx), returned) == 1) == special) {
             event->preventDefault(ctx);
         }
         return JS_UNDEFINED;
@@ -234,22 +235,22 @@ JSValue processEventHandler(JSContext* ctx, JSValueConst thisVal, int argc, JSVa
 /// records it, so a failure on the way (out of memory) leaves the handler not activated, for the next value to
 /// activate: never a listener in the list the entry does not know, nor a recorded one that is not there. Adding a
 /// listener runs no script, so `entry` stays valid.
-void activate(JSContext* ctx, EventTarget& owner, EventHandlerEntry& entry) {
+void activate(Cx* ctx, EventTarget& owner, EventHandlerEntry& entry) {
     if (!entry.listener.isUndefined()) {
         return;
     }
-    Value name = Value::adopt(ctx, checked(ctx, JS_AtomToString(ctx, entry.type.atom)));
+    Value name = Value::adopt(ctx, checked(ctx, JS_AtomToString(wr::qjs::raw(ctx), entry.type.atom)));
     JSValueConst data[1] = {name.get()};
-    Value fn = Value::adopt(ctx, checked(ctx, JS_NewCFunctionData(ctx, &processEventHandler, 1, 0, 1, data)));
+    Value fn = Value::adopt(ctx, checked(ctx, JS_NewCFunctionData(wr::qjs::raw(ctx), &processEventHandler, 1, 0, 1, data)));
     // DOM "add an event listener" (what addEventListener does, without its string conversions): the type is noted in
     // ListenedTypes, so an inline handler registers interest.
     owner.addListener(ctx, entry.type.atom, fn.get(), false, std::nullopt, false);
-    entry.listener.set(JS_GetRuntime(ctx), fn.release());
+    entry.listener.set(JS_GetRuntime(wr::qjs::raw(ctx)), fn.release());
 }
 
 } // namespace
 
-EventTarget* eventHandlerOwner(JSContext* ctx, EventTarget& target, JSAtom type) {
+EventTarget* eventHandlerOwner(Cx* ctx, EventTarget& target, JSAtom type) {
     auto* element = unwrap<Element>(ctx, target.object(), idl::kElement);
     if (!element) {
         return &target;
@@ -270,12 +271,12 @@ EventTarget* eventHandlerOwner(JSContext* ctx, EventTarget& target, JSAtom type)
     return &host->window();
 }
 
-JSValue getEventHandler(JSContext* ctx, EventTarget& target, JSAtom type) {
+JSValue getEventHandler(Cx* ctx, EventTarget& target, JSAtom type) {
     EventTarget* owner = eventHandlerOwner(ctx, target, type);
     return owner ? currentValue(ctx, *owner, type).release() : JS_NULL;
 }
 
-void setEventHandler(JSContext* ctx, EventTarget& target, JSAtom type, JSValueConst value) {
+void setEventHandler(Cx* ctx, EventTarget& target, JSAtom type, JSValueConst value) {
     EventTarget* owner = eventHandlerOwner(ctx, target, type);
     if (!owner) {
         return;
@@ -284,16 +285,16 @@ void setEventHandler(JSContext* ctx, EventTarget& target, JSAtom type, JSValueCo
         clearEventHandler(ctx, *owner, type);
         return;
     }
-    JSRuntime* rt = JS_GetRuntime(ctx);
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     EventHandlerEntry& entry = owner->ensureEventHandlers(ctx).findOrAdd(ctx, type);
-    entry.value.set(rt, JS_DupValue(ctx, value));
+    entry.value.set(rt, JS_DupValue(wr::qjs::raw(ctx), value));
     entry.uncompiled = false;
     entry.scopeElement.clear(rt);
     activate(ctx, *owner, entry);
 }
 
-void setEventHandlerBody(JSContext* ctx, EventTarget& owner, JSAtom type, const String& body, Element& scopeElement) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+void setEventHandlerBody(Cx* ctx, EventTarget& owner, JSAtom type, const String& body, Element& scopeElement) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     EventHandlerEntry& entry = owner.ensureEventHandlers(ctx).findOrAdd(ctx, type);
     entry.value.set(rt, body.toJS(ctx));
     entry.uncompiled = true;
@@ -302,13 +303,13 @@ void setEventHandlerBody(JSContext* ctx, EventTarget& owner, JSAtom type, const 
     activate(ctx, owner, entry);
 }
 
-void clearEventHandler(JSContext* ctx, EventTarget& owner, JSAtom type) {
+void clearEventHandler(Cx* ctx, EventTarget& owner, JSAtom type) {
     EventHandlerMap* map = owner.eventHandlers();
     EventHandlerEntry* entry = map ? map->find(ctx, type) : nullptr;
     if (!entry) {
         return;
     }
-    JSRuntime* rt = JS_GetRuntime(ctx);
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     clearValue(rt, *entry);
     if (entry->listener.isUndefined()) {
         return;

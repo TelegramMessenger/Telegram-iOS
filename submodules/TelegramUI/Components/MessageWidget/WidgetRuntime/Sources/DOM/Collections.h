@@ -4,6 +4,7 @@
 // looked; HTMLCollection has no named properties in M1a (M1a plan, ruling 3: namedItem is an ordinary method).
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <vector>
 
 #include "Sources/DOM/Element.h"
@@ -14,11 +15,11 @@ class Document;
 
 class NodeList : public PlatformObject {
 public:
-    virtual uint32_t length(JSContext* ctx) = 0;
-    virtual Node* item(JSContext* ctx, uint32_t index) = 0;
-    JSValue indexedValue(JSContext* ctx, uint32_t index) {
+    virtual uint32_t length(Cx* ctx) = 0;
+    virtual Node* item(Cx* ctx, uint32_t index) = 0;
+    JSValue indexedValue(Cx* ctx, uint32_t index) {
         Node* n = this->item(ctx, index);
-        return n ? JS_DupValue(ctx, n->object()) : JS_UNDEFINED;
+        return n ? JS_DupValue(wr::qjs::raw(ctx), n->object()) : JS_UNDEFINED;
     }
 };
 
@@ -37,7 +38,7 @@ public:
     /// is redone on the next read.
     Vector<Element*>& restart();
     /// The walk is complete: the elements are the answer for `document` at its version now.
-    void record(JSContext* ctx, Document& document);
+    void record(Cx* ctx, Document& document);
     void trace(JSRuntime* rt, JS_MarkFunc* mark) const { m_documentRef.mark(rt, mark); }
     void clear(JSRuntime* rt);
 
@@ -51,9 +52,9 @@ private:
 /// Node.childNodes: live, over the root's children.
 class ChildNodeList : public NodeList {
 public:
-    ChildNodeList(JSContext* ctx, Node& root) : m_root(&root) { m_rootRef.value = JS_DupValue(ctx, root.object()); }
-    uint32_t length(JSContext*) override { return uint32_t(m_root->childCount()); }
-    Node* item(JSContext*, uint32_t index) override { return index < m_root->childCount() ? m_root->childAt(index) : nullptr; }
+    ChildNodeList(Cx* ctx, Node& root) : m_root(&root) { m_rootRef.value = JS_DupValue(wr::qjs::raw(ctx), root.object()); }
+    uint32_t length(Cx*) override { return uint32_t(m_root->childCount()); }
+    Node* item(Cx*, uint32_t index) override { return index < m_root->childCount() ? m_root->childAt(index) : nullptr; }
     void trace(JSRuntime* rt, JS_MarkFunc* mark) const override { m_rootRef.mark(rt, mark); }
     void dispose(JSRuntime* rt) override { m_rootRef.clear(rt); }
 
@@ -65,10 +66,10 @@ private:
 /// A static list (querySelectorAll): it holds its nodes.
 class StaticNodeList : public NodeList {
 public:
-    explicit StaticNodeList(JSContext* ctx) : m_items(JSAllocator<Held>(JS_GetRuntime(ctx))) {}
-    static Ref<StaticNodeList> make(JSContext* ctx, const std::vector<Node*>& nodes);
-    uint32_t length(JSContext*) override { return uint32_t(m_items.size()); }
-    Node* item(JSContext*, uint32_t index) override { return index < m_items.size() ? static_cast<Node*>(payloadOfKnown(m_items[index].value)) : nullptr; }
+    explicit StaticNodeList(Cx* ctx) : m_items(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
+    static Ref<StaticNodeList> make(Cx* ctx, const std::vector<Node*>& nodes);
+    uint32_t length(Cx*) override { return uint32_t(m_items.size()); }
+    Node* item(Cx*, uint32_t index) override { return index < m_items.size() ? static_cast<Node*>(payloadOfKnown(m_items[index].value)) : nullptr; }
     void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
     void dispose(JSRuntime* rt) override;
 
@@ -79,14 +80,14 @@ private:
 /// Document.getElementsByName: live.
 class NameNodeList : public NodeList {
 public:
-    NameNodeList(JSContext* ctx, Document& document, const String& name);
-    uint32_t length(JSContext* ctx) override { return uint32_t(this->elements(ctx).size()); }
-    Node* item(JSContext* ctx, uint32_t index) override;
+    NameNodeList(Cx* ctx, Document& document, const String& name);
+    uint32_t length(Cx* ctx) override { return uint32_t(this->elements(ctx).size()); }
+    Node* item(Cx* ctx, uint32_t index) override;
     void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
     void dispose(JSRuntime* rt) override;
 
 private:
-    const Vector<Element*>& elements(JSContext* ctx);
+    const Vector<Element*>& elements(Cx* ctx);
     Node* m_root;
     Held m_rootRef;
     Held m_name;
@@ -96,26 +97,26 @@ private:
 class HTMLCollection : public PlatformObject {
 public:
     enum class Kind : uint8_t { Children, TagName, TagNameNS, ClassName };
-    HTMLCollection(JSContext* ctx, Node& root, Kind kind);
+    HTMLCollection(Cx* ctx, Node& root, Kind kind);
     /// Filters (set once, after construction).
-    void setQualifiedName(JSContext* ctx, const String& qualifiedName);
-    void setNamespaceAndLocalName(JSContext* ctx, const std::optional<String>& ns, const String& localName);
-    void setClassNames(JSContext* ctx, const String& classNames);
+    void setQualifiedName(Cx* ctx, const String& qualifiedName);
+    void setNamespaceAndLocalName(Cx* ctx, const std::optional<String>& ns, const String& localName);
+    void setClassNames(Cx* ctx, const String& classNames);
 
-    uint32_t length(JSContext* ctx) { return uint32_t(this->elements(ctx).size()); }
-    Element* item(JSContext* ctx, uint32_t index);
-    Element* namedItem(JSContext* ctx, String name);
-    JSValue indexedValue(JSContext* ctx, uint32_t index) {
+    uint32_t length(Cx* ctx) { return uint32_t(this->elements(ctx).size()); }
+    Element* item(Cx* ctx, uint32_t index);
+    Element* namedItem(Cx* ctx, String name);
+    JSValue indexedValue(Cx* ctx, uint32_t index) {
         Element* e = this->item(ctx, index);
-        return e ? JS_DupValue(ctx, e->object()) : JS_UNDEFINED;
+        return e ? JS_DupValue(wr::qjs::raw(ctx), e->object()) : JS_UNDEFINED;
     }
     void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
     void dispose(JSRuntime* rt) override;
 
 private:
-    const Vector<Element*>& elements(JSContext* ctx);
+    const Vector<Element*>& elements(Cx* ctx);
     /// Kind::ClassName reads its class names from m_classes in place.
-    bool matches(JSContext* ctx, Element& element) const;
+    bool matches(Cx* ctx, Element& element) const;
     Node* m_root;
     Held m_rootRef;
     Kind m_kind;
@@ -158,6 +159,6 @@ private:
 
 /// Whether `element`'s class attribute holds every class (ASCII case-insensitively in quirks mode). The value's tokens
 /// are compared in place, and `classes` is read in place from either source (no copy).
-bool elementHasClasses(JSContext* ctx, Element& element, ClassNameList classes, bool quirks);
+bool elementHasClasses(Cx* ctx, Element& element, ClassNameList classes, bool quirks);
 
 } // namespace wr

@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -106,7 +107,7 @@ WR_TEST(testTemplateContents) {
 
 WR_TEST(testScriptFlags) {
     DOMEnv env("<script>1</script>");
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     auto* head = document.documentElementNode()->firstChildNode();
     auto* script = static_cast<wr::HTMLScriptElement*>(head->firstChildNode());
@@ -121,7 +122,7 @@ WR_TEST(testScriptFlags) {
 // makes is already started wherever it goes.
 WR_TEST(testScriptsInTemplateContents) {
     DOMEnv env("<template><script>1</script></template><div></div>");
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     auto* head = document.documentElementNode()->firstChildNode();
     auto* t = static_cast<wr::HTMLTemplateElement*>(head->firstChildNode());
@@ -138,7 +139,7 @@ WR_TEST(testScriptsInTemplateContents) {
 // inert, alone or inside a cloned parent), and never "parser-inserted".
 WR_TEST(testScriptCloningKeepsAlreadyStarted) {
     DOMEnv env("<script>1</script><body><div></div>");
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     auto* head = document.documentElementNode()->firstChildNode();
     auto* parsed = static_cast<wr::HTMLScriptElement*>(head->firstChildNode());
@@ -172,7 +173,7 @@ WR_TEST(testAdjacentTextIsOneNode) {
     }
     {
         DOMEnv env("<div></div>");
-        JSContext* ctx = env.ctx();
+        wr::Cx* ctx = env.ctx();
         auto* body = wr::globalDocument(ctx).documentElementNode()->lastChildNode();
         wr::Ref<wr::DocumentFragment> fragment = wr::parseFragment(ctx, *static_cast<wr::Element*>(body), "<table>D<td>E</td>F</table>");
         CHECK(fragment->childCount() == 2 && fragment->firstChildNode()->type() == wr::NodeType::Text &&
@@ -182,7 +183,7 @@ WR_TEST(testAdjacentTextIsOneNode) {
 
 WR_TEST(testFragmentContexts) {
     DOMEnv env("<table></table><div></div>");
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& document = wr::globalDocument(ctx);
     auto* body = static_cast<wr::Element*>(document.documentElementNode()->lastChildNode());
     auto* table = static_cast<wr::Element*>(body->firstChildNode());
@@ -217,7 +218,7 @@ WR_TEST(testNodeLimitIsReported) {
         html += "<div><b a=" + std::to_string(i) + "></div>";
     }
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Ref<wr::Document> stopped = wr::Document::createHTML(ctx);
     CHECK(wr::parseDocumentInto(ctx, *stopped, html).stoppedAtNodeLimit);
     wr::Ref<wr::Document> whole = wr::Document::createHTML(ctx);
@@ -237,7 +238,7 @@ WR_TEST(testAttributeLimitIsReported) {
         html += ">";
     }
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Ref<wr::Document> stopped = wr::Document::createHTML(ctx);
     wr::ParseOutcome outcome = wr::parseDocumentInto(ctx, *stopped, html);
     CHECK(outcome.stoppedAtAttributeLimit && !outcome.stoppedAtNodeLimit);
@@ -255,7 +256,7 @@ WR_TEST(testAttributeByteLimitIsReported) {
         html += "<p>x</p>";
     }
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Ref<wr::Document> stopped = wr::Document::createHTML(ctx);
     wr::ParseOutcome outcome = wr::parseDocumentInto(ctx, *stopped, html);
     CHECK(outcome.stoppedAtAttributeLimit && !outcome.stoppedAtNodeLimit);
@@ -574,7 +575,7 @@ static bool nothingLeftAfter(DOMEnv& env, F&& action) {
 // count alone, so the last case pins that it releases its template contents owner.
 WR_TEST(testParsedTreesAreCollected) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     CHECK(nothingLeftAfter(env, [&] {
         wr::Ref<wr::Document> document = wr::Document::createHTML(ctx);
         wr::parseDocumentInto(ctx, *document, "<!DOCTYPE html><template><p>a<template><b c=d>b</b></template></p></template><svg><use xlink:href=#x /></svg><script>1</script>");
@@ -594,7 +595,7 @@ WR_TEST(testParsedTreesAreCollected) {
 
 static double secondsToParse(const std::string& html) {
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     double best = 1e9;
     for (int run = 0; run < 3; run++) {
         {
@@ -605,7 +606,7 @@ static double secondsToParse(const std::string& html) {
         }
         // A tree is a cycle (node to document and back), freed only by the collector: run it, or three
         // 100,000-node documents meet the test runtime's 64 MB limit.
-        JS_RunGC(JS_GetRuntime(ctx));
+        JS_RunGC(JS_GetRuntime(wr::qjs::raw(ctx)));
     }
     return best;
 }

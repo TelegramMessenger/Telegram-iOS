@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/ElementFactory.h"
 
 #include "Generated/Bindings.h"
@@ -8,7 +9,7 @@
 namespace wr {
 
 /// "valid custom element name" (HTML), loosely: a lowercase ASCII start and a hyphen.
-static bool looksLikeCustomElementName(JSContext* ctx, JSAtom name) {
+static bool looksLikeCustomElementName(Cx* ctx, JSAtom name) {
     String s = String::fromAtom(ctx, name);
     if (s.empty() || !(s.at(0) >= 'a' && s.at(0) <= 'z')) {
         return false;
@@ -20,7 +21,7 @@ static bool looksLikeCustomElementName(JSContext* ctx, JSAtom name) {
     return i < s.length();
 }
 
-Ref<Element> createElementNode(JSContext* ctx, Document& document, Namespace ns, JSAtom localName, JSAtom prefix, JSAtom otherNamespace) {
+Ref<Element> createElementNode(Cx* ctx, Document& document, Namespace ns, JSAtom localName, JSAtom prefix, JSAtom otherNamespace) {
     if (ns == Namespace::HTML) {
         DOMState& state = DOMState::of(ctx);
         int iface = state.htmlInterface(localName);

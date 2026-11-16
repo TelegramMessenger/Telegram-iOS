@@ -2,6 +2,7 @@
 // for (M1d). It never shrinks, as today's interest set does not: a type stays after its last listener is removed.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstddef>
 #include <functional>
 #include <string>
@@ -22,7 +23,7 @@ public:
 
     /// Records `type`. A type not seen before marks the set changed. Throws std::bad_alloc at the memory limit, with
     /// the set as it was.
-    void note(JSContext* ctx, JSAtom type);
+    void note(Cx* ctx, JSAtom type);
     bool contains(JSAtom type) const { return m_set.count(type) != 0; }
     /// Whether a type was noted since the last take.
     bool changed() const { return m_taken < m_order.size(); }
@@ -30,7 +31,7 @@ public:
     /// when nothing new was noted. The set only grows, so the host accumulates what it is given: its work over a run is
     /// proportional to the note() calls. Called by the host between steps. Throws Aborted when a type's text cannot be
     /// made (out of memory); nothing is taken then.
-    std::vector<std::string> takeIfChanged(JSContext* ctx);
+    std::vector<std::string> takeIfChanged(Cx* ctx);
 
 private:
     JSRuntime* m_rt;

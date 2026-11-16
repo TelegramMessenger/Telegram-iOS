@@ -2,6 +2,7 @@
 // ECMA-402 §16, §17, §13, §10). Each reads its options in ECMA-402's order and keeps the ones given; selecting,
 // formatting and comparing are the host's `plural`, `relative`, `list` and `compare` requests (Sources/Host/Intl.h),
 // made after every argument is converted. Locale-sensitive case mapping stays the system ICU's (u_strToUpper, public).
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -33,9 +34,9 @@ const char* const kPluralCategories[] = {"zero", "one", "two", "few", "many", "o
 const double kPluralSamples[] = {0, 1, 2, 3, 4, 5, 6, 7, 11, 12, 13, 21, 22, 23, 100, 101, 102, 103, 111, 1000000, 0.1, 0.5, 1.5};
 
 /// ECMA-402 GetOptionsObject: a null-prototype object for undefined, the object itself, else a TypeError.
-Value getOptionsObject(JSContext* ctx, JSValueConst options) {
+Value getOptionsObject(Cx* ctx, JSValueConst options) {
     if (JS_IsUndefined(options)) {
-        return Value::adopt(ctx, checked(ctx, JS_NewObjectProto(ctx, JS_NULL)));
+        return Value::adopt(ctx, checked(ctx, JS_NewObjectProto(wr::qjs::raw(ctx), JS_NULL)));
     }
     if (!JS_IsObject(options)) {
         throw TypeError{"Intl: the options are not an object."};
@@ -49,7 +50,7 @@ void requireNew(JSValueConst newTarget, const char* name) {
     }
 }
 
-JSClassID classOf(JSContext* ctx, IntlClass which) {
+JSClassID classOf(Cx* ctx, IntlClass which) {
     return intlState(ctx).classIds[size_t(which)];
 }
 
@@ -66,7 +67,7 @@ struct PluralRulesObject : IntlObjectBase {
     DigitOptions digits;
 };
 
-JSValue pluralRulesConstruct(JSContext* ctx, JSValueConst newTarget, int argc, JSValueConst* argv) {
+JSValue pluralRulesConstruct(JSContext* jsctx, JSValueConst newTarget, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         requireNew(newTarget, "PluralRules");
         const JSClassID id = classOf(ctx, IntlClass::PluralRules);
@@ -84,29 +85,29 @@ JSValue pluralRulesConstruct(JSContext* ctx, JSValueConst newTarget, int argc, J
 }
 
 /// The host's category for `n` with the options `opts`.
-std::string pluralCategory(JSContext* ctx, std::string_view locale, std::string_view opts, double n) {
+std::string pluralCategory(Cx* ctx, std::string_view locale, std::string_view opts, double n) {
     IntlRequest request(ctx, "plural");
     request.string("locale", locale).raw("opts", opts).number("value", n);
     std::string category = request.send();
     return category.empty() ? "other" : category;
 }
 
-JSValue pluralRulesSelect(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
+JSValue pluralRulesSelect(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const PluralRulesObject& pr = intlReceiver<PluralRulesObject>(ctx, thisVal, classOf(ctx, IntlClass::PluralRules),
                                                                        "Intl.PluralRules.prototype.select");
         double n = 0;
-        if (JS_ToFloat64(ctx, &n, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) {
+        if (JS_ToFloat64(wr::qjs::raw(ctx), &n, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) {
             throw Thrown{};
         }
         if (!std::isfinite(n)) {
-            return JS_NewString(ctx, "other");
+            return JS_NewString(wr::qjs::raw(ctx), "other");
         }
         return answerString(ctx, pluralCategory(ctx, pr.locale, optsOf(pr), n));
     });
 }
 
-JSValue pluralRulesResolvedOptions(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*) {
+JSValue pluralRulesResolvedOptions(JSContext* jsctx, JSValueConst thisVal, int, JSValueConst*) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const PluralRulesObject& pr = intlReceiver<PluralRulesObject>(ctx, thisVal, classOf(ctx, IntlClass::PluralRules),
                                                                        "Intl.PluralRules.prototype.resolvedOptions");
@@ -124,18 +125,18 @@ JSValue pluralRulesResolvedOptions(JSContext* ctx, JSValueConst thisVal, int, JS
                 present[i] = present[i] || category == kPluralCategories[i];
             }
         }
-        Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+        Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
         defineString(ctx, o.get(), "locale", pr.locale);
         defineString(ctx, o.get(), "type", optionAt(kPluralTypes, pr.type));
         defineDigitCounts(ctx, o.get(), pr.digits);
-        Value categories = Value::adopt(ctx, checked(ctx, JS_NewArray(ctx)));
+        Value categories = Value::adopt(ctx, checked(ctx, JS_NewArray(wr::qjs::raw(ctx))));
         uint32_t count = 0;
         for (size_t i = 0; i < present.size(); i++) {
             if (present[i]) {
-                check(ctx, JS_DefinePropertyValueUint32(ctx, categories.get(), count++, JS_NewString(ctx, kPluralCategories[i]), JS_PROP_C_W_E));
+                check(ctx, JS_DefinePropertyValueUint32(wr::qjs::raw(ctx), categories.get(), count++, JS_NewString(wr::qjs::raw(ctx), kPluralCategories[i]), JS_PROP_C_W_E));
             }
         }
-        check(ctx, JS_DefinePropertyValueStr(ctx, o.get(), "pluralCategories", categories.release(), JS_PROP_C_W_E));
+        check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), o.get(), "pluralCategories", categories.release(), JS_PROP_C_W_E));
         defineRoundingOptions(ctx, o.get(), pr.digits);
         return o.release();
     });
@@ -157,7 +158,7 @@ struct RelativeTimeFormatObject : IntlObjectBase {
     uint8_t numeric = 0;
 };
 
-JSValue relativeTimeConstruct(JSContext* ctx, JSValueConst newTarget, int argc, JSValueConst* argv) {
+JSValue relativeTimeConstruct(JSContext* jsctx, JSValueConst newTarget, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         requireNew(newTarget, "RelativeTimeFormat");
         const JSClassID id = classOf(ctx, IntlClass::RelativeTimeFormat);
@@ -189,12 +190,12 @@ void checkRelativeUnit(const String& unit) {
     throw RangeError{"Intl.RelativeTimeFormat: invalid unit."};
 }
 
-JSValue relativeTimeFormat(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
+JSValue relativeTimeFormat(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const RelativeTimeFormatObject& rtf = intlReceiver<RelativeTimeFormatObject>(
             ctx, thisVal, classOf(ctx, IntlClass::RelativeTimeFormat), "Intl.RelativeTimeFormat.prototype.format");
         double value = 0;
-        if (JS_ToFloat64(ctx, &value, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) {
+        if (JS_ToFloat64(wr::qjs::raw(ctx), &value, argc > 0 ? argv[0] : JS_UNDEFINED) < 0) {
             throw Thrown{};
         }
         const String unit = String::fromJS(ctx, argc > 1 ? argv[1] : JS_UNDEFINED);
@@ -208,11 +209,11 @@ JSValue relativeTimeFormat(JSContext* ctx, JSValueConst thisVal, int argc, JSVal
     });
 }
 
-JSValue relativeTimeResolvedOptions(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*) {
+JSValue relativeTimeResolvedOptions(JSContext* jsctx, JSValueConst thisVal, int, JSValueConst*) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const RelativeTimeFormatObject& rtf = intlReceiver<RelativeTimeFormatObject>(
             ctx, thisVal, classOf(ctx, IntlClass::RelativeTimeFormat), "Intl.RelativeTimeFormat.prototype.resolvedOptions");
-        Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+        Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
         defineString(ctx, o.get(), "locale", rtf.locale);
         defineString(ctx, o.get(), "style", optionAt(kWidths, rtf.style));
         defineString(ctx, o.get(), "numeric", optionAt(kNumerics, rtf.numeric));
@@ -238,20 +239,20 @@ struct ListFormatObject : IntlObjectBase {
 
 /// ECMA-402 IteratorClose with a throw completion: the iterator's return is called, and what it throws or returns is
 /// dropped (the pending error wins), unless the widget is stopping.
-void closeIterator(JSContext* ctx, JSValueConst iterator) {
+void closeIterator(Cx* ctx, JSValueConst iterator) {
     auto drop = [&]() {
         if (Runtime::from(ctx).stopReason() != StopReason::None) {
             throw Thrown{};
         }
-        JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(wr::qjs::raw(ctx), JS_GetException(wr::qjs::raw(ctx)));
     };
-    Value method = Value::adopt(ctx, JS_GetPropertyStr(ctx, iterator, "return"));
+    Value method = Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), iterator, "return"));
     if (JS_IsException(method.get())) {
         drop();
         return;
     }
-    if (JS_IsFunction(ctx, method.get())) {
-        Value result = Value::adopt(ctx, JS_Call(ctx, method.get(), iterator, 0, nullptr));
+    if (JS_IsFunction(wr::qjs::raw(ctx), method.get())) {
+        Value result = Value::adopt(ctx, JS_Call(wr::qjs::raw(ctx), method.get(), iterator, 0, nullptr));
         if (JS_IsException(result.get())) {
             drop();
         }
@@ -260,28 +261,28 @@ void closeIterator(JSContext* ctx, JSValueConst iterator) {
 
 /// The strings of `list` through its iterator (the well-known @@iterator), as a JSON array into `json`: at most
 /// kMaxListItems items and kMaxIntlString units in all. Throws TypeError and RangeError after closing the iterator.
-void readStringList(JSContext* ctx, JSValueConst list, JSText& json) {
+void readStringList(Cx* ctx, JSValueConst list, JSText& json) {
     const char* const what = "Intl.ListFormat.prototype.format";
-    Value method = Value::adopt(ctx, checked(ctx, JS_GetProperty(ctx, list, Runtime::from(ctx).iteratorSymbol())));
-    if (!JS_IsFunction(ctx, method.get())) {
+    Value method = Value::adopt(ctx, checked(ctx, JS_GetProperty(wr::qjs::raw(ctx), list, Runtime::from(ctx).iteratorSymbol())));
+    if (!JS_IsFunction(wr::qjs::raw(ctx), method.get())) {
         throw TypeError{std::string(what) + ": the list is not iterable."};
     }
-    Value iterator = Value::adopt(ctx, checked(ctx, JS_Call(ctx, method.get(), list, 0, nullptr)));
+    Value iterator = Value::adopt(ctx, checked(ctx, JS_Call(wr::qjs::raw(ctx), method.get(), list, 0, nullptr)));
     if (!JS_IsObject(iterator.get())) {
         throw TypeError{std::string(what) + ": the iterator is not an object."};
     }
-    Value next = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, iterator.get(), "next")));
+    Value next = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), iterator.get(), "next")));
     size_t items = 0, units = 0;
     for (;;) {
-        Value result = Value::adopt(ctx, checked(ctx, JS_Call(ctx, next.get(), iterator.get(), 0, nullptr)));
+        Value result = Value::adopt(ctx, checked(ctx, JS_Call(wr::qjs::raw(ctx), next.get(), iterator.get(), 0, nullptr)));
         if (!JS_IsObject(result.get())) {
             throw TypeError{std::string(what) + ": the iterator result is not an object."};
         }
-        Value done = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, result.get(), "done")));
-        if (JS_ToBool(ctx, done.get())) {
+        Value done = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), result.get(), "done")));
+        if (JS_ToBool(wr::qjs::raw(ctx), done.get())) {
             return;
         }
-        Value value = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, result.get(), "value")));
+        Value value = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), result.get(), "value")));
         if (!JS_IsString(value.get())) {
             closeIterator(ctx, iterator.get());
             throw TypeError{std::string(what) + ": an item is not a string."};
@@ -302,7 +303,7 @@ void readStringList(JSContext* ctx, JSValueConst list, JSText& json) {
     }
 }
 
-JSValue listConstruct(JSContext* ctx, JSValueConst newTarget, int argc, JSValueConst* argv) {
+JSValue listConstruct(JSContext* jsctx, JSValueConst newTarget, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         requireNew(newTarget, "ListFormat");
         const JSClassID id = classOf(ctx, IntlClass::ListFormat);
@@ -318,7 +319,7 @@ JSValue listConstruct(JSContext* ctx, JSValueConst newTarget, int argc, JSValueC
     });
 }
 
-JSValue listFormat(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
+JSValue listFormat(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const ListFormatObject& lf = intlReceiver<ListFormatObject>(ctx, thisVal, classOf(ctx, IntlClass::ListFormat),
                                                                      "Intl.ListFormat.prototype.format");
@@ -337,11 +338,11 @@ JSValue listFormat(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst*
     });
 }
 
-JSValue listResolvedOptions(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*) {
+JSValue listResolvedOptions(JSContext* jsctx, JSValueConst thisVal, int, JSValueConst*) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const ListFormatObject& lf = intlReceiver<ListFormatObject>(ctx, thisVal, classOf(ctx, IntlClass::ListFormat),
                                                                      "Intl.ListFormat.prototype.resolvedOptions");
-        Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+        Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
         defineString(ctx, o.get(), "locale", lf.locale);
         defineString(ctx, o.get(), "type", optionAt(kListTypes, lf.type));
         defineString(ctx, o.get(), "style", optionAt(kWidths, lf.style));
@@ -373,7 +374,7 @@ struct CollatorObject : IntlObjectBase {
 };
 
 /// ECMA-402 InitializeCollator, every option in its order: the object a constructor makes, or localeCompare's.
-CollatorObject initializeCollator(JSContext* ctx, JSValueConst locales, JSValueConst optionsValue) {
+CollatorObject initializeCollator(Cx* ctx, JSValueConst locales, JSValueConst optionsValue) {
     CollatorRecord r;
     GivenOptions given(ctx);
     const std::vector<std::string> requested = canonicalizeLocaleList(ctx, locales);
@@ -398,7 +399,7 @@ CollatorObject initializeCollator(JSContext* ctx, JSValueConst locales, JSValueC
 }
 
 /// ECMA-402 CompareStrings, after both operands are strings: the host's order, or the code units' when it gives none.
-int compareStrings(JSContext* ctx, const CollatorObject& collator, const String& x, const String& y) {
+int compareStrings(Cx* ctx, const CollatorObject& collator, const String& x, const String& y) {
     IntlRequest request(ctx, "compare");
     request.string("locale", collator.locale).raw("opts", optsOf(collator)).string("a", x).string("b", y);
     const std::string answer = request.send();
@@ -412,7 +413,7 @@ int compareStrings(JSContext* ctx, const CollatorObject& collator, const String&
     return a < b ? -1 : b < a ? 1 : 0;
 }
 
-JSValue collatorConstruct(JSContext* ctx, JSValueConst newTarget, int argc, JSValueConst* argv) {
+JSValue collatorConstruct(JSContext* jsctx, JSValueConst newTarget, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const JSClassID id = classOf(ctx, IntlClass::Collator);
         Value proto = prototypeFromConstructor(ctx, newTarget, id);
@@ -421,32 +422,32 @@ JSValue collatorConstruct(JSContext* ctx, JSValueConst newTarget, int argc, JSVa
     });
 }
 
-JSValue boundCompare(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
+JSValue boundCompare(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const CollatorObject& collator = intlReceiver<CollatorObject>(ctx, data[0], classOf(ctx, IntlClass::Collator), "compare");
         const String x = String::fromJS(ctx, argc > 0 ? argv[0] : JS_UNDEFINED);
         const String y = String::fromJS(ctx, argc > 1 ? argv[1] : JS_UNDEFINED);
-        return JS_NewInt32(ctx, compareStrings(ctx, collator, x, y));
+        return JS_NewInt32(wr::qjs::raw(ctx), compareStrings(ctx, collator, x, y));
     });
 }
 
-JSValue collatorGetCompare(JSContext* ctx, JSValueConst thisVal) {
+JSValue collatorGetCompare(JSContext* jsctx, JSValueConst thisVal) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         CollatorObject& collator = intlReceiver<CollatorObject>(ctx, thisVal, classOf(ctx, IntlClass::Collator),
                                                                 "Intl.Collator.prototype.compare");
         if (JS_IsUndefined(collator.bound)) {
             collator.bound = boundIntlFunction(ctx, boundCompare, 2, thisVal);
         }
-        return JS_DupValue(ctx, collator.bound);
+        return JS_DupValue(wr::qjs::raw(ctx), collator.bound);
     });
 }
 
-JSValue collatorResolvedOptions(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*) {
+JSValue collatorResolvedOptions(JSContext* jsctx, JSValueConst thisVal, int, JSValueConst*) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const CollatorObject& collator = intlReceiver<CollatorObject>(ctx, thisVal, classOf(ctx, IntlClass::Collator),
                                                                       "Intl.Collator.prototype.resolvedOptions");
         const CollatorRecord& r = collator.record;
-        Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+        Value o = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
         defineString(ctx, o.get(), "locale", collator.locale);
         defineString(ctx, o.get(), "usage", optionAt(kUsages, r.usage));
         defineString(ctx, o.get(), "sensitivity", optionAt(kSensitivities, r.sensitivity));
@@ -464,7 +465,7 @@ const JSCFunctionListEntry kCollatorPrototype[] = {
     JS_PROP_STRING_DEF("[Symbol.toStringTag]", "Intl.Collator", JS_PROP_CONFIGURABLE),
 };
 
-JSValue localeCompare(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
+JSValue localeCompare(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         if (JS_IsUndefined(thisVal) || JS_IsNull(thisVal)) {
             throw TypeError{"String.prototype.localeCompare called on null or undefined."};
@@ -472,7 +473,7 @@ JSValue localeCompare(JSContext* ctx, JSValueConst thisVal, int argc, JSValueCon
         const String s = String::fromJS(ctx, thisVal);
         const String that = String::fromJS(ctx, argc > 0 ? argv[0] : JS_UNDEFINED);
         const CollatorObject collator = initializeCollator(ctx, argc > 1 ? argv[1] : JS_UNDEFINED, argc > 2 ? argv[2] : JS_UNDEFINED);
-        return JS_NewInt32(ctx, compareStrings(ctx, collator, s, that));
+        return JS_NewInt32(wr::qjs::raw(ctx), compareStrings(ctx, collator, s, that));
     });
 }
 
@@ -486,7 +487,7 @@ bool hasOwnCaseRules(std::string_view language) {
 /// String.prototype.toLocaleUpperCase (magic 1) and toLocaleLowerCase (0), ECMA-402 TransformCase: the first requested
 /// locale, else the host's; in a language with case rules of its own, ICU's mapping for that language; otherwise the
 /// root's mapping, which is the engine's own toUpperCase or toLowerCase (data[0], kept at install).
-JSValue transformCase(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic, JSValueConst* data) {
+JSValue transformCase(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic, JSValueConst* data) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     const bool upper = magic != 0;
     return glue(ctx, [&]() -> JSValue {
         if (JS_IsUndefined(thisVal) || JS_IsNull(thisVal)) {
@@ -499,12 +500,12 @@ JSValue transformCase(JSContext* ctx, JSValueConst thisVal, int argc, JSValueCon
         const std::string language = tag.substr(0, tag.find('-'));
         if (!hasOwnCaseRules(language)) {
             JSValue string = s.toJS(ctx);
-            JSValue mapped = JS_Call(ctx, data[0], string, 0, nullptr);
-            JS_FreeValue(ctx, string);
+            JSValue mapped = JS_Call(wr::qjs::raw(ctx), data[0], string, 0, nullptr);
+            JS_FreeValue(wr::qjs::raw(ctx), string);
             return checked(ctx, mapped);
         }
         const uint32_t length = s.length();
-        Text16 units{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+        Text16 units{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
         const JSStringView view = s.view();
         if (view.utf16) {
             units.assign(view.utf16, view.utf16 + length);
@@ -517,7 +518,7 @@ JSValue transformCase(JSContext* ctx, JSValueConst thisVal, int argc, JSValueCon
             return upper ? u_strToUpper(buffer, capacity, units.data(), int32_t(units.size()), language.c_str(), status)
                          : u_strToLower(buffer, capacity, units.data(), int32_t(units.size()), language.c_str(), status);
         };
-        Text16 out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+        Text16 out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
         out.resize(size_t(length) + length / 4 + 16);
         UErrorCode status = U_ZERO_ERROR;
         int32_t mapped = map(out.data(), int32_t(out.size()), &status);
@@ -536,7 +537,7 @@ JSValue transformCase(JSContext* ctx, JSValueConst thisVal, int argc, JSValueCon
 
 } // namespace
 
-void defineTextFormats(JSContext* ctx, JSValueConst intl) {
+void defineTextFormats(Cx* ctx, JSValueConst intl) {
     JSClassID id = registerIntlClass(ctx, IntlClass::PluralRules, "PluralRules", finalizeIntlObject<PluralRulesObject>,
                                      markIntlObject<PluralRulesObject>);
     defineIntlConstructor(ctx, intl, id, "PluralRules", pluralRulesConstruct, 0, kPluralRulesPrototype, int(std::size(kPluralRulesPrototype)));
@@ -550,19 +551,19 @@ void defineTextFormats(JSContext* ctx, JSValueConst intl) {
     defineIntlConstructor(ctx, intl, id, "Collator", collatorConstruct, 0, kCollatorPrototype, int(std::size(kCollatorPrototype)));
 }
 
-void installStringOverrides(JSContext* ctx) {
-    Value global = Value::adopt(ctx, JS_GetGlobalObject(ctx));
-    Value constructor = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, global.get(), "String")));
-    Value proto = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, constructor.get(), "prototype")));
-    JSValue function = checked(ctx, JS_NewCFunction(ctx, localeCompare, "localeCompare", 1));
-    check(ctx, JS_DefinePropertyValueStr(ctx, proto.get(), "localeCompare", function, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
+void installStringOverrides(Cx* ctx) {
+    Value global = Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
+    Value constructor = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), "String")));
+    Value proto = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), constructor.get(), "prototype")));
+    JSValue function = checked(ctx, JS_NewCFunction(wr::qjs::raw(ctx), localeCompare, "localeCompare", 1));
+    check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), proto.get(), "localeCompare", function, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
     // ECMA-402 TransformCase (widget-sandbox v0.1.1's Intl fixture: "i" in Turkish is "İ"); the engine's own maps are
     // the root's, kept here before any script can replace them.
     for (const auto& [name, plain, upper] : {std::tuple{"toLocaleUpperCase", "toUpperCase", 1}, std::tuple{"toLocaleLowerCase", "toLowerCase", 0}}) {
-        Value root = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, proto.get(), plain)));
+        Value root = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), proto.get(), plain)));
         JSValueConst rootData[] = {root.get()};
-        JSValue mapped = checked(ctx, JS_NewCFunctionData2(ctx, transformCase, name, 0, upper, 1, rootData));
-        check(ctx, JS_DefinePropertyValueStr(ctx, proto.get(), name, mapped, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
+        JSValue mapped = checked(ctx, JS_NewCFunctionData2(wr::qjs::raw(ctx), transformCase, name, 0, upper, 1, rootData));
+        check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), proto.get(), name, mapped, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
     }
 }
 

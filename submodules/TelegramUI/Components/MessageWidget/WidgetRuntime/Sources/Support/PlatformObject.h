@@ -3,6 +3,7 @@
 // releases: in a garbage cycle the other payloads may already be gone.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <new>
 #include <utility>
@@ -17,7 +18,7 @@ public:
     virtual ~PlatformObject() = default;
     /// The object this payload belongs to. Not counted: the object owns the payload.
     JSValueConst object() const { return m_object; }
-    JSValue newRef(JSContext* ctx) const { return JS_DupValue(ctx, m_object); }
+    JSValue newRef(Cx* ctx) const { return JS_DupValue(wr::qjs::raw(ctx), m_object); }
     virtual void trace(JSRuntime* rt, JS_MarkFunc* mark) const {}
     virtual void dispose(JSRuntime* rt) {}
 
@@ -32,22 +33,22 @@ class Ref {
 public:
     Ref() = default;
     /// Takes over a reference the caller owns.
-    static Ref adopt(JSContext* ctx, T* p) {
+    static Ref adopt(Cx* ctx, T* p) {
         Ref r;
         r.m_ctx = ctx;
         r.m_ptr = p;
         return r;
     }
     /// Adds a reference.
-    static Ref retain(JSContext* ctx, T* p) {
+    static Ref retain(Cx* ctx, T* p) {
         if (p) {
-            JS_DupValue(ctx, p->object());
+            JS_DupValue(wr::qjs::raw(ctx), p->object());
         }
         return adopt(ctx, p);
     }
     Ref(const Ref& other) : m_ctx(other.m_ctx), m_ptr(other.m_ptr) {
         if (m_ptr) {
-            JS_DupValue(m_ctx, m_ptr->object());
+            JS_DupValue(wr::qjs::raw(m_ctx), m_ptr->object());
         }
     }
     Ref(Ref&& other) noexcept : m_ctx(other.m_ctx), m_ptr(other.m_ptr) { other.m_ptr = nullptr; }
@@ -60,14 +61,14 @@ public:
     }
     ~Ref() {
         if (m_ptr) {
-            JS_FreeValue(m_ctx, m_ptr->object());
+            JS_FreeValue(wr::qjs::raw(m_ctx), m_ptr->object());
         }
     }
     T* get() const { return m_ptr; }
     T* operator->() const { return m_ptr; }
     T& operator*() const { return *m_ptr; }
     explicit operator bool() const { return m_ptr != nullptr; }
-    JSContext* context() const { return m_ctx; }
+    Cx* context() const { return m_ctx; }
     /// Gives the reference up, as the object value (JS_NULL when empty).
     JSValue release() {
         JSValue v = m_ptr ? m_ptr->object() : JS_NULL;
@@ -82,24 +83,24 @@ public:
     }
 
 private:
-    JSContext* m_ctx = nullptr;
+    Cx* m_ctx = nullptr;
     T* m_ptr = nullptr;
 };
 
 /// The class id of interface `iface` in the context's runtime (Runtime.cpp).
-JSClassID classIdFor(JSContext* ctx, uint16_t iface);
+JSClassID classIdFor(Cx* ctx, uint16_t iface);
 /// Counts a new platform object in the context's runtime (Runtime.cpp; Runtime::liveObjects).
-void noteCreated(JSContext* ctx);
+void noteCreated(Cx* ctx);
 /// Defines a new object's per-instance members: the [LegacyUnforgeable] members of `iface` and its ancestors
 /// (Runtime.cpp). Nothing when the interface has none. Throws Thrown.
-void defineInstanceMembers(JSContext* ctx, JSValueConst object, uint16_t iface);
+void defineInstanceMembers(Cx* ctx, JSValueConst object, uint16_t iface);
 /// Sets a new object's payload (PlatformObject.cpp).
 void attachPayload(JSValue object, PlatformObject* payload);
 
 /// Creates an object of interface `iface` with a new T payload. The caller owns the one reference.
 template <class T, class... A>
-Ref<T> create(JSContext* ctx, uint16_t iface, A&&... args) {
-    void* memory = js_malloc(ctx, sizeof(T));
+Ref<T> create(Cx* ctx, uint16_t iface, A&&... args) {
+    void* memory = js_malloc(wr::qjs::raw(ctx), sizeof(T));
     if (!memory) {
         throw Thrown{};
     }
@@ -107,14 +108,14 @@ Ref<T> create(JSContext* ctx, uint16_t iface, A&&... args) {
     try {
         payload = new (memory) T(std::forward<A>(args)...);
     } catch (...) {
-        js_free(ctx, memory);
+        js_free(wr::qjs::raw(ctx), memory);
         throw;
     }
-    JSValue object = JS_NewObjectClass(ctx, classIdFor(ctx, iface));
+    JSValue object = JS_NewObjectClass(wr::qjs::raw(ctx), classIdFor(ctx, iface));
     if (JS_IsException(object)) {
-        payload->dispose(JS_GetRuntime(ctx));
+        payload->dispose(JS_GetRuntime(wr::qjs::raw(ctx)));
         payload->~T();
-        js_free(ctx, memory);
+        js_free(wr::qjs::raw(ctx), memory);
         throw Thrown{};
     }
     attachPayload(object, payload);
@@ -123,17 +124,17 @@ Ref<T> create(JSContext* ctx, uint16_t iface, A&&... args) {
         defineInstanceMembers(ctx, object, iface);
     } catch (...) {
         // The object owns its payload: freeing it runs the finalizer, which disposes the payload.
-        JS_FreeValue(ctx, object);
+        JS_FreeValue(wr::qjs::raw(ctx), object);
         throw;
     }
     return Ref<T>::adopt(ctx, payload);
 }
 
 /// The payload of `v` if it is a platform object of this runtime (any interface).
-PlatformObject* payloadOf(JSContext* ctx, JSValueConst v);
+PlatformObject* payloadOf(Cx* ctx, JSValueConst v);
 /// The payload of `v` if it is a platform object of this runtime implementing `iface` (its interface or an ancestor).
-PlatformObject* payloadImplementing(JSContext* ctx, JSValueConst v, uint16_t iface);
-bool isPlatformObject(JSContext* ctx, JSValueConst v);
+PlatformObject* payloadImplementing(Cx* ctx, JSValueConst v, uint16_t iface);
+bool isPlatformObject(Cx* ctx, JSValueConst v);
 /// The payload of an object known to be a live platform object of ours.
 PlatformObject* payloadOfKnown(JSValueConst v);
 

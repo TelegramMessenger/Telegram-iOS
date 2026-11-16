@@ -1,6 +1,7 @@
 // DOM "dispatch" (https://dom.spec.whatwg.org/#concept-event-dispatch), without shadow trees, and "fire an event".
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "quickjs.h"
 
 namespace wr {
@@ -17,11 +18,11 @@ class EventTarget;
 /// an allocation). Either way the event is left reset: no path, phase or current target, not dispatching, its
 /// propagation flags clear, its own type back and not in a passive listener. An event already being dispatched is
 /// refused with DOMError InvalidStateError, as dispatchEvent refuses it, and left as the dispatch under way has it.
-bool dispatch(JSContext* ctx, Event& event, EventTarget& target, bool legacyTargetOverride = false);
+bool dispatch(Cx* ctx, Event& event, EventTarget& target, bool legacyTargetOverride = false);
 
 /// DOM "fire an event": a new trusted Event of `type` dispatched to `target`, with dispatch's `legacyTargetOverride`.
 /// Throws as dispatch does.
-bool fireEvent(JSContext* ctx, EventTarget& target, JSAtom type, bool bubbles = false, bool cancelable = false,
+bool fireEvent(Cx* ctx, EventTarget& target, JSAtom type, bool bubbles = false, bool cancelable = false,
                bool legacyTargetOverride = false);
 
 } // namespace wr

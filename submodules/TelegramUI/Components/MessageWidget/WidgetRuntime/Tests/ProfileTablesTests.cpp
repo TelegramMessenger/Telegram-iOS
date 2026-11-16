@@ -1,5 +1,6 @@
 // Profile 1's tables (V5c plan, Task 1): the generated Sources/Host/ProfileTables.inc against the vendored
 // third-party/widget-sandbox/profile/profile.json it was made from, and the lookups CSS.supports and V4's validator use.
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -70,10 +71,10 @@ WR_TEST(testTheTablesAreTheProfiles) {
     HostEnv env;
     const std::string text = profileJSON();
     CHECK(!text.empty());
-    JSContext* ctx = env.ctx();
-    JSValue global = JS_GetGlobalObject(ctx);
-    JS_SetPropertyStr(ctx, global, "profileText", JS_NewStringLen(ctx, text.data(), text.size()));
-    JS_FreeValue(ctx, global);
+    wr::Cx* ctx = env.ctx();
+    JSValue global = JS_GetGlobalObject(wr::qjs::raw(ctx));
+    JS_SetPropertyStr(wr::qjs::raw(ctx), global, "profileText", JS_NewStringLen(wr::qjs::raw(ctx), text.data(), text.size()));
+    JS_FreeValue(wr::qjs::raw(ctx), global);
     env.eval("window.p = JSON.parse(profileText); window.c = p.tables.css;"
              "window.j = a => [...a].sort().join('\\n'); 1");
     const struct {

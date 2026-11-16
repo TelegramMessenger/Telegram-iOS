@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Support/PlatformObject.h"
 
 #include "Sources/Runtime/Runtime.h"
@@ -14,17 +15,17 @@ PlatformObject* payloadOfKnown(JSValueConst v) {
     return static_cast<PlatformObject*>(JS_GetAnyOpaque(v, &id));
 }
 
-PlatformObject* payloadOf(JSContext* ctx, JSValueConst v) {
+PlatformObject* payloadOf(Cx* ctx, JSValueConst v) {
     return Runtime::from(ctx).interfaceOf(v) >= 0 ? payloadOfKnown(v) : nullptr;
 }
 
-PlatformObject* payloadImplementing(JSContext* ctx, JSValueConst v, uint16_t iface) {
+PlatformObject* payloadImplementing(Cx* ctx, JSValueConst v, uint16_t iface) {
     Runtime& runtime = Runtime::from(ctx);
     int index = runtime.interfaceOf(v);
     return index >= 0 && runtime.implementsInterface(index, iface) ? payloadOfKnown(v) : nullptr;
 }
 
-bool isPlatformObject(JSContext* ctx, JSValueConst v) {
+bool isPlatformObject(Cx* ctx, JSValueConst v) {
     return Runtime::from(ctx).interfaceOf(v) >= 0;
 }
 

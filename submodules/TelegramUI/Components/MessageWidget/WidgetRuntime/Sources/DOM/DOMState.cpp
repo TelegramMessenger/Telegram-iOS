@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/DOMState.h"
 
 #include <utility>
@@ -49,7 +50,7 @@ static const char* const kKnownHTMLElements[] = {
 
 // :checked: a checkbox or radio input with the checked attribute (its default checkedness), or an option with the
 // selected attribute (its default selectedness).
-bool ElementState::checked(JSContext* ctx, Element& element) {
+bool ElementState::checked(Cx* ctx, Element& element) {
     DOMState& state = DOMState::of(ctx);
     if (element.hasHTMLName(state.name(Name::option))) {
         return element.hasAttributeAtom(ctx, state.name(Name::selected));
@@ -70,12 +71,12 @@ static bool isFormControlWithDisabled(DOMState& state, Element& element) {
     return false;
 }
 
-bool ElementState::disabled(JSContext* ctx, Element& element) {
+bool ElementState::disabled(Cx* ctx, Element& element) {
     DOMState& state = DOMState::of(ctx);
     return isFormControlWithDisabled(state, element) && element.hasAttributeAtom(ctx, state.name(Name::disabled));
 }
 
-bool ElementState::placeholderShown(JSContext* ctx, Element& element) {
+bool ElementState::placeholderShown(Cx* ctx, Element& element) {
     DOMState& state = DOMState::of(ctx);
     if (!element.hasHTMLName(state.name(Name::input)) && !element.hasHTMLName(state.name(Name::textarea))) {
         return false;
@@ -90,17 +91,17 @@ bool ElementState::placeholderShown(JSContext* ctx, Element& element) {
     return element.childCount() == 0;
 }
 
-DOMState::DOMState(JSContext* ctx) : m_ctx(ctx), m_listenedTypes(JS_GetRuntime(ctx)) {
+DOMState::DOMState(Cx* ctx) : m_ctx(ctx), m_listenedTypes(JS_GetRuntime(wr::qjs::raw(ctx))) {
     for (size_t i = 0; i < size_t(Name::Count); i++) {
-        m_names[i] = JS_NewAtom(ctx, kNameStrings[i]);
+        m_names[i] = JS_NewAtom(wr::qjs::raw(ctx), kNameStrings[i]);
     }
     for (const auto& [name, iface] : kHTMLInterfaces) {
-        JSAtom a = JS_NewAtom(ctx, name);
+        JSAtom a = JS_NewAtom(wr::qjs::raw(ctx), name);
         m_htmlInterfaces[a] = iface;
         m_heldAtoms.push_back(a);
     }
     for (const char* name : kKnownHTMLElements) {
-        JSAtom a = JS_NewAtom(ctx, name);
+        JSAtom a = JS_NewAtom(wr::qjs::raw(ctx), name);
         m_knownHTML[a] = true;
         m_heldAtoms.push_back(a);
     }
@@ -108,24 +109,24 @@ DOMState::DOMState(JSContext* ctx) : m_ctx(ctx), m_listenedTypes(JS_GetRuntime(c
                                                  "input", "keygen", "link", "meta", "param", "source", "track", "wbr"};
     static const char* const kRawTextElements[] = {"style", "script", "xmp", "iframe", "noembed", "noframes", "plaintext"};
     for (const char* name : kVoidElements) {
-        JSAtom atom = JS_NewAtom(ctx, name);
+        JSAtom atom = JS_NewAtom(wr::qjs::raw(ctx), name);
         m_heldAtoms.push_back(atom);
         m_voidElements.insert(atom);
     }
     for (const char* name : kRawTextElements) {
-        JSAtom atom = JS_NewAtom(ctx, name);
+        JSAtom atom = JS_NewAtom(wr::qjs::raw(ctx), name);
         m_heldAtoms.push_back(atom);
         m_rawTextElements.insert(atom);
     }
 }
 
 DOMState::~DOMState() {
-    JS_FreeValue(m_ctx, m_documentValue);
+    JS_FreeValue(wr::qjs::raw(m_ctx), m_documentValue);
     for (JSAtom a : m_names) {
-        JS_FreeAtom(m_ctx, a);
+        JS_FreeAtom(wr::qjs::raw(m_ctx), a);
     }
     for (JSAtom a : m_heldAtoms) {
-        JS_FreeAtom(m_ctx, a);
+        JS_FreeAtom(wr::qjs::raw(m_ctx), a);
     }
 }
 
@@ -145,13 +146,13 @@ Document& DOMState::document() const {
     return *m_document;
 }
 
-void DOMState::setDocument(JSContext* ctx, Document& document) {
-    JS_FreeValue(ctx, m_documentValue);
-    m_documentValue = JS_DupValue(ctx, document.object());
+void DOMState::setDocument(Cx* ctx, Document& document) {
+    JS_FreeValue(wr::qjs::raw(ctx), m_documentValue);
+    m_documentValue = JS_DupValue(wr::qjs::raw(ctx), document.object());
     m_document = &document;
 }
 
-void installDOM(JSContext* ctx, Ref<Document> document) {
+void installDOM(Cx* ctx, Ref<Document> document) {
     Runtime& runtime = Runtime::from(ctx);
     if (!runtime.extension(ExtensionSlot::DOM)) {
         runtime.setExtension(ExtensionSlot::DOM, std::make_unique<DOMState>(ctx));

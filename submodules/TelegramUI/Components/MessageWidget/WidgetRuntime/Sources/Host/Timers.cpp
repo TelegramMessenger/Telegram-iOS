@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Timers.h"
 
 #include <cstdint>
@@ -11,7 +12,7 @@
 
 namespace wr {
 
-Timers::Timers(JSContext* ctx) : m_rt(JS_GetRuntime(ctx)), m_active(JSAllocator<ActiveTimer>(m_rt)) {}
+Timers::Timers(Cx* ctx) : m_rt(JS_GetRuntime(wr::qjs::raw(ctx))), m_active(JSAllocator<ActiveTimer>(m_rt)) {}
 
 Timers::~Timers() {
     for (ActiveTimer& timer : m_active) {
@@ -28,7 +29,7 @@ void Timers::release(ActiveTimer& timer) {
     timer.arguments.clear();
 }
 
-Timers::ActiveTimer* Timers::find(JSContext* ctx, int32_t id) {
+Timers::ActiveTimer* Timers::find(Cx* ctx, int32_t id) {
     for (ActiveTimer& timer : m_active) {
         if (timer.id == id) {
             return &timer;
@@ -37,7 +38,7 @@ Timers::ActiveTimer* Timers::find(JSContext* ctx, int32_t id) {
     return nullptr;
 }
 
-int32_t Timers::start(JSContext* ctx, std::variant<String, Callback> handler, int32_t timeout, std::vector<Value> arguments, bool repeat) {
+int32_t Timers::start(Cx* ctx, std::variant<String, Callback> handler, int32_t timeout, std::vector<Value> arguments, bool repeat) {
     if (this->liveCount() >= Runtime::from(ctx).limits().timers) {
         throw RangeError{"too many timers"};
     }
@@ -69,7 +70,7 @@ int32_t Timers::start(JSContext* ctx, std::variant<String, Callback> handler, in
     }
 }
 
-int32_t Timers::takeId(JSContext* ctx) {
+int32_t Timers::takeId(Cx* ctx) {
     for (;;) {
         int32_t candidate = m_nextId;
         // Compared before it is incremented: the counter never passes INT32_MAX.
@@ -80,7 +81,7 @@ int32_t Timers::takeId(JSContext* ctx) {
     }
 }
 
-void Timers::schedule(JSContext* ctx, int32_t id, int32_t requested) {
+void Timers::schedule(Cx* ctx, int32_t id, int32_t requested) {
     EventLoop& loop = EventLoop::of(ctx);
     ActiveTimer* timer = this->find(ctx, id);
     // Step 3: the nesting level of the task running, if a timer task (0 otherwise; 0 in a microtask).
@@ -96,12 +97,12 @@ void Timers::schedule(JSContext* ctx, int32_t id, int32_t requested) {
     timer->handle = handle;
     // Steps 11–14.
     int taskNesting = nesting + 1;
-    timer->scheduled = loop.queueTaskAt(loop.currentTime() + double(timeout), TaskSource::Timer, makeTask(ctx, [id, handle, taskNesting](JSContext* ctx) {
+    timer->scheduled = loop.queueTaskAt(loop.currentTime() + double(timeout), TaskSource::Timer, makeTask(ctx, [id, handle, taskNesting](Cx* ctx) {
         EventLoop::of(ctx).timers().fire(ctx, id, handle, taskNesting);
     }), TaskKind::Timer);
 }
 
-void Timers::fire(JSContext* ctx, int32_t id, uint64_t handle, int taskNesting) {
+void Timers::fire(Cx* ctx, int32_t id, uint64_t handle, int taskNesting) {
     // What escapes this task normally stops the widget: std::bad_alloc or a stop in the callback or the script already
     // has; a js_malloc refused at the memory limit latched Memory as it failed (quickjs-ng change 9). A stopped
     // widget's table is only released: an entry left behind is still held once, and freed with the table. A failed
@@ -118,7 +119,7 @@ void Timers::fire(JSContext* ctx, int32_t id, uint64_t handle, int taskNesting) 
         ~Nesting() { loop.setTimerNestingLevel(saved); }
     } nesting{loop, loop.timerNestingLevel()};
     loop.setTimerNestingLevel(taskNesting);
-    Value global = Value::adopt(ctx, JS_GetGlobalObject(ctx));
+    Value global = Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
     if (!JS_IsUndefined(timer->function.value)) {
         // The callback may clear this timer, which frees the entry: call through references of our own.
         Value fn = Value::dup(ctx, timer->function.value);
@@ -133,7 +134,7 @@ void Timers::fire(JSContext* ctx, int32_t id, uint64_t handle, int taskNesting) 
         invokeWithReport(ctx, fn.get(), global.get(), int(argv.size()), argv.data());
     } else {
         // HTML: create a classic script from the string and run it (its exception is reported by runScript).
-        String source = String::adopt(ctx, JS_DupValue(ctx, timer->source.value));
+        String source = String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), timer->source.value));
         std::string code = source.utf8();
         String url = DOMState::of(ctx).document().URL(ctx);
         std::string filename = url.utf8();
@@ -160,7 +161,7 @@ void Timers::fire(JSContext* ctx, int32_t id, uint64_t handle, int taskNesting) 
     }
 }
 
-void Timers::clear(JSContext* ctx, int32_t id) {
+void Timers::clear(Cx* ctx, int32_t id) {
     ActiveTimer* timer = this->find(ctx, id);
     if (!timer) {
         return;
@@ -171,7 +172,7 @@ void Timers::clear(JSContext* ctx, int32_t id) {
     this->erase(ctx, id);
 }
 
-void Timers::erase(JSContext* ctx, int32_t id) {
+void Timers::erase(Cx* ctx, int32_t id) {
     for (size_t i = 0; i < m_active.size(); i++) {
         if (m_active[i].id == id) {
             this->removeAt(i);

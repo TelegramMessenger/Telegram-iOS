@@ -4,6 +4,7 @@
 // executes. One per runtime, owned by HostState; it listens to the main document's mutations.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 
 #include "Sources/DOM/Document.h"
@@ -17,7 +18,7 @@ class HTMLScriptElement;
 class ScriptElements : public MutationListener {
 public:
     /// Registers with `document`'s mutation listeners; the destructor unregisters.
-    ScriptElements(JSContext* ctx, Document& document);
+    ScriptElements(Cx* ctx, Document& document);
     ~ScriptElements() override;
     ScriptElements(const ScriptElements&) = delete;
     ScriptElements& operator=(const ScriptElements&) = delete;
@@ -26,14 +27,14 @@ public:
     enum class Caller : uint8_t { Parser, Dynamic };
     /// "prepare the script element". Runs the script now where HTML says "immediately execute"; queues its execution
     /// as a task, or appends it to scriptsAfterParsing, otherwise. Throws Aborted.
-    void prepare(JSContext* ctx, HTMLScriptElement& script, Caller caller);
+    void prepare(Cx* ctx, HTMLScriptElement& script, Caller caller);
     /// "execute the script element". Throws Aborted.
-    void execute(JSContext* ctx, HTMLScriptElement& script);
+    void execute(Cx* ctx, HTMLScriptElement& script);
     /// HTML's "list of scripts that will execute when the document has finished parsing", in order.
     Vector<Ref<HTMLScriptElement>>& scriptsAfterParsing() { return m_afterParsing; }
     /// Prepares what the mutation triggers collected, in order. Called at mutation depth 0: by HostState's native-exit
     /// hook and after every task. Re-entrant: a script it runs that inserts another prepares that one at once.
-    void preparePending(JSContext* ctx);
+    void preparePending(Cx* ctx);
     bool hasPending() const { return !m_pending.empty(); }
 
     // MutationListener: collect only, and run no script. The pending list's growth and the attribute steps' connected
@@ -51,7 +52,7 @@ private:
     };
     void collect(Node& node, bool subtree);
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     Ref<Document> m_document;
     Vector<Pending> m_pending;
     Vector<Ref<HTMLScriptElement>> m_afterParsing;

@@ -2,6 +2,7 @@
 // options read in ECMA-402's order and the ones given kept, with ToDateTimeOptions' defaults added as widget-sandbox's
 // shim adds them (its glue formats only the fields it is given), then the host's `date`, `dateMethod`, `dateParts` and
 // `dateOptions` requests (Sources/Host/Intl.h).
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cctype>
 #include <cmath>
 #include <string>
@@ -67,7 +68,7 @@ struct DateTimeFormatSetup {
 
 /// ECMA-402 CreateDateTimeFormat (2024 edition), without the object: every option in its order, its TypeErrors, then
 /// ToDateTimeOptions' defaults.
-DateTimeFormatSetup createDateTimeFormat(JSContext* ctx, JSValueConst locales, JSValueConst options, DateDefaults which) {
+DateTimeFormatSetup createDateTimeFormat(Cx* ctx, JSValueConst locales, JSValueConst options, DateDefaults which) {
     GivenOptions given(ctx);
     const std::vector<std::string> requested = canonicalizeLocaleList(ctx, locales);
     Value object = coerceOptionsToObject(ctx, options);
@@ -143,19 +144,19 @@ double clippedTime(double x) {
     return std::trunc(x) + 0.0;
 }
 
-double timeOf(JSContext* ctx, JSValueConst date) {
+double timeOf(Cx* ctx, JSValueConst date) {
     if (JS_IsUndefined(date)) {
         return Runtime::from(ctx).host().wallClockNow();
     }
     double x = 0;
-    if (JS_ToFloat64(ctx, &x, date) < 0) {
+    if (JS_ToFloat64(wr::qjs::raw(ctx), &x, date) < 0) {
         throw Thrown{};
     }
     return x;
 }
 
 /// The host's answer to `kind` (`method` for dateMethod) for `dtf` at the time `t`, or without one.
-std::string ask(JSContext* ctx, const char* kind, const char* method, const DateTimeFormatObject& dtf, const double* t) {
+std::string ask(Cx* ctx, const char* kind, const char* method, const DateTimeFormatObject& dtf, const double* t) {
     IntlRequest request(ctx, kind);
     if (method) {
         request.string("method", method);
@@ -167,11 +168,11 @@ std::string ask(JSContext* ctx, const char* kind, const char* method, const Date
     return request.send();
 }
 
-JSClassID dateTimeFormatClass(JSContext* ctx) {
+JSClassID dateTimeFormatClass(Cx* ctx) {
     return intlState(ctx).classIds[size_t(IntlClass::DateTimeFormat)];
 }
 
-JSValue boundFormat(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) {
+JSValue boundFormat(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv, int, JSValueConst* data) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         DateTimeFormatObject& dtf = intlReceiver<DateTimeFormatObject>(ctx, data[0], dateTimeFormatClass(ctx), "format");
         const double t = clippedTime(timeOf(ctx, argc > 0 ? argv[0] : JS_UNDEFINED));
@@ -179,18 +180,18 @@ JSValue boundFormat(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, 
     });
 }
 
-JSValue getFormat(JSContext* ctx, JSValueConst thisVal) {
+JSValue getFormat(JSContext* jsctx, JSValueConst thisVal) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         DateTimeFormatObject& dtf = intlReceiver<DateTimeFormatObject>(ctx, thisVal, dateTimeFormatClass(ctx),
                                                                       "Intl.DateTimeFormat.prototype.format");
         if (JS_IsUndefined(dtf.bound)) {
             dtf.bound = boundIntlFunction(ctx, boundFormat, 1, thisVal);
         }
-        return JS_DupValue(ctx, dtf.bound);
+        return JS_DupValue(wr::qjs::raw(ctx), dtf.bound);
     });
 }
 
-JSValue formatToParts(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv) {
+JSValue formatToParts(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         DateTimeFormatObject& dtf = intlReceiver<DateTimeFormatObject>(ctx, thisVal, dateTimeFormatClass(ctx),
                                                                       "Intl.DateTimeFormat.prototype.formatToParts");
@@ -199,7 +200,7 @@ JSValue formatToParts(JSContext* ctx, JSValueConst thisVal, int argc, JSValueCon
     });
 }
 
-JSValue resolvedOptions(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*) {
+JSValue resolvedOptions(JSContext* jsctx, JSValueConst thisVal, int, JSValueConst*) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const DateTimeFormatObject& dtf = intlReceiver<DateTimeFormatObject>(ctx, thisVal, dateTimeFormatClass(ctx),
                                                                             "Intl.DateTimeFormat.prototype.resolvedOptions");
@@ -217,7 +218,7 @@ JSValue resolvedOptions(JSContext* ctx, JSValueConst thisVal, int, JSValueConst*
     });
 }
 
-JSValue construct(JSContext* ctx, JSValueConst newTarget, int argc, JSValueConst* argv) {
+JSValue construct(JSContext* jsctx, JSValueConst newTarget, int argc, JSValueConst* argv) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         const JSClassID id = dateTimeFormatClass(ctx);
         Value proto = prototypeFromConstructor(ctx, newTarget, id);
@@ -236,12 +237,12 @@ const JSCFunctionListEntry kPrototype[] = {
 
 const char* const kMethods[] = {"toLocaleString", "toLocaleDateString", "toLocaleTimeString"};
 
-JSValue toLocale(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic) {
+JSValue toLocale(JSContext* jsctx, JSValueConst thisVal, int argc, JSValueConst* argv, int magic) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         // thisTimeValue, through the engine's own getTime.
-        Value time = Value::adopt(ctx, checked(ctx, JS_Call(ctx, Runtime::from(ctx).intrinsic(Runtime::Intrinsic::DateGetTime), thisVal, 0, nullptr)));
+        Value time = Value::adopt(ctx, checked(ctx, JS_Call(wr::qjs::raw(ctx), Runtime::from(ctx).intrinsic(Runtime::Intrinsic::DateGetTime), thisVal, 0, nullptr)));
         double x = 0;
-        if (JS_ToFloat64(ctx, &x, time.get()) < 0) {
+        if (JS_ToFloat64(wr::qjs::raw(ctx), &x, time.get()) < 0) {
             throw Thrown{};
         }
         return formatDateToLocaleString(ctx, x, argc > 0 ? argv[0] : JS_UNDEFINED, argc > 1 ? argv[1] : JS_UNDEFINED, DateDefaults(magic));
@@ -250,9 +251,9 @@ JSValue toLocale(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* a
 
 } // namespace
 
-JSValue formatDateToLocaleString(JSContext* ctx, double timeValue, JSValueConst locales, JSValueConst options, DateDefaults which) {
+JSValue formatDateToLocaleString(Cx* ctx, double timeValue, JSValueConst locales, JSValueConst options, DateDefaults which) {
     if (timeValue != timeValue) {
-        return JS_NewString(ctx, "Invalid Date");
+        return JS_NewString(wr::qjs::raw(ctx), "Invalid Date");
     }
     DateTimeFormatSetup setup = createDateTimeFormat(ctx, locales, options, which);
     const DateTimeFormatObject dtf(setup.locale, std::move(setup.opts));
@@ -260,19 +261,19 @@ JSValue formatDateToLocaleString(JSContext* ctx, double timeValue, JSValueConst 
     return answerString(ctx, ask(ctx, "dateMethod", kMethods[size_t(which)], dtf, &t));
 }
 
-void defineDateTimeFormat(JSContext* ctx, JSValueConst intl) {
+void defineDateTimeFormat(Cx* ctx, JSValueConst intl) {
     const JSClassID id = registerIntlClass(ctx, IntlClass::DateTimeFormat, "DateTimeFormat",
                                            finalizeIntlObject<DateTimeFormatObject>, markIntlObject<DateTimeFormatObject>);
     defineIntlConstructor(ctx, intl, id, "DateTimeFormat", construct, 0, kPrototype, int(std::size(kPrototype)));
 }
 
-void installDateOverrides(JSContext* ctx) {
-    Value global = Value::adopt(ctx, JS_GetGlobalObject(ctx));
-    Value constructor = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, global.get(), "Date")));
-    Value proto = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, constructor.get(), "prototype")));
+void installDateOverrides(Cx* ctx) {
+    Value global = Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
+    Value constructor = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), "Date")));
+    Value proto = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), constructor.get(), "prototype")));
     for (int i = 0; i < 3; i++) {
-        JSValue function = checked(ctx, JS_NewCFunctionMagic(ctx, toLocale, kMethods[i], 0, JS_CFUNC_generic_magic, i));
-        check(ctx, JS_DefinePropertyValueStr(ctx, proto.get(), kMethods[i], function, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
+        JSValue function = checked(ctx, JS_NewCFunctionMagic(wr::qjs::raw(ctx), toLocale, kMethods[i], 0, JS_CFUNC_generic_magic, i));
+        check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), proto.get(), kMethods[i], function, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE));
     }
 }
 

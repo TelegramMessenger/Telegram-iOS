@@ -3,6 +3,7 @@
 // parser and CSS.supports.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <array>
 #include <climits>
 #include <cstdint>
@@ -45,6 +46,6 @@ BlockShape blockShape(const litehtml::css_token_vector& tokens);
 
 /// `text`'s component values: nullopt past kMaxSelectorUnits (refused on the length alone, before anything is
 /// converted or allocated) or kMaxBracketDepth.
-std::optional<litehtml::css_token_vector> componentValues(JSContext* ctx, const String& text);
+std::optional<litehtml::css_token_vector> componentValues(Cx* ctx, const String& text);
 
 } // namespace wr::css

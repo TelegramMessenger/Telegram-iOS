@@ -18,7 +18,7 @@ WR_COPTS = [
 cc_library(
     name = "WidgetRuntimeSupport",
     srcs = glob(["Sources/Support/*.cpp", "Sources/Runtime/*.cpp"]),
-    hdrs = glob(["Sources/Support/*.h", "Sources/Runtime/*.h"]),
+    hdrs = glob(["Sources/Support/*.h", "Sources/Runtime/*.h", "Sources/Engine/*.h", "Sources/Engine/QuickJS/*.h"]),
     includes = ["."],
     copts = WR_COPTS,
     deps = [
@@ -230,6 +230,18 @@ cc_test(
         ":WidgetRuntimeTestSupport",
         # WidgetContainerTests lays fixtures out through litehtml_test::TestContainer as the metrics' oracle.
         "//third-party/twidget:litehtml_test_container",
+    ],
+)
+
+# The QuickJS backend's own tests (the engine layer, docs/superpowers/specs/2026-11-16-message-widgets-replaceable-js-engine-design.md):
+# the only tests besides QuickJSAllowed.txt's that may reach QuickJS directly.
+cc_test(
+    name = "WidgetRuntimeQuickJSTests",
+    srcs = glob(["Tests/QuickJS/*Tests.cpp"]),
+    copts = WR_COPTS,
+    deps = [
+        ":WidgetRuntime",
+        ":WidgetRuntimeTestSupport",
     ],
 )
 

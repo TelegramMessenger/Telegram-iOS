@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/Strings.h"
 
 #include <algorithm>
@@ -7,7 +8,7 @@
 
 namespace wr {
 
-static String mapASCII(JSContext* ctx, const String& s, char16_t from, char16_t to, int delta) {
+static String mapASCII(Cx* ctx, const String& s, char16_t from, char16_t to, int delta) {
     JSStringView v = s.view();
     bool needs = false;
     for (uint32_t i = 0; i < v.length && !needs; i++) {
@@ -17,7 +18,7 @@ static String mapASCII(JSContext* ctx, const String& s, char16_t from, char16_t 
     if (!needs) {
         return s;
     }
-    Vector<char16_t> out(v.length, u'\0', JSAllocator<char16_t>(JS_GetRuntime(ctx)));
+    Vector<char16_t> out(v.length, u'\0', JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx))));
     for (uint32_t i = 0; i < v.length; i++) {
         char16_t c = v.latin1 ? v.latin1[i] : v.utf16[i];
         out[i] = c >= from && c <= to ? char16_t(c + delta) : c;
@@ -25,15 +26,15 @@ static String mapASCII(JSContext* ctx, const String& s, char16_t from, char16_t 
     return String::fromUTF16(ctx, out.data(), out.size());
 }
 
-String asciiLowercase(JSContext* ctx, const String& s) {
+String asciiLowercase(Cx* ctx, const String& s) {
     return mapASCII(ctx, s, 'A', 'Z', 32);
 }
 
-String asciiUppercase(JSContext* ctx, const String& s) {
+String asciiUppercase(Cx* ctx, const String& s) {
     return mapASCII(ctx, s, 'a', 'z', -32);
 }
 
-std::vector<String> splitOnASCIIWhitespace(JSContext* ctx, const String& s) {
+std::vector<String> splitOnASCIIWhitespace(Cx* ctx, const String& s) {
     std::vector<String> out;
     JSStringView v = s.view();
     auto at = [&](uint32_t i) -> char16_t { return v.latin1 ? v.latin1[i] : v.utf16[i]; };
@@ -72,8 +73,8 @@ static int compareTokens(const JSStringView& v, const TokenRange& a, const Token
     return la < lb ? -1 : la > lb ? 1 : 0;
 }
 
-Vector<TokenRange> orderedSetTokens(JSContext* ctx, const String& s) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+Vector<TokenRange> orderedSetTokens(Cx* ctx, const String& s) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     JSStringView v = s.view();
     Vector<TokenRange> tokens{JSAllocator<TokenRange>(rt)};
     for (uint32_t i = 0; i < v.length;) {
@@ -133,9 +134,9 @@ Vector<TokenRange> orderedSetTokens(JSContext* ctx, const String& s) {
     return tokens;
 }
 
-String stripAndCollapseASCIIWhitespace(JSContext* ctx, const String& s) {
+String stripAndCollapseASCIIWhitespace(Cx* ctx, const String& s) {
     JSStringView v = s.view();
-    Vector<char16_t> out{JSAllocator<char16_t>(JS_GetRuntime(ctx))};
+    Vector<char16_t> out{JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     out.reserve(v.length);
     bool pendingSpace = false;
     for (uint32_t i = 0; i < v.length; i++) {
@@ -154,7 +155,7 @@ String stripAndCollapseASCIIWhitespace(JSContext* ctx, const String& s) {
 }
 
 /// Non-empty, without ASCII whitespace, NUL, '/', '>', and '=' when `noEquals`.
-static bool isValidName(JSContext* ctx, const String& s, bool noEquals) {
+static bool isValidName(Cx* ctx, const String& s, bool noEquals) {
     JSStringView v = s.view();
     if (v.length == 0) {
         return false;
@@ -168,15 +169,15 @@ static bool isValidName(JSContext* ctx, const String& s, bool noEquals) {
     return true;
 }
 
-bool isValidAttributeLocalName(JSContext* ctx, const String& s) {
+bool isValidAttributeLocalName(Cx* ctx, const String& s) {
     return isValidName(ctx, s, true);
 }
 
-bool isValidNamespacePrefix(JSContext* ctx, const String& s) {
+bool isValidNamespacePrefix(Cx* ctx, const String& s) {
     return isValidName(ctx, s, false);
 }
 
-bool qualifiedNameIs(JSContext* ctx, JSAtom prefix, JSAtom localName, const String& name) {
+bool qualifiedNameIs(Cx* ctx, JSAtom prefix, JSAtom localName, const String& name) {
     String p = String::fromAtom(ctx, prefix);
     String l = String::fromAtom(ctx, localName);
     JSStringView pv = p.view(), lv = l.view(), nv = name.view();

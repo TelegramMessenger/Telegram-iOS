@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Animation/AnimationState.h"
 
 #include <algorithm>
@@ -26,9 +27,9 @@
 
 namespace wr::animation {
 
-AnimationState::AnimationState(JSContext* ctx)
-    : m_ctx(ctx), m_animations(JSAllocator<Ref<Animation>>(JS_GetRuntime(ctx))), m_events(JSAllocator<QueuedEvent>(JS_GetRuntime(ctx))),
-      m_marked(JSAllocator<Ref<Element>>(JS_GetRuntime(ctx))) {
+AnimationState::AnimationState(Cx* ctx)
+    : m_ctx(ctx), m_animations(JSAllocator<Ref<Animation>>(JS_GetRuntime(wr::qjs::raw(ctx)))), m_events(JSAllocator<QueuedEvent>(JS_GetRuntime(wr::qjs::raw(ctx)))),
+      m_marked(JSAllocator<Ref<Element>>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
     // Made after frames already ran (the first use of an animation API): the latest step's time, not 0, until the next
     // frame sets it.
     HostState& host = HostState::of(ctx);
@@ -37,7 +38,7 @@ AnimationState::AnimationState(JSContext* ctx)
 
 AnimationState::~AnimationState() = default;
 
-AnimationState& AnimationState::of(JSContext* ctx) {
+AnimationState& AnimationState::of(Cx* ctx) {
     std::unique_ptr<AnimationState>& slot = HostState::of(ctx).animationSlot();
     if (!slot) {
         slot = std::make_unique<AnimationState>(ctx);
@@ -45,12 +46,12 @@ AnimationState& AnimationState::of(JSContext* ctx) {
     return *slot;
 }
 
-AnimationState* AnimationState::find(JSContext* ctx) {
+AnimationState* AnimationState::find(Cx* ctx) {
     HostState* host = HostState::find(ctx);
     return host ? host->animationSlot().get() : nullptr;
 }
 
-DocumentTimeline& AnimationState::documentTimeline(JSContext* ctx) {
+DocumentTimeline& AnimationState::documentTimeline(Cx* ctx) {
     if (!m_timeline) {
         m_timeline = create<DocumentTimeline>(ctx, idl::kDocumentTimeline, 0.0);
     }
@@ -78,7 +79,7 @@ void AnimationState::forEachTracked(const std::function<void(Animation&)>& visit
     }
 }
 
-void AnimationState::track(JSContext* ctx, Animation& animation) {
+void AnimationState::track(Cx* ctx, Animation& animation) {
     if (animation.isTracked()) {
         return;
     }
@@ -86,7 +87,7 @@ void AnimationState::track(JSContext* ctx, Animation& animation) {
     animation.setTracked(true);
 }
 
-void AnimationState::updateAnimations(JSContext* ctx, double timestamp) {
+void AnimationState::updateAnimations(Cx* ctx, double timestamp) {
     // A pending task or a finished state may run script (a widget's `then` on a resolved promise), so the list is
     // copied: the copy keeps each animation alive while it is visited.
     Vector<Ref<Animation>> visit(m_animations);
@@ -115,7 +116,7 @@ void AnimationState::updateAnimations(JSContext* ctx, double timestamp) {
     m_wantsFrame = wants;
 }
 
-void AnimationState::removeReplaced(JSContext* ctx) {
+void AnimationState::removeReplaced(Cx* ctx) {
     // Level 1's replaceable animations: active or persisted, so a persisted one covers those below it too.
     std::vector<Animation*> candidates;
     for (const Ref<Animation>& animation : m_animations) {
@@ -133,7 +134,7 @@ void AnimationState::removeReplaced(JSContext* ctx) {
     std::sort(candidates.begin(), candidates.end(), [](const Animation* a, const Animation* b) { return compositeOrderLess(*a, *b); });
     // The properties later animations cover, per effect target (an element, or one of its pseudo-elements: each has its
     // own effect stack), sorted; views into the effects' own text, alive for the call.
-    JSRuntime* rt = JS_GetRuntime(ctx);
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     std::map<std::pair<Element*, std::string_view>, Vector<std::string_view>> covered;
     for (auto it = candidates.rbegin(); it != candidates.rend(); ++it) {
         Animation* animation = *it;
@@ -162,7 +163,7 @@ void AnimationState::removeReplaced(JSContext* ctx) {
     }
 }
 
-void AnimationState::queueEvent(JSContext* ctx, Animation& animation, const char* type, std::optional<double> currentTime,
+void AnimationState::queueEvent(Cx* ctx, Animation& animation, const char* type, std::optional<double> currentTime,
                                 std::optional<double> timelineTime, std::optional<double> scheduledTime) {
     if (m_events.size() >= kMaxQueuedEvents) {
         return;
@@ -176,7 +177,7 @@ void AnimationState::queueEvent(JSContext* ctx, Animation& animation, const char
                                    scheduledTime, m_eventOrder++});
 }
 
-void AnimationState::queueCSSEvent(JSContext* ctx, Animation& animation, Element& target, CSSEventKind kind, const char* type,
+void AnimationState::queueCSSEvent(Cx* ctx, Animation& animation, Element& target, CSSEventKind kind, const char* type,
                                    std::string_view name, double elapsedSeconds, std::optional<double> scheduledTime) {
     // widget-sandbox v0.6.0's heavy boxes, rule 5: a CSS animation or transition counts from its start event to its end
     // or cancel event, by its keyframes (a transition's: its two ends), whether or not the event reaches a listener.
@@ -210,16 +211,16 @@ void AnimationState::queueCSSEvent(JSContext* ctx, Animation& animation, Element
     QueuedEvent event{Ref<Animation>::retain(ctx, &animation), Atom::fromUTF8(ctx, type), std::nullopt, std::nullopt, scheduledTime, m_eventOrder++};
     event.cssKind = kind;
     event.target = Ref<Element>::retain(ctx, &target);
-    event.name = makeSharedText(JS_GetRuntime(ctx), name);
+    event.name = makeSharedText(JS_GetRuntime(wr::qjs::raw(ctx)), name);
     event.elapsedSeconds = elapsedSeconds;
     m_events.push_back(std::move(event));
 }
 
-void AnimationState::dispatchEvents(JSContext* ctx) {
+void AnimationState::dispatchEvents(Cx* ctx) {
     if (m_events.empty()) {
         return;
     }
-    Vector<QueuedEvent> events(JSAllocator<QueuedEvent>(JS_GetRuntime(ctx)));
+    Vector<QueuedEvent> events(JSAllocator<QueuedEvent>(JS_GetRuntime(wr::qjs::raw(ctx))));
     events.swap(m_events);
     std::sort(events.begin(), events.end(), [](const QueuedEvent& a, const QueuedEvent& b) {
         if (a.scheduledTime.has_value() != b.scheduledTime.has_value()) {
@@ -252,14 +253,14 @@ void AnimationState::dispatchEvents(JSContext* ctx) {
     }
 }
 
-void AnimationState::release(JSContext* ctx) {
+void AnimationState::release(Cx* ctx) {
     std::unordered_set<const Animation*> awaitingEvents;
     for (const QueuedEvent& queued : m_events) {
         awaitingEvents.insert(queued.animation.get());
     }
-    Vector<Ref<Animation>> kept{JSAllocator<Ref<Animation>>(JS_GetRuntime(ctx))};
+    Vector<Ref<Animation>> kept{JSAllocator<Ref<Animation>>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     kept.reserve(m_animations.size());
-    Vector<Ref<Animation>> released{JSAllocator<Ref<Animation>>(JS_GetRuntime(ctx))};
+    Vector<Ref<Animation>> released{JSAllocator<Ref<Animation>>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     for (Ref<Animation>& animation : m_animations) {
         if (animation->isReleasable() && !awaitingEvents.count(animation.get())) {
             animation->setTracked(false);
@@ -272,7 +273,7 @@ void AnimationState::release(JSContext* ctx) {
     // `released` goes here: possibly each animation's last reference, nothing touches them after this.
 }
 
-std::vector<Ref<Animation>> AnimationState::animationsOf(JSContext* ctx, Element& element, bool subtree) {
+std::vector<Ref<Animation>> AnimationState::animationsOf(Cx* ctx, Element& element, bool subtree) {
     std::vector<Ref<Animation>> out;
     for (const Ref<Animation>& animation : m_animations) {
         KeyframeEffect* effect = animation->keyframeEffect();
@@ -288,7 +289,7 @@ std::vector<Ref<Animation>> AnimationState::animationsOf(JSContext* ctx, Element
     return out;
 }
 
-std::vector<Ref<Animation>> AnimationState::documentAnimations(JSContext* ctx) {
+std::vector<Ref<Animation>> AnimationState::documentAnimations(Cx* ctx) {
     std::vector<Ref<Animation>> out;
     for (const Ref<Animation>& animation : m_animations) {
         KeyframeEffect* effect = animation->keyframeEffect();
@@ -358,7 +359,7 @@ void AnimationState::noteTarget(Element* element) {
     }
 }
 
-void AnimationState::stylesResolved(JSContext* ctx, RenderTree& render, const StyleChange& change) {
+void AnimationState::stylesResolved(Cx* ctx, RenderTree& render, const StyleChange& change) {
     if (m_styleObserver) {
         m_styleObserver(change);
     }
@@ -387,7 +388,7 @@ void AnimationState::styleAttributeChanged(Element& element) {
 }
 
 std::unordered_map<const Element*, std::vector<Animation*>> AnimationState::renderedAnimations(
-    JSContext* ctx, const std::unordered_set<const Element*>& targets) {
+    Cx* ctx, const std::unordered_set<const Element*>& targets) {
     std::unordered_map<const Element*, std::vector<Animation*>> out;
     // widget-sandbox v0.3.0's limit.animations caps the live script animations (Limits::renderedAnimations; upstream's
     // validator counts its shim's animation records); CSS animations and transitions are the renderer's own. All of them
@@ -426,7 +427,7 @@ std::unordered_map<const Element*, std::vector<Animation*>> AnimationState::rend
     return out;
 }
 
-std::vector<std::pair<std::string, std::string>> AnimationState::sample(JSContext* ctx, Element& element,
+std::vector<std::pair<std::string, std::string>> AnimationState::sample(Cx* ctx, Element& element,
                                                                         const std::vector<Animation*>& animations,
                                                                         const Animation* include) {
     // Every lookup is a hash: an effect has up to 64 x 64 values, and a scan per property made sampling quadratic
@@ -521,11 +522,11 @@ std::vector<std::pair<std::string, std::string>> AnimationState::sample(JSContex
     return results;
 }
 
-void AnimationState::collectRenderChanges(JSContext* ctx, RenderTree& render) {
+void AnimationState::collectRenderChanges(Cx* ctx, RenderTree& render) {
     if (m_marked.empty()) {
         return;
     }
-    Vector<Ref<Element>> marked{JSAllocator<Ref<Element>>(JS_GetRuntime(ctx))};
+    Vector<Ref<Element>> marked{JSAllocator<Ref<Element>>(JS_GetRuntime(wr::qjs::raw(ctx)))};
     marked.swap(m_marked);
     const std::unordered_set<const Element*> targets = std::move(m_markedSet);
     m_markedSet.clear();
@@ -558,7 +559,7 @@ void AnimationState::collectRenderChanges(JSContext* ctx, RenderTree& render) {
                 changed = true;
             }
         } else if (it == m_styles.end()) {
-            m_styles.emplace(element.get(), Styled{element, JSText(text, JSAllocator<char>(JS_GetRuntime(ctx)))});
+            m_styles.emplace(element.get(), Styled{element, JSText(text, JSAllocator<char>(JS_GetRuntime(wr::qjs::raw(ctx))))});
             changed = true;
         } else if (std::string_view(it->second.text) != text) {
             it->second.text.assign(text);
@@ -575,12 +576,12 @@ const JSText* AnimationState::animatedStyle(const Element& element) const {
     return it == m_styles.end() ? nullptr : &it->second.text;
 }
 
-const JSText* AnimationState::animatedStyleOf(JSContext* ctx, const Element& element) {
+const JSText* AnimationState::animatedStyleOf(Cx* ctx, const Element& element) {
     const AnimationState* state = find(ctx);
     return state ? state->animatedStyle(element) : nullptr;
 }
 
-std::vector<std::pair<std::string, std::string>> AnimationState::valuesUpTo(JSContext* ctx, Element& element, const Animation& animation) {
+std::vector<std::pair<std::string, std::string>> AnimationState::valuesUpTo(Cx* ctx, Element& element, const Animation& animation) {
     const std::unordered_map<const Element*, std::vector<Animation*>> byTarget = this->renderedAnimations(ctx, {&element});
     std::vector<Animation*> stack;
     if (auto it = byTarget.find(&element); it != byTarget.end()) {
@@ -610,7 +611,7 @@ std::vector<std::pair<std::string, std::string>> AnimationState::valuesUpTo(JSCo
     return values;
 }
 
-std::optional<std::string> AnimationState::sampledValue(JSContext* ctx, Element& element, Animation& animation, std::string_view property) {
+std::optional<std::string> AnimationState::sampledValue(Cx* ctx, Element& element, Animation& animation, std::string_view property) {
     for (auto& [name, value] : this->sample(ctx, element, {&animation})) {
         if (name == property) {
             return std::move(value);

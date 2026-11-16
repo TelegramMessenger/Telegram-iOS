@@ -10,6 +10,7 @@
 // still run. A step that runs gets the JS quota's slice (Runtime::beginSlice) and its times are recorded after it.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <array>
 #include <cstdint>
 #include <deque>
@@ -42,12 +43,12 @@ std::string_view kindName(TaskKind kind);
 
 class EventLoop {
 public:
-    explicit EventLoop(JSContext* ctx);
+    explicit EventLoop(Cx* ctx);
     ~EventLoop();
     EventLoop(const EventLoop&) = delete;
     EventLoop& operator=(const EventLoop&) = delete;
 
-    static EventLoop& of(JSContext* ctx);
+    static EventLoop& of(Cx* ctx);
 
     // The host's steps. A stopped runtime runs nothing and answers Stopped.
     /// Returns the deferred tasks to the FIFO's front once `now` reaches their retry time, promotes every scheduled task
@@ -115,7 +116,7 @@ public:
     /// notifies about rejected promises. Re-entry is a no-op (HTML's flag). Throws only Aborted, and always once the
     /// runtime has stopped: on entry, after a job that stopped it, and for a native failure in its own work (C1: it never
     /// returns normally after a latch, so a script's caller sees the stop).
-    void performMicrotaskCheckpoint(JSContext* ctx);
+    void performMicrotaskCheckpoint(Cx* ctx);
 
     /// HTML's timer nesting level of the task running: set by timer tasks (Task 10), 0 inside a microtask.
     int timerNestingLevel() const { return m_timerNestingLevel; }
@@ -174,7 +175,7 @@ private:
     template <class F>
     bool guarded(F&& body);
 
-    JSContext* m_ctx;
+    Cx* m_ctx;
     std::deque<QueuedTask, JSAllocator<QueuedTask>> m_tasks;
     /// Tasks a window deferred, in their order.
     std::deque<QueuedTask, JSAllocator<QueuedTask>> m_deferred;

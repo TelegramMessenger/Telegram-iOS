@@ -2,6 +2,7 @@
 // (https://html.spec.whatwg.org/#run-the-animation-frame-callbacks). When frames happen is the host's.
 #pragma once
 
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstddef>
 #include <cstdint>
 
@@ -14,19 +15,19 @@ namespace wr {
 
 class AnimationFrames {
 public:
-    explicit AnimationFrames(JSContext* ctx);
+    explicit AnimationFrames(Cx* ctx);
     ~AnimationFrames();
     AnimationFrames(const AnimationFrames&) = delete;
     AnimationFrames& operator=(const AnimationFrames&) = delete;
 
     /// A handle > 0. Throws RangeError past Timers::kMaxLive live callbacks (timers included).
-    uint32_t request(JSContext* ctx, Callback callback);
-    void cancel(JSContext* ctx, uint32_t handle);
+    uint32_t request(Cx* ctx, Callback callback);
+    void cancel(Cx* ctx, uint32_t handle);
     bool empty() const { return m_entries.empty(); }
     size_t liveCount() const { return m_entries.size(); }
     /// Runs the callbacks present now with `timestamp`, each removed before it is invoked and its exception reported;
     /// whether any ran. Throws Aborted.
-    bool run(JSContext* ctx, double timestamp);
+    bool run(Cx* ctx, double timestamp);
 
 private:
     /// Tests only (AnimationFrameTests): moves the handle counter near UINT32_MAX, which no test can reach by requesting
@@ -42,9 +43,9 @@ private:
     };
     /// A handle > 0 not already in the list, from the counter, which wraps from UINT32_MAX to 1. At most
     /// Timers::kMaxLive handles are in use, so at most that many + 1 are tried.
-    uint32_t takeHandle(JSContext* ctx);
+    uint32_t takeHandle(Cx* ctx);
     /// Whether an entry has `handle`.
-    bool contains(JSContext* ctx, uint32_t handle);
+    bool contains(Cx* ctx, uint32_t handle);
 
     JSRuntime* m_rt;
     /// In request order.

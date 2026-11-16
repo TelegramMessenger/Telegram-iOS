@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/ErrorReporting.h"
 
 #include <optional>
@@ -19,12 +20,12 @@ namespace {
 /// ToString(value), or nullopt when ToString threw (a Symbol, a throwing toString): that exception is dropped, not
 /// reported, so a report cannot recurse through it (R5). The conversion counts as script (Runtime::ConversionScope): no
 /// checkpoint runs inside it. A stop (the CPU slice, out of memory) throws Aborted.
-std::optional<String> stringOf(JSContext* ctx, JSValueConst value) {
+std::optional<String> stringOf(Cx* ctx, JSValueConst value) {
     try {
         Runtime::ConversionScope conversion(Runtime::from(ctx));
-        return String::adopt(ctx, checked(ctx, JS_ToString(ctx, value)));
+        return String::adopt(ctx, checked(ctx, JS_ToString(wr::qjs::raw(ctx), value)));
     } catch (const Thrown&) {
-        Value failure = Value::adopt(ctx, JS_GetException(ctx));
+        Value failure = Value::adopt(ctx, JS_GetException(wr::qjs::raw(ctx)));
         throwIfFatal(ctx, failure.get());
         return std::nullopt;
     }
@@ -112,7 +113,7 @@ bool parseFrame(const Units& s, uint32_t begin, uint32_t end, uint32_t* fileBegi
 
 } // namespace
 
-ErrorLocation errorLocation(JSContext* ctx, JSValueConst exception) {
+ErrorLocation errorLocation(Cx* ctx, JSValueConst exception) {
     ErrorLocation location;
     if (!JS_IsError(exception)) {
         return location;
@@ -123,7 +124,7 @@ ErrorLocation errorLocation(JSContext* ctx, JSValueConst exception) {
         Value stack;
         {
             Runtime::ConversionScope conversion(Runtime::from(ctx));
-            stack = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, exception, "stack")));
+            stack = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), exception, "stack")));
         }
         if (!JS_IsString(stack.get())) {
             return location;
@@ -150,7 +151,7 @@ ErrorLocation errorLocation(JSContext* ctx, JSValueConst exception) {
         }
         return location;
     } catch (const Thrown&) {
-        Value failure = Value::adopt(ctx, JS_GetException(ctx));
+        Value failure = Value::adopt(ctx, JS_GetException(wr::qjs::raw(ctx)));
         throwIfFatal(ctx, failure.get());
         return ErrorLocation{};
     } catch (...) {
@@ -158,7 +159,7 @@ ErrorLocation errorLocation(JSContext* ctx, JSValueConst exception) {
     }
 }
 
-std::string describeForHost(JSContext* ctx, JSValueConst value, const char* prefix) {
+std::string describeForHost(Cx* ctx, JSValueConst value, const char* prefix) {
     try {
         std::optional<String> text = stringOf(ctx, value);
         return prefix + (text ? text->utf8Prefix(kMaxDiagnosticBytes, nullptr) : std::string("exception"));
@@ -167,7 +168,7 @@ std::string describeForHost(JSContext* ctx, JSValueConst value, const char* pref
     }
 }
 
-void reportTheException(JSContext* ctx, JSValue owned) {
+void reportTheException(Cx* ctx, JSValue owned) {
     Value exception = Value::adopt(ctx, owned);
     try {
         throwIfFatal(ctx, exception.get());
@@ -210,7 +211,7 @@ void reportTheException(JSContext* ctx, JSValue owned) {
     }
 }
 
-Value invokeWithReport(JSContext* ctx, JSValueConst fn, JSValueConst thisArg, int argc, JSValueConst* argv) {
+Value invokeWithReport(Cx* ctx, JSValueConst fn, JSValueConst thisArg, int argc, JSValueConst* argv) {
     CallResult result = callFunction(ctx, fn, thisArg, argc, argv);
     if (result.status == CallStatus::Threw) {
         reportTheException(ctx, result.value.release());

@@ -4,6 +4,7 @@
 // for that call and turned the answer into what a widget sees: what the glue answers is checked on its own, by
 // //third-party/widget-sandbox:WidgetSandboxIntlTests, and end to end on iOS by WidgetRuntimeIOS's WRIntlCasesTests
 // (the drift list's `ios` lines). Case mapping makes no request: it is the host's system ICU here.
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -124,10 +125,10 @@ WR_TEST(testTheRuntimeSpeaksTheShimsProtocol) {
         }
         return found->second;
     };
-    JSContext* ctx = env.ctx();
-    JSValue global = JS_GetGlobalObject(ctx);
-    JS_SetPropertyStr(ctx, global, "intlCasesText", JS_NewStringLen(ctx, fixture.data(), fixture.size()));
-    JS_FreeValue(ctx, global);
+    wr::Cx* ctx = env.ctx();
+    JSValue global = JS_GetGlobalObject(wr::qjs::raw(ctx));
+    JS_SetPropertyStr(wr::qjs::raw(ctx), global, "intlCasesText", JS_NewStringLen(wr::qjs::raw(ctx), fixture.data(), fixture.size()));
+    JS_FreeValue(wr::qjs::raw(ctx), global);
     const std::string result = env.eval(script);
     std::istringstream lines(result);
     std::string line;

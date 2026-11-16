@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Console.h"
 
 #include <algorithm>
@@ -24,8 +25,8 @@ bool appendASCII(std::string& out, std::string_view ascii) {
 /// The text of a value that is not a symbol: ToString(v), QuickJS's own conversion (it can run the value's toString,
 /// as a script's String(v) does), then as much of its UTF-8 as fits (utf8Prefix stops at the first character that does
 /// not fit, so it visits at most `room` + 1 units).
-bool appendText(JSContext* ctx, std::string& out, JSValueConst v) {
-    String text = String::adopt(ctx, checked(ctx, JS_ToString(ctx, v)));
+bool appendText(Cx* ctx, std::string& out, JSValueConst v) {
+    String text = String::adopt(ctx, checked(ctx, JS_ToString(wr::qjs::raw(ctx), v)));
     size_t room = kMaxDiagnosticBytes - out.size();
     bool cut = false;
     out += text.utf8Prefix(room, &cut);
@@ -33,9 +34,9 @@ bool appendText(JSContext* ctx, std::string& out, JSValueConst v) {
 }
 
 /// One argument's text: String(v), with a symbol written Symbol(description). It runs as part of the script's own call.
-bool appendArgument(JSContext* ctx, std::string& out, JSValueConst v) {
+bool appendArgument(Cx* ctx, std::string& out, JSValueConst v) {
     if (JS_IsSymbol(v)) {
-        Value description = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(ctx, v, "description")));
+        Value description = Value::adopt(ctx, checked(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), v, "description")));
         if (!appendASCII(out, "Symbol(")) {
             return false;
         }
@@ -49,7 +50,7 @@ bool appendArgument(JSContext* ctx, std::string& out, JSValueConst v) {
     return appendText(ctx, out, v);
 }
 
-JSValue consoleMethod(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv, int level) {
+JSValue consoleMethod(JSContext* jsctx, JSValueConst, int argc, JSValueConst* argv, int level) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         std::string line;
         // Once the line is full, the remaining arguments are not converted.
@@ -68,8 +69,8 @@ JSValue consoleMethod(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 
 } // namespace
 
-void installConsole(JSContext* ctx) {
-    Value console = Value::adopt(ctx, checked(ctx, JS_NewObject(ctx)));
+void installConsole(Cx* ctx) {
+    Value console = Value::adopt(ctx, checked(ctx, JS_NewObject(wr::qjs::raw(ctx))));
     static const struct {
         const char* name;
         LogLevel level;
@@ -77,8 +78,8 @@ void installConsole(JSContext* ctx) {
         {"log", LogLevel::Log}, {"info", LogLevel::Info}, {"warn", LogLevel::Warn}, {"error", LogLevel::Error}, {"debug", LogLevel::Debug},
     };
     for (const auto& m : kMethods) {
-        JSValue fn = checked(ctx, JS_NewCFunctionMagic(ctx, consoleMethod, m.name, 0, JS_CFUNC_generic_magic, int(m.level)));
-        check(ctx, JS_DefinePropertyValueStr(ctx, console.get(), m.name, fn, JS_PROP_C_W_E));
+        JSValue fn = checked(ctx, JS_NewCFunctionMagic(wr::qjs::raw(ctx), consoleMethod, m.name, 0, JS_CFUNC_generic_magic, int(m.level)));
+        check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), console.get(), m.name, fn, JS_PROP_C_W_E));
     }
     // A namespace on the global: writable, configurable, not enumerable (WebIDL).
     Runtime::from(ctx).setGlobal("console", console.release());

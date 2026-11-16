@@ -1,4 +1,5 @@
 // Boot (M1b Task 14): the parse's scripts each a task in tree order, then HTML's "the end" (Ruling 9).
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <memory>
 #include <optional>
 #include <string>
@@ -19,11 +20,11 @@ namespace {
 /// task, with a catchable error pending. Any other URL it serves from `sources`.
 class FailingLoader : public wr_test::MapScriptLoader {
 public:
-    JSContext* ctx = nullptr;
+    wr::Cx* ctx = nullptr;
     std::string failing;
     std::optional<wr::ScriptSource> load(std::string_view url) override {
         if (url == failing) {
-            JS_ThrowRangeError(ctx, "invalid string length");
+            JS_ThrowRangeError(wr::qjs::raw(ctx), "invalid string length");
             throw wr::Thrown{};
         }
         return MapScriptLoader::load(url);

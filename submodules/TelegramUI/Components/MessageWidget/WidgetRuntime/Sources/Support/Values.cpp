@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Support/Values.h"
 
 #include <algorithm>
@@ -6,27 +7,27 @@
 
 namespace wr {
 
-String String::fromJS(JSContext* ctx, JSValueConst v) {
-    return adopt(ctx, checked(ctx, JS_ToString(ctx, v)));
+String String::fromJS(Cx* ctx, JSValueConst v) {
+    return adopt(ctx, checked(ctx, JS_ToString(wr::qjs::raw(ctx), v)));
 }
 
-String String::adopt(JSContext* ctx, JSValue v) {
+String String::adopt(Cx* ctx, JSValue v) {
     Value owned = Value::adopt(ctx, v);
     String s;
-    s.m_value = Value::adopt(ctx, checked(ctx, JS_FlattenString(ctx, owned.get())));
+    s.m_value = Value::adopt(ctx, checked(ctx, JS_FlattenString(wr::qjs::raw(ctx), owned.get())));
     return s;
 }
 
-String String::fromUTF8(JSContext* ctx, std::string_view utf8) {
-    return adopt(ctx, checked(ctx, JS_NewStringLen(ctx, utf8.data(), utf8.size())));
+String String::fromUTF8(Cx* ctx, std::string_view utf8) {
+    return adopt(ctx, checked(ctx, JS_NewStringLen(wr::qjs::raw(ctx), utf8.data(), utf8.size())));
 }
 
-String String::fromUTF16(JSContext* ctx, const char16_t* units, size_t length) {
-    return adopt(ctx, checked(ctx, JS_NewStringUTF16(ctx, reinterpret_cast<const uint16_t*>(units), length)));
+String String::fromUTF16(Cx* ctx, const char16_t* units, size_t length) {
+    return adopt(ctx, checked(ctx, JS_NewStringUTF16(wr::qjs::raw(ctx), reinterpret_cast<const uint16_t*>(units), length)));
 }
 
-String String::fromAtom(JSContext* ctx, JSAtom atom) {
-    return adopt(ctx, checked(ctx, JS_AtomToString(ctx, atom)));
+String String::fromAtom(Cx* ctx, JSAtom atom) {
+    return adopt(ctx, checked(ctx, JS_AtomToString(wr::qjs::raw(ctx), atom)));
 }
 
 JSStringView String::view() const {
@@ -43,7 +44,7 @@ char16_t String::at(uint32_t index) const {
     return v.latin1 ? char16_t(v.latin1[index]) : char16_t(v.utf16[index]);
 }
 
-bool String::equals(JSContext* ctx, const String& other) const {
+bool String::equals(Cx* ctx, const String& other) const {
     JSStringView a = this->view(), b = other.view();
     if (a.length != b.length) {
         return false;
@@ -87,21 +88,21 @@ bool String::equalsIgnoringASCIICase(std::string_view ascii) const {
     return true;
 }
 
-String String::substring(JSContext* ctx, uint32_t start, uint32_t end) const {
+String String::substring(Cx* ctx, uint32_t start, uint32_t end) const {
     if (!m_value.context()) {
         return String();
     }
-    return adopt(ctx, checked(ctx, JS_SubString(ctx, m_value.get(), start, end)));
+    return adopt(ctx, checked(ctx, JS_SubString(wr::qjs::raw(ctx), m_value.get(), start, end)));
 }
 
-String String::concat(JSContext* ctx, const String& other) const {
+String String::concat(Cx* ctx, const String& other) const {
     if (!m_value.context()) {
         return other;
     }
     if (!other.m_value.context()) {
         return *this;
     }
-    return adopt(ctx, checked(ctx, JS_ConcatStrings2(ctx, m_value.get(), other.m_value.get())));
+    return adopt(ctx, checked(ctx, JS_ConcatStrings2(wr::qjs::raw(ctx), m_value.get(), other.m_value.get())));
 }
 
 std::string String::utf8Prefix(size_t maxBytes, bool* cut, bool replaceLoneSurrogates) const {
@@ -147,20 +148,20 @@ std::string String::utf8Prefix(size_t maxBytes, bool* cut, bool replaceLoneSurro
     return out;
 }
 
-JSValue String::toJS(JSContext* ctx) const {
-    return m_value.context() ? JS_DupValue(ctx, m_value.get()) : JS_NewString(ctx, "");
+JSValue String::toJS(Cx* ctx) const {
+    return m_value.context() ? JS_DupValue(wr::qjs::raw(ctx), m_value.get()) : JS_NewString(wr::qjs::raw(ctx), "");
 }
 
-Atom Atom::fromString(JSContext* ctx, const String& s) {
-    JSAtom a = JS_ValueToAtom(ctx, s.value());
+Atom Atom::fromString(Cx* ctx, const String& s) {
+    JSAtom a = JS_ValueToAtom(wr::qjs::raw(ctx), s.value());
     if (a == JS_ATOM_NULL) {
         throw Thrown{};
     }
     return adopt(ctx, a);
 }
 
-Atom Atom::fromUTF8(JSContext* ctx, std::string_view utf8) {
-    JSAtom a = JS_NewAtomLen(ctx, utf8.data(), utf8.size());
+Atom Atom::fromUTF8(Cx* ctx, std::string_view utf8) {
+    JSAtom a = JS_NewAtomLen(wr::qjs::raw(ctx), utf8.data(), utf8.size());
     if (a == JS_ATOM_NULL) {
         throw Thrown{};
     }

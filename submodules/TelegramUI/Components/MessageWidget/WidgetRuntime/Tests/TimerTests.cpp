@@ -1,4 +1,5 @@
 // Timers (M1b plan, Task 10): HTML's timer initialization steps on the host-driven loop.
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -21,17 +22,17 @@ struct TimersTestAccess {
 
 namespace {
 
-double globalNumber(JSContext* ctx, const char* name) {
-    wr::Value global = wr::Value::adopt(ctx, JS_GetGlobalObject(ctx));
-    wr::Value v = wr::Value::adopt(ctx, JS_GetPropertyStr(ctx, global.get(), name));
+double globalNumber(wr::Cx* ctx, const char* name) {
+    wr::Value global = wr::Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
+    wr::Value v = wr::Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), name));
     double d = -1;
-    JS_ToFloat64(ctx, &d, v.get());
+    JS_ToFloat64(wr::qjs::raw(ctx), &d, v.get());
     return d;
 }
 
 /// globalThis.squeezeMemory(): from here every allocation fails (QuickJS refuses malloc_size + size > limit - 1).
-JSValue squeezeMemory(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+JSValue squeezeMemory(JSContext* jsctx, JSValueConst, int, JSValueConst*) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     JSMemoryUsage usage;
     JS_ComputeMemoryUsage(rt, &usage);
     JS_SetMemoryLimit(rt, size_t(usage.malloc_size));
@@ -39,8 +40,8 @@ JSValue squeezeMemory(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 }
 
 /// globalThis.restoreMemory(): the runtime's default limit again.
-JSValue restoreMemory(JSContext* ctx, JSValueConst, int, JSValueConst*) {
-    JS_SetMemoryLimit(JS_GetRuntime(ctx), wr::Runtime::Options().memoryLimitBytes);
+JSValue restoreMemory(JSContext* jsctx, JSValueConst, int, JSValueConst*) { [[maybe_unused]] wr::Cx* ctx = wr::qjs::cx(jsctx);
+    JS_SetMemoryLimit(JS_GetRuntime(wr::qjs::raw(ctx)), wr::Runtime::Options().memoryLimitBytes);
     return JS_UNDEFINED;
 }
 
@@ -202,9 +203,9 @@ WR_TEST(testATimerThatCouldNotBeScheduledIsNotKept) {
     // 255 live timers at once: past the strict cap (64), which this is not about.
     wr_test::ScopedLimits compat(wr::Limits::compat());
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
-    env.runtime().setGlobal("squeezeMemory", JS_NewCFunction(ctx, squeezeMemory, "squeezeMemory", 0));
-    env.runtime().setGlobal("restoreMemory", JS_NewCFunction(ctx, restoreMemory, "restoreMemory", 0));
+    wr::Cx* ctx = env.ctx();
+    env.runtime().setGlobal("squeezeMemory", JS_NewCFunction(wr::qjs::raw(ctx), squeezeMemory, "squeezeMemory", 0));
+    env.runtime().setGlobal("restoreMemory", JS_NewCFunction(wr::qjs::raw(ctx), restoreMemory, "restoreMemory", 0));
     // 255 timers made and cleared leave the table and the loop's heap room to spare, so the one allocation setTimeout
     // makes below is its task's.
     env.eval("var f = () => {}; var ids = []; for (let i = 0; i < 255; i++) ids.push(setTimeout(f, 1000)); for (const id of ids) clearTimeout(id);");
@@ -255,7 +256,7 @@ WR_TEST(testAStringHandlerExceptionIsReported) {
 WR_TEST(testAStringHandlerThatNeverEndsStopsTheWidget) {
     wr_test::ScopedProductSlices slices;
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     env.eval("var ran = 0; setTimeout('for (;;);', 0); setTimeout(() => { ran = 1; }, 0);");
     wr_test::stopAfter(env.runtime());
     CHECK(env.step() == wr::StepResult::Stopped);
@@ -279,8 +280,8 @@ WR_TEST(testAZeroDelayIntervalIsClampedPastNestingLevel5) {
 // (null: it cannot even make its out-of-memory error). Nothing is reported, and no interval is left behind.
 WR_TEST(testAnIntervalThatCannotBeRearmedIsDropped) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
-    env.runtime().setGlobal("squeezeMemory", JS_NewCFunction(ctx, squeezeMemory, "squeezeMemory", 0));
+    wr::Cx* ctx = env.ctx();
+    env.runtime().setGlobal("squeezeMemory", JS_NewCFunction(wr::qjs::raw(ctx), squeezeMemory, "squeezeMemory", 0));
     env.eval("(() => { const big = new Array(100000).fill(0); setInterval(() => { big.length; squeezeMemory(); }, 10); })()");
     env.advance(10);
     JS_SetMemoryLimit(env.runtime().jsRuntime(), wr::Runtime::Options().memoryLimitBytes);

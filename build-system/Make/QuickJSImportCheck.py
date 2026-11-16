@@ -4,7 +4,8 @@
 The widget runtime talks to its JavaScript engine through an engine-neutral layer
 (docs/superpowers/specs/2026-11-16-message-widgets-replaceable-js-engine-design.md). Only the QuickJS backend
 (WidgetRuntime/Sources/Engine/QuickJS/) and its tests (WidgetRuntime/Tests/QuickJS/) may reference QuickJS: include its
-headers or name its API (JS_* identifiers, JSValue, JSContext, JSRuntime, JSAtom, js_malloc, ...).
+headers or name its API (JS_* identifiers, JSValue, JSContext, JSRuntime, JSAtom, js_malloc, ...), the backend's
+headers included, and its escape hatches (qjs::) count too.
 
 While the runtime moves off QuickJS, a file that still references it must be listed in
 submodules/TelegramUI/Components/MessageWidget/WidgetRuntime/QuickJSAllowed.txt, and every listed file must still
@@ -33,11 +34,12 @@ EXEMPT_PREFIXES = (
 EXTENSIONS = ('.h', '.hpp', '.c', '.cc', '.cpp', '.mm', '.m', '.swift')
 
 # An #include or #import of a QuickJS header, on a line whose comments are already blanked.
-_INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*(?:include|import)[ \t]*[<"][^>"\n]*quickjs[^>"\n]*[>"]', re.MULTILINE)
+_INCLUDE_RE = re.compile(r'^[ \t]*#[ \t]*(?:include|import)[ \t]*[<"][^>"\n]*quickjs[^>"\n]*[>"]', re.MULTILINE | re.IGNORECASE)
 # QuickJS's API, in code whose comments and string literals are blanked. JSC's names (JSValueRef, JSContextRef,
 # JSObjectMake, ...) never match: they have no `JS_` prefix and no word boundary after the shared stem.
 _API_RE = re.compile(
     r'\bJS_[A-Za-z0-9_]+'
+    r'|\bqjs::'  # the backend's escape hatches (Sources/Engine/QuickJS/QuickJSCx.h)
     r'|\b(?:JSValue|JSValueConst|JSContext|JSRuntime|JSAtom|JSClassID|JSCFunction|JSStringView'
     r'|js_malloc|js_free|js_malloc_rt|js_free_rt)\b'
 )
@@ -133,7 +135,7 @@ def references(base_path, use_git=None):
             continue
         with open(full, 'rb') as f:
             data = f.read()
-        if b'JS' not in data and b'js_' not in data and b'quickjs' not in data:
+        if b'JS' not in data and b'js_' not in data and b'quickjs' not in data.lower() and b'qjs::' not in data:
             continue
         line = find_reference_line(data.decode('utf-8', 'replace'))
         if line is not None:

@@ -1,5 +1,6 @@
 // Script elements (M1b Task 13): HTML's "prepare the script element" and "execute the script element", the host's
 // loader, and the triggers for scripts that script inserts, fills or gives a src, at mutation depth 0 (Ruling 6).
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <cstdio>
 #include <string>
 
@@ -33,9 +34,9 @@ bool hasDiagnostic(wr_test::HostEnv& env, const std::string& kind, const std::st
 }
 
 wr::HTMLScriptElement* globalScript(wr_test::HostEnv& env, const char* name) {
-    JSContext* ctx = env.ctx();
-    wr::Value global = wr::Value::adopt(ctx, JS_GetGlobalObject(ctx));
-    wr::Value v = wr::Value::adopt(ctx, JS_GetPropertyStr(ctx, global.get(), name));
+    wr::Cx* ctx = env.ctx();
+    wr::Value global = wr::Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
+    wr::Value v = wr::Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), global.get(), name));
     return static_cast<wr::HTMLScriptElement*>(wr::payloadImplementing(ctx, v.get(), wr::idl::kHTMLScriptElement));
 }
 
@@ -112,7 +113,7 @@ WR_TEST(testAScriptInsertedDuringArgumentConversionWaitsForTheCall) {
 
 WR_TEST(testMutationScopeDefersPreparationToTheOutermostExit) {
     wr_test::HostEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     env.eval("var log = []; var s = document.createElement('script'); s.textContent = \"log.push('ran')\"");
     wr::HTMLScriptElement* script = globalScript(env, "s");
     CHECK(script != nullptr);

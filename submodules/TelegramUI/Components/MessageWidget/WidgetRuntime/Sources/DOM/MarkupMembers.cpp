@@ -11,6 +11,7 @@
 // kMaxScriptMarkupUnits (1,048,576) UTF-16 units is a NotSupportedError. Browsers have no such limit; it bounds the
 // transient gumbo heap, which is system heap outside the widget's memory limit (transientHeapBound in Parser.cpp
 // states the bound, pinned by ParserTests). The boot document (parseDocumentInto, 256 KiB-source-capped) is unaffected.
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Generated/Bindings.h"
 #include "Sources/DOM/DOM.h"
 #include "Sources/DOM/ParserInternal.h"
@@ -43,7 +44,7 @@ Where whereFrom(const String& s) {
 }
 
 /// DOM's "insert adjacent": null when the position needs a parent there is not.
-Node* insertAdjacent(JSContext* ctx, Element& element, Where where, Node& node) {
+Node* insertAdjacent(Cx* ctx, Element& element, Where where, Node& node) {
     switch (where) {
     case Where::BeforeBegin:
         return element.parent() ? &preInsert(ctx, node, *element.parent(), &element) : nullptr;
@@ -60,12 +61,12 @@ Node* insertAdjacent(JSContext* ctx, Element& element, Where where, Node& node) 
 }
 
 /// A new <body> in `document`, the context markup parses in when there is no better element.
-Ref<Element> bodyContext(JSContext* ctx, Document& document) {
+Ref<Element> bodyContext(Cx* ctx, Document& document) {
     return createElementNode(ctx, document, Namespace::HTML, DOMState::of(ctx).name(Name::body), JS_ATOM_NULL, JS_ATOM_NULL);
 }
 
 /// HTML's "fragment parsing algorithm steps", for an HTML document only (the divergence above).
-Ref<DocumentFragment> parseMarkup(JSContext* ctx, Element& context, const String& markup) {
+Ref<DocumentFragment> parseMarkup(Cx* ctx, Element& context, const String& markup) {
     if (!context.nodeDocument().isHTMLDocument()) {
         throw DOMError{"NotSupportedError", "Markup can be parsed only for an element of an HTML document: there is no XML parser."};
     }
@@ -79,17 +80,17 @@ Ref<DocumentFragment> parseMarkup(JSContext* ctx, Element& context, const String
     return parseFragment(ctx, context, markup.utf8ForParse());
 }
 
-bool isTemplate(JSContext* ctx, const Element& element) {
+bool isTemplate(Cx* ctx, const Element& element) {
     return element.hasHTMLName(DOMState::of(ctx).name(Name::template_));
 }
 
 } // namespace
 
-String Element::innerHTML(JSContext* ctx) {
+String Element::innerHTML(Cx* ctx) {
     return serializeChildren(ctx, *this);
 }
 
-void Element::setInnerHTML(JSContext* ctx, LegacyNullToEmptyString value) {
+void Element::setInnerHTML(Cx* ctx, LegacyNullToEmptyString value) {
     Ref<DocumentFragment> fragment = parseMarkup(ctx, *this, value);
     Node* target = this;
     if (isTemplate(ctx, *this)) {
@@ -98,11 +99,11 @@ void Element::setInnerHTML(JSContext* ctx, LegacyNullToEmptyString value) {
     replaceAllChildren(ctx, fragment.get(), *target);
 }
 
-String Element::outerHTML(JSContext* ctx) {
+String Element::outerHTML(Cx* ctx) {
     return serializeOuter(ctx, *this);
 }
 
-void Element::setOuterHTML(JSContext* ctx, LegacyNullToEmptyString value) {
+void Element::setOuterHTML(Cx* ctx, LegacyNullToEmptyString value) {
     Node* parent = this->parent();
     // No parent: nothing could reach the nodes the markup would make.
     if (!parent) {
@@ -117,7 +118,7 @@ void Element::setOuterHTML(JSContext* ctx, LegacyNullToEmptyString value) {
     replaceChildNode(ctx, *this, *fragment, *parent);
 }
 
-void Element::insertAdjacentHTML(JSContext* ctx, String position, String string) {
+void Element::insertAdjacentHTML(Cx* ctx, String position, String string) {
     Where where = whereFrom(position);
     Node* context = nullptr;
     switch (where) {
@@ -149,11 +150,11 @@ void Element::insertAdjacentHTML(JSContext* ctx, String position, String string)
     insertAdjacent(ctx, *this, where, *fragment);
 }
 
-Element* Element::insertAdjacentElement(JSContext* ctx, String where, Element* element) {
+Element* Element::insertAdjacentElement(Cx* ctx, String where, Element* element) {
     return static_cast<Element*>(insertAdjacent(ctx, *this, whereFrom(where), *element));
 }
 
-void Element::insertAdjacentText(JSContext* ctx, String where, String data) {
+void Element::insertAdjacentText(Cx* ctx, String where, String data) {
     Ref<Text> text = Text::make(ctx, this->nodeDocument(), std::move(data));
     insertAdjacent(ctx, *this, whereFrom(where), *text);
 }

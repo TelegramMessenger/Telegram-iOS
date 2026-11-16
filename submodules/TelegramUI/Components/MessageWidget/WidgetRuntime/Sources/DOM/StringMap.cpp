@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/DOM/StringMap.h"
 
 #include "Sources/DOM/DOM.h"
@@ -17,7 +18,7 @@ static constexpr size_t kDataPrefixLength = 5;
 
 /// HTML's name of the pair a qualified attribute name gives ("data-foo-bar" -> "fooBar"), into `out`: false when the
 /// name does not start with "data-" or has an ASCII upper alpha after it. Two passes over the name.
-static bool pairName(JSContext* ctx, const Vector<char16_t>& qualified, Vector<char16_t>& out) {
+static bool pairName(Cx* ctx, const Vector<char16_t>& qualified, Vector<char16_t>& out) {
     if (qualified.size() < kDataPrefixLength) {
         return false;
     }
@@ -45,8 +46,8 @@ static bool pairName(JSContext* ctx, const Vector<char16_t>& qualified, Vector<c
 }
 
 /// "fooBar" -> "data-foo-bar": the setter's and deleter's mapping.
-static String attributeNameFor(JSContext* ctx, const String& name) {
-    Vector<char16_t> out(kDataPrefix, kDataPrefix + kDataPrefixLength, JSAllocator<char16_t>(JS_GetRuntime(ctx)));
+static String attributeNameFor(Cx* ctx, const String& name) {
+    Vector<char16_t> out(kDataPrefix, kDataPrefix + kDataPrefixLength, JSAllocator<char16_t>(JS_GetRuntime(wr::qjs::raw(ctx))));
     JSStringView v = name.view();
     for (uint32_t i = 0; i < v.length; i++) {
         char16_t c = v.latin1 ? v.latin1[i] : v.utf16[i];
@@ -61,7 +62,7 @@ static String attributeNameFor(JSContext* ctx, const String& name) {
 }
 
 /// Whether `name` has a '-' followed by an ASCII lower alpha: no pair has such a name, and the setter refuses it.
-static bool hasHyphenBeforeLower(JSContext* ctx, const String& name) {
+static bool hasHyphenBeforeLower(Cx* ctx, const String& name) {
     JSStringView v = name.view();
     for (uint32_t i = 0; i + 1 < v.length; i++) {
         char16_t c = v.latin1 ? v.latin1[i] : v.utf16[i];
@@ -73,8 +74,8 @@ static bool hasHyphenBeforeLower(JSContext* ctx, const String& name) {
     return false;
 }
 
-std::vector<String> DOMStringMap::supportedNames(JSContext* ctx) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+std::vector<String> DOMStringMap::supportedNames(Cx* ctx) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     std::vector<String> names;
     Vector<char16_t> qualified{JSAllocator<char16_t>(rt)};
     Vector<char16_t> name{JSAllocator<char16_t>(rt)};
@@ -106,7 +107,7 @@ std::vector<String> DOMStringMap::supportedNames(JSContext* ctx) {
     return names;
 }
 
-int DOMStringMap::find(JSContext* ctx, const String& name) {
+int DOMStringMap::find(Cx* ctx, const String& name) {
     if (hasHyphenBeforeLower(ctx, name)) {
         return -1;
     }
@@ -116,15 +117,15 @@ int DOMStringMap::find(JSContext* ctx, const String& name) {
     return m_element->findByQualifiedName(ctx, attributeNameFor(ctx, name));
 }
 
-std::optional<String> DOMStringMap::namedValue(JSContext* ctx, const String& name) {
+std::optional<String> DOMStringMap::namedValue(Cx* ctx, const String& name) {
     int i = this->find(ctx, name);
     if (i < 0) {
         return std::nullopt;
     }
-    return String::adopt(ctx, JS_DupValue(ctx, m_element->attributeAt(size_t(i)).value.value));
+    return String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_element->attributeAt(size_t(i)).value.value));
 }
 
-void DOMStringMap::setNamed(JSContext* ctx, const String& name, const String& value) {
+void DOMStringMap::setNamed(Cx* ctx, const String& name, const String& value) {
     if (hasHyphenBeforeLower(ctx, name)) {
         throw DOMError{"SyntaxError", "'" + quotedForMessage(name) + "' is not a valid dataset name."};
     }
@@ -136,7 +137,7 @@ void DOMStringMap::setNamed(JSContext* ctx, const String& name, const String& va
     m_element->setAttributeValue(ctx, atom.get(), value);
 }
 
-bool DOMStringMap::deleteNamed(JSContext* ctx, const String& name) {
+bool DOMStringMap::deleteNamed(Cx* ctx, const String& name) {
     int i = this->find(ctx, name);
     if (i < 0) {
         return false;

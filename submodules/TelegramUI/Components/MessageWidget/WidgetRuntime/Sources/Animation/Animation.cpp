@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Animation/Animation.h"
 
 #include <algorithm>
@@ -25,7 +26,7 @@ double positiveZero(double v) { return v == 0 ? 0.0 : v; }
 
 } // namespace
 
-Ref<Animation> Animation::construct(JSContext* ctx, OrNull<AnimationEffect> effect, std::optional<Value> timeline) {
+Ref<Animation> Animation::construct(Cx* ctx, OrNull<AnimationEffect> effect, std::optional<Value> timeline) {
     AnimationTimeline* chosen = nullptr;
     if (!timeline) {
         chosen = &AnimationState::of(ctx).documentTimeline(ctx);
@@ -35,14 +36,14 @@ Ref<Animation> Animation::construct(JSContext* ctx, OrNull<AnimationEffect> effe
     return make(ctx, effect.ptr, chosen);
 }
 
-Ref<Animation> Animation::make(JSContext* ctx, AnimationEffect* effect, AnimationTimeline* timeline) {
+Ref<Animation> Animation::make(Cx* ctx, AnimationEffect* effect, AnimationTimeline* timeline) {
     Ref<Animation> animation = create<Animation>(ctx, idl::kAnimation, ctx, AnimationState::of(ctx).nextSequence());
     animation->initialize(ctx, effect, timeline);
     return animation;
 }
 
-void Animation::initialize(JSContext* ctx, AnimationEffect* effect, AnimationTimeline* timeline) {
-    JSRuntime* rt = JS_GetRuntime(ctx);
+void Animation::initialize(Cx* ctx, AnimationEffect* effect, AnimationTimeline* timeline) {
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     if (timeline) {
         m_timeline.set(rt, timeline->newRef(ctx));
         m_timelinePayload = timeline;
@@ -76,11 +77,11 @@ void Animation::dispose(JSRuntime* rt) {
     EventTarget::dispose(rt);
 }
 
-String Animation::id(JSContext* ctx) const {
-    return m_id.isUndefined() ? String::fromUTF8(ctx, "") : String::adopt(ctx, JS_DupValue(ctx, m_id.value));
+String Animation::id(Cx* ctx) const {
+    return m_id.isUndefined() ? String::fromUTF8(ctx, "") : String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_id.value));
 }
 
-void Animation::setId(JSContext* ctx, String id) { m_id.set(JS_GetRuntime(ctx), id.toJS(ctx)); }
+void Animation::setId(Cx* ctx, String id) { m_id.set(JS_GetRuntime(wr::qjs::raw(ctx)), id.toJS(ctx)); }
 
 KeyframeEffect* Animation::keyframeEffect() const {
     return m_effectPayload ? dynamic_cast<KeyframeEffect*>(m_effectPayload) : nullptr;
@@ -120,7 +121,7 @@ Animation::PlayState Animation::state() const {
     return PlayState::Running;
 }
 
-String Animation::playState(JSContext* ctx) const {
+String Animation::playState(Cx* ctx) const {
     switch (this->state()) {
     case PlayState::Idle: return String::fromUTF8(ctx, "idle");
     case PlayState::Running: return String::fromUTF8(ctx, "running");
@@ -130,7 +131,7 @@ String Animation::playState(JSContext* ctx) const {
     return String::fromUTF8(ctx, "idle");
 }
 
-String Animation::replaceState(JSContext* ctx) const {
+String Animation::replaceState(Cx* ctx) const {
     switch (m_replaceState) {
     case ReplaceState::Active: return String::fromUTF8(ctx, "active");
     case ReplaceState::Removed: return String::fromUTF8(ctx, "removed");
@@ -185,7 +186,7 @@ void Animation::applyPendingPlaybackRate() {
     }
 }
 
-void Animation::resolveReady(JSContext* ctx) {
+void Animation::resolveReady(Cx* ctx) {
     // Level 1 resolves the ready promise synchronously (the pending task's last steps, or the setter's), and finished
     // after it: a queued resolution would let finished's reactions run first.
     resolveNow(ctx, m_ready, this->object());
@@ -193,13 +194,13 @@ void Animation::resolveReady(JSContext* ctx) {
 
 // ── Level 1 §4.4 ──
 
-void Animation::setTimeline(JSContext* ctx, OrNull<AnimationTimeline> timeline) {
+void Animation::setTimeline(Cx* ctx, OrNull<AnimationTimeline> timeline) {
     // Level 1 §4.4.1: the start time stays (a running animation runs on against the new timeline); a resolved start
     // time makes the hold time unresolved.
     if (timeline.ptr == m_timelinePayload) {
         return;
     }
-    m_timeline.set(JS_GetRuntime(ctx), timeline.ptr ? timeline.ptr->newRef(ctx) : JS_UNDEFINED);
+    m_timeline.set(JS_GetRuntime(wr::qjs::raw(ctx)), timeline.ptr ? timeline.ptr->newRef(ctx) : JS_UNDEFINED);
     m_timelinePayload = timeline.ptr;
     if (m_startTime) {
         m_holdTime.reset();
@@ -208,7 +209,7 @@ void Animation::setTimeline(JSContext* ctx, OrNull<AnimationTimeline> timeline) 
     this->noteChange();
 }
 
-void Animation::setEffect(JSContext* ctx, OrNull<AnimationEffect> effect) {
+void Animation::setEffect(Cx* ctx, OrNull<AnimationEffect> effect) {
     if (effect.ptr == m_effectPayload) {
         return;
     }
@@ -224,7 +225,7 @@ void Animation::setEffect(JSContext* ctx, OrNull<AnimationEffect> effect) {
             previous->setEffect(ctx, OrNull<AnimationEffect>{});
         }
     }
-    m_effect.set(JS_GetRuntime(ctx), effect.ptr ? effect.ptr->newRef(ctx) : JS_UNDEFINED);
+    m_effect.set(JS_GetRuntime(wr::qjs::raw(ctx)), effect.ptr ? effect.ptr->newRef(ctx) : JS_UNDEFINED);
     m_effectPayload = effect.ptr;
     if (effect.ptr) {
         effect.ptr->setAnimation(ctx, this);
@@ -233,7 +234,7 @@ void Animation::setEffect(JSContext* ctx, OrNull<AnimationEffect> effect) {
     this->noteChange();
 }
 
-void Animation::silentlySetCurrentTime(JSContext*, std::optional<double> seekTime) {
+void Animation::silentlySetCurrentTime(Cx*, std::optional<double> seekTime) {
     const std::optional<double> tt = this->timelineTime();
     if (m_holdTime || !m_startTime || !tt || m_playbackRate == 0) {
         m_holdTime = seekTime;
@@ -246,7 +247,7 @@ void Animation::silentlySetCurrentTime(JSContext*, std::optional<double> seekTim
     m_previousCurrentTime.reset();
 }
 
-void Animation::setCurrentTime(JSContext* ctx, std::optional<double> seekTime) {
+void Animation::setCurrentTime(Cx* ctx, std::optional<double> seekTime) {
     if (!seekTime) {
         if (this->currentTime()) {
             throw TypeError{"currentTime cannot be set to null"};
@@ -265,7 +266,7 @@ void Animation::setCurrentTime(JSContext* ctx, std::optional<double> seekTime) {
     this->noteChange();
 }
 
-void Animation::setStartTime(JSContext* ctx, std::optional<double> startTime) {
+void Animation::setStartTime(Cx* ctx, std::optional<double> startTime) {
     const std::optional<double> tt = this->timelineTime();
     if (!tt && startTime) {
         m_holdTime.reset();
@@ -288,7 +289,7 @@ void Animation::setStartTime(JSContext* ctx, std::optional<double> startTime) {
     this->noteChange();
 }
 
-void Animation::setPlaybackRate(JSContext* ctx, double rate) {
+void Animation::setPlaybackRate(Cx* ctx, double rate) {
     m_pendingPlaybackRate.reset();
     const std::optional<double> previous = this->currentTime();
     m_playbackRate = rate;
@@ -298,7 +299,7 @@ void Animation::setPlaybackRate(JSContext* ctx, double rate) {
     this->noteChange();
 }
 
-void Animation::playWithAutoRewind(JSContext* ctx, bool autoRewind) {
+void Animation::playWithAutoRewind(Cx* ctx, bool autoRewind) {
     const bool abortedPause = m_pendingTask == PendingTask::Pause;
     bool hasPendingReadyPromise = false;
     std::optional<double> seekTime;
@@ -340,7 +341,7 @@ void Animation::playWithAutoRewind(JSContext* ctx, bool autoRewind) {
     this->noteChange();
 }
 
-void Animation::pause(JSContext* ctx) {
+void Animation::pause(Cx* ctx) {
     if (m_pendingTask == PendingTask::Pause || this->state() == PlayState::Paused) {
         return;
     }
@@ -373,7 +374,7 @@ void Animation::pause(JSContext* ctx) {
     this->noteChange();
 }
 
-void Animation::commitPendingPlay(JSContext* ctx, double readyTime) {
+void Animation::commitPendingPlay(Cx* ctx, double readyTime) {
     if (m_holdTime) {
         this->applyPendingPlaybackRate();
         m_startTime = m_playbackRate == 0 ? readyTime : readyTime - *m_holdTime / m_playbackRate;
@@ -394,7 +395,7 @@ void Animation::commitPendingPlay(JSContext* ctx, double readyTime) {
     this->noteChange();
 }
 
-void Animation::commitPendingPause(JSContext* ctx, double readyTime) {
+void Animation::commitPendingPause(Cx* ctx, double readyTime) {
     if (m_startTime && !m_holdTime) {
         m_holdTime = (readyTime - *m_startTime) * m_playbackRate;
     }
@@ -406,7 +407,7 @@ void Animation::commitPendingPause(JSContext* ctx, double readyTime) {
     this->noteChange();
 }
 
-void Animation::update(JSContext* ctx) {
+void Animation::update(Cx* ctx) {
     if (m_pendingTask != PendingTask::None) {
         if (const std::optional<double> tt = this->timelineTime()) {
             if (m_pendingTask == PendingTask::Play) {
@@ -420,7 +421,7 @@ void Animation::update(JSContext* ctx) {
     this->updateFinishedState(ctx, false, false);
 }
 
-void Animation::updateFinishedState(JSContext* ctx, bool didSeek, bool synchronouslyNotify) {
+void Animation::updateFinishedState(Cx* ctx, bool didSeek, bool synchronouslyNotify) {
     const std::optional<double> tt = this->timelineTime();
     std::optional<double> unconstrained;
     if (didSeek) {
@@ -448,7 +449,7 @@ void Animation::updateFinishedState(JSContext* ctx, bool didSeek, bool synchrono
             this->finishNotification(ctx);
         } else if (!m_finishNotificationQueued) {
             JSValueConst argv[1] = {this->object()};
-            if (JS_EnqueueJob(ctx, finishNotificationJob, 1, argv) < 0) {
+            if (JS_EnqueueJob(wr::qjs::raw(ctx), finishNotificationJob, 1, argv) < 0) {
                 throw Thrown{};
             }
             m_finishNotificationQueued = true;
@@ -459,7 +460,7 @@ void Animation::updateFinishedState(JSContext* ctx, bool didSeek, bool synchrono
     }
 }
 
-JSValue Animation::finishNotificationJob(JSContext* ctx, int, JSValueConst* argv) {
+JSValue Animation::finishNotificationJob(JSContext* jsctx, int, JSValueConst* argv) { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     return glue(ctx, [&]() -> JSValue {
         if (auto* animation = dynamic_cast<Animation*>(payloadOf(ctx, argv[0]))) {
             animation->finishNotification(ctx);
@@ -468,7 +469,7 @@ JSValue Animation::finishNotificationJob(JSContext* ctx, int, JSValueConst* argv
     });
 }
 
-void Animation::finishNotification(JSContext* ctx) {
+void Animation::finishNotification(Cx* ctx) {
     m_finishNotificationQueued = false;
     if (this->state() != PlayState::Finished || m_finished.settled) {
         return;
@@ -486,7 +487,7 @@ void Animation::finishNotification(JSContext* ctx) {
     resolveNow(ctx, m_finished, this->object());
 }
 
-void Animation::finish(JSContext* ctx) {
+void Animation::finish(Cx* ctx) {
     const double rate = this->effectivePlaybackRate();
     const double end = this->effectEnd();
     if (rate == 0 || (rate > 0 && std::isinf(end))) {
@@ -512,7 +513,7 @@ void Animation::finish(JSContext* ctx) {
     this->noteChange();
 }
 
-void Animation::cancel(JSContext* ctx) {
+void Animation::cancel(Cx* ctx) {
     if (this->state() != PlayState::Idle) {
         if (m_pendingTask != PendingTask::None) {
             m_pendingTask = PendingTask::None;
@@ -531,7 +532,7 @@ void Animation::cancel(JSContext* ctx) {
     this->noteChange();
 }
 
-void Animation::reverse(JSContext* ctx) {
+void Animation::reverse(Cx* ctx) {
     if (!this->timelineTime()) {
         throw DOMError{"InvalidStateError", "cannot reverse an animation with no active timeline"};
     }
@@ -545,7 +546,7 @@ void Animation::reverse(JSContext* ctx) {
     }
 }
 
-void Animation::updatePlaybackRate(JSContext* ctx, double rate) {
+void Animation::updatePlaybackRate(Cx* ctx, double rate) {
     const PlayState previous = this->state();
     m_pendingPlaybackRate = rate;
     if (m_pendingTask != PendingTask::None) {
@@ -579,7 +580,7 @@ void Animation::updatePlaybackRate(JSContext* ctx, double rate) {
     this->noteChange();
 }
 
-void Animation::persist(JSContext*) {
+void Animation::persist(Cx*) {
     m_replaceState = ReplaceState::Persisted;
     this->noteChange();
 }
@@ -608,13 +609,13 @@ bool Animation::isReleasable() const {
     return s == PlayState::Finished && m_finished.settled && !this->isFilling();
 }
 
-void Animation::markRemoved(JSContext* ctx) {
+void Animation::markRemoved(Cx* ctx) {
     m_replaceState = ReplaceState::Removed;
     AnimationState::of(ctx).queueEvent(ctx, *this, "remove", this->currentTime(), this->timelineTime(), this->timelineTime());
     this->noteChange();
 }
 
-void Animation::commitStyles(JSContext* ctx) {
+void Animation::commitStyles(Cx* ctx) {
     KeyframeEffect* effect = this->keyframeEffect();
     Element* target = effect ? effect->targetElement() : nullptr;
     if (!target) {
@@ -637,7 +638,7 @@ void Animation::commitStyles(JSContext* ctx) {
     }
 }
 
-void Animation::effectChanged(JSContext* ctx) {
+void Animation::effectChanged(Cx* ctx) {
     this->updateFinishedState(ctx, false, false);
     this->noteChange();
 }

@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/Storage.h"
 
 #include <algorithm>
@@ -10,15 +11,15 @@
 
 namespace wr {
 
-Storage::Storage(JSContext* ctx, std::string area)
-    : m_area(std::move(area)), m_entries(JSAllocator<Entry>(JS_GetRuntime(ctx))) {}
+Storage::Storage(Cx* ctx, std::string area)
+    : m_area(std::move(area)), m_entries(JSAllocator<Entry>(JS_GetRuntime(wr::qjs::raw(ctx)))) {}
 
-void Storage::load(JSContext* ctx) {
+void Storage::load(Cx* ctx) {
     if (m_loaded) {
         return;
     }
     m_loaded = true;
-    JSRuntime* rt = JS_GetRuntime(ctx);
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     Host& host = Runtime::from(ctx).host();
     // SDK v1 §2.16: a preview's storage starts empty and is never kept.
     const HostState* state = HostState::find(ctx);
@@ -40,7 +41,7 @@ void Storage::load(JSContext* ctx) {
     m_bytes = bytes;
 }
 
-int Storage::find(JSContext* ctx, const std::string& key) {
+int Storage::find(Cx* ctx, const std::string& key) {
     for (size_t i = 0; i < m_entries.size(); i++) {
         if (m_entries[i].key.size() == key.size() && std::equal(key.begin(), key.end(), m_entries[i].key.begin())) {
             return int(i);
@@ -49,12 +50,12 @@ int Storage::find(JSContext* ctx, const std::string& key) {
     return -1;
 }
 
-uint32_t Storage::length(JSContext* ctx) {
+uint32_t Storage::length(Cx* ctx) {
     this->load(ctx);
     return uint32_t(m_entries.size());
 }
 
-std::optional<String> Storage::key(JSContext* ctx, uint32_t index) {
+std::optional<String> Storage::key(Cx* ctx, uint32_t index) {
     this->load(ctx);
     if (index >= m_entries.size()) {
         return std::nullopt;
@@ -67,7 +68,7 @@ namespace {
 
 /// A key converted only as far as an area could hold one (the final review's I3); nullopt for a longer key, which no
 /// area holds.
-std::optional<std::string> storableKey(JSContext* ctx, const String& key) {
+std::optional<std::string> storableKey(Cx* ctx, const String& key) {
     bool cut = false;
     std::string utf8 = key.utf8Prefix(kStorageQuotaBytes, &cut);
     if (cut) {
@@ -78,7 +79,7 @@ std::optional<std::string> storableKey(JSContext* ctx, const String& key) {
 
 } // namespace
 
-std::optional<String> Storage::getItem(JSContext* ctx, String key) {
+std::optional<String> Storage::getItem(Cx* ctx, String key) {
     this->load(ctx);
     const std::optional<std::string> utf8 = storableKey(ctx, key);
     const int i = utf8 ? this->find(ctx, *utf8) : -1;
@@ -89,7 +90,7 @@ std::optional<String> Storage::getItem(JSContext* ctx, String key) {
     return String::fromUTF8(ctx, std::string_view(value.data(), value.size()));
 }
 
-void Storage::setItem(JSContext* ctx, String keyString, String valueString) {
+void Storage::setItem(Cx* ctx, String keyString, String valueString) {
     this->load(ctx);
     // Each converted only as far as the quota could hold it: a longer one cannot be stored.
     bool keyCut = false, valueCut = false;
@@ -100,7 +101,7 @@ void Storage::setItem(JSContext* ctx, String keyString, String valueString) {
     if (keyCut || valueCut || m_bytes - old + key.size() + value.size() > kStorageQuotaBytes) {
         throw DOMError{"QuotaExceededError", "The widget's storage is full (" + std::to_string(kStorageQuotaBytes / 1024) + " KB per area)."};
     }
-    JSRuntime* rt = JS_GetRuntime(ctx);
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     if (i < 0) {
         m_entries.push_back(Entry{Text(key.begin(), key.end(), JSAllocator<char>(rt)), Text(value.begin(), value.end(), JSAllocator<char>(rt))});
     } else {
@@ -110,7 +111,7 @@ void Storage::setItem(JSContext* ctx, String keyString, String valueString) {
     m_changed = true;
 }
 
-void Storage::removeItem(JSContext* ctx, String key) {
+void Storage::removeItem(Cx* ctx, String key) {
     this->load(ctx);
     const std::optional<std::string> utf8 = storableKey(ctx, key);
     const int i = utf8 ? this->find(ctx, *utf8) : -1;
@@ -122,7 +123,7 @@ void Storage::removeItem(JSContext* ctx, String key) {
     m_changed = true;
 }
 
-void Storage::clear(JSContext* ctx) {
+void Storage::clear(Cx* ctx) {
     this->load(ctx);
     if (m_entries.empty()) {
         return;
@@ -132,7 +133,7 @@ void Storage::clear(JSContext* ctx) {
     m_changed = true;
 }
 
-std::vector<String> Storage::supportedNames(JSContext* ctx) {
+std::vector<String> Storage::supportedNames(Cx* ctx) {
     this->load(ctx);
     std::vector<String> names;
     for (const Entry& entry : m_entries) {
@@ -141,11 +142,11 @@ std::vector<String> Storage::supportedNames(JSContext* ctx) {
     return names;
 }
 
-std::optional<String> Storage::namedValue(JSContext* ctx, const String& name) {
+std::optional<String> Storage::namedValue(Cx* ctx, const String& name) {
     // Named property visibility: nothing on the prototype chain may have the name.
-    Value proto = Value::adopt(ctx, checked(ctx, JS_GetPrototype(ctx, this->object())));
+    Value proto = Value::adopt(ctx, checked(ctx, JS_GetPrototype(wr::qjs::raw(ctx), this->object())));
     Atom atom = Atom::fromString(ctx, name);
-    const int found = JS_HasProperty(ctx, proto.get(), atom.get());
+    const int found = JS_HasProperty(wr::qjs::raw(ctx), proto.get(), atom.get());
     if (found < 0) {
         throw Thrown{};
     }
@@ -155,7 +156,7 @@ std::optional<String> Storage::namedValue(JSContext* ctx, const String& name) {
     return this->getItem(ctx, name);
 }
 
-bool Storage::deleteNamed(JSContext* ctx, const String& name) {
+bool Storage::deleteNamed(Cx* ctx, const String& name) {
     this->load(ctx);
     const std::optional<std::string> utf8 = storableKey(ctx, name);
     if (!utf8 || this->find(ctx, *utf8) < 0) {
@@ -165,7 +166,7 @@ bool Storage::deleteNamed(JSContext* ctx, const String& name) {
     return true;
 }
 
-void Storage::commitIfChanged(JSContext* ctx) {
+void Storage::commitIfChanged(Cx* ctx) {
     // Nothing is committed once the widget has stopped: the task that stopped it was cut short, so its writes are not a
     // state the widget reached (V2b plan, Task 1).
     if (!m_changed || Runtime::from(ctx).stopReason() != StopReason::None) {
@@ -186,21 +187,21 @@ void Storage::commitIfChanged(JSContext* ctx) {
 
 // MARK: Window
 
-Storage* Window::localStorage(JSContext* ctx) {
+Storage* Window::localStorage(Cx* ctx) {
     if (m_localStorage.isUndefined()) {
-        m_localStorage.set(JS_GetRuntime(ctx), create<Storage>(ctx, idl::kStorage, ctx, std::string("local")).release());
+        m_localStorage.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<Storage>(ctx, idl::kStorage, ctx, std::string("local")).release());
     }
     return static_cast<Storage*>(payloadOfKnown(m_localStorage.value));
 }
 
-Storage* Window::sessionStorage(JSContext* ctx) {
+Storage* Window::sessionStorage(Cx* ctx) {
     if (m_sessionStorage.isUndefined()) {
-        m_sessionStorage.set(JS_GetRuntime(ctx), create<Storage>(ctx, idl::kStorage, ctx, std::string("session")).release());
+        m_sessionStorage.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<Storage>(ctx, idl::kStorage, ctx, std::string("session")).release());
     }
     return static_cast<Storage*>(payloadOfKnown(m_sessionStorage.value));
 }
 
-void Window::commitStorage(JSContext* ctx) {
+void Window::commitStorage(Cx* ctx) {
     for (Held* held : {&m_localStorage, &m_sessionStorage}) {
         if (!held->isUndefined()) {
             static_cast<Storage*>(payloadOfKnown(held->value))->commitIfChanged(ctx);

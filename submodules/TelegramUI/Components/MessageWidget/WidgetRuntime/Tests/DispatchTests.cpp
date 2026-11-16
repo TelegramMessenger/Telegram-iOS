@@ -1,6 +1,7 @@
 // DOM's dispatch (M1b plan, Task 7): the path, the phases, listener-list changes during dispatch (Review Focus 1),
 // propagation and cancelation, handleEvent objects, reported exceptions, CPU stops, trusted events and the
 // listened-types registry.
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include <string>
 #include <vector>
 
@@ -11,9 +12,9 @@
 
 namespace {
 
-wr::Value global(JSContext* ctx, const char* name) {
-    wr::Value g = wr::Value::adopt(ctx, JS_GetGlobalObject(ctx));
-    return wr::Value::adopt(ctx, JS_GetPropertyStr(ctx, g.get(), name));
+wr::Value global(wr::Cx* ctx, const char* name) {
+    wr::Value g = wr::Value::adopt(ctx, JS_GetGlobalObject(wr::qjs::raw(ctx)));
+    return wr::Value::adopt(ctx, JS_GetPropertyStr(wr::qjs::raw(ctx), g.get(), name));
 }
 
 } // namespace
@@ -169,13 +170,13 @@ WR_TEST(testBudgetStopEndsDispatch) {
         }
         CHECK(aborted);
         CHECK(runtime.stopReason() == wr::StopReason::Cpu);
-        CHECK(JS_ToBool(env.ctx(), global(env.ctx(), "later").get()) == 0);
+        CHECK(JS_ToBool(wr::qjs::raw(env.ctx()), global(env.ctx(), "later").get()) == 0);
         CHECK(JS_IsUndefined(global(env.ctx(), "caught").get()));
     }
     // Aborted leaves the event reset, also from a passive listener reached through the legacy fallback: no path, no
     // phase, no current target, not dispatching, its own type back and not in a passive listener.
     wr_test::DOMEnv env(host);
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     env.eval("document.body.addEventListener('webkitAnimationEnd', () => { for (;;) {} }, { passive: true })");
     wr::Atom animationEnd = wr::Atom::fromUTF8(ctx, "animationend");
     wr::Ref<wr::Event> event = wr::create<wr::Event>(ctx, wr::idl::kEvent, ctx);
@@ -202,7 +203,7 @@ WR_TEST(testBudgetStopEndsDispatch) {
 
 WR_TEST(testFiredEventsAreTrustedAndReachLegacyListeners) {
     wr_test::DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::EventTarget& body = *wr::globalDocument(ctx).body(ctx);
     env.eval("var seen = []; document.body.addEventListener('webkitAnimationEnd', e => seen.push(e.type + ':' + e.isTrusted));");
     wr::Atom animationEnd = wr::Atom::fromUTF8(ctx, "animationend");
@@ -218,7 +219,7 @@ WR_TEST(testFiredEventsAreTrustedAndReachLegacyListeners) {
 
 WR_TEST(testListenedTypesRecordsNewTypes) {
     wr_test::DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::ListenedTypes& types = wr::DOMState::of(ctx).listenedTypes();
     types.takeIfChanged(ctx);
     CHECK(!types.changed());

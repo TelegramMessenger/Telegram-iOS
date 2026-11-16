@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Animation/Easing.h"
 
 #include <algorithm>
@@ -107,16 +108,16 @@ std::optional<double> plainNumber(std::string_view raw) {
 }
 
 /// JavaScript's String(number), through the engine (no script runs).
-std::string jsNumber(JSContext* ctx, double v) {
-    JSValue number = JS_NewFloat64(ctx, v);
-    const char* text = JS_ToCString(ctx, number);
-    JS_FreeValue(ctx, number);
+std::string jsNumber(Cx* ctx, double v) {
+    JSValue number = JS_NewFloat64(wr::qjs::raw(ctx), v);
+    const char* text = JS_ToCString(wr::qjs::raw(ctx), number);
+    JS_FreeValue(wr::qjs::raw(ctx), number);
     if (!text) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(wr::qjs::raw(ctx), JS_GetException(wr::qjs::raw(ctx)));
         throw std::bad_alloc();
     }
     std::string out = text;
-    JS_FreeCString(ctx, text);
+    JS_FreeCString(wr::qjs::raw(ctx), text);
     return out;
 }
 
@@ -269,12 +270,12 @@ double Easing::web(double x, bool before) const {
     return css(x);
 }
 
-std::shared_ptr<const Easing> parseEasing(JSContext* ctx, std::string_view raw) {
+std::shared_ptr<const Easing> parseEasing(Cx* ctx, std::string_view raw) {
     if (raw.size() > kMaxEasingText) {
         return nullptr;
     }
     const std::string t = lowered(trimmed(raw));
-    JSRuntime* rt = JS_GetRuntime(ctx);
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     std::shared_ptr<Easing> easing = std::allocate_shared<Easing>(JSAllocator<Easing>(rt), rt);
     Easing& e = *easing;
     auto bezier = [&](double a, double b, double c, double d) {
@@ -381,6 +382,6 @@ std::shared_ptr<const Easing> parseEasing(JSContext* ctx, std::string_view raw) 
     return easing;
 }
 
-std::shared_ptr<const Easing> linearEasing(JSContext* ctx) { return parseEasing(ctx, "linear"); }
+std::shared_ptr<const Easing> linearEasing(Cx* ctx) { return parseEasing(ctx, "linear"); }
 
 } // namespace wr::animation

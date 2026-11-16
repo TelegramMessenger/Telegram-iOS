@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Tests/DOMHarness.h"
 
 #include "Sources/DOM/DOM.h"
@@ -64,7 +65,7 @@ WR_TEST(testDocumentElementAndDoctypeFollowTheChildren) {
     // Past the strict caps (widget-sandbox v0.3.0), which stop the widget: the old caps, which compat keeps.
     wr_test::ScopedLimits compat(wr::Limits::compat());
     DOMEnv env;
-    JSContext* ctx = env.ctx();
+    wr::Cx* ctx = env.ctx();
     wr::Document& doc = wr::globalDocument(ctx);
     env.eval("var html = document.documentElement;"
              "function readBoth(n) { let r = 0; for (let i = 0; i < n; i++) { r += document.documentElement === html; r += document.doctype === null; } return r; }");

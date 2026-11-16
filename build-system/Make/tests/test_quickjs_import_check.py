@@ -85,6 +85,14 @@ class CheckTests(TreeTestCase):
                 self.write(ROOT + 'WidgetRuntime/Sources/DOM/Node.cpp', 'void f(' + name + '* x);\n')
                 self.assertEqual(len(self.errors()), 1)
 
+    def test_escape_hatch_counts(self):
+        self.write(ROOT + 'WidgetRuntime/Sources/DOM/Node.cpp', 'void f(Cx* ctx) { g(wr::qjs::raw(ctx)); }\n')
+        self.assertEqual(len(self.errors()), 1)
+
+    def test_backend_include_counts(self):
+        self.write(ROOT + 'WidgetRuntime/Sources/DOM/Node.h', '#include "Sources/Engine/QuickJS/QuickJSCx.h"\n')
+        self.assertEqual(len(self.errors()), 1)
+
     def test_backend_dir_exempt(self):
         self.write(ROOT + 'WidgetRuntime/Sources/Engine/QuickJS/QuickJSCx.cpp', '#include "quickjs.h"\nJSValue v = JS_UNDEFINED;\n')
         self.write(ROOT + 'WidgetRuntime/Tests/QuickJS/QuickJSCxTests.cpp', 'JSValue v = JS_UNDEFINED;\n')

@@ -1,3 +1,4 @@
+#include "Sources/Engine/QuickJS/QuickJSCx.h"
 #include "Sources/Host/EventLoop.h"
 
 #include <algorithm>
@@ -28,7 +29,7 @@ bool dueLater(const T& a, const T& b) {
 }
 
 /// QuickJS's HostPromiseRejectionTracker. track() is noexcept: nothing crosses into QuickJS.
-void trackRejection(JSContext* ctx, JSValueConst promise, JSValueConst reason, bool isHandled, void* opaque) noexcept {
+void trackRejection(JSContext* jsctx, JSValueConst promise, JSValueConst reason, bool isHandled, void* opaque) noexcept { [[maybe_unused]] Cx* ctx = qjs::cx(jsctx);
     static_cast<EventLoop*>(opaque)->rejections().track(ctx, promise, reason, isHandled);
 }
 
@@ -67,26 +68,26 @@ std::string_view kindName(TaskKind kind) {
     return "boot";
 }
 
-EventLoop::EventLoop(JSContext* ctx)
+EventLoop::EventLoop(Cx* ctx)
     : m_ctx(ctx),
-      m_tasks(JSAllocator<QueuedTask>(JS_GetRuntime(ctx))),
-      m_deferred(JSAllocator<QueuedTask>(JS_GetRuntime(ctx))),
+      m_tasks(JSAllocator<QueuedTask>(JS_GetRuntime(wr::qjs::raw(ctx)))),
+      m_deferred(JSAllocator<QueuedTask>(JS_GetRuntime(wr::qjs::raw(ctx)))),
       m_jsBudget(Runtime::from(ctx).cpuLimits().cpuLimitMs, Runtime::from(ctx).cpuLimits().cpuQuotaMs,
                  Runtime::from(ctx).cpuLimits().cpuQuotaWindowMs, Runtime::from(ctx).cpuLimits().cpuKillAfterMs),
       m_hostBudget(Runtime::from(ctx).cpuLimits().cpuLimitMs, Runtime::from(ctx).cpuLimits().mainThreadQuotaMs,
                    Runtime::from(ctx).cpuLimits().cpuQuotaWindowMs, 0),
-      m_scheduled(JSAllocator<ScheduledTask>(JS_GetRuntime(ctx))),
+      m_scheduled(JSAllocator<ScheduledTask>(JS_GetRuntime(wr::qjs::raw(ctx)))),
       m_rejections(ctx),
       m_timers(ctx),
       m_frames(ctx) {
-    JS_SetHostPromiseRejectionTracker(JS_GetRuntime(ctx), &trackRejection, this);
+    JS_SetHostPromiseRejectionTracker(JS_GetRuntime(wr::qjs::raw(ctx)), &trackRejection, this);
 }
 
 EventLoop::~EventLoop() {
-    JS_SetHostPromiseRejectionTracker(JS_GetRuntime(m_ctx), nullptr, nullptr);
+    JS_SetHostPromiseRejectionTracker(JS_GetRuntime(wr::qjs::raw(m_ctx)), nullptr, nullptr);
 }
 
-EventLoop& EventLoop::of(JSContext* ctx) {
+EventLoop& EventLoop::of(Cx* ctx) {
     return HostState::of(ctx).loop();
 }
 
@@ -100,7 +101,7 @@ bool EventLoop::guarded(F&& body) {
         // Native code a task ran threw with a JS exception pending (a failed conversion or call into JS, an allocation
         // QuickJS refused).
         try {
-            reportTheException(m_ctx, JS_GetException(m_ctx));
+            reportTheException(m_ctx, JS_GetException(wr::qjs::raw(m_ctx)));
         } catch (const Aborted&) {
         }
     } catch (const std::bad_alloc&) {
@@ -226,7 +227,7 @@ void EventLoop::flushForHostChange(TaskKind kind) {
         return;
     }
     // A host entry, as a step is: it may run on another thread than the one that made the runtime.
-    JS_UpdateStackTop(JS_GetRuntime(m_ctx));
+    JS_UpdateStackTop(JS_GetRuntime(wr::qjs::raw(m_ctx)));
     if (runtime.inSlice()) {
         // Inside a step (a test's script): the step's slice governs.
         render->flush(m_ctx);
@@ -249,7 +250,7 @@ bool EventLoop::runNow(TaskKind kind, double now, const std::function<void()>& b
         return false;
     }
     runtime.startBatch();
-    JS_UpdateStackTop(JS_GetRuntime(m_ctx));
+    JS_UpdateStackTop(JS_GetRuntime(wr::qjs::raw(m_ctx)));
     this->beginTurn(now);
     std::optional<Admission> admission;
     this->guarded([&] { admission = this->admit(kind); });
@@ -272,7 +273,7 @@ StepResult EventLoop::runNextTask(double now) {
     }
     // limit.batch (widget-sandbox v0.3.0): a task's DOM changes are one batch.
     runtime.startBatch();
-    JS_UpdateStackTop(JS_GetRuntime(m_ctx));
+    JS_UpdateStackTop(JS_GetRuntime(wr::qjs::raw(m_ctx)));
     this->beginTurn(now);
     std::optional<QueuedTask> next;
     std::optional<Admission> admission;
@@ -375,7 +376,7 @@ StepResult EventLoop::runAnimationFrame(double now) {
     }
     // limit.batch (widget-sandbox v0.3.0): a task's DOM changes are one batch.
     runtime.startBatch();
-    JS_UpdateStackTop(JS_GetRuntime(m_ctx));
+    JS_UpdateStackTop(JS_GetRuntime(wr::qjs::raw(m_ctx)));
     this->beginTurn(now);
     if (m_frameDeferred) {
         return StepResult::Deferred;
@@ -480,7 +481,7 @@ bool EventLoop::cancelScheduled(uint64_t id) {
     return false;
 }
 
-void EventLoop::performMicrotaskCheckpoint(JSContext* ctx) {
+void EventLoop::performMicrotaskCheckpoint(Cx* ctx) {
     Runtime& runtime = Runtime::from(ctx);
     if (runtime.stopReason() != StopReason::None) {
         throw Aborted{};
@@ -500,12 +501,12 @@ void EventLoop::performMicrotaskCheckpoint(JSContext* ctx) {
             loop.m_timerNestingLevel = nesting;
         }
     } restore{*this, nesting};
-    JSRuntime* rt = JS_GetRuntime(ctx);
+    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     while (JS_IsJobPending(rt)) {
-        JSContext* jobContext = ctx;
+        JSContext* jobContext = wr::qjs::raw(ctx);
         if (JS_ExecutePendingJob(rt, &jobContext) < 0) {
             // A microtask (or a promise job) threw: report it and go on; a fatal one aborts the step.
-            reportTheException(jobContext, JS_GetException(jobContext));
+            reportTheException(qjs::cx(jobContext), JS_GetException(jobContext));
         }
         if (runtime.stopReason() != StopReason::None) {
             // A job can return normally on a runtime it stopped: QuickJS turns some stops into a promise rejection
