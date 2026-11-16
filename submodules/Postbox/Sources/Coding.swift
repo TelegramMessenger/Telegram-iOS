@@ -9,7 +9,7 @@ func decodeStoredUtf8String(_ data: Data) -> String? {
     guard let string = String(data: data, encoding: .utf8) else {
         return nil
     }
-    if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+    if data.count >= 3 && data[data.startIndex] == 0xEF && data[data.startIndex + 1] == 0xBB && data[data.startIndex + 2] == 0xBF {
         return "\u{FEFF}" + string
     }
     return string

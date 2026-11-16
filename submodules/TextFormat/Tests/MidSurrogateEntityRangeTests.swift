@@ -144,6 +144,34 @@ final class MidSurrogateEntityRangeTests: XCTestCase {
         XCTAssertEqual(attributeRange(string, NSAttributedString.Key(TelegramTextAttributes.Spoiler), at: 1), NSRange(location: 1, length: 2))
     }
 
+    func testEntityEnclosingASubstitutedDateStillCoversWholeCharacters() {
+        // A date replaced by longer text moves the end of an entity that encloses it, after that entity's range was
+        // already checked: "DDD" + emoji + "x" with code over 0..<5 ends inside the emoji once "DDD" becomes "DDDD".
+        let string = NSMutableAttributedString(string: "DDD\u{1F600}x")
+        let entities = [
+            MessageTextEntity(range: 0 ..< 5, type: .Code),
+            MessageTextEntity(range: 0 ..< 3, type: .FormattedDate(format: .relative, date: 1767268800))
+        ]
+        let adjusted = adjustedEntityRangesApplyingSubstitutions(string, entities: entities, baseAttributes: [:], formattedDateReplacement: { _, _ in
+            return "DDDD"
+        })
+        XCTAssertEqual(string.string, "DDDD\u{1F600}x")
+        let range = adjusted[0].flatMap { entityRangeInSubstitutedString($0, in: string) }
+        XCTAssertEqual(range, NSRange(location: 0, length: 6))
+        XCTAssertTrue(range.map { isWellFormed(string.attributedSubstring(from: $0).string) } ?? false)
+    }
+
+    func testHashtagMentionPairStartingWithAnEmojiKeepsTheWholeEmoji() {
+        // "#tag+" then a mention whose first unit (normally "@") is half of an emoji.
+        let string = applyEntities("#tag+\u{1F600}name", [
+            MessageTextEntity(range: 0 ..< 4, type: .Hashtag),
+            MessageTextEntity(range: 5 ..< 11, type: .Mention)
+        ])
+        let hashtag = string.attribute(NSAttributedString.Key(TelegramTextAttributes.Hashtag), at: 0, effectiveRange: nil) as? TelegramHashtag
+        XCTAssertNotNil(hashtag)
+        XCTAssertTrue(hashtag?.peerName.map(isWellFormed) ?? false)
+    }
+
     // MARK: - Loading a message into the input field
 
     func testInputStateConversionWidensMidSurrogateRanges() {

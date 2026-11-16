@@ -61,7 +61,8 @@ Compiler-invisible rules:
 - **Unknown constructors are logged with their exact id, even after an earlier field failed.** So the engine stops
   where the pre-engine Swift parser stopped: a primitive's id in an object field consumes the primitive, and a string
   whose length overruns still skips its padding. `Tests/ParseFailureTests.swift` pins the literal log lines, validated
-  against the pre-engine parser; don't edit its expectations to match new behaviour.
+  against the pre-engine parser; don't edit its expectations to match new behaviour. (One case was changed on
+  purpose: `testStringDecoding` keeps a leading U+FEFF since #260, below.)
 - **A string keeps a leading U+FEFF** (`TLReadString`, and `parseString` for the secret chat layers; Postbox's
   stored text does the same). Foundation's UTF-8 decoders drop it as a byte order mark, but the server counts it in a
   message's entity offsets: without it every entity points one unit early, into the middle of an emoji (#260).

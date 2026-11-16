@@ -113,7 +113,7 @@ static NSString *_Nullable TLReadString(TLReader *reader) NS_RETURNS_RETAINED {
     // The decoder drops one leading U+FEFF as a byte order mark, but in a TL string it is text: the server counts it in
     // a message's entity offsets, which would all point one unit early without it.
     if (length >= 3 && start[0] == 0xEF && start[1] == 0xBB && start[2] == 0xBF) {
-        NSString *withMark = [[NSString alloc] initWithFormat:@"﻿%@", string];
+        NSString *withMark = [[NSString alloc] initWithFormat:@"\uFEFF%@", string];
         [string release];
         return withMark;
     }

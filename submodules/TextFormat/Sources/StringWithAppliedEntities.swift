@@ -224,6 +224,22 @@ func adjustedEntityRangesApplyingSubstitutions(
     return adjustedRanges
 }
 
+/// A range from `adjustedEntityRangesApplyingSubstitutions` limited to `string`, or nil if it starts past the end.
+///
+/// Checked again, because a substitution visited after an entity that encloses it moves that entity's end (into an
+/// emoji, possibly) without adjusting it.
+func entityRangeInSubstitutedString(_ range: NSRange, in string: NSMutableAttributedString) -> NSRange? {
+    let stringLength = string.length
+    if range.location > stringLength {
+        return nil
+    }
+    var range = range
+    if range.location + range.length > stringLength {
+        range.length = stringLength - range.location
+    }
+    return rangeWideningSplitSurrogatePairs(range, in: string.mutableString)
+}
+
 /// Attaches `ChatTextInputAttributes.customEmoji` to the ranges covered by `.CustomEmoji` entities.
 ///
 /// Only for strings that were *not* produced by `stringWithAppliedEntities` — that function already
@@ -284,14 +300,8 @@ public func stringWithAppliedEntities(_ text: String, entities: [MessageTextEnti
             continue
         }
         let entity = entities[i]
-        guard var range = adjustedRanges[i] else {
+        guard let adjustedRange = adjustedRanges[i], let range = entityRangeInSubstitutedString(adjustedRange, in: string) else {
             continue
-        }
-        let stringLength = string.length
-        if range.location > stringLength {
-            continue
-        } else if range.location + range.length > stringLength {
-            range.length = stringLength - range.location
         }
         switch entity.type {
             case .Url:
@@ -380,7 +390,7 @@ public func stringWithAppliedEntities(_ text: String, entities: [MessageTextEnti
                         if nextRange.location == range.location + range.length + 1 && nsString!.character(at: range.location + range.length) == 43 {
                             skipEntity = true
                             if nextRange.length > 0 {
-                                let peerName: String = nsString!.substring(with: NSRange(location: nextRange.location + 1, length: nextRange.length - 1))
+                                let peerName: String = nsString!.substring(with: rangeWideningSplitSurrogatePairs(NSRange(location: nextRange.location + 1, length: nextRange.length - 1), in: nsString!))
                                 
                                 let combinedRange = NSRange(location: range.location, length: nextRange.location + nextRange.length - range.location)
                                 string.addAttribute(NSAttributedString.Key.foregroundColor, value: linkColor, range: combinedRange)
