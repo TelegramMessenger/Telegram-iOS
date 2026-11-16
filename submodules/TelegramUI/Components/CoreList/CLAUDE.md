@@ -161,6 +161,25 @@ of the engine's host layer.
   `isChainedTrailer` already updated: MediaGrid re-checks a lock it set before the link there. `.stepped` on either
   engine: no motion crosses the boundary, each engine releases in its own range. With `sharesDrag` off the link couples
   the flights only. `ScrollChainTests`, `ScrollChainAxisTests`, MediaGrid's `MediaGridChainTests` (the real lock).
+- **The chain at any depth of its trailer** (the profile's project 3, 2026-11-16): a virtualized trailer
+  (`CoreVirtualListView`) declares its top only while its first row is loaded. Deep in it the chain takes a virtual top
+  (`PhysicsScrollCore.sentinelDistance` above the trailer): the trailer takes the whole drag until its top is declared
+  (`chainTrailerTopChanged`, keeping `X − boundary = trailer − top` across re-bases), then the same gesture goes on into
+  the leader; a top withdrawn mid-drag (row 0 unloaded, with a re-base) is unknown again. A release from deep flies the
+  trailer alone, and a top declared on its path carries the flight on into the leader (`promoteDeepChainFlightIfNeeded`:
+  `splitBack` re-baked from the trailer's live state at the tick's instant, `samplingNow`). A declared top that is not
+  the content's (`chainTopIsFinal` false: a chat's loaded history with newer messages still to load) is the trailer's
+  own edge, bounced on and never crossed into the leader. A touch on the chain is the chained trailer's catch too
+  (`lastTouchCaughtMovingContent`, which a list's row selection reads; unwritten, a tap stopping a flinging list opened
+  the row). `ScrollChainDeepTests`, `CoreListTrailerChainTests`.
+- **The lock rule** (`ScrollChainLock.swift`), for a trailer's host that locks it while the leader is below the boundary:
+  `scrollChainLockDecision` (unchained: return to the top and block; chained: return only as the lock begins at rest,
+  never block, since a blocked trailer stalls the chain), and `ScrollChainLockState`, the rule over time with the host's
+  own hold (a held trailer is never moved by the lock; rejoining the chain under the lock is the lock beginning).
+  `ScrollChainLockTests`. `CoreVirtualListView.physicsScrollEngine` gives a host the list's engine to link.
+- **Short trailers:** every bounded motion reads `PhysicsScrollCore.rangeEdges` (a max below the min reads as the min: a
+  list shorter than its viewport), and a chained trailer refreshes its viewport before a chained drag
+  (`prepareForChainedDrag`), so its rubber band is its own viewport's from the first drag.
 - **Pans over controls and moving content** (`panBeginsOverControls`, `isMoving`, `presentedOffset`):
   `PanOverControlsTests`.
 - **The drag, seen from the host** (`panGestureRecognizer`, `proposedDragOffset`, `ScrollReleaseState.dragVelocity`):

@@ -97,13 +97,24 @@ Plan 3's final review (fix pass, 2026-11-16):
   not change it; in `.stepped` the sampled frames' (`ProfileScrollVelocity`).
 - **The scroll chain** (plan 4; the user's call of 2026-11-16: one drag going on from the page into the tab is the
   desired behavior): tabs on CoreList's engine (`PeerInfoPaneNode.scrollEngine`: the Media tab's MediaGrid; Stories,
-  Posts, Files, Voice and Music on SparseItemGrid's engine since 2026-11-16) are linked to the page (`ScrollFlightLink`, `sharesDrag`, boundary = the pin). The
+  Posts, Files, Voice and Music on SparseItemGrid's engine since 2026-11-16; Groups in common on `CoreVirtualListView`,
+  Saved and Polls on the chat history's CoreList backend since 2026-11-17) are linked to the page (`ScrollFlightLink`, `sharesDrag`, boundary = the pin). The
   page's pan drives one combined offset: a drag collapses the page to the pin and goes on into the tab's content without
   lifting, and back; a fling crosses the pin in one flight either way (checked on K2, 2026-11-16, from recorded frames).
   The tab's own pan is off while linked; its `isScrollEnabled` (pinch, zoom, selection) is a wish the chain reads, and
   turning it off ends the page's drag. A page that cannot scroll (the media-only page, its holds while stories are
-  selected or a tab reorders) chains nothing: the tab scrolls on its own pan. Other tabs keep every drag while pinned
-  (the user's ruling, 2026-11-16).
+  selected or a tab reorders) chains nothing: the tab scrolls on its own pan. The other tabs (Members, Gifts, Links,
+  GIFs, the Saved chats list, Similar channels and bots) keep every drag while pinned (the user's ruling, 2026-11-16).
+- **Virtualized tabs at any depth** (Groups, Saved, Polls): such a list knows its top only while its first row is
+  loaded, so deep in it the chain moves the tab alone and goes on into the page once its top is declared, in the same
+  drag or flight (CoreList guide, "The chain at any depth"). Groups and the chats apply the pane container's lock by
+  the chain's rule (`scrollChainLockDecision`; the chats through `ScrollChainLockState`, with the chat's own hold).
+- **Saved and Polls** are an embedded `ChatController` (`PeerInfoChatPaneNode`) whose history is forced onto the
+  CoreList backend (`docs/chat/corelist-chat-history-backend.md`, "In a profile tab"): its engine is the pane's
+  `scrollEngine` except while a poll's add-option field holds the history (the page then unlinks it and scrolls alone);
+  a jump in it with the page below the pin pins the page first (`expandIfNeeded`); its top is final only once the
+  newest messages are loaded (`chainTopIsFinal`). No velocity hand-off (`transferVelocity` is a no-op): the chain
+  carries the motion.
 
 ## Traps found
 

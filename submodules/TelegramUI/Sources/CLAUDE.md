@@ -17,9 +17,10 @@ widget harness hosts the chat's own list. Two implementations:
 - `CoreListChatHistoryBackend` (`CoreListChatHistoryBackend.swift` in that module), on `CoreVirtualListView` in
   `submodules/TelegramUI/Components/CoreList/` (engine, animation model, demo/test project: its
   [`CLAUDE.md`](../Components/CoreList/CLAUDE.md)). Keyed on message `stableId`, it **always backs the rotated
-  history** (`makeListView(rotated:useCoreListBackend:)`); the `rotated: false` lists that share the initializer keep
-  `ListViewImpl` (an embedded chat's among them) unless Debug Settings `coreListChatBackend` forces it on. Read the
-  choice from `ChatHistoryListNodeImpl.usesCoreListBackend`; don't re-derive the policy.
+  history** (`makeListView(rotated:useCoreListBackend:)`), and a profile tab's embedded chat (Saved, Polls: top-down,
+  linked under the profile page's scroll chain); the other `rotated: false` lists that share the initializer keep
+  `ListViewImpl` unless Debug Settings `coreListChatBackend` forces it on. Read the choice from
+  `ChatHistoryListNodeImpl.usesCoreListBackend`; don't re-derive the policy.
 
 Its architecture, the identity-rotation invariant and its open items (per-item animation selectivity,
 `stationaryItemRange` bounds; topic-header stacking is implemented but not runtime-verified) are in
