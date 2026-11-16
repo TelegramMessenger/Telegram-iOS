@@ -21,10 +21,11 @@ Timers::~Timers() {
 }
 
 void Timers::release(ActiveTimer& timer) {
-    timer.function.clear(m_rt);
-    timer.source.clear(m_rt);
-    for (Held& argument : timer.arguments) {
-        argument.clear(m_rt);
+    Heap& heap = qjs::heapOf(m_rt);
+    timer.function.clear(heap);
+    timer.source.clear(heap);
+    for (Root& argument : timer.arguments) {
+        argument.clear(heap);
     }
     timer.arguments.clear();
 }
@@ -125,7 +126,7 @@ void Timers::fire(Cx* ctx, int32_t id, uint64_t handle, int taskNesting) {
         Value fn = Value::dup(ctx, timer->function.value);
         Vector<Value> arguments{JSAllocator<Value>(m_rt)};
         Vector<JSValueConst> argv{JSAllocator<JSValueConst>(m_rt)};
-        for (const Held& argument : timer->arguments) {
+        for (const Root& argument : timer->arguments) {
             arguments.push_back(Value::dup(ctx, argument.value));
         }
         for (const Value& argument : arguments) {

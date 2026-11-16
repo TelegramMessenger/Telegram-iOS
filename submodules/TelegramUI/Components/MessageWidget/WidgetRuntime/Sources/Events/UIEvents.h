@@ -27,8 +27,8 @@ public:
     // Native
     void setView(Cx* ctx, Window* view);
     void setDetail(int32_t detail) { m_detail = detail; }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_view;
@@ -43,8 +43,8 @@ public:
 
     // Native
     void setRelatedTarget(Cx* ctx, EventTarget* target);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_relatedTarget;
@@ -102,8 +102,8 @@ public:
     }
     /// DOM "dispatch": a click has activation behaviour to look for (Task 3).
     bool isActivationClick(Cx* ctx) const override;
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 protected:
     void initMouse(Cx* ctx, const idl::MouseEventInit& init);
@@ -143,8 +143,8 @@ public:
     /// A trusted pointer event's pointer: its id, whether it is primary, its pressure and its type ("touch", "pen",
     /// "mouse").
     void setPointer(Cx* ctx, int32_t pointerId, bool primary, double pressure, std::string_view pointerType);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     int32_t m_pointerId = 0;
@@ -183,8 +183,8 @@ public:
     double altitudeAngle(Cx*) { return m_altitudeAngle; }
     double azimuthAngle(Cx*) { return m_azimuthAngle; }
     String touchType(Cx* ctx);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     int32_t m_identifier = 0;
@@ -212,11 +212,11 @@ public:
     uint32_t length(Cx*) { return uint32_t(m_touches.size()); }
     Touch* item(Cx*, uint32_t index);
     JSValue indexedValue(Cx* ctx, uint32_t index);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
-    Vector<JSValue> m_touches;
+    Vector<Held> m_touches;
 };
 
 class TouchEvent : public UIEvent {
@@ -234,8 +234,8 @@ public:
 
     // Native: the lists a tap's phase gives. `touches` and `targetTouches` hold the touch while it is down.
     void setLists(Cx* ctx, TouchList& touches, TouchList& targetTouches, TouchList& changedTouches);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     /// The lists, made empty on first read when nothing set them (a constructed event's).

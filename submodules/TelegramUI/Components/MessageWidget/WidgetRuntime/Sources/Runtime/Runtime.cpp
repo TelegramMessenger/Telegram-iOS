@@ -88,6 +88,7 @@ std::unique_ptr<Runtime> Runtime::create(const Options& options) {
         throw std::bad_alloc();
     }
     JS_SetRuntimeOpaque(r->m_rt, r.get());
+    r->m_heap = std::make_unique<QuickJSHeap>(r->m_rt);
     JS_SetMemoryLimit(r->m_rt, options.memoryLimitBytes);
     // An allocation refused at that limit latches the stop (quickjs-ng change 9).
     JS_SetMemoryLimitFunc(r->m_rt, &Runtime::memoryLimitRefused, r.get());

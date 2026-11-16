@@ -26,8 +26,8 @@ public:
     /// A new CSS animation of `rule` on `owner`, playing or paused as `spec` says.
     static Ref<CSSAnimation> make(Cx* ctx, Element& owner, const animation::CSSAnimationSpec& spec,
                                   std::shared_ptr<const animation::CSSKeyframesRule> rule);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
     String animationName(Cx* ctx) const { return String::fromUTF8(ctx, m_spec.name); }
     void play(Cx* ctx) override;
@@ -61,8 +61,8 @@ public:
     /// effect, its duration and delay, `fill: backwards` (CSS Transitions 2 §3.1).
     static Ref<CSSTransition> make(Cx* ctx, Element& owner, std::string_view property, std::string_view from,
                                    std::string_view to, const animation::CSSTransitionSpec& spec);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
     String transitionProperty(Cx* ctx) const { return String::fromUTF8(ctx, m_property ? std::string_view(*m_property) : ""); }
     int compositeClass() const override { return 0; }

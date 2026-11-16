@@ -20,8 +20,8 @@ public:
     void throwIfAborted(Cx* ctx);
     /// DOM's "signal abort": once; the reason (an AbortError DOMException when absent), then an abort event.
     void signalAbort(Cx* ctx, std::optional<Value> reason);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     bool m_aborted = false;
@@ -34,8 +34,8 @@ public:
     static Ref<AbortController> construct(Cx* ctx);
     AbortSignal* signal(Cx*);
     void abort(Cx* ctx, std::optional<Value> reason);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_signal;

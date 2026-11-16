@@ -25,7 +25,7 @@ Ref<AbortSignal> AbortSignal::abort(Cx* ctx, std::optional<Value> reason) {
     signal->m_aborted = true;
     Value value = reason && !JS_IsUndefined(reason->get()) ? std::move(*reason)
                                                            : domException(ctx, "AbortError", "signal is aborted without reason");
-    signal->m_reason.set(JS_GetRuntime(wr::qjs::raw(ctx)), value.release());
+    signal->m_reason.set(*signal, value.release());
     return signal;
 }
 
@@ -60,24 +60,25 @@ void AbortSignal::signalAbort(Cx* ctx, std::optional<Value> reason) {
     m_aborted = true;
     Value value = reason && !JS_IsUndefined(reason->get()) ? std::move(*reason)
                                                            : domException(ctx, "AbortError", "signal is aborted without reason");
-    m_reason.set(JS_GetRuntime(wr::qjs::raw(ctx)), value.release());
+    m_reason.set(*this, value.release());
     Atom type = Atom::fromUTF8(ctx, "abort");
     fireEvent(ctx, *this, type.get());
 }
 
-void AbortSignal::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_reason.mark(rt, mark);
-    EventTarget::trace(rt, mark);
+void AbortSignal::trace(Tracer& t) const {
+    m_reason.mark(t);
+    EventTarget::trace(t);
 }
 
-void AbortSignal::dispose(JSRuntime* rt) {
-    m_reason.clear(rt);
-    EventTarget::dispose(rt);
+void AbortSignal::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_reason.clear(*this);
+    EventTarget::dispose();
 }
 
 Ref<AbortController> AbortController::construct(Cx* ctx) {
     Ref<AbortController> controller = create<AbortController>(ctx, idl::kAbortController);
-    controller->m_signal.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<AbortSignal>(ctx, idl::kAbortSignal).release());
+    controller->m_signal.set(*controller, create<AbortSignal>(ctx, idl::kAbortSignal).release());
     return controller;
 }
 
@@ -89,12 +90,13 @@ void AbortController::abort(Cx* ctx, std::optional<Value> reason) {
     this->signal(ctx)->signalAbort(ctx, std::move(reason));
 }
 
-void AbortController::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_signal.mark(rt, mark);
+void AbortController::trace(Tracer& t) const {
+    m_signal.mark(t);
 }
 
-void AbortController::dispose(JSRuntime* rt) {
-    m_signal.clear(rt);
+void AbortController::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_signal.clear(*this);
 }
 
 } // namespace wr

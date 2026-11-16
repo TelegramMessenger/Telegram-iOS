@@ -123,7 +123,7 @@ void invoke(Cx* ctx, Event& event, size_t index, ListenerPhase phase) {
 void finish(Cx* ctx, Event& event) {
     event.setPhase(Event::None);
     event.setCurrentTarget(ctx, nullptr);
-    event.clearPath(JS_GetRuntime(wr::qjs::raw(ctx)));
+    event.clearPath();
     event.setDispatching(false);
     event.clearPropagationFlags();
 }
@@ -149,7 +149,7 @@ bool dispatch(Cx* ctx, Event& event, EventTarget& target, bool legacyTargetOverr
         }
         // The path: the target, then each get-the-parent. No shadow trees, so only the first entry has a
         // shadow-adjusted target (the target override). No script runs until it is complete.
-        event.clearPath(JS_GetRuntime(wr::qjs::raw(ctx)));
+        event.clearPath();
         event.appendToPath(ctx, target);
         bool isActivationEvent = event.isActivationClick(ctx);
         if (isActivationEvent && target.hasActivationBehavior(ctx)) {

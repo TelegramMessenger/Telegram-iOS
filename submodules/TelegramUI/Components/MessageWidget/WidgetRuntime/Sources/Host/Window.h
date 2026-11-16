@@ -117,8 +117,8 @@ public:
     /// DOM "default passive value": touch and wheel listeners on the window.
     bool defaultPassive(Cx* ctx, JSAtom type) override;
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     // [SameObject]-like: made on first read, counted, traced.

@@ -119,8 +119,8 @@ public:
     /// ThemeChanged onTheme's callbacks with the colour scheme; each is reported on its own.
     void runEvent(Cx* ctx, Event event);
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     /// A request whose promise has not settled: sent to the client (`outgoing`), or refused, its rejection queued.
@@ -184,8 +184,8 @@ public:
     bool vibrate(Cx*, std::vector<Value>) { return false; }
     Value share(Cx* ctx, std::vector<Value> arguments);
     bool canShare(Cx*, std::vector<Value>) { return false; }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_clipboard;

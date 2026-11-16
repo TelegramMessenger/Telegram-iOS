@@ -45,12 +45,13 @@ static Attr* attrOf(const Attribute& a) {
     return a.node.isUndefined() ? nullptr : static_cast<Attr*>(payloadOfKnown(a.node.value));
 }
 
-static void releaseAttribute(JSRuntime* rt, Attribute& a) {
-    a.localName.clear(rt);
-    a.otherNamespace.clear(rt);
-    a.prefix.clear(rt);
-    a.value.clear(rt);
-    a.node.clear(rt);
+/// `owner` is the element whose attribute this is.
+static void releaseAttribute(PlatformObject& owner, Attribute& a) {
+    a.localName.clear(owner);
+    a.otherNamespace.clear(owner);
+    a.prefix.clear(owner);
+    a.value.clear(owner);
+    a.node.clear(owner);
 }
 
 /// DOM "handle attribute changes": the document's listeners (M1b's mutation records, M1c's render tree), then the DOM
@@ -165,7 +166,7 @@ Attr* Element::attrAt(Cx* ctx, size_t index) {
 }
 
 void Element::changeAttribute(Cx* ctx, size_t index, const String& value) {
-    m_attributes[index].value.set(JS_GetRuntime(wr::qjs::raw(ctx)), value.toJS(ctx));
+    m_attributes[index].value.set(*this, value.toJS(ctx));
     noteAttributeChange(ctx, *this, m_attributes[index].localName.atom, m_attributes[index].ns, m_attributes[index].opBatch);
 }
 
@@ -195,9 +196,9 @@ namespace {
 
 /// Owns a removed entry's references until the end of the scope.
 struct RemovedAttribute {
-    JSRuntime* rt;
+    PlatformObject& owner; // the element it was removed from
     Attribute entry;
-    ~RemovedAttribute() { releaseAttribute(rt, entry); }
+    ~RemovedAttribute() { releaseAttribute(owner, entry); }
 };
 
 } // namespace
@@ -205,7 +206,7 @@ struct RemovedAttribute {
 void Element::removeAttributeAt(Cx* ctx, size_t index) {
     JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     // The later entries move up one.
-    RemovedAttribute removed{rt, m_attributes[index]};
+    RemovedAttribute removed{*this, m_attributes[index]};
     m_attributes.erase(m_attributes.begin() + ptrdiff_t(index));
     if (Attr* attr = attrOf(removed.entry)) {
         // The Attr takes the value over; the entry's reference to the Attr goes with the entry.
@@ -225,37 +226,38 @@ void Element::replaceAttributeAt(Cx* ctx, size_t index, Attr& attr) {
         JS_FreeValueRT(rt, a.value.value);
     }
     a.value.value = value;
-    a.prefix.set(rt, attr.prefixAtom() == JS_ATOM_NULL ? JS_ATOM_NULL : JS_DupAtom(wr::qjs::raw(ctx), attr.prefixAtom()));
+    a.prefix.set(*this, attr.prefixAtom() == JS_ATOM_NULL ? JS_ATOM_NULL : JS_DupAtom(wr::qjs::raw(ctx), attr.prefixAtom()));
     // Releases the old Attr: the caller holds it.
-    a.node.set(rt, JS_DupValue(wr::qjs::raw(ctx), attr.object()));
+    a.node.set(*this, JS_DupValue(wr::qjs::raw(ctx), attr.object()));
     attr.attachTo(ctx, *this);
     noteAttributeChange(ctx, *this, a.localName.atom, a.ns, a.opBatch);
 }
 
-void Element::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
+void Element::trace(Tracer& t) const {
     for (const Attribute& a : m_attributes) {
-        a.node.mark(rt, mark);
+        a.node.mark(t);
     }
-    m_classList.mark(rt, mark);
-    m_attributeMap.mark(rt, mark);
-    m_dataset.mark(rt, mark);
-    m_style.mark(rt, mark);
-    Node::trace(rt, mark);
+    m_classList.mark(t);
+    m_attributeMap.mark(t);
+    m_dataset.mark(t);
+    m_style.mark(t);
+    Node::trace(t);
 }
 
-void Element::dispose(JSRuntime* rt) {
+void Element::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     for (Attribute& a : m_attributes) {
-        releaseAttribute(rt, a);
+        releaseAttribute(*this, a);
     }
     m_attributes.clear();
-    m_classList.clear(rt);
-    m_attributeMap.clear(rt);
-    m_dataset.clear(rt);
-    m_style.clear(rt);
-    m_localName.clear(rt);
-    m_prefix.clear(rt);
-    m_otherNamespace.clear(rt);
-    Node::dispose(rt);
+    m_classList.clear(*this);
+    m_attributeMap.clear(*this);
+    m_dataset.clear(*this);
+    m_style.clear(*this);
+    m_localName.clear(*this);
+    m_prefix.clear(*this);
+    m_otherNamespace.clear(*this);
+    Node::dispose();
 }
 
 void Element::adoptedInto(Cx* ctx, Document& document) {

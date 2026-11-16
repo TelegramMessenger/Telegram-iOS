@@ -13,15 +13,16 @@ DOMTokenList::DOMTokenList(Cx* ctx, Element& element, JSAtom attribute)
 
 void DOMTokenList::clearTokens(JSRuntime* rt) {
     for (Held& t : m_tokens) {
-        t.clear(rt);
+        t.clear(*this);
     }
     m_tokens.clear();
 }
 
-void DOMTokenList::dispose(JSRuntime* rt) {
-    m_elementRef.clear(rt);
-    m_attribute.clear(rt);
-    m_parsedFrom.clear(rt);
+void DOMTokenList::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_elementRef.clear(*this);
+    m_attribute.clear(*this);
+    m_parsedFrom.clear(*this);
     this->clearTokens(rt);
 }
 
@@ -88,7 +89,7 @@ const Vector<Held>& DOMTokenList::tokens(Cx* ctx) {
     // Not parsed until the parse below is complete: a parse the memory limit stops is redone on the next read.
     m_parsed = false;
     this->clearTokens(rt);
-    m_parsedFrom.set(rt, JS_DupValue(wr::qjs::raw(ctx), current));
+    m_parsedFrom.set(*this, JS_DupValue(wr::qjs::raw(ctx), current));
     if (!JS_IsUndefined(current)) {
         this->parse(ctx, String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), current)));
     }
@@ -183,7 +184,7 @@ void DOMTokenList::update(Cx* ctx, const Vector<String>& set) {
     }
     this->clearTokens(rt);
     m_tokens = std::move(tokens);
-    m_parsedFrom.set(rt, value.toJS(ctx));
+    m_parsedFrom.set(*this, value.toJS(ctx));
     m_parsed = true;
 }
 

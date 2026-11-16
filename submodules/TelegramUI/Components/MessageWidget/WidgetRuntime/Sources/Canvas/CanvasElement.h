@@ -39,8 +39,8 @@ public:
     /// and the context to their defaults, even for the same value.
     void dimensionsChanged(Cx* ctx);
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     static uint64_t nextSerial();

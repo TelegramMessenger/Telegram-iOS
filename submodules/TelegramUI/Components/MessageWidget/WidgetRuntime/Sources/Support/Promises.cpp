@@ -33,24 +33,23 @@ void enqueue(Cx* ctx, JSJobFunc* job, int argc, JSValueConst* argv) {
 
 } // namespace
 
-void makePending(Cx* ctx, PromiseSlot& slot, bool handled) {
+void makePending(Cx* ctx, PlatformObject& owner, PromiseSlot& slot, bool handled) {
     JSValue resolving[2];
     JSValue promise = JS_NewPromiseCapability(wr::qjs::raw(ctx), resolving);
     if (JS_IsException(promise)) {
         throw Thrown{};
     }
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-    slot.promise.set(rt, promise);
-    slot.resolve.set(rt, resolving[0]);
-    slot.reject.set(rt, resolving[1]);
+    slot.promise.set(owner, promise);
+    slot.resolve.set(owner, resolving[0]);
+    slot.reject.set(owner, resolving[1]);
     slot.settled = false;
     if (handled) {
         JS_PromiseMarkAsHandled(wr::qjs::raw(ctx), slot.promise.value);
     }
 }
 
-void makeResolved(Cx* ctx, PromiseSlot& slot, JSValueConst value) {
-    makePending(ctx, slot, false);
+void makeResolved(Cx* ctx, PlatformObject& owner, PromiseSlot& slot, JSValueConst value) {
+    makePending(ctx, owner, slot, false);
     resolveNow(ctx, slot, value);
 }
 

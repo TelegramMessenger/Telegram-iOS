@@ -17,7 +17,7 @@ WR_COPTS = [
 
 cc_library(
     name = "WidgetRuntimeSupport",
-    srcs = glob(["Sources/Support/*.cpp", "Sources/Runtime/*.cpp"]),
+    srcs = glob(["Sources/Support/*.cpp", "Sources/Runtime/*.cpp", "Sources/Engine/QuickJS/*.cpp"]),
     hdrs = glob(["Sources/Support/*.h", "Sources/Runtime/*.h", "Sources/Engine/*.h", "Sources/Engine/QuickJS/*.h"]),
     includes = ["."],
     copts = WR_COPTS,
@@ -237,7 +237,10 @@ cc_test(
 # the only tests besides QuickJSAllowed.txt's that may reach QuickJS directly.
 cc_test(
     name = "WidgetRuntimeQuickJSTests",
-    srcs = glob(["Tests/QuickJS/*Tests.cpp"]),
+    srcs = glob(["Tests/QuickJS/*Tests.cpp"]) + [
+        "Tests/DOMHarness.cpp",
+        "Tests/DOMHarness.h",
+    ],
     copts = WR_COPTS,
     deps = [
         ":WidgetRuntime",

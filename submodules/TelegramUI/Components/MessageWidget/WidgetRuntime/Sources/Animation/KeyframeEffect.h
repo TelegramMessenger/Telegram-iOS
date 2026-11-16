@@ -61,8 +61,8 @@ struct Keyframe {
 class AnimationEffect : public PlatformObject {
 public:
     explicit AnimationEffect(animation::EffectTiming timing) : m_timing(std::move(timing)) {}
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
     /// The timing as specified: `duration` "auto" kept, `easing` as its canonical text.
     Value getTiming(Cx* ctx);
@@ -97,8 +97,8 @@ public:
     /// overloads).
     static Ref<KeyframeEffect> construct(Cx* ctx, Value target, std::optional<Value> keyframes,
                                          std::variant<Unrestricted, idl::KeyframeEffectOptions> options);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
     Element* target(Cx* ctx) const;
     void setTarget(Cx* ctx, OrNull<Element> target);

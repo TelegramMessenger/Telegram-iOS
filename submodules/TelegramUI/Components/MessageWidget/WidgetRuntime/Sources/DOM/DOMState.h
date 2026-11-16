@@ -118,7 +118,8 @@ private:
     bool m_parsingDocument = false;
     /// The reference behind m_document: an untraced root, released with the state (the document lives as long as the
     /// widget anyway).
-    JSValue m_documentValue = JS_UNDEFINED;
+    /// A root: the document the runtime holds.
+    Root m_documentValue;
     ListenedTypes m_listenedTypes;
     /// Not counted: the window is the global object, alive for the context's life, which outlives this state.
     EventTarget* m_windowTarget = nullptr;

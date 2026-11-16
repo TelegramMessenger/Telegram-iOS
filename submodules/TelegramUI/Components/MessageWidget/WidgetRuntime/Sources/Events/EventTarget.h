@@ -106,8 +106,8 @@ public:
     EventHandlerMap& ensureEventHandlers(Cx* ctx);
 
     /// Subclasses that override these call them.
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 protected:
     /// After a listener went into the list or out of it (MediaQueryList keeps itself alive through the window while it

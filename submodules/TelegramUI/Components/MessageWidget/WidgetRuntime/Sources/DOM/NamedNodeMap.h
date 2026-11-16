@@ -20,8 +20,8 @@ public:
     Ref<Attr> setNamedItemNS(Cx* ctx, Attr* attr) { return m_element->setAttributeNode(ctx, attr); }
     Ref<Attr> removeNamedItem(Cx* ctx, String qualifiedName);
     Ref<Attr> removeNamedItemNS(Cx* ctx, std::optional<String> ns, String localName);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override { m_elementRef.mark(rt, mark); }
-    void dispose(JSRuntime* rt) override { m_elementRef.clear(rt); }
+    void trace(Tracer& t) const override { m_elementRef.mark(t); }
+    void dispose() override { m_elementRef.clear(*this); }
 
 private:
     Element* m_element;

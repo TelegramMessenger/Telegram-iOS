@@ -16,16 +16,16 @@ Vector<Element*>& LiveElements::restart() {
     return m_elements;
 }
 
-void LiveElements::record(Cx* ctx, Document& document) {
-    m_documentRef.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), document.object()));
+void LiveElements::record(Cx* ctx, PlatformObject& owner, Document& document) {
+    m_documentRef.set(owner, JS_DupValue(wr::qjs::raw(ctx), document.object()));
     m_document = &document;
     m_version = document.version();
 }
 
-void LiveElements::clear(JSRuntime* rt) {
+void LiveElements::clear(PlatformObject& owner) {
     m_document = nullptr;
     m_elements.clear();
-    m_documentRef.clear(rt);
+    m_documentRef.clear(owner);
 }
 
 Ref<StaticNodeList> StaticNodeList::make(Cx* ctx, const std::vector<Node*>& nodes) {
@@ -38,15 +38,16 @@ Ref<StaticNodeList> StaticNodeList::make(Cx* ctx, const std::vector<Node*>& node
     return list;
 }
 
-void StaticNodeList::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
+void StaticNodeList::trace(Tracer& t) const {
     for (const Held& h : m_items) {
-        h.mark(rt, mark);
+        h.mark(t);
     }
 }
 
-void StaticNodeList::dispose(JSRuntime* rt) {
+void StaticNodeList::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     for (Held& h : m_items) {
-        h.clear(rt);
+        h.clear(*this);
     }
     m_items.clear();
 }
@@ -56,15 +57,16 @@ NameNodeList::NameNodeList(Cx* ctx, Document& document, const String& name) : m_
     m_name.value = name.toJS(ctx);
 }
 
-void NameNodeList::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_rootRef.mark(rt, mark);
-    m_cache.trace(rt, mark);
+void NameNodeList::trace(Tracer& t) const {
+    m_rootRef.mark(t);
+    m_cache.trace(t);
 }
 
-void NameNodeList::dispose(JSRuntime* rt) {
-    m_rootRef.clear(rt);
-    m_name.clear(rt);
-    m_cache.clear(rt);
+void NameNodeList::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_rootRef.clear(*this);
+    m_name.clear(*this);
+    m_cache.clear(*this);
 }
 
 Node* NameNodeList::item(Cx* ctx, uint32_t index) {
@@ -91,7 +93,7 @@ const Vector<Element*>& NameNodeList::elements(Cx* ctx) {
             }
         }
     }
-    m_cache.record(ctx, document);
+    m_cache.record(ctx, *this, document);
     return found;
 }
 
@@ -100,24 +102,25 @@ HTMLCollection::HTMLCollection(Cx* ctx, Node& root, Kind kind)
     m_rootRef.value = JS_DupValue(wr::qjs::raw(ctx), root.object());
 }
 
-void HTMLCollection::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_rootRef.mark(rt, mark);
-    m_cache.trace(rt, mark);
+void HTMLCollection::trace(Tracer& t) const {
+    m_rootRef.mark(t);
+    m_cache.trace(t);
 }
 
-void HTMLCollection::dispose(JSRuntime* rt) {
-    m_rootRef.clear(rt);
-    m_qualifiedNameAtom.clear(rt);
-    m_qualifiedNameLowerAtom.clear(rt);
-    m_qualifiedName.clear(rt);
-    m_qualifiedNameLower.clear(rt);
-    m_otherNamespace.clear(rt);
-    m_localName.clear(rt);
+void HTMLCollection::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_rootRef.clear(*this);
+    m_qualifiedNameAtom.clear(*this);
+    m_qualifiedNameLowerAtom.clear(*this);
+    m_qualifiedName.clear(*this);
+    m_qualifiedNameLower.clear(*this);
+    m_otherNamespace.clear(*this);
+    m_localName.clear(*this);
     for (Held& h : m_classes) {
-        h.clear(rt);
+        h.clear(*this);
     }
     m_classes.clear();
-    m_cache.clear(rt);
+    m_cache.clear(*this);
 }
 
 void HTMLCollection::setQualifiedName(Cx* ctx, const String& qualifiedName) {
@@ -251,7 +254,7 @@ const Vector<Element*>& HTMLCollection::elements(Cx* ctx) {
             }
         }
     }
-    m_cache.record(ctx, document);
+    m_cache.record(ctx, *this, document);
     return found;
 }
 

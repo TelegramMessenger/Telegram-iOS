@@ -121,7 +121,7 @@ DOMState::DOMState(Cx* ctx) : m_ctx(ctx), m_listenedTypes(JS_GetRuntime(wr::qjs:
 }
 
 DOMState::~DOMState() {
-    JS_FreeValue(wr::qjs::raw(m_ctx), m_documentValue);
+    m_documentValue.clear(Runtime::from(m_ctx).heap());
     for (JSAtom a : m_names) {
         JS_FreeAtom(wr::qjs::raw(m_ctx), a);
     }
@@ -147,8 +147,7 @@ Document& DOMState::document() const {
 }
 
 void DOMState::setDocument(Cx* ctx, Document& document) {
-    JS_FreeValue(wr::qjs::raw(ctx), m_documentValue);
-    m_documentValue = JS_DupValue(wr::qjs::raw(ctx), document.object());
+    m_documentValue.set(Runtime::from(ctx).heap(), JS_DupValue(wr::qjs::raw(ctx), document.object()));
     m_document = &document;
 }
 

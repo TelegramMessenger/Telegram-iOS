@@ -10,7 +10,7 @@
 namespace wr {
 
 Node::Node(Cx* ctx, NodeType type, Document* document)
-    : m_type(type), m_children(JSAllocator<JSValue>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
+    : m_type(type), m_children(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
     if (document) {
         m_document = document;
         m_documentRef.value = JS_DupValue(wr::qjs::raw(ctx), document->object());
@@ -87,7 +87,6 @@ Node* Node::nextSkippingChildren(const Node* stayWithin) const {
 }
 
 void Node::insertChildAt(Cx* ctx, size_t index, Node& child) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     // limit.batch (widget-sandbox v0.3.0): an insertion is one operation, a node's first two (it is made and inserted),
     // and none more for a node whose two this batch paid (put in a fragment first) or that left the document in this
     // batch (a move: its removal counted upstream's one `ins`); counted before anything changes, as a stop past the cap
@@ -99,10 +98,10 @@ void Node::insertChildAt(Cx* ctx, size_t index, Node& child) {
         child.m_announcedBatch = batch;
     }
     // The insert can fail at the memory limit (JSAllocator throws bad_alloc): the reference is taken once it is in.
-    m_children.insert(m_children.begin() + ptrdiff_t(index), child.object());
-    JS_DupValue(wr::qjs::raw(ctx), child.object());
+    m_children.insert(m_children.begin() + ptrdiff_t(index), Held{});
+    m_children[index].set(*this, JS_DupValue(wr::qjs::raw(ctx), child.object()));
     child.m_parent = this;
-    child.m_parentRef.set(rt, JS_DupValue(wr::qjs::raw(ctx), this->object()));
+    child.m_parentRef.set(child, JS_DupValue(wr::qjs::raw(ctx), this->object()));
     for (size_t i = index; i < m_children.size(); i++) {
         this->childAt(i)->m_index = i;
     }
@@ -113,7 +112,6 @@ void Node::insertChildAt(Cx* ctx, size_t index, Node& child) {
 }
 
 void Node::removeChildAt(Cx* ctx, size_t index) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     // limit.batch: a removal from the document is one operation, and an insertion in the same batch is then a move; from
     // a tree outside it (a fragment, a detached element) none, as upstream's shim never sees such trees.
     Runtime& runtime = Runtime::from(ctx);
@@ -123,7 +121,7 @@ void Node::removeChildAt(Cx* ctx, size_t index) {
     if (fromDocument) {
         child->m_removedBatch = runtime.batchSerial();
     }
-    JSValue childValue = m_children[index];
+    Held childEdge = m_children[index];
     m_children.erase(m_children.begin() + ptrdiff_t(index));
     for (size_t i = index; i < m_children.size(); i++) {
         this->childAt(i)->m_index = i;
@@ -134,8 +132,8 @@ void Node::removeChildAt(Cx* ctx, size_t index) {
     this->nodeDocument().noteMutation();
     child->m_parent = nullptr;
     child->m_index = 0;
-    child->m_parentRef.clear(rt);
-    JS_FreeValueRT(rt, childValue);
+    child->m_parentRef.clear(*child);
+    childEdge.clear(*this);
 }
 
 void Node::removeAllChildren(Cx* ctx) {
@@ -158,15 +156,15 @@ void Node::removeAllChildren(Cx* ctx) {
         }
         child->m_parent = nullptr;
         child->m_index = 0;
-        child->m_parentRef.clear(rt);
+        child->m_parentRef.clear(*child);
     }
     // The list, emptied once; then the children's references, released in tree order. A finalizer those releases run
     // sees this node without children.
-    Vector<JSValue> released(std::move(m_children));
+    Vector<Held> released(std::move(m_children));
     m_children.clear();
     this->nodeDocument().noteMutation();
-    for (JSValue child : released) {
-        JS_FreeValueRT(rt, child);
+    for (Held& child : released) {
+        child.clear(*this);
     }
     JS_FreeValueRT(rt, self);
 }
@@ -176,7 +174,7 @@ void Node::setNodeDocument(Cx* ctx, Document& document) {
         return;
     }
     m_document = &document;
-    m_documentRef.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), document.object()));
+    m_documentRef.set(*this, JS_DupValue(wr::qjs::raw(ctx), document.object()));
     // A tree moving in changes the document: a collection whose root went to another document, changed there and came
     // back must not find the version it recorded (Collections.h, LiveElements).
     document.noteMutation();
@@ -190,27 +188,28 @@ Document* Node::ownerDocument(Cx*) {
     return m_type == NodeType::Document ? nullptr : m_document;
 }
 
-void Node::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_parentRef.mark(rt, mark);
-    m_documentRef.mark(rt, mark);
-    for (JSValue child : m_children) {
-        JS_MarkValue(rt, child, mark);
+void Node::trace(Tracer& t) const {
+    m_parentRef.mark(t);
+    m_documentRef.mark(t);
+    for (const Held& child : m_children) {
+        child.mark(t);
     }
-    m_childNodes.mark(rt, mark);
-    m_childElements.mark(rt, mark);
-    EventTarget::trace(rt, mark);
+    m_childNodes.mark(t);
+    m_childElements.mark(t);
+    EventTarget::trace(t);
 }
 
-void Node::dispose(JSRuntime* rt) {
-    m_parentRef.clear(rt);
-    m_documentRef.clear(rt);
-    for (JSValue child : m_children) {
-        JS_FreeValueRT(rt, child);
+void Node::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_parentRef.clear(*this);
+    m_documentRef.clear(*this);
+    for (Held& child : m_children) {
+        child.clear(*this);
     }
     m_children.clear();
-    m_childNodes.clear(rt);
-    m_childElements.clear(rt);
-    EventTarget::dispose(rt);
+    m_childNodes.clear(*this);
+    m_childElements.clear(*this);
+    EventTarget::dispose();
 }
 
 bool Node::defaultPassive(Cx* ctx, JSAtom type) {

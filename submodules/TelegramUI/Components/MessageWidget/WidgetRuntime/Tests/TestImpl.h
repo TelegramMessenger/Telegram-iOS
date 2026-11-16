@@ -31,7 +31,7 @@ public:
     /// Which alternative of (DOMString or unrestricted double or boolean) the value converted to, and its value.
     wr::String primitiveKind(wr::Cx* ctx, std::variant<wr::String, wr::Unrestricted, bool> value);
     static double half(wr::Cx* ctx, wr::Unrestricted x) { return x.value / 2.0; }
-    void dispose(JSRuntime* rt) override;
+    void dispose() override;
 
 private:
     uint32_t m_count = 0;
@@ -47,8 +47,8 @@ public:
     uint32_t length(wr::Cx* ctx);
     TestSample* item(wr::Cx* ctx, uint32_t index);
     JSValue indexedValue(wr::Cx* ctx, uint32_t index) { return JS_DupValue(wr::qjs::raw(ctx), m_items[index].value); }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     std::vector<wr::Held> m_items;
@@ -79,8 +79,8 @@ public:
     wr::String handlerKind(wr::Cx* ctx, std::variant<wr::String, wr::Callback> handler);
     void listen(wr::Cx* ctx, wr::CallbackInterface listener);
     wr::Value detailOf(wr::Cx* ctx, TestDetailInit init);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     wr::HeldCallback m_stored;
@@ -98,8 +98,8 @@ public:
     /// The fixture's event handler storage (Task 12 makes the real one): [LegacyTreatNonObjectAsNull], by type.
     JSValue handler(wr::Cx* ctx, JSAtom type);
     void setHandler(wr::Cx* ctx, JSAtom type, JSValueConst value);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     struct Handler {

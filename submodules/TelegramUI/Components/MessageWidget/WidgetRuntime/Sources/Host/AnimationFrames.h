@@ -39,7 +39,7 @@ private:
         /// Unique for the list's life, unlike a handle, which a wrapped counter can give again once it is free: what a
         /// frame finds the callbacks present at its start by.
         uint64_t sequence = 0;
-        Held callback;
+        Root callback; // a root: host state, never traced
     };
     /// A handle > 0 not already in the list, from the counter, which wraps from UINT32_MAX to 1. At most
     /// Timers::kMaxLive handles are in use, so at most that many + 1 are tried.

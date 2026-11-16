@@ -5,6 +5,7 @@
 #pragma once
 
 #include "Sources/Engine/QuickJS/QuickJSCx.h"
+#include "Sources/Engine/QuickJS/QuickJSHeap.h"
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -114,6 +115,8 @@ public:
 
     /// The widget's engine context (the engine layer); QuickJS's own is qjs::raw(context()).
     Cx* context() const { return m_cx.get(); }
+    /// The engine's heap, which payloads release their edges through.
+    Heap& heap() const { return *m_heap; }
     JSRuntime* jsRuntime() const { return m_rt; }
     const InterfaceTable& interfaces() const { return *m_table; }
     Host& host() const { return *m_host; }
@@ -489,6 +492,7 @@ private:
     JSRuntime* m_rt = nullptr;
     JSContext* m_ctx = nullptr;
     std::unique_ptr<QuickJSCx> m_cx;
+    std::unique_ptr<QuickJSHeap> m_heap;
     JSClassID m_firstClassId = 0;
     std::vector<JSValue> m_prototypes;
     std::vector<JSValue> m_interfaceObjects;
@@ -586,7 +590,7 @@ T& createGlobal(Cx* ctx, A&&... args) {
         js_free(wr::qjs::raw(ctx), memory);
         throw;
     }
-    attachPayload(global.get(), payload);
+    attachPayload(ctx, global.get(), payload);
     runtime.noteObjectCreated();
     return *payload;
 }

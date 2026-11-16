@@ -20,7 +20,7 @@ struct DOMMatrix2DInit;
 class CanvasGradient : public PlatformObject {
 public:
     explicit CanvasGradient(std::shared_ptr<canvas::GradientData> data) : m_data(std::move(data)) {}
-    void dispose(JSRuntime*) override { m_data.reset(); }
+    void dispose() override { m_data.reset(); }
     /// HTML: an offset outside 0…1 is an IndexSizeError, a colour that does not parse a SyntaxError.
     void addColorStop(Cx* ctx, double offset, String color);
     const std::shared_ptr<canvas::GradientData>& data() const { return m_data; }
@@ -117,8 +117,8 @@ public:
     uint32_t height(Cx*) const { return m_height; }
     Value data(Cx* ctx) const { return Value::dup(ctx, m_data.value); }
     String colorSpace(Cx* ctx) const { return String::fromUTF8(ctx, "srgb"); }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override { m_data.mark(rt, mark); }
-    void dispose(JSRuntime* rt) override { m_data.clear(rt); }
+    void trace(Tracer& t) const override { m_data.mark(t); }
+    void dispose() override { m_data.clear(*this); }
 
     ImageData(uint32_t width, uint32_t height) : m_width(width), m_height(height) {}
     Held m_data;

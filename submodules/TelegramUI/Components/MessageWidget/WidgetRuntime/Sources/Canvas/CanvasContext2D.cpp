@@ -120,7 +120,7 @@ CanvasImageSource canvasImageSource(Cx* ctx, const Value& value, const char* mem
 
 CanvasRenderingContext2D::CanvasRenderingContext2D(Cx* ctx, HTMLCanvasElement& canvas, JSValueConst canvasObject)
     : m_ctx(ctx), m_element(&canvas) {
-    m_canvasObject.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), canvasObject));
+    m_canvasObject.set(*this, JS_DupValue(wr::qjs::raw(ctx), canvasObject));
     m_serial = canvas.serial();
     m_registry = canvas::CanvasState::of(ctx).contexts();
     m_registry->bySerial[m_serial] = this;
@@ -138,8 +138,8 @@ void CanvasRenderingContext2D::copyState(Cx* ctx, State& to, const State& from) 
 }
 
 void CanvasRenderingContext2D::clearState(JSRuntime* rt, State& state) {
-    state.fill.object.clear(rt);
-    state.stroke.object.clear(rt);
+    state.fill.object.clear(*this);
+    state.stroke.object.clear(*this);
 }
 
 void CanvasRenderingContext2D::resetState(Cx* ctx, bool clearBitmap) {
@@ -409,13 +409,12 @@ void CanvasRenderingContext2D::setStyle(Cx* ctx, const Value& value, bool fill) 
         return;
     }
     Style& style = fill ? m_state.fill : m_state.stroke;
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     if (JS_IsString(value.get())) {
         std::optional<canvas::Color> color = canvas::parseColor(ctx, String::fromJS(ctx, value.get()));
         if (!color) {
             return;
         }
-        style.object.clear(rt);
+        style.object.clear(*this);
         style.color = *color;
         if (fill) {
             m_interpreter.setFillColor(*color);
@@ -433,7 +432,7 @@ void CanvasRenderingContext2D::setStyle(Cx* ctx, const Value& value, bool fill) 
     } else {
         return;
     }
-    style.object.set(rt, JS_DupValue(wr::qjs::raw(ctx), value.get()));
+    style.object.set(*this, JS_DupValue(wr::qjs::raw(ctx), value.get()));
     if (fill) {
         m_interpreter.setFillGradient(std::move(paint));
     } else {
@@ -968,22 +967,23 @@ void CanvasRenderingContext2D::putImageData(Cx* ctx, Value imageData, Value dx, 
 
 // Lifetime.
 
-void CanvasRenderingContext2D::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_canvasObject.mark(rt, mark);
-    m_state.fill.object.mark(rt, mark);
-    m_state.stroke.object.mark(rt, mark);
+void CanvasRenderingContext2D::trace(Tracer& t) const {
+    m_canvasObject.mark(t);
+    m_state.fill.object.mark(t);
+    m_state.stroke.object.mark(t);
     for (const State& saved : m_stack) {
-        saved.fill.object.mark(rt, mark);
-        saved.stroke.object.mark(rt, mark);
+        saved.fill.object.mark(t);
+        saved.stroke.object.mark(t);
     }
 }
 
-void CanvasRenderingContext2D::dispose(JSRuntime* rt) {
+void CanvasRenderingContext2D::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     if (m_registry) {
         m_registry->bySerial.erase(m_serial);
         m_registry.reset();
     }
-    m_canvasObject.clear(rt);
+    m_canvasObject.clear(*this);
     clearState(rt, m_state);
     for (State& saved : m_stack) {
         clearState(rt, saved);

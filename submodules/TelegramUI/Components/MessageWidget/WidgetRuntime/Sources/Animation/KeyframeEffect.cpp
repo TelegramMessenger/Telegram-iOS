@@ -537,17 +537,18 @@ const char* const kPseudoElements[] = {"::before", "::after", "::marker", "::fir
 
 // ── AnimationEffect ──
 
-void AnimationEffect::trace(JSRuntime* rt, JS_MarkFunc* mark) const { m_animationObject.mark(rt, mark); }
+void AnimationEffect::trace(Tracer& t) const { m_animationObject.mark(t); }
 
-void AnimationEffect::dispose(JSRuntime* rt) {
+void AnimationEffect::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_timing.easing.reset();
     // The animation may be gone already (a garbage cycle): only the reference is released.
     m_animation = nullptr;
-    m_animationObject.clear(rt);
+    m_animationObject.clear(*this);
 }
 
 void AnimationEffect::setAnimation(Cx* ctx, Animation* animation) {
-    m_animationObject.set(JS_GetRuntime(wr::qjs::raw(ctx)), animation ? animation->newRef(ctx) : JS_UNDEFINED);
+    m_animationObject.set(*this, animation ? animation->newRef(ctx) : JS_UNDEFINED);
     m_animation = animation;
 }
 
@@ -616,7 +617,7 @@ Ref<KeyframeEffect> KeyframeEffect::construct(Cx* ctx, Value target, std::option
             copy->m_accumulate = source->m_accumulate;
             copy->m_pseudoElement = source->m_pseudoElement;
             if (Element* element = source->targetElement()) {
-                copy->m_target.set(rt, element->newRef(ctx));
+                copy->m_target.set(*copy, element->newRef(ctx));
             }
             return copy;
         }
@@ -644,7 +645,7 @@ Ref<KeyframeEffect> KeyframeEffect::construct(Cx* ctx, Value target, std::option
     effect->m_composite = composite.value_or(Composite::Replace);
     effect->m_accumulate = accumulate;
     if (element.ptr) {
-        effect->m_target.set(rt, element.ptr->newRef(ctx));
+        effect->m_target.set(*effect, element.ptr->newRef(ctx));
     }
     if (pseudoElement) {
         effect->setPseudoElement(ctx, std::move(pseudoElement));
@@ -656,7 +657,7 @@ Ref<KeyframeEffect> KeyframeEffect::makeForCSS(Cx* ctx, Element& target, Vector<
     JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     Ref<KeyframeEffect> effect = create<KeyframeEffect>(ctx, idl::kKeyframeEffect, rt, std::move(timing));
     effect->m_keyframes = std::move(frames);
-    effect->m_target.set(rt, target.newRef(ctx));
+    effect->m_target.set(*effect, target.newRef(ctx));
     return effect;
 }
 
@@ -666,17 +667,18 @@ void KeyframeEffect::setForCSS(Cx* ctx, Vector<Keyframe> frames, EffectTiming ti
     this->changed(ctx);
 }
 
-void KeyframeEffect::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_target.mark(rt, mark);
-    AnimationEffect::trace(rt, mark);
+void KeyframeEffect::trace(Tracer& t) const {
+    m_target.mark(t);
+    AnimationEffect::trace(t);
 }
 
-void KeyframeEffect::dispose(JSRuntime* rt) {
-    m_target.clear(rt);
+void KeyframeEffect::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_target.clear(*this);
     m_keyframes.clear();
     m_keyframes.shrink_to_fit();
     m_pseudoElement.reset();
-    AnimationEffect::dispose(rt);
+    AnimationEffect::dispose();
 }
 
 Element* KeyframeEffect::targetElement() const {
@@ -691,7 +693,7 @@ void KeyframeEffect::setTarget(Cx* ctx, OrNull<Element> target) {
     }
     // The old target loses these values at the next flush.
     AnimationState::of(ctx).noteTarget(this->targetElement());
-    m_target.set(JS_GetRuntime(wr::qjs::raw(ctx)), target.ptr ? target.ptr->newRef(ctx) : JS_UNDEFINED);
+    m_target.set(*this, target.ptr ? target.ptr->newRef(ctx) : JS_UNDEFINED);
     this->changed(ctx);
 }
 

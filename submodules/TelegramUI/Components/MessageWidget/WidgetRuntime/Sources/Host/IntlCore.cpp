@@ -695,7 +695,7 @@ JSValue intlObject(Cx* ctx) {
         defineNumberFormat(ctx, intl.get());
         defineDateTimeFormat(ctx, intl.get());
         defineTextFormats(ctx, intl.get());
-        state.intl.set(state.rt, JS_DupValue(wr::qjs::raw(ctx), intl.get()));
+        state.intl.set(qjs::heapOf(state.rt), JS_DupValue(wr::qjs::raw(ctx), intl.get()));
     }
     return JS_DupValue(wr::qjs::raw(ctx), state.intl.value);
 }

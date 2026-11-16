@@ -35,8 +35,8 @@ public:
     bool savedChecked() const { return m_savedChecked; }
     Element* savedRadio() const;
     void clearActivation(Cx* ctx);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     bool m_savedChecked = false;
@@ -62,7 +62,7 @@ public:
     void show(Cx* ctx);
     void showModal(Cx* ctx);
     void close(Cx* ctx, std::optional<String> returnValue);
-    void dispose(JSRuntime* rt) override;
+    void dispose() override;
 
 private:
     Held m_returnValue;
@@ -82,8 +82,8 @@ public:
     bool hostsContents() const override { return !m_content.isUndefined(); }
     /// HTML's cloning steps: a deep clone copies the contents (queued, for cloneNodeInto's loop).
     void cloneSteps(Cx* ctx, Node& copy, bool subtree, CloneQueue& pending) override;
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_content;
@@ -139,8 +139,8 @@ public:
     void cloneSteps(Cx* ctx, Node& copy, bool subtree, CloneQueue& pending) override {
         static_cast<HTMLScriptElement&>(copy).setAlreadyStarted(m_alreadyStarted);
     }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_parserDocument;

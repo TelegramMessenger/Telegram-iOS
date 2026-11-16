@@ -135,7 +135,7 @@ Value TelegramWidget::themeParams(Cx* ctx) {
         if (JS_FreezeObject(wr::qjs::raw(ctx), object.get()) < 0) {
             throw Thrown{};
         }
-        m_themeParams.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), object.get()));
+        m_themeParams.set(*this, JS_DupValue(wr::qjs::raw(ctx), object.get()));
         m_themeParamsGeneration = state.themeGeneration();
     }
     return Value::dup(ctx, m_themeParams.value);
@@ -195,7 +195,7 @@ Value TelegramWidget::viewer(Cx* ctx) {
         if (JS_FreezeObject(wr::qjs::raw(ctx), object.get()) < 0) {
             throw Thrown{};
         }
-        m_viewer.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), object.get()));
+        m_viewer.set(*this, JS_DupValue(wr::qjs::raw(ctx), object.get()));
         m_viewerGeneration = state.contextGeneration();
     }
     return Value::dup(ctx, m_viewer.value);
@@ -381,7 +381,7 @@ TelegramWidget::PendingRequest* TelegramWidget::pendingRequest(int64_t id) {
 void TelegramWidget::removeRequest(JSRuntime* rt, int64_t id) {
     for (size_t i = 0; i < m_requests.size(); i++) {
         if (m_requests[i].id == id) {
-            m_requests[i].slot.clear(rt);
+            m_requests[i].slot.clear(*this);
             m_requests.erase(m_requests.begin() + ptrdiff_t(i));
             return;
         }
@@ -409,7 +409,7 @@ Value TelegramWidget::request(Cx* ctx, std::optional<Value> data, std::optional<
     HostState& host = HostState::of(ctx);
     PendingRequest pending;
     pending.id = host.nextRequestId();
-    makePending(ctx, pending.slot, false);
+    makePending(ctx, *this, pending.slot, false);
     Value promise = Value::dup(ctx, pending.slot.promise.value);
     const int64_t id = pending.id;
     m_requests.push_back(std::move(pending));
@@ -466,7 +466,7 @@ Value TelegramWidget::wallet(Cx* ctx) {
             check(ctx, JS_DefinePropertyValueStr(wr::qjs::raw(ctx), object.get(), names[i], method, JS_PROP_C_W_E));
         }
         check(ctx, JS_FreezeObject(wr::qjs::raw(ctx), object.get()));
-        m_wallet.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), object.get()));
+        m_wallet.set(*this, JS_DupValue(wr::qjs::raw(ctx), object.get()));
     }
     return Value::dup(ctx, m_wallet.value);
 }
@@ -502,7 +502,7 @@ Value TelegramWidget::walletCall(Cx* ctx, bool signData, std::optional<Value> ar
     PendingRequest pending;
     pending.id = host.nextRequestId();
     pending.label = signData ? "wallet.signData" : "wallet.sendTransaction";
-    makePending(ctx, pending.slot, false);
+    makePending(ctx, *this, pending.slot, false);
     Value promise = Value::dup(ctx, pending.slot.promise.value);
     const int64_t id = pending.id;
     m_requests.push_back(std::move(pending));
@@ -584,7 +584,7 @@ void TelegramWidget::settleRequest(Cx* ctx, int64_t id, const twidget::WidgetReq
     request->slot = PromiseSlot{};
     this->removeRequest(JS_GetRuntime(wr::qjs::raw(ctx)), id);
     resolveNow(ctx, slot, object.get());
-    slot.clear(JS_GetRuntime(wr::qjs::raw(ctx)));
+    slot.clear(*this);
 }
 
 void TelegramWidget::refuseRequest(Cx* ctx, int64_t id, const std::string& code, const std::string& reason) {
@@ -650,7 +650,7 @@ Value TelegramWidget::contentSafeAreaInset(Cx* ctx) {
         if (JS_FreezeObject(wr::qjs::raw(ctx), object.get()) < 0) {
             throw Thrown{};
         }
-        m_contentSafeAreaInset.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), object.get()));
+        m_contentSafeAreaInset.set(*this, JS_DupValue(wr::qjs::raw(ctx), object.get()));
         m_contentSafeAreaGeneration = state.contentSafeAreaGeneration();
     }
     return Value::dup(ctx, m_contentSafeAreaInset.value);
@@ -684,9 +684,9 @@ Vector<HeldCallback>& TelegramWidget::handlersOf(Event event) {
 
 namespace {
 
-void append(Cx* ctx, Vector<HeldCallback>& list, JSValueConst callback) {
+void append(Cx* ctx, PlatformObject& owner, Vector<HeldCallback>& list, JSValueConst callback) {
     HeldCallback held;
-    held.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), callback));
+    held.set(owner, JS_DupValue(wr::qjs::raw(ctx), callback));
     list.push_back(std::move(held));
 }
 
@@ -706,7 +706,7 @@ void TelegramWidget::onEvent(Cx* ctx, std::optional<Value> type, std::optional<V
             return;
         }
     }
-    append(ctx, handlers, handler->get());
+    append(ctx, *this, handlers, handler->get());
 }
 
 void TelegramWidget::offEvent(Cx* ctx, std::optional<Value> type, std::optional<Value> handler) {
@@ -717,7 +717,7 @@ void TelegramWidget::offEvent(Cx* ctx, std::optional<Value> type, std::optional<
     Vector<HeldCallback>& handlers = this->handlersOf(*event);
     for (size_t i = 0; i < handlers.size(); i++) {
         if (JS_IsStrictEqual(wr::qjs::raw(ctx), handlers[i].get(), handler->get())) {
-            handlers[i].clear(JS_GetRuntime(wr::qjs::raw(ctx)));
+            handlers[i].clear(*this);
             handlers.erase(handlers.begin() + ptrdiff_t(i));
             return;
         }
@@ -756,7 +756,7 @@ void TelegramWidget::onTheme(Cx* ctx, Callback callback) {
     if (m_onTheme.size() >= kMaxHandlersPerEvent) {
         return;
     }
-    append(ctx, m_onTheme, callback.get());
+    append(ctx, *this, m_onTheme, callback.get());
     // At once (SDK v1 §2.1), with the current colour scheme.
     Value scheme = Value::adopt(ctx, this->colorScheme(ctx).toJS(ctx));
     JSValueConst argv[] = {scheme.get()};
@@ -789,7 +789,7 @@ void TelegramWidget::runEvent(Cx* ctx, Event event) {
 
 wr::HapticFeedback* TelegramWidget::HapticFeedback(Cx* ctx) {
     if (m_hapticFeedback.isUndefined()) {
-        m_hapticFeedback.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<wr::HapticFeedback>(ctx, idl::kHapticFeedback).release());
+        m_hapticFeedback.set(*this, create<wr::HapticFeedback>(ctx, idl::kHapticFeedback).release());
     }
     return static_cast<wr::HapticFeedback*>(payloadOfKnown(m_hapticFeedback.value));
 }
@@ -852,36 +852,37 @@ HapticFeedback* HapticFeedback::selectionChanged(Cx* ctx) {
     return this;
 }
 
-void TelegramWidget::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
+void TelegramWidget::trace(Tracer& t) const {
     for (const Vector<HeldCallback>* handlers : {&m_themeChanged, &m_activated, &m_deactivated, &m_chatDataChanged, &m_publicDataChanged, &m_contentSafeAreaChanged, &m_onTheme}) {
         for (const HeldCallback& held : *handlers) {
-            held.mark(rt, mark);
+            held.mark(t);
         }
     }
-    m_themeParams.mark(rt, mark);
-    m_viewer.mark(rt, mark);
-    m_contentSafeAreaInset.mark(rt, mark);
-    m_wallet.mark(rt, mark);
-    m_hapticFeedback.mark(rt, mark);
+    m_themeParams.mark(t);
+    m_viewer.mark(t);
+    m_contentSafeAreaInset.mark(t);
+    m_wallet.mark(t);
+    m_hapticFeedback.mark(t);
     for (const PendingRequest& request : m_requests) {
-        request.slot.mark(rt, mark);
+        request.slot.mark(t);
     }
 }
 
-void TelegramWidget::dispose(JSRuntime* rt) {
+void TelegramWidget::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     for (Vector<HeldCallback>* handlers : {&m_themeChanged, &m_activated, &m_deactivated, &m_chatDataChanged, &m_publicDataChanged, &m_contentSafeAreaChanged, &m_onTheme}) {
         for (HeldCallback& held : *handlers) {
-            held.clear(rt);
+            held.clear(*this);
         }
         handlers->clear();
     }
-    m_themeParams.clear(rt);
-    m_viewer.clear(rt);
-    m_contentSafeAreaInset.clear(rt);
-    m_wallet.clear(rt);
-    m_hapticFeedback.clear(rt);
+    m_themeParams.clear(*this);
+    m_viewer.clear(*this);
+    m_contentSafeAreaInset.clear(*this);
+    m_wallet.clear(*this);
+    m_hapticFeedback.clear(*this);
     for (PendingRequest& request : m_requests) {
-        request.slot.clear(rt);
+        request.slot.clear(*this);
     }
     m_requests.clear();
 }
@@ -926,17 +927,18 @@ Value Navigator::share(Cx* ctx, std::vector<Value>) {
 
 Clipboard* Navigator::clipboard(Cx* ctx) {
     if (m_clipboard.isUndefined()) {
-        m_clipboard.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<Clipboard>(ctx, idl::kClipboard).release());
+        m_clipboard.set(*this, create<Clipboard>(ctx, idl::kClipboard).release());
     }
     return static_cast<Clipboard*>(payloadOfKnown(m_clipboard.value));
 }
 
-void Navigator::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_clipboard.mark(rt, mark);
+void Navigator::trace(Tracer& t) const {
+    m_clipboard.mark(t);
 }
 
-void Navigator::dispose(JSRuntime* rt) {
-    m_clipboard.clear(rt);
+void Navigator::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_clipboard.clear(*this);
 }
 
 } // namespace wr

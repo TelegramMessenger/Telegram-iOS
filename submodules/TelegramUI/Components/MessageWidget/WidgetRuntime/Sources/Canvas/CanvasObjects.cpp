@@ -249,7 +249,7 @@ Ref<ImageData> ImageData::make(Cx* ctx, uint32_t width, uint32_t height) {
     if (JS_IsException(array)) {
         throw Thrown{};
     }
-    made->m_data.set(JS_GetRuntime(wr::qjs::raw(ctx)), array);
+    made->m_data.set(*made, array);
     return made;
 }
 
@@ -276,7 +276,7 @@ Ref<ImageData> ImageData::construct(Cx* ctx, Value a, Value b, std::optional<Val
             throw RangeError{"ImageData: more than 3,500,000 pixels."};
         }
         Ref<ImageData> made = create<ImageData>(ctx, idl::kImageData, sw, sh);
-        made->m_data.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), a.get()));
+        made->m_data.set(*made, JS_DupValue(wr::qjs::raw(ctx), a.get()));
         return made;
     }
     return make(ctx, convert<uint32_t>(ctx, a.get(), info), convert<uint32_t>(ctx, b.get(), info));

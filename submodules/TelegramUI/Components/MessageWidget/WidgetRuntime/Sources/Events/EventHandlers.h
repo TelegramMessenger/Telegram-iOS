@@ -34,8 +34,9 @@ public:
     EventHandlerEntry* find(Cx* ctx, JSAtom type);
     /// Throws std::bad_alloc at the memory limit.
     EventHandlerEntry& findOrAdd(Cx* ctx, JSAtom type);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const;
-    void dispose(JSRuntime* rt);
+    void trace(Tracer& t) const;
+    /// Clears every entry's edges: `owner` is the event target whose map this is.
+    void dispose(PlatformObject& owner);
 
 private:
     Vector<EventHandlerEntry> m_entries;

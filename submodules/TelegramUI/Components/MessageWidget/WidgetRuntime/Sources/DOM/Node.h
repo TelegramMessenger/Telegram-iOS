@@ -53,7 +53,7 @@ public:
     // Views: valid while this node is alive and the tree is unchanged.
     Node* parent() const { return m_parent; }
     size_t childCount() const { return m_children.size(); }
-    Node* childAt(size_t index) const { return static_cast<Node*>(payloadOfKnown(m_children[index])); }
+    Node* childAt(size_t index) const { return static_cast<Node*>(payloadOfKnown(m_children[index].value)); }
     Node* firstChildNode() const { return m_children.empty() ? nullptr : this->childAt(0); }
     Node* lastChildNode() const { return m_children.empty() ? nullptr : this->childAt(m_children.size() - 1); }
     Node* previousSiblingNode() const { return m_parent && m_index > 0 ? m_parent->childAt(m_index - 1) : nullptr; }
@@ -184,8 +184,8 @@ public:
     /// DOM: a node's parent is the next target in an event path (no slots in the profile).
     EventTarget* getTheParent(Cx*, Event&) override { return m_parent; }
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     NodeType m_type;
@@ -193,7 +193,7 @@ private:
     Held m_parentRef;
     Document* m_document = nullptr;
     Held m_documentRef;
-    Vector<JSValue> m_children;
+    Vector<Held> m_children;
     size_t m_index = 0;
     /// The batch (Runtime::batchSerial) of this node's first insertion, 0 before it: upstream's shim would have sent the
     /// node then (Runtime::addOps). That insertion counts its making too; its attribute and text changes count from the

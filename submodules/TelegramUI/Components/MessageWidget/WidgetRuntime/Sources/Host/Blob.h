@@ -22,7 +22,7 @@ public:
     /// Promises resolved at once: the bytes decoded as UTF-8, and a new ArrayBuffer of them.
     Value text(Cx* ctx);
     Value arrayBuffer(Cx* ctx);
-    void dispose(JSRuntime* rt) override { m_type.clear(rt); }
+    void dispose() override { m_type.clear(*this); }
 
 private:
     Vector<uint8_t> m_bytes;

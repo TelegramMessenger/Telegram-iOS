@@ -18,7 +18,7 @@ String CharacterData::dataString(Cx* ctx) const {
 
 void CharacterData::setDataString(Cx* ctx, String data) {
     this->countDataChange(ctx);
-    m_data.set(JS_GetRuntime(wr::qjs::raw(ctx)), data.toJS(ctx));
+    m_data.set(*this, data.toJS(ctx));
     Document& document = this->nodeDocument();
     document.noteMutation();
     document.forEachMutationListener([&](MutationListener& listener) { listener.characterDataChanged(*this); });

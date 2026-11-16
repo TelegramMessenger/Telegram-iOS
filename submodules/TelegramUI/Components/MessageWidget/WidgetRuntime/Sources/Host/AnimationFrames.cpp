@@ -12,7 +12,7 @@ AnimationFrames::AnimationFrames(Cx* ctx) : m_rt(JS_GetRuntime(wr::qjs::raw(ctx)
 
 AnimationFrames::~AnimationFrames() {
     for (Entry& entry : m_entries) {
-        entry.callback.clear(m_rt);
+        entry.callback.clear(qjs::heapOf(m_rt));
     }
 }
 
@@ -52,7 +52,7 @@ uint32_t AnimationFrames::request(Cx* ctx, Callback callback) {
 void AnimationFrames::cancel(Cx* ctx, uint32_t handle) {
     for (size_t i = 0; i < m_entries.size(); i++) {
         if (m_entries[i].handle == handle) {
-            m_entries[i].callback.clear(m_rt);
+            m_entries[i].callback.clear(qjs::heapOf(m_rt));
             m_entries.erase(m_entries.begin() + long(i));
             return;
         }

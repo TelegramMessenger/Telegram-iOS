@@ -72,27 +72,28 @@ DOMRectReadOnly* ResizeObserverEntry::contentRect(Cx*) {
     return static_cast<DOMRectReadOnly*>(payloadOfKnown(m_contentRect.value));
 }
 
-void ResizeObserverEntry::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_target.mark(rt, mark);
-    m_contentRect.mark(rt, mark);
-    m_borderBoxSize.mark(rt, mark);
-    m_contentBoxSize.mark(rt, mark);
-    m_deviceBoxSize.mark(rt, mark);
+void ResizeObserverEntry::trace(Tracer& t) const {
+    m_target.mark(t);
+    m_contentRect.mark(t);
+    m_borderBoxSize.mark(t);
+    m_contentBoxSize.mark(t);
+    m_deviceBoxSize.mark(t);
 }
 
-void ResizeObserverEntry::dispose(JSRuntime* rt) {
-    m_target.clear(rt);
-    m_contentRect.clear(rt);
-    m_borderBoxSize.clear(rt);
-    m_contentBoxSize.clear(rt);
-    m_deviceBoxSize.clear(rt);
+void ResizeObserverEntry::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_target.clear(*this);
+    m_contentRect.clear(*this);
+    m_borderBoxSize.clear(*this);
+    m_contentBoxSize.clear(*this);
+    m_deviceBoxSize.clear(*this);
 }
 
 // MARK: ResizeObserver
 
 Ref<ResizeObserver> ResizeObserver::construct(Cx* ctx, Callback callback) {
     Ref<ResizeObserver> observer = create<ResizeObserver>(ctx, idl::kResizeObserver, ctx);
-    observer->m_callback.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), callback.get()));
+    observer->m_callback.set(*observer, JS_DupValue(wr::qjs::raw(ctx), callback.get()));
     return observer;
 }
 
@@ -123,10 +124,9 @@ void ResizeObserver::unobserve(Cx* ctx, Element* target) {
 }
 
 bool ResizeObserver::forget(Cx* ctx, Element* target) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     for (size_t i = 0; i < m_observations.size(); i++) {
         if (payloadOfKnown(m_observations[i].target.value) == target) {
-            m_observations[i].target.clear(rt);
+            m_observations[i].target.clear(*this);
             m_observations.erase(m_observations.begin() + ptrdiff_t(i));
             if (m_observations.empty()) {
                 HostState::of(ctx).window().releaseObserver(ctx, *this);
@@ -141,13 +141,12 @@ void ResizeObserver::disconnect(Cx* ctx) {
     if (m_observations.empty()) {
         return;
     }
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     // One renderer call per target in the document (`unobserveResize`), counted once the observer is consistent: the
     // count may stop the widget.
     uint64_t calls = 0;
     for (Observation& observation : m_observations) {
         calls += static_cast<Element*>(payloadOfKnown(observation.target.value))->isConnected(ctx) ? 1 : 0;
-        observation.target.clear(rt);
+        observation.target.clear(*this);
     }
     m_observations.clear();
     HostState::of(ctx).window().releaseObserver(ctx, *this);
@@ -184,12 +183,11 @@ void ResizeObserver::broadcast(Cx* ctx, const RenderTree& render) {
         observation.lastInline = inlineSize;
         observation.lastBlock = blockSize;
         Ref<ResizeObserverEntry> entry = create<ResizeObserverEntry>(ctx, idl::kResizeObserverEntry);
-        JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-        entry->m_target.set(rt, target.newRef(ctx));
-        entry->m_contentRect.set(rt, DOMRectReadOnly::make(ctx, RenderBox{sizes.contentX, sizes.contentY, sizes.contentWidth, sizes.contentHeight}).release());
-        entry->m_borderBoxSize.set(rt, frozenSizes(ctx, sizes.borderWidth, sizes.borderHeight));
-        entry->m_contentBoxSize.set(rt, frozenSizes(ctx, sizes.contentWidth, sizes.contentHeight));
-        entry->m_deviceBoxSize.set(rt, frozenSizes(ctx, sizes.contentWidth, sizes.contentHeight));
+        entry->m_target.set(*entry, target.newRef(ctx));
+        entry->m_contentRect.set(*entry, DOMRectReadOnly::make(ctx, RenderBox{sizes.contentX, sizes.contentY, sizes.contentWidth, sizes.contentHeight}).release());
+        entry->m_borderBoxSize.set(*entry, frozenSizes(ctx, sizes.borderWidth, sizes.borderHeight));
+        entry->m_contentBoxSize.set(*entry, frozenSizes(ctx, sizes.contentWidth, sizes.contentHeight));
+        entry->m_deviceBoxSize.set(*entry, frozenSizes(ctx, sizes.contentWidth, sizes.contentHeight));
         if (JS_SetPropertyUint32(wr::qjs::raw(ctx), held.get(), count++, entry.release()) < 0) {
             throw Thrown{};
         }
@@ -203,17 +201,18 @@ void ResizeObserver::broadcast(Cx* ctx, const RenderTree& render) {
     invokeWithReport(ctx, callback.get(), self.get(), 2, argv);
 }
 
-void ResizeObserver::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_callback.mark(rt, mark);
+void ResizeObserver::trace(Tracer& t) const {
+    m_callback.mark(t);
     for (const Observation& observation : m_observations) {
-        observation.target.mark(rt, mark);
+        observation.target.mark(t);
     }
 }
 
-void ResizeObserver::dispose(JSRuntime* rt) {
-    m_callback.clear(rt);
+void ResizeObserver::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_callback.clear(*this);
     for (Observation& observation : m_observations) {
-        observation.target.clear(rt);
+        observation.target.clear(*this);
     }
     m_observations.clear();
 }

@@ -47,7 +47,7 @@ Document& Document::templateContentsOwner(Cx* ctx) {
     if (m_templateOwner.isUndefined()) {
         Ref<Document> owner = create<Document>(ctx, idl::kDocument, ctx, m_kind);
         owner->m_isTemplateOwner = true;
-        m_templateOwner.set(JS_GetRuntime(wr::qjs::raw(ctx)), owner.release());
+        m_templateOwner.set(*this, owner.release());
     }
     return *static_cast<Document*>(payloadOfKnown(m_templateOwner.value));
 }
@@ -57,22 +57,23 @@ HTMLScriptElement* Document::currentScriptElement() const {
 }
 
 void Document::setCurrentScript(Cx* ctx, HTMLScriptElement* script) {
-    m_currentScript.set(JS_GetRuntime(wr::qjs::raw(ctx)), script ? JS_DupValue(wr::qjs::raw(ctx), script->object()) : JS_UNDEFINED);
+    m_currentScript.set(*this, script ? JS_DupValue(wr::qjs::raw(ctx), script->object()) : JS_UNDEFINED);
 }
 
-void Document::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_templateOwner.mark(rt, mark);
-    m_currentScript.mark(rt, mark);
-    Node::trace(rt, mark);
+void Document::trace(Tracer& t) const {
+    m_templateOwner.mark(t);
+    m_currentScript.mark(t);
+    Node::trace(t);
 }
 
-void Document::dispose(JSRuntime* rt) {
+void Document::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_documentElement = nullptr;
     m_doctype = nullptr;
-    m_templateOwner.clear(rt);
-    m_currentScript.clear(rt);
-    m_url.clear(rt);
-    Node::dispose(rt);
+    m_templateOwner.clear(*this);
+    m_currentScript.clear(*this);
+    m_url.clear(*this);
+    Node::dispose();
 }
 
 String Document::nodeName(Cx* ctx) {
@@ -80,7 +81,7 @@ String Document::nodeName(Cx* ctx) {
 }
 
 void Document::setURL(Cx* ctx, std::string_view url) {
-    m_url.set(JS_GetRuntime(wr::qjs::raw(ctx)), String::fromUTF8(ctx, url).toJS(ctx));
+    m_url.set(*this, String::fromUTF8(ctx, url).toJS(ctx));
 }
 
 USVString Document::URL(Cx* ctx) {

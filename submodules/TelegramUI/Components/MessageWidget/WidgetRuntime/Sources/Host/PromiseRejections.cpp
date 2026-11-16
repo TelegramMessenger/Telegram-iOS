@@ -72,8 +72,9 @@ PromiseRejections::~PromiseRejections() {
 }
 
 void PromiseRejections::release(Rejection& r) {
-    r.promise.clear(m_rt);
-    r.reason.clear(m_rt);
+    Heap& heap = qjs::heapOf(m_rt);
+    r.promise.clear(heap);
+    r.reason.clear(heap);
 }
 
 void PromiseRejections::noteDropped(Cx* ctx) {

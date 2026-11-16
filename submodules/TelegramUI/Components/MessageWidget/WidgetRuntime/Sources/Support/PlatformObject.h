@@ -18,13 +18,19 @@ public:
     virtual ~PlatformObject() = default;
     /// The object this payload belongs to. Not counted: the object owns the payload.
     JSValueConst object() const { return m_object; }
+    /// The heap of the runtime this payload's object lives in.
+    Heap& heap() const { return *m_heap; }
     JSValue newRef(Cx* ctx) const { return JS_DupValue(wr::qjs::raw(ctx), m_object); }
-    virtual void trace(JSRuntime* rt, JS_MarkFunc* mark) const {}
-    virtual void dispose(JSRuntime* rt) {}
+    /// Reports every edge (Held) this payload holds.
+    virtual void trace(Tracer& tracer) const {}
+    /// Clears every edge, as the payload's object goes (a finalizer: no context, and in a garbage cycle the other
+    /// payloads may already be gone).
+    virtual void dispose() {}
 
 private:
-    friend void attachPayload(JSValue object, PlatformObject* payload);
+    friend void attachPayload(Cx* ctx, JSValue object, PlatformObject* payload);
     JSValue m_object = JS_UNDEFINED;
+    Heap* m_heap = nullptr;
 };
 
 /// One counted reference to a platform object.
@@ -95,7 +101,7 @@ void noteCreated(Cx* ctx);
 /// (Runtime.cpp). Nothing when the interface has none. Throws Thrown.
 void defineInstanceMembers(Cx* ctx, JSValueConst object, uint16_t iface);
 /// Sets a new object's payload (PlatformObject.cpp).
-void attachPayload(JSValue object, PlatformObject* payload);
+void attachPayload(Cx* ctx, JSValue object, PlatformObject* payload);
 
 /// Creates an object of interface `iface` with a new T payload. The caller owns the one reference.
 template <class T, class... A>
@@ -113,12 +119,12 @@ Ref<T> create(Cx* ctx, uint16_t iface, A&&... args) {
     }
     JSValue object = JS_NewObjectClass(wr::qjs::raw(ctx), classIdFor(ctx, iface));
     if (JS_IsException(object)) {
-        payload->dispose(JS_GetRuntime(wr::qjs::raw(ctx)));
+        payload->dispose();
         payload->~T();
         js_free(wr::qjs::raw(ctx), memory);
         throw Thrown{};
     }
-    attachPayload(object, payload);
+    attachPayload(ctx, object, payload);
     noteCreated(ctx);
     try {
         defineInstanceMembers(ctx, object, iface);

@@ -60,9 +60,10 @@ public:
     // The IndexedExotic contract.
     JSValue indexedValue(Cx* ctx, uint32_t index);
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override { m_elementRef.mark(rt, mark); }
-    void dispose(JSRuntime* rt) override {
-        m_elementRef.clear(rt);
+    void trace(Tracer& t) const override { m_elementRef.mark(t); }
+    void dispose() override {
+        [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+        m_elementRef.clear(*this);
         OpsCounted(0, std::hash<uint64_t>(), std::equal_to<uint64_t>(), JSAllocator<uint64_t>(rt)).swap(m_opsCounted);
     }
 

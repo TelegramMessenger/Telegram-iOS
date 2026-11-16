@@ -57,14 +57,22 @@ public:
     HeldCallback(const HeldCallback&) = delete;
     HeldCallback& operator=(const HeldCallback&) = delete;
 
-    /// Replaces the value, taking over `owned` and releasing the old one.
-    void set(JSRuntime* rt, JSValue owned) {
+    /// Replaces the value, taking over `owned` and releasing the old one: an edge of `owner`, or (with a heap) a root.
+    void set(Heap& heap, JSValue owned) {
         JSValue old = m_value;
         m_value = owned;
-        JS_FreeValueRT(rt, old);
+        JS_FreeValueRT(qjs::rawRuntime(heap), old);
     }
-    void clear(JSRuntime* rt) { this->set(rt, JS_UNDEFINED); }
-    void mark(JSRuntime* rt, JS_MarkFunc* markFunc) const { JS_MarkValue(rt, m_value, markFunc); }
+    void set(PlatformObject& owner, JSValue owned) {
+        if (JS_IsUndefined(m_value)) {
+            m_value = owned; // nothing to release: the owner may still be under construction (Held::set)
+            return;
+        }
+        this->set(heapOf(owner), owned);
+    }
+    void clear(Heap& heap) { this->set(heap, JS_UNDEFINED); }
+    void clear(PlatformObject& owner) { this->set(owner, JS_UNDEFINED); }
+    void mark(Tracer& tracer) const { qjs::mark(tracer, m_value); }
     /// Borrowed.
     JSValueConst get() const { return m_value; }
     bool empty() const { return JS_IsUndefined(m_value); }

@@ -22,7 +22,7 @@ std::optional<wr::String> TestSample::label(wr::Cx* ctx) {
 }
 
 void TestSample::setLabel(wr::Cx* ctx, std::optional<wr::String> value) {
-    m_label.set(JS_GetRuntime(wr::qjs::raw(ctx)), value ? value->toJS(ctx) : JS_NULL);
+    m_label.set(*this, value ? value->toJS(ctx) : JS_NULL);
 }
 
 wr::String TestSample::text(wr::Cx* ctx) {
@@ -30,7 +30,7 @@ wr::String TestSample::text(wr::Cx* ctx) {
 }
 
 void TestSample::setText(wr::Cx* ctx, wr::LegacyNullToEmptyString value) {
-    m_text.set(JS_GetRuntime(wr::qjs::raw(ctx)), value.toJS(ctx));
+    m_text.set(*this, value.toJS(ctx));
 }
 
 TestBase* TestSample::find(wr::Cx* ctx, wr::String name, bool deep) {
@@ -73,9 +73,10 @@ void TestSample::fail(wr::Cx* ctx, wr::String name) {
     throw wr::DOMError{"NotFoundError", "no " + name.utf8()};
 }
 
-void TestSample::dispose(JSRuntime* rt) {
-    m_label.clear(rt);
-    m_text.clear(rt);
+void TestSample::dispose() {
+    [[maybe_unused]] JSRuntime* rt = wr::qjs::rawRuntime(heap());
+    m_label.clear(*this);
+    m_text.clear(*this);
 }
 
 wr::Ref<TestPairs> TestPairs::construct(wr::Cx* ctx) {
@@ -127,15 +128,16 @@ TestSample* TestList::item(wr::Cx* ctx, uint32_t index) {
     return index < m_items.size() ? static_cast<TestSample*>(wr::payloadOfKnown(m_items[index].value)) : nullptr;
 }
 
-void TestList::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
+void TestList::trace(Tracer& t) const {
     for (const wr::Held& item : m_items) {
-        item.mark(rt, mark);
+        item.mark(t);
     }
 }
 
-void TestList::dispose(JSRuntime* rt) {
+void TestList::dispose() {
+    [[maybe_unused]] JSRuntime* rt = wr::qjs::rawRuntime(heap());
     for (wr::Held& item : m_items) {
-        item.clear(rt);
+        item.clear(*this);
     }
 }
 
@@ -151,7 +153,7 @@ std::optional<wr::Callback> TestCallbacks::stored(wr::Cx* ctx) {
 }
 
 void TestCallbacks::setStored(wr::Cx* ctx, std::optional<wr::Callback> value) {
-    m_stored.set(JS_GetRuntime(wr::qjs::raw(ctx)), value ? value->newRef() : JS_UNDEFINED);
+    m_stored.set(*this, value ? value->newRef() : JS_UNDEFINED);
 }
 
 std::optional<wr::LegacyCallback> TestCallbacks::legacy(wr::Cx* ctx) {
@@ -162,7 +164,7 @@ std::optional<wr::LegacyCallback> TestCallbacks::legacy(wr::Cx* ctx) {
 }
 
 void TestCallbacks::setLegacy(wr::Cx* ctx, std::optional<wr::LegacyCallback> value) {
-    m_legacy.set(JS_GetRuntime(wr::qjs::raw(ctx)), value ? value->newRef() : JS_UNDEFINED);
+    m_legacy.set(*this, value ? value->newRef() : JS_UNDEFINED);
 }
 
 bool TestCallbacks::listenerIsFunction(wr::Cx* ctx) {
@@ -187,23 +189,24 @@ wr::String TestCallbacks::handlerKind(wr::Cx* ctx, std::variant<wr::String, wr::
 }
 
 void TestCallbacks::listen(wr::Cx* ctx, wr::CallbackInterface listener) {
-    m_listener.set(JS_GetRuntime(wr::qjs::raw(ctx)), listener.newRef());
+    m_listener.set(*this, listener.newRef());
 }
 
 wr::Value TestCallbacks::detailOf(wr::Cx* ctx, TestDetailInit init) {
     return init.detail;
 }
 
-void TestCallbacks::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_stored.mark(rt, mark);
-    m_legacy.mark(rt, mark);
-    m_listener.mark(rt, mark);
+void TestCallbacks::trace(Tracer& t) const {
+    m_stored.mark(t);
+    m_legacy.mark(t);
+    m_listener.mark(t);
 }
 
-void TestCallbacks::dispose(JSRuntime* rt) {
-    m_stored.clear(rt);
-    m_legacy.clear(rt);
-    m_listener.clear(rt);
+void TestCallbacks::dispose() {
+    [[maybe_unused]] JSRuntime* rt = wr::qjs::rawRuntime(heap());
+    m_stored.clear(*this);
+    m_legacy.clear(*this);
+    m_listener.clear(*this);
 }
 
 static uint32_t s_nextSerial = 1;
@@ -242,31 +245,31 @@ JSValue TestTarget::handler(wr::Cx* ctx, JSAtom type) {
 }
 
 void TestTarget::setHandler(wr::Cx* ctx, JSAtom type, JSValueConst value) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     // [LegacyTreatNonObjectAsNull]: a non-object is null.
     JSValue stored = JS_IsObject(value) ? JS_DupValue(wr::qjs::raw(ctx), value) : JS_UNDEFINED;
     for (Handler& h : m_handlers) {
         if (h.type.atom == type) {
-            h.callback.set(rt, stored);
+            h.callback.set(*this, stored);
             return;
         }
     }
     Handler h;
-    h.type.set(rt, JS_DupAtom(wr::qjs::raw(ctx), type));
-    h.callback.set(rt, stored);
+    h.type.set(*this, JS_DupAtom(wr::qjs::raw(ctx), type));
+    h.callback.set(*this, stored);
     m_handlers.push_back(std::move(h));
 }
 
-void TestTarget::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
+void TestTarget::trace(Tracer& t) const {
     for (const Handler& h : m_handlers) {
-        h.callback.mark(rt, mark);
+        h.callback.mark(t);
     }
 }
 
-void TestTarget::dispose(JSRuntime* rt) {
+void TestTarget::dispose() {
+    [[maybe_unused]] JSRuntime* rt = wr::qjs::rawRuntime(heap());
     for (Handler& h : m_handlers) {
-        h.callback.clear(rt);
-        h.type.clear(rt);
+        h.callback.clear(*this);
+        h.type.clear(*this);
     }
 }
 

@@ -25,11 +25,11 @@ public:
         auto& o = static_cast<DocumentType&>(other);
         return this->name(ctx).equals(ctx, o.name(ctx)) && this->publicId(ctx).equals(ctx, o.publicId(ctx)) && this->systemId(ctx).equals(ctx, o.systemId(ctx));
     }
-    void dispose(JSRuntime* rt) override {
-        m_name.clear(rt);
-        m_publicId.clear(rt);
-        m_systemId.clear(rt);
-        Node::dispose(rt);
+    void dispose() override {
+        m_name.clear(*this);
+        m_publicId.clear(*this);
+        m_systemId.clear(*this);
+        Node::dispose();
     }
 
 private:

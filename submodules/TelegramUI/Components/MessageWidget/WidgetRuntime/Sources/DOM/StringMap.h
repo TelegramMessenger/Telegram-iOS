@@ -20,8 +20,8 @@ public:
     /// Removes the attribute of a supported name; false (and nothing removed) for any other name.
     bool deleteNamed(Cx* ctx, const String& name);
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override { m_elementRef.mark(rt, mark); }
-    void dispose(JSRuntime* rt) override { m_elementRef.clear(rt); }
+    void trace(Tracer& t) const override { m_elementRef.mark(t); }
+    void dispose() override { m_elementRef.clear(*this); }
 
 private:
     /// The index of the attribute whose pair is named `name`, or -1.

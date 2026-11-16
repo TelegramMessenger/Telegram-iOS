@@ -43,45 +43,45 @@ Ref<Animation> Animation::make(Cx* ctx, AnimationEffect* effect, AnimationTimeli
 }
 
 void Animation::initialize(Cx* ctx, AnimationEffect* effect, AnimationTimeline* timeline) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     if (timeline) {
-        m_timeline.set(rt, timeline->newRef(ctx));
+        m_timeline.set(*this, timeline->newRef(ctx));
         m_timelinePayload = timeline;
     }
-    makeResolved(ctx, m_ready, this->object());
-    makePending(ctx, m_finished, true);
+    makeResolved(ctx, *this, m_ready, this->object());
+    makePending(ctx, *this, m_finished, true);
     if (effect) {
         this->setEffect(ctx, OrNull<AnimationEffect>{effect});
     }
     AnimationState::of(ctx).track(ctx, *this);
 }
 
-void Animation::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_id.mark(rt, mark);
-    m_effect.mark(rt, mark);
-    m_timeline.mark(rt, mark);
-    m_ready.mark(rt, mark);
-    m_finished.mark(rt, mark);
-    EventTarget::trace(rt, mark);
+void Animation::trace(Tracer& t) const {
+    m_id.mark(t);
+    m_effect.mark(t);
+    m_timeline.mark(t);
+    m_ready.mark(t);
+    m_finished.mark(t);
+    EventTarget::trace(t);
 }
 
-void Animation::dispose(JSRuntime* rt) {
+void Animation::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     // The effect may be gone already (a garbage cycle): only what this payload holds is released.
     m_effectPayload = nullptr;
     m_timelinePayload = nullptr;
-    m_id.clear(rt);
-    m_effect.clear(rt);
-    m_timeline.clear(rt);
-    m_ready.clear(rt);
-    m_finished.clear(rt);
-    EventTarget::dispose(rt);
+    m_id.clear(*this);
+    m_effect.clear(*this);
+    m_timeline.clear(*this);
+    m_ready.clear(*this);
+    m_finished.clear(*this);
+    EventTarget::dispose();
 }
 
 String Animation::id(Cx* ctx) const {
     return m_id.isUndefined() ? String::fromUTF8(ctx, "") : String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_id.value));
 }
 
-void Animation::setId(Cx* ctx, String id) { m_id.set(JS_GetRuntime(wr::qjs::raw(ctx)), id.toJS(ctx)); }
+void Animation::setId(Cx* ctx, String id) { m_id.set(*this, id.toJS(ctx)); }
 
 KeyframeEffect* Animation::keyframeEffect() const {
     return m_effectPayload ? dynamic_cast<KeyframeEffect*>(m_effectPayload) : nullptr;
@@ -200,7 +200,7 @@ void Animation::setTimeline(Cx* ctx, OrNull<AnimationTimeline> timeline) {
     if (timeline.ptr == m_timelinePayload) {
         return;
     }
-    m_timeline.set(JS_GetRuntime(wr::qjs::raw(ctx)), timeline.ptr ? timeline.ptr->newRef(ctx) : JS_UNDEFINED);
+    m_timeline.set(*this, timeline.ptr ? timeline.ptr->newRef(ctx) : JS_UNDEFINED);
     m_timelinePayload = timeline.ptr;
     if (m_startTime) {
         m_holdTime.reset();
@@ -225,7 +225,7 @@ void Animation::setEffect(Cx* ctx, OrNull<AnimationEffect> effect) {
             previous->setEffect(ctx, OrNull<AnimationEffect>{});
         }
     }
-    m_effect.set(JS_GetRuntime(wr::qjs::raw(ctx)), effect.ptr ? effect.ptr->newRef(ctx) : JS_UNDEFINED);
+    m_effect.set(*this, effect.ptr ? effect.ptr->newRef(ctx) : JS_UNDEFINED);
     m_effectPayload = effect.ptr;
     if (effect.ptr) {
         effect.ptr->setAnimation(ctx, this);
@@ -333,7 +333,7 @@ void Animation::playWithAutoRewind(Cx* ctx, bool autoRewind) {
         return;
     }
     if (!hasPendingReadyPromise) {
-        makePending(ctx, m_ready, false);
+        makePending(ctx, *this, m_ready, false);
     }
     m_pendingTask = PendingTask::Play;
     // A removed animation stays removed (Level 1: persist() is what brings one back).
@@ -367,7 +367,7 @@ void Animation::pause(Cx* ctx) {
         hasPendingReadyPromise = true;
     }
     if (!hasPendingReadyPromise) {
-        makePending(ctx, m_ready, false);
+        makePending(ctx, *this, m_ready, false);
     }
     m_pendingTask = PendingTask::Pause;
     this->updateFinishedState(ctx, false, false);
@@ -456,7 +456,7 @@ void Animation::updateFinishedState(Cx* ctx, bool didSeek, bool synchronouslyNot
         }
     }
     if (!finishedNow && m_finished.settled) {
-        makePending(ctx, m_finished, true);
+        makePending(ctx, *this, m_finished, true);
     }
 }
 
@@ -519,10 +519,10 @@ void Animation::cancel(Cx* ctx) {
             m_pendingTask = PendingTask::None;
             this->applyPendingPlaybackRate();
             queueRejectWithDOMException(ctx, m_ready, "AbortError", kAbortMessage);
-            makeResolved(ctx, m_ready, this->object());
+            makeResolved(ctx, *this, m_ready, this->object());
         }
         queueRejectWithDOMException(ctx, m_finished, "AbortError", kAbortMessage);
-        makePending(ctx, m_finished, true);
+        makePending(ctx, *this, m_finished, true);
         if (const std::optional<double> tt = this->timelineTime()) {
             AnimationState::of(ctx).queueEvent(ctx, *this, "cancel", std::nullopt, tt, tt);
         }

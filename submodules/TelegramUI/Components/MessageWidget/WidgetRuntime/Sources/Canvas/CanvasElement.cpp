@@ -78,7 +78,7 @@ Value HTMLCanvasElement::getContext(Cx* ctx, String contextId, std::optional<Val
         Ref<CanvasRenderingContext2D> made =
             create<CanvasRenderingContext2D>(ctx, idl::kCanvasRenderingContext2D, ctx, *this, this->object());
         m_contextImpl = made.get();
-        m_context.set(JS_GetRuntime(wr::qjs::raw(ctx)), made->newRef(ctx));
+        m_context.set(*this, made->newRef(ctx));
     }
     return Value::dup(ctx, m_context.value);
 }
@@ -107,15 +107,16 @@ void HTMLCanvasElement::dimensionsChanged(Cx* ctx) {
     }
 }
 
-void HTMLCanvasElement::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_context.mark(rt, mark);
-    HTMLElement::trace(rt, mark);
+void HTMLCanvasElement::trace(Tracer& t) const {
+    m_context.mark(t);
+    HTMLElement::trace(t);
 }
 
-void HTMLCanvasElement::dispose(JSRuntime* rt) {
+void HTMLCanvasElement::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     m_contextImpl = nullptr;
-    m_context.clear(rt);
-    HTMLElement::dispose(rt);
+    m_context.clear(*this);
+    HTMLElement::dispose();
 }
 
 } // namespace wr

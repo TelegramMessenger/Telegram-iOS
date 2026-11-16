@@ -35,20 +35,20 @@ EventHandlerEntry& EventHandlerMap::findOrAdd(Cx* ctx, JSAtom type) {
     return entry;
 }
 
-void EventHandlerMap::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
+void EventHandlerMap::trace(Tracer& t) const {
     for (const EventHandlerEntry& entry : m_entries) {
-        entry.value.mark(rt, mark);
-        entry.scopeElement.mark(rt, mark);
-        entry.listener.mark(rt, mark);
+        entry.value.mark(t);
+        entry.scopeElement.mark(t);
+        entry.listener.mark(t);
     }
 }
 
-void EventHandlerMap::dispose(JSRuntime* rt) {
+void EventHandlerMap::dispose(PlatformObject& owner) {
     for (EventHandlerEntry& entry : m_entries) {
-        entry.type.clear(rt);
-        entry.value.clear(rt);
-        entry.scopeElement.clear(rt);
-        entry.listener.clear(rt);
+        entry.type.clear(owner);
+        entry.value.clear(owner);
+        entry.scopeElement.clear(owner);
+        entry.listener.clear(owner);
     }
     m_entries.clear();
 }
@@ -66,10 +66,10 @@ bool isWindow(Cx* ctx, const EventTarget& target) {
     return host && &target == static_cast<const EventTarget*>(&host->window());
 }
 
-void clearValue(JSRuntime* rt, EventHandlerEntry& entry) {
-    entry.value.clear(rt);
+void clearValue(PlatformObject& owner, EventHandlerEntry& entry) {
+    entry.value.clear(owner);
     entry.uncompiled = false;
-    entry.scopeElement.clear(rt);
+    entry.scopeElement.clear(owner);
 }
 
 Value nullValue(Cx* ctx) {
@@ -108,7 +108,6 @@ CallResult evaluateFactory(Cx* ctx, const std::string& source, const std::string
 /// - On a failure the value becomes null (the handler stays activated), then the error is reported, once: the next
 ///   read finds null.
 Value compile(Cx* ctx, EventTarget& owner, JSAtom type, const EventHandlerEntry& entry) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     // Counted for the whole compilation: script that runs while it compiles cannot free what is read after it.
     Value ownerObject = Value::dup(ctx, owner.object());
     Value bodyValue = Value::dup(ctx, entry.value.value);
@@ -131,7 +130,7 @@ Value compile(Cx* ctx, EventTarget& owner, JSAtom type, const EventHandlerEntry&
     std::string filename = url.utf8();
     auto fail = [&](Value error) {
         if (EventHandlerEntry* again = owner.eventHandlers()->find(ctx, type); holdsBody(again, bodyValue.get())) {
-            clearValue(rt, *again);
+            clearValue(owner, *again);
         }
         Runtime::from(ctx).reportException(ctx, error.release());
         return nullValue(ctx);
@@ -160,9 +159,9 @@ Value compile(Cx* ctx, EventTarget& owner, JSAtom type, const EventHandlerEntry&
     // the microtask checkpoint follows an outermost eval. So the entry is looked up again, and the function is stored
     // only over the body it was compiled from.
     if (EventHandlerEntry* again = owner.eventHandlers()->find(ctx, type); holdsBody(again, bodyValue.get())) {
-        again->value.set(rt, made.value.newRef());
+        again->value.set(owner, made.value.newRef());
         again->uncompiled = false;
-        again->scopeElement.clear(rt);
+        again->scopeElement.clear(owner);
     }
     return std::move(made.value);
 }
@@ -245,7 +244,7 @@ void activate(Cx* ctx, EventTarget& owner, EventHandlerEntry& entry) {
     // DOM "add an event listener" (what addEventListener does, without its string conversions): the type is noted in
     // ListenedTypes, so an inline handler registers interest.
     owner.addListener(ctx, entry.type.atom, fn.get(), false, std::nullopt, false);
-    entry.listener.set(JS_GetRuntime(wr::qjs::raw(ctx)), fn.release());
+    entry.listener.set(owner, fn.release());
 }
 
 } // namespace
@@ -285,21 +284,19 @@ void setEventHandler(Cx* ctx, EventTarget& target, JSAtom type, JSValueConst val
         clearEventHandler(ctx, *owner, type);
         return;
     }
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     EventHandlerEntry& entry = owner->ensureEventHandlers(ctx).findOrAdd(ctx, type);
-    entry.value.set(rt, JS_DupValue(wr::qjs::raw(ctx), value));
+    entry.value.set(*owner, JS_DupValue(wr::qjs::raw(ctx), value));
     entry.uncompiled = false;
-    entry.scopeElement.clear(rt);
+    entry.scopeElement.clear(*owner);
     activate(ctx, *owner, entry);
 }
 
 void setEventHandlerBody(Cx* ctx, EventTarget& owner, JSAtom type, const String& body, Element& scopeElement) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     EventHandlerEntry& entry = owner.ensureEventHandlers(ctx).findOrAdd(ctx, type);
-    entry.value.set(rt, body.toJS(ctx));
+    entry.value.set(owner, body.toJS(ctx));
     entry.uncompiled = true;
     // An element's handler's scope; a Window's handler has none (compile).
-    entry.scopeElement.set(rt, isWindow(ctx, owner) ? JS_UNDEFINED : scopeElement.newRef(ctx));
+    entry.scopeElement.set(owner, isWindow(ctx, owner) ? JS_UNDEFINED : scopeElement.newRef(ctx));
     activate(ctx, owner, entry);
 }
 
@@ -309,8 +306,7 @@ void clearEventHandler(Cx* ctx, EventTarget& owner, JSAtom type) {
     if (!entry) {
         return;
     }
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-    clearValue(rt, *entry);
+    clearValue(owner, *entry);
     if (entry->listener.isUndefined()) {
         return;
     }
@@ -318,7 +314,7 @@ void clearEventHandler(Cx* ctx, EventTarget& owner, JSAtom type) {
     // stays valid.
     Value listener = Value::dup(ctx, entry->listener.value);
     owner.removeListener(ctx, type, listener.get(), false);
-    entry->listener.clear(rt);
+    entry->listener.clear(owner);
 }
 
 } // namespace wr

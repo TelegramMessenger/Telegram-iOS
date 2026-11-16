@@ -28,8 +28,10 @@ ListenerRef::~ListenerRef() {
     if (!m_listener || --m_listener->refs > 0) {
         return;
     }
-    m_listener->type.clear(m_rt);
-    m_listener->callback.clear(m_rt);
+    // A removed listener a dispatch still holds is no longer its target's edge: the hold is a root until here.
+    Heap& heap = qjs::heapOf(m_rt);
+    m_listener->type.clear(heap);
+    m_listener->callback.clear(heap);
     m_listener->~EventListener();
     js_free_rt(m_rt, m_listener);
 }
@@ -108,8 +110,8 @@ void EventTarget::addListener(Cx* ctx, JSAtom type, JSValueConst callback, bool 
         throw Thrown{};
     }
     ListenerRef ref(rt, new (memory) EventListener());
-    ref->type.set(rt, JS_DupAtom(wr::qjs::raw(ctx), type));
-    ref->callback.set(rt, JS_DupValue(wr::qjs::raw(ctx), callback));
+    ref->type.set(*this, JS_DupAtom(wr::qjs::raw(ctx), type));
+    ref->callback.set(*this, JS_DupValue(wr::qjs::raw(ctx), callback));
     ref->capture = capture;
     ref->passive = isPassive;
     ref->once = once;
@@ -164,25 +166,26 @@ bool EventTarget::hasListenersFor(Cx* ctx, JSAtom type) const {
     return false;
 }
 
-void EventTarget::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
+void EventTarget::trace(Tracer& t) const {
     if (m_listeners) {
         for (const ListenerRef& l : *m_listeners) {
-            l->callback.mark(rt, mark);
+            l->callback.mark(t);
         }
     }
     if (m_eventHandlers) {
-        m_eventHandlers->trace(rt, mark);
+        m_eventHandlers->trace(t);
     }
 }
 
-void EventTarget::dispose(JSRuntime* rt) {
+void EventTarget::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     if (m_listeners) {
         std::destroy_at(m_listeners);
         js_free_rt(rt, m_listeners);
         m_listeners = nullptr;
     }
     if (m_eventHandlers) {
-        m_eventHandlers->dispose(rt);
+        m_eventHandlers->dispose(*this);
         std::destroy_at(m_eventHandlers);
         js_free_rt(rt, m_eventHandlers);
         m_eventHandlers = nullptr;

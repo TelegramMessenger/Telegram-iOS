@@ -189,14 +189,14 @@ void Storage::commitIfChanged(Cx* ctx) {
 
 Storage* Window::localStorage(Cx* ctx) {
     if (m_localStorage.isUndefined()) {
-        m_localStorage.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<Storage>(ctx, idl::kStorage, ctx, std::string("local")).release());
+        m_localStorage.set(*this, create<Storage>(ctx, idl::kStorage, ctx, std::string("local")).release());
     }
     return static_cast<Storage*>(payloadOfKnown(m_localStorage.value));
 }
 
 Storage* Window::sessionStorage(Cx* ctx) {
     if (m_sessionStorage.isUndefined()) {
-        m_sessionStorage.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<Storage>(ctx, idl::kStorage, ctx, std::string("session")).release());
+        m_sessionStorage.set(*this, create<Storage>(ctx, idl::kStorage, ctx, std::string("session")).release());
     }
     return static_cast<Storage*>(payloadOfKnown(m_sessionStorage.value));
 }

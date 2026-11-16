@@ -32,21 +32,21 @@ Document* Window::document(Cx* ctx) {
 
 Location* Window::location(Cx* ctx) {
     if (m_location.isUndefined()) {
-        m_location.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<Location>(ctx, idl::kLocation).release());
+        m_location.set(*this, create<Location>(ctx, idl::kLocation).release());
     }
     return static_cast<Location*>(payloadOfKnown(m_location.value));
 }
 
 wr::TelegramWidget* Window::TelegramWidget(Cx* ctx) {
     if (m_telegramWidget.isUndefined()) {
-        m_telegramWidget.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<wr::TelegramWidget>(ctx, idl::kTelegramWidget, ctx).release());
+        m_telegramWidget.set(*this, create<wr::TelegramWidget>(ctx, idl::kTelegramWidget, ctx).release());
     }
     return static_cast<wr::TelegramWidget*>(payloadOfKnown(m_telegramWidget.value));
 }
 
 Navigator* Window::navigator(Cx* ctx) {
     if (m_navigator.isUndefined()) {
-        m_navigator.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<Navigator>(ctx, idl::kNavigator).release());
+        m_navigator.set(*this, create<Navigator>(ctx, idl::kNavigator).release());
     }
     return static_cast<Navigator*>(payloadOfKnown(m_navigator.value));
 }
@@ -86,14 +86,14 @@ String Window::atob(Cx* ctx, String data) {
 
 Crypto* Window::crypto(Cx* ctx) {
     if (m_crypto.isUndefined()) {
-        m_crypto.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<Crypto>(ctx, idl::kCrypto).release());
+        m_crypto.set(*this, create<Crypto>(ctx, idl::kCrypto).release());
     }
     return static_cast<Crypto*>(payloadOfKnown(m_crypto.value));
 }
 
 Performance* Window::performance(Cx* ctx) {
     if (m_performance.isUndefined()) {
-        m_performance.set(JS_GetRuntime(wr::qjs::raw(ctx)), create<Performance>(ctx, idl::kPerformance).release());
+        m_performance.set(*this, create<Performance>(ctx, idl::kPerformance).release());
     }
     return static_cast<Performance*>(payloadOfKnown(m_performance.value));
 }
@@ -138,38 +138,39 @@ bool Window::defaultPassive(Cx* ctx, JSAtom type) {
            type == state.name(Name::mousewheel);
 }
 
-void Window::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_location.mark(rt, mark);
-    m_telegramWidget.mark(rt, mark);
-    m_navigator.mark(rt, mark);
-    m_performance.mark(rt, mark);
-    m_localStorage.mark(rt, mark);
-    m_sessionStorage.mark(rt, mark);
-    m_crypto.mark(rt, mark);
+void Window::trace(Tracer& t) const {
+    m_location.mark(t);
+    m_telegramWidget.mark(t);
+    m_navigator.mark(t);
+    m_performance.mark(t);
+    m_localStorage.mark(t);
+    m_sessionStorage.mark(t);
+    m_crypto.mark(t);
     if (m_heldMediaQueryLists) {
         for (const Held& held : *m_heldMediaQueryLists) {
-            held.mark(rt, mark);
+            held.mark(t);
         }
     }
     if (m_observers) {
         for (const Held& held : *m_observers) {
-            held.mark(rt, mark);
+            held.mark(t);
         }
     }
-    EventTarget::trace(rt, mark);
+    EventTarget::trace(t);
 }
 
-void Window::dispose(JSRuntime* rt) {
-    m_location.clear(rt);
-    m_telegramWidget.clear(rt);
-    m_navigator.clear(rt);
-    m_performance.clear(rt);
-    m_localStorage.clear(rt);
-    m_sessionStorage.clear(rt);
-    m_crypto.clear(rt);
+void Window::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_location.clear(*this);
+    m_telegramWidget.clear(*this);
+    m_navigator.clear(*this);
+    m_performance.clear(*this);
+    m_localStorage.clear(*this);
+    m_sessionStorage.clear(*this);
+    m_crypto.clear(*this);
     if (m_heldMediaQueryLists) {
         for (Held& held : *m_heldMediaQueryLists) {
-            held.clear(rt);
+            held.clear(*this);
         }
         std::destroy_at(m_heldMediaQueryLists);
         js_free_rt(rt, m_heldMediaQueryLists);
@@ -177,13 +178,13 @@ void Window::dispose(JSRuntime* rt) {
     }
     if (m_observers) {
         for (Held& held : *m_observers) {
-            held.clear(rt);
+            held.clear(*this);
         }
         std::destroy_at(m_observers);
         js_free_rt(rt, m_observers);
         m_observers = nullptr;
     }
-    EventTarget::dispose(rt);
+    EventTarget::dispose();
 }
 
 void Window::holdObserver(Cx* ctx, PlatformObject& observer) {
@@ -206,7 +207,7 @@ void Window::releaseObserver(Cx* ctx, PlatformObject& observer) {
             Held held = (*m_observers)[i];
             m_observers->erase(m_observers->begin() + ptrdiff_t(i));
             // Possibly the observer's last reference: nothing touches it after this.
-            held.clear(JS_GetRuntime(wr::qjs::raw(ctx)));
+            held.clear(*this);
             return;
         }
     }

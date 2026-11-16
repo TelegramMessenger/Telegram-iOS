@@ -17,7 +17,7 @@ double currentHighResTime(Cx* ctx) {
     return host ? now - host->timeOrigin() : now;
 }
 
-Event::Event(Cx* ctx) : m_path(JSAllocator<JSValue>(JS_GetRuntime(wr::qjs::raw(ctx)))), m_timeStamp(currentHighResTime(ctx)) {
+Event::Event(Cx* ctx) : m_path(JSAllocator<Held>(JS_GetRuntime(wr::qjs::raw(ctx)))), m_timeStamp(currentHighResTime(ctx)) {
     m_type.atom = JS_NewAtom(wr::qjs::raw(ctx), "");
 }
 
@@ -29,7 +29,7 @@ Ref<Event> Event::construct(Cx* ctx, String type, idl::EventInit init) {
 
 void Event::constructWith(Cx* ctx, const String& type, bool bubbles, bool cancelable, bool composed) {
     Atom atom = Atom::fromString(ctx, type);
-    m_type.set(JS_GetRuntime(wr::qjs::raw(ctx)), atom.release());
+    m_type.set(*this, atom.release());
     m_initialized = true;
     m_bubbles = bubbles;
     m_cancelable = cancelable;
@@ -67,70 +67,66 @@ void Event::initEvent(Cx* ctx, String type, bool bubbles, bool cancelable) {
 }
 
 void Event::setTypeAtom(Cx* ctx, JSAtom type) {
-    m_type.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupAtom(wr::qjs::raw(ctx), type));
+    m_type.set(*this, JS_DupAtom(wr::qjs::raw(ctx), type));
 }
 
 void Event::initialize(Cx* ctx, JSAtom type, bool bubbles, bool cancelable) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     m_initialized = true;
     m_stopPropagation = false;
     m_stopImmediatePropagation = false;
     m_canceled = false;
     m_isTrusted = false;
-    m_target.clear(rt);
-    m_type.set(rt, JS_DupAtom(wr::qjs::raw(ctx), type));
+    m_target.clear(*this);
+    m_type.set(*this, JS_DupAtom(wr::qjs::raw(ctx), type));
     m_bubbles = bubbles;
     m_cancelable = cancelable;
 }
 
 void Event::setTarget(Cx* ctx, EventTarget* target) {
-    m_target.set(JS_GetRuntime(wr::qjs::raw(ctx)), target ? JS_DupValue(wr::qjs::raw(ctx), target->object()) : JS_UNDEFINED);
+    m_target.set(*this, target ? JS_DupValue(wr::qjs::raw(ctx), target->object()) : JS_UNDEFINED);
 }
 
 void Event::setCurrentTarget(Cx* ctx, EventTarget* target) {
-    m_currentTarget.set(JS_GetRuntime(wr::qjs::raw(ctx)), target ? JS_DupValue(wr::qjs::raw(ctx), target->object()) : JS_UNDEFINED);
+    m_currentTarget.set(*this, target ? JS_DupValue(wr::qjs::raw(ctx), target->object()) : JS_UNDEFINED);
 }
 
 EventTarget& Event::pathAt(size_t index) const {
-    return *static_cast<EventTarget*>(payloadOfKnown(m_path[index]));
+    return *static_cast<EventTarget*>(payloadOfKnown(m_path[index].value));
 }
 
 void Event::appendToPath(Cx* ctx, EventTarget& target) {
-    JSValue v = JS_DupValue(wr::qjs::raw(ctx), target.object());
-    try {
-        m_path.push_back(v);
-    } catch (...) {
-        JS_FreeValue(wr::qjs::raw(ctx), v);
-        throw;
-    }
+    // The slot first (it can fail at the memory limit), then the reference.
+    m_path.push_back(Held{});
+    m_path.back().set(*this, JS_DupValue(wr::qjs::raw(ctx), target.object()));
 }
 
-void Event::clearPath(JSRuntime* rt) {
-    for (JSValue v : m_path) {
-        JS_FreeValueRT(rt, v);
+void Event::clearPath() {
+    for (Held& v : m_path) {
+        v.clear(*this);
     }
     m_path.clear();
 }
 
-void Event::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_target.mark(rt, mark);
-    m_currentTarget.mark(rt, mark);
-    for (JSValue v : m_path) {
-        JS_MarkValue(rt, v, mark);
+void Event::trace(Tracer& t) const {
+    m_target.mark(t);
+    m_currentTarget.mark(t);
+    for (const Held& v : m_path) {
+        v.mark(t);
     }
 }
 
-void Event::dispose(JSRuntime* rt) {
-    m_type.clear(rt);
-    m_target.clear(rt);
-    m_currentTarget.clear(rt);
-    this->clearPath(rt);
+void Event::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_type.clear(*this);
+    m_target.clear(*this);
+    m_currentTarget.clear(*this);
+    this->clearPath();
 }
 
 Ref<CustomEvent> CustomEvent::construct(Cx* ctx, String type, idl::CustomEventInit init) {
     Ref<CustomEvent> event = create<CustomEvent>(ctx, idl::kCustomEvent, ctx);
     event->constructWith(ctx, type, init.bubbles, init.cancelable, init.composed);
-    event->m_detail.set(JS_GetRuntime(wr::qjs::raw(ctx)), init.detail.newRef());
+    event->m_detail.set(*event, init.detail.newRef());
     return event;
 }
 
@@ -140,17 +136,18 @@ void CustomEvent::initCustomEvent(Cx* ctx, String type, bool bubbles, bool cance
     }
     Atom atom = Atom::fromString(ctx, type);
     this->initialize(ctx, atom.get(), bubbles, cancelable);
-    m_detail.set(JS_GetRuntime(wr::qjs::raw(ctx)), detail.newRef());
+    m_detail.set(*this, detail.newRef());
 }
 
-void CustomEvent::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_detail.mark(rt, mark);
-    Event::trace(rt, mark);
+void CustomEvent::trace(Tracer& t) const {
+    m_detail.mark(t);
+    Event::trace(t);
 }
 
-void CustomEvent::dispose(JSRuntime* rt) {
-    m_detail.clear(rt);
-    Event::dispose(rt);
+void CustomEvent::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_detail.clear(*this);
+    Event::dispose();
 }
 
 Ref<ErrorEvent> ErrorEvent::construct(Cx* ctx, String type, idl::ErrorEventInit init) {
@@ -161,24 +158,24 @@ Ref<ErrorEvent> ErrorEvent::construct(Cx* ctx, String type, idl::ErrorEventInit 
 }
 
 void ErrorEvent::setDetails(Cx* ctx, const String& message, const String& filename, uint32_t lineno, uint32_t colno, JSValueConst error) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-    m_message.set(rt, message.toJS(ctx));
-    m_filename.set(rt, filename.toJS(ctx));
+    m_message.set(*this, message.toJS(ctx));
+    m_filename.set(*this, filename.toJS(ctx));
     m_lineno = lineno;
     m_colno = colno;
-    m_error.set(rt, JS_DupValue(wr::qjs::raw(ctx), error));
+    m_error.set(*this, JS_DupValue(wr::qjs::raw(ctx), error));
 }
 
-void ErrorEvent::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_error.mark(rt, mark);
-    Event::trace(rt, mark);
+void ErrorEvent::trace(Tracer& t) const {
+    m_error.mark(t);
+    Event::trace(t);
 }
 
-void ErrorEvent::dispose(JSRuntime* rt) {
-    m_message.clear(rt);
-    m_filename.clear(rt);
-    m_error.clear(rt);
-    Event::dispose(rt);
+void ErrorEvent::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_message.clear(*this);
+    m_filename.clear(*this);
+    m_error.clear(*this);
+    Event::dispose();
 }
 
 Ref<PromiseRejectionEvent> PromiseRejectionEvent::construct(Cx* ctx, String type, idl::PromiseRejectionEventInit init) {
@@ -189,21 +186,21 @@ Ref<PromiseRejectionEvent> PromiseRejectionEvent::construct(Cx* ctx, String type
 }
 
 void PromiseRejectionEvent::setDetails(Cx* ctx, JSValueConst promise, JSValueConst reason) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-    m_promise.set(rt, JS_DupValue(wr::qjs::raw(ctx), promise));
-    m_reason.set(rt, JS_DupValue(wr::qjs::raw(ctx), reason));
+    m_promise.set(*this, JS_DupValue(wr::qjs::raw(ctx), promise));
+    m_reason.set(*this, JS_DupValue(wr::qjs::raw(ctx), reason));
 }
 
-void PromiseRejectionEvent::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_promise.mark(rt, mark);
-    m_reason.mark(rt, mark);
-    Event::trace(rt, mark);
+void PromiseRejectionEvent::trace(Tracer& t) const {
+    m_promise.mark(t);
+    m_reason.mark(t);
+    Event::trace(t);
 }
 
-void PromiseRejectionEvent::dispose(JSRuntime* rt) {
-    m_promise.clear(rt);
-    m_reason.clear(rt);
-    Event::dispose(rt);
+void PromiseRejectionEvent::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_promise.clear(*this);
+    m_reason.clear(*this);
+    Event::dispose();
 }
 
 Ref<PageTransitionEvent> PageTransitionEvent::construct(Cx* ctx, String type, idl::PageTransitionEventInit init) {

@@ -29,8 +29,8 @@ public:
     bool isIntersecting(Cx*) const { return m_isIntersecting; }
     double intersectionRatio(Cx*) const { return m_ratio; }
     Element* target(Cx*);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     friend class IntersectionObserver;
@@ -65,8 +65,8 @@ public:
     /// The notify task's step: the queued entries to the callback (its exception reported), the queue emptied.
     void notify(Cx* ctx);
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     struct Margin {

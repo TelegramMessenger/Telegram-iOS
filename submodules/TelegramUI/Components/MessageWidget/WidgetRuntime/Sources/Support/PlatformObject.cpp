@@ -5,10 +5,13 @@
 
 namespace wr {
 
-void attachPayload(JSValue object, PlatformObject* payload) {
+void attachPayload(Cx* ctx, JSValue object, PlatformObject* payload) {
     JS_SetOpaque(object, payload);
     payload->m_object = object;
+    payload->m_heap = &Runtime::from(ctx).heap();
 }
+
+Heap& heapOf(PlatformObject& owner) { return owner.heap(); }
 
 PlatformObject* payloadOfKnown(JSValueConst v) {
     JSClassID id;
@@ -34,7 +37,7 @@ void finalizePlatformObject(JSRuntime* rt, JSValueConst v) {
     if (!payload) {
         return;
     }
-    payload->dispose(rt);
+    payload->dispose();
     payload->~PlatformObject();
     js_free_rt(rt, payload);
     if (void* opaque = JS_GetRuntimeOpaque(rt)) {
@@ -44,7 +47,8 @@ void finalizePlatformObject(JSRuntime* rt, JSValueConst v) {
 
 void tracePlatformObject(JSRuntime* rt, JSValueConst v, JS_MarkFunc* mark) {
     if (PlatformObject* payload = payloadOfKnown(v)) {
-        payload->trace(rt, mark);
+        QuickJSTracer tracer(rt, mark);
+        payload->trace(tracer);
     }
 }
 

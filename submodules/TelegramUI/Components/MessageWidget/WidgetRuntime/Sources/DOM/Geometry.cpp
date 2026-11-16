@@ -218,15 +218,16 @@ JSValue DOMRectList::indexedValue(Cx* ctx, uint32_t index) {
     return index < m_items.size() ? JS_DupValue(wr::qjs::raw(ctx), m_items[index].value) : JS_UNDEFINED;
 }
 
-void DOMRectList::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
+void DOMRectList::trace(Tracer& t) const {
     for (const Held& h : m_items) {
-        h.mark(rt, mark);
+        h.mark(t);
     }
 }
 
-void DOMRectList::dispose(JSRuntime* rt) {
+void DOMRectList::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
     for (Held& h : m_items) {
-        h.clear(rt);
+        h.clear(*this);
     }
     m_items.clear();
 }

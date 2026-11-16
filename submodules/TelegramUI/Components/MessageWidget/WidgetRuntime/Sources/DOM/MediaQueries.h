@@ -58,8 +58,8 @@ public:
     static Ref<MediaQueryListEvent> construct(Cx* ctx, String type, idl::MediaQueryListEventInit init);
     String media(Cx* ctx);
     bool matches(Cx*) { return m_matches; }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_media;

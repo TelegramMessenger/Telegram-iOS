@@ -38,9 +38,10 @@ public:
     /// is redone on the next read.
     Vector<Element*>& restart();
     /// The walk is complete: the elements are the answer for `document` at its version now.
-    void record(Cx* ctx, Document& document);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const { m_documentRef.mark(rt, mark); }
-    void clear(JSRuntime* rt);
+    /// `owner` is the collection whose cache this is: the document is its edge.
+    void record(Cx* ctx, PlatformObject& owner, Document& document);
+    void trace(Tracer& t) const { m_documentRef.mark(t); }
+    void clear(PlatformObject& owner);
 
 private:
     Vector<Element*> m_elements;
@@ -55,8 +56,8 @@ public:
     ChildNodeList(Cx* ctx, Node& root) : m_root(&root) { m_rootRef.value = JS_DupValue(wr::qjs::raw(ctx), root.object()); }
     uint32_t length(Cx*) override { return uint32_t(m_root->childCount()); }
     Node* item(Cx*, uint32_t index) override { return index < m_root->childCount() ? m_root->childAt(index) : nullptr; }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override { m_rootRef.mark(rt, mark); }
-    void dispose(JSRuntime* rt) override { m_rootRef.clear(rt); }
+    void trace(Tracer& t) const override { m_rootRef.mark(t); }
+    void dispose() override { m_rootRef.clear(*this); }
 
 private:
     Node* m_root;
@@ -70,8 +71,8 @@ public:
     static Ref<StaticNodeList> make(Cx* ctx, const std::vector<Node*>& nodes);
     uint32_t length(Cx*) override { return uint32_t(m_items.size()); }
     Node* item(Cx*, uint32_t index) override { return index < m_items.size() ? static_cast<Node*>(payloadOfKnown(m_items[index].value)) : nullptr; }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Vector<Held> m_items;
@@ -83,8 +84,8 @@ public:
     NameNodeList(Cx* ctx, Document& document, const String& name);
     uint32_t length(Cx* ctx) override { return uint32_t(this->elements(ctx).size()); }
     Node* item(Cx* ctx, uint32_t index) override;
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     const Vector<Element*>& elements(Cx* ctx);
@@ -110,8 +111,8 @@ public:
         Element* e = this->item(ctx, index);
         return e ? JS_DupValue(wr::qjs::raw(ctx), e->object()) : JS_UNDEFINED;
     }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     const Vector<Element*>& elements(Cx* ctx);

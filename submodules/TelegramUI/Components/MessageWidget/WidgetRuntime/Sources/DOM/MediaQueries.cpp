@@ -110,7 +110,7 @@ void MediaQueryList::listenersChanged(Cx* ctx) {
 Ref<MediaQueryListEvent> MediaQueryListEvent::construct(Cx* ctx, String type, idl::MediaQueryListEventInit init) {
     Ref<MediaQueryListEvent> event = create<MediaQueryListEvent>(ctx, idl::kMediaQueryListEvent, ctx);
     event->constructWith(ctx, type, init.bubbles, init.cancelable, init.composed);
-    event->m_media.set(JS_GetRuntime(wr::qjs::raw(ctx)), init.media.toJS(ctx));
+    event->m_media.set(*event, init.media.toJS(ctx));
     event->m_matches = init.matches;
     return event;
 }
@@ -119,14 +119,15 @@ String MediaQueryListEvent::media(Cx* ctx) {
     return m_media.isUndefined() ? String::fromUTF8(ctx, "") : String::adopt(ctx, JS_DupValue(wr::qjs::raw(ctx), m_media.value));
 }
 
-void MediaQueryListEvent::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_media.mark(rt, mark);
-    Event::trace(rt, mark);
+void MediaQueryListEvent::trace(Tracer& t) const {
+    m_media.mark(t);
+    Event::trace(t);
 }
 
-void MediaQueryListEvent::dispose(JSRuntime* rt) {
-    m_media.clear(rt);
-    Event::dispose(rt);
+void MediaQueryListEvent::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_media.clear(*this);
+    Event::dispose();
 }
 
 // MARK: Window
@@ -164,7 +165,7 @@ void Window::releaseMediaQueryList(Cx* ctx, MediaQueryList& list) {
         if (payloadOfKnown((*m_heldMediaQueryLists)[i].value) == &list) {
             Held held = (*m_heldMediaQueryLists)[i];
             m_heldMediaQueryLists->erase(m_heldMediaQueryLists->begin() + ptrdiff_t(i));
-            held.clear(JS_GetRuntime(wr::qjs::raw(ctx)));
+            held.clear(*this);
             return;
         }
     }

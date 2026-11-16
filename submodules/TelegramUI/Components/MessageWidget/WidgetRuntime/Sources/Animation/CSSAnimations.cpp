@@ -73,7 +73,7 @@ std::optional<double> scheduledAt(Cx* ctx, Animation& animation, const Moment& m
 Ref<CSSAnimation> CSSAnimation::make(Cx* ctx, Element& owner, const CSSAnimationSpec& spec, std::shared_ptr<const CSSKeyframesRule> rule) {
     AnimationState& state = AnimationState::of(ctx);
     Ref<CSSAnimation> made = create<CSSAnimation>(ctx, idl::kCSSAnimation, ctx, state.nextSequence());
-    made->m_owner.set(JS_GetRuntime(wr::qjs::raw(ctx)), owner.newRef(ctx));
+    made->m_owner.set(*made, owner.newRef(ctx));
     made->m_spec = spec;
     made->m_rule = std::move(rule);
     Ref<KeyframeEffect> effect = KeyframeEffect::makeForCSS(
@@ -88,14 +88,15 @@ Ref<CSSAnimation> CSSAnimation::make(Cx* ctx, Element& owner, const CSSAnimation
     return made;
 }
 
-void CSSAnimation::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_owner.mark(rt, mark);
-    Animation::trace(rt, mark);
+void CSSAnimation::trace(Tracer& t) const {
+    m_owner.mark(t);
+    Animation::trace(t);
 }
 
-void CSSAnimation::dispose(JSRuntime* rt) {
-    m_owner.clear(rt);
-    Animation::dispose(rt);
+void CSSAnimation::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_owner.clear(*this);
+    Animation::dispose();
 }
 
 Element* CSSAnimation::owner() const {
@@ -191,7 +192,7 @@ Ref<CSSTransition> CSSTransition::make(Cx* ctx, Element& owner, std::string_view
     AnimationState& state = AnimationState::of(ctx);
     JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     Ref<CSSTransition> made = create<CSSTransition>(ctx, idl::kCSSTransition, ctx, state.nextSequence());
-    made->m_owner.set(rt, owner.newRef(ctx));
+    made->m_owner.set(*made, owner.newRef(ctx));
     made->m_property = makeSharedText(rt, property);
     made->m_to = makeSharedText(rt, to);
     Vector<animation::Keyframe> frames{JSAllocator<animation::Keyframe>(rt)};
@@ -213,14 +214,15 @@ Ref<CSSTransition> CSSTransition::make(Cx* ctx, Element& owner, std::string_view
     return made;
 }
 
-void CSSTransition::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_owner.mark(rt, mark);
-    Animation::trace(rt, mark);
+void CSSTransition::trace(Tracer& t) const {
+    m_owner.mark(t);
+    Animation::trace(t);
 }
 
-void CSSTransition::dispose(JSRuntime* rt) {
-    m_owner.clear(rt);
-    Animation::dispose(rt);
+void CSSTransition::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_owner.clear(*this);
+    Animation::dispose();
 }
 
 void CSSTransition::cancel(Cx* ctx) {

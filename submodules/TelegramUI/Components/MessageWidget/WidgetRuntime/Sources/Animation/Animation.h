@@ -29,8 +29,8 @@ public:
     static Ref<Animation> construct(Cx* ctx, OrNull<AnimationEffect> effect, std::optional<Value> timeline);
     /// An animation of `effect` on `timeline`, as Element.animate makes it (not yet playing).
     static Ref<Animation> make(Cx* ctx, AnimationEffect* effect, AnimationTimeline* timeline);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
     String id(Cx* ctx) const;
     void setId(Cx* ctx, String id);

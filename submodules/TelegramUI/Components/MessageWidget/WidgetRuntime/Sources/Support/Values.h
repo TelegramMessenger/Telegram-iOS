@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "quickjs.h"
+#include "Sources/Engine/QuickJS/QuickJSHeap.h"
 
 namespace wr {
 
@@ -159,31 +160,60 @@ private:
     JSAtom m_atom = JS_ATOM_NULL;
 };
 
-/// A counted value stored in a payload.
+/// The heap of `owner`'s runtime (PlatformObject.cpp).
+Heap& heapOf(PlatformObject& owner);
+
+/// An edge: a counted value a payload holds, set and cleared with that payload, its owner, and reported in the owner's
+/// trace (PlatformObject::trace). An engine that keeps edges by registration learns of each one through its owner.
 struct Held {
     JSValue value = JS_UNDEFINED;
-    /// Replaces the value, taking over `owned` and releasing the old one.
-    void set(JSRuntime* rt, JSValue owned) {
+    /// Replaces the value, taking over `owned` and releasing the old one. A payload's constructor may set an edge before
+    /// its object exists (create<T> attaches it after): the owner's heap is reached only to release an old value.
+    void set(PlatformObject& owner, JSValue owned) {
         JSValue old = value;
         value = owned;
-        JS_FreeValueRT(rt, old);
+        if (!JS_IsUndefined(old)) {
+            JS_FreeValueRT(qjs::rawRuntime(heapOf(owner)), old);
+        }
     }
-    void clear(JSRuntime* rt) { set(rt, JS_UNDEFINED); }
-    void mark(JSRuntime* rt, JS_MarkFunc* markFunc) const { JS_MarkValue(rt, value, markFunc); }
+    void clear(PlatformObject& owner) { set(owner, JS_UNDEFINED); }
+    void mark(Tracer& tracer) const { qjs::mark(tracer, value); }
     bool isUndefined() const { return JS_IsUndefined(value); }
 };
 
-/// A counted atom stored in a payload.
+/// A counted value the runtime itself holds (host state: timers, frame callbacks, rejections): a root, never traced,
+/// released with the runtime or when cleared.
+struct Root {
+    JSValue value = JS_UNDEFINED;
+    /// Replaces the value, taking over `owned` and releasing the old one.
+    void set(Heap& heap, JSValue owned) {
+        JSValue old = value;
+        value = owned;
+        JS_FreeValueRT(qjs::rawRuntime(heap), old);
+    }
+    void clear(Heap& heap) { set(heap, JS_UNDEFINED); }
+    bool isUndefined() const { return JS_IsUndefined(value); }
+};
+
+/// A counted atom stored in a payload or in host state. Atoms are no edges (nothing traces them).
 struct HeldAtom {
     JSAtom atom = JS_ATOM_NULL;
-    void set(JSRuntime* rt, JSAtom owned) {
+    void set(Heap& heap, JSAtom owned) {
         JSAtom old = atom;
         atom = owned;
         if (old != JS_ATOM_NULL) {
-            JS_FreeAtomRT(rt, old);
+            JS_FreeAtomRT(qjs::rawRuntime(heap), old);
         }
     }
-    void clear(JSRuntime* rt) { set(rt, JS_ATOM_NULL); }
+    void set(PlatformObject& owner, JSAtom owned) {
+        if (atom == JS_ATOM_NULL) {
+            atom = owned; // nothing to release: the owner may still be under construction (Held::set)
+            return;
+        }
+        set(heapOf(owner), owned);
+    }
+    void clear(Heap& heap) { set(heap, JS_ATOM_NULL); }
+    void clear(PlatformObject& owner) { set(owner, JS_ATOM_NULL); }
 };
 
 } // namespace wr

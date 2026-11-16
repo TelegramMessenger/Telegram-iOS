@@ -42,8 +42,8 @@ public:
 
     Ref<Node> cloneShallow(Cx* ctx, Document& document) override;
     bool equalsShallow(Cx* ctx, Node& other) override;
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Namespace m_ns;

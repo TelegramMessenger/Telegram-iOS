@@ -37,8 +37,8 @@ public:
     std::string serialize(Cx* ctx) const;
     /// The URL object these params belong to (url.searchParams): its query follows every change of the list.
     void attachURL(Cx* ctx, URL& url);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     using Entry = std::pair<Text16, Text16>;
@@ -87,8 +87,8 @@ public:
 
     /// The params' update steps: the query becomes `serialization`, or null when it is empty.
     void paramsChanged(Cx* ctx, const std::string& serialization);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     static Ref<URL> make(Cx* ctx, const url::Record& record);

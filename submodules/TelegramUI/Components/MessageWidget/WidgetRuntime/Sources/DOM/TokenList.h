@@ -27,8 +27,8 @@ public:
     bool supports(Cx* ctx, String token);
     String value(Cx* ctx);
     void setValue(Cx* ctx, String value);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override { m_elementRef.mark(rt, mark); }
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override { m_elementRef.mark(t); }
+    void dispose() override;
 
 private:
     /// The token set of the attribute's current value.

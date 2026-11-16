@@ -37,8 +37,8 @@ public:
     Value borderBoxSize(Cx* ctx) { return Value::dup(ctx, m_borderBoxSize.value); }
     Value contentBoxSize(Cx* ctx) { return Value::dup(ctx, m_contentBoxSize.value); }
     Value devicePixelContentBoxSize(Cx* ctx) { return Value::dup(ctx, m_deviceBoxSize.value); }
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     friend class ResizeObserver;
@@ -64,8 +64,8 @@ public:
     /// each now the size it reported. Runs script.
     void broadcast(Cx* ctx, const RenderTree& render);
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     /// Drops `target`'s observation; whether it had one.

@@ -19,19 +19,18 @@ Attr::Attr(Cx* ctx, Document& document, Namespace ns, JSAtom otherNamespace, JSA
 }
 
 void Attr::attachTo(Cx* ctx, Element& element) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
     m_owner = &element;
-    m_ownerRef.set(rt, JS_DupValue(wr::qjs::raw(ctx), element.object()));
+    m_ownerRef.set(*this, JS_DupValue(wr::qjs::raw(ctx), element.object()));
     // DOM "append" and "replace an attribute": it is in its element's document.
     this->setNodeDocument(ctx, element.nodeDocument());
     // The entry holds the value now: a copy here would keep a value the element has since replaced.
-    m_value.clear(rt);
+    m_value.clear(*this);
 }
 
 void Attr::detach(JSRuntime* rt, JSValue value) {
-    m_value.set(rt, value);
+    m_value.set(*this, value);
     m_owner = nullptr;
-    m_ownerRef.clear(rt);
+    m_ownerRef.clear(*this);
 }
 
 String Attr::currentValue(Cx* ctx) const {
@@ -52,7 +51,7 @@ void Attr::setValue(Cx* ctx, String value) {
             return;
         }
     }
-    m_value.set(JS_GetRuntime(wr::qjs::raw(ctx)), value.toJS(ctx));
+    m_value.set(*this, value.toJS(ctx));
 }
 
 std::optional<String> Attr::prefix(Cx* ctx) {
@@ -79,19 +78,20 @@ bool Attr::equalsShallow(Cx* ctx, Node& other) {
     return m_ns == o.m_ns && m_otherNamespace.atom == o.m_otherNamespace.atom && m_localName.atom == o.m_localName.atom && this->currentValue(ctx).equals(ctx, o.currentValue(ctx));
 }
 
-void Attr::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_ownerRef.mark(rt, mark);
-    Node::trace(rt, mark);
+void Attr::trace(Tracer& t) const {
+    m_ownerRef.mark(t);
+    Node::trace(t);
 }
 
-void Attr::dispose(JSRuntime* rt) {
-    m_localName.clear(rt);
-    m_prefix.clear(rt);
-    m_otherNamespace.clear(rt);
-    m_value.clear(rt);
+void Attr::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_localName.clear(*this);
+    m_prefix.clear(*this);
+    m_otherNamespace.clear(*this);
+    m_value.clear(*this);
     m_owner = nullptr;
-    m_ownerRef.clear(rt);
-    Node::dispose(rt);
+    m_ownerRef.clear(*this);
+    Node::dispose();
 }
 
 } // namespace wr

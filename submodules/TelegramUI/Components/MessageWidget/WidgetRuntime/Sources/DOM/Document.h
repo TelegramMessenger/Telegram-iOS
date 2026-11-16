@@ -146,8 +146,8 @@ public:
     /// DOM: a document's parent in an event path is its window, except for `load` and for a document without a
     /// browsing context: every document but the main one (template contents owners, `new Document()`).
     EventTarget* getTheParent(Cx* ctx, Event& event) override;
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     friend class Node;

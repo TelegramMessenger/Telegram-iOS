@@ -41,14 +41,14 @@ public:
     void notify(Cx* ctx);
 
 private:
-    /// Copied between the lists by value: a Held has no destructor, so a copy transfers the references, and release()
+    /// Copied between the lists by value: a Root has no destructor, so a copy transfers the references, and release()
     /// is the one place they go. Do not add a destructor.
     struct Rejection {
         uint64_t id = 0;
         uint64_t batch = 0;
         bool handled = false;
-        Held promise;
-        Held reason;
+        Root promise; // roots: host state, never traced
+        Root reason;
     };
     template <class T>
     using Deque = std::deque<T, JSAllocator<T>>;

@@ -66,7 +66,7 @@ uint64_t relative(std::optional<int64_t> index, uint64_t size, uint64_t fallback
 } // namespace
 
 Blob::Blob(Cx* ctx, JSValue type) : m_bytes(JSAllocator<uint8_t>(JS_GetRuntime(wr::qjs::raw(ctx)))) {
-    m_type.set(JS_GetRuntime(wr::qjs::raw(ctx)), type);
+    m_type.set(*this, type);
 }
 
 Ref<Blob> Blob::construct(Cx* ctx, std::optional<Value> blobParts, std::optional<Value> options) {

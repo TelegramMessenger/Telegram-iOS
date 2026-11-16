@@ -36,7 +36,7 @@ String HTMLDialogElement::returnValue(Cx* ctx) const {
 }
 
 void HTMLDialogElement::setReturnValue(Cx* ctx, String value) {
-    m_returnValue.set(JS_GetRuntime(wr::qjs::raw(ctx)), value.toJS(ctx));
+    m_returnValue.set(*this, value.toJS(ctx));
 }
 
 void HTMLDialogElement::show(Cx* ctx) {
@@ -58,9 +58,10 @@ void HTMLDialogElement::close(Cx* ctx, std::optional<String> returnValue) {
     fireEvent(ctx, *this, type.get());
 }
 
-void HTMLDialogElement::dispose(JSRuntime* rt) {
-    m_returnValue.clear(rt);
-    HTMLElement::dispose(rt);
+void HTMLDialogElement::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_returnValue.clear(*this);
+    HTMLElement::dispose();
 }
 
 int32_t HTMLElement::tabIndex(Cx* ctx) {
@@ -90,7 +91,7 @@ void HTMLElement::legacyCanceledActivationBehavior(Cx* ctx) {
 
 void HTMLElement::saveActivation(Cx* ctx, bool checked, Element* previousRadio) {
     m_savedChecked = checked;
-    m_savedRadio.set(JS_GetRuntime(wr::qjs::raw(ctx)), previousRadio ? JS_DupValue(wr::qjs::raw(ctx), previousRadio->object()) : JS_UNDEFINED);
+    m_savedRadio.set(*this, previousRadio ? JS_DupValue(wr::qjs::raw(ctx), previousRadio->object()) : JS_UNDEFINED);
 }
 
 Element* HTMLElement::savedRadio() const {
@@ -98,17 +99,18 @@ Element* HTMLElement::savedRadio() const {
 }
 
 void HTMLElement::clearActivation(Cx* ctx) {
-    m_savedRadio.clear(JS_GetRuntime(wr::qjs::raw(ctx)));
+    m_savedRadio.clear(*this);
 }
 
-void HTMLElement::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_savedRadio.mark(rt, mark);
-    Element::trace(rt, mark);
+void HTMLElement::trace(Tracer& t) const {
+    m_savedRadio.mark(t);
+    Element::trace(t);
 }
 
-void HTMLElement::dispose(JSRuntime* rt) {
-    m_savedRadio.clear(rt);
-    Element::dispose(rt);
+void HTMLElement::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_savedRadio.clear(*this);
+    Element::dispose();
 }
 
 DocumentFragment* HTMLTemplateElement::content(Cx* ctx) {
@@ -116,7 +118,7 @@ DocumentFragment* HTMLTemplateElement::content(Cx* ctx) {
         Document& owner = this->nodeDocument().templateContentsOwner(ctx);
         Ref<DocumentFragment> content = owner.createDocumentFragment(ctx);
         content->setHost(ctx, *this);
-        m_content.set(JS_GetRuntime(wr::qjs::raw(ctx)), content.release());
+        m_content.set(*this, content.release());
     }
     return static_cast<DocumentFragment*>(payloadOfKnown(m_content.value));
 }
@@ -136,14 +138,15 @@ void HTMLTemplateElement::cloneSteps(Cx* ctx, Node& copy, bool subtree, CloneQue
     pending.emplace_back(Ref<Node>::retain(ctx, from), Ref<Node>::retain(ctx, to));
 }
 
-void HTMLTemplateElement::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_content.mark(rt, mark);
-    HTMLElement::trace(rt, mark);
+void HTMLTemplateElement::trace(Tracer& t) const {
+    m_content.mark(t);
+    HTMLElement::trace(t);
 }
 
-void HTMLTemplateElement::dispose(JSRuntime* rt) {
-    m_content.clear(rt);
-    HTMLElement::dispose(rt);
+void HTMLTemplateElement::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_content.clear(*this);
+    HTMLElement::dispose();
 }
 
 String childTextContent(Cx* ctx, Node& node) {
@@ -167,7 +170,7 @@ Document* HTMLScriptElement::parserDocument() const {
 }
 
 void HTMLScriptElement::setParserDocument(Cx* ctx, Document* document) {
-    m_parserDocument.set(JS_GetRuntime(wr::qjs::raw(ctx)), document ? JS_DupValue(wr::qjs::raw(ctx), document->object()) : JS_UNDEFINED);
+    m_parserDocument.set(*this, document ? JS_DupValue(wr::qjs::raw(ctx), document->object()) : JS_UNDEFINED);
 }
 
 Document* HTMLScriptElement::preparationTimeDocument() const {
@@ -175,19 +178,18 @@ Document* HTMLScriptElement::preparationTimeDocument() const {
 }
 
 void HTMLScriptElement::setPreparationTimeDocument(Cx* ctx, Document& document) {
-    m_preparationTimeDocument.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), document.object()));
+    m_preparationTimeDocument.set(*this, JS_DupValue(wr::qjs::raw(ctx), document.object()));
 }
 
 void HTMLScriptElement::setNullResult(JSRuntime* rt) {
-    m_source.clear(rt);
-    m_sourceURL.clear(rt);
+    m_source.clear(*this);
+    m_sourceURL.clear(*this);
     m_result = Result::Null;
 }
 
 void HTMLScriptElement::setResult(Cx* ctx, const String& source, const String& url) {
-    JSRuntime* rt = JS_GetRuntime(wr::qjs::raw(ctx));
-    m_source.set(rt, source.toJS(ctx));
-    m_sourceURL.set(rt, url.toJS(ctx));
+    m_source.set(*this, source.toJS(ctx));
+    m_sourceURL.set(*this, url.toJS(ctx));
     m_result = Result::Ready;
 }
 
@@ -228,18 +230,19 @@ bool HTMLScriptElement::supports(Cx* ctx, String type) {
     return type.equalsASCII("classic") || type.equalsASCII("module");
 }
 
-void HTMLScriptElement::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_parserDocument.mark(rt, mark);
-    m_preparationTimeDocument.mark(rt, mark);
-    HTMLElement::trace(rt, mark);
+void HTMLScriptElement::trace(Tracer& t) const {
+    m_parserDocument.mark(t);
+    m_preparationTimeDocument.mark(t);
+    HTMLElement::trace(t);
 }
 
-void HTMLScriptElement::dispose(JSRuntime* rt) {
-    m_parserDocument.clear(rt);
-    m_preparationTimeDocument.clear(rt);
-    m_source.clear(rt);
-    m_sourceURL.clear(rt);
-    HTMLElement::dispose(rt);
+void HTMLScriptElement::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_parserDocument.clear(*this);
+    m_preparationTimeDocument.clear(*this);
+    m_source.clear(*this);
+    m_sourceURL.clear(*this);
+    HTMLElement::dispose();
 }
 
 } // namespace wr

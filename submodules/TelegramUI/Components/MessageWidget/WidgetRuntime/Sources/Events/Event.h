@@ -88,12 +88,12 @@ public:
     size_t pathSize() const { return m_path.size(); }
     EventTarget& pathAt(size_t index) const;
     void appendToPath(Cx* ctx, EventTarget& target);
-    void clearPath(JSRuntime* rt);
+    void clearPath();
     /// DOM "dispatch" step: a MouseEvent whose type is click (M1d) has activation behaviour to look for.
     virtual bool isActivationClick(Cx*) const { return false; }
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 protected:
     /// The constructors' "inner event creation steps": initialized, and the dictionary's members.
@@ -109,7 +109,7 @@ private:
     HeldAtom m_type;
     Held m_target;
     Held m_currentTarget;
-    Vector<JSValue> m_path;
+    Vector<Held> m_path;
     double m_timeStamp = 0;
     uint16_t m_phase = None;
     bool m_bubbles = false;
@@ -130,8 +130,8 @@ public:
     static Ref<CustomEvent> construct(Cx* ctx, String type, idl::CustomEventInit init);
     Value detail(Cx* ctx) { return Value::dup(ctx, m_detail.isUndefined() ? JS_NULL : m_detail.value); }
     void initCustomEvent(Cx* ctx, String type, bool bubbles, bool cancelable, Value detail);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_detail;
@@ -148,8 +148,8 @@ public:
     Value error(Cx* ctx) { return Value::dup(ctx, m_error.value); }
     /// HTML "report the exception" (Task 9) fills these.
     void setDetails(Cx* ctx, const String& message, const String& filename, uint32_t lineno, uint32_t colno, JSValueConst error);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     static String stringOf(Cx* ctx, const Held& held) {
@@ -170,8 +170,8 @@ public:
     Value reason(Cx* ctx) { return Value::dup(ctx, m_reason.value); }
     /// HTML "notify about rejected promises" (Task 9) fills these.
     void setDetails(Cx* ctx, JSValueConst promise, JSValueConst reason);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Held m_promise;

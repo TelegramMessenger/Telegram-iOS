@@ -79,8 +79,8 @@ public:
     DOMRect* item(Cx*, uint32_t index);
     /// The indexed exotic's read: a new reference, undefined past the end.
     JSValue indexedValue(Cx* ctx, uint32_t index);
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     Vector<Held> m_items;

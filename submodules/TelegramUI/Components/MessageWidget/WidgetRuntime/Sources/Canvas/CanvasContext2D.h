@@ -200,8 +200,8 @@ public:
     std::optional<Font> font(std::string_view css) override;
     double textWidth(const HostFont& font, std::string_view utf8) override;
 
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     /// limit.canvas-commands (widget-sandbox v0.3.0): one command to this canvas, as upstream's shim counts them (a

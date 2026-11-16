@@ -17,22 +17,22 @@ struct PromiseSlot {
     /// Settled, or its settling is queued.
     bool settled = false;
 
-    void mark(JSRuntime* rt, JS_MarkFunc* markFunc) const {
-        promise.mark(rt, markFunc);
-        resolve.mark(rt, markFunc);
-        reject.mark(rt, markFunc);
+    void mark(Tracer& tracer) const {
+        promise.mark(tracer);
+        resolve.mark(tracer);
+        reject.mark(tracer);
     }
-    void clear(JSRuntime* rt) {
-        promise.clear(rt);
-        resolve.clear(rt);
-        reject.clear(rt);
+    void clear(PlatformObject& owner) {
+        promise.clear(owner);
+        resolve.clear(owner);
+        reject.clear(owner);
     }
 };
 
-/// A new pending promise in `slot`, marked handled when `handled` (a rejection is then never reported).
-void makePending(Cx* ctx, PromiseSlot& slot, bool handled);
+/// A new pending promise in `slot` (edges of `owner`, the platform object that keeps it), marked handled when `handled` (a rejection is then never reported).
+void makePending(Cx* ctx, PlatformObject& owner, PromiseSlot& slot, bool handled);
 /// A new promise in `slot`, resolved with `value` now (resolveNow).
-void makeResolved(Cx* ctx, PromiseSlot& slot, JSValueConst value);
+void makeResolved(Cx* ctx, PlatformObject& owner, PromiseSlot& slot, JSValueConst value);
 /// Resolves the slot with `value` now, where a standard resolves synchronously at the end of an algorithm (Web
 /// Animations' finish notification steps): reading `value`'s `then` can run script, so the caller does nothing after
 /// it that depends on its own state. The slot is marked settled first; nothing when it already is.

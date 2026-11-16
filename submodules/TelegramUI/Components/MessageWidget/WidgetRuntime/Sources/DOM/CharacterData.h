@@ -37,9 +37,9 @@ public:
     bool equalsShallow(Cx* ctx, Node& other) override {
         return this->dataString(ctx).equals(ctx, static_cast<CharacterData&>(other).dataString(ctx));
     }
-    void dispose(JSRuntime* rt) override {
-        m_data.clear(rt);
-        Node::dispose(rt);
+    void dispose() override {
+        m_data.clear(*this);
+        Node::dispose();
     }
 
 private:

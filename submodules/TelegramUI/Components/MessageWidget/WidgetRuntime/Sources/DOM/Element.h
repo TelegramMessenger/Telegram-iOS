@@ -181,8 +181,8 @@ public:
     bool equalsShallow(Cx* ctx, Node& other) override;
     /// The attributes' Attr objects follow the element (DOM "adopt"). A subclass that overrides this calls it.
     void adoptedInto(Cx* ctx, Document& document) override;
-    void trace(JSRuntime* rt, JS_MarkFunc* mark) const override;
-    void dispose(JSRuntime* rt) override;
+    void trace(Tracer& t) const override;
+    void dispose() override;
 
 private:
     /// The first attribute whose qualified name is exactly `qualifiedName`, or -1.

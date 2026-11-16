@@ -41,10 +41,10 @@ inline constexpr size_t kMaxListItems = 10000;
 /// The Intl state of a runtime, in its HostState.
 struct IntlState {
     explicit IntlState(JSRuntime* rt) : rt(rt) {}
-    ~IntlState() { intl.clear(rt); }
+    ~IntlState() { intl.clear(qjs::heapOf(rt)); }
     JSRuntime* rt;
     /// The runtime's own Intl object (intlObject), JS_UNDEFINED until first made.
-    Held intl;
+    Root intl;
     /// By IntlClass; allocated per runtime, 0 until registered.
     JSClassID classIds[6] = {};
 };

@@ -300,7 +300,7 @@ std::string encoded(Cx* ctx, const String& value, url::EncodeSet set) {
 } // namespace
 
 void URLSearchParams::attachURL(Cx* ctx, URL& url) {
-    m_url.set(JS_GetRuntime(wr::qjs::raw(ctx)), JS_DupValue(wr::qjs::raw(ctx), url.object()));
+    m_url.set(*this, JS_DupValue(wr::qjs::raw(ctx), url.object()));
 }
 
 void URLSearchParams::update(Cx* ctx) {
@@ -310,12 +310,13 @@ void URLSearchParams::update(Cx* ctx) {
     static_cast<URL*>(payloadOfKnown(m_url.value))->paramsChanged(ctx, this->serialize(ctx));
 }
 
-void URLSearchParams::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_url.mark(rt, mark);
+void URLSearchParams::trace(Tracer& t) const {
+    m_url.mark(t);
 }
 
-void URLSearchParams::dispose(JSRuntime* rt) {
-    m_url.clear(rt);
+void URLSearchParams::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_url.clear(*this);
 }
 
 Ref<URL> URL::make(Cx* ctx, const url::Record& record) {
@@ -324,7 +325,7 @@ Ref<URL> URL::make(Cx* ctx, const url::Record& record) {
     Ref<URLSearchParams> params = create<URLSearchParams>(ctx, idl::kURLSearchParams, ctx);
     params->parse(ctx, String::fromUTF8(ctx, record.query.value_or("")));
     params->attachURL(ctx, *made);
-    made->m_searchParams.set(JS_GetRuntime(wr::qjs::raw(ctx)), params.release());
+    made->m_searchParams.set(*made, params.release());
     return made;
 }
 
@@ -363,7 +364,7 @@ void URL::store(Cx* ctx, const url::Record& record) {
     if (href.size() > url::kMaxURLLength) {
         return;
     }
-    m_href.set(JS_GetRuntime(wr::qjs::raw(ctx)), String::fromUTF8(ctx, href).toJS(ctx));
+    m_href.set(*this, String::fromUTF8(ctx, href).toJS(ctx));
 }
 
 void URL::syncParams(Cx* ctx, const url::Record& record) {
@@ -634,14 +635,15 @@ void URL::setHash(Cx* ctx, USVString value) {
     this->store(ctx, r);
 }
 
-void URL::trace(JSRuntime* rt, JS_MarkFunc* mark) const {
-    m_href.mark(rt, mark);
-    m_searchParams.mark(rt, mark);
+void URL::trace(Tracer& t) const {
+    m_href.mark(t);
+    m_searchParams.mark(t);
 }
 
-void URL::dispose(JSRuntime* rt) {
-    m_href.clear(rt);
-    m_searchParams.clear(rt);
+void URL::dispose() {
+    [[maybe_unused]] JSRuntime* rt = qjs::rawRuntime(heap());
+    m_href.clear(*this);
+    m_searchParams.clear(*this);
 }
 
 } // namespace wr

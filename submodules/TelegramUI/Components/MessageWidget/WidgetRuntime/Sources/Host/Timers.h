@@ -41,7 +41,7 @@ private:
     friend struct TimersTestAccess;
 
     struct ActiveTimer {
-        explicit ActiveTimer(JSRuntime* rt) : arguments(JSAllocator<Held>(rt)) {}
+        explicit ActiveTimer(JSRuntime* rt) : arguments(JSAllocator<Root>(rt)) {}
         int32_t id = 0;
         uint64_t handle = 0;
         bool repeat = false;
@@ -49,9 +49,9 @@ private:
         int32_t timeout = 0;
         /// The loop's scheduled-task id while it waits, else 0.
         uint64_t scheduled = 0;
-        Held function;
-        Held source;
-        Vector<Held> arguments;
+        Root function; // roots: host state, never traced
+        Root source;
+        Vector<Root> arguments;
     };
     /// HTML step 2: an id > 0 not already in the map, from the counter, which wraps from INT32_MAX to 1. At most
     /// kMaxLive ids are in use, so at most kMaxLive + 1 are tried.
