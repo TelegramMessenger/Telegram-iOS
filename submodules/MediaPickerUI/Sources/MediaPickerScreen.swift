@@ -951,16 +951,23 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 let tapGestureRecognizer = UITapGestureRecognizer(target: self, action: #selector(self.cameraTapped))
                 cameraPreviewView.addGestureRecognizer(tapGestureRecognizer)
                 self.modernCameraTapGestureRecognizer = tapGestureRecognizer
-                
-                let _ = (cameraPreviewView.isPreviewing
-                |> filter { $0 }
-                |> take(1)
-                |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
-                    self?.modernCameraView?.removePlaceholder(delay: 0.35)
-                })
-                
+
+                let enableAnimations = controller.context.sharedContext.energyUsageSettings.fullTranslucency
+                self.modernCameraHasLivePreview = enableAnimations
+
+                // Without a live preview the session is stopped right after its first frames (the camera starts
+                // itself when created), so the cell keeps its placeholder until the camera is opened.
+                if enableAnimations {
+                    let _ = (cameraPreviewView.isPreviewing
+                    |> filter { $0 }
+                    |> take(1)
+                    |> deliverOnMainQueue).startStandalone(next: { [weak self] _ in
+                        self?.modernCameraView?.removePlaceholder(delay: 0.35)
+                    })
+                }
+
                 self.cameraWrapperView.addSubview(cameraPreviewView)
-                
+
                 self.cameraActivateAreaNode.activate = { [weak self] in
                     self?.cameraTapped()
                     return true
@@ -984,8 +991,6 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                     secondaryPreviewView: nil
                 )
                 self.modernCamera = camera
-                let enableAnimations = controller.context.sharedContext.energyUsageSettings.fullTranslucency
-                self.modernCameraHasLivePreview = enableAnimations
             case .editorCamera:
                 let cameraImpl = LegacyCameraImpl.shared
                 var cameraPosition: Camera.Position = .back
@@ -1140,7 +1145,15 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                 }
                 self.dismissInput()
                 if !self.modernCameraHasLivePreview {
+                    // The cell's stop disabled the preview's connection; nothing else enables it for the camera screen.
+                    previewView.isEnabled = true
                     camera.startCapture()
+                    let _ = (previewView.isPreviewing
+                    |> filter { $0 }
+                    |> take(1)
+                    |> deliverOnMainQueue).startStandalone(next: { [weak previewView] _ in
+                        previewView?.removePlaceholder(delay: 0.0)
+                    })
                 }
                 self.isModernCameraHandedOff = true
                 self.chatCameraCaptureState = nil
@@ -1158,6 +1171,9 @@ public final class MediaPickerScreenImpl: ViewController, MediaPickerScreen, Att
                         if isChatCamera {
                             self.isModernCameraHandedOff = false
                             self.chatCameraCaptureState = nil
+                            if !self.modernCameraHasLivePreview {
+                                previewView?.resetPlaceholder(front: false)
+                            }
                             if !self.isModernCameraInvalidated {
                                 let _ = camera.setCaptureMode(.photo).startStandalone()
                             }
