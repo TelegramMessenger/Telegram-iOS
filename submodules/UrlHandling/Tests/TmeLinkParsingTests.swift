@@ -118,4 +118,39 @@ final class TmeLinkParsingTests: XCTestCase {
             XCTFail("a zero user id must not become a peer id")
         }
     }
+
+    func testBackgroundLinkKeepsIntensityAndRotationInRange() {
+        guard case let .wallpaper(.slug(slug, _, _, intensity, rotation))? = parseInternalUrl(context: nil, query: "bg/PatternSlug?intensity=-50&rotation=45") else {
+            return XCTFail("expected a background link")
+        }
+        XCTAssertEqual(slug, "PatternSlug")
+        XCTAssertEqual(intensity, -50)
+        XCTAssertEqual(rotation, 45)
+    }
+
+    // A background link's preview applies abs(intensity) during layout, and the gallery adds to the rotation.
+    func testBackgroundLinkDropsOutOfRangeIntensityAndRotation() {
+        guard case let .wallpaper(.slug(_, _, _, intensity, rotation))? = parseInternalUrl(context: nil, query: "bg/PatternSlug?intensity=-2147483648&rotation=2147483647") else {
+            return XCTFail("expected a background link")
+        }
+        XCTAssertNil(intensity)
+        XCTAssertNil(rotation)
+        guard case let .wallpaper(.slug(_, _, _, largeIntensity, negativeRotation))? = parseInternalUrl(context: nil, query: "bg/PatternSlug?intensity=101&rotation=-45") else {
+            return XCTFail("expected a background link")
+        }
+        XCTAssertNil(largeIntensity)
+        XCTAssertNil(negativeRotation)
+    }
+
+    func testGradientBackgroundLinkDropsOutOfRangeRotation() {
+        guard case let .wallpaper(.gradient(colors, rotation))? = parseInternalUrl(context: nil, query: "bg/ffffff-000000?rotation=2147483647") else {
+            return XCTFail("expected a gradient background link")
+        }
+        XCTAssertEqual(colors.count, 2)
+        XCTAssertNil(rotation)
+        guard case let .wallpaper(.gradient(_, validRotation))? = parseInternalUrl(context: nil, query: "bg/ffffff-000000?rotation=315") else {
+            return XCTFail("expected a gradient background link")
+        }
+        XCTAssertEqual(validRotation, 315)
+    }
 }

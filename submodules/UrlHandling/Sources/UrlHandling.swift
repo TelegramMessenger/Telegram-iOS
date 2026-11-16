@@ -569,7 +569,7 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                             for queryItem in queryItems {
                                 if let value = queryItem.value {
                                     if queryItem.name == "rotation" {
-                                        rotation = Int32(value)
+                                        rotation = wallpaperUrlRotation(value)
                                     }
                                 }
                             }
@@ -643,9 +643,9 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                                             }
                                         }
                                     } else if queryItem.name == "intensity" {
-                                        intensity = Int32(value)
+                                        intensity = wallpaperUrlIntensity(value)
                                     } else if queryItem.name == "rotation" {
-                                        rotation = Int32(value)
+                                        rotation = wallpaperUrlRotation(value)
                                     }
                                 }
                             }
@@ -1801,6 +1801,22 @@ public func cleanDomain(url: String) -> (domain: String, fullUrl: String) {
     } else {
         return (url, url)
     }
+}
+
+// A t.me/bg link's pattern intensity (-100...100) and gradient rotation (0..<360), nil when out of range: a link
+// preview takes abs(intensity) while it lays out, and the wallpaper gallery adds to the rotation.
+private func wallpaperUrlIntensity(_ value: String) -> Int32? {
+    guard let intensity = Int32(value), (-100 ... 100).contains(intensity) else {
+        return nil
+    }
+    return intensity
+}
+
+private func wallpaperUrlRotation(_ value: String) -> Int32? {
+    guard let rotation = Int32(value), (0 ..< 360).contains(rotation) else {
+        return nil
+    }
+    return rotation
 }
 
 // Optional hours, optional minutes, optional seconds
