@@ -256,8 +256,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var inlineSearchResultsScrollingState: (domain: ChatSearchDomain, query: String, state: ChatInlineSearchResultsListComponent.ScrollingState)?
     
     var isScrollingLockedAtTop: Bool = false
-    /// The lock as last applied to the history: a lock that begins is one that was not applied before.
-    private var appliedHistoryLock = false
+    /// The lock as applied to the history over time, with the chat's own hold (`ScrollChainLockState`).
+    private var historyLockState = ScrollChainLockState()
 
     /// The chat holds its history's scrolling off by itself: a poll's add-option field is focused.
     var historyScrollIsHeld: Bool {
@@ -6335,14 +6335,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         return leftIndex < rightIndex
     }
     
-    /// The host's lock (a profile tab with the page below the pin) by the scroll chain's rule (`scrollChainLockDecision`):
+    /// The host's lock (a profile tab with the page below the pin) by the scroll chain's rule (`ScrollChainLockState`):
     /// unchained, the history goes back to its top and its scrolling is off; on the page's chain the chain keeps it at
-    /// its top below the pin, and the lock only returns a history left scrolled at rest as the lock begins, never
-    /// blocking it (a blocked trailer would stall the page's drag). A focused add-option field holds it off either way.
+    /// its top below the pin, and the lock only returns a history left scrolled at rest as the lock begins or as the
+    /// history rejoins the chain, never blocking it (a blocked trailer would stall the page's drag). A focused add-option
+    /// field holds it: off, and never moved by the lock (the jump to the poll stays while the page pins).
     private func updateHistoryScrollLock() {
         let isLocked = self.isScrollingLockedAtTop
-        let lockBegan = isLocked && !self.appliedHistoryLock
-        self.appliedHistoryLock = isLocked
         let engine = self.historyNode.scrollEngine
         if let engine {
             // Joining or leaving the page's chain re-applies the lock (set before the page linked the history).
@@ -6359,11 +6358,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         default:
             isAtTop = false
         }
-        let decision = scrollChainLockDecision(isLocked: isLocked, lockBegan: lockBegan, isChained: engine?.isChainedTrailer ?? false, isMoving: engine?.isMoving ?? false, isAtTop: isAtTop)
+        let decision = self.historyLockState.decide(isLocked: isLocked, isChained: engine?.isChainedTrailer ?? false, isHeld: self.historyScrollIsHeld, isMoving: engine?.isMoving ?? false, isAtTop: isAtTop)
         if decision.returnsToTop {
             self.historyNode.scrollToEndOfHistory()
         }
-        self.historyNode.scrollEnabled = !(decision.blocksScroll || self.historyScrollIsHeld)
+        self.historyNode.scrollEnabled = !decision.blocksScroll
     }
 
     /// A profile tab's embedded chat (`.embedded(true)`: the Saved and Polls tabs) is a top-down history on CoreList's
