@@ -2743,7 +2743,16 @@ private final class WalletTransactionContentComponent: Component {
             let fiatRate = self.latestWalletState?.fiat.selectedRate
             let isKeyChange = transaction.kind == .keyChange
             // An on-chain gift action shows what it cost under the gift; other collectible transfers show no amount.
-            let displaysOnchainGiftAmount = transaction.onchainGiftAction != nil && headerGift != nil && transaction.amount != 0
+            // Listing, re-pricing and unlisting move no Grams of their own (the amount is only what the message carried
+            // for gas), so they show no amount; the network fee row has the cost.
+            var isOnchainGiftSaleManagement = false
+            switch transaction.onchainGiftAction {
+            case .list, .changePrice, .delist:
+                isOnchainGiftSaleManagement = true
+            default:
+                break
+            }
+            let displaysOnchainGiftAmount = transaction.onchainGiftAction != nil && headerGift != nil && transaction.amount != 0 && !isOnchainGiftSaleManagement
             let displaysAmount = !isKeyChange && (transaction.collectible == nil || displaysOnchainGiftAmount)
             let displaysGramHeader = transaction.currency == .ton && transaction.collectible == nil && !isKeyChange
             if !displaysGramHeader {
@@ -3272,16 +3281,27 @@ private final class WalletTransactionContentComponent: Component {
                 let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 return value.isEmpty ? nil : value
             }
+            // An offer's buyer-side stages name the seller: the server's `counterparty_address`, or, when it sends none,
+            // the address that holds the gift (the seller, unless it has changed hands since).
+            var counterpartyAddress = transaction.peer.address
+            if counterpartyAddress == nil, let headerGift, case let .address(ownerAddress) = headerGift.owner, ownerAddress != self.latestWalletState?.walletAddress {
+                switch transaction.onchainGiftAction {
+                case .offerCreate, .offerCancel, .offerDecline, .offerExpire:
+                    counterpartyAddress = ownerAddress
+                default:
+                    break
+                }
+            }
             var counterpartyName = peerDisplayName ?? transaction.peer.domain
             if case .telegramGift = transaction.peer {
                 counterpartyName = environment.strings.Wallet_Transaction_Telegram
-            } else if transaction.onchainGiftAction != nil && transaction.peer.address == nil {
+            } else if transaction.onchainGiftAction != nil && counterpartyAddress == nil {
                 // On-chain gift operations go through Telegram's marketplace; only an offer's stages name the other side.
                 counterpartyName = environment.strings.Wallet_Transaction_Telegram
             }
             let addressText: NSAttributedString?
             let addressComponent: AnyComponent<Empty>?
-            if let counterparty = transaction.peer.address {
+            if let counterparty = counterpartyAddress {
                 let address = WalletContext.transferAddress(from: counterparty, preserveBounce: true) ?? counterparty
                 let formattedAddress = walletTransactionFormattedAddress(
                     address,
@@ -3342,7 +3362,7 @@ private final class WalletTransactionContentComponent: Component {
                     text: .plain(NSAttributedString(string: counterpartyName, font: valueFont, textColor: valueColor)),
                     maximumNumberOfLines: 0
                 ))
-            } else if let addressComponent, let address = transaction.peer.address {
+            } else if let addressComponent, let address = counterpartyAddress {
                 counterpartyContentId = .address(address)
                 counterpartyContent = addressComponent
             } else {
@@ -3456,11 +3476,18 @@ private final class WalletTransactionContentComponent: Component {
                 ], spacing: 0.0))
             }
             let feeTitle = environment.strings.Wallet_Transaction_Fee
-            var tableItems: [TableComponent.Item] = [TableComponent.Item(
-                id: displaysSendButton ? CounterpartyRowId.withSendButton : .content(counterpartyContentId),
-                title: counterpartyTitle,
-                component: counterpartyComponent
-            )]
+            var tableItems: [TableComponent.Item] = []
+            // Listing, re-pricing and unlisting have no other side to name (the counterparty would only read "Telegram").
+            switch transaction.onchainGiftAction {
+            case .list, .changePrice, .delist:
+                break
+            default:
+                tableItems.append(TableComponent.Item(
+                    id: displaysSendButton ? CounterpartyRowId.withSendButton : .content(counterpartyContentId),
+                    title: counterpartyTitle,
+                    component: counterpartyComponent
+                ))
+            }
             let displaysSeparateAddress: Bool
             switch transaction.peer {
             case .user, .channel, .onramp:

@@ -854,6 +854,8 @@ public final class WalletTransactionItemComponent: Component {
 
             // What happened to the collectible, shown in its card (or as the subtitle when the card is missing).
             var collectibleActionText: String?
+            // A sale's price is shown as the Gram icon and the amount ("Put on sale for 💎 708"): `#` marks the icon.
+            var collectibleActionHasGramIcon = false
             if let onchainGiftAction {
                 switch onchainGiftAction {
                 case .buy:
@@ -861,7 +863,13 @@ public final class WalletTransactionItemComponent: Component {
                 case .list:
                     collectibleActionText = component.strings.Wallet_Transaction_CollectiblePutOnSale
                 case let .changePrice(oldPrice, newPrice):
-                    collectibleActionText = walletCollectiblePriceChangeText(oldPrice: oldPrice, newPrice: newPrice, strings: component.strings, dateTimeFormat: component.dateTimeFormat)
+                    if transaction.collectible != nil {
+                        let price = "#\u{2009}" + formatTonAmountText(newPrice, dateTimeFormat: component.dateTimeFormat, maxDecimalPositions: 2)
+                        collectibleActionText = oldPrice != nil ? component.strings.Wallet_Transaction_CollectibleRepriced(price).string : component.strings.Wallet_Transaction_CollectiblePutOnSaleFor(price).string
+                        collectibleActionHasGramIcon = true
+                    } else {
+                        collectibleActionText = walletCollectiblePriceChangeText(oldPrice: oldPrice, newPrice: newPrice, strings: component.strings, dateTimeFormat: component.dateTimeFormat)
+                    }
                 case .delist:
                     collectibleActionText = component.strings.Wallet_Transaction_CollectibleRemovedFromSale
                 case .offerCreate:
@@ -1429,11 +1437,17 @@ public final class WalletTransactionItemComponent: Component {
                 let collectibleSubtitleString: NSAttributedString
                 if let collectibleActionText {
                     let isFailed = transaction.status == .failed
-                    collectibleSubtitleString = NSAttributedString(
+                    let string = NSMutableAttributedString(
                         string: isFailed ? component.strings.Wallet_Transaction_FailedOperation(collectibleActionText).string : collectibleActionText,
                         font: Font.semibold(14.0),
                         textColor: isFailed ? component.theme.list.itemDestructiveColor : component.theme.list.itemPrimaryTextColor
                     )
+                    if collectibleActionHasGramIcon, let range = string.string.range(of: "#"), let icon = collectibleGramIcon {
+                        let nsRange = NSRange(range, in: string.string)
+                        string.addAttribute(.attachment, value: icon, range: nsRange)
+                        string.addAttribute(.baselineOffset, value: 1.0, range: nsRange)
+                    }
+                    collectibleSubtitleString = string
                 } else {
                     collectibleSubtitleString = NSAttributedString(
                         string: collectibleTypeText,
@@ -1731,3 +1745,16 @@ private func formatWalletTokenAmountText(
     }
     return result
 }
+
+
+/// The Gram icon inside a collectible card's sale price ("Put on sale for 💎 708").
+private let collectibleGramIcon: UIImage? = {
+    guard let image = UIImage(bundleImageName: "Wallet/TransactionGram") else {
+        return nil
+    }
+    let size = CGSize(width: 14.0, height: 14.0)
+    // `.alwaysOriginal`: the text renderer tints any other attachment with the text color.
+    return UIGraphicsImageRenderer(size: size).image { _ in
+        image.draw(in: CGRect(origin: .zero, size: size))
+    }.withRenderingMode(.alwaysOriginal)
+}()

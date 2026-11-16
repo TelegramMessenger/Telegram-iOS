@@ -584,7 +584,7 @@ public final class GiftStoreContentComponent: Component {
             
             items.append(.separator)
             let displayedFilter = displayedCurrencyFilter(component.resaleGiftsContext.currentState?.currencyFilter ?? [])
-            let offeredFilter = offeredResaleCurrencyFilter(context: component.context, forCrafting: component.resaleGiftsContext.forCrafting)
+            let offeredFilter = offeredResaleCurrencyFilter(context: component.context, forCrafting: component.resaleGiftsContext.forCrafting, peerId: component.peerId)
             let filterItems: [(ResaleGiftsContext.CurrencyFilter, String)] = [
                 (.stars, presentationData.strings.Gift_Store_Filter_Stars),
                 (.ton, presentationData.strings.Gift_Store_Filter_Ton),
@@ -1556,7 +1556,7 @@ final class GiftStoreScreenComponent: Component {
                 transition.setFrame(view: subtitleView, frame: subtitleFrame)
             }
             
-            if let gramsBalance = self.gramsBalance, gramsBalance == 0, offeredResaleCurrencyFilter(context: component.context, forCrafting: component.resaleGiftsContext.forCrafting).contains(.stars) {
+            if let gramsBalance = self.gramsBalance, gramsBalance == 0, offeredResaleCurrencyFilter(context: component.context, forCrafting: component.resaleGiftsContext.forCrafting, peerId: component.peerId).contains(.stars) {
                 let starsFilterSize = self.starsFilter.update(
                     transition: transition,
                     component: AnyComponent(
@@ -1565,7 +1565,7 @@ final class GiftStoreScreenComponent: Component {
                                 return
                             }
                             if let contentView = self.content.view as? GiftStoreContentComponent.View {
-                                contentView.updateCurrencyFilter(starsOnly ? [.stars] : initialResaleCurrencyFilter(context: component.context))
+                                contentView.updateCurrencyFilter(starsOnly ? [.stars] : initialResaleCurrencyFilter(context: component.context, peerId: component.peerId))
                             }
                         })
                     ),
@@ -1633,7 +1633,7 @@ public class GiftStoreScreen: ViewControllerComponentContainer {
         self.context = context
         self.overNavigationContainer = SparseContainerView()
         
-        let initialCurrencyFilter = initialResaleCurrencyFilter(context: context)
+        let initialCurrencyFilter = initialResaleCurrencyFilter(context: context, peerId: peerId)
         let resaleGiftsContext = ResaleGiftsContext(account: self.context.account, giftId: gift.id, forCrafting: false, currencyFilter: initialCurrencyFilter)
         
         super.init(context: context, component: GiftStoreScreenComponent(
@@ -1699,11 +1699,13 @@ private final class GiftStoreReferenceContentSource: ContextReferenceContentSour
 
 /// The listing categories the catalog's filter menu offers: Stars and TON unless the app config hides them
 /// (`stargifts_stars_resale`, `stargifts_ton_resale`), Fragment with `stargifts_fragment_resale_enabled`. Crafting
-/// offers Stars and TON only, whatever the config.
-private func offeredResaleCurrencyFilter(context: AccountContext, forCrafting: Bool) -> ResaleGiftsContext.CurrencyFilter {
+/// offers Stars and TON only, whatever the config. Fragment lots are bought into the user's own wallet only, so a gift
+/// for someone else (`peerId` not the user) never offers them either.
+private func offeredResaleCurrencyFilter(context: AccountContext, forCrafting: Bool, peerId: EnginePeer.Id) -> ResaleGiftsContext.CurrencyFilter {
     if forCrafting {
         return [.stars, .ton]
     }
+    let allowsFragment = peerId == context.account.peerId
     let configuration = StarsSubscriptionConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
     var result: ResaleGiftsContext.CurrencyFilter = []
     if configuration.starGiftStarsResaleFilter != .hidden {
@@ -1712,7 +1714,7 @@ private func offeredResaleCurrencyFilter(context: AccountContext, forCrafting: B
     if configuration.starGiftTonResaleFilter != .hidden {
         result.insert(.ton)
     }
-    if configuration.starGiftFragmentResaleEnabled {
+    if configuration.starGiftFragmentResaleEnabled && allowsFragment {
         result.insert(.fragment)
     }
     return result
@@ -1721,7 +1723,8 @@ private func offeredResaleCurrencyFilter(context: AccountContext, forCrafting: B
 /// The filter the catalog opens with: Stars and TON when the config makes them `default`, Fragment when it is enabled.
 /// With none of them, every offered category, so the catalog never opens empty; with nothing offered, the server
 /// default (the empty filter).
-private func initialResaleCurrencyFilter(context: AccountContext) -> ResaleGiftsContext.CurrencyFilter {
+private func initialResaleCurrencyFilter(context: AccountContext, peerId: EnginePeer.Id) -> ResaleGiftsContext.CurrencyFilter {
+    let allowsFragment = peerId == context.account.peerId
     let configuration = StarsSubscriptionConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
     var result: ResaleGiftsContext.CurrencyFilter = []
     if configuration.starGiftStarsResaleFilter == .default {
@@ -1730,11 +1733,11 @@ private func initialResaleCurrencyFilter(context: AccountContext) -> ResaleGifts
     if configuration.starGiftTonResaleFilter == .default {
         result.insert(.ton)
     }
-    if configuration.starGiftFragmentResaleEnabled {
+    if configuration.starGiftFragmentResaleEnabled && allowsFragment {
         result.insert(.fragment)
     }
     if result.isEmpty {
-        result = offeredResaleCurrencyFilter(context: context, forCrafting: false)
+        result = offeredResaleCurrencyFilter(context: context, forCrafting: false, peerId: peerId)
     }
     // The empty filter is the server default, Stars and TON, so the same request either way.
     if result == [.stars, .ton] {
