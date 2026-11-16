@@ -13,8 +13,6 @@ swift_library(
     ) + ["//submodules/TelegramCore/SyncCore:SyncCoreBindingsSwift"],
     copts = [
         "-warnings-as-errors",
-        "-DTELEGRAM_NEWS_FEED_API",
-        "-DTELEGRAM_AGENT_API",
     ],
     deps = [
         "//submodules/TelegramCore/SyncCore:LeanSyncCoreC",
@@ -48,10 +46,6 @@ swift_library(
     srcs = glob([
         "Tests/**/*.swift",
     ]) + ["//submodules/TelegramCore/SyncCore:SyncModelBindingsSwift"],
-    copts = [
-        "-DTELEGRAM_NEWS_FEED_API",
-        "-DTELEGRAM_AGENT_API",
-    ],
     deps = [
         ":TelegramCore",
         # The Lean model server (SyncCore/Model/), for ServerModelDifferentialTests.
