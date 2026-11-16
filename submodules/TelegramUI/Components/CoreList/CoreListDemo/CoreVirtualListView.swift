@@ -635,15 +635,11 @@ public final class CoreVirtualListView: UIView {
     /// `contentFrame(of:)`. `PhysicsScrollEngine` only; with another engine it does nothing and returns false.
     @discardableResult
     public func addContentMotionMirror(_ view: UIView) -> Bool {
-        guard let host = engine.contentHost as? ContentMotionHostView, let layer = host.mirroringLayer else {
-            return false
-        }
-        layer.addMirror(view.layer)
-        return true
+        return (engine as? PhysicsScrollEngine)?.addContentMotionMirror(view) ?? false
     }
 
     public func removeContentMotionMirror(_ view: UIView) {
-        (engine.contentHost as? ContentMotionHostView)?.mirroringLayer?.removeMirror(view.layer)
+        (engine as? PhysicsScrollEngine)?.removeContentMotionMirror(view)
     }
 
     /// Whether the latest touch landed on moving content (a flight or a deceleration), which it stopped: that touch is the
@@ -1070,6 +1066,10 @@ public final class CoreVirtualListView: UIView {
     /// scroll pan to `self.view`, and everything that must arbitrate with it goes on that same view);
     /// the difference is only that there the pan's view and the list's view coincide.
     public var scrollGestureHostView: UIView { engine.contentHost }
+
+    /// The list's engine when it is CoreList's own (a profile tab's scroll chain links it, `ScrollFlightLink`); nil for
+    /// another engine.
+    public var physicsScrollEngine: PhysicsScrollEngine? { engine as? PhysicsScrollEngine }
 
     /// Whether the latch holds a `pinsToBottomEdge` row (`holdsPinnedRow`): every pass without a
     /// `scrollTo` re-places that row against the bottom edge, so a host's own target that moves it is

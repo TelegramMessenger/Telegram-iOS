@@ -140,8 +140,8 @@ final class ProfileEditFieldsView: UIView, UITextFieldDelegate {
     }
 
     /// Re-samples the card's colour over the screen-fixed gradient (`background(y)`: the colour at `y` in the card).
-    func updateBackground(_ background: (CGFloat) -> UIColor) {
-        profileApplyCardBackground(self.backgroundLayer, background)
+    func updateBackground(_ background: (CGFloat) -> UIColor, writer: ProfileMotionWriter? = nil) {
+        profileApplyCardBackground(self.backgroundLayer, background, writer: writer)
     }
 
     /// Both names empty on Done (today's `shakeTextForKey(.firstName)`).
@@ -216,7 +216,13 @@ final class ProfileEditFieldsView: UIView, UITextFieldDelegate {
 }
 
 /// A card's colour sampled down its height (the info card's eight stops), without implicit animations.
-func profileApplyCardBackground(_ layer: CAGradientLayer, _ background: (CGFloat) -> UIColor) {
+func profileApplyCardBackground(_ layer: CAGradientLayer, _ background: (CGFloat) -> UIColor, writer: ProfileMotionWriter? = nil) {
+    if let writer, !writer.isApplying {
+        // A bake records the colours at its vertex; a tick of a baked motion writes nothing.
+        let height = layer.bounds.height
+        writer.colors(layer, (0 ..< 8).map { background(CGFloat($0) / 7.0 * height).cgColor })
+        return
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     let height = layer.bounds.height

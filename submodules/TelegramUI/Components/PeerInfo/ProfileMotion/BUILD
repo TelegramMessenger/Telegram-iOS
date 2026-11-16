@@ -28,6 +28,7 @@ swift_library(
     deps = [
         ":ProfileMotion",
         "//submodules/Display",
+        "//submodules/TelegramUI/Components/CoreList",
     ],
 )
 

@@ -7,6 +7,7 @@ import Display
 import SwiftSignalKit
 import TelegramPresentationData
 import TelegramUIPreferences
+import CoreList
 
 public final class ChatMessageItemAssociatedData: Equatable {
     public enum ChannelDiscussionGroupStatus: Equatable {
@@ -1264,6 +1265,16 @@ public protocol ChatController: ViewController {
     func scrollToEndOfHistory()
     func transferScrollingVelocity(_ velocity: CGFloat)
     func updateIsScrollingLockedAtTop(isScrollingLockedAtTop: Bool)
+    /// The history's scroll engine when it scrolls on CoreList's (an embedded chat in a profile tab, which the profile
+    /// links under its page); nil otherwise.
+    var historyScrollEngine: PhysicsScrollEngine? { get }
+    /// An embedded history (a profile tab's chat) is about to jump to a message while its host locks its scrolling (the
+    /// page below the pin): the host pins the page first, so the jump lands in a history that can scroll.
+    var embeddedHistoryWillJump: (() -> Void)? { get set }
+    /// The chat holds its history's scrolling off by itself (a poll's add-option field is focused): a host that links the
+    /// history's engine (`historyScrollEngine`) unlinks it meanwhile, so its own page scrolls alone.
+    var historyScrollIsHeld: Bool { get }
+    var historyScrollIsHeldUpdated: (() -> Void)? { get set }
     
     func playShakeAnimation()
     func playConfettiAnimation()

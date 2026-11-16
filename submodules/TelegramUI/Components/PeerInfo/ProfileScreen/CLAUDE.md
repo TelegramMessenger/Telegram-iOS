@@ -1,0 +1,149 @@
+# ProfileScreen (Profile v2)
+
+## The page scrolls on CoreList's engine
+
+The page is not a `UIScrollView`. `ProfilePageScroller` (`Sources/ProfilePageScroller.swift`) owns a `PhysicsScrollEngine`
+(`.keyframe`: every release, settle, return, glide and programmatic scroll is a render-server flight; the header is
+baked on it, below) and gives the component
+a small scroll-view-like surface: `offset`, `setOffset(_:notifies:)` (an unguarded write reports a scroll, as
+`contentOffset =` did), `scroll(to:)` (UIKit's animated scroll), `play`, `haltMotion`, edges from `contentHeight` and the
+keyboard's `bottomInset` (stopping edges at both ends: the page never bounced), and the drag/release callbacks. Read
+`submodules/TelegramUI/Components/CoreList/CLAUDE.md` ("Host primitives", "Gestures and touches") before changing it.
+The facade has its own hosted test target, `//submodules/TelegramUI/Components/PeerInfo/ProfileScreen:ProfilePageScrollerTests`
+(a testonly library compiles `Sources/ProfilePageScroller.swift`, `ProfileMotionWriter.swift` and `ProfileHeaderBake.swift`
+with `Tests/`, since ProfileScreen itself cannot link in a test process; the bare host app is there because real controls
+in a logic test trap at exit).
+
+## The header baked on the page's motion
+
+The header's per-frame pass,
+`applyHeaderMotion(state:writer:)`, computes everything that follows the page (the header's views and their `+ scroll`
+counter-terms, the photo, the dimming, the pocket, the content shift, the orbit containers' placement, the cards'
+colours) from a `ProfileMotionState` (offset, `expand`) and writes it through a `ProfileMotionWriter`:
+- `.apply` writes the views at once (a drag, a layout, a step of `TG_PROFILE_STEPPED`);
+- `.record` stores layer values at one vertex of a bake (`MotionRecording`) and writes nothing;
+- `.events` runs only the pass's events (flags, latches, interaction and accessibility, the deferred Metal items) at a
+  tick of a baked motion.
+
+**Every key the pass writes must be written at every vertex**: a key recorded at some vertices only is dropped, so no
+conditional writes on the pose path (the photo records its poses while hidden; the content shift and the cards'
+colours skip their "only when changed" caches while recording). A bake (`ProfileHeaderBake`) records the pass on each
+flight's timeline (`onFlightChanged`), combined with the photo's `expand` spring when it runs (`ProfileMotion.spring(_:)`,
+`MotionTimeline.spring`: the same closed form); a brake (`onFlightBraked`) cuts it; a layout re-records it; a spring at
+rest is baked alone with the offset held (re-baked if the page is set elsewhere, ended when it lands); a drag ends any
+bake. The header stays in the content host: baked counter-terms cancel the content's flight exactly (same vertices,
+same begin time, both linear), and drags that start on the avatar, name or photo reach the engine's pan only there.
+
+Plan 3's final review (fix pass, 2026-11-16):
+- **A catch keeps the brake** (`ProfileHeaderBake.settle(at:)`): the engine reports the flight's end right after
+  `onFlightBraked`, while the content still plays the braked flight's last frames; the cut recording is left to finish
+  there (its models are parked at the stop), and only a halt elsewhere removes it. Removed, the screen-fixed header
+  stood at the stop a frame early: tens of points off a fast fling. With the photo's spring running the bake goes on
+  over the braked flight, not an offset held at the stop.
+- **Inputs that change outside a layout re-record** (`headerInputsChanged`: the open tab's status, the story viewer's
+  avatar); the search's title hiding is a mode, set in every writer mode so a bake records it.
+- **The loan ends the bake** right after its halt, and nothing bakes while lent: the loan reads, hides and re-parents
+  the header's views as they are on screen.
+- **A card recorded by a bake is sampled again** by the next apply (`ProfileCardResampleCache.forget`): its colours
+  are parked at the destination.
+- **The bake's cost** (`SIMCTL_CHILD_TG_PROFILE_BAKE_LOG=1`, DEBUG: each bake's vertices and main-thread ms through
+  NSLog, `log stream --predicate 'eventMessage CONTAINS "PROFILE-BAKE"'`): on K2 (debug, `-Onone`) 2.8–5.9 ms for
+  84–219 vertices, about half the pass and half building the keyframe animations; a fling bakes once or twice (a
+  splice re-bakes). Unmeasured on a device. If a device drops the lift's frame, halve the vertices (the header's poses
+  are smooth between 120 Hz samples) before anything else.
+- The photo's mask path has the same elements at radius 0 (`ProfilePhotoMaskPathTests`): its `path` keyframes
+  interpolate through the open spring's overshoot.
+
+- **Read the state, never model layers, for anything per tick**: a flight parks the content host's bounds and every
+  follower's model at the destination. The orbits' glass spots and the club light's avatar come from the layout at the
+  state; the moving-touch rule hit-tests the presentation layers.
+- **The motion's end**: in `.keyframe` a flight's end reports `onFlightChanged(nil)`, never `onDidEndDecelerating`; the
+  hand-off to a pinned tab runs on a flight's natural end (not a catch or a halt) and is skipped for a tab on the
+  scroll chain (below), whose motion is the chain's, and when the flight carried on into a linked tab (the tab's engine
+  moving).
+- **Deferred to a later project (the user's goal of 2026-11-16)**: the island suction (Metal), the gift drops, rim,
+  glints and orbits, the club light, the beat: they run per tick, fed the tick's state.
+- **The stall proof** (DEBUG only): `SIMCTL_CHILD_TG_PROFILE_STALL_MS=60 xcrun simctl launch …` blocks the main thread
+  60 ms every 4th tick while the page moves on its own; `SIMCTL_CHILD_TG_PROFILE_STEPPED=1` runs the page on main-thread
+  steps (plan 2) for comparison. Measured on K2 (2026-11-16, the same fling): flights 0 gaps over 45 ms between changing
+  frames; stepped 17 gaps of 80 ms.
+
+- **The pull is the engine's drag mapping** (`pullDragMapping`: `ProfilePull.offset(forRaw:)`/`raw(forOffset:)` over
+  the live pull); its photo toggles come from the engine's `proposedDragOffset` on each drag frame (`pullDragged`).
+  Without the pull (edit mode, search, a loan, a tab's navigation content) the drag is clamped to the page.
+- **One release rule**, `profilePageRelease` (ProfileModel): a stretch or an end overscroll returns from rest on
+  `smooth(0.42)`; inside the header's range a settle springs from the release velocity on `smooth(0.45)`; above the
+  hidden stop a snap decelerates onto its target keeping the release velocity (no jump at the lift); elsewhere the
+  engine's deceleration, stopping dead at the pin. Under the scroll chain (`scrollsPastEnd`) the release is decided on
+  the combined offset: one whose rest is in the tab glides on, from the page's range too (one flight over the page and
+  the tab); one from inside the tab that comes back into the page snaps as a release at the pin would. Programmatic
+  motions stop at stopping edges too (a settle never passes the top, as `profileSettleOffset` used to clamp).
+- **Offset writes and halts during a drag** (a relayout, the loan's hold, the media-only page's hold) keep the drag:
+  `setOffset` shifts and re-anchors it as a `UIScrollView`'s pan went on, `haltMotion` does nothing under a finger. The
+  engine's `setOffset` and `haltMotionInPlace` rebuild its physics, which ended the drag (the next move jumped by the
+  whole drag, the pull lost its proposed offset).
+- **A drag that starts on a switch or a slider is theirs** (`refusesPan(startingAt:)`, at the touch's start point):
+  iOS 27's `UISwitch` tracks through its own gesture recognizers, so `isTracking` cannot tell.
+- **VoiceOver's focus** on a page element outside the band under the bar and above the keyboard or home indicator
+  scrolls it in (`profileAccessibilityRevealOffset`), as a `UIScrollView` did; focus inside the tabs' panes pins the
+  page by `ensurePaneRectVisible`'s rule (`onAccessibilityFocusInPanes`: most panes, MediaGrid's included, have no hook
+  of their own); a page that holds still (`isScrollEnabled` off) is left. UNVERIFIED with VoiceOver on a device.
+- **A touch** on moving content stops it (the engine's catch); a lift without a drag re-settles the page if it rests
+  inside the header's range off a snap point (`pageTouchUp`). While content moves, a touch lands on the content (or the
+  tabs' container), never on a row sliding under it.
+- **The hand-off to a pinned tab** (tabs off the chain): a released glide that stops at the pin hands the tab's
+  `transferVelocity` the flight's exact speed at the pin's stopping edge (`ScrollFlight.stopArrival`, through
+  `profileTabHandOffVelocity` into the pt/ms UIKit's private `_verticalVelocity` gave), so a stalled main thread does
+  not change it; in `.stepped` the sampled frames' (`ProfileScrollVelocity`).
+- **The scroll chain** (plan 4; the user's call of 2026-11-16: one drag going on from the page into the tab is the
+  desired behavior): tabs on CoreList's engine (`PeerInfoPaneNode.scrollEngine`: the Media tab's MediaGrid; Stories,
+  Posts, Files, Voice and Music on SparseItemGrid's engine since 2026-11-16) are linked to the page (`ScrollFlightLink`, `sharesDrag`, boundary = the pin). The
+  page's pan drives one combined offset: a drag collapses the page to the pin and goes on into the tab's content without
+  lifting, and back; a fling crosses the pin in one flight either way (checked on K2, 2026-11-16, from recorded frames).
+  The tab's own pan is off while linked; its `isScrollEnabled` (pinch, zoom, selection) is a wish the chain reads, and
+  turning it off ends the page's drag. A page that cannot scroll (the media-only page, its holds while stories are
+  selected or a tab reorders) chains nothing: the tab scrolls on its own pan. Other tabs keep every drag while pinned
+  (the user's ruling, 2026-11-16).
+
+## Traps found
+
+- **The pane container locks the tab under the page's own drag.** Below the pin it sets `isScrollingLockedAtTop` from
+  inside the page's scroll callback. With plan 2's hand-over that turned the grid's pan off and UIKit cancelled the
+  drag at its first move on K2 (the tabs dipped 10 pt and sprang back) while five synthetic tests were green. Under the
+  chain the lock never touches a chained grid's scrolling; a test of a drag through the pin must include the host's
+  reaction (`MediaGridChainTests.testAChainedDragThroughThePinWhileThePageLocksTheGrid`, which fails at the first lock
+  without it).
+- **The lock comes before the link.** The pane container locks the Media grid (the page below the pin) before the page
+  links it, and an unchained lock turns the grid's scrolling off: the chain then never moved it, and a fling up stopped
+  dead at the pin on K2. MediaGrid re-checks its lock when the engine joins or leaves a chain
+  (`PhysicsScrollEngine.onChainMembershipChanged`; `MediaGridChainTests.testAGridLockedBeforeItsChainScrollsUnderThePagesDrag`).
+- **The lock's zeroing halted the chain's flight.** A fling down from the grid's content crosses below the pin while
+  the grid's offset still reads the frame before (its tick lags the page's); the lock zeroed it with `setOffset`, which
+  halts the chained pair, and the page stopped 12 pt under the pin. A chained grid in motion is left to the chain
+  (`testTheLockLeavesTheChainsFlightBackIntoThePage`). Found from a breakpoint on `profilePageRelease`, whose
+  arguments were right.
+- **A SparseItemGrid tab's top-inset snap halted the chain.** The list tabs snap their top inset (the pinned tab strip's
+  height), so a chained grid is often inside it; the snap, played from a layout pass or from the chain's release (which
+  ends the grid's drag before it installs its flight), halted the pair or moved the grid under the page's drag. A
+  chained SparseItemGrid never snaps (`SparseItemGridChainTests.testAChainedReleaseInsideASnappingTopInsetIsTheChains`).
+- **A short `axe swipe` can reach the app as a tap.** On a slow K2, `axe swipe` 300→550 pt (0.08 s, and 0.3 s too)
+  arrived as touch-down and touch-up 1–2 ms apart with no moves, so nothing scrolled and a row highlighted; it read
+  as "the first drag after a tab switch moves nothing" until the pan's touches were logged. 350→800 pt (0.12 s) moves
+  the same freshly pinned page. Before calling a drag dead, log the recognizer's `touchesMoved`.
+- **`axe tap` does not switch the tabs** (too short a touch for the selector); `axe touch --down --up --delay 0.08` does.
+- **A rest offset after an axe drag proves nothing about tracking.** axe delivered moves in bursts (and, on a
+  simulator slowed with time, one per second: restart it, root guide), so two K2 checks of the un-pin passed while it was broken. Record the drag and track the tabs per
+  frame (`tools/animation_sheet.py --track`): they must follow every move.
+- The engine's core stays in its dragging phase after a release too slow to decelerate: anything that asks "is a drag
+  in progress" reads the engine's own bracket (`isDragging` here, `proposedDragOffset` there), never the core's phase.
+- A gesture gate over the pinned list tabs (a recognizer that hands the page a downward drag at the tab's top) does
+  not work: the page's engine pan waits on failure requirements (the navigation's back swipe, the gift orbits) that a
+  straight vertical drag leaves pending, so it never begins even when its own check approves. The attempt is kept in
+  the session's ledger and scratchpad; the hand-over lives in the scrolling (CoreList's link) instead.
+- A fling with axe: one `axe swipe … --duration 0.25 --delta 15` (a 0.12 s swipe arrives as one move and the page's pan
+  never begins; `drag_path.py` batches cost a second or more per move on a slowed machine). After a `Make.py test` run
+  `bazel-bin` points at the test configuration: build before installing (`install_k2.sh` aborts without an `.ipa`).
+- On K2: an axe drag at x ≲ 20 is the navigation's edge swipe (the page never sees it); `drag_path.py` drags that start
+  on a row long-press it (start in a gap); axe delivers a drag's moves in bursts, so a drag the page does not take ends
+  as a row tap (it opened group chats); lldb reads pause the app, so an offset read mid-motion lags (read after the
+  motion, or log).

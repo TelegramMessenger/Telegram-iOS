@@ -4,9 +4,10 @@ import Display
 import TelegramPresentationData
 import AppBundle
 import ComponentFlow
+import GlassBackgroundComponent
 
-/// A small pill in the header (today's subtitle badge and wallet balance): a row of texts and images on a rounded fill, a
-/// tap with a press highlight. It draws content scaled down when its frame is narrower than the content. Its colours (the
+/// A small pill in the header (today's subtitle badge and wallet balance): a row of texts and images on a rounded fill or
+/// on the music island's glass (the balance, the user's call of 2026-11-16), a tap with a press highlight. It draws content scaled down when its frame is narrower than the content. Its colours (the
 /// fill, each text's, each image's tint) animate as properties through the update's transition: the look switch never
 /// cross-fades it.
 final class ProfileHeaderPillView: UIView {
@@ -35,6 +36,14 @@ final class ProfileHeaderPillView: UIView {
         }
     }
 
+    /// What the pill's content sits on.
+    enum Background: Equatable {
+        /// A rounded fill of a colour.
+        case fill(UIColor)
+        /// The music island's glass (`ProfileMusicIslandView`): a capsule tinted with `tint` (nil: untinted).
+        case glass(tint: UIColor?, isDark: Bool)
+    }
+
     struct Style: Equatable {
         /// Horizontal and vertical padding around the text.
         var padding: CGSize
@@ -48,6 +57,9 @@ final class ProfileHeaderPillView: UIView {
     static let balanceStyle = Style(padding: CGSize(width: 8.0, height: 1.0), minHeight: 20.0)
 
     private let backgroundLayer = SimpleLayer()
+    private var glassContainer: GlassBackgroundContainerView?
+    private var glass: GlassBackgroundView?
+    private var glassStyle: (tint: UIColor?, isDark: Bool)?
     private let contentView = UIView()
     private var itemViews: [UIView] = []
     private var itemSizes: [CGSize] = []
@@ -98,7 +110,12 @@ final class ProfileHeaderPillView: UIView {
     /// The view's frame is set by its parent; this lays the content out in `self.bounds`. `transition` animates a change of
     /// colours (the first update applies at once).
     func update(content: Content, style: Style, fill: UIColor, accessibilityLabel: String, transition: ComponentTransition) {
-        let transition: ComponentTransition = self.backgroundLayer.backgroundColor == nil ? .immediate : transition
+        self.update(content: content, style: style, background: .fill(fill), accessibilityLabel: accessibilityLabel, transition: transition)
+    }
+
+    func update(content: Content, style: Style, background: Background, accessibilityLabel: String, transition: ComponentTransition) {
+        let isFirst = self.backgroundLayer.backgroundColor == nil && self.glassStyle == nil
+        let transition: ComponentTransition = isFirst ? .immediate : transition
         self.content = content
         // The views follow the items' kinds; a change of kinds builds them again.
         var views: [UIView] = []
@@ -125,9 +142,52 @@ final class ProfileHeaderPillView: UIView {
         self.itemViews = views
         self.itemSizes = content.items.map(ProfileHeaderPillView.itemSize)
         self.naturalSize = ProfileHeaderPillView.measure(content, style: style)
-        transition.setBackgroundColor(layer: self.backgroundLayer, color: fill)
+        switch background {
+        case let .fill(fill):
+            if let glassContainer = self.glassContainer {
+                self.addSubview(self.contentView)
+                glassContainer.removeFromSuperview()
+                self.glassContainer = nil
+                self.glass = nil
+                self.glassStyle = nil
+            }
+            transition.setBackgroundColor(layer: self.backgroundLayer, color: fill)
+        case let .glass(tint, isDark):
+            self.backgroundLayer.backgroundColor = UIColor.clear.cgColor
+            if self.glassContainer == nil {
+                let glassContainer = GlassBackgroundContainerView()
+                let glass = GlassBackgroundView()
+                glassContainer.contentView.addSubview(glass)
+                glass.contentView.addSubview(self.contentView)
+                self.insertSubview(glassContainer, at: 0)
+                self.glassContainer = glassContainer
+                self.glass = glass
+            }
+            self.glassStyle = (tint, isDark)
+            if !self.bounds.isEmpty {
+                self.updateGlass(size: self.bounds.size, transition: transition)
+            }
+        }
         self.accessibilityLabel = accessibilityLabel
         self.setNeedsLayout()
+    }
+
+    /// The glass at `size`, as the music island lays its own out (`ProfileMusicIslandView.update`).
+    private func updateGlass(size: CGSize, transition: ComponentTransition) {
+        guard let glassContainer = self.glassContainer, let glass = self.glass, let glassStyle = self.glassStyle else {
+            return
+        }
+        let bounds = CGRect(origin: CGPoint(), size: size)
+        transition.setFrame(view: glassContainer, frame: bounds)
+        glassContainer.update(size: size, isDark: glassStyle.isDark, transition: transition)
+        transition.setFrame(view: glass, frame: bounds)
+        let tintColor: GlassBackgroundView.TintColor
+        if let tint = glassStyle.tint {
+            tintColor = GlassBackgroundView.TintColor(kind: .custom(style: .default, color: tint))
+        } else {
+            tintColor = GlassBackgroundView.TintColor(kind: .untinted)
+        }
+        glass.update(size: size, cornerRadius: size.height / 2.0, isDark: glassStyle.isDark, tintColor: tintColor, isInteractive: true, transition: transition)
     }
 
     func update(text: NSAttributedString, style: Style, fill: UIColor, accessibilityLabel: String, transition: ComponentTransition) {
@@ -139,6 +199,7 @@ final class ProfileHeaderPillView: UIView {
         let bounds = self.bounds
         self.backgroundLayer.frame = bounds
         self.backgroundLayer.cornerRadius = bounds.height / 2.0
+        self.updateGlass(size: bounds.size, transition: .immediate)
         // A clamped frame (a narrow band) scales the content down rather than cutting it.
         let scale = min(1.0, bounds.width / max(1.0, self.naturalSize.width))
         let row = ProfileHeaderPillView.rowSize(self.itemSizes, spacing: self.content.spacing)

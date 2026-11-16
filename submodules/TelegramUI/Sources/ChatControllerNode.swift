@@ -1,4 +1,5 @@
 import Foundation
+import CoreList
 import UIKit
 import AsyncDisplayKit
 import Postbox
@@ -255,6 +256,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     private var inlineSearchResultsScrollingState: (domain: ChatSearchDomain, query: String, state: ChatInlineSearchResultsListComponent.ScrollingState)?
     
     var isScrollingLockedAtTop: Bool = false
+    /// The lock as last applied to the history: a lock that begins is one that was not applied before.
+    private var appliedHistoryLock = false
+
+    /// The chat holds its history's scrolling off by itself: a poll's add-option field is focused.
+    var historyScrollIsHeld: Bool {
+        return self.chatPresentationInterfaceState.focusedPollAddOptionMessageId != nil
+    }
     
     private var emptyNode: ChatEmptyNode?
     private(set) var emptyType: ChatHistoryNodeLoadState.EmptyType?
@@ -983,6 +991,8 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         switch chatPresentationInterfaceState.mode {
         case let .standard(standardMode):
             if case .embedded(true) = standardMode {
+                // A profile tab's embedded chat (Saved, Polls): top-down, on CoreList's backend so it joins the page's
+                // scroll chain (`historyForcesCoreListBackend`).
                 historyNodeRotated = false
             } else if case .previewing = standardMode {
                 isChatPreview = true
@@ -1014,7 +1024,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
 
         var getMessageTransitionNode: (() -> ChatMessageTransitionNodeImpl?)?
-        self.historyNode = ChatHistoryListNodeImpl(context: context, updatedPresentationData: controller?.updatedPresentationData ?? (context.sharedContext.currentPresentationData.with({ $0 }), context.sharedContext.presentationData), chatLocation: chatLocation, chatLocationContextHolder: chatLocationContextHolder, adMessagesContext: self.adMessagesContext, tag: tag.flatMap { .tag($0) }, source: source, subject: subject, controllerInteraction: controllerInteraction, selectedMessages: self.selectedMessagesPromise.get(), rotated: historyNodeRotated, isChatPreview: isChatPreview, messageTransitionNode: {
+        self.historyNode = ChatHistoryListNodeImpl(context: context, updatedPresentationData: controller?.updatedPresentationData ?? (context.sharedContext.currentPresentationData.with({ $0 }), context.sharedContext.presentationData), chatLocation: chatLocation, chatLocationContextHolder: chatLocationContextHolder, adMessagesContext: self.adMessagesContext, tag: tag.flatMap { .tag($0) }, source: source, subject: subject, controllerInteraction: controllerInteraction, selectedMessages: self.selectedMessagesPromise.get(), rotated: historyNodeRotated, forcesCoreListBackend: ChatControllerNode.historyForcesCoreListBackend(chatPresentationInterfaceState.mode), isChatPreview: isChatPreview, messageTransitionNode: {
             return getMessageTransitionNode?()
         })
 
@@ -3044,17 +3054,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             )
         }
         
-        if self.isScrollingLockedAtTop {
-            switch self.historyNode.visibleContentOffset() {
-            case let .known(value) where value <= CGFloat.ulpOfOne:
-                break
-            case .none:
-                break
-            default:
-                self.historyNode.scrollToEndOfHistory()
-            }
-        }
-        self.historyNode.scrollEnabled = !(self.isScrollingLockedAtTop || self.chatPresentationInterfaceState.focusedPollAddOptionMessageId != nil)
+        self.updateHistoryScrollLock()
         
         let navigateButtonsSize = self.navigateButtons.updateLayout(transition: transition)
         var navigateButtonsMinY = layout.size.height - containerInsets.bottom - inputPanelsHeight - navigateButtonsSize.height - 20.0
@@ -4166,8 +4166,12 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             self.controllerInteraction.focusedTextInputIsMedia = focusedTextInputIsMedia
             self.controllerInteraction.focusedPollAddOptionMessageId = chatPresentationInterfaceState.focusedPollAddOptionMessageId
             
+            let historyScrollHoldUpdated = (self.chatPresentationInterfaceState.focusedPollAddOptionMessageId != nil) != (chatPresentationInterfaceState.focusedPollAddOptionMessageId != nil)
             let updateInputTextState = self.chatPresentationInterfaceState.interfaceState.effectiveInputState != chatPresentationInterfaceState.interfaceState.effectiveInputState
             self.chatPresentationInterfaceState = chatPresentationInterfaceState
+            if historyScrollHoldUpdated {
+                self.controller?.historyScrollIsHeldUpdated?()
+            }
             self.updateNavigationBarPassthroughTouches()
 
             self.updateRichMediaPreuploadNeeds()
@@ -6331,6 +6335,46 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         return leftIndex < rightIndex
     }
     
+    /// The host's lock (a profile tab with the page below the pin) by the scroll chain's rule (`scrollChainLockDecision`):
+    /// unchained, the history goes back to its top and its scrolling is off; on the page's chain the chain keeps it at
+    /// its top below the pin, and the lock only returns a history left scrolled at rest as the lock begins, never
+    /// blocking it (a blocked trailer would stall the page's drag). A focused add-option field holds it off either way.
+    private func updateHistoryScrollLock() {
+        let isLocked = self.isScrollingLockedAtTop
+        let lockBegan = isLocked && !self.appliedHistoryLock
+        self.appliedHistoryLock = isLocked
+        let engine = self.historyNode.scrollEngine
+        if let engine {
+            // Joining or leaving the page's chain re-applies the lock (set before the page linked the history).
+            engine.onChainMembershipChanged = { [weak self] in
+                self?.updateHistoryScrollLock()
+            }
+        }
+        let isAtTop: Bool
+        switch self.historyNode.visibleContentOffset() {
+        case let .known(value) where value <= CGFloat.ulpOfOne:
+            isAtTop = true
+        case .none:
+            isAtTop = true
+        default:
+            isAtTop = false
+        }
+        let decision = scrollChainLockDecision(isLocked: isLocked, lockBegan: lockBegan, isChained: engine?.isChainedTrailer ?? false, isMoving: engine?.isMoving ?? false, isAtTop: isAtTop)
+        if decision.returnsToTop {
+            self.historyNode.scrollToEndOfHistory()
+        }
+        self.historyNode.scrollEnabled = !(decision.blocksScroll || self.historyScrollIsHeld)
+    }
+
+    /// A profile tab's embedded chat (`.embedded(true)`: the Saved and Polls tabs) is a top-down history on CoreList's
+    /// backend, so its engine can join the page's scroll chain; every other non-rotated history keeps `ListViewImpl`.
+    static func historyForcesCoreListBackend(_ mode: ChatControllerPresentationMode) -> Bool {
+        if case .standard(.embedded(true)) = mode {
+            return true
+        }
+        return false
+    }
+
     // `subject` is the history node's own initial subject (e.g. `.message` opens the history at that message
     // with the highlight, exactly as a freshly pushed `ChatControllerImpl` with that subject would). It is NOT
     // the controller's `subject`, which stays as it was so that a later in-place thread switch still matches.
@@ -6347,6 +6391,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
             controllerInteraction: self.controllerInteraction,
             selectedMessages: self.selectedMessagesPromise.get(),
             rotated: self.controllerInteraction.chatIsRotated,
+            forcesCoreListBackend: ChatControllerNode.historyForcesCoreListBackend(self.chatPresentationInterfaceState.mode),
             isChatPreview: false,
             messageTransitionNode: {
                 return nil

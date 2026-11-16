@@ -92,29 +92,50 @@ public struct ProfilePull {
 
     /// `translation`: the finger's vertical travel since the gesture began, down positive. `isExpanded`: the photo's state
     /// before this move.
-    public mutating func move(translation: CGFloat, isExpanded: Bool) -> ProfilePullStep {
-        let raw = self.start - translation
+    /// The proposed (unbanded) offset that shows `offset` now: the inverse of `offset(forRaw:)`, as `init` maps its
+    /// start (the page's engine places a drag that begins on a stretch or an end overscroll with it).
+    public func raw(forOffset offset: CGFloat) -> CGFloat {
+        let base: CGFloat
+        if offset < 0.0 {
+            base = -profilePullDistance(forStretch: -offset)
+        } else if offset > self.maxOffset {
+            base = self.maxOffset + profilePullDistance(forStretch: min(offset - self.maxOffset, ProfilePull.maximumStartOverscroll))
+        } else {
+            base = offset
+        }
+        return base + self.top
+    }
+
+    /// The offset a proposed (unbanded) offset shows, exactly as `move` computes it, with no toggle and no re-base: the
+    /// page engine's drag mapping.
+    public func offset(forRaw raw: CGFloat, isExpanded: Bool) -> CGFloat {
         let scroll = raw - self.top
-        let pull = -scroll
-        let offset: CGFloat
         if scroll > 0.0 {
             if isExpanded {
-                offset = 0.0
+                return 0.0
             } else if scroll > self.maxOffset {
-                // Past the page's end it gives with the top's resistance (UIKit's bounce is off), but not at a pin.
-                offset = self.rubberBandsAtEnd ? self.maxOffset + profilePullResistance(scroll - self.maxOffset) : self.maxOffset
+                return self.rubberBandsAtEnd ? self.maxOffset + profilePullResistance(scroll - self.maxOffset) : self.maxOffset
             } else {
-                offset = scroll
+                return scroll
             }
         } else {
-            offset = -profilePullResistance(pull)
+            return -profilePullResistance(-scroll)
         }
+    }
+
+    public mutating func move(translation: CGFloat, isExpanded: Bool) -> ProfilePullStep {
+        return self.move(raw: self.start - translation, isExpanded: isExpanded)
+    }
+
+    /// One drag frame at the proposed offset `raw` (`start − translation`; the page engine's `proposedDragOffset`).
+    public mutating func move(raw: CGFloat, isExpanded: Bool) -> ProfilePullStep {
+        let offset = self.offset(forRaw: raw, isExpanded: isExpanded)
+        let pull = -(raw - self.top)
         var toggle: ProfilePhotoToggle?
         if !isExpanded && pull > ProfilePull.expandDistance {
             toggle = .expand
         } else if isExpanded && pull < ProfilePull.collapseDistance {
             toggle = .collapse
-            // The page held at its top until now scrolls on from here.
             self.top = raw
         }
         if toggle != nil {
@@ -123,7 +144,12 @@ public struct ProfilePull {
         return ProfilePullStep(offset: offset, toggle: toggle)
     }
 
-    /// `velocity`: the finger's at release, points per second, down positive. `offset`: the page's offset now.
+    /// `end(translation:velocity:…)` from the engine's release: the proposed offset and the recognizer's offset-signed
+    /// velocity (the finger's velocity is its negation).
+    public mutating func end(raw: CGFloat, dragVelocity: CGFloat, offset: CGFloat, isExpanded: Bool) -> ProfilePullEnd {
+        return self.end(translation: self.start - raw, velocity: -dragVelocity, offset: offset, isExpanded: isExpanded)
+    }
+
     public mutating func end(translation: CGFloat, velocity: CGFloat, offset: CGFloat, isExpanded: Bool) -> ProfilePullEnd {
         if self.didToggle {
             return ProfilePullEnd(toggle: nil, releasesStretch: true)

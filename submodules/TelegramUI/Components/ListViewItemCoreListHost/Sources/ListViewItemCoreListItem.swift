@@ -51,6 +51,8 @@ public final class ListViewItemCoreListItem: CoreListItem {
 
 /// Hosts a `ListViewItemNode` in a CoreList row. CoreList owns this view's frame; the node fills it.
 public final class ListViewItemCoreListView: UIView, CoreListItemView {
+    /// The row's item's identity (what a selection reports, `ListViewItemCoreListSelectionRecognizer.onSelected`).
+    public private(set) var identity: AnyHashable
     public private(set) var listItem: ListViewItem
     public private(set) var itemNode: ListViewItemNode?
     private var neighbors: ListViewItemNeighbors
@@ -67,6 +69,7 @@ public final class ListViewItemCoreListView: UIView, CoreListItemView {
     public var onContentDidChange: ((_ animated: Bool) -> Void)?
 
     init(item: ListViewItemCoreListItem) {
+        self.identity = item.identity
         self.listItem = item.listItem
         self.neighbors = item.neighbors
         self.leftInset = item.leftInset
@@ -79,6 +82,7 @@ public final class ListViewItemCoreListView: UIView, CoreListItemView {
     }
 
     func setItem(_ item: ListViewItemCoreListItem, transition: CoreListTransition) {
+        self.identity = item.identity
         self.listItem = item.listItem
         self.neighbors = item.neighbors
         self.leftInset = item.leftInset

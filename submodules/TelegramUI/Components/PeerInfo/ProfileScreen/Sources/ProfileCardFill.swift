@@ -20,8 +20,14 @@ final class ProfileCardFill {
 
     /// The fill's colours at `locations`. An animated `transition` animates a change of colours. An immediate one re-aims
     /// a colour animation still running (a scroll's re-sample) and otherwise sets them.
-    func update(colors: [UIColor], locations: [NSNumber], transition: ComponentTransition) {
+    func update(colors: [UIColor], locations: [NSNumber], transition: ComponentTransition, writer: ProfileMotionWriter? = nil) {
         let target = colors.map(\.cgColor)
+        if let writer, !writer.isApplying {
+            // A bake records the colours at its vertex (the locations are the layout's); a tick of a baked motion writes
+            // nothing.
+            writer.colors(self.layer, target)
+            return
+        }
         self.layer.locations = locations
         if let current = self.layer.colors as? [CGColor], current.count == target.count, zip(current, target).allSatisfy({ $0 == $1 }) {
             return

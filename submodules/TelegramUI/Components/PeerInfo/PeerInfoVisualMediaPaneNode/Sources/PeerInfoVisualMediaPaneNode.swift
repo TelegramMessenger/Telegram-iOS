@@ -15,6 +15,7 @@ import UniversalMediaPlayer
 import ListMessageItem
 import ChatMessageInteractiveMediaBadge
 import SparseItemGrid
+import CoreList
 import ShimmerEffect
 import QuartzCore
 import DirectMediaImageCache
@@ -1239,22 +1240,6 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         case music
     }
 
-    public struct ZoomLevel {
-        fileprivate var value: SparseItemGrid.ZoomLevel
-
-        init(_ value: SparseItemGrid.ZoomLevel) {
-            self.value = value
-        }
-
-        var rawValue: Int32 {
-            return Int32(self.value.rawValue)
-        }
-
-        public init(rawValue: Int32) {
-            self.value = SparseItemGrid.ZoomLevel(rawValue: Int(rawValue))
-        }
-    }
-    
     private let context: AccountContext
     private let peerId: EnginePeer.Id
     private let chatLocation: ChatLocation
@@ -1274,6 +1259,11 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
     /// v2: the page's colour around the island (`PeerInfoIslandPane.updateIslandMaskColor`).
     private var islandMaskColor: UIColor?
     private let listMaskView: UIImageView
+    /// The list background with its island, and the corner masks above the grid, follow the content: each rides it in a
+    /// content motion mirror (`SparseItemGrid.addContentMotionMirror`), at its place among the pane's views, framed at
+    /// the content's rect with the grid at offset 0.
+    private let listBackgroundMirror = SparseItemGridContentMirrorView()
+    private let listMaskMirror = SparseItemGridContentMirrorView()
     private let directMediaImageCache: DirectMediaImageCache
     private var items: SparseItemGrid.Items?
     private var didUpdateItemsOnce: Bool = false
@@ -1583,17 +1573,6 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
             self?.itemGrid.updateShimmerLayers(item: layer)
         }
 
-        self.itemGrid.cancelExternalContentGestures = { [weak self] in
-            self?.contextGestureContainerNode.cancelGesture()
-        }
-
-        self.itemGrid.zoomLevelUpdated = { [weak self] zoomLevel in
-            guard let strongSelf = self else {
-                return
-            }
-            let _ = updateVisualMediaStoredState(engine: strongSelf.context.engine, peerId: strongSelf.peerId, messageTag: strongSelf.stateTag, state: VisualMediaStoredState(zoomLevel: Int32(zoomLevel.rawValue))).start()
-        }
-        
         self._itemInteraction = VisualMediaItemInteraction(
             openMessage: { [weak self] message in
                 let _ = self?.chatControllerInteraction.openMessage(message._asMessage(), OpenMessageParams(mode: .default))
@@ -1610,9 +1589,13 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         self.contextGestureContainerNode.isGestureEnabled = !useListItems
         self.contextGestureContainerNode.addSubnode(self.itemGrid)
         self.addSubnode(self.contextGestureContainerNode)
-        self.view.insertSubview(self.listBackgroundView, at: 0)
-        self.view.insertSubview(self.islandView, aboveSubview: self.listBackgroundView)
-        self.view.addSubview(self.listMaskView)
+        self.view.insertSubview(self.listBackgroundMirror, at: 0)
+        self.listBackgroundMirror.addSubview(self.listBackgroundView)
+        self.listBackgroundMirror.addSubview(self.islandView)
+        self.view.addSubview(self.listMaskMirror)
+        self.listMaskMirror.addSubview(self.listMaskView)
+        self.itemGrid.addContentMotionMirror(self.listBackgroundMirror)
+        self.itemGrid.addContentMotionMirror(self.listMaskMirror)
 
         self.contextGestureContainerNode.shouldBegin = { [weak self] point in
             guard let strongSelf = self else {
@@ -1715,7 +1698,9 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
                 return
             }
             if let value = value {
-                strongSelf.updateZoomLevel(level: ZoomLevel(rawValue: legacyGridLevelColumns(storedColumns: value.zoomLevel)))
+                // No zoom on this pane (the user's call, 2026-11-16): it opens at the level it has stored, which it
+                // keeps (the shared-media grid v2 stores 3, 5 or 15; this grid clamps to its own range).
+                strongSelf.itemGrid.setZoomLevel(level: SparseItemGrid.ZoomLevel(rawValue: Int(legacyGridLevelColumns(storedColumns: value.zoomLevel))))
             }
             strongSelf.requestHistoryAroundVisiblePosition(synchronous: false, reloadAtTop: false)
         })
@@ -1963,12 +1948,6 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         self.requestHistoryAroundVisiblePosition(synchronous: true, reloadAtTop: true)
     }
 
-    public func updateZoomLevel(level: ZoomLevel) {
-        self.itemGrid.setZoomLevel(level: level.value)
-
-        let _ = updateVisualMediaStoredState(engine: self.context.engine, peerId: self.peerId, messageTag: self.stateTag, state: VisualMediaStoredState(zoomLevel: level.rawValue)).start()
-    }
-    
     public func ensureMessageIsVisible(id: EngineMessage.Id) {
     }
     
@@ -2068,6 +2047,11 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         return self.itemGrid.hitTestResultForScrolling()
     }
 
+    /// The grid's engine: the profile page links to it (the scroll chain), as the Media tab's.
+    public var scrollEngine: PhysicsScrollEngine? {
+        return self.itemGrid.scrollEngine
+    }
+
     public func brieflyDisableTouchActions() {
         self.itemGrid.brieflyDisableTouchActions()
     }
@@ -2106,8 +2090,9 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         }
     }
     
+    /// No hand-off: the grid scrolls on CoreList's engine, chained to the profile's page (the user's call, 2026-11-16:
+    /// today's profile screen behind the killswitch loses its velocity hand-off into this tab).
     public func transferVelocity(_ velocity: CGFloat) {
-        self.itemGrid.transferVelocity(velocity)
     }
     
     public func cancelPreviewGestures() {
@@ -2322,8 +2307,14 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
     
     public func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer.state != .failed, let otherGestureRecognizer = otherGestureRecognizer as? UIPanGestureRecognizer {
-            otherGestureRecognizer.isEnabled = false
-            otherGestureRecognizer.isEnabled = true
+            // Under the scroll chain the pan that drives the grid is the page's: cancelling it would release the page with
+            // its velocity. The selection turns the grid's wish off instead (`updateIsScrollEnabled`), which ends the page's
+            // drag at rest.
+            let engine = self.itemGrid.scrollEngine
+            if !(engine.isChainedTrailer && otherGestureRecognizer === engine.drivingPanGestureRecognizer) {
+                otherGestureRecognizer.isEnabled = false
+                otherGestureRecognizer.isEnabled = true
+            }
             return true
         } else {
             return false
@@ -2370,7 +2361,6 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
             }
 
             let isSelecting = self.chatControllerInteraction.selectionState != nil
-            self.itemGrid.pinchEnabled = !isSelecting
             
             if isSelecting {
                 if self.gridSelectionGesture == nil {
@@ -2414,6 +2404,9 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         transition.updateFrame(node: self.contextGestureContainerNode, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
 
         transition.updateFrame(node: self.itemGrid, frame: CGRect(origin: CGPoint(x: 0.0, y: 0.0), size: CGSize(width: size.width, height: size.height)))
+        // The mirrors take the grid's frame (`frame` keeps the origin of their bounds, which is the content's offset).
+        self.listBackgroundMirror.frame = CGRect(origin: CGPoint(), size: size)
+        self.listMaskMirror.frame = CGRect(origin: CGPoint(), size: size)
         if let items = self.items {
             let wasFirstTime = !self.didUpdateItemsOnce
             self.didUpdateItemsOnce = true
@@ -2552,19 +2545,12 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
             return
         }
 
-        var distanceToTop: CGFloat = -100.0
-        var distanceToBottom: CGFloat = -100.0
+        // The content's rect with the grid at offset 0, in the mirrors (the clamps 100 pt off screen that kept the views
+        // near the screen's size are gone: the background and the masks are stretchable images, the island a portal).
+        let contentTop = topInset
+        let contentBottom = self.itemGrid.contentBottomAtTop
 
-        let scrollingOffset = self.itemGrid.scrollingOffset
-        distanceToTop = -scrollingOffset + topInset
-
-        let contentBottomOffset = self.itemGrid.contentBottomOffset
-        distanceToBottom = -contentBottomOffset + size.height
-
-        distanceToTop = max(-100.0, distanceToTop)
-        distanceToBottom = max(-100.0, distanceToBottom)
-
-        let listBackgroundFrame = CGRect(origin: CGPoint(x: 16.0, y: distanceToTop), size: CGSize(width: max(1.0, size.width - 16.0 * 2.0), height: max(1.0, size.height - distanceToBottom - distanceToTop)))
+        let listBackgroundFrame = CGRect(origin: CGPoint(x: 16.0, y: contentTop), size: CGSize(width: max(1.0, size.width - 16.0 * 2.0), height: max(1.0, contentBottom - contentTop)))
         let listMaskFrame = CGRect(origin: CGPoint(x: 0.0, y: listBackgroundFrame.minY), size: CGSize(width: listBackgroundFrame.width + 16.0 * 2.0, height: listBackgroundFrame.height))
         transition.updateFrame(view: self.listBackgroundView, frame: listBackgroundFrame)
         transition.updateFrame(view: self.listMaskView, frame: listMaskFrame)
@@ -2647,10 +2633,6 @@ public final class PeerInfoVisualMediaPaneNode: ASDisplayNode, PeerInfoPaneNode,
         return result
     }
 
-    public func availableZoomLevels() -> (decrement: ZoomLevel?, increment: ZoomLevel?) {
-        let levels = self.itemGrid.availableZoomLevels()
-        return (levels.decrement.flatMap(ZoomLevel.init), levels.increment.flatMap(ZoomLevel.init))
-    }
 }
 
 public final class VisualMediaStoredState: Codable {

@@ -252,18 +252,43 @@ public final class MediaGridView: UIView {
         }
     }
 
+    /// The grid's scroll engine (a host may link it to its own: `ScrollFlightLink`).
+    public var scrollEngine: PhysicsScrollEngine {
+        return self.engine
+    }
+
+    /// The lock turns the grid's scrolling off, except under a scroll chain (`ScrollFlightLink.sharesDrag`), which keeps
+    /// the grid at its top while the page is below the pin by itself.
+    private var lockBlocksScroll: Bool {
+        return self.isScrollingLockedAtTop && !self.engine.isChainedTrailer
+    }
+
+    /// The grid joined or left a scroll chain: the lock, set before the page linked the grid (the pane container locks
+    /// it while the page is below the pin), turns the grid's scrolling off only unchained.
+    private func chainMembershipChanged() {
+        self.engine.isScrollEnabled = self.transition == nil && self.pinch == nil && !self.isSelecting && !self.lockBlocksScroll
+    }
+
     public var isScrollingLockedAtTop: Bool = false {
         didSet {
             if self.isScrollingLockedAtTop == oldValue {
                 return
             }
             if self.isScrollingLockedAtTop {
+                if self.engine.isChainedTrailer && self.engine.isMoving {
+                    // The chain's motion (one flight over the page and the grid) brings the grid to its top below the
+                    // pin by itself; its offset may still read the frame before. Zeroing it would halt the pair, the
+                    // page with it.
+                    return
+                }
                 self.stopScrollAnimation()
-                self.engine.isScrollEnabled = false
+                if !self.engine.isChainedTrailer {
+                    self.engine.isScrollEnabled = false
+                }
                 if self.engine.offset != 0.0 {
                     self.setContentOffset(0.0)
                 }
-            } else {
+            } else if !self.engine.isChainedTrailer {
                 self.engine.isScrollEnabled = self.transition == nil && self.pinch == nil && !self.isSelecting
             }
         }
@@ -333,6 +358,9 @@ public final class MediaGridView: UIView {
 
         self.clipsToBounds = true
         self.addSubview(self.engine.contentHost)
+        self.engine.onChainMembershipChanged = { [weak self] in
+            self?.chainMembershipChanged()
+        }
         self.engine.contentHost.layer.addSublayer(self.activeLayoutLayer)
         self.overlayView.isUserInteractionEnabled = false
         self.engine.contentHost.addSubview(self.overlayView)
@@ -365,7 +393,7 @@ public final class MediaGridView: UIView {
             if began {
                 self.stopScrollAnimation()
             }
-            self.engine.isScrollEnabled = isEnabled && self.transition == nil && self.pinch == nil && !self.isScrollingLockedAtTop
+            self.engine.isScrollEnabled = isEnabled && self.transition == nil && self.pinch == nil && !self.lockBlocksScroll
             if began {
                 self.onSelectionPanBegan?()
             }
@@ -383,6 +411,9 @@ public final class MediaGridView: UIView {
             guard let self else {
                 return false
             }
+            // The grid's own pan only. Under a scroll chain the page's pan drives the grid, and the two never recognize
+            // together (the user's call, 2026-11-16): a pinch that begins first keeps the page still, and a pinch cannot
+            // join the page's drag.
             return other.view === self.engine.contentHost && other is UIPanGestureRecognizer
         }
         self.pinchRecognizer.delegate = self.pinchDelegate
@@ -1407,7 +1438,7 @@ public final class MediaGridView: UIView {
             self.resetPrefetch()
             self.prefetchLayout = layout
         }
-        self.engine.isScrollEnabled = !self.isScrollingLockedAtTop
+        self.engine.isScrollEnabled = !self.lockBlocksScroll
         self.updateGestureAvailability()
         self.applyAspects(notify: false)
         self.scrolled(to: self.engine.offset)

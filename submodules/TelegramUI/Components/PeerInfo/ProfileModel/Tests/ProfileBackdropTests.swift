@@ -62,12 +62,20 @@ final class ProfileBackdropTests: XCTestCase {
         XCTAssertEqual(look, .colorful(ProfileBackdropColors(center: ProfileRGB(rgb24: 0xCC5049), edge: ProfileRGB(rgb24: 0xCC5049), text: nil)))
     }
 
-    /// The user's decision (2026-11-12): once the tabs pin under the bar, the header and the backgrounds take the
-    /// colour-less look; below the pin, the profile's own.
-    func test_look_colorlessWhileTabsPinned() {
-        XCTAssertEqual(profileLook(rest: .colorful(self.electricPurple), tabsPinned: true), .standard)
-        XCTAssertEqual(profileLook(rest: .colorful(self.electricPurple), tabsPinned: false), .colorful(self.electricPurple))
-        XCTAssertEqual(profileLook(rest: .standard, tabsPinned: false), .standard)
-        XCTAssertEqual(profileLook(rest: .standard, tabsPinned: true), .standard)
+    /// The user's decision (2026-11-16, replacing 2026-11-12's): a coloured profile keeps its look at all times, the tabs
+    /// pinned too; only a standard profile's page turns plain while the tabs are pinned under the bar.
+    func test_pageIsPlainOnlyForAStandardProfileWithItsTabsPinned() {
+        XCTAssertFalse(profilePageIsPlain(look: .colorful(self.electricPurple), tabsPinned: true))
+        XCTAssertFalse(profilePageIsPlain(look: .colorful(self.electricPurple), tabsPinned: false))
+        XCTAssertFalse(profilePageIsPlain(look: .standard, tabsPinned: false))
+        XCTAssertTrue(profilePageIsPlain(look: .standard, tabsPinned: true))
+    }
+
+    /// Pinning or unpinning switches the look only on a standard profile: only there does the page's layout take the
+    /// switch's colour animation (a coloured profile's cards eased from the colours they had off the screen while
+    /// pinned, brighter for 0.3 s as a fling carried into the page, K2 2026-11-16).
+    func test_pinningSwitchesTheLookOnlyOnAStandardProfile() {
+        XCTAssertTrue(profilePinSwitchesLook(look: .standard))
+        XCTAssertFalse(profilePinSwitchesLook(look: .colorful(self.electricPurple)))
     }
 }

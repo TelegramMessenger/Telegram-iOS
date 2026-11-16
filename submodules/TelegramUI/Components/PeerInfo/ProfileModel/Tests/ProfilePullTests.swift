@@ -149,4 +149,47 @@ final class ProfilePullTests: XCTestCase {
         _ = pull.move(translation: 310.0, isExpanded: false)
         XCTAssertNil(pull.end(translation: 310.0, velocity: 60.0, offset: -profilePullResistance(10.0), isExpanded: false).toggle)
     }
+
+    // MARK: - The pull as the engine's drag mapping (plan 2)
+
+    func test_rawInvertsTheShownOffset() {
+        let pull = ProfilePull(startOffset: 0.0, maxOffset: 500.0)
+        for offset: CGFloat in [-80.0, 0.0, 120.0, 540.0] {
+            XCTAssertEqual(pull.offset(forRaw: pull.raw(forOffset: offset), isExpanded: false), offset, accuracy: 1e-9, "offset \(offset)")
+        }
+    }
+
+    func test_offsetForRawMatchesMove() {
+        var pull = ProfilePull(startOffset: 100.0, maxOffset: 500.0)
+        for raw: CGFloat in [100.0, 40.0, 0.0, -30.0, -90.0, -110.0, 0.0, 300.0, 520.0, 600.0] {
+            let pure = pull.offset(forRaw: raw, isExpanded: false)
+            XCTAssertEqual(pull.move(raw: raw, isExpanded: false).offset, pure, accuracy: 1e-9, "raw \(raw)")
+        }
+    }
+
+    func test_moveTranslationIsMoveRaw() {
+        var a = ProfilePull(startOffset: 40.0, maxOffset: 500.0)
+        var b = ProfilePull(startOffset: 40.0, maxOffset: 500.0)
+        let start = b.raw(forOffset: 40.0)
+        for translation: CGFloat in [0.0, 30.0, 90.0, 170.0, 60.0, -200.0] {
+            XCTAssertEqual(a.move(translation: translation, isExpanded: false), b.move(raw: start - translation, isExpanded: false))
+        }
+    }
+
+    func test_endWithRawAndDragVelocityMatchesTheOldForm() {
+        let cases: [(start: CGFloat, translation: CGFloat, velocity: CGFloat, expanded: Bool)] = [
+            (0.0, 60.0, 1400.0, false), (0.0, -30.0, -700.0, true), (100.0, -20.0, 3000.0, false),
+            (300.0, 310.0, 60.0, false), (0.0, 10.0, 100.0, false), (0.0, 200.0, -50.0, true)
+        ]
+        for c in cases {
+            var a = ProfilePull(startOffset: c.start, maxOffset: 1000.0)
+            var b = ProfilePull(startOffset: c.start, maxOffset: 1000.0)
+            let stepA = a.move(translation: c.translation, isExpanded: c.expanded)
+            let start = b.raw(forOffset: c.start)
+            _ = b.move(raw: start - c.translation, isExpanded: c.expanded)
+            XCTAssertEqual(
+                a.end(translation: c.translation, velocity: c.velocity, offset: stepA.offset, isExpanded: c.expanded),
+                b.end(raw: start - c.translation, dragVelocity: -c.velocity, offset: stepA.offset, isExpanded: c.expanded))
+        }
+    }
 }

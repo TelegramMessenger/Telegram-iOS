@@ -78,7 +78,7 @@ event (the chat's message widgets). It is neither a simultaneity grant nor a fai
   (touch delivery, unholdable); the ABSORB of the stopping tap is the forced `.began`
   (`shouldBeginImmediately`), plain exclusion — the engine grants no simultaneity and deliberately has no
   `shouldBeRequiredToFailBy`. Read the limbo gotcha before adding either or moving anything onto `.began`.
-- `PhysicsScrollEngine` and `ScrollFlight` are public so `MediaGrid` can scroll on the same engine; the `ScrollEngine` protocol stays module-internal. `applyShift` and `reanchorDragToCurrentPosition` are public for MediaGrid's library changes, which re-base the offset and edges mid-drag or mid-flight. `shouldStopScrollingOnRelease` is public so MediaGrid can release a drag it cancelled on rotation at zero velocity. `isScrollEnabled` (setting `false` first calls `haltMotionInPlace()`, then disables the pan) exists for hosts that run their own gestures, such as a pinch.
+- `PhysicsScrollEngine` and `ScrollFlight` are public so `MediaGrid` can scroll on the same engine; the `ScrollEngine` protocol stays module-internal. `applyShift` and `reanchorDragToCurrentPosition` are public for MediaGrid's library changes, which re-base the offset and edges mid-drag or mid-flight. `shouldStopScrollingOnRelease` is public so MediaGrid can release a drag it cancelled on rotation at zero velocity. `isScrollEnabled` (setting `false` first calls `haltMotionInPlace()`, then disables the pan) exists for hosts that run their own gestures, such as a pinch; on a scroll chain's trailer (below) it is a wish the chain reads.
 - `.keyframe` plays `KeyframeFlight`. A coordinate-only rebase updates its persistent shift without a
   restart, but only while both edges are open; with a finite edge, shift and latest edges fold into one
   continuous rebake. A real edge change is a durable invalidation (survives sampling ticks, coalesces,
@@ -88,6 +88,86 @@ event (the chat's message widgets). It is neither a simultaneity grant nor a fai
 
 The UIKit-backed suite is the additivity oracle; physics is covered by `PhysicsListIntegrationTests` and
 the physics/keyframe unit suites. The demo defaults to `PhysicsScrollEngine` `.keyframe`.
+
+#### Host primitives (non-list hosts: the Profile v2 page, project of 2026-11-15)
+
+Public, opt-in per engine; a host that sets none of them gets today's engine exactly (the suites pin it). Public
+velocities are points per second in the offset coordinate (positive: the offset grows); times are layer-local seconds
+of the engine's host layer.
+- **Stopping edges** (`setEdgeBehavior(min:max:)`, `ScrollEdgeBehavior.stop`): a deceleration that reaches the edge
+  ends dead on it at the exact crossing (a `UIScrollView` with `bounces = false`); `ScrollFlight.stopArrival` gives
+  when and the on-screen speed (repeated-flick multiplier included). A release already past a stopping edge still
+  springs back. `HardStopEdgeTests`.
+- **Programmatic flights** (`play(_: ScrollMotion)`): `.deceleration(velocity:)`, `.decelerationTo(target:velocity:
+  fallback:)` (keeps the release velocity and rests exactly on the target, unlike UIKit's retarget; a spring when the
+  target is behind or out of reach), `.spring(target:spring:velocity:)` (`ScrollSpring`, Display's
+  `NavigationTransitionSpring` closed form), `.scroll(target:)` (UIKit's 0.3 s animated scroll). Played as
+  `KeyframeFlight`s with an injected path and a re-plan rule (caught, braked, re-planned on edge changes, finalized
+  like a fling), or per frame in `.stepped` (`programmaticMotion`, which also re-plans on an edge change and keeps
+  an `applyShift`). A re-planned `.scroll` continues on its own clock (`Trajectory.scroll(from:to:elapsed:)`), it does
+  not restart from rest. Springs and scrolls follow Slow Animations, decelerations do not. A no-op while dragging.
+  A release so close to a stopping edge that the launch's settle probe reaches it still flies (with its arrival).
+  `ProgrammaticFlightTests`.
+- **Host-owned drag and release** (`dragMapping: ScrollDragMapping`, `releaseDecision`): the mapping replaces the
+  rubber band (its `inverse` places a drag that begins on displaced content); the decision is consulted once per
+  release after `shouldStopScrollingOnRelease`, with `ScrollReleaseState` (the content's velocity: the finger's
+  times the multiplier and the mapping's slope where it let go; the exact `.automatic` rest),
+  and answers `.automatic`, `.stop`, `.hostOwned` (nothing plays, the offset stays where the finger left it) or
+  `.motion`. `HostDragMappingTests`.
+- **Timelines and followers** (`MotionTimeline`, `MotionFollowerSet`, `ScrollFlight.timeline`, `onFlightBraked`): a
+  follower is a layer key path as a function of a timeline's channels; `install` bakes it into one `.linear`
+  keyframe animation on the timeline's own vertices and explicit begin time and parks the model at the final state
+  (install once per launch, brake or splice, never per tick; `apply(state:)` is the per-frame form). An interactive
+  catch publishes the braked flight (`onFlightBraked`, same begin time) BEFORE `onFlightChanged(nil)`, so followers
+  stop with the content; programmatic halts publish none. `MotionTimelineTests`, `MotionFollowerTests`.
+  `MotionRecording` is the recorder form, for a host whose poses come from one pass rather than one function per key
+  (the profile's header): the host runs its pass once per vertex, recording `(layer, keyPath, value)`; `install` puts
+  one `.linear` keyframe animation per key that changes (`.discrete` for `hidden`) on the timeline's vertices and begin
+  time under the followers' keys, and parks every key's model at its final value; `truncated(to:)` keeps the shared
+  vertices' values for a brake. `MotionRecordingTests`.
+- **One flight over two engines** (`ScrollFlightLink(leader:trailer:)`, `boundary`): a leader deceleration toward
+  `boundary`, with the trailer at rest on its min edge (`.keyframe`, scrollable, finite edges), is baked once in the
+  combined coordinate and split (`ScrollFlightLink.split`): the leader plays `min(X, boundary)` and ends at the
+  crossing (its `stopArrival`), the trailer plays the rest, on one clock. A touch on either brakes both at one stop
+  time; an edge change on either before the crossing re-bakes the pair; the release decision sees the combined rest.
+  A programmatic halt dissolves the pair: before the crossing a halt of the leader also stops the waiting trailer,
+  after it only the halted half stops. The trailer carries the leader's repeated-flick multiplier, so its own later
+  re-bakes keep the on-screen speed.
+- **The scroll chain** (`ScrollFlightLink.sharesDrag`, on by default; plan 4 of the profile project, which replaced
+  plan 2's drag hand-over): the leader's pan drives one combined offset `X = leader + (trailer − trailerMin)` while the
+  leader can scroll (`isScrollEnabled`). The leader shows `min(X, boundary)` through its drag mapping (the axis's
+  `dragCeiling` holds it at the boundary while the proposal runs on), the trailer `trailerMin + max(0, X − boundary)`
+  (its own rubber band past its end), reported to its host as a drag of its own; a drag that begins with the trailer
+  scrolled starts from the combined offset (`beginDrag(from:)`). So one drag collapses the leader and goes on into the
+  trailer's content without lifting, and back. The release is decided once on `X` by the leader's release decision and
+  played on one begin time: a free deceleration from the leader's range into the trailer is plan 1's split (above); a
+  path from the trailer's content back into the leader's range is the mirror (`ScrollFlightLink.splitBack`,
+  `LinkedFlightPair.trailerLeads`: the trailer's half ends at the crossing, a halt of the trailer before it stops the
+  waiting leader, an edge change before it re-bakes a free deceleration from the trailer's live state, or else leaves
+  the leader at the boundary); a path crossing more than once, or a motion other than a free deceleration crossing
+  forward (the profile's snaps never do), is one coupled motion (`mapped`, `LinkedFlightPair.isChained`: a halt of
+  either halts both, an edge change dissolves it). A touch on either brakes
+  both, and a touch on a trailer moving on its own is the chain's pan's catch (it force-begins and absorbs the tap). A
+  scene cancel releases at rest. While chained (`isChainedTrailer`) the trailer's own pan is off and its
+  `isScrollEnabled` is a wish: turning it off (the trailer's pinch, zoom, selection) ends the chained drag at rest, both
+  hosts told, and the rest of that gesture is ignored; a gesture that BEGINS while the wish is off is ignored whole. A
+  host gesture that must join the drag can recognize alongside `drivingPanGestureRecognizer` (MediaGrid's pinch does
+  not: no pinch while the page drags the grid). A leader held at the boundary and shifted (its host keeps it pinned at a moved pin)
+  moves the drag's ceiling with it, `boundary` changes reach a drag in progress, and a trailer shifted mid-drag carries
+  its part of the proposal along while it has one (a host zeroing it as the drag comes back below the boundary does
+  not move the leader). A leader that cannot scroll chains nothing (the trailer takes its pan back), and a
+  leader turned off mid-drag ends it at rest. `onChainMembershipChanged` tells the trailer's host each time it joins or
+  leaves a chain (link made or invalidated, `sharesDrag` turned, the leader's scrolling turned), with
+  `isChainedTrailer` already updated: MediaGrid re-checks a lock it set before the link there. `.stepped` on either
+  engine: no motion crosses the boundary, each engine releases in its own range. With `sharesDrag` off the link couples
+  the flights only. `ScrollChainTests`, `ScrollChainAxisTests`, MediaGrid's `MediaGridChainTests` (the real lock).
+- **Pans over controls and moving content** (`panBeginsOverControls`, `isMoving`, `presentedOffset`):
+  `PanOverControlsTests`.
+- **The drag, seen from the host** (`panGestureRecognizer`, `proposedDragOffset`, `ScrollReleaseState.dragVelocity`):
+  the engine's own pan (a host may make IT wait and may recognize it, never the other way round), the unbanded offset
+  the mapping receives while a drag is in progress (nil otherwise; a host-owned pull reads its thresholds from it),
+  and the recognizer's raw release velocity (offset-signed, before the low-pass, multiplier and slope).
+  `HostDragMappingTests`.
 
 📖 **Read before changing:** `ScrollEngine.swift`, `UIKitScrollEngine.swift`, `PhysicsScrollEngine.swift`,
 `PhysicsScrollCore.swift`, `KeyframeFlight.swift`; `docs/plans/2026-05-26-scroll-engine-seam-design.md`,
@@ -273,7 +353,9 @@ For TelegramUI's `CoreListChatHistoryBackend` and the News feeds:
   as the flight's part, which a later pass does not fold into its own track (`ViewportAnimationOffsetTests`).
 - `onScrollFlightChanged` (a flight starts, re-bakes, splices or ends; `.keyframe` only) and
   `ScrollFlight.edgeArrival` (when and how fast a bouncing flight reaches its edge: its first sample past its
-  resting place): the chat's companion bump (`CoreListChatHistoryBackend.edgeBumped`).
+  resting place): the chat's companion bump (`CoreListChatHistoryBackend.edgeBumped`). `ScrollFlight.stopArrival` is
+  the exact crossing of a stopping edge (see "Host primitives"), and `ScrollFlight.timeline` the flight as a
+  `MotionTimeline` (offset with `coordinateShift`, own vertices and begin time) for baked followers.
 - `isScrollDecelerating` (at `didEndDragging`, every mode); `isScrollFlightActive` (`.keyframe` only);
   `didEndScrolling` fires when a flight ends AND when `.stepped`/UIKit deceleration rests
   (`onDidEndDecelerating`; `SteppedDecelerationEndTests`).
@@ -292,7 +374,9 @@ For TelegramUI's `CoreListChatHistoryBackend` and the News feeds:
   at `contentFrame(of:)`, a row's frame in the content's coordinates. A survivor's own slide in a pass (its additive
   `position.y` track, while the offset jumps) is the row's, not the content's: a view that must follow a row copies it
   from the row's layer (the inline results panel's glass does). A follower placed from per-frame callbacks trails a render-server flight by
-  the commit's frame or two (measured up to 60 pt, the inline results panel's glass). `ContentMotionMirrorTests`.
+  the commit's frame or two (measured up to 60 pt, the inline results panel's glass). The seam is the engine's
+  (`PhysicsScrollEngine.addContentMotionMirror(_:)` / `removeContentMotionMirror(_:)`, public), so a host without a list
+  uses it too (SparseItemGrid's panes); the list's methods call through. `ContentMotionMirrorTests`.
 - **Row geometry is a pair, and picking the wrong half is silent.** `presentedFrame(of:)` is where a row IS
   — the default, used instead of `convert(_:from:)`. `settledFrame(of:)` is where it WILL BE; only for
   reporting a just-submitted pass's outcome alongside its transition. Both are ancestor-path-agnostic. See "Content offsets" in
@@ -440,7 +524,8 @@ height/opacity untouched.
   CA through the tail. `Curve.custom` carries `Float` and is inexact; payload-free curves are exact `Double`.
 
 CoreList uses **no `CATransaction`**: it writes only UIView-backed layers (null actions outside animation
-blocks), and completions attach via `CAAnimation.setCoreListCompletion`.
+blocks), and completions attach via `CAAnimation.setCoreListCompletion`. The one exception is `MotionFollowerSet`,
+whose followers are usually standalone layers: it writes their models with actions disabled.
 
 #### Resuming from the screen
 

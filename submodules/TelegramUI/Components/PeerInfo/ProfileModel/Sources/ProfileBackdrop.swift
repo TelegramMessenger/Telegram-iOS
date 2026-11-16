@@ -48,10 +48,21 @@ public enum ProfileLook: Equatable {
     case standard
 }
 
-/// The look the page shows: the profile's own while the tabs are below the bar; the colour-less look once they pin
-/// under it (the user's decision of 2026-11-12), for the header and every background alike.
-public func profileLook(rest: ProfileLook, tabsPinned: Bool) -> ProfileLook {
-    return tabsPinned ? .standard : rest
+/// Whether the page turns plain: a standard profile's page does while its tabs are pinned under the bar, so the bar over
+/// them is white as today's pinned header (2026-11-12); a coloured profile keeps its look at all times, the tabs pinned
+/// too (the user, 2026-11-16).
+public func profilePageIsPlain(look: ProfileLook, tabsPinned: Bool) -> Bool {
+    if case .colorful = look {
+        return false
+    }
+    return tabsPinned
+}
+
+/// Whether pinning or unpinning the tabs switches the page's look (`profilePageIsPlain`): only then does the page's layout
+/// take the switch's colour animation. A coloured profile keeps its look, and an animated layout would only ease its
+/// cards' fills from the colours they had while pinned, sampled off the screen above it.
+public func profilePinSwitchesLook(look: ProfileLook) -> Bool {
+    return profilePageIsPlain(look: look, tabsPinned: true) != profilePageIsPlain(look: look, tabsPinned: false)
 }
 
 /// The look of a profile colour without a collectible, in today's direction (`PeerInfoCoverComponent`): its `secondary`

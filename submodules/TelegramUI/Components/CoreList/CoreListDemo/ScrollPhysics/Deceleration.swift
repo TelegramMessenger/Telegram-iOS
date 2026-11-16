@@ -12,6 +12,12 @@ struct Deceleration {
     let max: CGFloat
     let rate: CGFloat
     let vScale: CGFloat
+    /// What a crossing does at each edge (`ScrollEdgeBehavior`); `.bounce` is UIKit's, and the default.
+    var minBehavior: ScrollEdgeBehavior = .bounce
+    var maxBehavior: ScrollEdgeBehavior = .bounce
+    /// Set by a `step` that ended the deceleration on a stopping edge: milliseconds into that step at which the
+    /// edge was reached, and the on-screen velocity there (pts/ms, `vScale` included).
+    var stopArrival: (timeMs: CGFloat, velocity: CGFloat)? = nil
 
     /// Below this the integrator calls a free deceleration finished. Not private: `ScrollAxis.step`
     /// needs the same threshold to tell a deceleration that was RUNNING from an axis already at rest.
@@ -50,6 +56,14 @@ struct Deceleration {
             let decayE = Self.decay(dtMs: timeToBound, rate: rate)
             offset += velocity * rate * (1 - decayE) / (1 - rate) * vScale // ≈ edge (frac approximates time, per §2)
             velocity *= decayE
+            if (edge == hi ? maxBehavior : minBehavior) == .stop {
+                // A stopping edge ends the deceleration dead on it, at the crossing instant; the speed it arrived
+                // with is reported as shown (the free-deceleration term carries `vScale`).
+                stopArrival = (timeToBound, velocity * vScale)
+                offset = edge
+                velocity = 0
+                return (true, true)
+            }
             // The edge just crossed, not one re-derived from the offset: a release on (or within rounding of)
             // the min edge moving past it integrates for ~zero time and can still be `>= min` here, which
             // `offset < min` read as the MAX edge. CoreList/CLAUDE.md, "The bounce springs toward the edge".

@@ -187,12 +187,12 @@ final class ProfileSectionStackView: UIView {
     }
 
     /// Re-samples the cards' colour only (the per-scroll pass). `background(y)` is in the stack's coordinates.
-    func updateBackground(_ background: (CGFloat) -> UIColor) {
+    func updateBackground(_ background: (CGFloat) -> UIColor, writer: ProfileMotionWriter? = nil) {
         for id in self.order {
             guard let views = self.sectionViews[id], let frame = views.cardFrame, !views.card.isHidden else {
                 continue
             }
-            views.card.updateBackground { background(frame.minY + $0) }
+            views.card.updateBackground({ background(frame.minY + $0) }, writer: writer)
         }
     }
 

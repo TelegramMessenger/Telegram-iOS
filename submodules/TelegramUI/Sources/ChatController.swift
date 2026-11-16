@@ -39,6 +39,7 @@ import LocationUI
 import BotPaymentsUI
 import DeleteChatPeerActionSheetItem
 import HashtagSearchUI
+import CoreList
 import LegacyMediaPickerUI
 import Emoji
 import PeerAvatarGalleryUI
@@ -8653,6 +8654,18 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     public func updateIsScrollingLockedAtTop(isScrollingLockedAtTop: Bool) {
         self.chatDisplayNode.isScrollingLockedAtTop = isScrollingLockedAtTop
     }
+
+    public var historyScrollEngine: PhysicsScrollEngine? {
+        return self.chatDisplayNode.historyNode.scrollEngine
+    }
+
+    public var embeddedHistoryWillJump: (() -> Void)?
+
+    public var historyScrollIsHeld: Bool {
+        return self.chatDisplayNode.historyScrollIsHeld
+    }
+
+    public var historyScrollIsHeldUpdated: (() -> Void)?
     
     override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
         var layout = layout
