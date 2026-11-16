@@ -251,8 +251,11 @@ private final class SheetContent: CombinedComponent {
                 titleString = environment.strings.Gift_Offer_Title
                 amountTitle = environment.strings.Gift_Offer_PriceSectionTon
                 amountPlaceholder = environment.strings.Gift_Offer_PricePlaceholder
-                // The gift's own floor (`offer_min_amount`) when the server sets one, never below the general minimum.
-                minAmount = StarsAmount(value: max(starGiftOnchainOfferMinAmount, gift.minOfferNanotons ?? 0), nanos: 0)
+                // The gift's own floor (`offer_min_amount`) when the server sets one, never below the general minimum,
+                // rounded up to tenths of a Gram (11.89 → 11.9, 11.99 → 12).
+                let minOfferStep: Int64 = 100_000_000
+                let minOffer = max(starGiftOnchainOfferMinAmount, gift.minOfferNanotons ?? 0)
+                minAmount = StarsAmount(value: (minOffer + minOfferStep - 1) / minOfferStep * minOfferStep, nanos: 0)
                 maxAmount = StarsAmount(value: starGiftOnchainOfferMaxAmount, nanos: 0)
                 
                 if let tonUsdRate = withdrawConfiguration.tonUsdRate, let amount = state.amount, amount > StarsAmount.zero {
