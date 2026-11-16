@@ -210,7 +210,7 @@ double timed(DOMEnv& env, const std::string& code) {
 // The fragment parser looks its context element's local name up among gumbo's tags (Task 18, fix round 1). Only an
 // ASCII name no longer than gumbo's longest tag name can be one, so a 4 Mi-unit name is not converted to UTF-8 (12 MB on
 // every innerHTML, outerHTML and insertAdjacentHTML set). The CPU times show it, by three orders of magnitude.
-WR_TEST(testAFragmentContextsLongNameIsNotConverted) {
+WR_TEST_IN(timing, testAFragmentContextsLongNameIsNotConverted) {
     DOMEnv env;
     env.eval("var long = document.createElement('a' + '\\u4e00'.repeat(1 << 22)), short = document.createElement('a');"
              "long.appendChild(document.createElement('i')); short.appendChild(document.createElement('i'));");

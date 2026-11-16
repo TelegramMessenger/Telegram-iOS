@@ -14,6 +14,7 @@
 #include "quickjs.h"
 #include "Sources/Render/LayerMirror.h"
 #include "Sources/Render/LayerTree.h"
+#include "Tests/JSHarness.h"
 #include "Tests/FakeRenderHost.h"
 #include "Tests/HostHarness.h"
 #include "Tests/RenderHarness.h"
@@ -323,7 +324,7 @@ WR_TEST(testCommitStylesWritesItsOwnProperties) {
 /// (4,033 properties, one of them in every keyframe with a long value of words that are not colours) sample in a few
 /// milliseconds (56 ms when every property lookup was a scan, at -O2). The best of three samples, each forced by a seek,
 /// so a loaded host does not fail it.
-WR_TEST(testSamplingIsLinear) {
+WR_TEST_IN(timing, testSamplingIsLinear) {
     RenderEnv env(kPage);
     env.env().eval("const words = 'abc '.repeat(1000); const frames = [];"
                    " for (let k = 0; k < 64; k++) { const f = {'--w': words + k}; for (let v = 0; v < 63; v++) f['--p' + k + '_' + v] = 'x'; frames.push(f); }"
@@ -332,9 +333,9 @@ WR_TEST(testSamplingIsLinear) {
     double best = 1e9;
     for (int i = 1; i <= 3; i++) {
         env.env().eval("big.currentTime = " + std::to_string(50000 + i) + "; 1");
-        const auto start = std::chrono::steady_clock::now();
+        const double start = wr_test::threadCpuMs(); // the thread's CPU: machine load moves it less than wall time
         env.flush();
-        best = std::min(best, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        best = std::min(best, (wr_test::threadCpuMs() - start));
     }
     if (best >= 20) {
         std::printf("  sampling took %.1f ms at best\n", best);

@@ -275,7 +275,7 @@ double cpuToRemoveAll(int children, const char* how) {
 
 } // namespace
 
-WR_TEST(testRemovingAllChildrenIsLinear) {
+WR_TEST_IN(timing, testRemovingAllChildrenIsLinear) {
     // Past the strict caps (widget-sandbox v0.3.0), which stop the widget: the old caps, which compat keeps.
     wr_test::ScopedLimits compat(wr::Limits::compat());
     for (const char* how : {"p.textContent = ''", "p.replaceChildren()", "q.appendChild(f)"}) {

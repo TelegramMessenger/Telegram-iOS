@@ -11,6 +11,7 @@
 
 #include "Sources/DOM/DOM.h"
 #include "Sources/DOM/ParserInternal.h"
+#include "Tests/JSHarness.h"
 #include "Tests/DOMHarness.h"
 
 using wr_test::DOMEnv;
@@ -600,9 +601,9 @@ static double secondsToParse(const std::string& html) {
     for (int run = 0; run < 3; run++) {
         {
             wr::Ref<wr::Document> document = wr::Document::createHTML(ctx);
-            auto start = std::chrono::steady_clock::now();
+            double start = wr_test::threadCpuMs(); // the thread's CPU: machine load moves it less than wall time
             wr::parseDocumentInto(ctx, *document, html);
-            best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+            best = std::min(best, (wr_test::threadCpuMs() - start) / 1000.0);
         }
         // A tree is a cycle (node to document and back), freed only by the collector: run it, or three
         // 100,000-node documents meet the test runtime's 64 MB limit.
@@ -613,7 +614,7 @@ static double secondsToParse(const std::string& html) {
 
 // Review Focus 1, at the DOM: gumbo is linear (Task 14), and building the DOM from its tree must add nothing
 // worse. 4x the input in at most 8x the time, and 256 KiB in at most 10x what plain paragraphs take.
-WR_TEST(testPathologicalMarkupParsesLinearly) {
+WR_TEST_IN(timing, testPathologicalMarkupParsesLinearly) {
     // Past the strict caps (widget-sandbox v0.3.0), which stop the widget: the old caps, which compat keeps.
     wr_test::ScopedLimits compat(wr::Limits::compat());
     const double plain = secondsToParse(repeat("<p>text</p>", 256 * 1024));

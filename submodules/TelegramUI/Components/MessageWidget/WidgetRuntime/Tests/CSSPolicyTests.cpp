@@ -13,6 +13,7 @@
 #include <litehtml/string_id.h>
 
 #include "Sources/Host/CSSPolicy.h"
+#include "Tests/JSHarness.h"
 #include "Tests/HostHarness.h"
 
 namespace policy = wr::css::policy;
@@ -340,9 +341,9 @@ namespace {
 double fastest(int runs, const std::function<void()>& f) {
     double best = 1e9;
     for (int i = 0; i < runs; i++) {
-        const auto start = std::chrono::steady_clock::now();
+        const double start = wr_test::threadCpuMs(); // the thread's CPU: machine load moves it less than wall time
         f();
-        best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        best = std::min(best, (wr_test::threadCpuMs() - start) / 1000.0);
     }
     return best;
 }
@@ -363,7 +364,7 @@ bool linear(const char* what, size_t n, const std::function<void(size_t)>& f) {
 /// The final review's C1: the core's rewrites are linear in their input. css_token has no move, so a rewrite that
 /// erased or inserted in the middle of a vector copied the rest of it each time, and a family list rescanned every
 /// group it kept.
-WR_TEST(testTheRewritesAreLinear) {
+WR_TEST_IN(timing, testTheRewritesAreLinear) {
     CHECK(linear("selector :disabled rewrites", 1000, [](size_t n) {
         std::string text = "a";
         for (size_t i = 0; i < n; i++) {
