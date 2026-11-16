@@ -4689,7 +4689,11 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 }
                 
                 strongSelf.historyView = transition.historyView
-                
+                // The list's first row is the newest loaded message: the history's top only when nothing newer is left to
+                // load. A profile tab's scroll chain (the history's engine linked under the page) must not cross a loaded
+                // top into the page before the newest messages arrive (final review I2); no other history is chained.
+                strongSelf.listView.scrollEngine?.chainTopIsFinal = transition.historyView.originalView.laterId == nil && !transition.historyView.originalView.holeLater
+
                 let loadState: ChatHistoryNodeLoadState
                 var alwaysHasMessages = false
                 if case .custom = strongSelf.source {

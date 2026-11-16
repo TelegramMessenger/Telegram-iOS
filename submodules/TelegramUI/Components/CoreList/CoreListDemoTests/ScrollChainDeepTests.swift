@@ -149,6 +149,49 @@ final class ScrollChainDeepTests: XCTestCase {
         withExtendedLifetime(link) {}
     }
 
+    /// A trailer whose declared top is not its content's (a chat's loaded history with newer messages still to load:
+    /// `chainTopIsFinal` false) is not the chain's top: a drag at it rubber-bands the trailer while the page holds at
+    /// the pin (final review I2, 2026-11-17).
+    func testAProvisionalTopIsNotCrossedByADrag() {
+        let (leader, trailer, link) = self.makeChain(trailerOffset: 300, trailerMin: 0)
+        trailer.chainTopIsFinal = false
+        self.drag(leader, .began, translation: 0)
+        self.drag(leader, .changed, translation: 400)
+        XCTAssertEqual(leader.offset, 551, accuracy: 0.5, "the page holds at the pin")
+        XCTAssertLessThan(trailer.offset, -0.5, "the trailer rubber-bands past its loaded top")
+        XCTAssertGreaterThan(trailer.offset, -100, "banded, not moved one to one")
+        self.drag(leader, .cancelled, translation: 400)
+        withExtendedLifetime(link) {}
+    }
+
+    /// A fling toward a provisional top stays in the trailer: it bounces on its loaded top, the page stays pinned.
+    func testAFlightTowardAProvisionalTopStaysInTheTrailer() {
+        let (leader, trailer, link) = self.makeChain(trailerOffset: 600, trailerMin: 0)
+        trailer.chainTopIsFinal = false
+        self.fling(leader, velocity: 3000)
+        XCTAssertTrue(trailer.isMoving, "non-vacuity: the trailer flies")
+        let t0 = CACurrentMediaTime()
+        self.tick([trailer, leader], at: t0 + 20.0)
+        XCTAssertEqual(leader.offset, 551, accuracy: 1e-9)
+        XCTAssertEqual(trailer.offset, 0, accuracy: 0.5, "it rests on its loaded top")
+        withExtendedLifetime(link) {}
+    }
+
+    /// Once the top is final (the newest messages loaded), the same drag goes on across it into the page.
+    func testATopBecomingFinalMidDragIsCrossed() {
+        let (leader, trailer, link) = self.makeChain(trailerOffset: 300, trailerMin: 0)
+        trailer.chainTopIsFinal = false
+        self.drag(leader, .began, translation: 0)
+        self.drag(leader, .changed, translation: 100)
+        XCTAssertEqual(trailer.offset, 200, accuracy: 0.5)
+        trailer.chainTopIsFinal = true
+        self.drag(leader, .changed, translation: 350)
+        XCTAssertEqual(trailer.offset, 0, accuracy: 0.5)
+        XCTAssertEqual(leader.offset, 501, accuracy: 0.5)
+        self.drag(leader, .cancelled, translation: 350)
+        withExtendedLifetime(link) {}
+    }
+
     func testATopArrivingOnAFlightsPathCarriesItIntoTheLeader() {
         let (leader, trailer, link) = self.makeChain(trailerOffset: 600, trailerMin: nil)
         self.fling(leader, velocity: 3000)

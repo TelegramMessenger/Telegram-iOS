@@ -422,7 +422,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
                 // A virtualized trailer declares its top only while its first row is loaded (and re-declares it after a
                 // re-base): the chain's drag follows it, and a flight from deep on its way there carries on.
                 if isChainedTrailer, let leader = trailerLink?.leader {
-                    leader.chainTrailerTopChanged(to: core.edges.min)
+                    leader.chainTrailerTopChanged(to: chainTop)
                 }
                 promoteDeepChainFlightIfNeeded()
             }
@@ -521,6 +521,27 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         return pan
     }
 
+    /// Whether this engine's declared min edge is its content's top, for a scroll chain it trails (default true). A
+    /// virtualized trailer whose first loaded row is not its content's first (a chat's loaded history with newer
+    /// messages still to load) declares its min so that it bounces there, but the chain must not cross it into the page:
+    /// false makes the chain take the top as unknown, as deep in a list, until it is final (the chain crossed a chat's
+    /// loaded top and unpinned the page before the newest messages loaded; final review I2, 2026-11-17).
+    public var chainTopIsFinal = true {
+        didSet {
+            guard chainTopIsFinal != oldValue, core.edges.min != nil else {
+                return
+            }
+            if isChainedTrailer, let leader = trailerLink?.leader {
+                leader.chainTrailerTopChanged(to: chainTop)
+            }
+            promoteDeepChainFlightIfNeeded()
+        }
+    }
+    /// The top a chain reads for this trailer: its declared min edge while that is final.
+    private var chainTop: CGFloat? {
+        return chainTopIsFinal ? core.edges.min : nil
+    }
+
     /// A chained drag in progress (this engine leads): the boundary and the trailer's top.
     private var chainDrag: (boundary: CGFloat, trailerMin: CGFloat)?
     /// The chained drag's trailer top is the trailer's declared min edge; false: a virtual top (`armChainIfLinked`).
@@ -548,7 +569,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         }
         let atBoundary = abs(core.offset - boundary) <= 0.5
         let trailerMin: CGFloat
-        if let declared = trailer.core.edges.min {
+        if let declared = trailer.chainTop {
             trailerMin = declared
             chainTopIsKnown = true
         } else {
@@ -677,9 +698,13 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
         let slope = inTrailer ? 1.0 : core.dragMappingSlope
         let axisVelocity = decelerates ? core.decelerationVelocity * slope : 0.0
         let contentVelocity = axisVelocity * core.decelerationVelocityScale * 1000.0
-        let lo = core.edges.min ?? (x - PhysicsScrollCore.sentinelDistance)
+        // A trailer whose declared top is not final (`chainTopIsFinal` false; the chain's top is a virtual one far above)
+        // bounces on that top as its own edge: the combined path's lower edge is it, so the motion stays in the trailer.
+        // Its top is already declared, so no later declaration would re-bake the flight against it.
+        let provisionalTop: CGFloat? = topIsKnown ? nil : trailer.core.edges.min.map { chain.boundary + ($0 - chain.trailerMin) }
+        let lo = provisionalTop ?? core.edges.min ?? (x - PhysicsScrollCore.sentinelDistance)
         let hi = chain.boundary + ((trailer.core.rangeEdges.max ?? (trailer.core.offset + PhysicsScrollCore.sentinelDistance)) - chain.trailerMin)
-        let behavior = (min: core.edgeBehavior.min, max: trailer.core.edgeBehavior.max)
+        let behavior = (min: provisionalTop != nil ? trailer.core.edgeBehavior.min : core.edgeBehavior.min, max: trailer.core.edgeBehavior.max)
         func deceleration(_ velocity: CGFloat) -> Trajectory {
             return core.bakeDeceleration(from: x, velocity: velocity, min: lo, max: hi, behavior: behavior)
         }
@@ -787,7 +812,7 @@ public final class PhysicsScrollEngine: NSObject, ScrollEngine {
     /// (`splitBack`), re-baked from the trailer's live state with the leader's release decision; otherwise the trailer's
     /// own re-bake handles the edge.
     private func promoteDeepChainFlightIfNeeded() {
-        guard let leader = deepChainLeader, let f = flight, let top = core.edges.min, isChainedTrailer,
+        guard let leader = deepChainLeader, let f = flight, let top = chainTop, isChainedTrailer,
               leader.leaderLink?.trailer === self, leader.flight == nil, !leader.isDragInProgress, !leader.core.isDecelerating,
               abs(leader.core.offset - deepChainBoundary) <= 0.5 else {
             return
