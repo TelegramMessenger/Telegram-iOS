@@ -406,8 +406,13 @@ public class ShareRootControllerImpl {
                 |> filter { $0.primary != nil }
                 |> take(1)
                 |> mapToSignal { accounts -> Signal<(ShareControllerEnvironment, ShareControllerAccountContext, [ShareControllerSwitchableAccount]), NoError> in
-                    guard let primary = accounts.primary else { return .complete() }
+                    guard var primary = accounts.primary else { return .complete() }
                     let contexts = accounts.accounts.map { $0.1 }
+                    // A Saved Messages shortcut names its own account's user: open that account, where the
+                    // peer is Saved Messages, rather than select it as a regular user in the primary one.
+                    if let immediatePeerId, let context = contexts.first(where: { $0.account.peerId == immediatePeerId }) {
+                        primary = context
+                    }
                     let environment = ShareControllerExtensionEnvironment(sharedContext: primary.sharedContext, accounts: contexts)
                     return combineLatest(contexts.map { accountContext in
                         accountContext.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: accountContext.account.peerId))

@@ -57,25 +57,50 @@ public func requestGiftWalletSigningAccess(context: AccountContext, getControlle
     ))
 }
 
-/// Lists a gift held in the user's wallet on Fragment from outside the gift page (the wallet's collectible screen):
-/// the key check, the price screen, then the listing transaction. `completion` runs once the listing is sent, with
-/// the gift as it is now listed (TON price, `my_sale`), for the caller to show (with its toast) before the network
-/// confirms it.
+/// The gift as it is once its on-chain sale is cancelled: no price, no `my_sale`, back in the user's wallet.
+public func starGiftUnlistedLocally(context: AccountContext, gift: StarGift.UniqueGift) -> StarGift.UniqueGift {
+    var flags = gift.flags
+    flags.remove(.isMySale)
+    var updatedGift = gift.withResellAmounts(nil).withResellForTonOnly(false).withFlags(flags)
+    if let walletAddress = context.walletContext?.stateValue.walletAddress {
+        updatedGift = updatedGift.withOwner(.address(walletAddress))
+    }
+    return updatedGift
+}
+
+/// Lists a gift held in the user's wallet on Fragment, or re-prices it when it is the user's listed lot (`my_sale`),
+/// from outside the gift page (the wallet's collectible screen): the key check, the price screen, then the
+/// transaction. `completion` runs once the transaction is sent, with the gift as it is now (TON price, `my_sale`; or
+/// unlisted, when a re-pricing cancelled the old listing but could not list again), for the caller to show before the
+/// network confirms it.
 public func openStarGiftOnchainListing(context: AccountContext, gift: StarGift.UniqueGift, getController: @escaping () -> ViewController?, completion: @escaping (StarGift.UniqueGift) -> Void) {
+    let isListed = gift.flags.contains(.isMySale)
     requestGiftWalletSigningAccess(context: context, getController: getController, action: {
         guard let controller = getController() else {
             return
         }
         var resellControllerImpl: (() -> StarsWithdrawScreen?)?
-        let resellController = context.sharedContext.makeStarGiftResellScreen(context: context, gift: gift, update: false, completion: { price in
+        let resellController = context.sharedContext.makeStarGiftResellScreen(context: context, gift: gift, update: isListed, completion: { price in
             guard price.currency == .ton else {
                 // Fragment sells for TON only.
                 return
             }
-            // The price screen stays with progress on its button until the listing is sent.
+            // The price screen stays with progress on its button until the transaction is sent.
             resellControllerImpl?()?.setInProgress(true)
-            let _ = (listStarGiftOnchain(context: context, gift: gift, amount: price.amount.value)
+            let signal = isListed
+                ? changeStarGiftOnchainPrice(context: context, gift: gift, amount: price.amount.value)
+                : listStarGiftOnchain(context: context, gift: gift, amount: price.amount.value)
+            let _ = (signal
             |> deliverOnMainQueue).start(error: { error in
+                if error.leftGiftUnlisted {
+                    // Re-pricing cancelled the old listing: the gift is off sale now, whatever the price screen does.
+                    resellControllerImpl?()?.dismissAnimated()
+                    if let controller = getController() {
+                        presentGiftOnchainSaleError(context: context, error: error, controller: controller)
+                    }
+                    completion(starGiftUnlistedLocally(context: context, gift: gift))
+                    return
+                }
                 resellControllerImpl?()?.setInProgress(false)
                 if let controller = resellControllerImpl?() ?? getController() {
                     presentGiftOnchainSaleError(context: context, error: error, controller: controller)
@@ -92,6 +117,25 @@ public func openStarGiftOnchainListing(context: AccountContext, gift: StarGift.U
             return resellController as? StarsWithdrawScreen
         }
         controller.push(resellController)
+    })
+}
+
+/// Takes the user's listed lot (`my_sale`) off sale from outside the gift page (the wallet's collectible screen): the
+/// key check, then `cancelStarGiftOnchainSale`. `updateProgress` brackets the request; `completion` runs once it is
+/// sent, with the gift as it is now (unlisted, back in the wallet).
+public func unlistStarGiftOnchainWithSigningAccess(context: AccountContext, gift: StarGift.UniqueGift, getController: @escaping () -> ViewController?, updateProgress: @escaping (Bool) -> Void, completion: @escaping (StarGift.UniqueGift) -> Void) {
+    requestGiftWalletSigningAccess(context: context, getController: getController, action: {
+        updateProgress(true)
+        let _ = (unlistStarGiftOnchain(context: context, gift: gift)
+        |> deliverOnMainQueue).start(error: { error in
+            updateProgress(false)
+            if let controller = getController() {
+                presentGiftOnchainSaleError(context: context, error: error, controller: controller)
+            }
+        }, completed: {
+            updateProgress(false)
+            completion(starGiftUnlistedLocally(context: context, gift: gift))
+        })
     })
 }
 

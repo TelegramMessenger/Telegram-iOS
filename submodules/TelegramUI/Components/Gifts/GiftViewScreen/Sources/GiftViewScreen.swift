@@ -2173,10 +2173,6 @@ private final class GiftViewSheetContent: CombinedComponent {
                 guard let controller else {
                     return
                 }
-                if controller.dismissesAfterUnlist {
-                    controller.dismissAnimated()
-                    return
-                }
                 let isTablet = controller.validLayout?.metrics.isTablet ?? false
                 controller.present(UndoOverlayController(
                     presentationData: presentationData,
@@ -7299,8 +7295,6 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     fileprivate let customAction: CustomAction?
     
     public var disposed: () -> Void = {}
-    /// Opened from the wallet: a sent unlisting closes the page, and the wallet reports it (`updateGiftLocally`).
-    public var dismissesAfterUnlist = false
     
     public init(
         context: AccountContext,

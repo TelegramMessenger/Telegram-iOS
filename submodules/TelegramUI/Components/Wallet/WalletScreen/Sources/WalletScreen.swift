@@ -2841,19 +2841,6 @@ private final class WalletScreenComponent: Component {
             guard let component = self.component, let controller = self.environment?.controller() else {
                 return
             }
-            if let gift = Self.myListedGift(collectible) {
-                // A listed gift is managed from its gift page (reprice, unlist), not as a wallet NFT.
-                let walletContext = component.walletContext
-                controller.push(component.context.sharedContext.makeWalletGiftViewScreen(context: component.context, gift: gift, giftUpdated: { [weak self] gift in
-                    self?.giftSaleUpdated(gift)
-                }, dismissed: { [weak self, weak walletContext] in
-                    guard let self, let walletContext else {
-                        return
-                    }
-                    self.listedGiftRefreshDisposable.set(walletContext.beginCollectiblesScreenUpdates())
-                }))
-                return
-            }
             let walletContext = component.walletContext
             controller.push(component.context.sharedContext.makeWalletCollectibleScreen(
                 context: component.context,
@@ -2890,8 +2877,10 @@ private final class WalletScreenComponent: Component {
                 index: currentIndex ?? previous?.index ?? 0,
                 timestamp: CFAbsoluteTimeGetCurrent()
             )
-            // Listing and unlisting are reported here, on the wallet; a re-pricing is reported by the gift's page.
-            if wasListed != isListed, let environment = self.environment, let controller = environment.controller() {
+            // Listing, re-pricing and unlisting are reported here, on the wallet.
+            let previousPrice = (previous?.gift ?? currentIndex.flatMap({ items[$0].nft?.gift })).flatMap(Self.listedPrice)
+            let isRepriced = wasListed && isListed && previousPrice != Self.listedPrice(gift)
+            if wasListed != isListed || isRepriced, let environment = self.environment, let controller = environment.controller() {
                 let presentationData = self.component?.context.sharedContext.currentPresentationData.with { $0 }
                 let giftTitle = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: environment.dateTimeFormat))"
                 let text = isListed ? environment.strings.Gift_Onchain_List_Sent(giftTitle).string : environment.strings.Gift_Onchain_Unlist_Sent(giftTitle).string

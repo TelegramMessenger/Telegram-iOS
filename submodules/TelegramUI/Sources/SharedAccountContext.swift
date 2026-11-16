@@ -4997,17 +4997,6 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         return controller
     }
     
-    public func makeWalletGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, giftUpdated: @escaping (StarGift.UniqueGift) -> Void, dismissed: (() -> Void)?) -> ViewController {
-        let controller = GiftViewScreen(context: context, subject: .uniqueGift(gift, nil), updateGiftLocally: { _, gift in
-            giftUpdated(gift)
-        })
-        controller.dismissesAfterUnlist = true
-        controller.disposed = {
-            dismissed?()
-        }
-        return controller
-    }
-    
     public func makeGiftViewScreen(context: AccountContext, profileGift: ProfileGiftsContext.State.StarGift, profileGiftsContext: ProfileGiftsContext?, dismissed: (() -> Void)?) -> ViewController {
         let controller = GiftViewScreen(context: context, subject: .profileGift(context.account.peerId, profileGift), profileGiftsContext: profileGiftsContext)
         controller.disposed = {
