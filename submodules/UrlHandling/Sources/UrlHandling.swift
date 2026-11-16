@@ -505,7 +505,7 @@ func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternal
                             }
                         }
                     }
-                } else if pathComponents[0].hasPrefix(phonebookUsernamePathPrefix), let idValue = Int64(String(pathComponents[0][pathComponents[0].index(pathComponents[0].startIndex, offsetBy: phonebookUsernamePathPrefix.count)...])) {
+                } else if pathComponents[0].hasPrefix(phonebookUsernamePathPrefix), let idValue = Int64(String(pathComponents[0][pathComponents[0].index(pathComponents[0].startIndex, offsetBy: phonebookUsernamePathPrefix.count)...])), idValue > 0 {
                     return .peerId(EnginePeer.Id(namespace: Namespaces.Peer.CloudUser, id: EnginePeer.Id.Id._internalFromInt64Value(idValue)))
                 } else if pathComponents[0].hasPrefix("$") || pathComponents[0].hasPrefix("%24") {
                     var component = pathComponents[0].replacingOccurrences(of: "%24", with: "$")
@@ -1624,12 +1624,17 @@ public func parseAdUrl(sharedContext: SharedAccountContext, context: AccountCont
 }
 
 public func parseFullInternalUrl(sharedContext: SharedAccountContext, context: AccountContext, url: String) -> ParsedInternalUrl? {
+    return parseFullInternalUrl(context: context, url: url)
+}
+
+// Like parseInternalUrl(context:query:), callable from tests without a shared context.
+func parseFullInternalUrl(context: AccountContext?, url: String) -> ParsedInternalUrl? {
     let schemes = ["http://", "https://", ""]
     for basePath in baseTelegramMePaths {
         for scheme in schemes {
             let basePrefix = scheme + basePath + "/"
             if url.lowercased().hasPrefix(basePrefix) {
-                if let internalUrl = parseInternalUrl(sharedContext: sharedContext, context: context, query: String(url[basePrefix.endIndex...])) {
+                if let internalUrl = parseInternalUrl(context: context, query: String(url[basePrefix.endIndex...])) {
                     return internalUrl
                 }
             }
@@ -1798,17 +1803,17 @@ public func cleanDomain(url: String) -> (domain: String, fullUrl: String) {
     }
 }
 
+// Optional hours, optional minutes, optional seconds
+private let hTmeDurationRegex = try? NSRegularExpression(pattern: "^(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?$", options: [])
+
 // Seconds in the `t` parameter of a t.me message link, or nil when it is malformed or outside 0...Int32.max.
 // It comes from untrusted links and is parsed while a chat lays out its inline URL buttons, so it must never trap.
 func hTmeParseDuration(_ durationStr: String) -> Int? {
     let maxDuration = Int(Int32.max)
     
-    // Optional hours, optional minutes, optional seconds
-    let pattern = "^(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?$"
-    
     // Search for a match
     let range = NSRange(durationStr.startIndex..., in: durationStr)
-    if let regex = try? NSRegularExpression(pattern: pattern, options: []), let match = regex.firstMatch(in: durationStr, options: [], range: range) {
+    if let regex = hTmeDurationRegex, let match = regex.firstMatch(in: durationStr, options: [], range: range) {
         var result = 0
         // Capture groups for hours, minutes and seconds
         for (group, multiplier) in [(1, 3600), (2, 60), (3, 1)] {

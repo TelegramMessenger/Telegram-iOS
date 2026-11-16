@@ -1,9 +1,9 @@
 import XCTest
 @testable import UrlHandling
 
-// A t.me link's `t` parameter is parsed while a chat lays out its inline URL buttons, so an out-of-range value
-// must be ignored, never trap.
-final class TmeTimestampParsingTests: XCTestCase {
+// Chats parse their inline URL buttons' t.me links while laying them out, and the links come from anyone: a number
+// in one that is out of range must be dropped, never trapped on, at parse time or when the link is opened.
+final class TmeLinkParsingTests: XCTestCase {
     func testValidDurations() {
         XCTAssertEqual(hTmeParseDuration("1h2m3s"), 3723)
         XCTAssertEqual(hTmeParseDuration("2m"), 120)
@@ -50,6 +50,24 @@ final class TmeTimestampParsingTests: XCTestCase {
         XCTAssertNil(timecode)
     }
 
+    func testFullButtonLinkWithOverflowingTimestampHasNoTimecode() {
+        let url = "https://t.me/telegram/1?t=3000000000000000h"
+        XCTAssertTrue(isTelegramMeLink(url))
+        guard case let .peer(.name(name), .channelMessage(messageId, timecode))? = parseFullInternalUrl(context: nil, url: url) else {
+            return XCTFail("expected a channel message link")
+        }
+        XCTAssertEqual(name, "telegram")
+        XCTAssertEqual(messageId, 1)
+        XCTAssertNil(timecode)
+    }
+
+    func testFullButtonLinkKeepsValidTimestamp() {
+        guard case let .peer(.name(_), .channelMessage(_, timecode))? = parseFullInternalUrl(context: nil, url: "https://t.me/telegram/1?t=1h2m3s") else {
+            return XCTFail("expected a channel message link")
+        }
+        XCTAssertEqual(timecode, 3723.0)
+    }
+
     func testPublicMessageLinkKeepsValidTimestamp() {
         guard case let .peer(.name(name), .channelMessage(messageId, timecode))? = parseInternalUrl(context: nil, query: "telegram/1?t=1h2m3s") else {
             return XCTFail("expected a channel message link")
@@ -82,5 +100,22 @@ final class TmeTimestampParsingTests: XCTestCase {
             return XCTFail("expected a private message link with a timecode")
         }
         XCTAssertEqual(timecode, 90.0)
+    }
+
+    func testPhonebookUserIdLinkKeepsPositiveId() {
+        guard case let .peerId(peerId)? = parseInternalUrl(context: nil, query: "@id123") else {
+            return XCTFail("expected a peer id link")
+        }
+        XCTAssertEqual(peerId.id._internalGetInt64Value(), 123)
+    }
+
+    // A negative user id that does not fit Int32 has no Int64 form, which opening the link would need.
+    func testPhonebookUserIdLinkRejectsNonPositiveId() {
+        if case .peerId? = parseInternalUrl(context: nil, query: "@id-5000000000") {
+            XCTFail("a negative user id must not become a peer id")
+        }
+        if case .peerId? = parseInternalUrl(context: nil, query: "@id0") {
+            XCTFail("a zero user id must not become a peer id")
+        }
     }
 }

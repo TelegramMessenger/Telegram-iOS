@@ -301,9 +301,11 @@ context's left inset widens the toast's margin less the Duo's side strip; with e
 previous ones.
 
 `//submodules/UrlHandling:UrlHandlingTests` covers the `t` parameter of t.me message links (`hTmeParseDuration`),
-through `parseInternalUrl(context:query:)`, the parse without a shared context. A chat parses its inline URL buttons'
-t.me links while laying them out, so a `t` that does not parse or lies outside `0...Int32.max` seconds is dropped,
-never trapped on: the link keeps everything else and has no timecode.
+through `parseFullInternalUrl(context:url:)` and `parseInternalUrl(context:query:)`, the parses without a shared
+context. A chat parses its inline URL buttons' t.me links while laying them out, so a `t` that does not parse or lies
+outside `0...Int32.max` seconds is dropped, never trapped on: the link keeps everything else and has no timecode. It
+also pins that an `@id` link takes only a positive user id: a negative one that does not fit `Int32` has no
+`PeerId.toInt64()` form, which opening it needs.
 
 `//submodules/TelegramUI/Components/Stories/StoryFooterPanelComponent:StoryFooterPanelComponentTests` covers
 `storyFooterCountSegment`, the one segment every counter of the story footer (views, reactions, reposts) is drawn with:
