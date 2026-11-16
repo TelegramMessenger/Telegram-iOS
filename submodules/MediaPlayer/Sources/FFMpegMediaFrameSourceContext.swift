@@ -63,6 +63,9 @@ private func readPacketCallback(userData: UnsafeMutableRawPointer?, buffer: Unsa
     guard let postbox = context.postbox, let resourceReference = context.resourceReference, let streamable = context.streamable else {
         return 0
     }
+    if context.readingError {
+        return FFMPEG_CONSTANT_AVERROR_EOF
+    }
     
     var fetchedCount: Int32 = 0
     var fetchedData: Data?
