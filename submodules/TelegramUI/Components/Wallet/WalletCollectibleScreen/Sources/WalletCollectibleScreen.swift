@@ -1113,6 +1113,19 @@ private final class WalletCollectibleContentComponent: Component {
                     }
                 )))
             }
+            if self.listedGift() != nil {
+                // A listed lot is re-priced in place, as from the gift page's menu.
+                items.append(.action(ContextMenuActionItem(
+                    text: environment.strings.Gift_View_Context_ChangePrice,
+                    icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/PriceTag"), color: theme.contextMenu.primaryColor)
+                    },
+                    action: { [weak self] _, dismiss in
+                        dismiss(.default)
+                        self?.sellGift()
+                    }
+                )))
+            }
             if component.collectible.kind == .gift {
                 items.append(.action(ContextMenuActionItem(
                     text: environment.strings.Gift_View_Context_Transfer,

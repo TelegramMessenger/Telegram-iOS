@@ -2883,7 +2883,12 @@ private final class WalletScreenComponent: Component {
             if wasListed != isListed || isRepriced, let environment = self.environment, let controller = environment.controller() {
                 let presentationData = self.component?.context.sharedContext.currentPresentationData.with { $0 }
                 let giftTitle = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: environment.dateTimeFormat))"
-                let text = isListed ? environment.strings.Gift_Onchain_List_Sent(giftTitle).string : environment.strings.Gift_Onchain_Unlist_Sent(giftTitle).string
+                let text: String
+                if isRepriced, let price = Self.listedPrice(gift) {
+                    text = environment.strings.Gift_Onchain_Reprice_Sent(giftTitle, formatTonAmountText(price, dateTimeFormat: environment.dateTimeFormat, maxDecimalPositions: 2, formatString: environment.strings.Currency_Grams)).string
+                } else {
+                    text = isListed ? environment.strings.Gift_Onchain_List_Sent(giftTitle).string : environment.strings.Gift_Onchain_Unlist_Sent(giftTitle).string
+                }
                 if let presentationData {
                     controller.present(UndoOverlayController(
                         presentationData: presentationData,

@@ -16177,6 +16177,7 @@ Error: %8$@";
 "Gift.Onchain.Buy.Sent" = "Purchase sent. **%@** will appear in your wallet shortly.";
 "Gift.Onchain.List.Sent" = "**%@** was listed for sale.";
 "Gift.Onchain.Unlist.Sent" = "**%@** was removed from sale.";
+"Gift.Onchain.Reprice.Sent" = "**%1$@** was repriced to **%2$@**.";
  
 "Gift.Onchain.WalletRequired.Text" = "Fragment listings are paid for and sold from your Telegram wallet.";
 "Gift.Onchain.WalletCreating.Text" = "Your wallet is still being created. Please try again in a moment.";

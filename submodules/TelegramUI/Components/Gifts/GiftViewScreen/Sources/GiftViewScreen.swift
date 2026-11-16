@@ -2275,7 +2275,11 @@ private final class GiftViewSheetContent: CombinedComponent {
                     }
                     dismissImpl?()
                     self.updateLocalResellAmounts(gift, price: price)
-                    presentToast("Premium/Collectible/Sell", presentationData.strings.Gift_Onchain_List_Sent(giftTitle).string)
+                    if isListed {
+                        presentToast("Premium/Collectible/Sell", presentationData.strings.Gift_Onchain_Reprice_Sent(giftTitle, formatTonAmountText(price.amount.value, dateTimeFormat: presentationData.dateTimeFormat, maxDecimalPositions: 2, formatString: presentationData.strings.Currency_Grams)).string)
+                    } else {
+                        presentToast("Premium/Collectible/Sell", presentationData.strings.Gift_Onchain_List_Sent(giftTitle).string)
+                    }
                 })
             })
             dismissImpl = { [weak resellController] in
