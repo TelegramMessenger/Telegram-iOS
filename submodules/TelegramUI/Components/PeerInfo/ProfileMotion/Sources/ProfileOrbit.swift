@@ -264,6 +264,7 @@ public final class ProfileOrbit {
     /// Reduce Motion: the springs come to rest without overshoot, a tap does not bounce (spec §7).
     public var reduceMotion = false
 
+    private let keepsHeldGiftCentered: Bool
     private var direction = 1.0
     private let maxSpeed = 8.0
     /// The ring a spin is measured on: every ring turns by the same angle.
@@ -283,13 +284,14 @@ public final class ProfileOrbit {
     private enum Touch {
         case none
         case spin
-        case hold(ProfileOrbitSatellite, since: Double)
+        case hold(ProfileOrbitSatellite, since: Double, origin: CGPoint?)
     }
     private var touch = Touch.none
     private var translation = CGSize.zero
     private var lastTranslation = CGSize.zero
 
-    public init(ids: [String]) {
+    public init(ids: [String], keepsHeldGiftCentered: Bool = false) {
+        self.keepsHeldGiftCentered = keepsHeldGiftCentered
         self.setIds(ids)
         for s in self.satellites {
             s.presence = 1.0
@@ -321,7 +323,7 @@ public final class ProfileOrbit {
             }
             self.satellites.append(ProfileOrbitSatellite(id: id, index: index, angle: angle, cruise: self.cruise * self.direction))
         }
-        if case let .hold(held, _) = self.touch, held.leaving {
+        if case let .hold(held, _, _) = self.touch, held.leaving {
             self.touch = .none
         }
         self.satellites.sort { lhs, rhs in
@@ -348,8 +350,10 @@ public final class ProfileOrbit {
         let dt = min(max(rawDt, 0.0), 1.0 / 30.0)
 
         var held: ProfileOrbitSatellite?
-        if case let .hold(s, _) = self.touch {
+        var holdOrigin: CGPoint?
+        if case let .hold(s, _, origin) = self.touch {
             held = s
+            holdOrigin = origin
         }
         let lag = self.formation()
         let members = self.satellites.filter { !$0.leaving }.count
@@ -384,13 +388,19 @@ public final class ProfileOrbit {
             }
             let lift = CGFloat(min(max(s.grow, 0.0), 1.0))
 
-            // The tether: held, the drop follows the finger tightly, up and left of it, softly held at the header's edges;
-            // let go, its offset springs back.
+            // The drop follows the pointer or the touch tether, softly held at the header's edges. On release its offset springs back.
             let home = s.ring.point(s.angle, around: self.center)
             var target = ProfileOrbitPoint.zero
             if s.held {
-                let reach = profileOrbitTether(self.translation)
-                let p = self.soften(CGPoint(x: home.x + reach.width - 34.0 * lift, y: home.y + reach.height - 46.0 * lift), margin: s.radius * 0.45)
+                let margin = s.radius * 0.45
+                let p: CGPoint
+                if let holdOrigin {
+                    let dragged = CGPoint(x: holdOrigin.x + self.translation.width, y: holdOrigin.y + self.translation.height)
+                    p = self.soften(dragged, margin: margin, including: holdOrigin)
+                } else {
+                    let reach = profileOrbitTether(self.translation)
+                    p = self.soften(CGPoint(x: home.x + reach.width - 34.0 * lift, y: home.y + reach.height - 46.0 * lift), margin: margin)
+                }
                 target = ProfileOrbitPoint(x: p.x - home.x, y: p.y - home.y, z: max(0.0, 40.0 - home.z))
             }
             let (k, c): (CGFloat, CGFloat) = s.held ? (260.0, rm ? CGFloat(ProfileOrbit.damping(260.0)) : 26.0) : (90.0, rm ? CGFloat(ProfileOrbit.damping(90.0)) : 9.0)
@@ -503,7 +513,7 @@ public final class ProfileOrbit {
     }
 
     /// A point in the header, softly held at its edges: no more than about 16 pt past them.
-    private func soften(_ p: CGPoint, margin: CGFloat) -> CGPoint {
+    private func soften(_ p: CGPoint, margin: CGFloat, including origin: CGPoint? = nil) -> CGPoint {
         func axis(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
             if v < lo {
                 return lo - 16.0 * tanh((lo - v) / 16.0)
@@ -513,7 +523,12 @@ public final class ProfileOrbit {
             }
             return v
         }
-        return CGPoint(x: axis(p.x, self.bounds.minX + margin, self.bounds.maxX - margin), y: axis(p.y, self.bounds.minY + margin, self.bounds.maxY - margin))
+        let minX = self.bounds.minX + margin
+        let maxX = self.bounds.maxX - margin
+        let minY = self.bounds.minY + margin
+        let maxY = self.bounds.maxY - margin
+        return CGPoint(x: axis(p.x, min(minX, origin?.x ?? minX), max(maxX, origin?.x ?? maxX)),
+                       y: axis(p.y, min(minY, origin?.y ?? minY), max(maxY, origin?.y ?? maxY)))
     }
 
     private var isSpinning: Bool {
@@ -647,7 +662,11 @@ public final class ProfileOrbit {
         var event: ProfileOrbitTouchEvent?
         if case .none = self.touch {
             if let hit = self.hit(start) {
-                self.touch = .hold(hit, since: now)
+                let origin = self.keepsHeldGiftCentered ? hit.position.flat : nil
+                self.touch = .hold(hit, since: now, origin: origin)
+                if origin != nil {
+                    hit.offsetVelocity = .zero
+                }
                 hit.speed = 0.0
                 hit.launched = false
                 event = .grabbed(hit.id)
@@ -678,7 +697,7 @@ public final class ProfileOrbit {
             self.touch = .none
         }
         switch self.touch {
-        case let .hold(s, since):
+        case let .hold(s, since, _):
             // Back to the nearest place on the near half, the offset recomputed from it so the drop does not jump.
             let position = s.position
             s.angle = s.ring.nearestFront(to: position.flat, around: self.center)
@@ -721,7 +740,7 @@ public final class ProfileOrbit {
     /// The gesture ended without a release (the page left, edit mode, the list changed): a held drop goes back to the near
     /// half of its ring as a release sends it, without the finger's speed; a spin keeps its angles.
     public func cancelTouch() {
-        if case let .hold(s, _) = self.touch {
+        if case let .hold(s, _, _) = self.touch {
             let position = s.position
             s.angle = s.ring.nearestFront(to: position.flat, around: self.center)
             s.offset = position - s.ring.point(s.angle, around: self.center)
