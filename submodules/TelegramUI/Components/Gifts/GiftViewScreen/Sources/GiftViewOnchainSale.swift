@@ -59,14 +59,13 @@ public func requestGiftWalletSigningAccess(context: AccountContext, getControlle
 
 /// Lists a gift held in the user's wallet on Fragment from outside the gift page (the wallet's collectible screen):
 /// the key check, the price screen, then the listing transaction. `completion` runs once the listing is sent, with
-/// the gift as it is now listed (TON price, `my_sale`), for the caller to show before the network confirms it.
+/// the gift as it is now listed (TON price, `my_sale`), for the caller to show (with its toast) before the network
+/// confirms it.
 public func openStarGiftOnchainListing(context: AccountContext, gift: StarGift.UniqueGift, getController: @escaping () -> ViewController?, completion: @escaping (StarGift.UniqueGift) -> Void) {
     requestGiftWalletSigningAccess(context: context, getController: getController, action: {
         guard let controller = getController() else {
             return
         }
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        let giftTitle = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: presentationData.dateTimeFormat))"
         var resellControllerImpl: (() -> StarsWithdrawScreen?)?
         let resellController = context.sharedContext.makeStarGiftResellScreen(context: context, gift: gift, update: false, completion: { price in
             guard price.currency == .ton else {
@@ -83,15 +82,6 @@ public func openStarGiftOnchainListing(context: AccountContext, gift: StarGift.U
                 }
             }, completed: {
                 resellControllerImpl?()?.dismissAnimated()
-                if let controller = getController() {
-                    controller.present(UndoOverlayController(
-                        presentationData: presentationData,
-                        content: .universalImage(image: generateTintedImage(image: UIImage(bundleImageName: "Premium/Collectible/Sell"), color: .white)!, size: nil, title: nil, text: presentationData.strings.Gift_Onchain_List_Sent(giftTitle).string, customUndoText: nil, timeout: 4.0),
-                        elevatedLayout: false,
-                        animateInAsReplacement: false,
-                        action: { _ in return false }
-                    ), in: .window(.root))
-                }
                 var flags = gift.flags
                 flags.insert(.isOnchainSale)
                 flags.insert(.isMySale)

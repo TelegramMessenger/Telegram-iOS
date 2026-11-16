@@ -5001,6 +5001,7 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         let controller = GiftViewScreen(context: context, subject: .uniqueGift(gift, nil), updateGiftLocally: { _, gift in
             giftUpdated(gift)
         })
+        controller.dismissesAfterUnlist = true
         controller.disposed = {
             dismissed?()
         }

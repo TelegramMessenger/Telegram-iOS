@@ -546,8 +546,11 @@ private final class GiftViewSheetContent: CombinedComponent {
                         isOwn = true
                     }
                     
-                    // A Fragment on-chain lot has no resale invoice: it is bought through buyStarGiftOnchain.
-                    if let _ = arguments.resellAmounts, !isOwn, !gift.flags.contains(.isOnchainSale) {
+                    // A Fragment on-chain lot has no resale invoice: it is bought through buyStarGiftOnchain. Neither has
+                    // a gift that is not listed, whose amounts are empty rather than nil once decoded (as on an
+                    // on-chain offer's card): the server answers STARGIFT_NOT_FOUND.
+                    let isListed = arguments.resellAmounts?.contains(where: { $0.amount.value > 0 }) == true
+                    if isListed, !isOwn, !gift.flags.contains(.isOnchainSale) {
                         self.buyFormDisposable = (context.engine.payments.fetchBotPaymentForm(source: .starGiftResale(slug: gift.slug, toPeerId: context.account.peerId, ton: gift.resellForTonOnly, hideName: true, text: nil, entities: nil), themeParams: nil)
                         |> deliverOnMainQueue).start(next: { [weak self] paymentForm in
                             guard let self else {
@@ -2168,6 +2171,10 @@ private final class GiftViewSheetContent: CombinedComponent {
                 self.inProgress = false
                 self.updateLocalResellAmounts(gift, price: nil)
                 guard let controller else {
+                    return
+                }
+                if controller.dismissesAfterUnlist {
+                    controller.dismissAnimated()
                     return
                 }
                 let isTablet = controller.validLayout?.metrics.isTablet ?? false
@@ -7292,6 +7299,8 @@ public class GiftViewScreen: ViewControllerComponentContainer {
     fileprivate let customAction: CustomAction?
     
     public var disposed: () -> Void = {}
+    /// Opened from the wallet: a sent unlisting closes the page, and the wallet reports it (`updateGiftLocally`).
+    public var dismissesAfterUnlist = false
     
     public init(
         context: AccountContext,
