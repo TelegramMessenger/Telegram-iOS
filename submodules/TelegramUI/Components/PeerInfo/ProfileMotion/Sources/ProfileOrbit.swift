@@ -707,7 +707,7 @@ public final class ProfileOrbit {
         case let .hold(s, since, origin):
             let tapSized = hypot(translation.width, translation.height) < 8.0
             if origin != nil, !wasDragged, tapSized {
-                s.offsetVelocity = .zero
+                s.offsetVelocity = self.reduceMotion ? .zero : ProfileOrbitPoint(x: 0, y: 240, z: 0)
                 s.landing = true
             } else {
                 // Back to the nearest place on the near half, the offset recomputed from it so the drop does not jump.
