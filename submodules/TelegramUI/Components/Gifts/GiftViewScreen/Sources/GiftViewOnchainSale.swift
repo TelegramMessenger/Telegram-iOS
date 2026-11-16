@@ -8,6 +8,7 @@ import PresentationDataUtils
 import TelegramStringFormatting
 import UndoUI
 import WalletContext
+import WalletAuthorizationUI
 import StatisticsUI
 
 /// A Fragment on-chain sale step failed either at the server (the RPC that returns the transaction) or in the wallet
@@ -19,6 +20,40 @@ public indirect enum GiftOnchainSaleFlowError {
     case cancellationPending
     /// Changing the price: the old listing was cancelled, then listing at the new price failed.
     case relistFailed(GiftOnchainSaleFlowError)
+}
+
+private let giftWalletSigningAccessDisposable = MetaDisposable()
+
+/// Makes the wallet's key usable on this device before a gift action that signs a wallet transaction (listing,
+/// unlisting, buying, offering, accepting or withdrawing an offer, moving a gift out of the wallet): a wallet whose
+/// phrase is in the server backup asks for the 2FA password, any other one opens recovery-phrase entry. `action` runs
+/// once the key is usable (at once when it already is, or when there is no wallet to restore), and never when the user
+/// cancels. A newer request replaces a pending one.
+public func requestGiftWalletSigningAccess(context: AccountContext, getController: @escaping () -> ViewController?, action: @escaping () -> Void) {
+    guard let walletContext = context.walletContext else {
+        action()
+        return
+    }
+    giftWalletSigningAccessDisposable.set(requestWalletSigningAccess(
+        context: context,
+        walletContext: walletContext,
+        present: { [weak context] controller in
+            if let current = getController() {
+                current.present(controller, in: .window(.root))
+            } else {
+                context?.sharedContext.presentGlobalController(controller, nil)
+            }
+        },
+        push: { [weak context] controller in
+            let navigationController = getController()?.navigationController as? NavigationController ?? context?.sharedContext.mainWindow?.viewController as? NavigationController
+            navigationController?.pushViewController(controller)
+        },
+        completion: { granted in
+            if granted {
+                action()
+            }
+        }
+    ))
 }
 
 /// The user's Grams as the gift screens show them: the built-in wallet's balance plus the Gram earnings available to
@@ -270,6 +305,22 @@ private func presentGiftOnchainSaleToast(context: AccountContext, controller: Vi
 /// through the resale invoice. The gift goes to `recipientPeerId`'s address, or the user's own when it is nil. `price` is the lot's base price; a fixed sale
 /// charges its royalty on top, and the wallet pays whatever total the server's transaction carries. `completion` runs once the wallet has sent the transaction.
 public func buyStarGiftOnchainImpl(
+    context: AccountContext,
+    uniqueGift: StarGift.UniqueGift,
+    recipientPeerId: EnginePeer.Id? = nil,
+    acceptedPrice: Int64? = nil,
+    skipConfirmation: Bool = false,
+    getController: @escaping () -> ViewController?,
+    updateProgress: @escaping (Bool) -> Void,
+    updateIsBalanceVisible: @escaping (Bool) -> Void,
+    completion: @escaping () -> Void
+) {
+    requestGiftWalletSigningAccess(context: context, getController: getController, action: {
+        buyStarGiftOnchainWithSigningAccess(context: context, uniqueGift: uniqueGift, recipientPeerId: recipientPeerId, acceptedPrice: acceptedPrice, skipConfirmation: skipConfirmation, getController: getController, updateProgress: updateProgress, updateIsBalanceVisible: updateIsBalanceVisible, completion: completion)
+    })
+}
+
+private func buyStarGiftOnchainWithSigningAccess(
     context: AccountContext,
     uniqueGift: StarGift.UniqueGift,
     recipientPeerId: EnginePeer.Id? = nil,

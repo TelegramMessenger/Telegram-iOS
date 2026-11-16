@@ -187,6 +187,16 @@ public func openStarGiftOnchainOfferScreen(context: AccountContext, gift: StarGi
         presentGiftOnchainOfferError(context: context, error: .walletUnavailable, controller: controller)
         return
     }
+    // The key must be usable before the offer is requested from the server, not only when it is signed.
+    requestGiftWalletSigningAccess(context: context, getController: getController, action: {
+        openStarGiftOnchainOfferScreenWithSigningAccess(context: context, gift: gift, getController: getController, completion: completion)
+    })
+}
+
+private func openStarGiftOnchainOfferScreenWithSigningAccess(context: AccountContext, gift: StarGift.UniqueGift, getController: @escaping () -> ViewController?, completion: @escaping () -> Void) {
+    guard let controller = getController() else {
+        return
+    }
     var offerControllerImpl: (() -> ViewController?)?
     let offerController = context.sharedContext.makeStarsWithdrawalScreen(context: context, subject: .starGiftOnchainOffer(gift: gift, completion: { amount, duration, done in
         // The offer screen shows progress while the deployment is requested and prepared; it closes and "Confirm
@@ -774,10 +784,13 @@ public func openStarGiftOnchainOfferAction(context: AccountContext, messageId: E
     if offer.expiresAt <= currentTimestamp {
         return false
     }
-    if offer.flags.contains(.buyer) {
-        presentStarGiftOnchainOfferWithdraw(context: context, messageId: messageId, offer: offer, getController: getController)
-    } else {
-        presentStarGiftOnchainOfferSale(context: context, messageId: messageId, offer: offer, getController: getController)
-    }
+    // Both withdrawing and accepting sign a wallet transaction (the sale sheet accepts and prepares as it opens).
+    requestGiftWalletSigningAccess(context: context, getController: getController, action: {
+        if offer.flags.contains(.buyer) {
+            presentStarGiftOnchainOfferWithdraw(context: context, messageId: messageId, offer: offer, getController: getController)
+        } else {
+            presentStarGiftOnchainOfferSale(context: context, messageId: messageId, offer: offer, getController: getController)
+        }
+    })
     return true
 }

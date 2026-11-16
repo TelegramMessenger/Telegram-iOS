@@ -1792,6 +1792,12 @@ private final class GiftViewSheetContent: CombinedComponent {
         }
         
         func depositGift(_ gift: StarGift.UniqueGift) {
+            requestGiftWalletSigningAccess(context: self.context, getController: self.getController, action: { [weak self] in
+                self?.depositGiftWithSigningAccess(gift)
+            })
+        }
+        
+        private func depositGiftWithSigningAccess(_ gift: StarGift.UniqueGift) {
             guard let controller = self.getController() as? GiftViewScreen else {
                 return
             }
@@ -2116,6 +2122,12 @@ private final class GiftViewSheetContent: CombinedComponent {
         
         /// Takes an on-chain lot off sale (`cancelStarGiftOnchainSale`), without asking first.
         func unlistGiftOnchain(_ gift: StarGift.UniqueGift) {
+            requestGiftWalletSigningAccess(context: self.context, getController: self.getController, action: { [weak self] in
+                self?.unlistGiftOnchainWithSigningAccess(gift)
+            })
+        }
+        
+        private func unlistGiftOnchainWithSigningAccess(_ gift: StarGift.UniqueGift) {
             guard let controller = self.getController() as? GiftViewScreen else {
                 return
             }
@@ -2159,6 +2171,12 @@ private final class GiftViewSheetContent: CombinedComponent {
         /// Lists, re-prices or unlists a gift held in the user's wallet as a Fragment on-chain lot: each step is a
         /// transaction the wallet sends, so the change shows once the network confirms it.
         func resellGiftOnchain(_ gift: StarGift.UniqueGift, update: Bool) {
+            requestGiftWalletSigningAccess(context: self.context, getController: self.getController, action: { [weak self] in
+                self?.resellGiftOnchainWithSigningAccess(gift, update: update)
+            })
+        }
+        
+        private func resellGiftOnchainWithSigningAccess(_ gift: StarGift.UniqueGift, update: Bool) {
             guard let controller = self.getController() as? GiftViewScreen else {
                 return
             }
