@@ -167,6 +167,11 @@ private enum ParsedUrl {
 }
 
 public func parseInternalUrl(sharedContext: SharedAccountContext, context: AccountContext?, query: String) -> ParsedInternalUrl? {
+    return parseInternalUrl(context: context, query: query)
+}
+
+// The parse itself needs no shared context; this overload lets tests run it without one.
+func parseInternalUrl(context: AccountContext?, query: String) -> ParsedInternalUrl? {
     var query = query
     if query.hasPrefix("s/") {
         query = String(query[query.index(query.startIndex, offsetBy: 2)...])
@@ -691,8 +696,7 @@ public func parseInternalUrl(sharedContext: SharedAccountContext, context: Accou
                                             threadId = intValue
                                         }
                                     } else if queryItem.name == "t" {
-                                        let timestampValue = hTmeParseDuration(value)
-                                        if timestampValue != 0 {
+                                        if let timestampValue = hTmeParseDuration(value), timestampValue != 0 {
                                             subject = .timecode(Double(timestampValue))
                                         }
                                     } else if queryItem.name == "task" {
@@ -730,8 +734,7 @@ public func parseInternalUrl(sharedContext: SharedAccountContext, context: Accou
                             for queryItem in queryItems {
                                 if let value = queryItem.value {
                                     if queryItem.name == "t" {
-                                        let timestampValue = hTmeParseDuration(value)
-                                        if timestampValue != 0 {
+                                        if let timestampValue = hTmeParseDuration(value), timestampValue != 0 {
                                             subject = .timecode(Double(timestampValue))
                                         }
                                     } else if queryItem.name == "task" {
@@ -801,8 +804,7 @@ public func parseInternalUrl(sharedContext: SharedAccountContext, context: Accou
                                         commentId = intValue
                                     }
                                 } else if queryItem.name == "t" {
-                                    let timestampValue = hTmeParseDuration(value)
-                                    if timestampValue != 0 {
+                                    if let timestampValue = hTmeParseDuration(value), timestampValue != 0 {
                                         timecode = Double(timestampValue)
                                     }
                                 }
@@ -1796,40 +1798,40 @@ public func cleanDomain(url: String) -> (domain: String, fullUrl: String) {
     }
 }
 
-private func hTmeParseDuration(_ durationStr: String) -> Int {
+// Seconds in the `t` parameter of a t.me message link, or nil when it is malformed or outside 0...Int32.max.
+// It comes from untrusted links and is parsed while a chat lays out its inline URL buttons, so it must never trap.
+func hTmeParseDuration(_ durationStr: String) -> Int? {
+    let maxDuration = Int(Int32.max)
+    
     // Optional hours, optional minutes, optional seconds
     let pattern = "^(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?$"
     
-    // Attempt to create the regex
-    guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
-        // If regex creation fails, fallback to integer parsing
-        return Int(durationStr) ?? 0
-    }
-    
     // Search for a match
     let range = NSRange(durationStr.startIndex..., in: durationStr)
-    if let match = regex.firstMatch(in: durationStr, options: [], range: range) {
-        // Extract capture groups for hours, minutes, and seconds
-        let hoursRange = match.range(at: 1)
-        let minutesRange = match.range(at: 2)
-        let secondsRange = match.range(at: 3)
-        
-        // Helper to safely extract integer from a matched range
-        func intValue(_ nsRange: NSRange) -> Int {
-            guard nsRange.location != NSNotFound,
-                  let substringRange = Range(nsRange, in: durationStr) else {
-                return 0
+    if let regex = try? NSRegularExpression(pattern: pattern, options: []), let match = regex.firstMatch(in: durationStr, options: [], range: range) {
+        var result = 0
+        // Capture groups for hours, minutes and seconds
+        for (group, multiplier) in [(1, 3600), (2, 60), (3, 1)] {
+            let nsRange = match.range(at: group)
+            guard nsRange.location != NSNotFound, let substringRange = Range(nsRange, in: durationStr) else {
+                continue
             }
-            return Int(durationStr[substringRange]) ?? 0
+            guard let value = Int(durationStr[substringRange]) else {
+                return nil
+            }
+            let (product, productOverflow) = value.multipliedReportingOverflow(by: multiplier)
+            let (sum, sumOverflow) = result.addingReportingOverflow(product)
+            if productOverflow || sumOverflow || sum > maxDuration {
+                return nil
+            }
+            result = sum
         }
-        
-        let hours = intValue(hoursRange)
-        let minutes = intValue(minutesRange)
-        let seconds = intValue(secondsRange)
-        
-        return hours * 3600 + minutes * 60 + seconds
+        return result
     }
     
     // If the string didn't match the pattern, parse it as a positive integer
-    return Int(durationStr) ?? 0
+    guard let value = Int(durationStr), value >= 0, value <= maxDuration else {
+        return nil
+    }
+    return value
 }
