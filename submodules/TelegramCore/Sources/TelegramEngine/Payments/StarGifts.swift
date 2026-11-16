@@ -438,6 +438,10 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             /// being unlisted first. Only set together with `isOnchainSale`. While listed the NFT sits in the sale
             /// contract's escrow, so `owner` may be that contract's address.
             public static let isFixedSale = Flags(rawValue: 1 << 3)
+            /// `my_sale`: the requesting user operates the gift's current on-chain sale, so they can re-price it
+            /// (`updateStarGiftOnchainPrice`) and take it off sale (`cancelStarGiftOnchainSale`). Identifies the user's
+            /// own lot while its NFT sits in the sale contract, whether or not the gift is shown on a profile.
+            public static let isMySale = Flags(rawValue: 1 << 4)
         }
         
         public enum Attribute: Equatable, Codable, PostboxCoding {
@@ -1134,6 +1138,34 @@ public enum StarGift: Equatable, Codable, PostboxCoding {
             )
         }
         
+        public func withFlags(_ flags: Flags) -> UniqueGift {
+            return UniqueGift(
+                id: self.id,
+                giftId: self.giftId,
+                title: self.title,
+                number: self.number,
+                slug: self.slug,
+                owner: self.owner,
+                attributes: self.attributes,
+                availability: self.availability,
+                giftAddress: self.giftAddress,
+                resellAmounts: self.resellAmounts,
+                resellForTonOnly: self.resellForTonOnly,
+                releasedBy: self.releasedBy,
+                valueAmount: self.valueAmount,
+                valueCurrency: self.valueCurrency,
+                valueUsdAmount: self.valueUsdAmount,
+                flags: flags,
+                themePeerId: self.themePeerId,
+                peerColor: self.peerColor,
+                hostPeerId: self.hostPeerId,
+                minOfferStars: self.minOfferStars,
+                minOfferNanotons: self.minOfferNanotons,
+                feeBps: self.feeBps,
+                craftChancePermille: self.craftChancePermille
+            )
+        }
+        
         public func withOwner(_ owner: Owner) -> UniqueGift {
             return UniqueGift(
                 id: self.id,
@@ -1431,6 +1463,9 @@ extension StarGift {
                 // such a lot is still managed through the on-chain methods.
                 flags.insert(.isFixedSale)
                 flags.insert(.isOnchainSale)
+            }
+            if (apiFlags & (1 << 21)) != 0 {
+                flags.insert(.isMySale)
             }
             var peerCollectibleColor: PeerCollectibleColor?
             switch peerColor {

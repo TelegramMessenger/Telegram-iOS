@@ -78,6 +78,15 @@ private final class SheetContent: CombinedComponent {
             state.component = component
             
             let controller = environment.controller
+            if let controller = controller() as? StarsWithdrawScreen {
+                controller.updateInProgress = { [weak state] value in
+                    guard let state, state.inProgress != value else {
+                        return
+                    }
+                    state.inProgress = value
+                    state.updated(transition: .immediate)
+                }
+            }
             
             let theme = environment.theme.withModalBlocksBackground()
             let strings = environment.strings
@@ -544,6 +553,14 @@ private final class SheetContent: CombinedComponent {
                     maximumNumberOfLines: 0
                 ))
             case let .starGiftOnchainOffer(uniqueGift, _):
+                // The footer keeps the description's height while it shows the shorter "insufficient funds" line, so
+                // the sections below do not jump as the amount crosses the balance.
+                let giftTitle = "\(uniqueGift.title) #\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: environment.dateTimeFormat))"
+                let amountInfoString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Gift_OnchainOffer_PriceDescription(giftTitle).string, attributes: amountMarkdownAttributes, textAlignment: .natural))
+                let descriptionFooter = AnyComponent(MultilineTextComponent(
+                    text: .plain(amountInfoString),
+                    maximumNumberOfLines: 0
+                ))
                 if hasInsufficientWalletFunds {
                     let footerString = NSMutableAttributedString()
                     footerString.append(NSAttributedString(string: environment.strings.Gift_OnchainOffer_InsufficientFunds + " ", font: amountFont, textColor: theme.list.itemDestructiveColor))
@@ -553,7 +570,7 @@ private final class SheetContent: CombinedComponent {
                         linkString.addAttribute(.attachment, value: chevronImage, range: NSRange(range, in: linkString.string))
                     }
                     footerString.append(linkString)
-                    amountFooter = AnyComponent(MultilineTextComponent(
+                    amountFooter = AnyComponent(StableHeightFooterComponent(content: AnyComponent(MultilineTextComponent(
                         text: .plain(footerString),
                         maximumNumberOfLines: 0,
                         highlightColor: environment.theme.list.itemAccentColor.withAlphaComponent(0.1),
@@ -568,17 +585,17 @@ private final class SheetContent: CombinedComponent {
                         tapAction: { _, _ in
                             if let controller = controller() as? StarsWithdrawScreen, let navigationController = controller.navigationController as? NavigationController {
                                 controller.view.endEditing(true)
-                                navigationController.pushViewController(component.context.sharedContext.makeWalletScreen(context: component.context, opensCollectibles: false), animated: true)
+                                if let address = component.context.walletContext?.stateValue.walletAddress {
+                                    // Deposit: the wallet's address to top it up.
+                                    navigationController.pushViewController(component.context.sharedContext.makeWalletReceiveScreen(context: component.context, address: address), animated: true)
+                                } else {
+                                    navigationController.pushViewController(component.context.sharedContext.makeWalletScreen(context: component.context, opensCollectibles: false), animated: true)
+                                }
                             }
                         }
-                    ))
+                    )), reserve: descriptionFooter))
                 } else {
-                    let giftTitle = "\(uniqueGift.title) #\(formatCollectibleNumber(uniqueGift.number, dateTimeFormat: environment.dateTimeFormat))"
-                    let amountInfoString = NSAttributedString(attributedString: parseMarkdownIntoAttributedString(environment.strings.Gift_OnchainOffer_PriceDescription(giftTitle).string, attributes: amountMarkdownAttributes, textAlignment: .natural))
-                    amountFooter = AnyComponent(MultilineTextComponent(
-                        text: .plain(amountInfoString),
-                        maximumNumberOfLines: 0
-                    ))
+                    amountFooter = AnyComponent(StableHeightFooterComponent(content: descriptionFooter, reserve: descriptionFooter))
                 }
             default:
                 amountFooter = nil
@@ -1199,7 +1216,8 @@ private final class SheetContent: CombinedComponent {
         fileprivate var currency: CurrencyAmount.Currency = .stars
         fileprivate var timestamp: Int32?
         fileprivate var duration: Int32 = 172800
-        /// An on-chain offer's next step is being prepared: the button shows progress and ignores taps.
+        /// An on-chain offer's next step is being prepared, or a caller's `setInProgress` is on: the button shows
+        /// progress and ignores taps.
         fileprivate var inProgress = false
         
         fileprivate var starsBalance: StarsAmount?
@@ -1674,6 +1692,14 @@ public final class StarsWithdrawScreen: ViewControllerComponentContainer {
         if let view = self.node.hostView.findTaggedView(tag: SheetComponent<ViewControllerComponentContainer.Environment>.View.Tag()) as? SheetComponent<ViewControllerComponentContainer.Environment>.View {
             view.dismissAnimated()
         }
+    }
+    
+    fileprivate var updateInProgress: ((Bool) -> Void)?
+    
+    /// Shows progress on the confirm button (taps are ignored meanwhile) while the caller completes the step the
+    /// screen started, e.g. sending a gift's on-chain listing; the caller dismisses the screen when it succeeds.
+    public func setInProgress(_ inProgress: Bool) {
+        self.updateInProgress?(inProgress)
     }
 }
 
@@ -3093,5 +3119,47 @@ private final class GlassFillBackgroundComponent: Component {
     
     func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
         return view.update(component: self, availableSize: availableSize, transition: transition)
+    }
+}
+
+
+/// A footer that shows `content` but is never shorter than `reserve`, laid out at the same width; `reserve` is only
+/// measured, never shown.
+private final class StableHeightFooterComponent: Component {
+    let content: AnyComponent<Empty>
+    let reserve: AnyComponent<Empty>
+
+    init(content: AnyComponent<Empty>, reserve: AnyComponent<Empty>) {
+        self.content = content
+        self.reserve = reserve
+    }
+
+    static func ==(lhs: StableHeightFooterComponent, rhs: StableHeightFooterComponent) -> Bool {
+        return lhs.content == rhs.content && lhs.reserve == rhs.reserve
+    }
+
+    final class View: UIView {
+        private let contentView = ComponentView<Empty>()
+        private let reserveView = ComponentView<Empty>()
+
+        func update(component: StableHeightFooterComponent, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+            let reserveSize = self.reserveView.update(transition: .immediate, component: component.reserve, environment: {}, containerSize: availableSize)
+            let contentSize = self.contentView.update(transition: transition, component: component.content, environment: {}, containerSize: availableSize)
+            if let view = self.contentView.view {
+                if view.superview == nil {
+                    self.addSubview(view)
+                }
+                transition.setFrame(view: view, frame: CGRect(origin: .zero, size: contentSize))
+            }
+            return CGSize(width: max(contentSize.width, reserveSize.width), height: max(contentSize.height, reserveSize.height))
+        }
+    }
+
+    func makeView() -> View {
+        return View(frame: CGRect())
+    }
+
+    func update(view: View, availableSize: CGSize, state: EmptyComponentState, environment: Environment<Empty>, transition: ComponentTransition) -> CGSize {
+        return view.update(component: self, availableSize: availableSize, state: state, environment: environment, transition: transition)
     }
 }

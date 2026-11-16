@@ -53,6 +53,7 @@ import Speak
 import TranslateUI
 import TelegramUIPreferences
 import WalletContext
+import StarsWithdrawalScreen
 
 private let giftViewTopOverscrollBackgroundHeight: CGFloat = 250.0
 
@@ -973,6 +974,10 @@ private final class GiftViewSheetContent: CombinedComponent {
         /// on-chain methods, `cancelStarGiftOnchainSale` / `updateStarGiftOnchainPrice`. While a fixed sale is listed
         /// the NFT sits in escrow, so `owner` is the sale contract rather than the wallet.
         func isMyListedOnchainSale(_ gift: StarGift.UniqueGift) -> Bool {
+            // `my_sale`: the server's own answer, also for a lot that is not shown on any profile.
+            if gift.flags.contains(.isMySale) {
+                return true
+            }
             guard gift.flags.contains(.isOnchainSale), gift.resellAmounts?.contains(where: { $0.amount.value > 0 }) == true, let hostPeerId = gift.hostPeerId else {
                 return false
             }
@@ -2106,6 +2111,15 @@ private final class GiftViewSheetContent: CombinedComponent {
             if price == nil, gift.flags.contains(.isOnchainSale), let walletAddress = self.context.walletContext?.stateValue.walletAddress {
                 updatedGift = updatedGift.withOwner(.address(walletAddress))
             }
+            if gift.flags.contains(.isOnchainSale) || self.isMyWalletGift(gift) {
+                var flags = updatedGift.flags
+                if price == nil {
+                    flags.remove(.isMySale)
+                } else {
+                    flags.insert(.isMySale)
+                }
+                updatedGift = updatedGift.withFlags(flags)
+            }
             if let controller = self.getController() as? GiftViewScreen {
                 controller.updateGiftLocally?(self.subject.arguments?.reference ?? .slug(slug: gift.slug), updatedGift)
             }
@@ -2219,6 +2233,7 @@ private final class GiftViewSheetContent: CombinedComponent {
             }
             
             var dismissImpl: (() -> Void)?
+            var resellControllerImpl: (() -> StarsWithdrawScreen?)?
             let resellController = context.sharedContext.makeStarGiftResellScreen(context: context, gift: gift, update: update, completion: { [weak self, weak controller] price in
                 guard let self, let controller else {
                     return
@@ -2228,9 +2243,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                     // Fragment sells for TON only; the price screen does not offer Stars for a wallet's gift.
                     return
                 }
-                dismissImpl?()
-                self.inProgress = true
-                self.updated()
+                // The price screen stays with progress on its button until the transaction is sent.
+                resellControllerImpl?()?.setInProgress(true)
                 let signal = isListed
                     ? changeStarGiftOnchainPrice(context: context, gift: gift, amount: price.amount.value)
                     : listStarGiftOnchain(context: context, gift: gift, amount: price.amount.value)
@@ -2239,26 +2253,33 @@ private final class GiftViewSheetContent: CombinedComponent {
                     guard let self else {
                         return
                     }
-                    self.inProgress = false
                     if error.leftGiftUnlisted {
+                        // Re-pricing cancelled the old listing: the gift is off sale now, whatever the price screen does.
+                        dismissImpl?()
                         self.updateLocalResellAmounts(gift, price: nil)
-                    } else {
-                        self.updated()
+                        if let controller {
+                            presentGiftOnchainSaleError(context: context, error: error, controller: controller)
+                        }
+                        return
                     }
-                    if let controller {
-                        presentGiftOnchainSaleError(context: context, error: error, controller: controller)
+                    resellControllerImpl?()?.setInProgress(false)
+                    if let presentingController = resellControllerImpl?() ?? controller {
+                        presentGiftOnchainSaleError(context: context, error: error, controller: presentingController)
                     }
                 }, completed: { [weak self] in
                     guard let self else {
                         return
                     }
-                    self.inProgress = false
+                    dismissImpl?()
                     self.updateLocalResellAmounts(gift, price: price)
                     presentToast("Premium/Collectible/Sell", presentationData.strings.Gift_Onchain_List_Sent(giftTitle).string)
                 })
             })
             dismissImpl = { [weak resellController] in
                 resellController?.dismiss(animated: true)
+            }
+            resellControllerImpl = { [weak resellController] in
+                return resellController as? StarsWithdrawScreen
             }
             controller.push(resellController)
         }
@@ -4504,6 +4525,8 @@ private final class GiftViewSheetContent: CombinedComponent {
                         originY += 7.0
                     }
                     if case let .uniqueGift(_, recipientPeerId) = component.subject, recipientPeerId != nil {
+                    } else if let uniqueGift, isMyWalletGift || state.isMyListedOnchainSale(uniqueGift) {
+                        // The user's own lot (in their wallet, or in the sale contract): nobody else is selling it.
                     } else if ownerPeerId != component.context.account.peerId {
                         selling = true
                     }
@@ -5764,7 +5787,12 @@ private final class GiftViewSheetContent: CombinedComponent {
             if let controller = controller() as? GiftViewScreen, controller.openChatTheme != nil {
                 isChatTheme = true
             }
-            if ((incoming && !converted && !upgraded) || exported || selling || isChatTheme) && (!showUpgradePreview && !showWearPreview && !isDismantled) {
+            // The user's own lot on sale that no profile shows: neither "selling" nor "on the TON Blockchain" applies.
+            var isMyUndisplayedOnchainSale = false
+            if let uniqueGift, state.isMyListedOnchainSale(uniqueGift), state.onchainProfileDisplayState(uniqueGift) == nil {
+                isMyUndisplayedOnchainSale = true
+            }
+            if ((incoming && !converted && !upgraded) || exported || selling || isChatTheme) && (!showUpgradePreview && !showWearPreview && !isDismantled) && !isMyUndisplayedOnchainSale {
                 let textFont = Font.regular(13.0)
                 let textColor = theme.list.itemSecondaryTextColor
                 let linkColor = theme.actionSheet.controlAccentColor

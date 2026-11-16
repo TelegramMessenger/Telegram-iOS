@@ -9,6 +9,7 @@ import TelegramStringFormatting
 import UndoUI
 import WalletContext
 import WalletAuthorizationUI
+import StarsWithdrawalScreen
 import StatisticsUI
 
 /// A Fragment on-chain sale step failed either at the server (the RPC that returns the transaction) or in the wallet
@@ -54,6 +55,54 @@ public func requestGiftWalletSigningAccess(context: AccountContext, getControlle
             }
         }
     ))
+}
+
+/// Lists a gift held in the user's wallet on Fragment from outside the gift page (the wallet's collectible screen):
+/// the key check, the price screen, then the listing transaction. `completion` runs once the listing is sent, with
+/// the gift as it is now listed (TON price, `my_sale`), for the caller to show before the network confirms it.
+public func openStarGiftOnchainListing(context: AccountContext, gift: StarGift.UniqueGift, getController: @escaping () -> ViewController?, completion: @escaping (StarGift.UniqueGift) -> Void) {
+    requestGiftWalletSigningAccess(context: context, getController: getController, action: {
+        guard let controller = getController() else {
+            return
+        }
+        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
+        let giftTitle = "\(gift.title) #\(formatCollectibleNumber(gift.number, dateTimeFormat: presentationData.dateTimeFormat))"
+        var resellControllerImpl: (() -> StarsWithdrawScreen?)?
+        let resellController = context.sharedContext.makeStarGiftResellScreen(context: context, gift: gift, update: false, completion: { price in
+            guard price.currency == .ton else {
+                // Fragment sells for TON only.
+                return
+            }
+            // The price screen stays with progress on its button until the listing is sent.
+            resellControllerImpl?()?.setInProgress(true)
+            let _ = (listStarGiftOnchain(context: context, gift: gift, amount: price.amount.value)
+            |> deliverOnMainQueue).start(error: { error in
+                resellControllerImpl?()?.setInProgress(false)
+                if let controller = resellControllerImpl?() ?? getController() {
+                    presentGiftOnchainSaleError(context: context, error: error, controller: controller)
+                }
+            }, completed: {
+                resellControllerImpl?()?.dismissAnimated()
+                if let controller = getController() {
+                    controller.present(UndoOverlayController(
+                        presentationData: presentationData,
+                        content: .universalImage(image: generateTintedImage(image: UIImage(bundleImageName: "Premium/Collectible/Sell"), color: .white)!, size: nil, title: nil, text: presentationData.strings.Gift_Onchain_List_Sent(giftTitle).string, customUndoText: nil, timeout: 4.0),
+                        elevatedLayout: false,
+                        animateInAsReplacement: false,
+                        action: { _ in return false }
+                    ), in: .window(.root))
+                }
+                var flags = gift.flags
+                flags.insert(.isOnchainSale)
+                flags.insert(.isMySale)
+                completion(gift.withResellAmounts([price]).withResellForTonOnly(true).withFlags(flags))
+            })
+        })
+        resellControllerImpl = { [weak resellController] in
+            return resellController as? StarsWithdrawScreen
+        }
+        controller.push(resellController)
+    })
 }
 
 /// The user's Grams as the gift screens show them: the built-in wallet's balance plus the Gram earnings available to

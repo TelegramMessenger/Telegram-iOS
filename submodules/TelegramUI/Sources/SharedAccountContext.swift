@@ -4922,13 +4922,14 @@ public final class SharedAccountContextImpl: SharedAccountContext {
         )
     }
 
-    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void) -> ViewController {
+    public func makeWalletCollectibleScreen(context: AccountContext, walletContext: WalletContext, collectible: WalletContext.Collectible, stickerHost: WalletCollectibleStickerHost?, collectibleSent: @escaping (String) -> Void, giftUpdated: @escaping (StarGift.UniqueGift) -> Void) -> ViewController {
         return WalletCollectibleScreen(
             context: context,
             walletContext: walletContext,
             collectible: collectible,
             stickerHost: stickerHost,
             collectibleSent: collectibleSent,
+            giftUpdated: giftUpdated,
             moveToGifts: { collectible, controller, completion in
                 guard let slug = collectible.giftSlug else {
                     return
@@ -4990,6 +4991,16 @@ public final class SharedAccountContextImpl: SharedAccountContext {
     
     public func makeGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, shareStory: ((StarGift.UniqueGift) -> Void)?, openChatTheme: (() -> Void)?, dismissed: (() -> Void)?) -> ViewController {
         let controller = GiftViewScreen(context: context, subject: .uniqueGift(gift, nil), shareStory: shareStory, openChatTheme: openChatTheme)
+        controller.disposed = {
+            dismissed?()
+        }
+        return controller
+    }
+    
+    public func makeWalletGiftViewScreen(context: AccountContext, gift: StarGift.UniqueGift, giftUpdated: @escaping (StarGift.UniqueGift) -> Void, dismissed: (() -> Void)?) -> ViewController {
+        let controller = GiftViewScreen(context: context, subject: .uniqueGift(gift, nil), updateGiftLocally: { _, gift in
+            giftUpdated(gift)
+        })
         controller.disposed = {
             dismissed?()
         }
