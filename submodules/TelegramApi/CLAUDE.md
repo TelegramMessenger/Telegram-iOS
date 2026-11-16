@@ -62,6 +62,10 @@ Compiler-invisible rules:
   where the pre-engine Swift parser stopped: a primitive's id in an object field consumes the primitive, and a string
   whose length overruns still skips its padding. `Tests/ParseFailureTests.swift` pins the literal log lines, validated
   against the pre-engine parser; don't edit its expectations to match new behaviour.
+- **A string keeps a leading U+FEFF** (`TLReadString`, and `parseString` for the secret chat layers; Postbox's
+  stored text does the same). Foundation's UTF-8 decoders drop it as a byte order mark, but the server counts it in a
+  message's entity offsets: without it every entity points one unit early, into the middle of an emoji (#260).
+  `ParseFailureTests.testStringDecoding` and `LeadingByteOrderMarkTests` pin it.
 - **A bytes field's getter returns a new `Buffer` on every access.** Taking a raw pointer from it (`x.field.data`,
   `x.field.size` inside a `memcpy`) is a use-after-free; copy with `makeData()` or bind the `Buffer` inside
   `withExtendedLifetime`.

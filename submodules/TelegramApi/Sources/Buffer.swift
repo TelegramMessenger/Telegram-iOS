@@ -192,7 +192,16 @@ public func parseBytes(_ reader: BufferReader) -> Buffer? {
 
 func parseString(_ reader: BufferReader) -> String? {
     if let buffer = parseBytes(reader) {
-        return String(data: buffer.makeData(), encoding: .utf8) ?? ""
+        let data = buffer.makeData()
+        guard let string = String(data: data, encoding: .utf8) else {
+            return ""
+        }
+        // The decoder drops one leading U+FEFF as a byte order mark, but in a TL string it is text: the server counts it
+        // in a message's entity offsets, which would all point one unit early without it.
+        if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+            return "\u{FEFF}" + string
+        }
+        return string
     }
     return nil
 }

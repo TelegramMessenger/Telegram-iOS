@@ -1,6 +1,20 @@
 import Foundation
 import MurMurHash32
 
+/// Decodes stored UTF-8 text exactly as it was encoded, or returns nil if it is not UTF-8.
+///
+/// Foundation's decoder drops one leading U+FEFF as a byte order mark. In stored text it is a character: a message's
+/// entity offsets count it, and would all point one unit early without it.
+func decodeStoredUtf8String(_ data: Data) -> String? {
+    guard let string = String(data: data, encoding: .utf8) else {
+        return nil
+    }
+    if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+        return "\u{FEFF}" + string
+    }
+    return string
+}
+
 public protocol PostboxCoding {
     init(decoder: PostboxDecoder)
     func encode(_ encoder: PostboxEncoder)
@@ -1196,7 +1210,7 @@ public final class PostboxDecoder {
             memcpy(&length, self.buffer.memory + self.offset, 4)
             let data = Data(bytes: self.buffer.memory.assumingMemoryBound(to: UInt8.self).advanced(by: self.offset + 4), count: Int(length))
             self.offset += 4 + Int(length)
-            return String(data: data, encoding: .utf8) ?? orElse
+            return decodeStoredUtf8String(data) ?? orElse
         } else {
             return orElse
         }
@@ -1208,7 +1222,7 @@ public final class PostboxDecoder {
             memcpy(&length, self.buffer.memory + self.offset, 4)
             let data = Data(bytes: self.buffer.memory.assumingMemoryBound(to: UInt8.self).advanced(by: self.offset + 4), count: Int(length))
             self.offset += 4 + Int(length)
-            return String(data: data, encoding: .utf8)
+            return decodeStoredUtf8String(data)
         } else {
             return nil
         }
@@ -1556,7 +1570,7 @@ public final class PostboxDecoder {
             }
             let data = Data(bytes: self.buffer.memory.assumingMemoryBound(to: UInt8.self).advanced(by: self.offset), count: length)
             self.offset += length
-            guard let string = String(data: data, encoding: .utf8) else {
+            guard let string = decodeStoredUtf8String(data) else {
                 return nil
             }
             array.append(string)

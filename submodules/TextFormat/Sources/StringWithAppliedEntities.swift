@@ -6,6 +6,36 @@ import libprisma
 import SwiftSignalKit
 import TelegramPresentationData
 
+/// `range` widened so that neither end falls between the two halves of a surrogate pair. `range` must lie inside
+/// `string`; an empty range only has its location moved.
+///
+/// Entity offsets are counted in text that may not be the text being rendered (a sender can send any offsets, and
+/// text decoded differently from how they were counted shifts them all), so an end can land inside an emoji. A
+/// substring cut there holds a lone surrogate, which has no UTF-8 form: Objective-C consumers get NULL from
+/// `UTF8String` (issue #260).
+func rangeWideningSplitSurrogatePairs(_ range: NSRange, in string: NSString) -> NSRange {
+    let length = string.length
+    var lowerBound = range.location
+    var upperBound = range.location + range.length
+    guard lowerBound >= 0, lowerBound <= upperBound, upperBound <= length else {
+        return range
+    }
+    func splitsSurrogatePair(_ index: Int) -> Bool {
+        return index > 0 && index < length && UTF16.isTrailSurrogate(string.character(at: index)) && UTF16.isLeadSurrogate(string.character(at: index - 1))
+    }
+    let isEmpty = lowerBound == upperBound
+    if splitsSurrogatePair(lowerBound) {
+        lowerBound -= 1
+    }
+    if isEmpty {
+        return NSRange(location: lowerBound, length: 0)
+    }
+    if splitsSurrogatePair(upperBound) {
+        upperBound += 1
+    }
+    return NSRange(location: lowerBound, length: upperBound - lowerBound)
+}
+
 public func chatInputStateStringWithAppliedEntities(_ text: String, entities: [MessageTextEntity]) -> NSAttributedString {
     var nsString: NSString?
     let string = NSMutableAttributedString(string: text)
@@ -21,12 +51,13 @@ public func chatInputStateStringWithAppliedEntities(_ text: String, entities: [M
         if nsString == nil {
             nsString = text as NSString
         }
-        if range.location >= stringLength {
+        if range.location < 0 || range.location >= stringLength {
             continue
         }
         if range.location + range.length > stringLength {
             range.length = stringLength - range.location
         }
+        range = rangeWideningSplitSurrogatePairs(range, in: nsString!)
         switch entity.type {
         case .Url, .Email, .PhoneNumber, .Mention, .Hashtag, .BotCommand:
             break
@@ -173,6 +204,7 @@ func adjustedEntityRangesApplyingSubstitutions(
         } else if range.location + range.length > stringLength {
             range.length = stringLength - range.location
         }
+        range = rangeWideningSplitSurrogatePairs(range, in: string.mutableString)
 
         switch entity.type {
         case let .FormattedDate(format, date):
@@ -706,15 +738,11 @@ public func extractMessageSyntaxHighlightSpecs(text: String, entities: [MessageT
     let nsString = text as NSString
     for entity in entities {
         if case let .Pre(language) = entity.type, let language, !language.isEmpty {
-            var range = entity.range
-            if range.lowerBound < 0 {
-                range = 0 ..< range.upperBound
-            }
-            if range.upperBound > nsString.length {
-                range = range.lowerBound ..< nsString.length
-            }
-            if range.upperBound != range.lowerBound {
-                result.append(CachedMessageSyntaxHighlight.Spec(language: language, text: nsString.substring(with: NSRange(location: range.lowerBound, length: range.upperBound - range.lowerBound))))
+            let lowerBound = max(0, entity.range.lowerBound)
+            let upperBound = min(nsString.length, entity.range.upperBound)
+            if lowerBound < upperBound {
+                let range = rangeWideningSplitSurrogatePairs(NSRange(location: lowerBound, length: upperBound - lowerBound), in: nsString)
+                result.append(CachedMessageSyntaxHighlight.Spec(language: language, text: nsString.substring(with: range)))
             }
         }
     }
